@@ -6,6 +6,7 @@ import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
+import { droppedOnNames } from '../wings/names';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { talkRoom } from '../wings/world';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
@@ -161,6 +162,7 @@ function cornerOf(m: Model, c: Chat, { x, y }: Spot = { x: c.X, y: c.Y }): Recor
 }
 // What he held, where he let it go. Only that is kept, and the cards of its group; the others give way by themselves.
 export function dropped(m: Model, held: Held): Arrange | null {
+  if (m.byName) return droppedOnNames(m, held);
   const { id, into } = held;
   const c = m.byId.get(id);
   const g = m.bunches.find((b) => BUNCH + b.id === id);

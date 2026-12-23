@@ -5,6 +5,7 @@ import { brief, calmWings, fewOf } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
 import { frames, stand, talkRooms } from '../hands/places';
+import { layNames } from './names';
 import { width, wrap } from './text';
 import { AGAIN, askers, when, doneIn, newest, parts, plural, stateOf } from './world';
 
@@ -36,7 +37,7 @@ function cardOf(m: Model, c: Chat): Card {
   let rows = c.asks === null && !askH ? c.room : say.length; // buttons over the canvas bring their own words
   let foot: Card['foot'] = [];
   const step = st.k === 'silent' && !askH ? c.now.step?.text : undefined; // its buttons say it too
-  const counts = (m.feet || m.unfolded === c.id) && !c.listOn && c.done.length + n.stopped > 0; // nothing else says it
+  const counts = m.unfolded === c.id && !c.listOn && c.done.length + n.stopped > 0; // nothing else says it
   if (close || level(m, 'foot') || c.kids.length || c.big || counts || step) {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
@@ -121,6 +122,14 @@ export function layout(m: Model): void {
   m.moving = false;
   newest(m);
   pick(m);
+  if (m.byName) layNames(m);
+  else sizes(m);
+  if (m.held) hold(m);
+  else if (!m.byName) place(m);
+  glide(m);
+}
+// What each needs in the size of reading.
+function sizes(m: Model): void {
   // Where height is missing one question stands open, that of who waits longest; the next one opens when it is answered.
   const [open] = m.tight && m.level > 0 ? askers(m) : [];
   for (const c of m.chats) {
@@ -155,8 +164,8 @@ export function layout(m: Model): void {
   }
 
   talkRooms(m);
-  if (m.held) hold(m);
-  else place(m);
+}
+function glide(m: Model): void {
   for (const o of [m.him, ...m.chats]) {
     if (Number.isNaN(o.x)) [o.x, o.y] = [o.X, o.Y]; // who is new comes where he will stand
     ease(m, o, 'x', o.X, 7);
@@ -166,6 +175,7 @@ export function layout(m: Model): void {
   else if (m.hand.size && !m.chats.some((c) => m.hand.has(c.id) && Math.hypot(c.X - c.x, c.Y - c.y) > 0.5)) m.hand = new Set();
   frames(m);
   moved(m);
+  if (m.byName) return; // there are no agents
   for (const c of m.chats)
     for (const a of c.agents) {
       a.sg = (calm(m, c) ? a.spot?.side : a.side) === 'L' ? -1 : 1;
@@ -188,6 +198,7 @@ function hold(m: Model): void {
 function place(m: Model): void {
   const him = stand(m);
   if (him) [m.him.X, m.him.Y] = [him.x, him.y];
+  for (const c of m.chats) c.read = { x: c.X, y: c.Y };
 }
 
 /* ---------- the wings of one chat ---------- */

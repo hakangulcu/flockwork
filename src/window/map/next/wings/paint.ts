@@ -6,9 +6,10 @@ import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, ends, farOut, isCut, isLoose, isSeen, seat, stands } from './edge';
-import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
+import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
 import { over, type Box } from './beside';
+import { nameOf, wordOf, wordsHigh } from './names';
 import { headed, inSight, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
@@ -36,7 +37,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const both = (a: string, b: string) => (inHand(a, b) ? 1 : Math.min(lit(a), lit(b)));
   const isOn = (id: string) => id === m.hov || id === m.sel;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
-  const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
+  const near = m.byName ? 0 : smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
   m.near = near;
   m.hits = [];
   m.gone = [];
@@ -385,7 +386,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const few = Math.max(least, grown(m, small) * k);
       const count = howMany(m, b);
       const ends = long + 12 + widthAt(m, count, few);
-      const both = near > 0.5 && !!count && !(m.auto && m.all) && s === b.name && ends <= 2 * H * k;
+      const both = near > 0.5 && !!count && s === b.name && ends <= 2 * H * k;
       const all = both ? ends : long;
       if (alpha > 0.5) {
         g.globalAlpha = 1; // a line that comes by stops at it
@@ -438,6 +439,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.stroke();
     if (gone) hit(c.id, x, y, 2 * H, h);
     else hit(c.id, cx, cy, cx1 - cx, cy1 - cy);
+    if (m.byName) return named(c, alpha);
     if (near < 0.6) far(c, alpha * (1 - near / 0.6));
     const a = alpha * smooth(0.4, 1, near);
     if (a < 0.02) return;
@@ -535,6 +537,52 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillStyle = colour;
     g.font = font(f2 * k, 600);
     g.fillText(wrapAt(m, word, 12.5, 600, Math.floor((2 * H - 24) * k), 1)[0]!, X(x), Y(y + high - f2 * 0.3));
+  }
+
+  // In the view by names (names.ts): its name, whole, and one word.
+  function named(c: Chat, alpha: number): void {
+    const z = k / NAMES;
+    const [lines, word, high] = [nameOf(m, c), wordOf(c), wordsHigh(m, c) * z];
+    const [x, y] = [X(c.x - H) + 12 * z, Y(c.y) - high / 2];
+    if (loose && !stands(m, y, y + high - 3 * z)) return;
+    g.globalAlpha = alpha;
+    g.textAlign = 'left';
+    g.fillStyle = C.ink;
+    g.font = font(13 * z, 600);
+    lines.forEach((s, i) => g.fillText(s, px(x), px(y + (13 + i * 17) * z)));
+    if (!word) return;
+    g.fillStyle = word[1] === 'vendor' ? vendor(c) : C[word[1]];
+    g.font = font(12 * z, 600);
+    g.fillText(word[0], px(x), px(y + (lines.length * 17 + 12) * z));
+  }
+  // And the names of the groups, each above the first card of it.
+  function headings(): void {
+    const z = k / NAMES;
+    for (const b of m.bunches) {
+      const id = BUNCH + b.id;
+      const held = m.held && m.held.id !== id && m.held.into === b.id;
+      if (held) {
+        const f = m.held!.own?.id === b.id ? m.held!.own!.ground : { x: b.frame.x - 10, y: b.frame.y, w: b.frame.w + 20, h: b.frame.h + 10 };
+        box(f.x, f.y, f.w, f.h, one(m, 'card-r'));
+        g.globalAlpha = 1;
+        g.strokeStyle = C.edge;
+        g.lineWidth = 1;
+        g.stroke();
+      }
+      if (m.naming?.id === b.id) continue;
+      for (const c of b.chats) {
+        if (m.byName!.heads.get(c.id) !== b.id || c.inside < 0.5) continue;
+        const [x, y] = [X(c.x - H), Y(c.y - c.h! / 2) - 6 * z];
+        if (loose && !stands(m, y - 13 * z, y)) continue;
+        const s = wrapAt(m, b.name, 13 * z, 600, 2 * H * k, 1)[0]!;
+        g.globalAlpha = c.vis * lit(c.id);
+        g.textAlign = 'left';
+        g.fillStyle = id === m.hov ? C.ink : C.ink2;
+        g.font = font(13 * z, 600);
+        g.fillText(s, px(x), px(y));
+        hit(id, c.x - H, c.y - c.h! / 2 - 26 / k, Math.max(widthAt(m, s, 13 * z, 600), 40) / k, 26 / k);
+      }
+    }
   }
 
   // What came out, under the one it came back to. One chat alone shows what it said before instead.
@@ -925,18 +973,19 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
     const chats = of(m.chats, (c) => [c.id]);
     if (!hand) leads(); // a line never runs over a card, also not one between two that he holds
-    for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
+    if (!m.byName) for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
     if (!hand) for (const l of letters.lines) talkLine(l);
     if (!hand) for (const h of [...letters.rooms.filter(([id]) => read.has(id)), ...letters.hits, ...letters.levels.filter(([id]) => !read.has(id))]) (lost.has(h[0]) ? m.gone : m.hits).push(h);
     for (const w of of(said, ({ block }) => block.who.map((c) => c.id))) letter(w);
-    for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
-    if (!hand) trips();
-    names(of(m.bunches, (b) => [BUNCH + b.id]));
+    if (!m.byName) for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
+    if (!hand && !m.byName) trips();
+    if (!m.byName) names(of(m.bunches, (b) => [BUNCH + b.id]));
+    else if (!hand) headings();
     for (const c of chats) {
       gone = c.inside < 0.5;
       card(c);
     }
-    for (const c of chats) {
+    if (!m.byName) for (const c of chats) {
       gone = c.inside < 0.5;
       cameOut(c);
       wings(c);

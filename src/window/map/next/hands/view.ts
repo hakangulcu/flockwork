@@ -1,8 +1,8 @@
 // How the window goes along with his hands: near its edge the map moves on under what he holds, and when all goes back into the
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
-import { byHand, pan } from '../wings/camera';
-import { roof } from '../wings/edge';
+import { anew, byHand, pan } from '../wings/camera';
+import { isCut, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
 
@@ -39,7 +39,7 @@ function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: nu
 // The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not.
 export function whole(m: Model, id: string, wide: number): void {
   const c = m.byId.get(id);
-  if (c?.is !== 'chat') return;
+  if (c?.is !== 'chat' || m.byName) return;
   const [x, y, w, h] = [c.X * m.k + m.tx, c.Y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
   const by = into(m, x - w, y - h, x + w, y + h, wide);
   if (by.x || by.y) m.aim = [m.k, m.tx + by.x, m.ty + by.y];
@@ -47,11 +47,21 @@ export function whole(m: Model, id: string, wide: number): void {
 
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.
 export function stay(m: Model, wide: number): void {
+  if (m.byName) return; // there all of it is in the window
   byHand(m);
   const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);
   const [c] = [...m.chats].sort((a, b) => far(a) - far(b));
   m.stays = c ? { id: c.id, x: c.x * m.k + m.tx, y: c.y * m.k + m.ty, more: null, wide, look: [m.k, m.tx, m.ty] } : null;
+}
+// All agents with their names, or only those with news. The size stays: a map that is cut stays cut, and on another one the chat in the
+// middle keeps its place.
+export function moreNames(m: Model, wide: number): void {
+  m.names = !m.names;
+  anew(m);
+  if (m.auto && isCut(m)) return;
+  stay(m, wide);
+  if (m.stays) m.stays.more = { x: 0, y: 0 };
 }
 // Is that chat in a group, then he looked at the group: how much farther the map goes so that its name and all its cards stand in
 // the window. Of a group that is higher than the window only the chat keeps its place.

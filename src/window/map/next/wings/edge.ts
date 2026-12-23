@@ -16,7 +16,7 @@ const FADE = 26; // px over which the lower band begins
 const SIDE = 6; // px at the left and the right where a card is closed
 const LAST = 20; // px between the left edge and him
 
-export const isCut = (m: Model): boolean => m.cut && !m.all;
+export const isCut = (m: Model): boolean => (m.byName ? m.byName.over : m.cut);
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
 export const closes = (m: Model): boolean => m.auto && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
 const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
@@ -44,14 +44,22 @@ function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number): E
   return X + over < 0 ? 'left' : X - over > m.VW ? 'right' : null;
 }
 // first, last: how far below its upper edge its name begins, and the last line of it stands, as paint.ts draws them.
-const edgeOf = (m: Model, c: Chat): Edge | null => beyondEdge(m, { x: c.x, y: c.y, h: c.h ?? 0 }, 39 + 10 * m.Z, 39 + 24 * m.Z * Math.max(1, c.t?.name.length ?? 1));
+function edgeOf(m: Model, c: Chat): Edge | null {
+  const h = c.h ?? 0;
+  if (!m.byName) return beyondEdge(m, { x: c.x, y: c.y, h }, 39 + 10 * m.Z, 39 + 24 * m.Z * Math.max(1, c.t?.name.length ?? 1));
+  // One with only its name stands there whole or not at all.
+  const [y, half1] = [c.y * m.k + m.ty, (h / 2) * m.k];
+  if (isLoose(m) && y + half1 > m.VH - SHUT) return 'below';
+  if (isCut(m) && y - half1 < m.top.bottom + FIRST) return 'above';
+  return beyondEdge(m, { x: c.x, y: c.y, h }, h / 2, h / 2);
+}
 const farEdge = (m: Model, f: Far): Edge | null => (closes(m) ? edgeOf(m, f.here) : null) ?? beyondEdge(m, { x: f.here.x, y: farY(f), h: f.h }, (BEGINS - OPENS) / m.k, 47 * m.Z); // with its chat, and all of it or nothing
 export const farOut = (m: Model, f: Far): boolean => closes(m) && farEdge(m, f) !== null;
 
 // At rest nobody stands there with a piece of his card.
 export function ends(m: Model): void {
   for (const c of m.chats) {
-    const out = closes(m) && edgeOf(m, c) !== null;
+    const out = (closes(m) || (!!m.byName && !m.hand.has(c.id))) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
     c.shut = out ? null : shutOf(m, c);
   }
@@ -60,7 +68,7 @@ export function ends(m: Model): void {
 // of what went wrong stands the beginning.
 function shutOf(m: Model, c: Chat): Shut | null {
   const top = c.y - (c.h ?? 0) / 2;
-  if (!closes(m) || !c.t || (top + c.h!) * m.k + m.ty <= m.VH - SHUT) return null;
+  if (!closes(m) || m.byName || !c.t || (top + c.h!) * m.k + m.ty <= m.VH - SHUT) return null;
   const { Z } = m;
   const has = (y: number) => y * m.k + m.ty <= m.VH - ENDS;
   const [size, room] = [one(m, 'type-words'), 2 * half(m) - 2 * one(m, 'card-pad')];
@@ -80,7 +88,7 @@ function shutOf(m: Model, c: Chat): Shut | null {
 export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, y1: number] {
   const [H, h] = [half(m), c.h! / 2];
   const all: [number, number, number, number] = [c.x - H, c.y - h, c.x + H, c.y + h];
-  if (!closes(m)) return all;
+  if (!closes(m) || m.byName) return all;
   const [x, y] = [(v: number) => (v - m.tx) / m.k, (v: number) => (v - m.ty) / m.k];
   const [x0, y0] = [Math.max(all[0], x(SIDE)), Math.max(all[1], y(m.top.bottom + OPENS))];
   return [x0, y0, Math.max(x0, Math.min(all[2], x(m.VW - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(m.VH - SHUT)))];
@@ -95,7 +103,7 @@ export const isWhole = (m: Model, c: Chat): boolean => {
 export function outside(m: Model): { edge: Edge; n: number }[] {
   const out = new Map<Edge, number>();
   // One of another project that talks with two chats here has two cards: it is outside when both are.
-  const far = m.far.map((f) => ({ id: f.id, edge: farEdge(m, f) }));
+  const far = (m.byName ? [] : m.far).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
   const all = [...m.chats.filter((c) => c.vis > 0.5).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
   return [...out].map(([edge, n]) => ({ edge, n })).sort((a, b) => b.n - a.n);
@@ -103,7 +111,7 @@ export function outside(m: Model): { edge: Edge; n: number }[] {
 // Which chats these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
   ...m.chats.filter((c) => edgeOf(m, c) === edge).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
-  ...m.far.filter((f) => farEdge(m, f) === edge).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
+  ...(m.byName ? [] : m.far).filter((f) => farEdge(m, f) === edge).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
 ];
 
 // Down to where the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
