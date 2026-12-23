@@ -2,13 +2,16 @@
 // id, signed as a whole. macOS refuses notifications from the stock one, because the name in its signature ("Electron")
 // is not its bundle id. Ad hoc signing needs no Apple account. The app under its earlier name is src/main/old-app.ts's.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
 const ID = 'com.hakangulcu.orchestrator'; // macOS keeps the user's permissions under this: never change it
-const RECIPE = 3; // raise it when this file makes the app differently
+const RECIPE = 4; // raise it when this file makes the app differently
+// macOS 26 cuts the corners of an icon itself and takes a whole square; older ones take the finished tile.
+const ICON = fileURLToPath(new URL(Number(os.release().split('.')[0]) >= 25 ? './icon/flockwork.icns' : './icon/flockwork-older.icns', import.meta.url));
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const out = fileURLToPath(new URL('../out', import.meta.url));
 const app = path.join(out, 'Flockwork.app');
@@ -44,8 +47,9 @@ function macApp() {
   mkdirSync(out, { recursive: true });
   try {
     run('cp', '-Rc', stock, next); // -c: a clone, so it takes no disk space of its own
-    for (const [key, value] of [['CFBundleIdentifier', ID], ['CFBundleName', 'Flockwork'], ['CFBundleDisplayName', 'Flockwork']])
+    for (const [key, value] of [['CFBundleIdentifier', ID], ['CFBundleName', 'Flockwork'], ['CFBundleDisplayName', 'Flockwork'], ['CFBundleIconFile', 'flockwork.icns']])
       run('plutil', '-replace', key, '-string', value, path.join(next, 'Contents/Info.plist'));
+    copyFileSync(ICON, path.join(next, 'Contents/Resources/flockwork.icns'));
     const loads = path.join(next, 'Contents/Resources/app');
     mkdirSync(loads);
     // The earlier name: Electron would take a data folder from it, if anything asked before main.ts names the user's.
