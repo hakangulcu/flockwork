@@ -1,7 +1,7 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
+// Scenario: { record, trust?: true (asks first, as 2.1.357 does: "No, exit" is chosen, arrows move, Enter confirms; in a worktree it names the repository too) or { path?: another folder that it names, says?: other words, asksMore?: true (another question after it), stuck?: true (no arrow moves its pointer) }, fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, running?: tasks that outlive every turn, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { follow, ordersOf, PRINT_MS, shell, sleep, trustedIn } from './fake-orders.mjs';
+import { brokenAt, chooseTrust, follow, ordersOf, PRINT_MS, shell, sleep, trustedIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 const isOrder = /^Order [A-Z]\d+\b/.test(args.at(-1) ?? '');
@@ -78,7 +78,7 @@ async function screen() {
     fs.mkdirSync(path.dirname(transcript()), { recursive: true });
     fs.appendFileSync(transcript(), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   };
-  const stageFork = (srcPath, srcId) => {
+  const stageFork = (srcPath) => {
     const copied = fs.existsSync(srcPath)
       ? fs
           .readFileSync(srcPath, 'utf8')
@@ -87,7 +87,6 @@ async function screen() {
           .map((raw) => ({ ...JSON.parse(raw), sessionId: session }))
       : [];
     pendingForkLines = [
-      { type: 'derived-from', sessionId: session, sourceSessionId: srcId },
       { type: 'session-owner', sessionId: session },
       { type: 'permission-mode', sessionId: session, permissionMode: 'default' },
       ...copied,
@@ -649,12 +648,11 @@ async function screen() {
     if (command === '/resume') return go(rest, 'resume');
     if (command === '/branch') {
       const prevPath = transcript();
-      const prevId = session;
       const nextId = randomUUID();
       return (async () => {
         await hook('SessionEnd', { reason: 'branch' });
         session = nextId;
-        stageFork(prevPath, prevId);
+        stageFork(prevPath);
         status('idle');
         await hook('SessionStart', { source: 'branch' });
       })();
@@ -706,10 +704,9 @@ async function screen() {
   }
   if (arg('--resume') && args.includes('--fork-session')) {
     const src = transcript();
-    const srcId = session;
     session = randomUUID();
     // Write the fork file late (on first turn or exit) with original uuids/timestamps, as Claude Code 2.1.353 does.
-    stageFork(src, srcId);
+    stageFork(src);
   }
   process.on('SIGTERM', () => {
     flushFork();
@@ -728,14 +725,21 @@ async function screen() {
   const trusted = new Promise((resolve) => (begin = resolve));
   const trust = scenario.orders && scenario.trust ? trustedIn(path.join(root, 'fake-trusted.json'), process.cwd()) : null;
   if (trust ? !trust.yes : scenario.trust) {
-    process.stdout.write(`\x1b[1mAccessing\x1b[1Cworkspace:\x1b[0m\r\n\r\n${process.cwd()}\r\n\r\nIs this a project you created or one you trust?\r\n\r\n❯\x1b[1C1.\x1b[1CYes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder\r\n  2. No, exit\r\n\r\nEnter to confirm · Esc to cancel`);
-    dialog = (k) => {
-      if (k === '2') process.exit(1);
-      if (k !== 'y' && k !== '\r') return;
-      process.stdout.write('\x1b[2J\x1b[H');
+    const { path: named = process.cwd(), says = 'Files here can run code without asking. Learn more', asksMore, stuck } = scenario.trust;
+    const git = fs.statSync('.git', { throwIfNoEntry: false })?.isFile() ? /^gitdir: (.*)\/\.git\/worktrees\//.exec(fs.readFileSync('.git', 'utf8'))?.[1] : null;
+    const what = git ? 'repository' : 'folder';
+    const paths = (p) => brokenAt(process.stdout.columns - 4, p);
+    const about = git ? [...paths(git), 'Opened from', ...paths(named)].map((l) => `│ ${l}`) : paths(named);
+    const option = (text, on) => `${on ? '❯' : ' '} ${text}`;
+    const lines = (at) => ['─'.repeat(process.stdout.columns), `\x1b[1mTrust this ${what}?\x1b[22m`, '', ...about, '', ...brokenAt(process.stdout.columns, says), '', option('No, exit', at === 0), option(`Yes, I trust this ${what}`, at === 1), '', 'enter to confirm · esc to cancel'];
+    void chooseTrust(0, 1, lines, (d) => (dialog = d), stuck).then(async (at) => {
+      if (at === 0) process.exit(1);
       trust?.keep();
+      record({ kind: 'trusted', cwd: process.cwd() });
+      if (asksMore) await chooseTrust(0, 1, (at) => ['New MCP server found in .mcp.json: tools', '', option('Use this MCP server', at === 0), option('No, continue without it', at === 1), '', 'enter to confirm · esc to cancel'], (d) => (dialog = d));
+      process.stdout.write('\x1b[2J\x1b[H');
       begin();
-    };
+    });
   } else begin();
   process.stdin.on('data', (data) => {
     record({ kind: 'keys', data });

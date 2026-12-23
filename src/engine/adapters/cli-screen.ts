@@ -8,10 +8,11 @@ import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, killTree, parseLine, stopProcess } from './common.js';
+import type { FolderTrust } from './folder-question.js';
 import { leaderEnded } from './own-group.js';
 import { PtyScreen } from './pty-screen.js';
-import { keysOf } from './screen-keys.js';
-import { StartScreen } from './start-screen.js';
+import { CLICK, keysOf } from './screen-keys.js';
+import { StartScreen, type AsksTrust } from './start-screen.js';
 import type { ChatProcessEvent, PromptImage } from './types.js';
 import { NOT_JSON, type UnreadableLine } from './unreadable.js';
 
@@ -128,6 +129,7 @@ export abstract class CliScreen {
   private readonly child: EventEmitter & { pid: number; exitCode: number | null; signalCode: null; stdin: { end(): void } };
   protected state: 'working' | 'needs_permission' | 'idle' = 'idle';
   private waits: string | null = null;
+  private waitsTrust: AsksTrust | undefined;
   protected late: { text: string; at: number }[] = []; // typed, and given back to the engine before the CLI took them
   private lastAlive = 0;
   protected readonly start: StartScreen; // until it has started
@@ -138,10 +140,18 @@ export abstract class CliScreen {
   constructor(
     protected readonly pty: IPty,
     private readonly stopGraceMs: number,
+    folder?: () => FolderTrust | null, // see StartOptions
   ) {
     this.child = Object.assign(new EventEmitter(), { pid: pty.pid, exitCode: null, signalCode: null, stdin: { end: () => this.terminate() } });
     this.screen = new PtyScreen(pty, (data) => this.userTyped(data));
-    this.start = new StartScreen(() => this.screen.size, (open) => this.onTrust(open), () => this.asksFirst());
+    this.start = new StartScreen({
+      size: () => this.screen.size,
+      asks: () => this.asksFirst(),
+      onTrust: (asks) => this.onTrust(asks),
+      folder,
+      press: (key) => this.pty.write(key),
+      onAnswer: () => this.emit({ type: 'folder_answered' }),
+    });
     this.screen.onData((data) => {
       if (!this.ready) this.start.draw(data);
       else this.alive(); // it draws all the time while it works
@@ -186,6 +196,7 @@ export abstract class CliScreen {
     const all = [...keysOf(data)].filter((k) => k.usual !== '\x1a');
     const keys = all.map((k) => k.key).join('').replaceAll('\x1a', '');
     if (!keys || this.exited) return;
+    if (!this.ready && all.some((k) => (k.typed ? k.usual : CLICK.test(k.key)))) this.start.touch();
     if (this.held !== null) {
       this.held += keys;
       return;
@@ -268,8 +279,8 @@ export abstract class CliScreen {
 
   /* ---------- the process ---------- */
 
-  // The question whether the user trusts the folder stands on its screen, or no more. The user answers it there.
-  protected abstract onTrust(open: boolean): void;
+  // The question whether the user trusts the folder stands on its screen for him to answer, or no more.
+  protected abstract onTrust(asks: AsksTrust | null): void;
 
   // Does the CLI say itself, and not only on its screen, that it asks something before it starts?
   protected asksFirst(): boolean {
@@ -349,9 +360,10 @@ export abstract class CliScreen {
     this.emit({ type: 'state', state });
   }
 
-  protected setWaits(why: string | null): void {
-    if (this.waits === why) return;
+  protected setWaits(why: string | null, trust?: AsksTrust): void {
+    if (this.waits === why && this.waitsTrust?.of === trust?.of) return;
     this.waits = why;
-    this.emit({ type: 'waits', why });
+    this.waitsTrust = trust;
+    this.emit({ type: 'waits', why, ...(trust ? { trust } : {}) });
   }
 }

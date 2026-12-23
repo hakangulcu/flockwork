@@ -26,10 +26,12 @@ import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.
 import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
+import type { FolderTrust } from './folder-question.js';
 import { AgyChoice } from './gemini-choice.js';
 import { ownLimitOf, usedPct } from './gemini-common.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
+import type { AsksTrust } from './start-screen.js';
 import type { ChatAtRest, ChatProcess, PromptImage } from './types.js';
 import { AGY_LOG_LINES, TurnLines, failedOn } from './unreadable.js';
 
@@ -44,6 +46,7 @@ const CONFIRM_MS = 8_000; // agy takes a message the app typed within this
 const LAG_MS = 1_500; // its state and the log agree within this
 const LOST_MS = 3_000; // a turn that agy says is over, and whose log has no end
 const FALSE_MS = 2_000; // a state that only a command printed
+const READ_MS = 1_500; // the question about the folder is read from its screen within this
 const HOLD_MS = 3_000; // after an answer of the user's at the start, agy goes on within this
 const ESC_MS = 6_000; // a turn ends within this after an Esc
 const SEND = '\x1bm'; // Alt+M
@@ -74,6 +77,7 @@ export interface GeminiScreenOptions {
   permissionMode: PermissionMode;
   stopGraceMs: number;
   answersChat?: () => boolean; // see StartOptions
+  folderTrust?: () => FolderTrust | null; // the same
   onExit: () => void;
 }
 
@@ -130,7 +134,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private keysFrom = Infinity; // since when the user's keys are for the chat, and not for what it asks first
 
   constructor(private readonly options: GeminiScreenOptions) {
-    super(options.pty, options.stopGraceMs);
+    super(options.pty, options.stopGraceMs, options.folderTrust);
     this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line), () => this.alive(), (by) => this.emit({ type: 'used', by }));
     this.model = options.modelId;
     this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
@@ -444,6 +448,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
         if (this.signal.at === at && !this.start.trust) this.asksUser(why);
       };
       if (kind === 'auth') this.after(SIGN_IN_MS, () => ask(SIGN_IN));
+      else if (this.start.mayAnswer) this.after(READ_MS, () => !this.start.answered && ask(TRUST)); // its screen says first whose the answer is
       else ask(TRUST);
       return;
     }
@@ -458,15 +463,19 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   // What was pressed before goes nowhere; from here on the user sees what the keys answer.
-  private asksUser(why: string): void {
+  private asksUser(why: string, trust?: AsksTrust): void {
     this.held = null;
-    this.waitsFor(why);
+    this.waitsFor(why, trust);
   }
 
-  protected onTrust(open: boolean): void {
-    if (open) {
+  protected onTrust(asks: AsksTrust | null): void {
+    if (asks) {
       // agy's signal can come before its screen is read, and the user can have answered since: then the keys are held again.
-      if (this.asking !== TRUST) this.asksUser(TRUST);
+      if (this.asking !== TRUST) this.asksUser(TRUST, asks);
+      else this.waitsFor(TRUST, asks);
+    } else if (this.start.trust) {
+      this.held = ''; // the app answers it, and what is typed now is for the chat
+      this.waitsFor(null);
     } else if (this.asking === TRUST && !(this.signal.state === 'blocked' && this.signal.kind !== 'auth')) this.waitsFor(null);
   }
 
@@ -475,10 +484,10 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   // What agy waits for goes before what a message of the app waits for.
-  private waitsFor(why: string | null): void {
-    if (this.asking === why) return;
+  private waitsFor(why: string | null, trust?: AsksTrust): void {
+    if (!why && !this.asking) return;
     this.asking = why;
-    super.setWaits(why);
+    super.setWaits(why, trust);
   }
 
   protected override setWaits(why: string | null): void {

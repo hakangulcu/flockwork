@@ -9,6 +9,7 @@ import { ChatMenu } from '../calm/find/ChatMenu';
 import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
 import { IconButton } from '../components/parts';
+import { AsksTrust } from '../components/Trust';
 import { ago } from '../model';
 import { openedByHim } from '../state/opened';
 import { useSession } from '../state/session';
@@ -23,7 +24,10 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const { model, run } = s;
   const [chosen, setChosen] = useSession<Face>('side:face', 'chat'); // what he chose last holds for the next chat
   const screen = hasScreen(model, c);
-  const face: Face = screen && thing.seq === undefined ? chosen : 'chat';
+  // One that asks for his trust opens on its screen: there he sees what it asks. Until he turns it.
+  const [shown, setShown] = useState({ id: c.id, asks: !!c.asksTrust });
+  if (shown.id !== c.id) setShown({ id: c.id, asks: !!c.asksTrust });
+  const face: Face = screen && thing.seq === undefined ? (shown.asks ? 'terminal' : chosen) : 'chat';
   const both = s.whole && screen;
   // The terminal starts when he turns to it, and then goes on behind the conversation.
   const [met, setMet] = useState(false);
@@ -36,6 +40,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const turn = (to: Face) => {
     if (to === 'terminal') openedByHim(c.id);
     setChosen(to);
+    setShown({ id: c.id, asks: false });
     if (thing.seq !== undefined) s.onGo({ kind: 'chat', id: c.id });
   };
 
@@ -101,6 +106,11 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
         )}
         <Know model={model} c={c} run={run} goOn={s.goOn} />
         <AskedThere {...{ s, c }} />
+        {!own && !both && c.asksTrust && (
+          <div className="s-asks">
+            <AsksTrust model={model} c={c} run={run} />
+          </div>
+        )}
         <div className="s-write">
           <ChatFoot model={model} c={c} run={run} goOn={s.goOn} draft={own ? '' : draft} onDrafted={s.onDrafted} onAnswered={s.onAnswered} onApp={s.onApp} own={own} />
         </div>

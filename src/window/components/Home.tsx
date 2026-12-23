@@ -15,6 +15,7 @@ import { QuestionCard } from './chat';
 import { Icon } from './icons';
 import { AccountIcon, Actions, Area, Button, Card, Empty, Sign, Word } from './parts';
 import { TrailButton } from './TrailButton';
+import type { TrustAsk } from '../trust';
 import { useCut } from './useCut';
 import { AllowRead, WholeRequest, askedText, useRead } from './WholeRequest';
 import './home.css';
@@ -24,6 +25,7 @@ export type HomeAct =
   | { do: 'task'; taskId: Id; projectId: Id }
   | { do: 'allow' | 'deny'; chatId: Id; requestId: string }
   | { do: 'answer'; chatId: Id; requestId: string; answers: Record<string, string> | null }
+  | { do: 'trust'; ask: TrustAsk }
   | { do: 'stop' | 'restart'; chatId: Id; name: string }
   | { do: 'move'; chatId: Id; accountId: Id; to: string; name: string }
   | { do: 'project'; project: Project } // make it one of the user's own

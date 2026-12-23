@@ -7,11 +7,13 @@ import { needCards } from '../../../home';
 import { Model, alternateModel, freeMoveAccount, stepText, type OpenQuestion, type Pending } from '../../../model';
 import { readWith } from '../../../requestAbout';
 import type { ChatActs } from '../../chatItems';
+import type { TrustAsk } from '../../../trust';
 import { wantOf } from '../../scene';
 import { clean } from '../wings/text';
 
 export type OverActs = ChatActs & {
   onReply(id: Id, requestId: string, answers: Record<string, string> | null): void | Promise<boolean>; // to a question; null: he skips it
+  onTrust(ask: TrustAsk): void | Promise<boolean>; // he trusts the project
 };
 
 export interface Press {
@@ -40,6 +42,7 @@ export interface Over {
   pending: Pending | null; // what it asks to do, to be shown whole
   facts: readonly string[]; // what the app knows that it does: all of them stand there before Allow
   ask: OpenQuestion | null;
+  trust: TrustAsk | null; // whether its project is trusted: the card says all of it (Trust.tsx)
   of: number; // so many requests wait, this one first
   beside: string; // what the button does, where there is room for it
   notes: string[]; // quieter: what the app does by itself, who else waits
@@ -55,7 +58,7 @@ export function whenOf(iso: string, now: number): string {
   return `${day}at ${clockOf(iso)}`;
 }
 
-const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, beside: '', notes: [], presses: [], cut: [] };
+const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, trust: null, of: 1, beside: '', notes: [], presses: [], cut: [] };
 
 // Up to two answers that stand beside each other in one row of a card: a press on one is the answer. More or longer ones, those
 // with a second line, for which a card has no room, and several questions stand in the side.
@@ -75,7 +78,7 @@ export function foldedOf({ model }: OverActs, c: Chat): string {
   if (!card) return '';
   const about = card.pending?.input as { description?: unknown } | undefined;
   const what = typeof about?.description === 'string' && about.description.trim() ? about.description : card.text;
-  return clean([!card.ask && card.word, what].filter(Boolean).join(': '));
+  return clean([!card.ask && !card.trust && card.word, what].filter(Boolean).join(': '));
 }
 
 export function overOf(acts: OverActs, c: Chat): Over | null {
@@ -121,6 +124,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
     const short = shortAnswers(card.ask).map(({ label }): Press => ({ is: 'other', label, go: () => acts.onReply(c.id, requestId, { [questions[0]!.question]: label }) }));
     return { ...over, key: requestId, word: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits, presses: short.length ? short : [all], cut: [all] };
   }
+  if (card.trust) return { ...over, key: card.trust.key, word: '', text: '', trust: card.trust };
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {
     case 'crashed':

@@ -44,6 +44,8 @@ export const modelOn = (model: string | null | undefined, account: string): stri
 // A chat whose CLI ended with an error, on every page. Why stands behind it or in the sentence below.
 export const FAILED = 'Failed';
 export const failedFor = (why: string | null | undefined): string => (why ? `${FAILED}: ${why}` : `${FAILED}.`);
+// Another chat of its project holds the question whether that is trusted (Chat.asksTrust): this one starts with the same answer.
+export const BEHIND = 'Starts once you trust the project';
 // One at work without a sign for long. Not "stuck": it may only be slow.
 export const SILENT = 'Silent';
 export const silentFor = (time: string): string => `${SILENT} for ${time}`;

@@ -3,8 +3,8 @@
 import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
 import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
-import { teams, type Team } from '../../shared/map-data';
-import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
+import { startsNow, teams, type Team } from '../../shared/map-data';
+import { BEHIND, chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { nextThere, triesAgain, usedUpNow } from '../accountWords';
@@ -28,6 +28,7 @@ export interface Out {
   thing: Thing;
   marks: Id[]; // the chats that he has read with it
   ready: ReadyTask | null; // its branch can be merged now
+  waits?: true; // behind another chat that asks whether the project is trusted: it has not started
   asks?: true; // it ended with a question: that stands in HomeNow.ended
 }
 
@@ -112,7 +113,7 @@ function groups(model: Model, waiting: ReadonlySet<Id>, alone: ReadonlySet<strin
   return out;
 }
 
-const atWork = (c: Chat): boolean => isWorking(c) || c.state === 'starting' || c.state === 'waiting_for_chat' || c.state === 'account_limit';
+const atWork = (c: Chat): boolean => isWorking(c) || (c.state === 'starting' && !c.asksTrust) || c.state === 'waiting_for_chat' || c.state === 'account_limit';
 // createdAt says little of a chat from outside: it is when the app first saw it.
 const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0))) || Date.parse(c.createdAt);
 
@@ -144,7 +145,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       chatId: shown.id,
       taskId: task?.id ?? null,
       waits,
-      says: says ? lineOf(says, around) : 'It has not said anything yet.',
+      says: says ? lineOf(says, around) : startsNow(shown) ? 'Starting' : 'It has not said anything yet.',
       saysAt: says?.at ?? null,
       old: !!says && (says.kind === 'you-asked' || !!says.old),
       order: orderOf(chats, name),
@@ -154,7 +155,9 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       lastAt: Math.max(...chats.map(lastOf)),
       ready: (task && ready.get(task.id)) ?? null,
     };
-    if (piece.is === 'rests') {
+    const behind = piece.is === 'rests' && chats.find((c) => c.asksTrust);
+    if (behind) piece.out = outOf(behind, { key: `${key}:trust`, is: 'made', isNew: false, text: `${BEHIND}.`, name, by: '', project: project.name, at: behind.asksTrust!.since, thing: { kind: 'chat', id: behind.id }, waits: true });
+    else if (piece.is === 'rests') {
       piece.out = endOf(model, told ? { ...piece, by: nameOf(shown) } : piece, shown, says, opened, told);
       // Others of the same task that answered him too: what he has not read of them has a line of its own.
       const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && c !== told && isNew([c], { now: model.now }));

@@ -30,7 +30,7 @@ export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, NO_PLACE, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
-import { FAILED, SILENT, failedFor, silentFor } from '../shared/says';
+import { BEHIND, FAILED, SILENT, failedFor, silentFor } from '../shared/says';
 import { asSettings } from './settingsName';
 import { askedOf, present, type Past } from './state/transcript';
 
@@ -50,7 +50,7 @@ export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Vi
 // How a chat shows, everywhere: its dot (a colour and a shape of its own, see .ui-sign in parts.css), one word on cards and in
 // lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
 // or was stopped. problem: it ended, but not all of it went well (Model.outcome).
-export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
+export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'trust' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
 export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'paused';
 export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
@@ -59,6 +59,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   you: { dot: 'waiting', word: 'Needs you', label: 'Needs you' },
   quiet: { dot: 'waiting', word: SILENT, label: SILENT },
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
+  trust: { dot: 'blocked', word: 'Waits', label: BEHIND },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
   problem: { dot: 'problem', word: 'Problem', label: 'Done, with a problem' },
@@ -94,8 +95,8 @@ const rests = (c: Chat) => c.state === 'idle' || c.state === 'finished_unread';
 // Its turn is over, but its agents go on.
 const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
 // At work now, also when only its agents are. One that waits for the user on its screen, such as at the question whether it
-// may trust the folder, is not; nor is a chat that asks something where it is open outside the app.
-export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
+// may trust the folder or behind another one that asks this, is not; nor is a chat that asks something where it is open outside the app.
+export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !c.asksTrust && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
   !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || awaitsAnswer(c) || c.state === 'waiting_for_chat' || agentsGoOn(c));
@@ -677,6 +678,7 @@ export class Model {
     if (this.offline) return 'offline';
     if (isQuiet(c)) return 'quiet';
     if (this.waitsForYou(c)) return 'you';
+    if (c.asksTrust) return 'trust';
     if (isWorking(c)) return 'working';
     switch (c.state) {
       case 'waiting_for_chat':
@@ -923,6 +925,7 @@ export class Model {
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
     if (c.screenWaits) return `Needs you: ${asSettings(c.screenWaits)}`;
+    if (c.asksTrust) return BEHIND;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
     const long = this.longStep(c);

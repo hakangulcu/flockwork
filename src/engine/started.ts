@@ -180,7 +180,8 @@ export class StartedChats {
   called(by: Chat, chat: Chat, call: Call, doubt: boolean): void {
     const key = `${by.id} ${call.callId}`;
     if (by.id === chat.id || !this.deps.canTalk(by, chat) || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
-    this.add(chat, { by: by.id, key, from: call.at, to: call.to, process: false, one: !!call.behind, asked: false, doubt, callId: call.callId });
+    // agy writes the time of a prompt to the second.
+    this.add(chat, { by: by.id, key, from: Math.floor(call.at / 1_000) * 1_000, to: call.to, process: false, one: !!call.behind, asked: false, doubt, callId: call.callId });
   }
 
   // The result of a command came.

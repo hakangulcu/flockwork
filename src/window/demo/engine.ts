@@ -522,6 +522,15 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'project', project });
         return project;
       }
+      case 'trust_project': {
+        const p = this.app.projects.find((x) => x.id === body.projectId);
+        if (!p) throw new Error('No such project.');
+        this.emit({ type: 'project', project: { ...p, trusted: body.on ? { at: now, folder: p.repoPath } : undefined } });
+        const asked = body.on ? this.app.chats.filter((c) => c.projectId === p.id && c.asksTrust) : [];
+        for (const c of asked) this.updateChat(c.id, { asksTrust: undefined, screenWaits: null, step: { text: 'Starting', since: now } });
+        setTimeout(() => asked.forEach((c) => this.updateChat(c.id, { step: { text: 'Thinking', since: new Date().toISOString() } })), 5000);
+        return null;
+      }
       case 'arrange_map':
         this.arrange(body.projectId, (p, tasks) => arrange(p, tasks, body));
         return null;

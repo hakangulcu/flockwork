@@ -15,7 +15,7 @@ import { LookLines } from './LookLines';
 import { NoAccounts } from './NoAccounts';
 import { OpenWithLines } from './OpenWithLines';
 import { OrchLines } from './OrchRow';
-import { FoundLines, ProjectLines, useProjectDraft } from './ProjectLines';
+import { FoundLines, ProjectLines, TrustLine, useProjectDraft } from './ProjectLines';
 import { RecordDialog } from './Record';
 import { AllowedAccounts, AllowedProviders, AskOutside, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
 import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide';
@@ -617,6 +617,7 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
         project.found
           ? { id: 'found', name: 'An open folder', body: <FoundLines p={project} run={run} onRemove={() => props.onRemoveProject(id)} /> }
           : { id: 'new', name: 'New tasks', body: <ProjectLines p={project} draft={draft} run={run} /> },
+        ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} run={run} /> }]),
         ...ruleCards(p),
         ...(tasks.length ? [{ id: 'tasks', name: 'Tasks', body: <Tasks model={model} projectId={id} onGo={onGo} /> }] : []),
       ]}

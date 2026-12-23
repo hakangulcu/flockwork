@@ -4,7 +4,7 @@
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
 // orders?: a file in the scenario (fake-orders.mjs): a prompt that names one of its orders does that; `-p <order>` runs it without
 // a screen, it asks for trust once per folder and account, and what is no chat goes to fake-agy.mjs.
-// Scenario: { record, home, trust?: true (asks first; Enter is yes, "2" is no), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
+// Scenario: { record, home, trust?: true (asks first, as 1.6.1 does: the yes is chosen, arrows move, Enter confirms), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
@@ -27,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { agyAgents, follow, ordersOf, PRINT_MS, shell, spent, trustedIn } from './fake-orders.mjs';
+import { agyAgents, brokenAt, chooseTrust, follow, ordersOf, PRINT_MS, shell, spent, trustedIn, worksIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.parse(fs.readFileSync(scenarioPath, 'utf8')).orders) {
@@ -120,6 +120,7 @@ async function run(text) {
   session ||= randomUUID();
   holds();
   input(text);
+  if (scenario.orders) worksIn(path.join(process.env.HOME, '.gemini/antigravity-cli'), session);
   let ended;
   const stopped = new Promise((resolve) => (ended = resolve));
   let next;
@@ -467,9 +468,12 @@ process.stdout.write(`\x1b[?2004hagy ${process.stdout.columns}x${process.stdout.
 await sleep(30);
 const trust = scenario.orders && scenario.trust ? trustedIn(path.join(process.env.HOME, '.gemini/fake-trusted.json'), process.cwd()) : null;
 if (trust ? !trust.yes : scenario.trust) {
-  const yes = new Promise((resolve) => (dialog = (key) => (key === '2' ? process.exit(1) : key === '\r' && resolve())));
-  process.stdout.write(`${process.cwd()}\r\n\r\nDo you trust this folder?\r\n\r\n> 1. Yes, I trust this folder\r\n  2. No, exit\r\n${scenario.quietTrust ? '' : signal('blocked', 'permission', 'Trust this folder?')}`);
-  await yes;
+  const option = (text, on) => `${on ? '>' : ' '} ${text}`;
+  const lines = (at) => ['Accessing workspace:', '', ...brokenAt(process.stdout.columns - 2, process.cwd()), '', 'Do you trust the contents of this project?', '', ...brokenAt(process.stdout.columns, 'Antigravity CLI requires permission to read, edit, and execute files here.'), '', option('Yes, I trust this folder', at === 0), option('No, exit', at === 1), '', '↑/↓ Navigate · enter Confirm'];
+  const chosen = chooseTrust(0, 1, lines, (d) => (dialog = d));
+  if (!scenario.quietTrust) process.stdout.write(signal('blocked', 'permission', 'Trust this folder?'));
+  if ((await chosen) === 1) process.exit(1);
+  record({ kind: 'trusted', cwd: process.cwd() });
   trust?.keep();
   dialog = null;
   await sleep(scenario.trustTakes ?? 0);

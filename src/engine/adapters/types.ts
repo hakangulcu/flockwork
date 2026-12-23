@@ -19,6 +19,8 @@ import type {
   SlashCommand,
   TranscriptItem,
 } from '../../shared/protocol.js';
+import type { FolderTrust } from './folder-question.js';
+import type { AsksTrust } from './start-screen.js';
 import type { TurnState, UnreadableLine } from './unreadable.js';
 
 // An ask waits this long for the answer inside the tool call, then returns a ticket
@@ -115,6 +117,9 @@ export interface StartOptions {
   // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
   // on a screen starts them all in the foreground, and a Gemini chat there also waits for its commands in the background.
   answersChat?(): boolean;
+  // On a screen: the folders that a question of the CLI about its folder may name, and whether the user trusts their project:
+  // then the adapter answers it (start-screen.ts). Null: the user does, on the screen. Asked while the question stands there.
+  folderTrust?(): FolderTrust | null;
   // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;
   // Keeps an image a tool returned (base64) as a file and returns its reference for the transcript;
@@ -192,7 +197,10 @@ export type ChatProcessEvent =
   // Answered on the screen, or withdrawn: that also without a screen. allow: by what the user chose in the app.
   | { type: 'request_closed'; requestId: string; answer?: string; allow?: boolean }
   | { type: 'settings'; model?: { id: string; label: string | null }; effort?: Effort; permissionMode?: PermissionMode } // changed on the screen
-  | { type: 'waits'; why: string | null }; // what the user must do on the screen before the CLI starts, or before a message can go in
+  | { type: 'folder_answered' } // the app said yes to the CLI's question about the folder, as the user trusts the project
+  // What the user must do on the screen before the CLI starts, or before a message can go in. trust: it is the question about
+  // the folder.
+  | { type: 'waits'; why: string | null; trust?: AsksTrust };
 
 // The terminal a CLI draws on. Only the user's window reads it or types into it: no tool and no other chat.
 export interface ChatScreen {

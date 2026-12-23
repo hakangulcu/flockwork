@@ -204,7 +204,7 @@ export class Runner {
           this.ids.set(c.name, chat.id);
         }),
       );
-      if (!n) say(`${group.length} chats are open. Each CLI may ask whether you trust its folder: answer in the window, at ${this.deps.app.url}`);
+      if (!n) say(`${group.length} chats are open. Press Trust once for each project, in the window at ${this.deps.app.url}`);
       await this.until(
         () => {
           const lost = group.find((c) => this.chat(c.name).state === 'crashed');
@@ -226,6 +226,15 @@ export class Runner {
     if (!pid) throw new Error('no process of its own was found for this chat, so none was ended');
     process.kill(pid, 'SIGKILL');
     await this.expects('killed', chat.name, 'the map says that it crashed', () => this.chat(chat.name).state === 'crashed', () => `its process ${pid} was ended, and its card says "${this.chat(chat.name).state}"`);
+    // A CLI that is killed cannot end its command, and the app finds one only below a CLI that lives: what the script did, it clears up.
+    const command = this.commandOf('K1');
+    for (const p of this.deps.processes.look().filter((x) => x.command.includes(command))) {
+      try {
+        process.kill(p.pid, 'SIGTERM');
+      } catch {
+        // it ended with its shell
+      }
+    }
     await this.give('K2');
   }
 
@@ -248,7 +257,7 @@ export class Runner {
     if (at) {
       const end = () => turnEndAfter(seen.rows.get(id) ?? [], at);
       await this.expects('stopped', name, 'the end of the turn', () => !!end(), () => `its master ended its turn at ${at}, and ${ENDS_MS / 1000} s later the window shows no end of it: its card says "${this.chat(name).state}"`, ENDS_MS);
-      const command = this.order('X1').does.flatMap((step) => ('run' in step ? [step.run] : []))[0]!;
+      const command = this.commandOf('X1');
       const runs = () => processes.look().find((p) => p.command.includes(command));
       if (end()) await this.expects('stopped', name, 'the end of its command', () => !runs(), () => `the window shows the end of its turn at ${end()!.at}, and process ${runs()?.pid}, the command of that turn, still runs 5 s later`, 5_000);
       say(`  The turn of "${name}" was stopped.`);
@@ -340,10 +349,10 @@ export class Runner {
 
   // The chats of this Mac that are open outside the app show only while a case needs it.
   private async whileFinding(work: () => Promise<void>): Promise<void> {
-    const { link, seen } = this.deps;
-    this.finding++;
+    const { link } = this.deps;
     try {
-      if (!seen.finding) await link.send({ type: 'set_show_open_chats', on: true });
+      // By the count, not by what the window heard: the "off" of the case before can still be on its way.
+      if (!this.finding++) await link.send({ type: 'set_show_open_chats', on: true });
       await work();
     } finally {
       if (!--this.finding) await link.send({ type: 'set_show_open_chats', on: false }).catch((err: unknown) => this.deps.say(`  The app still looks for open chats: ${messageOf(err)}`));
@@ -355,6 +364,10 @@ export class Runner {
 
   private order(id: string): Order {
     return this.deps.orders.find((o) => o.id === id)!;
+  }
+
+  private commandOf(id: string): string {
+    return this.order(id).does.flatMap((step) => ('run' in step ? [step.run] : []))[0]!;
   }
 
   private chat(name: string): Chat {

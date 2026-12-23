@@ -51,7 +51,9 @@ export const asksHim = (c: MapChat): boolean =>
   c.state === 'needs_permission' || c.state === 'asked_you' || !!c.screenWaits || !!c.openRequests?.length || !!c.needs?.length || asksThere(c);
 
 // It or an agent of it does something now.
-export const atWork = (c: MapChat): boolean => (c.state === 'starting' || c.state === 'working' || (rests(c) && agentsAtWork(c) > 0)) && !c.screenWaits && !asksThere(c);
+export const atWork = (c: MapChat): boolean => (c.state === 'starting' || c.state === 'working' || (rests(c) && agentsAtWork(c) > 0)) && !c.screenWaits && !c.asksTrust && !asksThere(c);
+// Its CLI starts: nothing came from it yet (`stepNow` in the engine).
+export const startsNow = (c: MapChat): boolean => c.state === 'starting' || (c.state === 'working' && c.step?.text === 'Starting');
 
 // Its CLI went away with him, and an older engine calls that a failure of its agents.
 const wasStopped = (c: MapChat, a: MapAgent): boolean => a.state === 'failed' && c.state === 'stopped' && !!c.stoppedAt && !!a.endedAt && a.endedAt >= c.stoppedAt;

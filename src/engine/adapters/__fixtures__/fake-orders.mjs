@@ -56,7 +56,25 @@ export function trustedIn(file, folder) {
   return { yes: all.includes(folder), keep: () => fs.appendFileSync(file, `${folder}\n`) }; // several of them write at once
 }
 
-export const PRINT_MS = 3_000; // so long a run with -p takes, at the least
+// The question about the folder, as the CLIs draw it. lines(at): its rows with the pointer on the option `at`. Resolves with
+// that option once Enter confirms it. dialog(key): takes the keys, one sign at a time. stuck: no arrow moves the pointer.
+export const chooseTrust = (at, last, lines, dialog, stuck = false) =>
+  new Promise((resolve) => {
+    const draw = () => process.stdout.write(`\x1b[2J\x1b[H${lines(at).join('\r\n').replaceAll(/(?<=\w,?) (?=\w)/g, '\x1b[1C')}\r\n`);
+    let arrow = '';
+    dialog((k) => {
+      arrow = k === '\x1b' ? k : arrow + k;
+      if (k === '\r') return resolve(at);
+      const to = at + ({ '\x1b[A': -1, '\x1b[B': 1 }[arrow] ?? 0);
+      if (stuck || to === at || to < 0 || to > last) return;
+      at = to;
+      draw();
+    });
+    draw();
+  });
+export const brokenAt = (cols, text) => text.match(new RegExp(`.{1,${cols}}`, 'g')).map((l) => l.trim()); // a long path goes on in the next row
+
+export const PRINT_MS = 300; // so long a run with -p takes, at the least: the app may never see its process
 
 /* ---------- agy's subagents, as 1.6.1 writes them ---------- */
 
@@ -95,4 +113,17 @@ export async function agyAgents(jobs, by, cliDir, log) {
       return works(id, job);
     }),
   );
+}
+
+// What `agy acp` lists: every session that somebody wrote to, in the folder it worked in. The real one keeps that elsewhere.
+const FOLDER = 'fake-folder';
+export const worksIn = (cliDir, session) => fs.writeFileSync(path.join(cliDir, 'brain', session, FOLDER), process.cwd());
+export function agySessions(cliDir) {
+  const brain = path.join(cliDir, 'brain');
+  return (fs.existsSync(brain) ? fs.readdirSync(brain) : []).flatMap((sessionId) => {
+    const [folder, log] = [path.join(brain, sessionId, FOLDER), path.join(brain, sessionId, '.system_generated/logs/transcript_full.jsonl')];
+    if (!fs.existsSync(folder)) return [];
+    const title = /<USER_REQUEST>\\n(.*?)\\n<\/USER_REQUEST>/.exec(fs.readFileSync(log, 'utf8'))?.[1];
+    return [{ sessionId, cwd: fs.readFileSync(folder, 'utf8'), title, updatedAt: fs.statSync(log).mtime.toISOString() }];
+  });
 }

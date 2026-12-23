@@ -16,7 +16,7 @@ export function MapStatesPage({ which }: { which: string }) {
   const [opened, setOpened] = useState<Thing | null>(null);
   const [model] = useState(() => new Model(day.app, day.transcripts));
   const open = (id: string) => setOpened({ kind: 'chat', id });
-  const acts: OverActs = { model, onOpenChat: open, onFullChat: open, onOpenAgent: open, onAnswer: pressed('answer'), onReply: pressed('reply'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules'), onRemove: pressed('remove'), onContinue: pressed('continue') };
+  const acts: OverActs = { model, onOpenChat: open, onFullChat: open, onOpenAgent: open, onAnswer: pressed('answer'), onReply: pressed('reply'), onTrust: pressed('trust'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules'), onRemove: pressed('remove'), onContinue: pressed('continue') };
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
       <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id, folded) => overChat(acts, id, folded)} wantsInShort={(id) => inShort(acts, id)}>

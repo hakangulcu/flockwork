@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import * as acp from '@agentclientprotocol/sdk';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { agyAgents, follow, ordersOf, shell, spent } from './fake-orders.mjs';
+import { agyAgents, agySessions, follow, ordersOf, shell, spent } from './fake-orders.mjs';
 
 const [scenarioPath, ...rawArgs] = process.argv.slice(2);
 const baseScenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
@@ -233,7 +233,7 @@ const app = acp
     const meta = scenario.tier ? { _meta: { antigravity: { tier: { name: scenario.tier } } } } : {};
     return { configOptions, ...meta };
   })
-  .onRequest('session/list', () => ({ sessions: scenario.sessions ?? [] }))
+  .onRequest('session/list', () => ({ sessions: scenario.sessions ?? (scenario.orders ? agySessions(path.join(process.env.HOME, '.gemini/antigravity-cli')) : []) }))
   .onRequest('session/set_config_option', async ({ params }) => {
     record({ kind: 'request', method: 'session/set_config_option', params });
     if (scenario.refuses === params.value) throw new acp.RequestError(-32603, `${params.value} is turned off by your organization`);

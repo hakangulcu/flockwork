@@ -1,7 +1,7 @@
 // Who is on the map: from the state of the app to chats, agents and talks. Whoever was there stays the same object and keeps his
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { STILL_READING } from '../../../model';
-import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
+import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import { OWN_REQUESTS, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, one, wide } from './model';
 import { clockOf } from '../../../calm/parts';
@@ -109,13 +109,14 @@ export function stateOf(m: Model, c: Chat): ChatState {
   }
   if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)), short: cap(usedUp('')) };
   if (c.now.quietSince) return { k: 'silent', text: silentFor(lasted(m.now - Date.parse(c.now.quietSince))), short: SILENT };
-  if (c.works) return { k: 'works', text: 'At work' };
+  if (c.works) return { k: 'works', text: startsNow(c.now) ? 'Starting' : 'At work' };
+  if (c.now.asksTrust) return { k: 'rests', text: 'Waits' };
   if (c.restarted !== null) return { k: 'rests', text: `Restarted ${when(m, c.restarted)}` };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };
   }
-  if (c.now.state !== 'stopped') return { k: 'rests', text: `Finished ${when(m, c.last)}` };
+  if (c.now.state !== 'stopped') return { k: 'rests', text: c.now.lastTurnAt || c.says.length ? `Finished ${when(m, c.last)}` : 'New' };
   const at = time(c.now.stoppedAt); // only he stops a chat so
   return at === null ? { k: 'rests', text: `Stopped ${when(m, c.last)}` } : { k: 'rests', text: `Stopped by you ${when(m, at)}`, short: `Stopped ${when(m, at)}` };
 }
@@ -155,8 +156,10 @@ function askedAt(lines: readonly TranscriptEvent[] = []): number | null {
 }
 // When it failed.
 export const failedAt = (c: Chat): number => time(c.now.words?.failed?.at ?? c.now.lastTurnAt) ?? c.born;
+// The question whether the project is trusted holds up all its chats: it comes before the others.
+const holdsMost = (c: Chat): number => Number(c.asks !== null && !!c.now.asksTrust);
 // Those who ask him, who waits longest first.
-export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1));
+export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => holdsMost(b) - holdsMost(a) || a.since - b.since || (a.id < b.id ? -1 : 1));
 
 // Nothing new for this map: only another project moved on, or a chat ran a command between two sentences.
 export function sameHere(was: Input, now: Input): boolean {
@@ -182,7 +185,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   // Work of long ago is older. Who stands there already stays.
   const all = works(app, project);
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || known.get(c.id)?.unread));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
   const older = new Set(rests.filter((w, i) => i >= WORKS - busy || (busy + i > 0 && now - Date.parse(w.lastAt) > RECENT)));
@@ -220,13 +223,13 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
       const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
-      c.says = says.length || !now1.step?.text ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
+      c.says = says.length || !now1.step?.text || startsNow(now1) ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
       const asked = c.asks !== null;
       c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
-      if (c.asks !== null) c.since = askedAt(transcripts[c.id]) ?? time(now1.needs?.[0]?.at ?? now1.step?.since ?? now1.lastTurnAt) ?? c.born;
+      if (c.asks !== null) c.since = time(now1.asksTrust?.since) ?? askedAt(transcripts[c.id]) ?? time(now1.needs?.[0]?.at ?? now1.step?.since ?? now1.lastTurnAt) ?? c.born;
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.byName) stand(m);
       c.works = !offline && atWork(now1);
@@ -254,7 +257,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   m.places = arranged?.places ?? m.places;
   // One looks first at who asks him, then at what failed, then where most goes on.
   const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
-  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || (a.asks !== null ? a.since - b.since : 0) || b.last - a.last)[0]?.id ?? null;
+  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || holdsMost(b) - holdsMost(a) || (a.asks !== null ? a.since - b.since : 0) || b.last - a.last)[0]?.id ?? null;
   if (chats.length) m.opened ??= now;
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
   inOrder(m);

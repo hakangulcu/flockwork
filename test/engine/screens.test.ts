@@ -164,7 +164,7 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   await begin(['A'], { trust: true });
   const began = Date.now();
   await send('hello');
-  await h.waitFor(() => h.chat('A').screenWaits?.includes('trust this folder'), 'the reason');
+  await h.waitFor(() => h.chat('A').asksTrust, 'the reason');
   expect(Date.now() - began).toBeLessThan(7_500); // as soon as the screen shows it
   const shown = h.events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : []));
   expect(h.chat('A').state).toBe('starting');
@@ -185,7 +185,8 @@ it('a CLI that is closed at its question before the start is stopped, and what w
   await send('hello');
   await h.waitFor(() => h.chat('A').screenWaits, 'the question');
   await keys('\x1b[B');
-  await keys('2');
+  await keys('\x1b[A');
+  await keys('\r'); // on "No, exit"
   await h.waitFor(() => !h.chat('A').runs && h.chat('A').state !== 'starting', 'the end');
   expect(h.chat('A')).toMatchObject({ state: 'stopped', screenWaits: null });
   const last = (await items()).at(-1)!.item;
@@ -194,7 +195,7 @@ it('a CLI that is closed at its question before the start is stopped, and what w
   expect(status('hello')).toBe('queued');
   await send('again');
   await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
-  await keys('\r');
+  await keys('\x1b[B\r');
   await until('both', async () => prompts().join().includes('hello') && prompts().join().includes('again'));
 });
 
@@ -206,7 +207,7 @@ it('a CLI that the app ends at the question before the start does not leave its 
   expect(h.chat('A')).toMatchObject({ state: 'idle', runs: null, screenWaits: null });
   await send('hello');
   await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
-  await keys('\r');
+  await keys('\x1b[B\r');
   await answered('done: hello');
 });
 

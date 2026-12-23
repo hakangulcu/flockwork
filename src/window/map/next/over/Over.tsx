@@ -8,9 +8,11 @@ import type { Chat, Id } from '../../../../shared/protocol';
 import { RequestButton } from '../../../components/AllowButton';
 import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
+import { Trust } from '../../../components/Trust';
 import { useCut } from '../../../components/useCut';
 import { AllowRead, WholeRequest, fits, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
+import { startsNow } from '../../../../shared/map-data';
 import { nameIn } from '../../../../shared/says';
 import { clean } from '../wings/text';
 import { foldedOf, lastSaid, overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
@@ -19,16 +21,20 @@ import './over.css';
 const told = new Map<Id, Answered>(); // by chat
 const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
 
+const requestOf = ({ pending, ask, trust }: Over): string | undefined => pending?.requestId ?? ask?.requestId ?? trust?.key;
+
 // For `wants` of the map; null: the chat simply works or rests. folded: only what it asks, to be opened at the side.
 export function overChat(acts: OverActs, id: Id, folded = false): ReactNode {
   const c = acts.model.chat(id);
   const over = c && overOf(acts, c);
+  const said = told.get(id);
   if (!over) {
+    // With his trust the question is gone at once, and its CLI starts only now.
+    if (said && c && said.of.startsWith('trust:') && startsNow(c) && stillTold(said, c, undefined, Date.now())) return <Told>{said.text}</Told>;
     told.delete(id);
     return null;
   }
-  const said = told.get(id);
-  const open = over.pending?.requestId ?? over.ask?.requestId;
+  const open = requestOf(over);
   if (said && !stillTold(said, c, open, Date.now())) told.delete(id);
   else if (said && !open) return <Told>{said.text}</Told>;
   if (folded && over.tone === 'asks')
@@ -58,7 +64,7 @@ const Note = ({ children }: { children: string }) => <p className="ov-note">{chi
 const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', silent: 'gives no sign', stopped: 'was stopped' };
 
 function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
-  const { tone, word, said, text, place, pending, facts, ask, of, beside, notes, presses, cut } = over;
+  const { tone, word, said, text, place, pending, facts, ask, trust, of, beside, notes, presses, cut } = over;
   const about = { place, facts };
   const reading = useRead(pending && { ...pending, about });
   const [question, unread] = useCut<HTMLParagraphElement>(text);
@@ -70,7 +76,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
     return () => clearTimeout(timer);
   }, [answer]);
   const says = (words: string, go: Press['go']) => {
-    const mine = { text: words, at: Date.now(), of: (pending ?? ask)!.requestId, state: c.state };
+    const mine = { text: words, at: Date.now(), of: requestOf(over)!, state: c.state };
     told.set(c.id, mine);
     setAnswer(words);
     void Promise.resolve(go()).then((ok) => {
@@ -86,10 +92,11 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
       {said && <Said old lines={1}>{said}</Said>}
       {word && <p className="ov-word">{word}</p>}
       {text && (
-        <p className={ask ? 'ov-text ov-question' : 'ov-text'} ref={question} title={unread ? text : undefined}>
+        <p className={ask ? 'ov-text ov-question' : c.screenWaits ? 'ov-text ov-all' : 'ov-text'} ref={question} title={unread ? text : undefined}>
           {text}
         </p>
       )}
+      {trust && <Trust ask={trust} acts="ov-acts" onTrust={() => says('Trust', () => acts.onTrust(trust))} onLook={() => acts.onOpenChat(c.id)} />}
       {pending && <WholeRequest first className="ov-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />}
       {notes.map((n) => (
         <Note key={n}>{n}</Note>

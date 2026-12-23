@@ -1,11 +1,11 @@
-// Invented days for the new Home (open the window with ?home=work, asks, back, calm or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
 import type { Account, AppState, Chat, ChatAgent, ChatWords, EngineEvent, Id, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'back', 'calm', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -91,6 +91,18 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
   chat('h-deleted', 'What happens to the number of a deleted order', { state: 'finished_unread', unread: true }, [you(66, 'What happens to the number of a deleted order?'), says(19, 'It is never used again.'), end(19)]);
   quiet();
   if (day === 'work') return make(57);
+  // Seven chats of three projects that he has not trusted yet: one question for each project.
+  if (day === 'trust') {
+    const asking = (min: number, name?: string): Partial<Chat> => ({ state: 'working', runs: 'screen', asksTrust: { since: ago(min), first: !!name }, ...(name ? { screenWaits: `Trust the project ${name}?` } : {}) });
+    chat('t-orders', 'Move orders to Postgres', { accountId: 'acc-personal', ...asking(4, 'web-shop') }, [you(4, 'Move the orders to Postgres.')]);
+    chat('t-release', 'Release text for 2.4', asking(3), [you(3, 'Write the release text for 2.4.')]);
+    chat('t-tables', 'Compare the old and the new tables', { accountId: 'acc-gemini', ...asking(2) }, [you(2, 'Compare the old and the new tables.')]);
+    chat('t-greeting', 'New greeting', { projectId: 'p-bot', ...asking(9, 'help-bot') }, [you(9, 'Write a new greeting.')]);
+    chat('t-tests', 'Why are the tests slow', { projectId: 'p-bot', accountId: 'acc-personal', ...asking(8) }, [you(8, 'Find out why the tests are slow.')]);
+    chat('t-logs', 'Shorter logs', { projectId: 'p-bot', ...asking(7) }, [you(7, 'Make the logs shorter.')]);
+    chat('t-scale', 'Scale a recipe to five people', { projectId: 'p-recipes', ...asking(1, 'recipe-box') }, [you(1, 'Scale the recipes to five people.')]);
+    return make(57);
+  }
 
   const waits: Line = [6, { type: 'question', requestId: 'q-returns', questions: [{ question: 'What shall I do with the 214 returns that have no country?', header: 'Returns', multiSelect: false, options: [{ label: 'Fill in the country of the order they belong to', description: 'The report is then complete' }, { label: 'Leave them out, and say so under the report', description: '' }] }] }];
   chat('h-returns', 'Find the 214 missing returns', { accountId: 'acc-personal', state: 'asked_you' }, [you(29, 'Find out why the returns report is short, but do not change anything yet.'), says(6.5, 'I found them. All 214 came in through the old return form, which did not ask for a country.'), waits]);

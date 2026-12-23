@@ -49,17 +49,15 @@ export function makeFakeMac(dir: string): FakeMac {
   };
 }
 
-// The user, at a window of their own: says yes to each folder once.
+// The user, at a window of their own: trusts each project once.
 export async function answerTrust(app: TestApp): Promise<() => void> {
   const link = new WindowLink(app);
   const asked = new Set<string>();
   link.on((e: EngineEvent) => {
     for (const c of e.type === 'chat' ? [e.chat] : e.type === 'snapshot' ? e.state.chats : []) {
-      if (!c.screenWaits?.includes('trust this folder')) asked.delete(c.id);
-      else if (!asked.has(c.id)) {
-        asked.add(c.id);
-        void link.send({ type: 'open_screen', chatId: c.id }).then(() => link.send({ type: 'type_screen', chatId: c.id, data: '\r' }));
-      }
+      if (!c.asksTrust || asked.has(c.projectId)) continue;
+      asked.add(c.projectId);
+      void link.send({ type: 'trust_project', projectId: c.projectId, on: true });
     }
   });
   await link.connect();
