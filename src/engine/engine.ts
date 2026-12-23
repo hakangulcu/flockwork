@@ -189,6 +189,7 @@ import { LostEnds } from './lost-ends.js';
 import { PeerMessages } from './peers.js';
 import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
+import { OnlyChatsBelow } from './only-chats-below.js';
 import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
@@ -456,6 +457,7 @@ export interface EngineOptions {
   now?: () => number;
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
+  onlyChatsBelow?: string; // the real test: of the chats outside the app only those that work below this folder (only-chats-below.ts)
   home?: string; // where repositories are looked for; default the user's home folder
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
@@ -528,6 +530,7 @@ export class Engine {
   private readonly grok: GrokGate;
   private readonly codex: CodexGate;
   private readonly adapters: Partial<Adapters>;
+  private readonly onlyBelow: OnlyChatsBelow | null;
   private readonly askWaitMs: number;
   private readonly geminiAskWaitMs: number;
   readonly askProgressMs: number;
@@ -641,7 +644,8 @@ export class Engine {
     this.store = options.store;
     this.grok = new GrokGate(options.grokFile ?? null, options.home ?? os.homedir());
     this.codex = new CodexGate(options.codexFile ?? null, options.home ?? os.homedir());
-    this.adapters = this.grok.guard(this.codex.guard(options.adapters)); // in this order: Codex's copies the adapters once
+    this.onlyBelow = options.onlyChatsBelow ? new OnlyChatsBelow(options.onlyChatsBelow) : null;
+    this.adapters = this.grok.guard(this.codex.guard(this.onlyBelow?.guard(options.adapters) ?? options.adapters)); // in this order: Codex's copies the adapters once
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
     this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
     this.askProgressMs = options.askProgressMs ?? ASK_PROGRESS_MS;
@@ -804,7 +808,8 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
-    const claudeApp = new ClaudeApp(this.home, this.store);
+    // Its records, and the files that LostEnds looks into, are of all folders: a real test goes without both.
+    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
     const holds = (sessionId: string) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId);
     const closed = new ClosedChats({
@@ -846,7 +851,7 @@ export class Engine {
         home: this.home,
         store: this.store,
         now: () => this.now(),
-        on: () => this.showOpenChats,
+        on: () => this.showOpenChats && !this.onlyBelow,
         accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
         holds,
         open: (msgId) => this.peers.isOpen(msgId),
@@ -9003,13 +9008,15 @@ export class Engine {
         this.saveMap(project);
         return null;
       }
-      case 'list_repos':
-        return findRepos({
+      case 'list_repos': {
+        const repos = await findRepos({
           home: this.home,
           worktrees: this.worktreesDir,
           chats: [...this.accounts.values()].map((a) => async () => (await this.adapters[a.provider]?.listExisting(a)) ?? []),
           projects: [...this.projects.values(), ...this.removedProjects.values()].filter((p) => !p.found || p.removedAt),
         });
+        return repos.filter((r) => this.onlyBelow?.has(r.path) ?? true);
+      }
       case 'remove_project':
         await this.removeProject(this.project(cmd.projectId));
         return null;

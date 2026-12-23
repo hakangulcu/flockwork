@@ -248,5 +248,11 @@ export function appTool(call: Pick<Call, 'name' | 'input'>): { tool: string; inp
   return tool ? { tool, input: call.input } : null;
 }
 
+// The chat that a call of the app's tool opened: its id.
+export const openedBy = (call: Call): string | null => (appTool(call)?.tool === 'open_chat' ? (/Opened "[^]*?" \(id ([\w-]+)\)/.exec(call.result ?? '')?.[1] ?? null) : null);
+
+// How many subagents chats started themselves for these orders, without those that a subagent started.
+export const agentsFor = (sessions: FileSession[], orders: { id: string }[]): number => sessions.flatMap((s) => s.agents).filter((a) => !a.parentId && orders.some((o) => o.id === a.order)).length;
+
 // The ids of agy chats that a command of one of these chats started: agy prints them.
 export const startedIds = (sessions: FileSession[]): string[] => sessions.flatMap((s) => s.calls.flatMap((c) => [...(c.result ?? '').matchAll(/"conversation_id"\s*:\s*"([\w-]+)"/g)].map((m) => m[1]!)));

@@ -6,17 +6,26 @@ import type { Brake } from './brake.js';
 import { ordersOf } from './plan.js';
 import { Runner, type RunnerDeps } from './runner.js';
 
-function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown) {
+// goes: the orders that may go out; without it, all but the one in a terminal, which would be a real one.
+function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes = (id: string) => id !== 'O1', agentsOf: RunnerDeps['agentsOf'] = () => 2) {
   const seen = new Seen();
   const sent: WindowCommandBody[] = [];
-  const link = { on() {}, send: async (command: WindowCommandBody) => (sent.push(command), answer(command, seen)) };
+  const listeners: (() => void)[] = [];
+  const link = {
+    on: (l: () => void) => listeners.push(l),
+    send: async (command: WindowCommandBody) => {
+      sent.push(command);
+      const said = answer(command, seen);
+      for (const l of listeners) l();
+      return said;
+    },
+  };
   const processes = { look: () => [], end: vi.fn(async () => ({ forced: ['process 7: claude'], left: [] })) };
   const accounts = Object.fromEntries(['claude1', 'claude2', 'gemini', 'limited'].map((id) => [id, { id, provider: id === 'gemini' ? 'gemini' : 'claude' }]));
   const repos = Object.fromEntries(['lib', 'texts', 'tool'].map((id) => [id, { name: id, path: `/${id}` }]));
   const models = { claude: { id: 'haiku', effort: null }, gemini: { id: 'helium', effort: null } };
-  // The chat in a terminal would be a real one.
-  const brake = { over: () => null, take: ({ id }: { id: string }) => { if (id === 'O1') throw new Error('not here'); } } as unknown as Brake;
-  const deps = { app: { engine: { pid: 1 }, url: '' }, link, seen, processes, accounts, repos, models, brake, orders: ordersOf({ claude: 'haiku', gemini: 'helium' }, null, true), env: {}, home: '/', orderMs: 200, stopMs: 1_000, say() {} };
+  const brake = { over: () => null, take: ({ id }: { id: string }) => { if (!goes(id)) throw new Error('not here'); } } as unknown as Brake;
+  const deps = { app: { engine: { pid: 1 }, url: '' }, link, seen, processes, accounts, repos, models, brake, orders: ordersOf({ models, names: { claude1: 'One', claude2: 'Two', gemini: 'Gemini', limited: 'Limited' }, geminiHome: null, fake: true }), agentsOf, env: {}, home: '/', orderMs: 200, stopMs: 1_000, say() {} };
   return { seen, sent, processes, runner: new Runner(deps as unknown as RunnerDeps) };
 }
 const chat = (id: string, more: Partial<Chat>): Chat => ({ id, name: id, state: 'idle', runs: 'screen', ...more }) as Chat;
@@ -64,4 +73,28 @@ it('an order that is given up stops its chat and the one that works on what it g
   // No order is left at work: after its last one, each chat got a stop.
   for (const { to } of runner.sent.map((x) => x.order)) expect(steps.lastIndexOf(`stop ${to}`)).toBeGreaterThan(steps.findLastIndex((s) => /^[A-Z]\d /.test(s) && s.endsWith(` ${to}`)));
   expect([...runner.cut]).toEqual(expect.arrayContaining(['S1', 'P1', 'P2', 'K1', 'R1']));
+});
+
+it('a chat that a chat opened on another model, or that nobody asked for, is stopped until it rests; a master or a chat that did nothing gets its order once more', async () => {
+  const { seen, sent, runner } = setUp(
+    (command, { chats }) => {
+      const put = (id: string, more: Partial<Chat>) => void chats.set(id, { ...(chats.get(id) ?? chat(id, { model: 'haiku' })), ...more });
+      if (command.type === 'open_chat') return put(command.name, {}), chats.get(command.name);
+      if (command.type === 'stop_chat') return put(command.chatId, chats.get(command.chatId)!.state === 'starting' ? { state: 'working' } : { state: 'stopped', runs: null });
+      if (command.type !== 'send') return { id: 'x' };
+      seen.has(command.chatId, [{ type: 'user_text', text: command.text }, { type: 'turn_end' }].map((item, i) => ({ chatId: command.chatId, seq: (seen.rows.get(command.chatId)?.length ?? 0) + i + 1, at: '', item }) as never));
+      const opens = (name: string, more: Partial<Chat> = {}) => put(name, { parentId: command.chatId, openReason: 'asked', ...more });
+      if (command.text.startsWith('Order N1.')) opens('Texts notes', { asksTrust: { since: '', first: true }, screenWaits: 'Trust it?' }), opens('Texts editor', { model: 'opus', state: 'starting' }), opens('Texts more', { state: 'working' });
+    },
+    (id) => ['S2', 'S5', 'N1', 'N7'].includes(id) || /^[AB]/.test(id),
+    (order) => (order.id === 'S5' ? 0 : 2),
+  );
+  await runner.run();
+  const stops = sent.flatMap((c) => (c.type === 'stop_chat' ? [c.chatId] : []));
+  expect(stops.sort()).toEqual(['Texts editor', 'Texts editor', 'Texts more']);
+  expect([...runner.refused]).toEqual([['Texts editor', 'it was opened on the model opus, and haiku was planned'], ['Texts more', 'a chat opened it, and nobody had asked for it']]);
+  expect(runner.faults).toMatchObject([{ chat: 'Texts notes', proof: 'the user has trusted its project, and it asks him again: Trust it?' }]);
+  const orders = runner.sent.map((x) => x.order);
+  expect(orders.flatMap((o) => o.again ?? [])).toEqual(['S5', 'N7']);
+  expect(seen.chats.get('Texts notes')!.state).toBe('idle');
 });

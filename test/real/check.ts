@@ -3,10 +3,10 @@
 // answer. A fault names the chat, the time and what proves it.
 import type { Chat, Id, Message, TranscriptEvent } from '../../src/shared/protocol.js';
 import type { Seen, WindowView } from './app.js';
-import { appTool, orderIn, type Call, type FileSession, type Said } from './files.js';
+import { appTool, openedBy, orderIn, type Call, type FileSession, type Said } from './files.js';
 import { CHATS, type Order } from './plan.js';
 
-export type FaultKind = 'missing' | 'doubled' | 'wrong parent' | 'wrong state' | 'wrong account' | 'unanswered' | 'not in the files';
+export type FaultKind = 'missing' | 'doubled' | 'wrong parent' | 'wrong state' | 'wrong account' | 'wrong model' | 'wrong folder' | 'unanswered' | 'not in the files';
 export interface Fault {
   kind: FaultKind;
   what: string; // e.g. 'agent "Lines of add.js"'
@@ -71,6 +71,9 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     return first && sessions.find((x) => x !== s && x.calls.some((c) => !appTool(c) && ['Bash', 'run_command'].includes(c.name) && holds(String(c.input.command ?? c.input.CommandLine), first.text)));
   };
 
+  // The chats that a chat opened with the app's tool, and the calls that did it.
+  const opens = sessions.flatMap((s) => s.calls.flatMap((call) => (chatOf(s) && openedBy(call) ? [{ id: openedBy(call)!, by: chatOf(s)!, call }] : [])));
+
   /* chats: one for each session, on its account, under what started it, in the state its file ends in */
   for (const s of sessions) {
     const first = s.prompts[0];
@@ -97,15 +100,36 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       if (!chat || !now) continue;
       const caller = callerOf(s);
       const master = CHATS.find((c) => !chat.found && c.name === chat.name)?.master;
-      const parent = caller ? chatOf(caller) : master ? sent.find((x) => x.order.to === master)?.chatId : null;
+      const opener = opens.find((o) => o.id === id)?.by;
+      const parent = caller ? chatOf(caller) : opener ? opener : master ? sent.find((x) => x.order.to === master)?.chatId : null;
       if (chat.parentId !== (parent ?? null)) {
-        add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, ${caller ? 'the files' : 'the plan'} under ${parent ? `"${nameOf(parent)}"${caller ? ', whose command started it' : ''}` : 'nobody'}. ${proof}`);
+        add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, ${caller || opener ? 'the files' : 'the plan'} under ${parent ? `"${nameOf(parent)}"${caller ? ', whose command started it' : ''}` : 'nobody'}. ${proof}`);
       }
       const fits = chat.stoppedAt && chat.state === 'stopped' ? true : s.end === 'limit' ? chat.state === 'account_limit' : RESTS.includes(chat.state) || (s.end === 'cut' && ['crashed', 'stopped'].includes(chat.state));
       if (!fits) add('wrong state', 'chat', chat.name, lastOf(s)!.at, lastOf(s)!.order, `the map says "${chat.state}", the file ends with ${s.end === 'answer' ? 'its answer' : s.end === 'limit' ? 'the limit' : 'a turn that was cut'}: ${s.file}`);
       if (chat.found && (chat.openElsewhere || !chat.closedAt)) add('wrong state', 'chat', chat.name, lastOf(s)!.at, lastOf(s)!.order, 'the map says that it is still open, and its process has ended');
     }
   }
+
+  /* chats that a chat opened: there, as the call said, and each with one word of who opened it */
+  const told = window.messages.filter((m) => m.kind === 'open_chat');
+  for (const { id, by, call } of opens) {
+    const { name, account, model, reason } = appTool(call)!.input as Record<string, string | undefined>;
+    const [what, chat, master] = [`chat "${name}" that it opened`, chats.get(id), chats.get(by)];
+    const wrong = (kind: FaultKind, proof: string) => add(kind, what, nameOf(by), call.at, call.order, proof);
+    if (!chat) {
+      wrong('missing', `its call was answered with ${id}, and the map has no such chat`);
+      continue;
+    }
+    const on = window.state.accounts.find((a) => a.id === chat.accountId)?.name;
+    if (chat.name !== name?.trim()) wrong('wrong state', `the map calls it "${chat.name}"`);
+    if (account && !chat.moved && ![on?.toLowerCase(), chat.accountId].includes(account.trim().toLowerCase())) wrong('wrong account', `the call named "${account}", the map says "${on}"`);
+    if (model && chat.model !== model.trim()) wrong('wrong model', `the call named "${model}", the map says "${chat.model}"`);
+    if (chat.cwd !== master?.cwd) wrong('wrong folder', `it works in ${chat.cwd}, and the chat that opened it in ${master?.cwd}`);
+    const words = told.filter((m) => m.to === id);
+    if (words.length !== 1 || words[0]!.from !== by || chat.openReason !== reason) wrong(words.length > 1 ? 'doubled' : 'missing', `who opened it, and why: the map has ${words.length} messages of that, ${words.map((m) => `from "${nameOf(m.from)}"`).join(', ')}, and the reason "${chat.openReason}"`);
+  }
+  for (const m of told) if (ours.has(m.from) && !opens.some((o) => o.id === m.to)) add('not in the files', `chat "${nameOf(m.to)}" that it opened`, nameOf(m.from), m.at, null, `the map says so, and no call in its files did it: ${m.id}`);
 
   /* agents: each once, under the one that started it, and done when it gave its answer, stopped when somebody interrupted it */
   for (const s of sessions) {

@@ -73,6 +73,7 @@ async function main(): Promise<void> {
     adapters,
     accounts,
     log,
+    onlyChatsBelow: process.env.ORCHESTRATOR_ONLY_CHATS_BELOW,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
     addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),

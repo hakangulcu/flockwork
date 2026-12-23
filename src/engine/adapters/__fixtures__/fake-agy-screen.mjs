@@ -62,6 +62,8 @@ record({
 
 let session = arg('--conversation') ?? '';
 let level = /-(\w+)$/.exec(arg('--model'))[1];
+// With orders it says the model it was started with: gemini-helium-low is Gemini Helium.
+const called = scenario.orders ? arg('--model').split('-').slice(0, -1).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') : scenario.claude ? 'Claude Opus 5' : 'Gemini Neon';
 const MODES = ['default', 'accept-edits', 'auto', 'plan'];
 let mode = arg('--mode') ?? 'default';
 let step = 0;
@@ -88,7 +90,7 @@ const title = () =>
       conversation_id: session,
       agent_state: agent,
       ...(asking ? { tool_confirmation_pending: true } : {}),
-      model: stale ? { id: 'Another (Neon)' } : { id: `${scenario.claude ? 'Claude Opus 5' : 'Gemini Neon'} (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
+      model: stale ? { id: 'Another (Neon)' } : { id: `${called} (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
       ...(stale || mode === 'default' ? {} : { cycle_mode: mode }),
       context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 3 } },
       task_count: tasks,

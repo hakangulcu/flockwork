@@ -13,7 +13,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { Account, ChatSearch, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import type { Account, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -1104,6 +1104,40 @@ it('names no chat for a message that a fork has too, also when the app has the f
   await looks();
   expect(h.engine.snapshot().messages.map((m) => m.to).sort()).toEqual(['not-found:builder', 'not-found:tester']);
   expect(chats().map((c) => c.name)).toEqual(['Planner']);
+});
+
+it('finds, lists and keeps only the chats that work below one folder when it is told so', async () => {
+  const [mine, company] = [repo('run/repos/texts'), repo('code/company')];
+  const beside = repo('run-company');
+  fs.symlinkSync(path.join(home, 'run'), path.join(home, 'link'));
+  fs.symlinkSync(company, path.join(home, 'run/repos/elsewhere'));
+  const [called, ghost] = ['c1c1c1c1-1111-4111-8111-111111111111', 'd2d2d2d2-2222-4222-8222-222222222222'];
+  session('s-mine', mine, 'Order O1');
+  session('s-open', company, 'The company plan');
+  session('s-beside', beside, 'The company beside');
+  session('s-linked', path.join(home, 'run/repos/elsewhere'), 'The company by a link');
+  session(called, company, 'The company called');
+  session(ghost, company, 'The company ghost');
+  write(fileOf(ghost, company), gets('1', 'Are you there?'));
+  // A chat of the run names one of the others in a command, and wrote to another.
+  write(fileOf('s-mine', mine), commands('k1', `claude -r ${called} -p "Go on"`), ...sends('1', 'ghost', 'Are you there?'));
+  write(fileOf(called, company), said(company, 'more', 'Go on'));
+  await open('s-open', company);
+  await open('s-beside', beside);
+  await open('s-linked', path.join(home, 'run/repos/elsewhere'));
+  await open('s-mine', mine);
+  await start({ onlyChatsBelow: path.join(home, 'link') });
+  await h.waitFor(() => h.chat('Order O1'), 'the chat of the run');
+  for (let i = 0; i < 4; i++) await newLooks();
+
+  const { projects, removedChats } = h.engine.snapshot();
+  expect([...chats(), ...removedChats].map((c) => [c.name, c.called ?? []])).toEqual([['Order O1', []]]);
+  expect(projects.map((p) => p.name)).toEqual(['texts']);
+  expect((await h.cmd<ExistingChat[]>({ type: 'list_existing_chats' })).map((e) => e.title)).toEqual(['Order O1']);
+  expect((await h.cmd<RepoEntry[]>({ type: 'list_repos' })).map((r) => r.name)).toEqual(['texts']);
+  const kept = fs.readdirSync(h.dataDir).filter((f) => f.includes('.db')).map((f) => fs.readFileSync(path.join(h.dataDir, f), 'latin1')).join('');
+  expect(kept).toContain('Order O1');
+  expect(kept.match(/.{0,40}company.{0,40}/i)?.[0]).toBeUndefined();
 });
 
 it('keeps one message when a fork of its sender is read before the other chat turns up, and after', async () => {

@@ -19,7 +19,7 @@ const bridge = (): OrchestratorBridge => {
     throw new Error('Not in the real test.');
   };
   return {
-    times: undefined,
+    times: 'en-GB', // the browser would write days and months in the language of the Mac
     connection: async () => {
       for (;;) {
         const now = (await (await fetch('/connection')).json()) as ConnectionInfo | null;
@@ -58,11 +58,17 @@ export class TestApp {
   onLost = () => {}; // the engine ended, and nobody told it to
   private server: Server | null = null;
 
+  readonly dataDir: string;
+  readonly worktrees: string;
+
+  // dir: the run's own folder.
   constructor(
-    readonly dataDir: string,
-    readonly worktrees: string,
+    private readonly dir: string,
     private readonly env: NodeJS.ProcessEnv,
-  ) {}
+  ) {
+    this.dataDir = path.join(dir, 'app');
+    this.worktrees = path.join(dir, 'worktrees');
+  }
 
   async start(): Promise<void> {
     if (!fs.existsSync(path.join(DIST, 'engine/main.js')) || !fs.existsSync(path.join(DIST, 'window/index.html'))) throw new Error('The app is not built: run npm run build.');
@@ -91,7 +97,8 @@ export class TestApp {
       cwd: this.dataDir,
       detached: true, // Ctrl+C is for the script, which then stops the chats and still checks
       stdio: ['pipe', 'pipe', log], // it ends when this process ends, however that happens
-      env: { ...this.env, ORCHESTRATOR_DATA_DIR: this.dataDir, ORCHESTRATOR_WORKTREES_DIR: this.worktrees, ORCHESTRATOR_ALLOWED_ORIGINS: this.url },
+      // Of the user's own open chats it shows and keeps nothing.
+      env: { ...this.env, ORCHESTRATOR_DATA_DIR: this.dataDir, ORCHESTRATOR_WORKTREES_DIR: this.worktrees, ORCHESTRATOR_ONLY_CHATS_BELOW: this.dir, ORCHESTRATOR_ALLOWED_ORIGINS: this.url },
     });
     fs.closeSync(log);
     this.engine = engine;
@@ -140,6 +147,7 @@ export class Seen {
   readonly twice: { chatId: Id; agent: ChatAgent; at: string }[] = []; // one agent two times in one list
   readonly turns = new Map<Id, number>(); // that ended
   readonly rows = new Map<Id, TranscriptEvent[]>();
+  readonly trusts = new Set<string>(); // each time that the user said that he trusts a project
 
   event(e: EngineEvent): void {
     if (e.type === 'snapshot') {
@@ -154,6 +162,8 @@ export class Seen {
     } else if (e.type === 'agents') {
       const c = this.chats.get(e.chatId);
       if (c) this.event({ type: 'chat', chat: { ...c, agents: [...new Map([...(c.agents ?? []), ...e.agents].map((a) => [a.id, a])).values()] } });
+    } else if (e.type === 'project') {
+      if (e.project.trusted) this.trusts.add(`${e.project.id} ${e.project.trusted.at}`);
     } else if (e.type === 'message') this.messages.set(e.message.id, e.message);
     else if (e.type === 'limits') this.limits.set(e.limits.accountId, e.limits);
     else if (e.type === 'transcript') {
