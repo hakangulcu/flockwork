@@ -147,6 +147,7 @@ export class Seen {
   readonly twice: { chatId: Id; agent: ChatAgent; at: string }[] = []; // one agent two times in one list
   readonly turns = new Map<Id, number>(); // that ended
   readonly rows = new Map<Id, TranscriptEvent[]>();
+  readonly trusts = new Set<string>(); // each time that the user said that he trusts a project
 
   event(e: EngineEvent): void {
     if (e.type === 'snapshot') {
@@ -161,6 +162,8 @@ export class Seen {
     } else if (e.type === 'agents') {
       const c = this.chats.get(e.chatId);
       if (c) this.event({ type: 'chat', chat: { ...c, agents: [...new Map([...(c.agents ?? []), ...e.agents].map((a) => [a.id, a])).values()] } });
+    } else if (e.type === 'project') {
+      if (e.project.trusted) this.trusts.add(`${e.project.id} ${e.project.trusted.at}`);
     } else if (e.type === 'message') this.messages.set(e.message.id, e.message);
     else if (e.type === 'limits') this.limits.set(e.limits.accountId, e.limits);
     else if (e.type === 'transcript') {

@@ -48,6 +48,6 @@ it('counts the turns of the chats in a terminal and by a command, and those that
   const said = (order: string | null) => ({ text: '', at: '', order });
   const session = (prompts: string[], wakes: string[] = []) => ({ prompts: prompts.map(said), wakes: wakes.map(said) }) as unknown as FileSession;
   const files = [session(['S4'], ['S4', 'S4']), session(['O1']), session(['O2']), session(['P2'])];
-  const turns = turnsIn(() => files, ordersOf({ claude: 'haiku', gemini: 'helium' }, null, true))();
+  const turns = turnsIn(() => files, ordersOf({ models: { claude: { id: 'haiku', effort: null }, gemini: { id: 'helium', effort: null } }, names: { claude1: 'One', claude2: 'Two', gemini: 'Gemini', limited: 'Limited' }, geminiHome: null, fake: true }))();
   expect([...turns]).toEqual([['S4', 3], ['O1', 2], ['P1', 1]]);
 });

@@ -1,19 +1,41 @@
 // What came of each case, as a table, and what the run leaves on this Mac.
 import path from 'node:path';
 import type { Fault, Truth } from './check.js';
-import { appTool, type FileSession, type Tokens } from './files.js';
-import { CASES, CHATS, type AgentJob, type CaseId, type Order } from './plan.js';
+import { agentsFor, appTool, openedBy, type FileSession, type Tokens } from './files.js';
+import { CASES, CHATS, LEAST_AGENTS, type AgentJob, type CaseId, type Order } from './plan.js';
 
 // What the CLIs' files do not show, though the case needs it: the model did something else, or it never came to it.
 export function notDone(id: CaseId, orders: Order[], { sessions, accounts }: Truth): string[] {
   const own = orders.filter((o) => o.case === id);
+  const againOf = (o: Order) => orders.find((x) => x.again === o.id);
   const has = (o: Order) => sessions.some((s) => s.prompts.some((p) => p.order === o.id) || s.calls.some((c) => appTool(c) && c.result?.includes(`Order ${o.id}.`))); // a question can come as the result of a tool of the app's
-  const out = own.filter((o) => !has(o)).map((o) => `order ${o.id} reached no chat`);
+  const out = own.filter((o) => !o.again && !has(o)).map((o) => `order ${o.id} reached no chat`);
   const agents = sessions.flatMap((s) => s.agents.map((a) => ({ ...a, depth: depthIn(s, a.id) }))).filter((a) => own.some((o) => o.id === a.order));
-  const wanted = own.reduce((n, o) => n + o.does.reduce((m, step) => m + ('agents' in step ? count(step.agents) : 0), 0), 0);
-  if (agents.length < wanted) out.push(`${agents.length} of ${wanted} subagents were started`);
+  // What its order did not bring, the stricter one may have.
+  const counts = own.filter((o) => !o.again).map((o) => {
+    const wanted = o.does.reduce((m, step) => m + ('agents' in step ? count(step.agents) : 0), 0);
+    return { wanted, got: Math.min(wanted, sessions.flatMap((s) => s.agents).filter((a) => a.order === o.id || (a.order && a.order === againOf(o)?.id)).length) };
+  });
+  const [wanted, got] = [counts.reduce((n, c) => n + c.wanted, 0), counts.reduce((n, c) => n + c.got, 0)];
+  if (got < wanted) out.push(`${got} of ${wanted} subagents were started`);
   const of = (order: string) => sessions.filter((s) => s.prompts.some((p) => p.order === order));
-  if (id === 'start' && new Set(sessions.filter((s) => s.prompts.length).map((s) => s.sessionId)).size < CHATS.length) out.push('not all ten chats worked');
+  if (id === 'agents') {
+    for (const c of CHATS) {
+      const order = orders.find((o) => o.to === c.name && !o.again && o.does.some((step) => 'agents' in step))!;
+      const n = agentsFor(sessions, [order, againOf(order)!]);
+      if (n < LEAST_AGENTS) out.push(`"${c.name}" started ${n || 'none'}`);
+    }
+  }
+  if (id === 'opens') {
+    const mine = new Set(own.map((o) => o.id));
+    const calls = sessions.flatMap((s) => s.calls).flatMap((c) => (c.order && mine.has(c.order) && openedBy(c) ? [appTool(c)!.input] : []));
+    for (const { open, by } of own.filter((o) => !o.again).flatMap((o) => o.does.flatMap((step) => ('open' in step ? [{ open: step.open, by: o.to }] : [])))) {
+      const call = calls.find((x) => x.name === open.name);
+      const other = call && (['account', 'model', 'effort'] as const).filter((k) => String(call[k] ?? '').toLowerCase() !== (open[k] ?? '').toLowerCase());
+      if (!call) out.push(`"${by}" did not open "${open.name}"`);
+      else if (other?.length) out.push(`"${by}" opened "${open.name}" with ${other.map((k) => `the ${k} ${call[k] ?? 'left out'}`).join(' and ')}`);
+    }
+  }
   if (id === 'levels' && Math.max(0, ...agents.map((a) => a.depth)) < 3) out.push('no subagent stood three levels deep');
   if (id === 'behind' && !sessions.some((s) => s.wakes.some((w) => own.some((o) => o.id === w.order)))) out.push('no report of a subagent woke its chat');
   if (id === 'many' && !sessions.some((s) => s.calls.some((c) => appTool(c)?.tool === 'ask_many' && c.order === 'M1'))) out.push('ask_many was not used');

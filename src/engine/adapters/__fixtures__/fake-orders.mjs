@@ -1,7 +1,7 @@
 // What both fakes on a screen do when their scenario names a file of orders (test/real/): a prompt that names one, such as
 // "Order S1", is done step by step, with the tools, subagents and commands that a real chat would use for it.
 // The file: { "<id>": { does: [step, ...], says: the reply } }. A step is { ask: { chat, message } }, { askMany: [{ chat, message },
-// ...] }, { agents: [{ name, prompt, agents?, waits? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
+// ...] }, { open: { name, account, model, effort?, purpose } }, { agents: [{ name, prompt, agents?, waits? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
 // the background), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
 // or { write: { file, text } }.
 import { spawn } from 'node:child_process';
@@ -27,6 +27,7 @@ export async function follow(order, cli, orderIn) {
     }
   };
   for (const step of order.does) {
+    if (step.open) await call('open_chat', { ...step.open, reason: 'The user asked for it.', summary: `Opens ${step.open.name}` });
     if (step.ask) await call('ask', { ...step.ask, ...why });
     if (step.askMany) await call('ask_many', { asks: step.askMany.map((a) => ({ ...a, ...why })) });
     if (step.agents && (await cli.agents(step.agents)) === true) return 'I wait for them.'; // it says the rest when they have reported

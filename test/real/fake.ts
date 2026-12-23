@@ -8,6 +8,8 @@ import type { Order } from './plan.js';
 
 const FIXTURES = path.resolve(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
 
+const LEFT_OUT = ['S5', 'N7']; // one starts no subagents, and one opens no chat
+
 export interface FakeMac {
   home: string;
   accountsFile: string;
@@ -45,7 +47,8 @@ export function makeFakeMac(dir: string): FakeMac {
     home: dir,
     accountsFile,
     bin: at('bin'),
-    setOrders: (orders) => fs.writeFileSync(common.orders, JSON.stringify(Object.fromEntries(orders.map(({ id, does, says }) => [id, { does, says }])))),
+    // As a real model may, two leave out what they have to do, until they are told once more.
+    setOrders: (orders) => fs.writeFileSync(common.orders, JSON.stringify(Object.fromEntries(orders.map(({ id, does, says }) => [id, { does: LEFT_OUT.includes(id) ? [] : does, says }])))),
   };
 }
 

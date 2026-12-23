@@ -1,6 +1,6 @@
 # The real test
 
-For people who change the code. `npm test` uses fake CLIs. This test uses the real ones: ten chats on the cheapest models do small jobs in three small repositories, and at the end a check says whether the app showed the truth. It spends the limits of your accounts, so nothing runs it but you.
+For people who change the code. `npm test` uses fake CLIs. This test uses the real ones: fifteen chats on the cheapest models do small jobs in three small repositories, and at the end a check says whether the app showed the truth. It spends the limits of your accounts, so nothing runs it but you.
 
 ```bash
 npm run real-test -- --fake --dir ~/orchestrator-real-test-1                             # the whole of it with fake CLIs: no account, no quota
@@ -11,7 +11,7 @@ The accounts file names two Claude accounts and one Gemini account, by name and 
 
 ```json
 [
-  { "name": "Claude", "provider": "claude", "configDir": null },
+  { "name": "Claude Work", "provider": "claude", "configDir": null },
   { "name": "Claude Personal", "provider": "claude", "configDir": "~/.claude-personal" },
   { "name": "Gemini", "provider": "gemini", "configDir": null }
 ]
@@ -21,8 +21,11 @@ The accounts file names two Claude accounts and one Gemini account, by name and 
 - **An app of its own.** It starts the built engine on a data folder inside `--dir`, with a window at an address that it prints.
 - **Your running app** gets nothing from the test, but it looks for open chats by itself. So it shows the Claude chats of this run and their folders too, and keeps them in its data. If you do not want that, switch "Chats that are open in your terminals show here" off in it for the time, or quit it.
 - **You press `Trust` once for each project**, three times and all at the beginning, in that window. The test names the chats that wait and never presses it for you.
-- **Turns.** The plan needs about 41. Claude Code starts subagents in the background by itself, and each report then wakes the chat for a turn more. One case keeps that, because it is what users have; the other orders ask for `run_in_background: false`. If the model ignores that everywhere, the run takes about 78 turns. The table counts the turns that a report woke.
-- **The brake.** At most 85 turns (`--turns`), counted from the CLIs' files, so with the chats in the terminal and by a command. And at most 8 points of any limit more than at the start (`--points`), whatever used them: the Gemini chats alone may take 3 to 5. Both are checked before each order and all the time between. A reading of the limits that is older than 11 minutes while chats work also stops the run. At the brake all chats stop. Ctrl+C does the same. No order goes out twice. In a run that was stopped, the check does not judge what is missing from the last 15 seconds before the stop.
+- **Fifteen chats, five in each project**: five on each Claude account, four on Gemini, one on the made-up account. The script opens ten. Three of them, one on each account, are told to open the other five with the app's tool `open_chat`, with the account, the model and the effort in their order. They give each its first job and wait for the answer. A chat that comes on another model than planned, or that nobody asked for, is stopped at once, and the report names it.
+- **Every chat starts at least two subagents**, and in five chats, on all three accounts, subagents start subagents. A model cannot be forced to. So the script looks in the CLIs' files, and a chat that started fewer than two gets that part of its order once more, in stricter words. So does a master that opened no chat. What is still missing then, the table names.
+- **Trust again.** The five start in projects that you have trusted by then, two of them on an account that is new in that folder. If one asks you, that is a fault.
+- **Turns.** The plan needs about 57. Claude Code starts subagents in the background by itself, and each report then wakes the chat for a turn more. One case keeps that, because it is what users have; the other orders ask for `run_in_background: false`. If the model ignores that everywhere, the run takes about 95 turns. The table counts the turns that a report woke.
+- **The brake.** At most 110 turns (`--turns`), counted from the CLIs' files, so with the chats in the terminal and by a command. And at most 18 points of any limit more than at the start (`--points`), whatever used them: the Gemini chats alone may take 9 to 15. Both are checked before each order and all the time between. A reading of the limits that is older than 11 minutes while chats work also stops the run. At the brake all chats stop. Ctrl+C does the same. No order goes out twice. In a run that was stopped, the check does not judge what is missing from the last 15 seconds before the stop.
 - **A stop in the middle.** "Lib reader" stands under "Lib lead". While a command of 95 seconds runs in it, the script writes to it as you, and then "Lib lead" ends its turn with the app's tool `interrupt`. The command must end within seconds, your message must be answered once, in the next turn, and nothing of the stopped order may go on, neither on the map nor in the CLI's file.
 - **An order that takes longer than 10 minutes** is given up: its chat is stopped, and the case is "not done".
 - **The limit is made up.** One Claude account is a folder inside `--dir` whose settings send its CLI to a small server of the test, which answers as at a limit. The chat then goes on under your first Claude account.
@@ -32,15 +35,15 @@ The accounts file names two Claude accounts and one Gemini account, by name and 
 
 While it looks for the chat that runs in a plain terminal, its app finds, shows and keeps only chats that work in a folder below `--dir`. Your other open chats are not in its window, its lists or its data (`ORCHESTRATOR_ONLY_CHATS_BELOW`, which only this test sets).
 
-What it costs, from the number of steps (the fake run counts them) and the tokens of earlier small runs. The real test itself was not measured yet:
+What it costs with fifteen chats. The turns and subagents are those of the fake run, without the two orders that it has to give twice on purpose, in brackets those of the plan with ten chats before. The tokens of the Claude accounts are what the real run with ten chats of 23 December used, raised as the fake run's count rose:
 
 | Account | Turns | Subagents | Tokens | About |
 | --- | --- | --- | --- | --- |
-| First Claude account (Haiku) | 23 | 23 | 2 to 3.5 million, most of them read again from the cache | $0.10 to $0.20 at list price |
-| Second Claude account (Haiku) | 10 | 24 | 1.5 to 3 million, the same | $0.10 to $0.20 at list price |
-| Gemini (Helium, low) | 6 | 2 | 0.25 to 0.4 million | $0.40 to $0.60 at list price, 3 to 5 % of a 5-hour limit |
+| First Claude account (Haiku) | 27 (23) | 34 (23) | 3.5 to 5 million (3), most of them read again from the cache | $0.20 to $0.30 at list price |
+| Second Claude account (Haiku) | 12 (10) | 28 (24) | 2 to 3 million (1.8), the same | $0.10 to $0.15 at list price |
+| Gemini (Helium, low) | 8 (6) | 9 (2) | 0.7 to 1.2 million (0.25) | $1.10 to $1.80 at list price, 9 to 15 % of a 5-hour limit |
 
-If all subagents go to the background, each Claude account reads up to 4 million tokens, still for less than $0.20. What share of a Claude limit this is, nobody has measured.
+The share of the Gemini limit is an estimate from earlier small runs, and may be too high: in the run with ten chats its reading stayed at 0 %. If all subagents go to the background, each Claude account reads some more, mostly from the cache. What share of a Claude limit this is, nobody has measured.
 
 The code is in `test/real/`: the chats, their orders and the cases in `plan.ts`, the reader of the CLIs' files in `files.ts`, the comparison in `check.ts`.
 

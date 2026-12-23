@@ -9,10 +9,11 @@ import type { Seen, TestApp, WindowLink } from './app.js';
 import { BrakeHit, type Brake } from './brake.js';
 import { interruptsOf, turnEndAfter, type Fault, type Sent } from './check.js';
 import { claudeRoot, orderIn } from './files.js';
-import { CASES, CHATS, rootsOf, type CaseId, type Order, type RepoKey, type Slot } from './plan.js';
+import { CASES, CHATS, LEAST_AGENTS, providerOf, rootsOf, type CaseId, type Order, type RepoKey, type Slot } from './plan.js';
 import type { Processes } from './processes.js';
 import type { Repo } from './repos.js';
 
+const SHARED: CaseId[] = ['agents', 'opens']; // many chats have a part in these: one that fails keeps no other from its own
 const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'crashed', 'stopped', 'account_limit'];
 const ORDER_MS = 10 * 60_000; // an order that takes longer is given up
 const STOPPED = 'the run was stopped';
@@ -35,6 +36,7 @@ export interface RunnerDeps {
   env: NodeJS.ProcessEnv; // of a terminal of the user's
   home: string;
   processes: Processes;
+  agentsOf(order: Order): number; // the subagents that its chat started itself for it, as the CLIs' files have them
   orderMs?: number;
   stopMs?: number;
   say(line: string): void;
@@ -54,10 +56,15 @@ export class Runner {
   private opening = 0; // chats that the app was asked for and has not given yet
   readonly forced: string[] = []; // what only a signal ended
   private told = new Set<string>(); // what waits for the user, and was said
+  readonly refused = new Map<Id, string>(); // chats that a chat opened and nobody planned so: why each was stopped
+  private readonly stops = new Set<Id>(); // of these, on their way
+  private ready = false; // the chats that the script opens have started, so the user has trusted all projects
+  private readonly asked = new Set<Id>(); // chats that ask for his trust after that
 
   constructor(private readonly deps: RunnerDeps) {
     deps.link.on(() => {
       this.watch();
+      this.meetOpened();
       this.nameWaiting();
     });
   }
@@ -86,11 +93,15 @@ export class Runner {
       for (const id of Object.keys(CASES) as CaseId[]) this.failed.set(id, messageOf(err));
       return;
     }
-    const start = this.deps.orders.filter((o) => o.by === 'user' && ['start', 'levels', 'behind', 'limit'].includes(o.case));
-    await Promise.all(start.map((o) => this.part(o.case, () => this.give(o.id))));
+    const by = (ids: CaseId[]) => this.deps.orders.filter((o) => o.by === 'user' && !o.again && ids.includes(o.case));
+    await Promise.all(by(['start', 'levels', 'behind', 'limit']).map((o) => this.part(o.case, () => this.give(o.id)).then(() => this.part('agents', () => this.agents(o)))));
+    await Promise.all(by(['opens']).map((o) => this.part('opens', () => this.opens(o)).then(() => this.part('agents', async () => void (await Promise.all(this.givenOn(o).map((x) => this.agents(x))))))));
     await Promise.all([
-      this.part('accounts', () => this.give('P1')).then(() => this.part('many', () => this.give('M1'))).then(() => this.part('stopped', () => this.stopTurn())),
-      this.part('circle', () => this.give('C1')).then(() => this.part('gemini', () => this.whileFinding(() => this.command()))),
+      this.part('accounts', () => this.give('P1'))
+        .then(() => this.part('many', () => this.give('M1')))
+        .then(() => this.part('circle', () => this.give('C1')))
+        .then(() => this.part('stopped', () => this.stopTurn())),
+      this.part('gemini', () => this.whileFinding(() => this.command())),
       this.part('killed', () => this.kill()),
       this.part('terminal', () => this.whileFinding(() => this.terminal())),
     ]);
@@ -162,14 +173,14 @@ export class Runner {
   /* ---------- the cases ---------- */
 
   private async part(id: CaseId, work: () => Promise<void>): Promise<void> {
-    if (this.failed.has(id)) return;
+    if (this.failed.has(id) && !SHARED.includes(id)) return;
     const time = this.times.get(id) ?? { from: Date.now(), to: 0 };
     this.times.set(id, time);
     try {
       if (this.halted) throw new BrakeHit(STOPPED);
       await work();
     } catch (err) {
-      this.failed.set(id, messageOf(err));
+      this.failed.set(id, [...new Set([...(this.failed.get(id)?.split('; ') ?? []), messageOf(err)])].join('; '));
       if (!this.halted) this.deps.say(`  ${CASES[id]}: ${messageOf(err)}`);
       if (err instanceof BrakeHit) await this.halt(`The brake: ${err.message}`);
     }
@@ -193,12 +204,13 @@ export class Runner {
       text: '',
     };
     await link.send({ type: 'set_rules', rules });
-    const first = CHATS.filter((c, i) => CHATS.findIndex((x) => x.slot === c.slot && x.repo === c.repo) === i);
-    for (const [n, group] of [first, CHATS.filter((c) => !first.includes(c))].entries()) {
+    // The masters first: each asks whether its project is trusted, and that answer is for all that open in it later.
+    const own = CHATS.filter((c) => !c.opened);
+    for (const [n, group] of [own.filter((c) => !c.master), own.filter((c) => c.master)].entries()) {
       await Promise.all(
         group.map(async (c) => {
           if (this.halted) throw new BrakeHit(STOPPED);
-          const model = models[accounts[c.slot].provider as 'claude' | 'gemini'];
+          const model = models[providerOf(c.slot)];
           this.opening++;
           const chat = await link.send<Chat>({ type: 'open_chat', projectId: projects[c.repo].id, taskId: c.repo === 'lib' ? task.id : null, parentId: c.master ? this.ids.get(c.master)! : null, name: c.name, accountId: accounts[c.slot].id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) }).finally(() => this.opening--);
           this.ids.set(c.name, chat.id);
@@ -215,7 +227,63 @@ export class Runner {
         'the chats to start',
       );
     }
-    say('All ten chats are ready.\n');
+    this.ready = true;
+    say(`All ${own.length} chats are ready.\n`);
+  }
+
+  // Did the chat of this order start subagents? If not, it gets that part of the order once more.
+  private async agents(order: Order): Promise<void> {
+    if (this.cut.has(order.id) || !this.ids.has(order.to)) return;
+    const n = this.deps.agentsOf(order);
+    if (n < LEAST_AGENTS) await this.again(order, `started ${n || 'no'} subagent${n === 1 ? '' : 's'}`);
+  }
+
+  private async again(order: Order, why: string): Promise<void> {
+    this.deps.say(`  "${order.to}" ${why}: it gets its order once more.`);
+    await this.give(this.deps.orders.find((o) => o.again === order.id)!.id);
+  }
+
+  // A master opens chats, and gives each its first job.
+  private async opens(order: Order): Promise<void> {
+    await this.give(order.id);
+    const id = this.ids.get(order.to)!;
+    if (![...this.deps.seen.chats.values()].some((c) => c.openReason && c.parentId === id)) await this.again(order, 'opened no chat');
+    await Promise.all(this.givenOn(order).map(async (o) => this.ids.has(o.to) && this.rowsAfter(this.ids.get(o.to)!, o) && (await this.ends(o))));
+  }
+
+  private givenOn(order: Order): Order[] {
+    const roots = rootsOf(this.deps.orders);
+    return this.deps.orders.filter((o) => o.by === 'chat' && roots.get(o.id) === order.id);
+  }
+
+  // What the masters opened: a chat of the plan gets its place in it. Any other, and one on another model, is stopped before it
+  // spends more, and again until it rests. After that no chat can give it work.
+  private meetOpened(): void {
+    const { seen, link, models, say } = this.deps;
+    for (const c of seen.chats.values()) {
+      if (c.found) continue;
+      if (this.ready && (c.asksTrust || (c.openReason && c.screenWaits)) && !this.asked.has(c.id)) {
+        this.asked.add(c.id);
+        this.fault('opens', c.name, 'wrong state', `the user has trusted its project, and it asks him again: ${c.screenWaits ?? 'whether he trusts it'}`);
+      }
+      if (!c.openReason || this.ids.get(c.name) === c.id) continue;
+      const plan = CHATS.find((p) => p.opened && p.name === c.name && this.ids.get(p.master!) === c.parentId);
+      const model = plan && models[providerOf(plan.slot)].id;
+      if (plan && c.model === model) this.ids.set(c.name, c.id);
+      else if (!this.refused.has(c.id)) {
+        this.refused.set(c.id, plan ? `it was opened on the model ${c.model}, and ${model} was planned` : 'a chat opened it, and nobody had asked for it');
+        say(`  "${c.name}" is stopped: ${this.refused.get(c.id)}.`);
+      }
+      if (!this.refused.has(c.id) || this.stops.has(c.id) || (!c.runs && ['stopped', 'crashed'].includes(c.state))) continue;
+      this.stops.add(c.id);
+      void link
+        .send({ type: 'stop_chat', chatId: c.id })
+        .catch((err: unknown) => {
+          const line = `"${c.name}", which should not be there: ${messageOf(err)}`;
+          if (!this.notStopped.includes(line)) this.notStopped.push(line);
+        })
+        .finally(() => setTimeout(() => (this.stops.delete(c.id), this.meetOpened()), 300));
+    }
   }
 
   private async kill(): Promise<void> {
@@ -426,8 +494,7 @@ export class Runner {
       await this.until(look, this.deps.orderMs ?? ORDER_MS, what);
     } catch (err) {
       if (err instanceof BrakeHit) throw err;
-      const roots = rootsOf(this.deps.orders);
-      const own = this.deps.orders.filter((o) => roots.get(o.id) === order.id);
+      const own = [order, ...this.givenOn(order.again ? this.order(order.again) : order)];
       for (const o of own) this.cut.add(o.id);
       const latest = (id: Id) => this.deps.seen.rows.get(id)?.findLast(({ item }) => item.type === 'user_text' && orderIn(item.text))?.item;
       const at = own.flatMap((o) => {
