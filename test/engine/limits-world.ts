@@ -716,6 +716,14 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
     if (separate) engine.closeWalledAsks('One of the accounts is now kept separate.');
   }],
   [5, 'task rules', (w, luck) => void w.cmd({ type: 'set_rules', rules: { ...someRule(w, luck), scope: { level: 'task', taskId: 'task' } } })],
+  [5, 'night', (w) => {
+    // Night mode goes on or off, as in the window: older checkouts have no such thing, or start nothing for it.
+    const { engine } = w.life;
+    const on = !engine.snapshot().night?.since;
+    w.differs();
+    w.say(`Night mode goes ${on ? 'on' : 'off'}`);
+    void engine.handleCommand({ id: 'x', type: 'set_night_mode', on }, {} as never).catch((e: Error) => w.say(`Night mode fails: ${e.message}`));
+  }],
   [2, 'finish', (w) => {
     // As the end of a task does, with git left out.
     const task = theTask(w);
@@ -767,7 +775,7 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
   }],
   [26, 'soon', (w, luck, _name, n) => {
     // Another step, just when a chat hits a limit or its CLI is told to end: while the app looks for an account, or moves it.
-    const [, what, run] = luck.pick(STEPS.filter(([, x]) => ['send', 'typed', 'by a chat', 'stop', 'restart', 'move', 'fresh', 'model', 'rules', 'merge', 'wall', 'sign out', 'remove', 'interrupt', 'fill', 'terminal', 'separate', 'task rules', 'finish', 'team', 'hand over', 'remove account', 'read'].includes(x)));
+    const [, what, run] = luck.pick(STEPS.filter(([, x]) => ['send', 'typed', 'by a chat', 'stop', 'restart', 'move', 'fresh', 'model', 'rules', 'merge', 'wall', 'sign out', 'remove', 'interrupt', 'fill', 'terminal', 'separate', 'task rules', 'night', 'finish', 'team', 'hand over', 'remove account', 'read'].includes(x)));
     const ms = luck.pick([0, 1, 200, 1_200]);
     w.traps.push({
       at: luck.pick(['limit', 'limit', 'end'] as const),

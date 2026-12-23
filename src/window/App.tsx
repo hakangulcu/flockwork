@@ -63,7 +63,7 @@ import { always, forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, projectForNew, useTabOrder } from './state/tabs';
 import { useFolds } from './state/folds';
 import { NightDialog } from './components/NightMode';
-import { nightOn } from './night';
+import { nightOn, waitsForReset } from './night';
 import { useKept } from './projects/kept';
 import { NEXT } from './state/pages';
 import { tabOf, type Tab } from './state/tab';
@@ -415,8 +415,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
-  // Night mode keeps the Mac awake as long as a chat works.
-  const awake = !!model && !demo && nightOn(model) && (countOf(model).chats > 0 || model.chats.some((c) => c.state === 'starting' && !c.asksTrust && model.live(c)));
+  // Night mode keeps the Mac awake as long as a chat works, or waits for a reset that comes within hours.
+  const awake = !!model && !demo && nightOn(model) && (countOf(model).chats > 0 || waitsForReset(model) || model.chats.some((c) => c.state === 'starting' && !c.asksTrust && model.live(c)));
   useEffect(() => bridge?.setAwake(awake), [bridge, awake]);
   const turnNight = (on: boolean) => void run({ type: 'set_night_mode', on }).catch(() => {}); // run said why not
   const night = () => (model && nightOn(model) ? turnNight(false) : setDialog('night'));

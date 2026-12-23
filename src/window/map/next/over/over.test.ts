@@ -90,9 +90,11 @@ it('a chat whose CLI asks in its terminal says so, and its button leads into tha
   expect([wantsTerminal('s'), wantsTerminal('s')]).toEqual([true, false]); // the keys go there once
 });
 
-it('a chat at its limit says what is used up until when, and that it goes on by itself only where the rules let it', () => {
+it('a chat at its limit says what is used up until when, and that it goes on by itself only where the rules or Night mode let it', () => {
   const day = stateDay('limit', NOW);
   expect(actsOf(day).over('q')).toMatchObject({ tone: 'limit', text: expect.stringMatching(/^Gemini is used up until .+\. Write to it then: it does not start by itself\.$/), notes: ['One message waits for it.'] });
+  const night = { ...day, app: { ...day.app, night: { since: new Date(NOW).toISOString(), asks: 0, let: [] } } };
+  expect(actsOf(night).over('q').text).toMatch(/^Gemini is used up until .+\. It goes on by itself then\. The app must be open then\.$/); // on no other account
   day.app.rules = day.app.rules.map((r) => ({ ...r, handover: { mode: 'order', accounts: ['acc-work'] } }));
   const { did, over } = actsOf(day);
   expect(over('q').text).toMatch(/^Gemini is used up until .+\. It goes on by itself then, or sooner/);
