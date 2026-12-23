@@ -23,7 +23,7 @@ import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from '
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { recountRows } from './rows';
-import { forget } from './text';
+import { font, forget } from './text';
 import { calls, failedOnes, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
@@ -241,6 +241,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       run.current.shown = true;
       resized(m);
       if (m.sel && covered.current) show(m, m.sel, covered.current);
+      drawAgain();
       wake();
     });
     eye.observe(root.current!);
@@ -574,7 +575,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   /* ---------- what is HTML ---------- */
 
   const m = model.current;
-  const say = m ? topOf(m, counts) : null;
+  // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
+  const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';

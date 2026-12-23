@@ -2106,6 +2106,7 @@ it('chats whose names begin the same way are told apart: by names, in the size o
     expect([said(chats[i]!), said(chats[i]!).endsWith(end)]).toEqual([expect.anything(), true]);
     expect([short(chats[i]!), short(chats[i]!).endsWith(end)]).toEqual([expect.anything(), true]);
   }
+  expect([short(chats[1]!), short(chats[2]!)]).toEqual(['Fault hunt: find it in the importer', 'Fault hunt: reproduce']); // as the card writes it
   expect([said(chats[0]!), said(chats[5]!), short(chats[5]!)]).toEqual(['Fault hunt', 'Print', 'Print']); // that one is alone with its name
   fit(m);
   rest(m);
