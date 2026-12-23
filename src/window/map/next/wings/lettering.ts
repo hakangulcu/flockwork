@@ -9,7 +9,7 @@ import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
-import { elsewhere, half, inLine, hisX, hisY, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
+import { elsewhere, half, inLine, hisX, hisY, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
 
@@ -54,6 +54,7 @@ export interface Lettering {
   rooms: Hit[]; // where the words have a room, while they are drawn
   levels: Hit[]; // the line of a lead, while no words of that talk are drawn
   tips: Map<string, { t: Talk; last: Msg; at: readonly [number, number]; level?: readonly [number, number] }>; // where a talk whose words found no place says them when he points at it; level: from where to where the line of its lead is its own to press
+  orders: Map<string, { c: Chat; at: readonly [number, number] }>; // the same for an order of his without words
 }
 // own: in a room of its own, u px along it.
 interface Place {
@@ -141,7 +142,7 @@ function talkLines(m: Model): TalkLine[] {
     const [lead, hot] = [leadOf(t), isOn(t.key)];
     const all = talkCurves(m, a, b);
     // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
-    const passing = many && !t.now && !lead && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
+    const passing = many && !t.now && !lead && !inLine(m, a, b) && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
     if (passing && !hot && ![t.a.id, t.b.id].some(isOn)) continue;
     const shares = lead && newest.get(lead)! > t.last && all.length > 1 && !(t.a === lead ? t.b : t.a).away;
     out.push({ t, way: shares ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all, from: shown ? a : null, hot, lead, passing });
@@ -255,6 +256,12 @@ const titleOf = (m: Model, who: string, at: string, room: number): string[] => {
 const isAll = (title: readonly string[], who: string, at: string): boolean => title.length < 3 && title.join(' ') === `${who}, ${at}`;
 const oneRow = (m: Model, s: string, colour: Colour = 'ink3', weight = 400, y = 13): Row => ({ s, y, size: one(m, 'type-small'), weight, colour });
 
+// Words of an order stand beside this part only: beside the rest they would be read as those of another chat.
+const ownPart = (m: Model, c: Chat): Line => {
+  const way = leadCurves(m, c);
+  return lineOf(`own|${c.id}`, way.slice(ownFrom(way)));
+};
+
 // One of the two lies outside the window: who, as one says it beside the time of a message.
 function lies(known: Known, { from, to }: Msg): string | null {
   const [a, b] = [known.outs.has(from.id), known.outs.has(to.id)];
@@ -305,15 +312,17 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     const { order } = c;
     const id = `you|${c.id}`;
     const lines = kept(id, [order.at, order.text, Z, m.KF].join('|'), () => formsOf(m, order.text, 400, `You, ${when(m, order.at)}`, true, 'ink', ''));
-    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: wires.get(id), forms: lines, own: () => beforeCard(m, c) });
+    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c) });
   }
   return out.sort((p, q) => q.rank - p.rank || q.at - p.at);
 
   // What he told it last, on the level part of the line before its card.
   function* beforeCard(m: Model, c: Chat): Iterable<Way> {
-    const [wing, y] = [winged(m, c, 'L'), lineY(c)];
+    const [wing, y, way] = [winged(m, c, 'L'), lineY(c), leadCurves(m, c)];
     const right = wing ? c.x - c.bow.L - 14 : c.x - H - 26;
-    const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14));
+    const [from, end] = [way[ownFrom(way)]![0], way.at(-1)!];
+    if (Math.abs(end[6] - c.x + H) > 1 || Math.abs(end[1] - y) > 1 || Math.abs(end[7] - y) > 1) return; // it comes in elsewhere
+    const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14), right - from - 14);
     if (w < 100) return;
     const words = one(m, 'type-words');
     const lines = wrap(m, c.order!.text, words, 400, w, level(m, 'order'));
@@ -618,27 +627,34 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   }
 
   // He points at the line itself as well, from 12 behind one card to 12 before the other. First its middle: there the keyboard finds it.
-  const px = m.byName ? 1 / NAMES : 1;
+  const r = m.byName ? 12 / NAMES : 12;
+  const touch = (id: string, line: Line, [ex, ey]: readonly [number, number]) => {
+    const long = longOf(line);
+    const put = (u: number, high: number) => {
+      const [x, y] = along(line, u);
+      hits.push([id, x - r, y - high, 2 * r, 2 * high]);
+    };
+    put(0.5, 2 * r);
+    // The line ends where its head begins.
+    const [x, y] = along(line, 1);
+    const end = Math.min(long, long + Math.hypot(ex - x, ey - y) - r);
+    const n = Math.ceil((end - r) / (1.4 * r));
+    for (let i = 0; i <= n && end > r; i++) put((r + ((end - r) * i) / n) / long, r);
+  };
+  // An order whose words have no place: beside all that its chat has alone of the line.
+  const orders: Lettering['orders'] = new Map();
+  if (!m.byName) for (const { id, of, who: [c], line } of items) {
+    if (of !== 'you' || places.has(id) || !line) continue;
+    orders.set(id, { c, at: along(line, 0.5) });
+    touch(id, line, along(line, 1));
+  }
   for (const { t, lead, way } of talks) {
     const line = wires.get(t.key);
-    if (line && way.length) {
-      const r = 12 * px;
-      const long = longOf(line);
-      const put = (u: number, high: number) => {
-        const [x, y] = along(line, u);
-        hits.push([t.key, x - r, y - high, 2 * r, 2 * high]);
-      };
-      put(0.5, 2 * r);
-      // The line ends where its head begins.
-      const [x, y] = along(line, 1);
-      const end = Math.min(long, long + Math.hypot(way.at(-1)![6] - x, way.at(-1)![7] - y) - r);
-      const n = Math.ceil((end - r) / (1.4 * r));
-      for (let i = 0; i <= n && end > r; i++) put((r + ((end - r) * i) / n) / long, r);
-    }
+    if (line && way.length) touch(t.key, line, way.at(-1)!.slice(6) as [number, number]);
     const level = lead && tips.get(t.key)?.level;
     if (level) levels.push([t.key, level[0], lineY(lead) - 12, Math.max(72, level[1] - level[0]), 24]);
   }
-  return { lines: talks, blocks, hits, rooms, levels, tips };
+  return { lines: talks, blocks, hits, rooms, levels, tips, orders };
 }
 
 // What shows now: old words go, then the new ones come.

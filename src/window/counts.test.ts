@@ -73,3 +73,10 @@ it('the head of a map counts a chat that failed once: it failed, it does not wai
   const head = topOf(m, countOf(new Model({ ...app, chats }, {})));
   expect([head.asks?.text, head.failed]).toEqual(['2 chats wait for you', 1]);
 });
+
+it('the head of a map leaves the agents out where the side would cut it', () => {
+  const m = newModel(valuesOf(() => '1'), () => 0, Date.now());
+  sync(m, { app: { ...app, chats: ['a', 'b', 'c'].map((id) => plain({ id })) }, transcripts: {}, project: plain({ id: 'a' }).projectId }, Date.now());
+  const at = { asks: [], chats: 2, agents: 40, reads: false };
+  expect([topOf(m, at).title, topOf(m, at, (s) => s.length < 30).title, topOf(m, at, () => true).title]).toEqual(['2 of 3 chats and 40 agents at work', '2 of 3 chats at work', '2 of 3 chats and 40 agents at work']);
+});

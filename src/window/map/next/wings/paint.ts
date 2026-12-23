@@ -7,7 +7,7 @@ import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
-import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
+import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { isBeside, lineOf, meets, over, type Box } from './beside';
 import { hasDot, nameOf, wordOf, wordsHigh } from './names';
 import { headed, inSight, isHidden, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
@@ -149,8 +149,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
       if (failed || c.t.st.k === 'limit') {
-        // Its own part is the last bend and what follows, also of one that he moved. A line without a bend is all its own.
-        const n = Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
+        const n = ownFrom(way);
         own.push({ alpha, way: way.slice(n), failed });
         if (n) sets.get(key)!.ways.push(way.slice(0, n));
       } else sets.get(key)!.ways.push(way);
@@ -924,17 +923,23 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   /* ---------- what one points at says more, on the spot, and nothing moves for it ---------- */
 
   // The words of a talk that have no place beside its line, or not all of them.
-  function tipOf({ t, last, at: [x0, y0] }: { t: Talk; last: Msg; at: readonly [number, number] }): void {
+  function tipOf(head: string, says: string, foot: string, [x0, y0]: readonly [number, number]): void {
     const rows = [
-      ...wrapAt(m, `${short(last.from)} to ${short(last.to)}`, 14, 500, 340, 2).map((s) => [s, 14, 500, 19, C.ink] as const),
-      ...wrapAt(m, last.text, 14, 400, 340, 5).map((s) => [s, 14, 400, 20, C.ink2] as const),
-      [`${plural(t.count, 'message')}, ${t.owed ? since(m, t, last) : `the last at ${when(m, last.at)}`}`, 13, 400, 18, C.ink3] as const,
+      ...wrapAt(m, head, 14, 500, 340, 2).map((s) => [s, 14, 500, 19, C.ink] as const),
+      ...wrapAt(m, says, 14, 400, 340, 5).map((s) => [s, 14, 400, 20, C.ink2] as const),
+      [foot, 13, 400, 18, C.ink3] as const,
     ];
     const w = Math.max(...rows.map(([s, size, weight]) => widthAt(m, s, size, weight))) + 28;
     const h = rows.reduce((n, r) => n + r[3], 22);
     const [sx, sy] = [X(x0), Y(y0)];
-    const x = clamp(sx + 14 + w > m.VW - 8 ? sx - 14 - w : sx + 14, 8, Math.max(8, m.VW - w - 8));
-    const y = clamp(sy - h / 2, 8, Math.max(8, m.VH - h - 60));
+    const inWindow = (x: number, y: number) => [clamp(x, 8, Math.max(8, m.VW - w - 8)), clamp(y, 8, Math.max(8, m.VH - h - 60))] as const;
+    // The buttons of a card lie over all that is drawn here, so no place on such a card: at the other side, else above or below it.
+    const under = ([x, y]: readonly [number, number]) => m.chats.find((c) => (c.folded ? c.askF : c.askH) && x < X(c.x + half(m)) && x + w > X(c.x - half(m)) && y < Y(c.y + c.h! / 2) && y + h > Y(c.y - c.h! / 2));
+    const [right, left] = [inWindow(sx + 14, sy - h / 2), inWindow(sx - 14 - w, sy - h / 2)];
+    const first = sx + 14 + w > m.VW - 8 ? left : right;
+    const c = under(first);
+    const spots = c ? [first, left, inWindow(sx + 14, Y(c.y - c.h! / 2) - 14 - h), inWindow(sx + 14, Y(c.y + c.h! / 2) + 14)] : [first];
+    const [x, y] = spots.find((s) => !under(s)) ?? first;
     tipCard(x, y, w, h);
     let yy = y + 10;
     for (const [s, size, weight, high, colour] of rows) {
@@ -958,7 +963,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   function tip(): void {
     const talk = m.hov ? letters.tips.get(m.hov) : undefined;
-    if (talk && !dragged && !said.some(({ block: b }) => b.of === m.hov && b.newest && b.whole && reads(b))) return tipOf(talk);
+    if (talk && !dragged && !said.some(({ block: b }) => b.of === m.hov && b.newest && b.whole && reads(b))) {
+      const { t, last, at } = talk;
+      return tipOf(`${short(last.from)} to ${short(last.to)}`, last.text, `${plural(t.count, 'message')}, ${t.owed ? since(m, t, last) : `the last at ${when(m, last.at)}`}`, at);
+    }
+    const order = m.hov ? letters.orders.get(m.hov) : undefined;
+    if (order?.c.order && !dragged) return tipOf(`You to ${short(order.c)}`, order.c.order.text, when(m, order.c.order.at), order.at);
     const a = m.hov ? m.byId.get(m.hov) : undefined;
     if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
     const result = a.now.result ? clean(a.now.result) : '';
@@ -1000,6 +1010,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const reads = ({ id, after }: Shown['block']): boolean => near >= 0.5 && there.has(id) && (!after || there.has(after));
   const read = new Set(said.filter(({ block }) => reads(block)).map(({ block }) => block.of));
   const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5 || (leds.has(t.key) && isThere(leds.get(t.key)!, leadCurves(m, leds.get(t.key)!)) < 0.5)).map(({ t }) => t.key));
+  for (const [id, { c }] of letters.orders) if (c.inside < 0.5) lost.add(id);
   const layer = (hand: boolean): void => {
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
