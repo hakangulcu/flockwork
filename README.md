@@ -33,7 +33,7 @@ The agents that a chat starts show live, with what each one does and what came o
 - **Chats ask each other**, also across projects and accounts, as far as your settings allow. A chat that knows the code can answer for several tasks.
 - **Several accounts** of Claude and Gemini work side by side. You see what is left of each limit. You move a chat to another account by hand, or let the app do it when a limit is used up.
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
-- **Night mode** lets the chats go on while you sleep: the app does not ask when they go in circles, starts the tasks they suggest and keeps the Mac awake. It presses no **Allow** and merges nothing. In the morning Home says what it did.
+- **Night mode** lets the chats go on while you sleep: the app does not ask when they go in circles, starts up to 20 tasks that they suggest and keeps the Mac awake. It presses no **Allow** and merges nothing. In the morning Home says what it did.
 - **Search** (`Cmd+K`) finds chats, agents, tasks and any word in them.
 
 ## Start
