@@ -181,6 +181,8 @@ function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
 }
 
 // While he slides along the left edge his lines change with each move of the map, and nobody keeps them.
+// What a chat has alone of its line: the last bend and what follows, also of one that he moved. A line without a bend is all its own.
+export const ownFrom = (way: readonly Curve[]): number => Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
 export const leadCurves = (m: Model, c: Chat): Curve[] => (m.hisX !== null && !c.parent ? lead(m, c) : kept(m, c.id, () => lead(m, c)));
 function lead(m: Model, c: Chat): Curve[] {
   const x = hisX(m) + m.v['him-r'][0]!;

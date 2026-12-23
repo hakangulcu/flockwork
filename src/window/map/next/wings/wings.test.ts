@@ -2186,6 +2186,40 @@ it('where the line of a talk runs behind the card of another chat, all of that c
   }
 });
 
+it('the words of an order stand beside the part of the line that its chat has alone, also after a drop; without room there he reads them when he points at that part', () => {
+  const r = random(33);
+  const bad: string[] = [];
+  const all = { still: [0, 0], moved: [0, 0] };
+  for (let n = 0; n < 240; n++) {
+    const { m, places } = invented(r, n);
+    const { words } = drawn(m);
+    const count = all[Object.keys(places).length ? 'moved' : 'still'];
+    for (const c of m.roots) {
+      if (!c.order || !c.his || m.loud.has(c.id)) continue;
+      const id = `you|${c.id}`;
+      const way = leadCurves(m, c);
+      const bend = Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
+      const own = way.slice(bend).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
+      const block = known(m).now!.blocks.find((b) => b.id.startsWith(id));
+      count[block ? 0 : 1]!++;
+      if (block) {
+        const [x0, y0, x1, y1] = block.box;
+        if (Math.min(...own.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)))) > 24) bad.push(`${n}: ${c.name}`);
+      } else if (m.near > 0.9 && c.inside > 0.5) {
+        const [x, y] = own[30]!;
+        if (pressed(m, x, y) === id) {
+          m.hov = id;
+          if (!drawnAs(m).words.map((w) => w.s).join(' ').includes(c.order.text.slice(0, 20))) bad.push(`${n}: ${c.name} says nothing`);
+          m.hov = null;
+        } else if (!m.byId.has(pressed(m, x, y) ?? '') && !m.talks.has(pressed(m, x, y) ?? '')) bad.push(`${n}: ${c.name} can not be pointed at`);
+      }
+      expect(words.length).toBeGreaterThan(0);
+    }
+  }
+  expect(bad).toEqual([]);
+  expect([all.still[0]! > 100, all.moved[0]! > 50]).toEqual([true, true]);
+});
+
 it('more names can be had only where an agent at work in the window has none, and they never change the size', () => {
   const many = (n: number, works: number): Day => {
     const day = crowd(n, {});

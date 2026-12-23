@@ -94,6 +94,7 @@ function thingOf(m: Model, id: string): Thing | null {
   const far = m.far.find((f) => farKey(f) === id);
   if (far) return { kind: 'talk', a: far.here.id, b: far.id };
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
+  if (id.startsWith('you|')) return { kind: 'chat', id: id.slice(4) }; // the line of his order
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
   const c = m.byId.get(id.replace(/^done:/, ''));
   return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: overWords(m, c).join(', '), agentIds: overIds(c) } : null;
