@@ -162,7 +162,7 @@ import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
-import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
+import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
@@ -1135,6 +1135,10 @@ export class Engine {
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
+    for (const top of ringTops(stored)) {
+      this.log(`${this.who(top.id, top)} was managed by a chat that it manages itself: it stands alone now`);
+      top.parentId = null;
+    }
     this.chatsComeBack(stored);
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
     const cutByEnd: Chat[] = [];
@@ -3734,8 +3738,9 @@ export class Engine {
     const replied = !!(earlierText?.trim() || resultText.trim());
     const { opened } = r;
     const answered = this.finishJobs(chat, r, whole, replied);
-    // An asker that gets this result in a live call needs no ticket wake with the same text.
-    const live = new Set(answered.filter((a) => a.call).map((a) => a.from));
+    // An asker that gets this result in a live call has read it for its older tickets too, in the turn of that call.
+    const live = new Map<Id, number>();
+    for (const a of answered) if (a.call) live.set(a.from, Math.max(a.turn ?? 0, live.get(a.from) ?? 0));
     for (const rec of answered) {
       if (error) {
         const local = this.onlyAnswers(chat); // its server's error can hold what the model wrote
@@ -3748,7 +3753,7 @@ export class Engine {
       const said = new Set(same.flatMap((a) => a.said ?? []));
       const text = inOrder(said, whole);
       const missing = [...new Set(same.flatMap((a) => a.missing ?? []))];
-      this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { wake: !(rec.call === null && live.has(rec.from)), wordless: !replied && !said.size && !missing.length });
+      this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { readIn: rec.call ? undefined : live.get(rec.from), wordless: !replied && !said.size && !missing.length });
     }
     // A question it read during the turn and left is its next turn.
     for (const { rec, d } of r.during.splice(0)) {
@@ -5459,25 +5464,26 @@ export class Engine {
   }
 
   // wordless: the text is the app's alone, with no word of a chat, so nothing that one read from outside is in it.
-  private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean } = {}): void {
+  // readIn: the asker's turn in which another call of its returns the same text.
+  private answerAsk(rec: AskRec, by: Chat, text: string, opts: { readIn?: number; reason?: string; summary?: string | null; wordless?: boolean } = {}): void {
     const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${plainName(n.what)}"`).join(', ')}. Do not ask them again for it.` : '';
     if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, { ...opts, wordless: opts.wordless && !needs }));
   }
 
-  private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean }): void {
+  private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { readIn?: number; reason?: string; summary?: string | null; wordless?: boolean }): void {
     this.finishAsk(rec);
     this.dropNotes({ id: rec.messageId, from: rec.from });
     const shown = this.onlyAnswers(by) ? asMaterial(by.name, text) : text;
     const outside = opts.wordless ? null : by.readOutside;
     const letter = this.answerLetter(by, rec.id, shown, outside);
     // In the asker's hands: as the result of its call, or of another call that ends with the same text.
-    const read = opts.wake === false || (!!rec.call && !rec.joined);
+    const read = opts.readIn !== undefined || (!!rec.call && !rec.joined);
     if (!rec.silent) {
       this.setMessageStatus(rec.messageId, 'answered');
       const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}), readOutside: outside ?? undefined });
       rec.answer = m.id;
       const asker = this.chats.get(rec.from);
-      if (read && asker) this.handed(asker, m.id, rec.turn);
+      if (read && asker) this.handed(asker, m.id, opts.readIn ?? rec.turn);
       this.links.roundTrip(by.id, rec.from);
     } else if (!read) {
       rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued', readOutside: outside ?? undefined }).id;
@@ -5488,14 +5494,14 @@ export class Engine {
       if (!read && asker) this.keep(asker, d);
       return;
     }
-    if (rec.call || opts.wake === false) this.goesOn(rec.from, rec);
+    if (rec.call || opts.readIn !== undefined) this.goesOn(rec.from, rec);
     if (rec.call) {
       this.resolveCall(rec, { text: inFront(by.name, outside) + shown, answer: rec.answer });
       return;
     }
     this.updateWaiting(rec.from);
     const asker = this.chats.get(rec.from);
-    if (opts.wake !== false && asker) this.deliver(asker, d);
+    if (opts.readIn === undefined && asker) this.deliver(asker, d);
   }
 
   private answerLetter(by: Chat, ticket: string, text: string, outside?: OutsideText | null): string {
@@ -8455,7 +8461,8 @@ export class Engine {
     }
     if (this.onlyAnswers(to)) throw new Error(noManager(to));
     if (to.state === 'stopped' || to.state === 'crashed') throw new Error(`"${to.name}" is ${to.state}: hand over to a chat that runs.`);
-    if (to.parentId === from.id) {
+    if (this.manages(from, to)) {
+      // At any level below: it takes the old master's place, and the chats between the two come under it with the others.
       to.parentId = this.visiblePeer(to.accountId, from.parentId)?.id ?? null;
       this.saveChat(to);
     }
@@ -8470,6 +8477,15 @@ export class Engine {
     // Open questions move too: messages from other chats still waiting in the old master's queue,
     // questions it read during its turn and has not answered, and the notes it has not read.
     const fr = this.runtime(from.id);
+    // What the heir itself asked or told the old master, which has not read it, is no order to the heir: it reads that this is
+    // its own job now.
+    const yours = `The user handed the master role of "${from.name}" to you: `;
+    for (const d of fr.queue.filter((x) => x.from === to.id && !x.answerTo)) {
+      if (d.waiter) this.failAsk(d.waiter, `${yours}this question is yours now.`);
+      else if (this.store.getMessage(d.messageId ?? '')?.kind === 'tell') this.undelivered(from, d.messageId, `${yours}what you told it is yours now.`);
+      else continue;
+      fr.queue = fr.queue.filter((x) => x !== d);
+    }
     // Its own running asks: all of them move when it is in no turn, as nobody else would go on with them. In a turn it may
     // still use those to chats outside its team. An ask to the heir itself ends: it is the heir's own job now.
     const own = [...fr.outgoing, ...fr.left].filter((a) => !!this.visiblePeer(to.accountId, a.to));
@@ -8495,7 +8511,7 @@ export class Engine {
         continue;
       }
       const heirs = job.askers.filter((q) => q.from === to.id);
-      for (const q of heirs) this.failAsk(q, `The user handed the master role of "${from.name}" to you: this question is yours now.`);
+      for (const q of heirs) this.failAsk(q, `${yours}this question is yours now.`);
       const askers = job.askers.filter((q) => !heirs.includes(q));
       for (const q of askers) {
         q.to = to.id;
@@ -8524,7 +8540,7 @@ export class Engine {
       const asker = this.chats.get(q.from);
       if (!m || !asker) continue;
       if (asker.id === to.id) {
-        this.failAsk(q, `The user handed the master role of "${from.name}" to you: this question is yours now.`);
+        this.failAsk(q, `${yours}this question is yours now.`);
         continue;
       }
       q.to = to.id;
@@ -8536,11 +8552,13 @@ export class Engine {
     }
     // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
     for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
+    // What the old master's CLI has already, or gets as the result of a running call, is read there: nothing takes it back.
+    const there = new Set([...(fr.given ?? []), ...fr.sentNow.map((d) => d.messageId), ...(fr.inTurn ? fr.opened.map((a) => a.answer) : [])]);
     for (const n of this.store.messagesTo(from.id, 'note', 'queued')) {
-      if (own.some((a) => a.messageId === n.replyTo) || fr.given?.includes(n.id)) continue;
-      // A note about what the user wrote to the heir itself: it already got that message.
+      if (own.some((a) => a.messageId === n.replyTo) || there.has(n.id)) continue;
+      // A note about a message to the heir itself: it already got that message, unless the note says that it did not.
       const about = n.replyTo ? this.store.getMessage(n.replyTo) : undefined;
-      if (about?.kind === 'user' && about.to === to.id) {
+      if (about?.to === to.id && !(about.kind === 'tell' && about.status === 'failed')) {
         this.setMessageStatus(n.id, 'dropped');
         continue;
       }

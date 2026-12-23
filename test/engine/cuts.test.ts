@@ -111,6 +111,7 @@ async function run(seed: number): Promise<string[]> {
       // The call is a sign of work: from a chat that does nothing else it would count for a turn that gave none.
       const master = NAMES.filter((x) => x !== n).map((x) => h.chat(x)).find((c) => ['idle', 'finished_unread'].includes(c.state));
       if (!master) return;
+      master.parentId = null; // else the two could manage each other, and after a hand-over one of them itself
       h.chat(n).parentId = master.id;
       h.claude.untaken = h.gemini.untaken = [...(h.proc(n)?.sentNow ?? [])];
       await h.engine.toolInterrupt(master.id, { chat: n, reason: 'enough' }).catch(() => {}); // not in a turn
@@ -182,7 +183,7 @@ async function run(seed: number): Promise<string[]> {
       .replace(/\[Before it had every answer it waited for\][^]*?\[Then, its final reply\]/g, '')
       .replace(/Before that, "[^"]*" had replied:[^]*/g, '')
       .split('\n')
-      .filter((l) => !/^- "|^The user asked|^Its last report|^\[Note from the app\] (Your ask|You crashed|The user stopped|Your message)/.test(l))
+      .filter((l) => !/^- "|^The user asked|^Its last report|^(\[Note from the app\] )?\[No reply|^\[Note from the app\] (Your ask|You crashed|The user stopped|Your message|The app closed before)/.test(l))
       .join('\n');
   for (const m of all) {
     const to = nameOf(m.to);
