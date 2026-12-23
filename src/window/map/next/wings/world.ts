@@ -58,9 +58,15 @@ const time = (iso: string | null | undefined): number | null => (iso ? Date.pars
 
 /* ---------- words ---------- */
 
-// With its task before it, it is not split.
+// With its task before it, it is not split, nor when the first part alone would be the name of two.
 export function parts(c: Chat): [name: string, about: string] {
-  return c.name === c.role ? nameParts(c.name) : [c.name, ''];
+  return c.name === c.role && !c.twin ? nameParts(c.name) : [c.name, ''];
+}
+// The lines of its name. Where they have no room for all of a name that begins like another one, its first part gives way.
+export function nameLines(c: Chat, name: string, lay: (s: string) => string[]): string[] {
+  const all = lay(name);
+  const [first, about] = nameParts(c.name);
+  return c.twin && about && all.at(-1)!.endsWith('…') ? lay(`${upTo(first, 12)}: ${about}`) : all;
 }
 // What he typed can come with tags of the CLI around it.
 const bare = (s: string): string => s.replace(/<\/?[a-z][\w-]*(\s[^>]*)?>/gi, ' ').replace(/\s+/g, ' ').trim() || s;
@@ -70,7 +76,10 @@ const upTo = (n: string, most: number): string => {
 };
 // by: who says it. To one of the same task its task is no news. A long name of a task is cut, not whose chat it is.
 export function short(c: Chat, by?: Chat): string {
-  if (c.name === c.role) return upTo(parts(c)[0], 28);
+  if (c.name === c.role) {
+    const [first, about] = nameParts(c.name);
+    return !c.twin || !about ? upTo(first, 28) : c.name.length <= 28 ? c.name : `${upTo(first, Math.max(12, 26 - about.length))}: ${upTo(about, 28)}`;
+  }
   const role = upTo(c.role, 28);
   if (by && by.now.taskId === c.now.taskId) return role;
   return `${upTo(c.name.slice(0, -c.role.length - 3), Math.max(12, 25 - role.length))} · ${role}`;
@@ -246,6 +255,8 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   inOrder(m);
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) c.bunch = null;
+  const begins = chats.map((c) => (c.name === c.role ? nameParts(c.name)[0] : ''));
+  chats.forEach((c, i) => (c.twin = begins[i] !== '' && begins.indexOf(begins[i]!) !== begins.lastIndexOf(begins[i]!)));
   m.bunches = (arranged?.groups ?? []).flatMap(({ id, name, chats: ids }) => {
     const all = chats.filter((c) => ids.includes(c.id));
     const own = all.filter((c) => {
@@ -276,6 +287,7 @@ function stand(m: Model): void {
   m.opened = -Infinity; // it has found its order
   if (m.back) m.back.auto = false;
   if (!m.auto || !m.alive) return;
+  m.chosen = true;
   m.auto = false;
   m.aim = null;
 }
@@ -329,7 +341,7 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),

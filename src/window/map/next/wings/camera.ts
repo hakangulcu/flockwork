@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { isCut, isWhole, those, type Edge } from './edge';
+import { isCut, isWhole, rests, those, type Edge } from './edge';
 import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
@@ -258,6 +258,20 @@ export function settle(m: Model, soft = false): void {
   m.swift = soft ? 0.9 : 0;
   m.alive = soft && alive;
 }
+// Whether all of it can be read in the window as it is now. While he looks at it himself nobody lays it out anew.
+const canRead = (m: Model): boolean =>
+  asIfStill(m, () => {
+    m.auto = true;
+    settle(m);
+    return !m.cut;
+  });
+// The window has another size. A view that the app chose goes back to rest, but what he pressed stays while the map is still too large
+// for the window; one that he moved stays as it is.
+export function resized(m: Model): void {
+  if (m.byName) lookAtNames(m);
+  if (m.chosen && !(m.byName ? m.byName.over : m.cut && !canRead(m))) [m.auto, m.back] = [true, null];
+  settle(m);
+}
 // While the day goes on: the next closer way to show it, and when it cannot be read as a whole any more, it is cut.
 function closer(m: Model, k: number): void {
   m.moving = m.recount = true;
@@ -295,6 +309,7 @@ export function look(m: Model): boolean {
     if (m.auto) anew(m);
   }
   if (m.shows) follow(m);
+  if (m.auto) m.chosen = false;
   if (m.clock < m.turned) m.moving = true; // a map that stands has no clock, and the next pinch waits for it
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to && !m.byName) {
@@ -329,10 +344,16 @@ export function look(m: Model): boolean {
 
 export function byHand(m: Model): void {
   m.shows = null;
-  m.auto = false;
+  m.auto = m.chosen = false;
   m.aim = null;
   m.back = null;
   m.still = 0;
+}
+// It is moved for him, not by him: it ends at the edge as it did before.
+export function forHim(m: Model): void {
+  const { auto, chosen } = m;
+  byHand(m);
+  m.chosen = auto || chosen;
 }
 export function pan(m: Model, dx: number, dy: number): void {
   byHand(m);
@@ -342,7 +363,7 @@ export function pan(m: Model, dx: number, dy: number): void {
 // Farther ends where all of it is in the window, or its names are.
 const whole = (m: Model, n: number, by: number): boolean => {
   if (by >= 1 || n > (m.cut ? cutSize(m) * 0.86 : fitted(m)[0] * 1.002)) return false;
-  if (m.cut) toNames(m);
+  if (m.cut || !isRead(m, fitted(m)[0])) allOf(m);
   else [m.auto, m.back, m.shows, m.swift] = [true, null, null, 0.9];
   return true;
 };
@@ -367,7 +388,7 @@ function toRead(m: Model, x: number, y: number): void {
     return [c.X, c.Y, half(m) * k, (c.h! / 2) * k] as const;
   });
   turn(m);
-  [m.byName, m.auto] = [null, false];
+  [m.byName, m.auto, m.chosen] = [null, false, true];
   m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, m.VH - 92 - h)) - Y * k];
 }
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
@@ -397,14 +418,18 @@ export function goTo(m: Model, x: number, y: number): void {
 }
 // All of it: as it is when it can be read, else by names, and from there back.
 export function fit(m: Model): void {
-  if (m.byName) {
+  if (m.byName && (m.auto || !canRead(m))) {
     turn(m); // back to what he saw, as it was
     [m.byName, m.auto] = [null, true];
     return;
   }
-  if (m.cut) return toNames(m);
-  [m.auto, m.back, m.shows] = [true, null, null];
-  settle(m, true);
+  allOf(m);
+}
+function allOf(m: Model): void {
+  if (!m.auto || !m.cut) {
+    [m.byName, m.auto, m.back, m.shows] = [null, true, null, null];
+    settle(m, true);
+  }
   if (m.cut) toNames(m);
 }
 
@@ -440,6 +465,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
+  m.chosen = rests(m);
   m.auto = false;
   m.aim = [k, tx + dx, ty + dy];
 }
@@ -461,6 +487,7 @@ export function slideTo(m: Model, edge: Edge): void {
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
   byHand(m);
+  m.chosen = true;
   m.swift = 0.9;
   if (edge === 'below') m.aim = [k, tx, Math.max(ty - page, VH - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, tx, Math.min(ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];

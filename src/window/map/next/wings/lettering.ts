@@ -4,12 +4,12 @@
 // words of all other talks take a free place beside their line (beside.ts) in a fixed order. A place is looked for only when all
 // stands still and something changed, never because he moves or zooms the map, and is kept while it is free. paint.ts draws it.
 import { ground } from '../hands/places';
-import { KEPT, along, boxAt, isAlone, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
+import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, longOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size, type Spot } from './beside';
 import { wanted } from './camera';
-import { closes, isClear } from './edge';
+import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
-import { calm, level, mix, one, wide, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
-import { elsewhere, half, inLine, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
+import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
+import { elsewhere, half, inLine, hisX, hisY, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
 
@@ -68,6 +68,7 @@ export interface Known {
   looked: { at: ReturnType<typeof numbers>; k: number; news: number[]; fits: boolean; window: string; outs: string } | null; // what stood there when places were looked for
   places: Map<string, Place>;
   outs: ReadonlySet<string>; // chats that lay outside a map that is cut, when places were looked for: their talks name them
+  titles: Map<string, Spot & { form: number }>; // beside lines that come from one of these: where only from whom and when stands
   gone: Set<string>; // something came too near while the map moved: these come back when it stands
   tried: string; // for which of the passing lines a place was looked for
   lines: Map<string, Line>;
@@ -102,6 +103,7 @@ const STILL = 6; // px a second: slower than this it stands, for the eye
 const CHANGED = 1.5; // px that something stands elsewhere than when places were looked for
 const COUNT = 2; // the form that says only how many messages; along the line of a lead: only whom and when
 const NUMBER = 3; // there: only how many messages
+const TEAM = 24; // px from words along the line of a lead to its agents, else they read as words of one of them
 const [ROOM, WIRE] = [8, 6]; // px from words in their own room to cards and to lines
 const [OUT, IN] = [8, 4.2]; // how fast words go and come: 0.13 s and 0.24 s
 
@@ -157,7 +159,6 @@ function wiresOf(m: Model, known: Known, talks: readonly TalkLine[]): Map<string
 
 /* ---------- what else stands there ---------- */
 
-const hisY = (m: Model): number => m.hisY ?? m.him.y; // where he is drawn
 interface Thing {
   id: string; // whose it is
   box: Box;
@@ -165,7 +166,7 @@ interface Thing {
 }
 function thingsOf(m: Model): Thing[] {
   const [H, Z] = [half(m), m.Z];
-  const out: Thing[] = [{ id: 'you', box: [m.him.x - 64, hisY(m) - 40, m.him.x + 64, hisY(m) + 62] }];
+  const out: Thing[] = [{ id: 'you', box: [hisX(m) - 64, hisY(m) - 40, hisX(m) + 64, hisY(m) + 62] }];
   for (const c of m.chats) {
     const put = (x0: number, y0: number, x1: number, y1: number) => out.push({ id: c.id, box: [c.x + x0, c.y + y0, c.x + x1, c.y + y1] });
     for (const b of ground(m, c)) put(...b);
@@ -183,6 +184,24 @@ function thingsOf(m: Model): Thing[] {
   for (const { frame: f, chats } of m.bunches) {
     const x = Math.min(...chats.map((c) => c.x - H));
     out.push({ id: '', box: [x, f.y, x + 2 * H, f.y + m.head] });
+  }
+  return out;
+}
+export const isHidden = (m: Model, a: Agent): boolean => a.app < 0.02 || a.hp === undefined || (a.chat.open < 0.02 && !isLive(a)) || (a.chat.open > 0.98 && !calm(m, a.chat) && !!a.indent && a.hp < 2);
+// The dots at the right of a chat, and the names beside them, each as far as the wing goes.
+function agentsOf(m: Model, c: Chat): Box[] {
+  const out: Box[] = [];
+  const names = c.open > 0.5;
+  for (const a of c.agents) {
+    if (a.sg < 0 || a.app < 0.5 || isHidden(m, a)) continue;
+    out.push([a.gx - 4, a.gy - 4, a.gx + 4, a.gy + 4]);
+    if (!names) continue;
+    if (calm(m, c)) {
+      if (a.note && (a.na ?? 0) > 0.02) out.push([a.gx, c.y + a.ny! - a.note.h / 2, c.x + c.ext.R, c.y + a.ny! + a.note.h / 2]);
+    } else if (a.w! > 0.5) {
+      const high = Math.max(8.5 * (a.nl ?? 1) + 4 * m.Z, a.hp! / 2 - 4);
+      out.push([a.gx, a.y - high, c.x + c.ext.R, a.y + high]);
+    }
   }
   return out;
 }
@@ -227,6 +246,13 @@ function formsOf(m: Model, text: string, weight: number, about: string, above: b
     count ? { size: [small(m, count), 17 * Z], rows: [{ s: count, y: 13 * Z, size: less, weight: 400, colour: 'ink3' }] } : null,
   ];
 }
+const titleOf = (m: Model, who: string, at: string, room: number): string[] => {
+  const title = [...wrap(m, `${who},`, one(m, 'type-small'), 500, room / 1.09, 2)];
+  if (small(m, `${title.at(-1)} ${at}`, 500) <= room) title.push(`${title.pop()} ${at}`);
+  else title.push(at);
+  return title;
+};
+const isAll = (title: readonly string[], who: string, at: string): boolean => title.length < 3 && title.join(' ') === `${who}, ${at}`;
 const oneRow = (m: Model, s: string, colour: Colour = 'ink3', weight = 400, y = 13): Row => ({ s, y, size: one(m, 'type-small'), weight, colour });
 
 // One of the two lies outside the window: who, as one says it beside the time of a message.
@@ -287,7 +313,7 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
   function* beforeCard(m: Model, c: Chat): Iterable<Way> {
     const [wing, y] = [winged(m, c, 'L'), lineY(c)];
     const right = wing ? c.x - c.bow.L - 14 : c.x - H - 26;
-    const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14));
+    const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14));
     if (w < 100) return;
     const words = one(m, 'type-words');
     const lines = wrap(m, c.order!.text, words, 400, w, level(m, 'order'));
@@ -371,12 +397,9 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
     const who = known.outs.has(p.id) ? (lies(known, msg) ?? its) : its;
     // Whom and when, both whole: in two rows where one has no room, and never broken inside the time. Without its time an old answer
     // below a new order reads as the answer to that one.
-    const at = since(m, t, msg);
-    const title = [...wrap(m, `${who},`, one(m, 'type-small'), 500, w / 1.09, 2)];
-    if (small(m, `${title.at(-1)} ${at}`, 500) <= w) title.push(`${title.pop()} ${at}`);
-    else title.push(at);
+    const title = titleOf(m, who, since(m, t, msg), w);
     const long = Math.max(...title.map((s) => small(m, s, 500)));
-    const fits = title.length < 3 && long <= w && title.join(' ') === `${who}, ${at}`;
+    const fits = isAll(title, who, since(m, t, msg)) && long <= w;
     const more = (title.length - 1) * 17 * Z;
     const head = (colour: Colour, weight: number) => title.map((s, i) => oneRow(m, s, colour, weight, 13 + i * 17 * Z));
     for (const [form, room] of [w, 140].entries()) {
@@ -415,7 +438,7 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
 // Where all stands. The wings come last: when one looks nearer more names stand there, and they have other heights.
 // lines: where a line comes in, and he is drawn, on a map that ends at rest: by hand nobody looks for a place because of that.
 function numbers(m: Model): { cards: number[]; wings: number[]; lines: number[] } {
-  const [cards, wings, lines] = [[m.him.x, m.him.y, m.Z * 100, m.level * 100, m.head], [] as number[], [hisY(m)]];
+  const [cards, wings, lines] = [[m.him.x, m.him.y, m.Z * 100, m.level * 100, m.head], [] as number[], [hisX(m), hisY(m)]];
   for (const c of m.chats) {
     cards.push(c.x, c.y, c.h!, c.card.up, c.card.dn, c.foldH, c.open * 100, c.vis > 0.3 ? 100 : 0, elsewhere(c) ? 100 : 0);
     lines.push(lineY(c) - c.y);
@@ -436,10 +459,18 @@ const farthest = (a: readonly number[], b: readonly number[]): number => {
   for (let i = 0; i < a.length; i++) most = Math.max(most, Math.abs(a[i]! - b[i]!));
   return most;
 };
-const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false });
+const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), titles: new Map(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false });
 
-// Called once in each frame, before anything is drawn.
+// Called once in each frame, before anything is drawn. By hand he slides along the left edge while the map moves: the words stand beside
+// his lines as they are without that, and paint.ts leaves out those that a line of his meets then.
 export function lettering(m: Model): Lettering {
+  const slid = m.hisX;
+  if (!rests(m)) m.hisX = null;
+  const out = letters(m);
+  m.hisX = slid;
+  return out;
+}
+function letters(m: Model): Lettering {
   // By names no words stand there, he only points at the lines: the places in the size of reading wait for him.
   const known = ((m.byName ?? m).lettering ??= begin());
   const at = numbers(m);
@@ -456,17 +487,17 @@ export function lettering(m: Model): Lettering {
   known.came = reads !== known.reads;
   known.reads = reads;
   // By hand they are named as before: no words change because he moves the map.
-  const outs = !m.auto ? known.outs : new Set(closes(m) ? m.chats.filter((c) => c.inside < 0.5).map((c) => c.id) : []);
+  const outs = !rests(m) ? known.outs : new Set(closes(m) ? m.chats.filter((c) => c.inside < 0.5).map((c) => c.id) : []);
   const lie = [...outs].join();
-  const look = still && reads && (!looked || known.gone.size > 0 || (m.auto && (!looked.fits || looked.window !== window || looked.outs !== lie || farthest(at.lines, looked.at.lines) > CHANGED)) || farthest(news, looked.news) > 0 || farthest(at.cards, looked.at.cards) > CHANGED || (m.k === looked.k && farthest(at.wings, looked.at.wings) > CHANGED));
+  const look = still && reads && (!looked || known.gone.size > 0 || (rests(m) && (!looked.fits || looked.window !== window || looked.outs !== lie || farthest(at.lines, looked.at.lines) > CHANGED)) || farthest(news, looked.news) > 0 || farthest(at.cards, looked.at.cards) > CHANGED || (m.k === looked.k && farthest(at.wings, looked.at.wings) > CHANGED));
   const passing = talks.filter((l) => l.passing).map((l) => l.t.key).join();
   const tries = !look && still && reads && known.tried !== passing;
-  const is = [m.now, reads ? 1 : 0, came ? 1 : 0, ...news];
+  const is = [m.now, rests(m) ? 1 : 0, reads ? 1 : 0, came ? 1 : 0, ...news];
   if (known.now && !look && !tries && by === 0 && farthest(is, known.is) === 0 && known.tried === passing && known.now.lines.every((l, i) => l.t === talks[i]!.t && l.hot === talks[i]!.hot)) return known.now;
   known.is = is;
   if (known.came) m.moving = true;
   const moved = !looked || farthest(at.cards, looked.at.cards) > CHANGED;
-  if (look) [known.looked, known.outs] = [{ at, k: m.k, news, fits: m.auto, window, outs: lie }, outs];
+  if (look) [known.looked, known.outs] = [{ at, k: m.k, news, fits: rests(m), window, outs: lie }, outs];
   if (still) known.tried = passing;
   known.now = placed(m, known, talks, look, look || tries, moved);
   if (known.gone.size && !m.held) m.moving = true; // they come back in the next frame that stands still
@@ -482,7 +513,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   // Places that he sees come first. By hand what has its place out of sight keeps it, unless a card stands elsewhere now.
   const goal: Look = m.auto && look ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
   const seen = (b: Box) => inSight(m, b, goal);
-  const leaves = look && (m.auto || moved);
+  const leaves = look && (rests(m) || moved);
   if (look) {
     gone.clear();
     // Of who is gone nothing is kept.
@@ -514,7 +545,8 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     const owner = o.of === 'you' ? o.id : o.of;
     const others = [...things.filter((b) => (b.lane ? o.beside.length === 1 && whose.has(b.id) : !whose.has(b.id))), ...own.filter((b) => b.id !== owner)];
     const lines = lasting.filter((l) => l.id !== o.line?.id);
-    const free = (some: readonly Block[], card: number) => some.every((b) => !others.some((t) => over(b.box, t.box, card)) && !(o.line && meets(o.line, b.box, WIRE - 1)) && !lines.some((l) => meets(l, b.box, WIRE - 1, o.line)));
+    const team = look && o.beside.length === 1 && o.of !== 'you' ? agentsOf(m, o.beside[0]!) : [];
+    const free = (some: readonly Block[], card: number) => some.every((b) => !team.some((t) => over(b.box, t, TEAM)) && !others.some((t) => over(b.box, t.box, card)) && !(o.line && meets(o.line, b.box, WIRE - 1)) && !lines.some((l) => meets(l, b.box, WIRE - 1, o.line)));
     let got: Way | undefined;
     if (had?.side === 'own') for (const way of o.own()) if (way.place.form === had.form && way.place.u === had.u && free(way.blocks, KEPT)) got = way;
     // What it has is kept, unless there is room for more of its words.
@@ -562,12 +594,45 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     show(o, [{ id: `${o.id}:by`, key: `${key}|${place!.form}|${place!.u}|${place!.side}`, of: o.of, who: o.who, box, right: place!.side === 'left', rows, whole: place!.form < COUNT, newest: true }], place!.form === COUNT);
   }
 
-  // He points at the line itself as well.
+  // An arrow from nobody: one of the two is outside, and nothing of what they said has its place in sight.
+  if (!rests(m)) known.titles.clear();
+  else for (const { t, from, lead, hot } of talks) {
+    const line = wires.get(t.key);
+    const last = latest(t);
+    const who = last && lies(known, last);
+    const had = known.titles.get(t.key);
+    known.titles.delete(t.key);
+    if (!line || !who || (lead && !t.now && !hot) || blocks.some((b) => b.of === t.key && inSight(m, b.box, goal))) continue;
+    const at = since(m, t, last);
+    const forms = [Infinity, 150].map((room) => titleOf(m, who, at, room)).filter((s) => isAll(s, who, at)).map((s) => ({ s, size: [Math.max(...s.map((l) => small(m, l, 500))), s.length * 17 * m.Z] as const }));
+    const there = { boxes: taken, lines: lasting.filter((l) => l.id !== t.key) };
+    const holds = had && forms[had.form] && stands(boxAt(line, had, forms[had.form]!.size), there, line) && inSight(m, boxAt(line, had, forms[had.form]!.size), goal);
+    const spot = holds ? had : look ? fromEdge(line, !known.outs.has((from ?? t.a).id), forms.map((f) => f.size), there, seen) : null;
+    if (!spot) continue;
+    known.titles.set(t.key, spot);
+    const { s, size } = forms[spot.form]!;
+    const box = boxAt(line, spot, size);
+    taken.push(box);
+    blocks.push({ id: `${t.key}:edge`, key: `${last.at}|${who}|${spot.u}|${spot.side}|${spot.form}`, of: t.key, who: [t.a, t.b], box, right: spot.side === 'left', rows: s.map((l, i) => oneRow(m, l, 'ink3', 400, (13 + i * 17) * m.Z)), whole: false, newest: true });
+  }
+
+  // He points at the line itself as well, from 12 behind one card to 12 before the other. First its middle: there the keyboard finds it.
+  const px = m.byName ? 1 / NAMES : 1;
   for (const { t, lead, way } of talks) {
     const line = wires.get(t.key);
-    if (line && way.length) for (const u of [0.5, 0.2, 0.26, 0.32, 0.38, 0.44, 0.56, 0.62, 0.68, 0.74, 0.8]) {
-      const [x, y] = along(line, u);
-      hits.push([t.key, x - 12, y - (u === 0.5 ? 24 : 12), 24, u === 0.5 ? 48 : 24]);
+    if (line && way.length) {
+      const r = 12 * px;
+      const long = longOf(line);
+      const put = (u: number, high: number) => {
+        const [x, y] = along(line, u);
+        hits.push([t.key, x - r, y - high, 2 * r, 2 * high]);
+      };
+      put(0.5, 2 * r);
+      // The line ends where its head begins.
+      const [x, y] = along(line, 1);
+      const end = Math.min(long, long + Math.hypot(way.at(-1)![6] - x, way.at(-1)![7] - y) - r);
+      const n = Math.ceil((end - r) / (1.4 * r));
+      for (let i = 0; i <= n && end > r; i++) put((r + ((end - r) * i) / n) / long, r);
     }
     const level = lead && tips.get(t.key)?.level;
     if (level) levels.push([t.key, level[0], lineY(lead) - 12, Math.max(72, level[1] - level[0]), 24]);

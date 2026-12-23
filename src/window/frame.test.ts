@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message, Task } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
+import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
 import { Tree, runningCount } from './components/chrome';
 import { waiting } from './components/messages';
@@ -62,6 +63,29 @@ describe('the tabs', () => {
   it('mark none on a page of its own, and stay in reach of the keyboard', () => {
     expect(tabs(null).map(([, on, stop]) => [on, stop])).toEqual([['false', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
   });
+});
+
+it('the row of tabs brings the open one back when the window gets another width, and never while he scrolls it or goes along it with the keys', () => {
+  const heard: Record<string, () => void> = {};
+  let resize = () => {};
+  vi.stubGlobal('innerWidth', 2324);
+  vi.stubGlobal('ResizeObserver', class { constructor(f: () => void) { resize = f; } observe() {} disconnect() {} });
+  const row = { addEventListener: (type: string, f: () => void) => void (heard[type] = f), removeEventListener() {} } as unknown as HTMLElement;
+  const [bring, look] = [vi.fn(), vi.fn()];
+  const end = keepInSight(row, { current: true }, bring, look);
+  const narrower = (window: number) => (vi.stubGlobal('innerWidth', window), resize(), bring.mock.calls.length);
+  expect(narrower(1054)).toBe(1);
+  expect(narrower(1054)).toBe(2); // the count beside it came
+  for (const type of ['wheel', 'focusin']) {
+    const was = bring.mock.calls.length;
+    heard[type]!();
+    heard.scroll!();
+    expect([type, narrower(innerWidth)]).toEqual([type, was]); // that count came while he scrolls
+    expect([type, narrower(innerWidth - 10)]).toEqual([type, was + 1]);
+  }
+  expect(look).toHaveBeenCalledTimes(8);
+  end();
+  vi.unstubAllGlobals();
 });
 
 describe('the chats list', () => {
