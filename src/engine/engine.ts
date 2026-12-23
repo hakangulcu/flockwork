@@ -227,6 +227,9 @@ const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
 const NUDGE_CHATS = 4; // how many chats a nudge names at most
+const NUDGE_WAITING = 3; // one with so many messages waiting is not named
+const LIST_BYTES = 8_000; // list_chats stays below it, unless it is asked for all
+const COLD_AND_LARGE = 80_000; // tokens that a cold chat reads again
 // Words that nearly every job has. Among few chats one of them would be as rare as the subject itself.
 const COMMON = new Set(
   ('about after also answer before chat command commands does each error errors every file files find folder found from have into just line list look make message messages more ' +
@@ -6070,15 +6073,25 @@ export class Engine {
     return `User rule: for small jobs (1–3 files, with a check or line quote, including a small task's coder), try a local account first (${names}).`;
   }
 
-  toolListChats(chatId: Id): ToolResult {
+  // Its own project comes first, then the shared chats of other projects and the ones it wrote with. When all of it does
+  // not fit, the last ones say less or are left out, and counted: agy may cut a long result, and nobody would know.
+  toolListChats(chatId: Id, { all = false }: { all?: boolean } = {}): ToolResult {
     const caller = this.caller(chatId);
     const rules = this.rulesOf(caller);
     const now = this.now();
-    const chats = [...this.chats.values()]
-      .filter((c) => c.id === caller.id || (!c.found && !!this.visiblePeer(caller.accountId, c) && !this.hiddenReason(rules, c)))
+    const visible = [...this.chats.values()].filter((c) => c.id === caller.id || (!c.found && !!this.visiblePeer(caller.accountId, c) && !this.hiddenReason(rules, c)));
+    const wroteWith = new Set(this.store.wroteWith(caller.id));
+    const place = (c: Chat) => (c.id === caller.id ? 0 : c.projectId === caller.projectId ? 1 : !c.taskId || wroteWith.has(c.id) ? 2 : 3);
+    const chats = visible
+      .filter((c) => all || place(c) < 3)
+      .sort((a, b) => place(a) - place(b) || (b.lastTurnAt ?? b.createdAt).localeCompare(a.lastTurnAt ?? a.createdAt))
       .map((c) => {
         const account = this.accounts.get(c.accountId);
         const master = this.masterOf(caller.accountId, c);
+        const pct = this.contextPctOf(c);
+        const waiting = this.messagesWaiting(c);
+        const working = this.runtimes.get(c.id)?.agents.working;
+        const poorChoice = c.id === caller.id ? null : this.poorChoice(c);
         return {
           id: c.id,
           name: c.name,
@@ -6086,33 +6099,24 @@ export class Engine {
           account: account?.name ?? 'unknown',
           provider: account?.provider ?? 'unknown',
           model: c.model,
-          effort: c.effort,
+          ...(c.effort ? { effort: c.effort } : {}),
           state: c.state,
+          ...(waiting ? { messagesWaiting: waiting } : {}),
+          ...(working ? { agentsWorking: working } : {}),
+          ...(poorChoice ? { poorChoice } : {}),
           ...(this.waitsThere(c) ? { waitsForTheUser: c.screenWaits ?? 'whether he trusts its project' } : c.step ? { doing: `${this.doing(c)}, for ${span(now - Date.parse(c.step.since))}` } : {}),
           ...(c.needs?.length && !this.onlyAnswers(c) ? { needsUser: c.needs.map((n) => n.what) } : {}),
           ...(c.quietSince ? { noSignSince: c.quietSince } : {}),
           project: this.projects.get(c.projectId)?.name ?? 'unknown',
           task: c.taskId ? (this.tasks.get(c.taskId)?.name ?? 'unknown') : null,
           master: master?.name ?? null,
-          coder: c.isCoder,
+          ...(c.isCoder ? { coder: true } : {}),
           cache: account?.provider === 'claude' ? (this.isWarm(c) ? 'warm' : 'cold') : 'unknown',
           ...(c.contextTokens ? { contextTokens: c.contextTokens } : {}),
           ...(c.contextWindow ? { contextWindow: c.contextWindow } : {}),
-          ...(() => {
-            const pct = contextPct(c.contextTokens, c.contextWindow ?? (account?.provider === 'local' ? account.local?.contextWindow : null));
-            if (pct === null) return {};
-            const localCtx = account?.provider === 'local' ? this.localContextState(c) : null;
-            return {
-              contextPct: pct,
-              ...(localCtx && localCtx.pct >= LOCAL_CONTEXT_BLOCK_PCT
-                ? { contextStatus: `full (${localCtx.pct}%) — not taking new work from other chats` }
-                : localCtx && localCtx.pct >= LOCAL_CONTEXT_WARN_PCT
-                  ? { contextStatus: `near full (${localCtx.pct}%)` }
-                  : {}),
-            };
-          })(),
-          lastTurnAt: c.lastTurnAt,
-          readOnly: c.openElsewhere,
+          ...(pct === null ? {} : { contextPct: pct }),
+          ...(c.lastTurnAt ? { lastTurnAt: c.lastTurnAt } : {}),
+          ...(c.openElsewhere ? { readOnly: true } : {}),
           card: c.card,
           ...(c.id === caller.id ? {} : { lastAsked: this.lastJobs(c, caller).map((j) => j.line) }),
         };
@@ -6160,11 +6164,68 @@ export class Engine {
         };
       });
     const localHint = this.localFirstHint(rules, caller.accountId);
-    return { text: JSON.stringify({ chats, limitsLeft, ...(localHint ? { smallJobsRule: localHint } : {}), ...cannotRun, tasks }, null, 1) };
+    const text = (rows: object[], openTasksOnly = false) => {
+      const shown = openTasksOnly ? tasks.filter((t) => t.status !== 'done') : tasks;
+      const [chatsLeftOut, doneTasksLeftOut] = [visible.length - rows.length, tasks.length - shown.length];
+      return JSON.stringify({
+        ...(chatsLeftOut ? { chatsLeftOut } : {}),
+        chats: rows,
+        limitsLeft,
+        ...(localHint ? { smallJobsRule: localHint } : {}),
+        ...cannotRun,
+        tasks: shown,
+        ...(doneTasksLeftOut ? { doneTasksLeftOut } : {}),
+      });
+    };
+    const most = !all ? LIST_BYTES : this.accountOf(caller).provider === 'gemini' ? GEMINI_RESULT_BYTES : Infinity;
+    const size = (t: string) => Buffer.byteLength(t);
+    const whole = [text(chats), text(chats, true)].find((t) => size(t) < most);
+    if (whole) return { text: whole };
+    // Too long: one short row for each, as many as fit, and then the first ones get more again.
+    const short = (line: string) => cutTo(line, all ? 40 : JOB_CHARS);
+    const rows: object[] = [];
+    let room = most - size(text([], true));
+    const need = (row: object) => size(JSON.stringify(row)) + 1;
+    for (const { id, name, you, account, state, messagesWaiting, agentsWorking, poorChoice, project, coder, card, lastAsked } of chats) {
+      const about = card.knows ? { knows: short(card.knows) } : lastAsked?.[0] ? { lastAsked: short(lastAsked[0]) } : {};
+      const row = { id, name, you, account, state, messagesWaiting, agentsWorking, poorChoice, project, coder, ...about };
+      if (need(row) > room) break;
+      room -= need(row);
+      rows.push(row);
+    }
+    for (const [n, c] of chats.slice(0, rows.length).entries()) {
+      const more = { ...c, card: { knows: cut(c.card.knows), sendMe: cut(c.card.sendMe), asksUserFirst: cut(c.card.asksUserFirst) } };
+      const adds = need(more) - need(rows[n]!);
+      if (adds > room) break;
+      room -= adds;
+      rows[n] = more;
+    }
+    return { text: text(rows, true) };
   }
 
+  // In a turn it has just read its context.
   private isWarm(chat: Chat): boolean {
-    return !!chat.warmUntil && Date.parse(chat.warmUntil) > this.now();
+    return !!this.runtimes.get(chat.id)?.inTurn || (!!chat.warmUntil && Date.parse(chat.warmUntil) > this.now());
+  }
+
+  private isCold(chat: Chat): boolean {
+    return !!chat.lastTurnAt && this.accountOf(chat).provider === 'claude' && !this.isWarm(chat);
+  }
+
+  private contextPctOf(chat: Chat): number | null {
+    return this.localContextState(chat)?.pct ?? contextPct(chat.contextTokens, chat.contextWindow);
+  }
+
+  // What it has not read yet of the user and of other chats; the app's own notes start no work.
+  private messagesWaiting(chat: Chat): number {
+    return this.store.queuedTo(chat.id).filter((m) => m.kind !== 'note' && !m.byApp).length;
+  }
+
+  // Why another chat had better not ask it now, only from what the app knows.
+  private poorChoice(chat: Chat): string | null {
+    if ((this.localContextState(chat)?.pct ?? 0) >= LOCAL_CONTEXT_BLOCK_PCT) return 'full: takes no new work from other chats';
+    if ((this.contextPctOf(chat) ?? 0) >= LOCAL_CONTEXT_WARN_PCT) return 'nearly full';
+    return this.isCold(chat) && (chat.contextTokens ?? 0) >= COLD_AND_LARGE ? 'cold and large' : null;
   }
 
   // What a chat was lately asked to do, newest first, one short line each: what it knows, also when its card is empty. Not
@@ -6180,7 +6241,7 @@ export class Engine {
   }
 
   // The chat itself is about to start a subagent: names the chats it may ask instead, which know something already. Null
-  // lets the call go: at most one nudge in a turn, and none when there is nobody to name or nothing new about them.
+  // lets the call go: at most one nudge in a turn, and none when no chat fits the job or there is nothing new about them.
   private nudge(chatId: Id, title: string, prompt: string): string | null {
     const caller = this.chats.get(chatId);
     const { nudged, inTurn, turn: last } = this.runtime(chatId);
@@ -6192,35 +6253,37 @@ export class Engine {
       .map((chat) => ({ chat, knows: cut(plainName(chat.card.knows)), jobs: this.lastJobs(chat, caller) }))
       .filter((o) => o.knows || o.jobs.length)
       .map((o) => ({ ...o, has: words([o.chat.name, o.chat.card.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }));
-    // What the job is about: the fewer chats have a word, the more it says, and the title says it better than a long prompt.
+    // What the job is about: the fewer chats have a word, the more it says, and the title says it better than a long prompt,
+    // of which one word alone says nothing.
     const [inTitle, inPrompt] = [jobWords(title), jobWords(prompt)];
-    const weight = new Map([...inTitle, ...inPrompt].map((w) => [w, ((inTitle.has(w) ? 3 : 0) + (inPrompt.has(w) ? 1 : 0)) / all.filter((o) => o.has.has(w)).length]));
+    const weight = new Map([...inTitle, ...inPrompt].map((w) => [w, ((inTitle.has(w) ? 3 : 0) + (inPrompt.has(w) ? 0.5 : 0)) / all.filter((o) => o.has.has(w)).length]));
     const score = (has: Set<string>) => [...has].reduce((sum, w) => sum + (weight.get(w) ?? 0), 0);
     const latest = all
       .map((o) => ({ ...o, fits: score(o.has) }))
       .sort((a, b) => Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''));
     const best = Math.max(0, ...latest.map((o) => o.fits));
-    const fit = best >= 1; // else nobody: the user may also write in another language than the chat does
-    const others = (fit ? latest.filter((o) => o.fits >= best / 3).sort((a, b) => b.fits - a.fits) : latest)
+    // Nobody fits: no nudge. Nor does the next best stand in for one that is a coder, busy or nearly full.
+    const others = latest
+      .filter((o) => o.fits >= Math.max(1, best / 3) && !o.chat.isCoder && (this.contextPctOf(o.chat) ?? 0) < LOCAL_CONTEXT_WARN_PCT && this.messagesWaiting(o.chat) < NUDGE_WAITING)
+      .sort((a, b) => b.fits - a.fits)
       .slice(0, NUDGE_CHATS)
       // What the caller asked of it itself is no news to the caller.
       .map((o) => ({ ...o, news: `${o.knows}\n${o.jobs.find((j) => j.from !== caller.id)?.id ?? ''}` }));
     if (others.every((o) => nudged.knew.get(o.chat.id) === o.news)) return null;
     nudged.turn = turn;
     for (const o of others) nudged.knew.set(o.chat.id, o.news);
-    const isCold = (c: Chat) => !!c.lastTurnAt && this.accountOf(c).provider === 'claude' && !this.isWarm(c);
-    const small = others.some((o) => isCold(o.chat)) ? ', or your job is small and the chat is cold' : '';
+    const small = others.some((o) => this.isCold(o.chat)) ? ', or your job is small and the chat is cold' : '';
     const lines = others.map(({ chat, knows, jobs }) => {
       const says = (j: (typeof jobs)[number]) => score(words(j.line));
-      const hits = fit ? jobs.filter(says).sort((a, b) => says(b) - says(a)) : [];
+      const hits = jobs.filter(says).sort((a, b) => says(b) - says(a));
       const asked = (hits.length ? hits : jobs).map((j) => `"${j.line}"`).join('; ');
       const reads = chat.contextTokens ? `: it reads about ${Math.round(chat.contextTokens / 1000)}k tokens again` : '';
-      return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`, isCold(chat) && `It is cold${reads}`].filter(Boolean).join('. ')}`;
+      return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`, this.isCold(chat) && `It is cold${reads}`].filter(Boolean).join('. ')}`;
     });
-    const [first, how] = fit
-      ? [`"${this.refFor(caller, others[0]!.chat)}" seems to know this already, ask it first:`, 'It has the context, and can use subagents of its own. If it does not know']
-      : ['These open chats may know the subject already:', 'If one does, use ask: it has the context, and can use subagents of its own. If none does'];
-    return `[From the app] Not started yet. ${first}\n${lines.join('\n')}\n${how}, or you want fresh eyes${small}, make the same call again: it goes through now.`;
+    return (
+      `[From the app] Not started yet. "${this.refFor(caller, others[0]!.chat)}" seems to know this already, ask it first:\n${lines.join('\n')}\n` +
+      `It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes${small}, make the same call again: it goes through now.`
+    );
   }
 
   // Could this chat take an ask now, and is it free to answer? Not one that waits for the caller itself.

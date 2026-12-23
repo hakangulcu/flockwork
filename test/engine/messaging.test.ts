@@ -13,8 +13,8 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { NOTES_END } from '../../src/shared/own-words.js';
-import { GIVE_WORK, GO_ON, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
-import { gate, git, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
+import { GIVE_WORK, GO_ON, type Chat, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
+import { gate, git, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -460,6 +460,79 @@ describe('asks between chats', () => {
       expect(await calls('Work', 'ask', { chat: 'Private', message: 'how much?' })).toMatchObject({ isError: true });
     }
     expect(h.turns.filter((t) => t.chat === 'Private' && t.prompt.includes('how much?'))).toEqual([]);
+  });
+});
+
+describe('whom a chat finds in list_chats', () => {
+  type Listed = { chatsLeftOut?: number; chats: { name: string; project: string; task: string | null; messagesWaiting?: number; agentsWorking?: number; poorChoice?: string; card?: Chat['card'] }[] };
+  const listed = (name: string, all = false): { bytes: number; list: Listed } => {
+    const { text } = h.engine.toolListChats(h.chat(name).id, { all });
+    return { bytes: Buffer.byteLength(text), list: JSON.parse(text) as Listed };
+  };
+
+  it('with 40 chats in 5 projects it is short enough for Gemini: the own project, then shared chats of others and those it wrote with; `all` has every one', async () => {
+    h = await startHarness();
+    const own = Array.from({ length: 8 }, (_, n) => `Shop ${n}`);
+    await h.setup(Object.fromEntries(own.map((name, n) => [name, n === 1 ? 'Gemini' : 'Claude Work'])));
+    const others = ['Desk', 'Press', 'Till', 'Yard'];
+    for (const project of others) {
+      const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: project, repoPath: makeRepo(mkdtempSync(path.join(path.dirname(h.repo), 'more-'))).repo, baseBranch: 'main' });
+      const { id: taskId } = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: `Mend the ${project}` });
+      for (let n = 0; n < 8; n++) {
+        await h.cmd({ type: 'open_chat', projectId, taskId: n ? taskId : null, parentId: null, name: `${project} ${n}`, accountId: h.account('Claude Personal').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+      }
+    }
+    for (const c of h.chats()) h.chat(c.name).card = { knows: `${c.name} knows ${'the parser and its tests, '.repeat(8)}`, sendMe: 'the file and the line, '.repeat(6), asksUserFirst: 'a push or a release, '.repeat(6) };
+    await h.engine.toolAsk(h.chat('Shop 0').id, { chat: 'Yard 7', message: 'What do you know of the parser?', reason: 'it knows' });
+
+    const { bytes, list } = listed('Shop 0');
+    expect(bytes).toBeLessThan(8_000);
+    expect(list.chats.map((c) => c.name).slice(0, 8).sort()).toEqual(own);
+    expect(list.chats.map((c) => c.name).slice(8).sort()).toEqual(['Desk 0', 'Press 0', 'Till 0', 'Yard 0', 'Yard 7']);
+    expect(list.chatsLeftOut).toBe(27);
+
+    const every = listed('Shop 0', true).list;
+    expect(every.chatsLeftOut).toBeUndefined();
+    expect(every.chats).toHaveLength(40);
+    expect(every.chats.every((c) => c.card!.knows.length > 200)).toBe(true);
+    // agy may cut a result above 10 KB.
+    const gemini = listed('Shop 1', true);
+    expect(gemini.list.chats).toHaveLength(40);
+    expect(gemini.bytes).toBeLessThan(9_000);
+  });
+
+  it('it says what waits for a chat, how many of its agents work, and which one is a poor choice', async () => {
+    let now = Date.now();
+    h = await startHarness({ now: () => now });
+    await h.setup({ Lead: 'Claude Work', Busy: 'Claude Work', Full: 'Gemini', Cold: 'Claude Work', Small: 'Claude Work', Large: 'Gemini', Reads: 'Claude Work' });
+    const has = (name: string, contextTokens: number, contextWindow: number) => Object.assign(h.chat(name), { contextTokens, contextWindow });
+    for (const name of ['Cold', 'Small', 'Reads']) await say(name, 'go');
+    await h.waitFor(() => ['Cold', 'Small', 'Reads'].every((n) => h.chat(n).state === 'finished_unread'), 'their turns');
+    now += 61 * 60_000;
+    const { promise, open } = gate();
+    for (const name of ['Busy', 'Reads']) {
+      h.scripts.set(name, async () => (await promise, 'ok'));
+      await say(name, 'work');
+      await h.waitFor(() => h.turns.some((t) => t.chat === name && t.result === null), `${name} in a turn`);
+    }
+    for (const text of ['one', 'two']) await say('Busy', text);
+    h.proc('Busy').emit({ type: 'item', item: { type: 'subagent', callId: 'c1', status: 'started', description: 'look', agentId: 'a1', kind: 'Explore' } });
+    has('Full', 150_000, 200_000);
+    has('Cold', 80_000, 200_000);
+    has('Small', 79_000, 200_000);
+    has('Large', 100_000, 200_000); // nobody knows whether Gemini has it cached
+    has('Reads', 90_000, 200_000); // its turn has just read all of it
+    const facts = Object.fromEntries(listed('Lead').list.chats.map((c) => [c.name, [c.messagesWaiting, c.agentsWorking, c.poorChoice]]));
+    expect(facts).toEqual({
+      Lead: [undefined, undefined, undefined],
+      Busy: [2, 1, undefined],
+      Full: [undefined, undefined, 'nearly full'],
+      Cold: [undefined, undefined, 'cold and large'],
+      Small: [undefined, undefined, undefined],
+      Large: [undefined, undefined, undefined],
+      Reads: [undefined, undefined, undefined],
+    });
+    open();
   });
 });
 

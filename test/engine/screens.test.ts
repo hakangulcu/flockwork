@@ -1073,8 +1073,8 @@ it('a reading chat starts subagents that only read, after one refusal that names
 
   await send('The staging relay listens on port 7', 'B');
   await answered('done: The staging relay listens on port 7', 'B');
-  await send('AGENT two');
-  await answered('done: AGENT two');
+  await send('AGENT two: the staging relay');
+  await answered('done: AGENT two: the staging relay');
   expect(refusals()).toEqual([expect.stringContaining('- "B": lately asked: "The staging relay listens on port 7"')]);
   // The same call went through, and the subagent belongs to it; the start of a subagent's own was never refused.
   const [first, inFirst, refused, through, nested] = calls();
@@ -1094,13 +1094,13 @@ it('a reading chat starts subagents that only read, after one refusal that names
   expect(told.map((r) => r.agent.split('-')[0])).toEqual(['outer', 'inner']);
   for (const t of told) expect(t.additionalContext).toContain('Never write, change or delete files');
 
-  await send('AGENT three');
-  await answered('done: AGENT three');
+  await send('AGENT three: the staging relay');
+  await answered('done: AGENT three: the staging relay');
   expect(refusals()).toHaveLength(1); // nothing new
   await send('The relay moved to port 8 today', 'B');
   await answered('done: The relay moved to port 8 today', 'B');
-  await send('AGENT four');
-  await answered('done: AGENT four');
+  await send('AGENT four: the staging relay');
+  await answered('done: AGENT four: the staging relay');
   expect(refusals()).toHaveLength(2);
 });
 
