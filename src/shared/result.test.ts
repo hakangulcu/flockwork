@@ -31,6 +31,7 @@ it('says what came out, not where it lies: a row of only a place is skipped, and
     [`All paths are under ${lib}/. Orders keep their price.`, 'Orders keep their price.'],
     [`All paths are under \`${lib}/\`.\n\nOrders keep their price.`, 'Orders keep their price.'],
     [`All paths are under ${lib}/.`, 'All paths are under lib.'],
+    [`File: ${lib}/a.ts\nFile: ${lib}/b.ts\n\nBoth are new.`, 'Both are new.'],
     [`**Customers** (\`${lib}/src/customers/\`)\n\nKeeps names and cities.`, 'Keeps names and cities.'],
     [`Customers (${lib}/src/customers/)`, 'Customers'],
     ['Root: /Users/me/shop/worktrees/web-shop/returns (I did not run the tests.)\n\nTwo tests cover the page.', 'Two tests cover the page.'],
