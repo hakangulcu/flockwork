@@ -13,6 +13,7 @@ import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
 import { endedOf, type Ended } from './Ended';
+import { noticedOf, type Noticed } from './noticed';
 
 /* ---------- the parts ---------- */
 
@@ -87,6 +88,7 @@ export interface HomeNow {
   lines: string[]; // under it
   pieces: Piece[];
   ended: Ended[]; // whose last message to him ended with a question
+  noticed: Noticed[]; // by the app, and nobody asked: in no number
   folders: FoundFolder[] | null; // he has no project yet
 }
 
@@ -444,8 +446,8 @@ export const shownOf = (p: Piece, open: string | null): Waiting | undefined => p
 
 export const whenOf = (at: string | number, now: number): string => dayOf(new Date(at).toISOString(), now, clock);
 
-// lookedAt: when he last had the window in front.
-export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNow {
+// lookedAt: when he last had the window in front. opened: what he had opened when he came to this page.
+export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened: ReadonlySet<string> = new Set()): HomeNow {
   const from = Math.min(model.now, Math.max(Date.parse(lookedAt), ...model.chats.map((c) => (c.words?.userAt ? Date.parse(c.words.userAt) : 0))));
   const news = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]).filter((x) => x.isNew && !x.asks);
   const ended = endedOf(model);
@@ -458,6 +460,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
     lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : [newsLine(news, from, model.now, pieces), atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')].filter(Boolean).join(' · '), ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
     pieces,
     ended,
+    noticed: noticedOf(model, opened),
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }

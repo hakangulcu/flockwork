@@ -21,6 +21,7 @@ import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
+import { NOTICED, type Noticed, openedAs } from './noticed';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -123,6 +124,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
   useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
   const [seen, markOpened] = useOpened();
+  const before = useMemo(() => seen, [since]); // eslint-disable-line react-hooks/exhaustive-deps -- what he had opened when he came: a noticed line that he opens now stays until he leaves
   const [came] = useState(() => (left && left.since === since && Date.now() - left.at < SOON ? left : null));
 
   const scroller = useRef<HTMLElement>(null);
@@ -144,7 +146,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // the last one of each piece
   const touched = useRef(false);
   const was = useRef<HomeNow | null>(null);
-  const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since))), [model, merges, seen, since, places]);
+  const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since, before))), [model, merges, seen, since, before, places]);
 
   /* the places */
   const turn = inTurn(home.pieces, open).slice(0, MOST);
@@ -245,6 +247,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       leave();
       onOpen(x.thing);
     },
+    noticed: (x) => {
+      markOpened(openedAs(x));
+      leave();
+      onOpen(x.thing);
+    },
     map: (id) => {
       leave();
       onMap(id);
@@ -324,6 +331,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       opened,
       open: (t) => to.current.open(t),
       result: (x) => to.current.result(x),
+      noticed: (x) => to.current.noticed(x),
       map: (id) => to.current.map(id),
       all: () => to.current.all(),
       act: (a) => to.current.act(a),
@@ -392,7 +400,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} ended={home.ended} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - beside.work.length)} any={any} does={does} />
+              <Right beside={beside} ended={home.ended} noticed={home.noticed} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length)} any={any} does={does} />
             </section>
           )}
         </div>
@@ -416,6 +424,7 @@ interface Does {
   opened: Thing | null;
   open(thing: Thing): void;
   result(x: Out): void;
+  noticed(x: Noticed): void;
   map(projectId: string): void;
   all(): void;
   act(a: HomeAct): void;
@@ -755,12 +764,12 @@ export function rowsOf(was: Rows | null, out: readonly Out[], held: boolean): { 
   return { rows, more: held ? fresh.length : 0, now: { keys: rows.map((x) => x.key), cut: was.cut } };
 }
 
-function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most = 3, onOpen, children }: { item: string; mark: ReactNode; text: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; most?: number; onOpen(): void; children?: ReactNode }) {
+function Line({ item, mark, text, whole = text, small, at, time, bold, failed, lit, cut, most = 3, onOpen, children }: { item: string; mark: ReactNode; text: string; whole?: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; most?: number; onOpen(): void; children?: ReactNode }) {
   return (
     <li className="hn-row" data-item={item} data-new={bold || undefined} data-failed={failed || undefined} data-lit={lit || undefined} data-cut={cut || undefined}>
       {mark}
       <div>
-        <button className="hn-open" title={text} onClick={onOpen}>
+        <button className="hn-open" title={whole} onClick={onOpen}>
           <Said lines={most}>{text}</Said>
         </button>
         {small && <p className="hn-small">{small}</p>}
@@ -771,9 +780,10 @@ function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most 
   );
 }
 
-const Right = memo(function Right({ beside, ended, was, keep, most, any, does }: { beside: Beside; ended: readonly Ended[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
+const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any, does }: { beside: Beside; ended: readonly Ended[]; noticed: readonly Noticed[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
+  const [allNoticed, setAllNoticed] = useState(false);
   const { also, work, older } = beside;
   const { rows, more, now } = rowsOf(was, beside.out, held);
   useLayoutEffect(() => {
@@ -794,8 +804,23 @@ const Right = memo(function Right({ beside, ended, was, keep, most, any, does }:
         </>
       )}
       <EndedList list={ended} now={does.now} lit={does.opened?.kind === 'chat' ? does.opened.id : null} onOpen={(id) => does.open({ kind: 'chat', id })} onSeen={does.seen} />
+      {noticed.length > 0 && (
+        <>
+          <h2>Noticed</h2>
+          <ul>
+            {(allNoticed ? noticed : noticed.slice(0, NOTICED)).map((x) => (
+              <Line key={x.key} item={`noticed:${x.key}`} mark={<i className="hn-dot" data-is="silent" />} text={x.text} whole={x.whole} small={x.small} at={x.since} time={x.lasts ? lasted(does.now - Date.parse(x.since)) : whenOf(x.since, does.now)} lit={sameThing(x.thing, does.opened)} onOpen={() => does.noticed(x)} />
+            ))}
+          </ul>
+          {!allNoticed && noticed.length > NOTICED && (
+            <button className="hn-older" onClick={() => setAllNoticed(true)}>
+              {noticed.length - NOTICED} more
+            </button>
+          )}
+        </>
+      )}
       {(rows.length > 0 || older > 0) && (
-        <div data-big={(!any && !ended.length) || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
+        <div data-big={(!any && !ended.length && !noticed.length) || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
           <h2>
             {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
           </h2>
