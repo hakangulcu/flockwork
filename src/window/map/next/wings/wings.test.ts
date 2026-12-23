@@ -2479,6 +2479,24 @@ it('the line of a talk never runs through the name of an agent or the list of th
   }
 });
 
+it('also on a map where he moved nothing the talk of two chats goes around the names and the card of the one between them, in a large window and in a small one', () => {
+  const day = spoken('amb', 'c', [['b', 'a', 3, 'Good']]);
+  const agents = crew(2, { work: 2 }).app.chats.find((c) => c.id === 'a')!.agents!.map((a) => (a.state === 'working' ? { ...a, name: `Lines go around the names of all agents ${a.id.slice(-1)}` } : a));
+  day.app.chats = day.app.chats.map((c) => (c.id === 'm' ? { ...c, agents, state: 'working' as const } : c));
+  for (const [w, h, zoom] of [[2326, 1192, 1], [1054, 739, 1.2]] as const) {
+    const m = open(day, w, h);
+    const [a, q, b] = ['a', 'm', 'b'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat, Chat];
+    for (const x of q.agents) x.side = 'L';
+    put(m, day, {});
+    settle(m);
+    zoomAt(m, w / 2, h / 2, zoom);
+    rest(m);
+    const { words, lines } = drawn(m);
+    expect([b.x === a.x, b.y < q.y && q.y < a.y, q.x > a.x, words.filter((x) => x.s.startsWith('Lines go around')).length > 0]).toEqual([true, true, true, true]);
+    expect([w, faults({ words, lines, covered: [] }), strays(m)]).toEqual([w, [], []]);
+  }
+});
+
 it('after a drop the words stand where he sees them if there is room, and moving the map leaves them there', () => {
   // Two talks share the way at the right side of the first, and right of that way the window ends.
   const day = spoken('ahg', '', [['a', 'h', 6, TOLD[3]!], ['g', 'a', 2, TOLD[2]!]]);

@@ -1,7 +1,7 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
 import { NAMES, WINGS, calm, clamp, lerp, mix, one, talkOf, wide, type Agent, type Chat, type Half, type Model, type Trip } from './model';
 import { width } from './text';
-import { talkRoom } from './world';
+import { doing, talkRoom } from './world';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
 export const at = (p: Curve, u: number): [number, number] => {
@@ -84,9 +84,10 @@ const wingsOf = (m: Model, q: Chat): Box => {
 
 // Nothing hangs on that edge of its card: no list, no chat of another project.
 const bare = (q: Chat, edge: Half): boolean => q.card[edge] <= Math.max(q.h!, q.kept) / 2 + 5;
+const listOf = (m: Model, q: Chat): Box[] => (bare(q, 'dn') ? [] : [[q.x - half(m), q.y + q.h! / 2, q.x + half(m), q.y + q.card.dn]]);
 // The list under its card, and the names on its wings above and below its own level: along that its lines go out.
 const namesOf = (m: Model, q: Chat): Box[] => {
-  const list: Box[] = bare(q, 'dn') ? [] : [[q.x - half(m), q.y + q.h! / 2, q.x + half(m), q.y + q.card.dn]];
+  const list = listOf(m, q);
   if (!q.agents.length || q.open <= 0.5) return list;
   const [l, t, r, d] = wingsOf(m, q);
   const names = WINGS.filter((w) => winged(m, q, w)).flatMap((w): Box[] => {
@@ -94,6 +95,20 @@ const namesOf = (m: Model, q: Chat): Box[] => {
     return [[x0, t, x1, lineY(q) - 8], [x0, q.y + 8, x1, d]];
   });
   return [...list, ...names];
+};
+
+// The same, but each name only where it stands now, with what it does and the name of its team: beside a short name a line may run.
+const eachOf = (m: Model, q: Chat): Box[] => {
+  if (q.open <= 0.5 || calm(m, q)) return namesOf(m, q);
+  const names = q.agents.filter((a) => !a.listed && a.app > 0.5 && a.w! > 0.5).map((a): Box => {
+    const [side, sg] = a.side === 'L' ? (['L', -1] as const) : (['R', 1] as const);
+    const team = a.head ? 62 : q.groups.length && a === q.up[side].at(-1) ? 38 : 0;
+    const long = 20 + Math.min(a.nw, width(m, a.name, one(m, 'type-words'), 600));
+    const end = doing(a) || team ? Math.max(long, q.ext[side] - sg * (a.x - q.x)) : long;
+    const [x0, x1, high] = [a.x + sg * 10, a.x + sg * end, a.hp! / 2];
+    return [Math.min(x0, x1), a.y - high - team, Math.max(x0, x1), a.y + high];
+  });
+  return [...listOf(m, q), ...names];
 };
 
 const BEHIND = 5000; // so much longer may a way be that does not run behind something
@@ -216,14 +231,15 @@ function beside(m: Model, y0: number, c: Chat, from: Chat | null, others: readon
 // He put it there, or it came along with one that he put there.
 export const elsewhere = (q: Chat): boolean => q.away || (!!q.parent && elsewhere(q.parent));
 
-// The way as the app draws it, unless names or a card stand on it because he moved something: that card, or any other for a
-// talk and on the way to a chat that came along with one that he moved.
+// The way as the app draws it, unless names or a card stand on it. Where he moved something the line of a lead only gives way to that
+// card, and to any other when it goes to a chat that came along with one that he moved.
 function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): Curve[] {
-  if (m.byName || (!m.places.size && !m.bunches.length)) return way;
-  const there = m.chats.flatMap((q) => (q === c || q === from ? namesOf(m, q) : any || elsewhere(c) || elsewhere(q) ? [boxOf(m, q, 2), ...namesOf(m, q)] : []));
+  if (m.byName) return way;
+  const all = any || (!m.places.size && !m.bunches.length) || elsewhere(c);
+  const there = m.chats.flatMap((q) => (q === c || q === from ? eachOf(m, q) : q.vis > 0.3 && (all || elsewhere(q)) ? [boxOf(m, q, 2), ...eachOf(m, q)] : []));
   const behind = ([x, y]: Pt) => there.some(([l, t, r, d]) => x > l && x < r && y > t && y < d);
   const meets = (s: Curve) => {
-    const n = Math.min(200, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 24));
+    const n = Math.min(200, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 8));
     for (let i = 1; i < n; i++) if (behind(at(s, i / n))) return true;
     return false;
   };
@@ -231,19 +247,19 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
   return from ? around(m, lineY(from), c, from) : around(m, hisY(m), c, null);
 }
 
-// With something moved a way takes looking for. It is kept until something stands elsewhere.
+// A way takes looking for. It is kept until something stands elsewhere.
 const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]> }>();
 export function moved(m: Model): void {
-  if (!m.places.size && !m.bunches.length) return;
   const at = [
     !!m.byName, m.him.x, m.him.y, m.hisY, m.near < 0.5,
     ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
+    ...m.chats.flatMap((c) => (c.open > 0.5 && !calm(m, c) ? c.agents.flatMap((a) => [a.name, !!doing(a), a.rx, a.ry, a.hp, a.app > 0.5, a.w! > 0.5, a.listed]) : [])),
     ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
   ].join();
   if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
 }
 function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
-  const ways = m.places.size || m.bunches.length ? known.get(m)?.ways : undefined;
+  const ways = known.get(m)?.ways;
   let way = ways?.get(id);
   if (!way) ways?.set(id, (way = find()));
   return way ?? find();
@@ -267,7 +283,7 @@ function talk(m: Model, a: Chat, b: Chat): Curve[] {
   if (inLine(m, a, b)) {
     const d = b.y > a.y ? 1 : -1;
     const x = a.x - half(m) + 34;
-    return [straight(x, a.y + (d * a.h!) / 2, x, b.y - (d * b.h!) / 2)];
+    return past(m, [straight(x, a.y + (d * a.h!) / 2, x, b.y - (d * b.h!) / 2)], b, a, true);
   }
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   const apart = Math.abs(row.indexOf(a) - row.indexOf(b));
