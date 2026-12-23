@@ -785,7 +785,7 @@ function planOtherChatsRule(
     const content = rf.content ?? '';
     const text = readRuleText(content);
     if (!text.ok) {
-      return unreadable(rf.file, `The Orchestrator markers in ${show(rf.file)} were changed by hand.`, `rule:${linkFp}:${rf.file}:${sha256(content)}`);
+      return unreadable(rf.file, `The Flockwork markers in ${show(rf.file)} were changed by hand.`, `rule:${linkFp}:${rf.file}:${sha256(content)}`);
     }
     const outside = text.block ? content.slice(0, text.block.start) + content.slice(text.block.end) : content;
     const state: OtherChatsRuleState = {
@@ -1337,7 +1337,7 @@ function planClaudeInternal(
           item,
           path: dst,
           reason: 'edited_outside',
-          message: `${dstLabel} was changed outside Orchestrator and is kept as it is.`,
+          message: `${dstLabel} was changed outside Flockwork and is kept as it is.`,
         });
       }
     }
@@ -1705,7 +1705,7 @@ function planGeminiInternal(
           item: rel,
           path: dst,
           reason: 'edited_outside',
-          message: `${dstLabel} was changed outside Orchestrator and is kept as it is.`,
+          message: `${dstLabel} was changed outside Flockwork and is kept as it is.`,
         });
       }
     }
@@ -1861,7 +1861,7 @@ function planGeminiInternal(
             item: name,
             path: dst,
             reason: 'edited_outside',
-            message: `${dstLabel} was edited outside Orchestrator and is kept as it is.`,
+            message: `${dstLabel} was edited outside Flockwork and is kept as it is.`,
           });
         }
       } else if (!dstStat) {

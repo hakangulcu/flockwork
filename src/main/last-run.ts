@@ -14,7 +14,7 @@ export interface Run {
 
 function noticeOf(at: Date): string {
   const day = at.toDateString() === new Date().toDateString() ? '' : ` on ${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
-  return `Orchestrator ended without closing${day} at about ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`;
+  return `Flockwork ended without closing${day} at about ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`;
 }
 
 // Only for the one app of a data folder: a second start must not come here.

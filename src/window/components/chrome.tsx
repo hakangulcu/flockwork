@@ -436,7 +436,7 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   if (!why || dismissed) return null;
   return (
     <MessageBar className="at-end" onDismiss={() => setDismissed(true)}>
-      <b>macOS is not showing notifications from Orchestrator.</b>{' '}
+      <b>macOS is not showing notifications from Flockwork.</b>{' '}
       {why === 'settings' ? 'Turn them on in System Settings > Notifications.' : 'Quit it with Cmd+Q and start it again with npm run app.'}
     </MessageBar>
   );

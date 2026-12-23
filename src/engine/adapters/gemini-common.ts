@@ -821,7 +821,7 @@ export function syncSecondaryGeminiConfig(
   const hasOverride =
     opts.overrideShareSettings !== undefined || opts.overrideShareRules !== undefined || opts.overrideShareTools !== undefined;
   if (manifestUnreadable && hasOverride) {
-    throw new Error(`Cannot change sharing in ${label}: Orchestrator's sync state cannot be read.`);
+    throw new Error(`Cannot change sharing in ${label}: Flockwork's sync state cannot be read.`);
   }
   const current = manifestState.status === 'ok' ? resolvedGeminiSharing(manifestState.manifest) : { settings: false, tools: false };
   const shareRules =
@@ -855,7 +855,7 @@ export function syncSecondaryGeminiConfig(
 
   const warnings: string[] = [];
   if (manifestUnreadable) {
-    warnings.push(`Cannot read Orchestrator's sync state in ${label}; sharing with ~/.gemini is off.`);
+    warnings.push(`Cannot read Flockwork's sync state in ${label}; sharing with ~/.gemini is off.`);
   }
   const hasPending = manifestState.status === 'ok' && manifestState.manifest.pending !== undefined;
   let hooksWeaker = false;
@@ -955,10 +955,10 @@ export function syncSecondaryGeminiConfig(
         hooksWeaker = true;
         warnings.push(`hooks.json in ${label} differs from ~/.gemini and is weaker: Auto mode chats are blocked.`);
       } else {
-        warnings.push(`hooks.json in ${label} was edited outside Orchestrator and is no longer synced from ~/.gemini.`);
+        warnings.push(`hooks.json in ${label} was edited outside Flockwork and is no longer synced from ~/.gemini.`);
       }
     } else if (desired !== null) {
-      warnings.push(`${key} in ${label} was edited outside Orchestrator and is no longer synced.`);
+      warnings.push(`${key} in ${label} was edited outside Flockwork and is no longer synced.`);
     }
   }
 
@@ -1163,7 +1163,7 @@ export function inspectSecondaryGemini(
   const manifestState = readManagedManifestState(agyHome);
   const manifestUnreadable = manifestState.status === 'unreadable';
   if (manifestUnreadable) {
-    warnings.push(`Cannot read Orchestrator's sync state in ${label}; sharing with ~/.gemini is off.`);
+    warnings.push(`Cannot read Flockwork's sync state in ${label}; sharing with ~/.gemini is off.`);
   }
   const manifest = manifestState.status === 'ok' ? manifestState.manifest : null;
   const resolved = resolvedGeminiSharing(manifest);
@@ -1207,10 +1207,10 @@ export function inspectSecondaryGemini(
         hooksWeaker = true;
         warnings.push(`hooks.json in ${label} differs from ~/.gemini and is weaker: Auto mode chats are blocked.`);
       } else {
-        warnings.push(`hooks.json in ${label} was edited outside Orchestrator and is no longer synced from ~/.gemini.`);
+        warnings.push(`hooks.json in ${label} was edited outside Flockwork and is no longer synced from ~/.gemini.`);
       }
     } else {
-      warnings.push(`${key} in ${label} was edited outside Orchestrator and is no longer synced.`);
+      warnings.push(`${key} in ${label} was edited outside Flockwork and is no longer synced.`);
     }
   };
 

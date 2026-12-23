@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { installOrch, lookAtOrch, removeOrch, type OrchPlace } from './orch-command.js';
+import { followApp, installOrch, lookAtOrch, removeOrch, type OrchPlace } from './orch-command.js';
 
 let home: string;
 let place: OrchPlace;
@@ -40,6 +40,27 @@ it('says what to do once the app was moved, and the moved app repairs it', () =>
   const moved = { ...place, folder: home };
   expect(lookAtOrch(moved).state).toBe('outdated');
   expect(installOrch(moved).state).toBe('installed');
+});
+
+it('an orch that starts the app under its earlier name starts the new one, and nothing else in it changes', () => {
+  const old = path.join(home, 'Orchestrator.app');
+  const was = { ...place, binary: path.join(old, 'electron') };
+  installOrch(was);
+  const before = readFileSync(file, 'utf8').replace('echo "Flockwork is not', 'echo "Orchestrator is not'); // as that version wrote it
+  const edited = before.replace('ANTHROPIC_API_KEY', 'MINE');
+  writeFileSync(file, before);
+  expect(followApp({ ...place, dataDir: '/other' }, old)).toBe(false); // an app on other data
+  expect(readFileSync(file, 'utf8')).toBe(before);
+  expect(followApp(place, old)).toBe(true);
+  expect(lookAtOrch(place).state).toBe('installed');
+  const { ORCHESTRATOR_DATA_DIR: _, ...env } = process.env;
+  expect(execFileSync(file, ['claude'], { encoding: 'utf8', env })).toBe(`1|${place.dataDir}|${place.folder}/dist/orch/main.js claude\n`);
+  writeFileSync(file, edited); // more differs than the place: the old app stays for it, and Settings offers Install
+  expect(followApp(place, old)).toBe(false);
+  expect(readFileSync(file, 'utf8')).toBe(edited);
+  writeFileSync(file, '#!/bin/sh\necho mine\n');
+  expect(followApp(place, old)).toBe(true);
+  expect(readFileSync(file, 'utf8')).toContain('echo mine');
 });
 
 it.each(['a script', 'a link'])('leaves an orch alone that is not its own: %s', (what) => {

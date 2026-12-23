@@ -122,7 +122,7 @@ You        The app asks once for each of the ${new Set(CHATS.map((c) => c.repo))
            test's own app, at ${app.url}. The script presses nothing.
 Also       For the chat in a terminal, the test's app looks for open chats on this Mac. It shows and keeps only those
            that work in a folder below ${dir}: none of yours.
-Your app   This test does not write to a running Orchestrator. But that one looks for open chats by itself: it shows the
+Your app   This test does not write to a running Flockwork. But that one looks for open chats by itself: it shows the
            Claude chats of this run and their folders too, and keeps them in its data. If you do not want that, switch
            "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
 Leaves     The CLIs keep the chats of the run in their folders, as always. The report lists them, with the command to remove them.

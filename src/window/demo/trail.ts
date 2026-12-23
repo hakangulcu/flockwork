@@ -160,7 +160,7 @@ export function refundStory(lead: Chat, now: number): Story {
     [17, { type: 'permission_request', requestId: 'rf-p', tool: 'Bash', input: { command: 'git push origin task/refund-flow' } }],
     [17, call('c7', 'Bash', { command: 'git push origin task/refund-flow' })],
     [15, { type: 'permission_closed', requestId: 'rf-p', allow: false }],
-    [15, back('c7', 'The user refused this in Orchestrator.', false)],
+    [15, back('c7', 'The user refused this in Flockwork.', false)],
     [14, call('c8', 'Edit', { file_path: `${where}/src/returns/desk.ts` })],
     [13.9, back('c8', '', true, [diff(`${where}/src/returns/desk.ts`, 41, '-    return retry(() => refund(order, amount));', '+    return refund(order, amount); // a second try could pay twice')])],
   );

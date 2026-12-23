@@ -1,6 +1,6 @@
-// The binary that starts the app. On a Mac that is out/Orchestrator.app: Electron's own app under our name and bundle
+// The binary that starts the app. On a Mac that is out/Flockwork.app: Electron's own app under our name and bundle
 // id, signed as a whole. macOS refuses notifications from the stock one, because the name in its signature ("Electron")
-// is not its bundle id. Ad hoc signing needs no Apple account.
+// is not its bundle id. Ad hoc signing needs no Apple account. The app under its earlier name is src/main/old-app.ts's.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
 const ID = 'com.hakangulcu.orchestrator'; // macOS keeps the user's permissions under this: never change it
-const RECIPE = 2; // raise it when this file makes the app differently
+const RECIPE = 3; // raise it when this file makes the app differently
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const out = fileURLToPath(new URL('../out', import.meta.url));
-const app = path.join(out, 'Orchestrator.app');
+const app = path.join(out, 'Flockwork.app');
 const binary = path.join(app, 'Contents/MacOS/Electron');
-const stamp = path.join(out, 'Orchestrator.app.from'); // what the app was made from: there only while the app is whole
+const stamp = path.join(out, 'Flockwork.app.from'); // what the app was made from: there only while the app is whole
 
 // What the app loads, however it is started: the build in this checkout. Finder, Spotlight and the Dock give no PATH of the
 // user's, and without it the hooks of their CLIs may not run. So it is asked from their shell, and without it nothing starts.
@@ -29,7 +29,7 @@ try {
   }
   await import(path.join(folder, 'dist/main/main.js'));
 } catch (e) {
-  dialog.showErrorBox('Orchestrator could not start', \`Open a terminal in \${folder} and run: npm run app\\n\\n\${e.message}\`);
+  dialog.showErrorBox('Flockwork could not start', \`Open a terminal in \${folder} and run: npm run app\\n\\n\${e.message}\`);
   app.exit(1);
 }
 `;
@@ -44,10 +44,11 @@ function macApp() {
   mkdirSync(out, { recursive: true });
   try {
     run('cp', '-Rc', stock, next); // -c: a clone, so it takes no disk space of its own
-    for (const [key, value] of [['CFBundleIdentifier', ID], ['CFBundleName', 'Orchestrator'], ['CFBundleDisplayName', 'Orchestrator']])
+    for (const [key, value] of [['CFBundleIdentifier', ID], ['CFBundleName', 'Flockwork'], ['CFBundleDisplayName', 'Flockwork']])
       run('plutil', '-replace', key, '-string', value, path.join(next, 'Contents/Info.plist'));
     const loads = path.join(next, 'Contents/Resources/app');
     mkdirSync(loads);
+    // The earlier name: Electron would take a data folder from it, if anything asked before main.ts names the user's.
     writeFileSync(path.join(loads, 'package.json'), JSON.stringify({ name: 'Orchestrator', main: 'main.mjs' }));
     writeFileSync(path.join(loads, 'main.mjs'), LOADER);
     run('codesign', '--force', '--deep', '--sign', '-', next);
@@ -72,6 +73,6 @@ export function appBinary() {
       why = String(e.stderr || e.message).trim().split('\n').at(-1);
     }
   }
-  console.error(`Starting with the stock Electron, not as Orchestrator.app: ${why}`);
+  console.error(`Starting with the stock Electron, not as Flockwork.app: ${why}`);
   return electron;
 }

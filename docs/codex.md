@@ -4,7 +4,7 @@ The app has an adapter for OpenAI's Codex CLI. It was built against a fake of Co
 
 ## Turning it on
 
-Write `codex.json` into `~/Library/Application Support/Orchestrator`, then start the app again:
+Write `codex.json` into `~/Library/Application Support/Orchestrator` (the folder has the app's earlier name), then start the app again:
 
 ```json
 { "on": true, "projects": ["cx-open"] }

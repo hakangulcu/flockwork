@@ -6,7 +6,7 @@ A company, or one careful user, can set limits that nobody loosens by accident o
 /Library/Application Support/Orchestrator/policy.json
 ```
 
-The app reads this file and never writes it. Without the file nothing changes. The rules lie over your own settings and only make them tighter: no project, task, chat or setting can allow what the file does not. The app takes up a change within a minute.
+The folder has the app's earlier name. The app reads this file and never writes it. Without the file nothing changes. The rules lie over your own settings and only make them tighter: no project, task, chat or setting can allow what the file does not. The app takes up a change within a minute.
 
 ## An example
 

@@ -208,7 +208,7 @@ describe('buildHandoverBrief', () => {
       maxBytes: 8_000,
     });
     expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(8_000);
-    expect(withPath).toContain('Summary made by Orchestrator');
+    expect(withPath).toContain('Summary made by Flockwork');
     expect(withPath).toContain('auth middleware');
     expect(withPath).toContain('task/fix-auth');
     expect(withPath).toContain('Merge PR #42');

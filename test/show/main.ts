@@ -135,7 +135,7 @@ You        The script answers the question of "Lead" about the shipping for you,
            ${app.url}. The script never does. Look there before you film: the first questions come at the beginning.
 Also       For the chat in the terminal, the run's app looks for open chats on this Mac. It shows and keeps only those that
            work in a folder below ${dir}: none of yours.
-Your app   This run does not write to a running Orchestrator. But that one looks for open chats by itself: it shows the Claude chats
+Your app   This run does not write to a running Flockwork. But that one looks for open chats by itself: it shows the Claude chats
            of this run and their folders too, and keeps them in its data. If you do not want that, switch
            "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
 Leaves     The CLIs keep the chats of the run in their folders, as always. The report lists them, with the command to remove them.

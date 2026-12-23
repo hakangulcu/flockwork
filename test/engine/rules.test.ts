@@ -2437,7 +2437,7 @@ describe('moving a chat to another account', () => {
     });
     await h.cmd({ type: 'send', chatId, text: 'try 1' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 1') && t.result !== null), 'failed turn');
-    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Orchestrator');
+    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Flockwork');
     expect(h.turns.at(-1)!.prompt).toContain('remember the token bug');
 
     // Next turn succeeds: brief is delivered and then cleared so the following turn does not repeat it.
@@ -2445,11 +2445,11 @@ describe('moving a chat to another account', () => {
     h.scripts.set('Chat', () => 'ok');
     await h.cmd({ type: 'send', chatId, text: 'try 2' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 2') && t.result === 'ok'), 'second turn');
-    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Orchestrator');
+    expect(h.turns.at(-1)!.prompt).toContain('Summary made by Flockwork');
 
     await h.cmd({ type: 'send', chatId, text: 'try 3' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Chat' && t.prompt.includes('try 3') && t.result === 'ok'), 'third turn');
-    expect(h.turns.at(-1)!.prompt).not.toContain('Summary made by Orchestrator');
+    expect(h.turns.at(-1)!.prompt).not.toContain('Summary made by Flockwork');
     expect(fs.existsSync(srcFile)).toBe(true);
     expect(fs.readFileSync(existingDst, 'utf8')).toBe('do not touch\n');
   });
@@ -3768,7 +3768,7 @@ describe('moving a chat to another account', () => {
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Gem' && t.result === 'answered from summary'), 'fallback completed');
     expect(startAttempt).toBe(2);
     expect(fs.existsSync(dst3Db)).toBe(false); // cleaned up failed copy
-    expect(receivedPrompt).toContain('Summary made by Orchestrator');
+    expect(receivedPrompt).toContain('Summary made by Flockwork');
     expect(receivedPrompt).toContain(path.join(twoDir, '.gemini', 'antigravity-cli', 'brain', sid));
     expect(receivedPrompt).toContain('keep going');
     fs.rmSync(home, { recursive: true, force: true });
@@ -3882,7 +3882,7 @@ describe('moving a chat to another account', () => {
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Gem' && t.result === 'recovered on A'), 'fallback on A');
     expect(asideFilesIn(home)).toEqual([]);
     expect(readNotes(dbPathOf(home, sid))).toEqual(['said-on-a', 'said-on-b']);
-    expect(fallbackPrompt).toContain('Summary made by Orchestrator');
+    expect(fallbackPrompt).toContain('Summary made by Flockwork');
     h.gemini.start = origStart;
 
     // 3. Exit inside the first turn on a copied session before sessionOpened (Fault #1 & #2):
@@ -3922,7 +3922,7 @@ describe('moving a chat to another account', () => {
     await h.cmd({ type: 'send', chatId: h.chat('ExitFirst').id, text: 'must arrive with summary' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'ExitFirst' && t.result === 'delivered after exit fallback'), 'message arrived with summary');
     expect(fs.existsSync(dbPathOf(bDir, sidExit))).toBe(false);
-    expect(exitFallbackPrompt).toContain('Summary made by Orchestrator');
+    expect(exitFallbackPrompt).toContain('Summary made by Flockwork');
     expect(exitFallbackPrompt).toContain('must arrive with summary');
 
     // 4. Separate chat on A -> B -> second move B -> C before first turn deletes B's copy only after C commits,

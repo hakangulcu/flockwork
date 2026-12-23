@@ -32,7 +32,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     },
     (err: unknown) => {
       if (id === undefined) return;
-      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: `Orchestrator did not answer: ${String(err)}` } })}\n`);
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: `Flockwork did not answer: ${String(err)}` } })}\n`);
     },
   );
 });

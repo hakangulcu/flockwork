@@ -632,7 +632,7 @@ export class AccountAuth {
       throw new Error(`Stop and remove its ${live.length} ${live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.`);
     }
     this.host.removeManagedAccount(account);
-    this.host.log(`${account.name}: removed from Orchestrator`);
+    this.host.log(`${account.name}: removed from Flockwork`);
   }
 
   // Triggered when a chat hits an expired/revoked OAuth error mid-turn or at start:
