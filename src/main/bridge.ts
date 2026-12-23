@@ -20,7 +20,7 @@ export interface NewBuild {
 // Why macOS shows no notifications: they are off in System Settings, or this is the stock Electron, which may show none.
 export type NotesOff = 'settings' | 'stock';
 
-// The `orch` command for the user's terminals: where it is or would go, and why it cannot be installed there.
+// The `flockwork` command for the user's terminals: where it is or would go, and why it cannot be installed there.
 export interface OrchCommand {
   file: string | null;
   state: 'none' | 'installed' | 'outdated'; // outdated: ours, but made by another version or for another folder of the app

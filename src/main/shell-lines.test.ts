@@ -24,7 +24,7 @@ let place: ShellPlace;
 let file: string;
 beforeEach(() => {
   home = mkdtempSync(path.join(os.tmpdir(), 'orch-shell-'));
-  place = { home, shell: '/bin/zsh', env: { PATH: '/usr/bin:/bin', HOME: home, ZDOTDIR: home }, orch: path.join(home, "it's", 'orch') };
+  place = { home, shell: '/bin/zsh', env: { PATH: '/usr/bin:/bin', HOME: home, ZDOTDIR: home }, orch: path.join(home, "it's", 'flockwork') };
   file = path.join(home, '.zshrc');
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -82,14 +82,13 @@ it('keeps what was written around the lines, and renews old ones in their place'
   writeFileSync(file, 'a=1');
   await add();
   writeFileSync(file, `${readFileSync(file, 'utf8')}b=2\n`);
-  place.orch = path.join(home, 'orch');
-  expect((await lookAtLines(place)).state).toBe('outdated');
-  expect((await add()).state).toBe('added');
-  // From when the Settings page was called Setup: only that word is another, and nothing asks to renew them.
-  const text = readFileSync(file, 'utf8').replace('# Settings in', '# Setup in');
+  // From when the command was called orch.
+  const text = readFileSync(file, 'utf8').replaceAll('flockwork', 'orch');
   const sum = createHash('sha256').update(text.slice(text.indexOf('# >>>'), text.indexOf('\n# <<<'))).digest('hex').slice(0, 12);
   writeFileSync(file, text.replace(/(# <<< Orchestrator )\w+/, `$1${sum}`));
-  expect((await lookAtLines(place)).state).toBe('added');
+  expect(await lookAtLines(place, true)).toMatchObject({ state: 'outdated', problem: null });
+  expect((await add()).state).toBe('added');
+  expect(readFileSync(file, 'utf8')).not.toContain('orch_');
   expect(readFileSync(file, 'utf8')).toMatch(/^a=1\n# >>> [\s\S]* <<<\nb=2\n$/);
   await removeLines(place);
   expect(readFileSync(file, 'utf8')).toBe('a=1\nb=2\n');

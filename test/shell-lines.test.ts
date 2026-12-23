@@ -1,5 +1,5 @@
-// The lines from Setup in a real interactive zsh and bash on a pseudo-terminal, with the real installed `orch` command.
-// Stand-ins: the CLIs, and what `orch` starts (the app's Electron). Whatever goes wrong, the CLI itself must start.
+// The lines from Setup in a real interactive zsh and bash on a pseudo-terminal, with the real installed `flockwork` command.
+// Stand-ins: the CLIs, and what `flockwork` starts (the app's Electron). Whatever goes wrong, the CLI itself must start.
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -94,7 +94,7 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
   it.each([
     ['one word, which may be a command', 'claude mcp', 'claude<mcp>'],
     ['a command with words of its own', 'claude mcp add "a b"', 'claude<mcp><add><a b>'],
-    ['an argument that orch does not know', 'claude --resume', 'claude<--resume>'],
+    ['an argument that flockwork does not know', 'claude --resume', 'claude<--resume>'],
     ['one after others', 'agy --model neon -p "a b"', 'agy<--model><neon><-p><a b>'],
     ['its output is no terminal', 'claude | cat; (exit 7)', 'claude'],
     ['its input is no terminal', 'claude </dev/null', 'claude'],
@@ -105,17 +105,17 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
     ['an account the app does not have', 'CLAUDE_CONFIG_DIR=$HOME/.claude-unknown claude', 'claude'],
     ['the folder of an account that is not there', 'CLAUDE_CONFIG_DIR=/nowhere claude', 'claude'],
     ['another HOME for agy', 'HOME=/usr agy', 'agy'],
-    ['orch fails before the chat is open', 'FAKE=dies claude "a b"', 'claude<a b>'],
-    ['orch is killed before the chat is open', 'FAKE=killed claude', 'claude'],
+    ['flockwork fails before the chat is open', 'FAKE=dies claude "a b"', 'claude<a b>'],
+    ['flockwork is killed before the chat is open', 'FAKE=killed claude', 'claude'],
     ['command claude', 'command claude', 'claude'],
     ['the data folder of no app that runs', 'ORCHESTRATOR_DATA_DIR=/nowhere claude', 'claude'],
-    ['orch says no in a shell that ends at an error', '(set -e; cd ../elsewhere; claude)', 'claude'],
-    ['orch fails in one', '(set -e; FAKE=dies claude "a b")', 'claude<a b>'],
-    ...(shell === 'zsh' ? [['orch fails in a function that returns at an error', '(setopt err_return; FAKE=dies claude "a b")', 'claude<a b>'] as [string, string, string]] : []),
+    ['flockwork says no in a shell that ends at an error', '(set -e; cd ../elsewhere; claude)', 'claude'],
+    ['flockwork fails in one', '(set -e; FAKE=dies claude "a b")', 'claude<a b>'],
+    ...(shell === 'zsh' ? [['flockwork fails in a function that returns at an error', '(setopt err_return; FAKE=dies claude "a b")', 'claude<a b>'] as [string, string, string]] : []),
     ['a key that decides who pays', 'ANTHROPIC_API_KEY=x claude', 'claude'],
     ['another endpoint, also an empty one', 'ANTHROPIC_BASE_URL= claude', 'claude'],
     ['an account that agy is told', 'AGY_ACCOUNT=x agy', 'agy'],
-    ['orch is not there', 'mv ~/.local/bin/orch ~/o; claude; (exit $(($? * (1 - $(mv ~/o ~/.local/bin/orch; echo $?)))))', 'claude'],
+    ['flockwork is not there', 'mv ~/.local/bin/flockwork ~/o; claude; (exit $(($? * (1 - $(mv ~/o ~/.local/bin/flockwork; echo $?)))))', 'claude'],
   ])('starts the CLI itself: %s', async (_, line, args) => expect(await type(line)).toEqual(cli(args.endsWith('>') ? args : `${args}(?:<>)?`)));
 
   it('gives the CLI the same folder and environment, and what was typed meanwhile', async () => {

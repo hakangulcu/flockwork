@@ -1,10 +1,12 @@
-// Puts the `orch` command into a folder of the user's that their shell looks in, and takes it away again: one small file,
-// which starts the app's own Electron as Node. Never touches an `orch` that is not ours.
+// Puts the `flockwork` command into a folder of the user's that their shell looks in, and takes it away again: one small
+// file, which starts the app's own Electron as Node. Never touches a `flockwork` that is not ours.
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { OrchCommand } from './bridge.js';
 
-const MARK = '# The orch command of Orchestrator.'; // what makes the file ours
+const NAME = 'flockwork';
+const EARLIER = 'orch'; // the command's name before: one of ours goes when the user presses Install or Remove
+const MARKS: Record<string, string> = { [NAME]: '# The flockwork command.', [EARLIER]: '# The orch command of Orchestrator.' }; // what makes the file ours
 const READ_MAX = 10_000;
 
 export interface OrchPlace {
@@ -24,8 +26,8 @@ const CHOICES = {
   agy: ['AGY_ACCOUNT', 'AGY_ADC_AUTH', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_ENTERPRISE', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT'],
 };
 
-// `orch instead claude …` comes from the lines in the shell's own file (shell-lines.ts). What cannot open in the app ends here
-// within a few milliseconds, and the shell starts the CLI itself. The app writes the list it reads (placesPath in orch.ts).
+// `flockwork instead claude …` comes from the lines in the shell's own file (shell-lines.ts). What cannot open in the
+// app ends here within a few milliseconds, and the shell starts the CLI itself. The app writes the list it reads (placesPath in orch.ts).
 const INSTEAD = `if [ "$1" = instead ]; then
   shift
   case $1 in
@@ -47,8 +49,8 @@ const INSTEAD = `if [ "$1" = instead ]; then
       *) exit 1 ;; # one word may be a command of the CLI
     esac
   done
-  orch=$ORCHESTRATOR_DATA_DIR/orch
-  [ -S "$orch/door" ] && [ -r "$orch/places" ] || exit 1
+  dir=$ORCHESTRATOR_DATA_DIR/orch
+  [ -S "$dir/door" ] && [ -r "$dir/places" ] || exit 1
   here=$(/bin/pwd -P) && account=$(unset CDPATH; cd -- "$account" 2>/dev/null && /bin/pwd -P) || exit 1
   known= mine=
   while IFS= read -r line; do
@@ -59,7 +61,7 @@ const INSTEAD = `if [ "$1" = instead ]; then
     at=$here # a repository of its own inside the folder is not the project
     while [ "$at" != "$folder" ] && [ ! -e "$at/.git" ]; do at=\${at%/*}; done
     [ "$at" = "$folder" ] && mine=yes
-  done < "$orch/places"
+  done < "$dir/places"
   [ "$known" ] && [ "$mine" ] || exit 1
   set -- checked "$@"
 fi
@@ -71,11 +73,11 @@ const appLine = (binary: string): string => `app=${quoted(binary)}`;
 
 function fileText({ binary, folder, dataDir }: OrchPlace): string {
   return `#!/bin/sh
-${MARK} Its Settings make this file and remove it.
+${MARKS[NAME]} The Settings of the Flockwork app make this file and remove it.
 ${appLine(binary)}
 cli=${quoted(path.join(folder, 'dist', 'orch', 'main.js'))}
 if [ ! -x "$app" ] || [ ! -f "$cli" ]; then
-  echo "Flockwork is not where it was when you installed orch. Start the app from its new folder and press Install in its Settings again." >&2
+  echo "Flockwork is not where it was when you installed this command. Start the app from its new folder and press Install in its Settings again." >&2
   exit 1
 fi
 [ -n "$ORCHESTRATOR_DATA_DIR" ] || ORCHESTRATOR_DATA_DIR=${quoted(dataDir)}
@@ -83,13 +85,6 @@ export ORCHESTRATOR_DATA_DIR
 ${INSTEAD}ELECTRON_RUN_AS_NODE=1 exec "$app" "$cli" "$@"
 `;
 }
-
-// One from when the Settings page or the app had another name differs in that word only: no reason to install it again.
-const current = (text: string): string =>
-  text
-    .replace('Its Setup makes this file and removes it.', 'Its Settings make this file and remove it.')
-    .replace('in its Setup again', 'in its Settings again')
-    .replace('echo "Orchestrator is not where', 'echo "Flockwork is not where');
 
 const isWritableDir = (dir: string): boolean => {
   try {
@@ -121,13 +116,15 @@ function found(file: string): { ours: string | null } | null {
   }
   if (!stat.isFile() || stat.size > READ_MAX) return { ours: null };
   const text = readFileSync(file, 'utf8');
-  return { ours: text.split('\n')[1]?.startsWith(MARK) ? text : null };
+  return { ours: text.split('\n')[1]?.startsWith(MARKS[path.basename(file)]!) ? text : null };
 }
 
-// The orch a shell with this PATH runs.
+const earlier = (place: OrchPlace): string[] => folders(place).map((dir) => path.join(dir, EARLIER)).filter((file) => found(file)?.ours);
+
+// The flockwork a shell with this PATH runs.
 function firstOnPath(pathEnv: string): string | null {
   for (const dir of pathEnv.split(path.delimiter).filter((d) => path.isAbsolute(d))) {
-    const file = path.join(path.resolve(dir), 'orch');
+    const file = path.join(path.resolve(dir), NAME);
     try {
       accessSync(file, constants.X_OK);
       if (statSync(file).isFile()) return file;
@@ -140,15 +137,17 @@ function firstOnPath(pathEnv: string): string | null {
 
 export function lookAtOrch(place: OrchPlace): OrchCommand {
   const dirs = folders(place);
-  const files = dirs.map((dir) => ({ file: path.join(dir, 'orch'), there: found(path.join(dir, 'orch')) }));
+  const files = dirs.map((dir) => ({ file: path.join(dir, NAME), there: found(path.join(dir, NAME)) }));
   const ours = files.find((f) => f.there?.ours);
   if (ours) {
     const first = firstOnPath(place.pathEnv);
     const problem = first && first !== ours.file ? `Your shell runs ${first} first, not this one at ${ours.file}. Rename or remove the other one, or put ${path.dirname(ours.file)} earlier on your PATH.` : null;
-    return { file: ours.file, state: current(ours.there!.ours!) === fileText(place) ? 'installed' : 'outdated', problem };
+    return { file: ours.file, state: ours.there!.ours === fileText(place) ? 'installed' : 'outdated', problem };
   }
   const taken = files.find((f) => f.there);
-  if (taken) return { file: taken.file, state: 'none', problem: `Another orch is at ${taken.file}. The app leaves it alone: rename or remove it, then open Settings again.` };
+  if (taken) return { file: taken.file, state: 'none', problem: `Another ${NAME} is at ${taken.file}. The app leaves it alone: rename or remove it, then open Settings again.` };
+  const [old] = earlier(place);
+  if (old) return { file: old, state: 'outdated', problem: null };
   if (!files.length) {
     return {
       file: null,
@@ -160,24 +159,28 @@ export function lookAtOrch(place: OrchPlace): OrchCommand {
 }
 
 export function installOrch(place: OrchPlace): OrchCommand {
-  const { file, state, problem } = lookAtOrch(place);
+  const { file: at, state, problem } = lookAtOrch(place);
+  const file = at && path.join(path.dirname(at), NAME);
   if (!file || (state === 'none' && problem)) throw new Error(problem ?? 'There is no folder for it.');
   mkdirSync(path.dirname(file), { recursive: true });
-  if (state === 'none') writeFileSync(file, fileText(place), { flag: 'wx', mode: 0o755 }); // wx: whatever came meanwhile stays
+  if (state === 'none' || file !== at) writeFileSync(file, fileText(place), { flag: 'wx', mode: 0o755 }); // wx: whatever came meanwhile stays
   else {
     const next = `${file}.${process.pid}`; // a command that starts now reads the old file or the new one, whole
     writeFileSync(next, fileText(place), { flag: 'wx', mode: 0o755 });
     renameSync(next, file);
   }
+  for (const old of earlier(place)) unlinkSync(old);
   return lookAtOrch(place);
 }
 
 // Writes our file anew when only the place of the app differs in it. True: no file of ours needs the app at `old` any more.
+// One under the earlier name stays as it is: a command that the user types does not vanish without a word.
 export function followApp(place: OrchPlace, old: string): boolean {
+  if (earlier(place).some((file) => found(file)?.ours?.includes(old))) return false;
   const { file, state } = lookAtOrch(place);
   const text = (file && state === 'outdated' && found(file)?.ours) || '';
   if (!text.includes(old)) return true;
-  if (current(text).replace(/^app=.*$/m, () => appLine(place.binary)) !== fileText(place)) return false;
+  if (text.replace(/^app=.*$/m, () => appLine(place.binary)) !== fileText(place)) return false;
   installOrch(place);
   return true;
 }
@@ -185,5 +188,6 @@ export function followApp(place: OrchPlace, old: string): boolean {
 export function removeOrch(place: OrchPlace): OrchCommand {
   const { file, state } = lookAtOrch(place);
   if (file && state !== 'none') unlinkSync(file);
+  for (const old of earlier(place)) unlinkSync(old);
   return lookAtOrch(place);
 }

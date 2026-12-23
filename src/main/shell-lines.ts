@@ -11,7 +11,7 @@ import { quoted } from './orch-command.js';
 const START = '# >>> Orchestrator: claude and agy open in the app too >>>';
 const END = /^# <<< Orchestrator ([0-9a-f]{12}) <<<$/; // with a sum of the lines above it, so that an edited block is seen
 const OPEN_END = /^# The file ended without a line break before these lines \(([0-9a-f]{12})\)\.$/m;
-const TRACE = /# >>> Orchestrator: |# <<< Orchestrator |\borch_opened\b/;
+const TRACE = /# >>> Orchestrator: |# <<< Orchestrator |\b(?:flockwork|orch)_opened\b/; // orch: from when the command was called that
 const NAMES = ['claude', 'agy'];
 const ASK_MS = 5_000;
 
@@ -23,13 +23,13 @@ export interface ShellPlace {
 }
 
 // Self-contained, one for each name: Claude Code gives its own shell tool the user's functions, but none whose name starts
-// with "_", so a shared helper could be missing there. fd 3 tells that the chat is open: whatever ends orch before that,
+// with "_", so a shared helper could be missing there. fd 3 tells that the chat is open: whatever ends flockwork before that,
 // the CLI itself starts. 130 is Ctrl+C. No command may fail outside a condition: a shell with `set -e` would end there.
 const functionFor = (name: string, orch: string): string => `function ${name} {
-  local orch_opened= orch_code=0
+  local flockwork_opened= flockwork_code=0
   if [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -z "\${ORCHESTRATOR_CHAT-}\${CLAUDECODE-}\${ANTIGRAVITY_CONVERSATION_ID-}" ] && [ -x ${orch} ]; then
-    { orch_opened=$(${orch} instead ${name} "$@" 3>&1 >&4 2>/dev/null) || orch_code=$?; } 4>&1
-    if [ -n "$orch_opened" ] || [ "$orch_code" = 130 ]; then return "$orch_code"; fi
+    { flockwork_opened=$(${orch} instead ${name} "$@" 3>&1 >&4 2>/dev/null) || flockwork_code=$?; } 4>&1
+    if [ -n "$flockwork_opened" ] || [ "$flockwork_code" = 130 ]; then return "$flockwork_code"; fi
   fi
   command ${name} "$@"
 }`;
@@ -130,7 +130,7 @@ function read(file: string): Content {
 // Which names the user's shell gives another meaning already, in this file or in one it reads.
 const ASK = `for name in ${NAMES.join(' ')}; do
   if alias "$name" >/dev/null 2>&1; then echo "TAKEN alias $name"
-  else case $(typeset -f "$name" 2>/dev/null) in ''|*orch_opened*) ;; *) echo "TAKEN function $name" ;; esac; fi
+  else case $(typeset -f "$name" 2>/dev/null) in ''|*flockwork_opened*|*orch_opened*) ;; *) echo "TAKEN function $name" ;; esac; fi
 done; echo ASKED`;
 
 async function taken({ shell, env }: ShellPlace, bytes: Buffer | null): Promise<string[]> {
@@ -142,9 +142,6 @@ async function taken({ shell, env }: ShellPlace, bytes: Buffer | null): Promise<
     return new RegExp(`^\\s*(?:function\\s+${name}\\b|${name}\\s*\\(\\))`, 'm').test(text) ? [`function ${name}`] : [];
   });
 }
-
-// Lines from when the Settings page was called Setup differ in that word and so in their sum: no reason to renew them.
-const current = (block: string): string => block.replace('# Setup in the app', '# Settings in the app').replace(/\n# <<< .*\n$/, '');
 
 const stampOf = (file: string, bytes: Buffer | null, lines: string): string => createHash('sha256').update(JSON.stringify([file, bytes?.toString('base64') ?? null, lines])).digest('hex');
 
@@ -159,7 +156,7 @@ export async function lookAtLines(place: ShellPlace, preview = false): Promise<S
   const names = preview && !problem ? await taken(place, bytes) : [];
   return {
     file,
-    state: broken ? 'broken' : !block ? 'none' : current(block.text) === current(lines) ? 'added' : 'outdated',
+    state: broken ? 'broken' : !block ? 'none' : block.text === lines ? 'added' : 'outdated',
     lines,
     after: above ? above.split('\n').length : 0,
     problem: problem ?? (names.length ? `Your shell has its own ${names.join(' and ')} already, so the app adds nothing. If you want these lines in its place, take yours out and copy them.` : null),

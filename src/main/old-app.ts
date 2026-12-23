@@ -40,7 +40,7 @@ export function passOn({ binary, folder, args, run = runs }: { binary: string; f
   }
 }
 
-// False: something still runs from it, an app or an `orch` in a terminal.
+// False: something still runs from it, an app or a `flockwork` in a terminal.
 export function removeOldApp(folder: string, run: Run = runs): boolean {
   const old = oldApp(folder);
   if (!existsSync(old)) return true;

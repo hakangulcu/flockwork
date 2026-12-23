@@ -306,11 +306,11 @@ function main() {
     if (win?.isVisible()) await shell.openExternal(address); // a test's window is hidden: no browser
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
-  // The app under its earlier name goes once nothing needs it: no `orch` of ours starts it, and nothing runs from it.
+  // The app under its earlier name goes once nothing needs it: no command of ours starts it, and nothing runs from it.
   function leaveOldApp() {
     if (ownApp !== 'new' || forceDemo || devUrl || !existsSync(oldApp(folder))) return;
     try {
-      if (!followApp(orchPlace(), oldApp(folder))) return log('the app under its earlier name stays: the orch command starts it, and is not as this app would write it');
+      if (!followApp(orchPlace(), oldApp(folder))) return log('the app under its earlier name stays: the command in the user\'s terminal starts it, and is not as this app would write it');
       if (removeOldApp(folder)) log('the app under its earlier name is gone');
       else setTimeout(leaveOldApp, OLD_APP_MS);
     } catch (e) {
@@ -332,7 +332,7 @@ function main() {
     if (!fromWindow(e)) throw new Error('Unknown sender');
     onlyLooks(action);
     const home = app.getPath('home');
-    const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'orch');
+    const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'flockwork');
     const place = { home, shell: os.userInfo().shell || process.env.SHELL || '', env: process.env, orch };
     if (action === 'add') return addLines(place, String(stamp));
     return action === 'remove' ? removeLines(place) : lookAtLines(place, action === 'preview');
