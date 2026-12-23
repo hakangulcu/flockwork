@@ -484,6 +484,26 @@ function listAt(lines: string[], start: number, depth: number): { block: Block; 
 
 export const parseMarkdown = (text: string): Block[] => parseLines(text.replace(/\r\n/g, '\n').split('\n'), 0);
 
+// All of it as words in one row, for a place that shows a few lines of a longer text.
+const wordsOf = (b: Block): string => {
+  switch (b.t) {
+    case 'p':
+    case 'h':
+      return plain(b.c);
+    case 'code':
+      return b.s;
+    case 'list':
+      return b.items.map((x) => `${x.n === null ? '' : `${x.n}. `}${x.c.map(wordsOf).join(' ')}`).join(' ');
+    case 'table':
+      return [b.head, ...b.rows].map((row) => row.map(plain).join(' · ')).join(' ');
+    case 'quote':
+      return b.c.map(wordsOf).join(' ');
+    case 'hr':
+      return '';
+  }
+};
+export const inOneRow = (text: string): string => parseMarkdown(text).map(wordsOf).join(' ').replace(/\s+/g, ' ').trim();
+
 /* ---------- one line of it ---------- */
 
 // Markdown that says nothing on its own line: rules, table borders, lone bullets.

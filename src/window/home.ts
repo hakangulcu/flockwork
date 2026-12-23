@@ -53,6 +53,7 @@ export interface NeedCard {
   pending: (Pending & { short: boolean }) | null; // short: the text is all of it, and shows it if there is room
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   trust: TrustAsk | null; // it asks whether its project is trusted, for all chats of that
+  screen: boolean; // something else waits in its terminal: only there he can answer it
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
   open: 'Look' | 'Open the chat' | 'See what it asks';
@@ -121,6 +122,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     pending: null,
     ask: null,
     trust: null,
+    screen: false,
     can: null,
     move: null,
     open: 'Open the chat',
@@ -129,7 +131,10 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   switch (kind) {
     case 'permission': {
       const p = info.open[0];
-      if (!p && c.screenWaits) return { ...card, word: 'Waits on its screen', text: asSettings(c.screenWaits), trust: trustAsk(model, c), open: 'See what it asks' };
+      if (!p && c.screenWaits) {
+        const trust = trustAsk(model, c);
+        return { ...card, word: 'Waits in its terminal', text: asSettings(c.screenWaits), trust, screen: !trust, open: 'See what it asks' };
+      }
       if (!p) return { ...card, word: 'Wants your permission', text: 'Open it to see for what.' };
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);

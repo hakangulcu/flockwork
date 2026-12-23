@@ -138,7 +138,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
 
   act('home', 'Home', 'What needs you and what is at work', 'start overview', { type: 'home' }, '⌘1');
   if (needingCount > 0) {
-    act('next-needs', 'Next chat needing you', `${needingCount} waiting`, 'triage jump waiting', { type: 'next_needs' }, '⌘J');
+    act('next-needs', 'Next one needing you', `${needingCount} waiting`, 'triage jump waiting', { type: 'next_needs' }, '⌘J');
   }
   if (model.projects.length > 0) {
     act('new-chat', 'New chat', 'Open a new chat', 'create start', { type: 'new_chat' }, '⌘N');

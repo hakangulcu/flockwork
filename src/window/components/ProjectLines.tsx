@@ -60,7 +60,7 @@ export function ProjectLines({ p, draft: { d, set }, run }: { p: Project; draft:
 
 // His trust in it, which he gives where a chat asks for it (Trust.tsx). It is taken back at once, without Save.
 export function TrustLine({ p, run }: { p: Project; run: Run }) {
-  if (p.tooWide) return <p className="note">Its folder holds your home folder, so it cannot be trusted as a whole. You answer each chat on its screen.</p>;
+  if (p.tooWide) return <p className="note">Its folder holds your home folder, so it cannot be trusted as a whole. You answer each chat in its terminal.</p>;
   if (!p.trusted) return <p className="note">You have not trusted this project. The app asks you when a chat needs it.</p>;
   const { at } = p.trusted;
   const since = `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clock(at, Date.parse(at))}`;

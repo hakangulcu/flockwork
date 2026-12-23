@@ -34,7 +34,7 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
             <Asks {...props} whole />
           </div>
         ))}
-      {!(c.found && c.words?.asks) && <Now model={model} c={c} run={run} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />}
+      {!(c.found && c.words?.asks) && <Now model={model} c={c} run={run} own={own} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />}
       {there ? (
         <OnlyShown model={model} c={c}>
           {c.found && <ContinueHere model={model} c={c} goOn={props.goOn} />}
@@ -109,14 +109,15 @@ function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: 
 }
 
 // Always one line high: the real terminal above keeps its size when a turn begins or ends.
-function Now({ model, c, run, waits, onWrite }: { model: Model; c: Chat; run: Run; waits: boolean; onWrite?(): void }) {
-  const { text, since } = doingNow(model, c);
+function Now({ model, c, run, own, waits, onWrite }: { model: Model; c: Chat; run: Run; own: boolean; waits: boolean; onWrite?(): void }) {
+  const { word, text, since } = doingNow(model, c, own);
   const stop = stopOf(c);
   const works = !waits && ['working', 'quiet'].includes(model.sign(c));
   const says = waits ? 'It goes on when you have answered.' : text;
   return (
     <div className="cp-now k-now">
       {works && <i data-vendor={vendorOf(model, c) ?? undefined} />}
+      {word && !waits && <b className="t-word">{word}</b>}
       <span title={says}>{says}</span>
       {since && !awaitsAnswer(c) && <Took since={since} />}
       {waits && onWrite && (

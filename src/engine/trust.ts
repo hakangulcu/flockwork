@@ -45,7 +45,7 @@ export const leftLog = (why: TrustLeft): string =>
 const LEFT: Record<TrustLeft, (folder: string) => string> = {
   folder: (folder) => `It asks about another folder: ${folder}.`,
   words: () => 'It asks in words that the app does not know.',
-  typed: () => 'You typed on its screen, so the answer is yours.',
+  typed: () => 'You typed in its terminal, so the answer is yours.',
   stays: () => 'The app answered, but the question is still there.',
 };
 

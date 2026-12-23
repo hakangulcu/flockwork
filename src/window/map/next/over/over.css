@@ -5,7 +5,7 @@
 .ov{--well:transparent;--text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--fill:var(--c-ink);--on-fill:var(--c-ground);--hover:var(--c-line);--pick:var(--c-waits-tint);--link:var(--c-ink1);--r-card:var(--c-r-control);display:flex;flex-direction:column;gap:6px;margin-top:-8px;padding-bottom:6px;color:var(--c-ink);font:var(--c-words)}
 
 .ov{position:relative}.ov p{margin:0;overflow-wrap:anywhere}
-.ov-word{font-weight:500}
+.ov-word{font-weight:500}.ov-waits{color:var(--c-waits)}
 .ov-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;white-space:pre-line}.ov[data-is=limit] .ov-text{-webkit-line-clamp:5}.ov[data-is=asks] .ov-text{font-weight:500}.ov[data-is=failed]>:is(.ov-word,.ov-text){color:var(--c-failed);font-weight:500}.ov[data-is=failed]>.ov-word+.ov-text{color:var(--c-ink);font-weight:400}
 .ov[data-is=asks] .ov-folded{-webkit-line-clamp:2;font-weight:400}
 .ov[data-is=asks] .ov-all{display:block} /* why the app did not answer for him, with a whole folder */

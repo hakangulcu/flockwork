@@ -45,14 +45,14 @@ import { isClaudeThrottle, parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { capText, parseLine, realPath, slashName } from './common.js';
 import type { FolderTrust } from './folder-question.js';
-import type { AsksTrust } from './start-screen.js';
+import type { StartAsks } from './start-screen.js';
 import { type ChatAtRest, type ChatProcess, type PromptImage, TOOL_TIMEOUT_MS } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
 
 export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
 
 const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
-const START_MS = 8_000; // a CLI that has not started by then asks something first
+const START_MS = 8_000; // a CLI that has not started by then, or so long after an answer, asks something first
 const MOUNT_MS = 3_000; // after its first hook, its interface is there by then
 const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and its cost
 const STOP_HOOKS_MS = 10 * 60_000; // no Stop hook of the user's own holds the end of a turn longer than this
@@ -67,10 +67,10 @@ const LONG_TOKENS = 80_000;
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
 
 const NO_HOOKS = 'Claude runs, but its hooks do not reach the app: your Claude settings may turn them off. Turn them on, or choose "No screen" for Claude chats in Settings.';
-const HALF_TYPED = 'A message waits: something may be half typed on its screen. Send it, or clear the line with Ctrl+C.';
-const MENU_OPEN = 'A message waits: a menu is open on its screen. Close it there.';
+const HALF_TYPED = 'A message waits: something may be half typed in its terminal. Send it, or clear the line with Ctrl+C.';
+const MENU_OPEN = 'A message waits: a menu is open in its terminal.';
 const GIVEN_BACK = 'The turn was stopped before Claude took this message. The app sends it again if it still has to be read.'; // on its screen
-const NOT_TAKEN = 'The app typed a message on its screen, and Claude did not take it. Look there: press Enter if it still stands in the line, or clear the line with Ctrl+C, and the app types it again.';
+const NOT_TAKEN = 'The app typed a message in its terminal, and Claude did not take it. Look there: press Enter if it still stands in the line, or clear the line with Ctrl+C, and the app types it again.';
 // The keys that put a text into the line as it is, and send it.
 export function typed(text: string): string {
   // A sign that means something at the start of the line does not after a space.
@@ -264,8 +264,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   restartNeeds(): string | null {
     if (!this.ready || this.turnOpen || this.requests.size) return null;
-    if (this.status() === 'waiting') return 'A menu is open on its screen. Close it there.';
-    if (!this.line.clear) return 'Something may be half typed on its screen. Clear the line with Ctrl+C.';
+    if (this.status() === 'waiting') return 'A menu is open in its terminal.';
+    if (!this.line.clear) return 'Something may be half typed in its terminal. Clear the line with Ctrl+C.';
     return this.background ? BACKGROUND : null;
   }
 
@@ -507,7 +507,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.line.took();
       this.setWaits(null);
       if ((prompt.match(/\[Image #\d+\]/g)?.length ?? 0) < out.images.length) {
-        this.item({ type: 'error', text: 'Claude did not take the image of this message, only its text. Paste the image on its screen instead.' });
+        this.item({ type: 'error', text: 'Claude did not take the image of this message, only its text. Paste the image in its terminal instead.' });
       }
       if (this.busy) this.unread.push(out.text);
       this.lastPrompt = out.text;
@@ -704,14 +704,19 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.pump();
   }
 
-  protected onTrust(asks: AsksTrust | null): void {
-    this.setWaits(asks && TRUST, asks ?? undefined);
+  protected onAsks(asks: StartAsks | null): void {
+    if (asks?.of !== 'cli') this.setWaits(asks && TRUST, asks ?? undefined);
+    else if (!this.answersAccount()) this.setWaits(ASKS_FIRST);
+  }
+
+  private answersAccount(): boolean {
+    return !!this.account?.mine && this.status() === 'waiting';
   }
 
   private notStarted(): void {
     if (this.ready) return;
-    const status = this.status(); // it has one once it is past its questions
-    if (!this.start.trust && (status !== 'waiting' || !this.account?.mine)) this.setWaits(status === 'idle' ? NO_HOOKS : ASKS_FIRST);
+    // It has a status once it is past its questions.
+    if (!this.start.askedWithin(START_MS) && !this.answersAccount()) this.setWaits(this.status() === 'idle' ? NO_HOOKS : ASKS_FIRST);
     this.after(2_000, () => this.notStarted());
   }
 
@@ -1160,7 +1165,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const status = this.status();
     if (this.command) {
       const waited = Date.now() - this.command.at;
-      if (status === 'waiting' && waited > 1_000) this.commandDone('It opened a menu on its screen.');
+      if (status === 'waiting' && waited > 1_000) this.commandDone('It opened a menu in its terminal.');
       else if (rests(status) && waited > CONFIRM_MS) this.commandDone('');
       return;
     }

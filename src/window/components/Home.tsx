@@ -28,6 +28,7 @@ export type HomeAct =
   | { do: 'trust'; ask: TrustAsk }
   | { do: 'stop' | 'restart'; chatId: Id; name: string }
   | { do: 'move'; chatId: Id; accountId: Id; to: string; name: string }
+  | { do: 'start_task' | 'dismiss_task'; taskId: Id } // a suggested one
   | { do: 'project'; project: Project } // make it one of the user's own
   | { do: 'new_chat' | 'guide' | 'guide_off' | 'setup' };
 type Act = (a: HomeAct) => void;

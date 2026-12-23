@@ -6,7 +6,7 @@ import { silentFor } from '../../shared/says';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
-import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
+import { atWorkWords, countOf, NOBODY_WAITS, suggestedWait } from '../counts';
 import { overChat } from '../map/next/over/Over';
 import type { OverActs } from '../map/next/over/state';
 import { clock, STILL_READING, type Model } from '../model';
@@ -239,6 +239,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
   });
   const head = headOf(notes);
   const calm = !need.size && !notes.length && !through.length;
+  const [offer] = count.tasks;
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
@@ -275,7 +276,17 @@ export function ProjectsPage(props: ProjectsPageProps) {
             </p>
           )}
           {calm && !model.offline && !count.reads && (
-            <p>{atWorkWords(count) || !lastOne?.last ? NOBODY_WAITS : `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
+            <p>
+              {offer ? (
+                <button className="c-link" data-is="asks" onClick={() => act.task(offer.projectId, offer.id)}>
+                  {suggestedWait(count.tasks.length)}
+                </button>
+              ) : atWorkWords(count) || !lastOne?.last ? (
+                NOBODY_WAITS
+              ) : (
+                `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`
+              )}
+            </p>
           )}
           {through.map(({ c, first, more }) => (
             <p key={c.id}>

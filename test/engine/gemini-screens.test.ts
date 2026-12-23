@@ -47,7 +47,7 @@ it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own mode
   expect(h.chat('A')).toMatchObject({ permissionMode: 'auto', model: 'sonnet' }); // as it was set: agy names others while it starts
 
   await send('/usage'); // the menu that it opens there is in nobody's way
-  await answered('It ran on its screen: what it says is there.');
+  await answered('It ran in its terminal: what it says is there.');
   await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
   await h.waitFor(() => starts().length === 2, 'started again');
   expect(starts()[1]!.args).not.toContain('--mode');
@@ -132,7 +132,7 @@ it('a command that prints agy\'s states, and writes to its log, ends no turn, an
 it('the map shows what agy waits for; only its screen answers, and nothing is typed meanwhile', async () => {
   await begin();
   await send('ASK rm x');
-  await waitsFor('It asks for your permission: Bash: rm x. Answer on its screen.');
+  await waitsFor('It asks for your permission: Bash: rm x. Answer in its terminal.');
   expect((await items()).some((i) => i.type === 'permission_request')).toBe(false); // no Allow that could hit another question
   await send('read later');
   await new Promise((r) => setTimeout(r, 400));

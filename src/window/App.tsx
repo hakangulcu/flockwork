@@ -27,7 +27,7 @@ import type { OverActs } from './map/next/over/state';
 import type { TaskActs } from './map/taskItems';
 import type { MapHandle } from './map/next/hands';
 import { OpenSide } from './side/OpenSide';
-import { projectOf, type Thing } from './side/thing';
+import { projectOf, sameThing, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
 import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
@@ -392,8 +392,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
   const since = useLookedAt(model?.now ?? Date.now(), lookedAt); // here, not in Home: the user looks at the map too
-  const needing = model ? countOf(model).waits.map((c) => c.id) : [];
-  const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
+  const counts = model && countOf(model);
+  const needing: Extract<Thing, { kind: 'chat' | 'task' }>[] = counts ? [...counts.waits.map(({ id }) => ({ kind: 'chat' as const, id })), ...counts.tasks.map(({ id }) => ({ kind: 'task' as const, id }))] : [];
+  const needs = demo ? '' : model && !offline ? needing.map((x) => x.id).join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
     if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
   }, [bridge, needs]);
@@ -597,8 +598,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const openNewTask = () => openNew({ where: '+', coder: true });
   const newChatIn = (taskId: Id) => openNew({ where: 't:' + taskId });
   const nextNeeding = () => {
-    const next = needing[(needing.indexOf((NEXT ? openChat : sel) ?? '') + 1) % needing.length];
-    if (next) open(next);
+    const at = NEXT ? side.shown : sel ? { kind: 'chat' as const, id: sel } : null;
+    const next = needing[(needing.findIndex((t) => sameThing(t, at)) + 1) % needing.length];
+    if (next?.kind === 'chat') open(next.id);
+    else if (next) openThing(next);
   };
   // "/new" and "/resume" in a chat: the dialogs, for the place and the account of that chat.
   const onApp = (what: 'new' | 'resume', c: Chat) => {
@@ -1194,6 +1197,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return open(a.chatId);
       case 'task':
         return goTask(a.projectId, a.taskId);
+      case 'start_task':
+        return startSuggested(a.taskId);
+      case 'dismiss_task':
+        return dismiss(a.taskId);
       case 'allow':
       case 'deny':
         return taken(answer(a.chatId, a.requestId, a.do === 'allow'));
@@ -1324,7 +1331,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             app={mapApp!}
             transcripts={client.transcripts}
             project={shown}
-            counts={countOf(model, model.chats.filter((c) => c.projectId === shown))}
+            counts={countOf(model, shown)}
             offline={offline}
             opened={page === 'map' ? side.shown : null}
             sideWidth={side.covers}
@@ -1469,6 +1476,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onAll={() => go('all')}
                   onAct={onHome}
                   onMerges={setMerges}
+                  starting={startingTasks}
                 >
                   {engineNote && offbar}
                   {toastBox}

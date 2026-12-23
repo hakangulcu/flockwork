@@ -9,6 +9,7 @@ import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
+import { waitsForKey } from '../../src/engine/adapters/start-screen.js';
 import type { Viewer } from '../../src/engine/screens.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
@@ -38,7 +39,7 @@ async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {},
     return real.start(o) as never;
   };
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Claude Work'])));
-  if (!cli.trust && !cli.fails) await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === chats.length, 'the screens');
+  if (!cli.trust && !cli.menus && !cli.slowStart && !cli.fails) await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === chats.length, 'the screens');
 }
 const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
 const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
@@ -202,6 +203,60 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   await answered('done: hello');
   expect(h.chat('A').screenWaits).toBeNull();
   expect(h.events.slice(from).some((e) => e.type === 'chat' && e.chat.id === h.chat('A').id && e.chat.step)).toBe(true); // its steps are back
+});
+
+it('what a new account is asked before the start is told at once and once for all four, the app presses nothing, and then the message goes out', async () => {
+  await begin(['A'], { menus: ['notes', 'chrome', 'mcp', 'compact'], slowStart: 2_500 });
+  const menus = () => records().filter((r) => r.kind === 'menu');
+  await send('hello');
+  await h.waitFor(() => h.chat('A').screenWaits, 'the first question');
+  expect(Date.now() - menus()[0].at).toBeLessThan(2_000);
+  expect(h.chat('A')).toMatchObject({ state: 'starting', step: null, screenWaits: 'It has not started yet. It may ask something first; your message goes in after that.' });
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+  const from = h.events.length;
+  for (const n of [2, 3, 4]) {
+    await keys('\r');
+    await h.waitFor(() => menus().length === n, `question ${n}`);
+    await new Promise((r) => setTimeout(r, 1_300));
+    expect(h.chat('A').screenWaits).toBeTruthy();
+  }
+  // He takes longer than a CLI that says nothing may take. What it does after his answer is its own slow start.
+  await new Promise((r) => setTimeout(r, Math.max(0, menus()[0].at + 8_500 - Date.now())));
+  await keys('\r');
+  await answered('done: hello');
+  const after = h.events.slice(from);
+  expect(after.filter((e) => e.type === 'notify' && e.title === 'A needs you')).toEqual([]);
+  const waits = after.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [!!e.chat.screenWaits] : []));
+  expect(waits.slice(waits.indexOf(false))).not.toContain(true); // it did not wait again
+  expect(h.chat('A').screenWaits).toBeNull();
+});
+
+it('of what a CLI draws before it has started, only what says that it waits for a key counts as a question', () => {
+  const rule = '─'.repeat(40);
+  const empty = ['❯ Try "fix lint errors"', rule];
+  const asks = (...rows: string[]) => waitsForKey([...rows, '', '']);
+  expect([
+    asks(rule, ' Claude in Chrome extension detected', '', ' ❯ No, keep browser tools off', '   Yes, use my browser', '', ' enter to confirm · esc to keep', ' browser tools off'),
+    asks('Security notes:', '', 'Press Enter to continue…'),
+    asks('Resume from a summary?', '❯ 1. Yes', '  2. No', '↑/↓ to choose · Enter to select · Esc to cancel'),
+    asks('╭──────────╮', '│ ❯ Yes    │', '│   No     │', '│ Esc to exit │'),
+  ]).toEqual([true, true, true, true]);
+  expect([
+    asks(),
+    asks('✻ Connecting 14 MCP servers… (esc to interrupt)'),
+    asks('❯ Say: press Enter to continue', '', '⏺ Then press Enter to continue.', '', rule, ...empty), // a session that goes on
+    asks(rule, ...empty, '  esc to interrupt'),
+    asks('❯ hello', '', '✻ Thinking…', '', 'esc to interrupt'),
+    asks('❯ hello', rule, ...empty, '  Esc to clear'),
+    asks('Press Enter to continue', '', 'Loading…'),
+  ]).toEqual([false, false, false, false, false, false, false]);
+});
+
+it('a start that only takes long, for its MCP servers, calls nobody', async () => {
+  await begin(['A'], { slowStart: 6_000 });
+  await send('hello');
+  await answered('done: hello');
+  expect(h.events.flatMap((e) => (e.type === 'chat' && e.chat.screenWaits ? [e.chat.screenWaits] : []))).toEqual([]);
 });
 
 it('a CLI that is closed at its question before the start is stopped, and what waited is read once it has started', async () => {
