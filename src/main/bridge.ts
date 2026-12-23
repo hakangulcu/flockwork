@@ -45,6 +45,7 @@ export type SetupPage = 'claude' | 'antigravity';
 
 export interface OrchestratorBridge {
   times: string | undefined; // how this Mac writes times, as a locale (times.ts)
+  home: string | undefined; // the user's home folder
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
   setAwake(on: boolean): void; // Night mode is on and a chat works: the Mac does not go to sleep by itself

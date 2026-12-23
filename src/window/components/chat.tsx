@@ -3,7 +3,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type RequestAbout, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
-import { readRequest } from '../../shared/request';
+import { isTold, readRequest } from '../../shared/request';
 import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
@@ -593,7 +593,7 @@ function Permission({ requestId, tool, input, model, about, read, of = 1, whole:
   const asked = { tool, input, about: aboutIt({ tool, input, about }) ?? read };
   const says = answersTo(tool);
   const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
-  const whole = !cut && !writePreview(tool, input)?.rest.length;
+  const whole = !isTold(input) || (!cut && !writePreview(tool, input)?.rest.length);
   const reading = useRead(all ? asked : null);
   const card = useRef<HTMLDivElement>(null);
   const open = (on: boolean) => {
@@ -621,9 +621,9 @@ function Permission({ requestId, tool, input, model, about, read, of = 1, whole:
       {about && <ForWhom about={about} name={(id) => model?.chat(id)?.name ?? 'a chat that is gone'} />}
       <Actions>
         {all ? (
-          <AllowRead reading={reading} tool={tool} requestKey={requestId} onAllow={() => onAnswer(true)} />
+          <AllowRead reading={reading} tool={tool} input={input} requestKey={requestId} onAllow={() => onAnswer(true)} />
         ) : whole ? (
-          <AllowButton says={says.yes} requestKey={`${requestId} ${askedText(asked)}`} onAllow={() => onAnswer(true)} />
+          <AllowButton input={input} says={says.yes} requestKey={`${requestId} ${askedText(asked)}`} onAllow={() => onAnswer(true)} />
         ) : (
           <Button kind="filled" aria-expanded={false} title={`All that it asks for, and ${says.yes} or ${says.no}`} onClick={() => open(true)}>
             See what

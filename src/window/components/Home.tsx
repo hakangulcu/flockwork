@@ -3,6 +3,7 @@
 // nothing that arrives moves what the user points at.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { OWN_REQUESTS, type Id, type Project } from '../../shared/protocol';
+import { isTold } from '../../shared/request';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
@@ -283,7 +284,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
   const p = c.pending;
   // Allow only for what can be read: all of it stands on this line, or the user opened it.
   const [text, cut] = useCut<HTMLElement>(c.text);
-  const answers = p && ((p.short && !cut) || wide);
+  const answers = p && ((p.short && !cut) || wide || !isTold(p.input));
   const asked = p && { tool: p.tool, input: p.input, about: aboutIt(p) };
   const reading = useRead(wide ? asked : null);
   const key = p && `${c.id}:${p.requestId}`;
@@ -299,9 +300,9 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
       {answers && (
         <>
           {wide ? (
-            <AllowRead reading={reading} tool={p.tool} requestKey={`${key} ${place}`} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+            <AllowRead reading={reading} tool={p.tool} input={p.input} requestKey={`${key} ${place}`} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
           ) : (
-            <AllowButton says={answersTo(p.tool).yes} requestKey={`${key} ${askedText(asked!)}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+            <AllowButton input={p.input} says={answersTo(p.tool).yes} requestKey={`${key} ${askedText(asked!)}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
           )}
           <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
             {answersTo(p.tool).no}

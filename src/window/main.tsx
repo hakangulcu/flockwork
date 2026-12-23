@@ -12,6 +12,7 @@ import { openTaskDay, withTaskDay } from './demo/task-days';
 import { withProjects, type ProjectsDay } from './demo/projects-day';
 import { tellTimesAs } from './model';
 import { DemoEngine } from './demo/engine';
+import { tellHome } from './requestAbout';
 import { EngineClient, type Connection } from './state/client';
 import { growWithWindow } from './state/grow';
 import './look.css';
@@ -30,6 +31,7 @@ async function start() {
   const bridge = window.orchestrator;
   if (bridge) document.documentElement.classList.add('electron');
   tellTimesAs(bridge?.times);
+  tellHome(bridge?.home);
   if (bridge) growWithWindow(bridge);
   let info: ConnectionInfo;
   try {
