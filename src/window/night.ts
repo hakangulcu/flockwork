@@ -18,6 +18,16 @@ function when(at: IsoTime, now: number): string {
 }
 export const nightHint = (model: Model): string => `Since ${when(model.app.night!.since!, model.now)}. Chats go on without the app's questions, and the Mac stays awake while one works.`;
 
+// The Mac stays awake for this too: a chat stands at its limit and goes on after the reset, which somebody has named and which is
+// not days away. A minute longer, as no chat works yet at the reset itself.
+const AWAKE_MS = 12 * 60 * 60_000;
+export const waitsForReset = (model: Model): boolean =>
+  model.chats.some((c) => {
+    const at = c.state === 'account_limit' && model.live(c) && model.goesOnAtNight(c) ? model.limitReset(c) : null;
+    const left = at ? Date.parse(at) - model.now : Infinity;
+    return left > -60_000 && left <= AWAKE_MS;
+  });
+
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const BRAKES = [GO_ON, RING_GO_ON, MORE_AGENTS];
 const NAMES = 3;

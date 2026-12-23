@@ -11,7 +11,7 @@ import { answered, around, besides, fitting, homeNow, inTurn, letByNight, pieces
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
 import { countOf } from '../counts';
-import { notInAuto, notStarted, stillWaits } from '../night';
+import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
 
@@ -372,6 +372,13 @@ describe('Night mode', () => {
     expect(stillWaits(modelOf(with_(s, { tasks: night.s.app!.tasks })))).toBe('1 suggested task waits for you now, and will still wait in the morning.');
     const both = change(with_(s, { tasks: night.s.app!.tasks }), 'h-rules', { state: 'asked_you' });
     expect(stillWaits(modelOf(both))).toBe('1 chat and 1 suggested task wait for you now, and will still wait in the morning.');
+  });
+
+  it('keeps the Mac awake for a chat at its limit only where its reset is known and comes within hours', () => {
+    const chat = { ...night.s.app!.chats[0]!, state: 'account_limit' as const, agents: undefined, limitResetsAt: ago(-120) };
+    const awake = (more: Partial<Chat>, on = true) => waitsForReset(modelOf(with_(night.s, { chats: [{ ...chat, ...more }], limits: [], rules: [], ...(on ? {} : { night: { ...of, since: null } }) })));
+    const [soon, days, unknown, guessed, outside, over, off] = [awake({}), awake({ limitResetsAt: ago(-4 * 1440) }), awake({ limitResetsAt: null }), awake({ limitGuess: true }), awake({ openElsewhere: true }), awake({ limitResetsAt: ago(30) }), awake({}, false)];
+    expect({ soon, days, unknown, guessed, outside, over, off }).toEqual({ soon: true, days: false, unknown: false, guessed: false, outside: false, over: false, off: false });
   });
 
   it('stands on the card of a chat that it let go on, until something comes from that', () => {

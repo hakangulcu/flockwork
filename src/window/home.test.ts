@@ -427,11 +427,11 @@ it('no page names the next try of the app as the end of a limit, and each says w
   const soon = ago(-5);
   const rule = (accounts: string[]) => ({ scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, mayPublish: null, maxChatAgeMinutes: null, text: '', defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'order' as const, accounts } });
   const searched = (model: Model, c: Chat) => allOf({ model, projects: model.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 }).find((f) => f.id === `chat ${c.id}`)!.says();
-  const says = (accounts: string[], key?: string) => {
+  const says = (accounts: string[], key?: string, night = false) => {
     const block = { blockedUntil: soon, blockedAt: ago(0), blockedGuess: true as const };
     const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: null, updatedAt: ago(5), reported: true, ...(key ? { models: { [key]: { resetsAt: null, ...block } } } : block) };
     const c = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: soon, limitGuess: true as const };
-    const app = { ...state.app!, rules: [rule(accounts)], limits: [limits], chats: [c] };
+    const app = { ...state.app!, rules: [rule(accounts)], limits: [limits], chats: [c], ...(night ? { night: { since: ago(9), asks: 0, let: [] } } : {}) };
     const m = new Model(app, {}, new Set(), NOW);
     const [a, home] = [m.account('acc-work'), homeOf(m, none, ago(0))];
     const model = key && a.models.find((x) => x.label.toLowerCase().includes(key))?.id;
@@ -440,8 +440,10 @@ it('no page names the next try of the app as the end of a limit, and each says w
   const tries = `The app tries again ${resetTime(soon, NOW)}`;
   for (const key of [undefined, 'sonnet']) {
     const [alone, not] = [says(['acc-work'], key), says([], key)];
-    for (const text of [...Object.values(alone), ...Object.values(not)]) expect(text).toMatch(/used up(?! until)/i);
-    for (const [page, text] of Object.entries(alone)) if (page !== 'line' && page !== 'search') expect(text, page).toContain(tries);
+    const night = says([], key, true);
+    for (const text of [alone, not, night].flatMap((x) => Object.values(x))) expect(text).toMatch(/used up(?! until)/i);
+    for (const x of [alone, night]) for (const [page, text] of Object.entries(x)) if (page !== 'line' && page !== 'search') expect(text, page).toContain(tries);
+    for (const text of Object.values(night)) expect(text).not.toMatch(/another account|write to/i);
     for (const text of Object.values(not)) expect(text).not.toContain('tries again');
   }
   const known = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: null, limitResetsAt: soon };

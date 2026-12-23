@@ -786,10 +786,14 @@ export class Model {
   private cutOff(c: Chat): boolean {
     return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.findLast((e) => ofTurn(e.item))?.item);
   }
-  // The limit resets at a known time, or the rules let the app move the chat.
+  // In Night mode the app goes on with what a limit cut or holds in this chat, on its own account (engine/limits.ts, goesOn).
+  goesOnAtNight(c: Chat): boolean {
+    return !!this.app.night?.since && !c.found && !c.openElsewhere && this.account(c.accountId).provider !== 'local';
+  }
+  // The limit resets at a known time, the rules let the app move the chat, or Night mode goes on with it.
   private limitEnds(c: Chat): boolean {
     const { handover } = effectiveRules(this.app.rules, c.projectId, c.taskId);
-    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off' && handover.accounts.length > 0);
+    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off' && handover.accounts.length > 0) || this.goesOnAtNight(c);
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
