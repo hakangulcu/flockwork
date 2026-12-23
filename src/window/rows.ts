@@ -4,6 +4,7 @@
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
 import { cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
+import { isAnswer } from '../shared/result';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
 import type { Said } from './state/live';
@@ -200,9 +201,7 @@ const agentIs = (tool: ToolCall, item: Extract<TranscriptItem, { type: 'subagent
 
 // One agent's own rows: the job it was given, its calls as they come (with those of the agents it started under theirs),
 // and its answer.
-const NOT_ITS_ANSWER = /^Async agent launched/; // it only began
 const HANDS_OVER = 'SubagentHandback';
-const GAVE_BEFORE = /report was delivered to you as a message/; // and the call with the answer is not read
 
 export function agentRows(events: readonly TranscriptEvent[], agent: ChatAgent, working: ReadonlySet<string>): { job: string; rows: Row[]; answer: string } {
   const mine = new Set([agent.callId]); // the calls of it and of the agents under it
@@ -222,10 +221,10 @@ export function agentRows(events: readonly TranscriptEvent[], agent: ChatAgent, 
     } else if (item.type === 'subagent' && item.callId === agent.callId) answer = item.status === 'done' ? (item.text ?? '') : '';
     else if ((item.type === 'subagent' || item.type === 'tool_result') && mine.has(item.callId)) {
       if (item.callId !== agent.callId) own.push(e);
-      else if (item.type === 'tool_result' && !answer && !NOT_ITS_ANSWER.test(item.text)) answer = item.text;
+      else if (item.type === 'tool_result' && !answer && isAnswer(item.text)) answer = item.text;
     }
   }
-  answer = gave || (GAVE_BEFORE.test(answer) ? '' : answer);
+  answer = gave || (isAnswer(answer) ? answer : '');
   // The call that hands over the answer says it once more.
   const handsOver = ({ tool }: { tool: ToolCall }) => ['message', 'Message'].some((k) => answer && (tool.input as Record<string, unknown> | null)?.[k] === answer);
   const rows = buildRows(own, agent.state === 'working', [], working).filter((r) => r.kind !== 'tool' || !handsOver(r));
@@ -239,8 +238,8 @@ export function agentAnswers(events: readonly TranscriptEvent[]): Map<string, st
   for (const { item } of events) {
     if (item.type === 'subagent') {
       calls.add(item.callId);
-      if (item.status === 'done' && item.text) out.set(item.callId, item.text);
-    } else if (item.type === 'tool_result' && item.ok && calls.has(item.callId) && !out.has(item.callId) && !NOT_ITS_ANSWER.test(item.text)) out.set(item.callId, item.text);
+      if (item.status === 'done' && item.text && isAnswer(item.text)) out.set(item.callId, item.text);
+    } else if (item.type === 'tool_result' && item.ok && calls.has(item.callId) && !out.has(item.callId) && isAnswer(item.text)) out.set(item.callId, item.text);
   }
   return out;
 }

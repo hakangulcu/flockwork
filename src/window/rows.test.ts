@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { describeTool } from '../shared/describe';
 import type { ChatAgent, TranscriptEvent, TranscriptItem } from '../shared/protocol';
-import { agentRows, buildRows, groupLabel, mainArg, windowRange, type Row } from './rows';
+import { agentAnswers, agentRows, buildRows, groupLabel, mainArg, windowRange, type Row } from './rows';
 
 const t0 = Date.parse('2026-12-18T10:00:00Z');
 const events = (items: TranscriptItem[]): TranscriptEvent[] =>
@@ -88,7 +88,9 @@ describe('chat view rows', () => {
     // Its end can hold a note about the answer instead of the answer; without the call there is none to show.
     const note = { type: 'subagent', callId: 'a1', status: 'done', description: 'Lead', text: "This agent's report was delivered to you as a message. It is not repeated here." } as TranscriptItem;
     expect(agentRows(events([...end.slice(0, -1).map((e) => e.item), note]), agent('done'), new Set()).answer).toBe('All fine');
-    expect(agentRows(events([...said.map((e) => e.item), note]), agent('done'), new Set()).answer).toBe('');
+    const unknown = events([...said.map((e) => e.item), note, done('a1', '\nThis agent\'s report was delivered to you as a message from "x1".')]);
+    expect(agentRows(unknown, agent('done'), new Set()).answer).toBe('');
+    expect([agentAnswers(end).get('a1'), agentAnswers(unknown).get('a1')]).toEqual(['All fine', undefined]);
     expect(shape(ended.rows)).toEqual([['s1', 'stopped', []], ['a2', 'stopped', [['s2', 'stopped', []]]]]);
   });
 

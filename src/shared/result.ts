@@ -8,6 +8,11 @@ const LABEL = /^(?:answer|result|summary|report|findings|conclusion|verdict|outc
 const SAYS_IT = 'result|summary|verdict|answer|conclusion|outcome'; // the field that holds what came out
 const ENDS = /(?<=[.!?…])\s+(?=["'(“]?[\p{Lu}\p{N}])/u;
 
+// What Claude Code writes as the result of a call that started an agent when it is not the agent's answer: it only began, or
+// its report came as a message, and stands in its own last call.
+const NO_ANSWER = /^\s*(?:Async agent launched|This agent's report was delivered to you as a message)/;
+export const isAnswer = (result: string): boolean => !NO_ANSWER.test(result);
+
 export function resultLine(answer: string): string {
   const text = withoutNote(answer).trim();
   if (!text && answer.trim()) return 'No answer in words';
