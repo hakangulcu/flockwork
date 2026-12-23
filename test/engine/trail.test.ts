@@ -126,6 +126,15 @@ it('shows one order as a tree: agents at any depth, chats that were asked or sta
   expect(await detail(by('Find every caller of login()').rows)).toMatchObject({ order: { text: 'Find every caller of login()' }, answer: 'Two callers', events: [] });
   expect(await detail(by('Is null possible?').rows)).toMatchObject({ order: { text: 'Is null possible?' }, answer: 'Yes' });
   expect((await detail(by('npm test').rows)).events.map((e) => e.item.type)).toEqual(['tool_call', 'tool_result']); // of Gem, the first one
+
+  // A call that waited has a note about the report of its agent, and lines of older versions have it at the agent's end too.
+  chat('Waits');
+  const note = '\nThis agent\'s report was delivered to you as a message from "a" (its SubagentHandback call).';
+  const agent = (id: string, text?: string): TranscriptItem[] => [call(id, 'Agent', { description: id, prompt: id }), { type: 'subagent', callId: id, status: 'started', description: '', agentId: id }, back(id, note), { type: 'subagent', callId: id, status: 'done', description: '', ...(text ? { text } : {}) }];
+  lines('Waits', user('Look'), ...agent('no report'), ...agent('older', note), ...agent('report', 'Two callers'), says('ok'), end);
+  const { steps } = await read({ chatId: 'Waits' });
+  const answers = await Promise.all(['no report', 'older', 'report'].map(async (text) => (await detail(steps.find((s) => s.text === text)!.rows)).answer));
+  expect(answers).toEqual([null, null, 'Two callers']);
 });
 
 it('gives an answer and an agent that come after the next order to the order that they are for', async () => {
