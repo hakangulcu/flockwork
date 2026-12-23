@@ -40,6 +40,9 @@ export interface ShellLines {
 }
 export type ShellLinesAction = 'look' | 'preview' | 'add' | 'remove';
 
+// How to install each CLI, as its maker says it. The addresses are in pages.ts.
+export type SetupPage = 'claude' | 'antigravity';
+
 export interface OrchestratorBridge {
   times: string | undefined; // how this Mac writes times, as a locale (times.ts)
   connection(): Promise<ConnectionInfo>;
@@ -55,6 +58,7 @@ export interface OrchestratorBridge {
   retryEngine(): void; // after 'failed': try to start the engine again
   useDemo(): void; // after 'failed', on the user's choice: reload with demo data
   pickFolder(what?: 'record'): Promise<string | null>; // a native folder picker, for a repository or where a record goes: the folder's path; null when cancelled
+  openPage(which: SetupPage): Promise<void>; // in the user's browser; rejects when it did not open
   // Told now, on every change and when the app is started again; null when there is none.
   onNewBuild(listener: (build: NewBuild | null) => void): () => void;
   orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work
@@ -79,6 +83,7 @@ export const CHANNELS = {
   retryEngine: 'orchestrator:retry-engine',
   useDemo: 'orchestrator:use-demo',
   pickFolder: 'orchestrator:pick-folder',
+  openPage: 'orchestrator:open-page',
   newBuild: 'orchestrator:new-build',
   restart: 'orchestrator:restart',
   orchCommand: 'orchestrator:orch-command',

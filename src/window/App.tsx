@@ -21,7 +21,7 @@ import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { FirstSteps } from './calm/settings/FirstSteps';
 import { EmptyProject } from './calm/settings/EmptyProject';
-import { isNew } from './calm/settings/first';
+import { ACCOUNT_FIRST, beforeNewChat, isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
 import type { OverActs } from './map/next/over/state';
 import type { TaskActs } from './map/taskItems';
@@ -588,11 +588,18 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setFoldEvent((e) => ({ key: '', seq: e.seq + 1, all: e.all + 1 }));
     fold(openIds, on);
   };
-  // The New chat dialog, with what is already known filled in; without a project, first the one that makes one.
+  // The New chat dialog, with what is already known filled in; without a project, first the one that makes one. While no account can
+  // run a chat it goes to what helps: the first steps on Home, or the accounts.
   const openNew = (fields: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
+    const step = model ? beforeNewChat(model) : 'chat';
+    if (step === 'install' || step === 'signin') {
+      if (NEXT && isNew(model!)) go('home');
+      else openSetup();
+      return say(ACCOUNT_FIRST[step]);
+    }
     forgetDrafts('newchat:', TYPED);
     for (const [k, v] of Object.entries(fields)) setDraft(`newchat:${k}`, v);
-    setDialog(own.length ? 'new' : 'first');
+    setDialog(step === 'project' ? 'first' : 'new');
   };
   const openNewChat = () => openNew();
   const openNewTask = () => openNew({ where: '+', coder: true });
@@ -1232,7 +1239,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
   // Home and All projects, before there is anything to show on them.
   const firstSteps = NEXT && isNew(model) && (
-    <FirstSteps model={model} run={run} onAccount={(id) => openSettings('a:' + id)} onSettings={openSetup} onFolder={() => setDialog('first')}>
+    <FirstSteps model={model} run={run} onPage={bridge && ((which) => void bridge.openPage(which).catch(() => say('The page did not open in your browser.')))} onAccount={(id) => openSettings('a:' + id)} onSettings={openSetup} onFolder={() => setDialog('first')}>
       {offbar}
       {toastBox}
     </FirstSteps>
@@ -1251,7 +1258,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                 Open Settings
               </Button>
             )}
-            <Button kind={noAccount ? 'text' : 'filled'} title="First you choose the folder it works in" onClick={openNewChat}>
+            <Button kind={noAccount ? 'text' : 'filled'} title={noAccount ? undefined : 'First you choose the folder it works in'} onClick={openNewChat}>
               New chat
             </Button>
           </Actions>

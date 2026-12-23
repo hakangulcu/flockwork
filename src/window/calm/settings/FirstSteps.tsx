@@ -1,5 +1,6 @@
 // The app before anything is in it: one thing to do, what comes after it, and he at the left, as on every page.
 import { useState, type ReactNode } from 'react';
+import type { SetupPage } from '../../../main/bridge';
 import type { Account } from '../../../shared/protocol';
 import { canSignIn, problemOf } from '../../accountWords';
 import type { Run } from '../../components/chat';
@@ -11,9 +12,10 @@ import './settings.css';
 
 const NEXT_UP = { project: 'Then you choose the folder it works in', chat: 'Then you write what to do first' };
 
-export function FirstSteps({ model, run, onAccount, onSettings, onFolder, children }: {
+export function FirstSteps({ model, run, onPage, onAccount, onSettings, onFolder, children }: {
   model: Model;
   run: Run;
+  onPage?(which: SetupPage): void; // in the browser. Without it, outside the app, its name is only said
   onAccount(id: string): void; // to its page, where the sign-in goes on
   onSettings(): void;
   onFolder(): void;
@@ -38,7 +40,7 @@ export function FirstSteps({ model, run, onAccount, onSettings, onFolder, childr
         <div className="cs-now">
           <i aria-hidden="true">You</i>
           <section className="c-card">
-            {step === 'install' && <Install model={model} run={run} />}
+            {step === 'install' && <Install model={model} run={run} onPage={onPage} />}
             {step === 'signin' && <SignIn model={model} run={run} onAccount={onAccount} onSettings={onSettings} />}
             {step === 'project' && (
               <>
@@ -97,16 +99,24 @@ function Vendor_({ vendor, name, children }: { vendor: Vendor; name: string; chi
   );
 }
 
-function Install({ model, run }: { model: Model; run: Run }) {
+function Install({ model, run, onPage }: { model: Model; run: Run; onPage?(which: SetupPage): void }) {
+  const page = (which: SetupPage, name: string) =>
+    onPage ? (
+      <button type="button" className="c-link" title="Opens in your browser" onClick={() => onPage(which)}>
+        {name}
+      </button>
+    ) : (
+      name
+    );
   return (
     <>
       <h2 className="c-name">Install Claude Code, or the Antigravity CLI for Gemini</h2>
       <p>Your chats run through them, on your own plan. None was found on this Mac. One of the two is enough.</p>
       <Vendor_ vendor="claude" name="Claude">
-        Install Claude Code as its official “Set up Claude Code” page says. Then run <code>claude</code> in a terminal and type <code>/login</code>.
+        Install Claude Code as its official {page('claude', '“Set up Claude Code” page')} says. Then run <code>claude</code> in a terminal and type <code>/login</code>.
       </Vendor_>
       <Vendor_ vendor="gemini" name="Gemini">
-        Install the Antigravity CLI from Google's official Antigravity page. Then run <code>agy</code> in a terminal and sign in.
+        Install the Antigravity CLI from Google's official {page('antigravity', 'Antigravity page')}. Then run <code>agy</code> in a terminal and sign in.
       </Vendor_>
       <div className="cs-acts">{!model.offline && <LookAgain run={run} first />}</div>
     </>

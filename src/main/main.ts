@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, systemPreferences } from 'electron';
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, shell, systemPreferences } from 'electron';
 import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
@@ -13,6 +13,7 @@ import { OtherVersion, launchEngine, type EngineProcess } from './engine.js';
 import { startRun } from './last-run.js';
 import { openLog } from './log.js';
 import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
+import { addressOf } from './pages.js';
 import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
 import { timesOf } from './times.js';
@@ -280,6 +281,11 @@ function main() {
       properties: ['openDirectory', 'createDirectory'],
     });
     return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle(CHANNELS.openPage, async (e, which: unknown) => {
+    if (!fromWindow(e)) throw new Error('Unknown sender');
+    const address = addressOf(which);
+    if (win?.isVisible()) await shell.openExternal(address); // a test's window is hidden: no browser
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
   // The demo looks at this Mac, but never writes to it.

@@ -37,7 +37,7 @@ Other commands:
 - `npm test` runs the test suite (fake CLIs, no tokens).
 - `npm run typecheck` checks TypeScript types.
 
-On the first start the app scans for your CLIs. If it finds none, Settings says what to install. After installing or signing in, press **Rescan** in **Settings > Accounts**; no restart is needed.
+On the first start the app scans for your CLIs. If it finds none, Home says what to install, with a link to the official page of each. Until an account can run a chat, **New chat** and **New task** lead there, or to **Settings > Accounts** once there are chats, and not to a folder. After installing or signing in, press **Rescan** in **Settings > Accounts**; no restart is needed.
 
 ## Accounts
 

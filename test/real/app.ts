@@ -39,6 +39,7 @@ const bridge = (): OrchestratorBridge => {
     retryEngine() {},
     useDemo() {},
     pickFolder: async () => null,
+    openPage: no,
     onNewBuild: none,
     orchCommand: no,
     shellLines: no,
