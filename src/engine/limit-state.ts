@@ -3,6 +3,9 @@
 // Its account, or its model there, may be full. What then happens, by the state the chat is in. "No room": by what is known,
 // no account that the rules allow has any.
 //
+// "With the rules, the chat goes on by itself" is also true in Night mode with the rules off, but then only here, on its own
+// account: Night mode moves no chat, so nothing below that looks for an account or moves for it is meant (limits.ts, goesOn).
+//
 // none: at no limit.
 //   the user writes    It goes in. Do the rules let the chat move, and its account reads as full: choosing.
 //   a chat writes      The same. Without such a rule it is refused when the chat's model is known to be full. (Wherever a

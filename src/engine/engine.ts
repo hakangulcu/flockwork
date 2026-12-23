@@ -1101,6 +1101,7 @@ export class Engine {
       accountOf: (chat) => this.accountOf(chat),
       adapterOf: (a) => this.adapters[a.provider],
       rulesFor: (chat) => this.rulesOf(chat),
+      night: () => this.night.on,
       doneText: (chat) => this.doneText(chat),
       heldByMerge: (chat) => this.heldByMerge(chat),
       atWork: (r) => this.atWork(r),
@@ -6001,8 +6002,10 @@ export class Engine {
     this.night.turn(on, on ? this.loops.sent() : []);
     if (on) {
       for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (r.pairs.has(id) && (p.who || p.tool === MORE_AGENTS)) this.answerPair(r, id, true, false, 'night');
+      this.atLimit.nightTurned();
       return;
     }
+    this.atLimit.nightTurned();
     this.loops.zero();
     for (const r of this.runtimes.values()) r.swarm.zero();
   }

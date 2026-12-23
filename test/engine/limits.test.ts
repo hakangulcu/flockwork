@@ -8,7 +8,7 @@ import { parseSharingConsent } from '../../src/engine/sharing.js';
 import { Store } from '../../src/engine/store.js';
 import { dayClock } from '../../src/engine/times.js';
 import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
-import { gate, git, startHarness, type Harness, type TurnContext } from './harness.js';
+import { gate, git, startHarness, WITH_OLLAMA, type Harness, type TurnContext } from './harness.js';
 
 const ACCOUNTS = [
   { name: 'Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
@@ -488,12 +488,13 @@ it('while it waits: a limit without a reset time is forgotten by a quit: the use
 });
 
 // Without the rules, on accounts that say nothing by themselves: A's turn is cut after some work, B's before any.
-async function bothWait(resetsAt: string | null, opts: Parameters<typeof startHarness>[0] = {}): Promise<void> {
+async function bothWait(resetsAt: string | null, opts: Parameters<typeof startHarness>[0] = {}, atNight = false): Promise<void> {
   await h.close();
   await start(opts);
   if (!resetsAt) h.claude.readLimits = async () => null; // nothing says when
   await h.setup({ A: 'Work', B: 'Work' });
   await rule('off');
+  if (atNight) await night(true);
   used = { Work: 100 };
   full = { Work: resetsAt };
   limited('A');
@@ -1393,3 +1394,152 @@ it('while chats work on an account, the limits of its models are read as often a
   turn();
   await h.waitFor(() => sonnet() === 20, 'the reading that is due');
 });
+
+// Night mode, with the rule off: what a limit cut goes on by itself, on its own account. The clock is moved by the test; the timers run on.
+const night = (on: boolean) => h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on }, {} as never); // from the window
+const HAS_ROOM = /^\[From the app\] Your account \(Work\) hit its limit in the middle of your turn, and has room again\. Continue from where you left off/;
+const GOES_ON = 'Work can work again | A (cut off in its turn), B (1 message) go on by themselves on Work.';
+
+it.each([
+  ['it was on before, and the reset passes', 'before', 'reset'],
+  ['it was on before, and a reading shows room', 'before', 'reading'],
+  ['he turns it on while they stand there', 'there', 'reset'],
+  ['he turns it on once there is room', 'room', 'reset'],
+] as const)('Night mode: a cut turn and a message that a limit holds go on by themselves on their own account, once: %s', async (_how, on, how) => {
+  const now = { ms: Date.now() };
+  const reset = new Date(now.ms + 60_000).toISOString();
+  looked.open(); // Personal has room all the time
+  await bothWait(reset, { now: () => now.ms }, on === 'before');
+  if (on === 'there') await night(true);
+  await wait();
+  expect([h.turns.length, told()]).toEqual([2, expect.not.arrayContaining([expect.stringContaining('No allowed account')])]);
+  const n = told().length;
+  full = {};
+  used = {};
+  now.ms += how === 'reset' ? 61_500 : 10;
+  if (on === 'room') await night(true);
+  else await read('Work');
+  await h.waitFor(() => done('A') && done('B'), 'both go on');
+  await Promise.all([read('Work'), read('Personal')]);
+  await wait();
+  expect([prompts('A'), prompts('B'), at('A'), at('B')]).toEqual([['the job', expect.stringMatching(HAS_ROOM)], ['the job', 'the job'], 'Work', 'Work']);
+  expect(told().slice(n).filter((t) => !t.includes('finished'))).toEqual([GOES_ON]);
+});
+
+it('Night mode: who told a chat that a limit cut gets its reply once it is done, and who asked it hears that the answer does not come', async () => {
+  const now = { ms: Date.now() };
+  await h.close();
+  await start({ now: () => now.ms });
+  await h.setup({ A: 'Work', B: 'Work', Lead: 'Personal', Other: 'Personal' });
+  await night(true);
+  h.claude.silent = true;
+  h.scripts.set('Lead', () => 'read');
+  full = { Work: new Date(now.ms + 60_000).toISOString() };
+  for (const name of ['A', 'B']) limited(name);
+  await tell('Lead', 'A', 'the job');
+  const asked = await h.engine.toolAsk(id('Other'), { chat: 'B', message: 'a question', reason: 'test' }).then((r) => r.text, (e: Error) => e.message);
+  expect(asked).toMatch(/Work is at its limit until .+\. It goes on with this work by itself when its account has room, but that answer does not come to you/);
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect(await tell('Lead', 'A', 'some news')).toMatch(/Your message waits there and goes in by itself as soon as its account has room\./);
+  full = {};
+  now.ms += 61_500;
+  await read('Work');
+  await h.waitFor(() => /\[Reply to your message\][^]*done/.test(heard()), 'the reply');
+  expect(prompts('A').filter((p) => p.includes('Continue from where you left off'))).toHaveLength(1);
+});
+
+it.each([
+  ['he stopped it', 'stopped', 0],
+  ['it is open in a terminal', 'terminal', 0],
+  ['its task is finished', 'task', 0],
+  ['his rules refuse the account', 'rules', 0],
+  ['it is on a local model', 'local', 0],
+  ['the app is closed when the reset passes', 'closed', 0],
+  ['he turned Night mode off again', 'off', 0],
+  ['he turned it off, and nobody had said when the account resets', 'off, no reset', 0],
+  ['its task is being merged: once that is over', 'merge', 1],
+  ['the app starts again before the reset', 'restart', 1],
+] as const)('Night mode starts nothing where something else holds the work: %s', async (_what, what, starts) => {
+  const now = { ms: Date.now() };
+  const noReset = what === 'off, no reset';
+  const accounts = [...ACCOUNTS, ...WITH_OLLAMA.filter((a) => a.provider === 'local')];
+  const opts = { now: () => now.ms, accounts, ...(noReset ? { limitRetryMs: 300 } : {}) };
+  await h.close();
+  await start(opts);
+  h.claude.silent = h.local.silent = true;
+  if (noReset) h.claude.readLimits = async () => null; // nothing says when
+  const mine = what === 'local' ? accounts.at(-1)!.name : 'Work';
+  await h.setup({ A: mine });
+  await night(true);
+  full = { [mine]: noReset ? null : new Date(now.ms + 60_000).toISOString() };
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit' && h.turns[0]?.result === '', 'it waits');
+  const n = told().length;
+  const merged = gate();
+  const inside = h.engine as unknown as { chats: Map<string, { taskId: string | null; isCoder: boolean }>; tasks: Map<string, object>; land(task: object, what: 'merge', run: () => Promise<null>): Promise<unknown> };
+  const inTask = (status: 'open' | 'done') => {
+    const task = { id: 't', projectId: h.chat('A').projectId, name: 'Pay', status, baseBranch: 'main', worktreePath: h.repo, branch: 'task/pay', codeBranch: 'task/pay', codeWorktreePath: h.repo, coderChatId: id('A'), suggestedBy: null, reason: null, log: [], createdAt: FAR };
+    inside.tasks.set('t', task);
+    Object.assign(inside.chats.get(id('A'))!, { taskId: 't', isCoder: true });
+    return task;
+  };
+  if (what === 'stopped') await h.cmd({ type: 'stop_chat', chatId: id('A') });
+  else if (what === 'terminal') {
+    h.claude.existing = [{ accountId: h.account('Work').id, sessionId: h.chat('A').sessionId!, cwd: path.dirname(h.repo), title: 'A', model: null, lastUsedAt: FAR, openElsewhere: true }];
+    await h.waitFor(() => h.chat('A').openElsewhere, 'it is open there');
+  } else if (what === 'task') inTask('done');
+  else if (what === 'rules') await rule('off', [], ['Personal']);
+  else if (what === 'closed' || what === 'restart') {
+    const { dataDir } = h;
+    await h.close(true);
+    if (what === 'closed') now.ms += 61_500;
+    await start({ ...opts, dataDir });
+    limited('A');
+  } else if (what.startsWith('off')) await night(false);
+  else if (what === 'merge') void inside.land(inTask('open'), 'merge', () => merged.promise.then(() => null)).catch(() => {}); // with git left out
+  const turns = h.turns.length;
+  full = {};
+  now.ms += what === 'restart' || what === 'local' ? 61_500 : 10;
+  await wait(what === 'closed' ? 1_100 : 60);
+  if (!noReset) await read('Work'); // it has room
+  await wait(noReset ? 700 : 60);
+  if (what === 'merge') {
+    expect(h.turns).toHaveLength(turns);
+    merged.open();
+  }
+  if (starts) await h.waitFor(() => done('A'), 'it goes on');
+  await wait();
+  expect(h.turns.length - turns).toBe(starts);
+  if (what === 'closed' || what === 'off') expect(told().slice(what === 'off' ? n : 0)).toEqual(['Work can work again | Work waits in A (cut off in its turn). Write to it to go on.']);
+  if (noReset) expect(told().slice(n)).toEqual(['A waits at its limit | Work does not say when it can work again. Work waits in A (cut off in its turn). Write to it to go on.']);
+});
+
+it.each([
+  ['no reset, and readings say that it has room', () => null, 1],
+  ['a reset that soon passes', (now: number) => new Date(now + 2_000).toISOString(), 2],
+] as const)('Night mode is no loop: refused again after a little work, with %s, a chat starts no more often than the brake says', async (_what, says, most) => {
+  const now = { ms: Date.now() };
+  await h.close();
+  await start({ now: () => now.ms, limitRetryMs: 60_000 });
+  h.claude.silent = true;
+  await h.setup({ A: 'Work' });
+  await night(true);
+  full = { Work: says(now.ms) };
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  const starts: number[] = [];
+  const refuses = h.scripts.get('A')!;
+  h.scripts.set('A', (p, ctx) => (starts.push(now.ms), refuses(p, ctx)));
+  const began = now.ms;
+  for (; now.ms < began + 170_000; now.ms += 1_000) {
+    full.Work = says(now.ms);
+    await read('Work');
+    await wait(6);
+  }
+  const inOne = starts.map((t) => starts.filter((x) => x >= t && x < t + 60_000).length);
+  expect(starts.length).toBeGreaterThan(1); // it does go on trying
+  expect(Math.max(...inOne)).toBeLessThanOrEqual(most);
+  expect(told().filter((t) => t.startsWith('A hit')).length).toBeLessThanOrEqual(starts.length + 1);
+}, 20_000);

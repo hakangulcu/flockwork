@@ -3,6 +3,10 @@
 // itself, with the session, is its own (moveChatAccount). This starts paid turns by itself: read the table and the Brake in
 // limit-state.ts first.
 //
+// Two things let work go on by itself: the user's rule "When an account is used up, its chats", and Night mode. Only the rule
+// lets a chat move (handoverEnabled). Night mode has what waits go on where it is, on its own account (goesOn), in the same way and
+// under the same Brake.
+//
 // Each chat has one LimitState. `to` is the one place that changes it, and writes one line in the log.
 import { appError } from '../shared/clean.js';
 import type { Account, AccountLimits, Chat, Id } from '../shared/protocol.js';
@@ -68,6 +72,7 @@ export interface LimitsHost {
   accountOf(chat: Chat): Account; // throws when it is gone
   adapterOf(account: Account): Adapter | undefined;
   rulesFor(chat: Chat): MergedRules;
+  night(): boolean; // Night mode is on
   doneText(chat: Chat): string | null; // why it gets no turn any more
   heldByMerge(chat: Chat): boolean;
   atWork(r: Runtime): boolean;
@@ -267,14 +272,14 @@ export class AtLimit {
       if (account) void readings.refreshLimits(account);
     }
     const cut = (r.inTurn && !r.given && !r.interrupting) || !!this.cutTurn(chat.id)?.cut; // an interrupted turn does not go on; one that was cut before it still does
-    const canHandover = !r.stopping && !r.interrupting && chat.state !== 'stopped' && !chat.openElsewhere && !this.host.doneText(chat) && this.handoverEnabled(chat);
-    if (canHandover && this.host.heldByMerge(chat)) {
+    const goesOn = !r.stopping && !r.interrupting && chat.state !== 'stopped' && !chat.openElsewhere && !this.host.doneText(chat) && this.goesOn(chat);
+    if (goesOn && this.host.heldByMerge(chat)) {
       this.host.failPending(chat.id, this.waitForMerge(chat, r, { resetsAt, model, cut }));
-    } else if (r.inTurn && canHandover) {
-      // Hold waiters until turn_end so automatic handover can move the chat without prematurely failing asks.
+    } else if (r.inTurn && goesOn) {
+      // Hold waiters until turn_end so the chat can move, or wait for room here, without prematurely failing asks.
       c.hit = { resetsAt, model, cut: !r.given, given: r.given ? [...r.given] : null };
     } else {
-      // Handover is off (or not eligible): everything waiting on this chat is answered now, not when the limit resets.
+      // Nothing goes on by itself (or it is not eligible): everything waiting on this chat is answered now, not when the limit resets.
       this.setLimit(chat, r, resetsAt, cut, undefined, model);
       this.host.failPending(chat.id, this.atLimitText(chat, { resetsAt, model }));
       this.limitText(chat); // the reset that it names may have passed already: what waits is named then
@@ -499,7 +504,7 @@ export class AtLimit {
       this.host.notify(
         chat,
         `${chat.name} hit the ${label} limit`,
-        body ?? `${label} on ${account} is at its limit${when ? ` until ${when}` : ''}. Switch to another model or account to continue.`,
+        body ?? `${label} on ${account} is at its limit${when ? ` until ${when}` : ''}.${this.handoverEnabled(chat) || !this.goesOn(chat) ? ' Switch to another model or account to continue.' : ''}`,
       );
       return;
     }
@@ -538,6 +543,11 @@ export class AtLimit {
 
   // A merge holds the coder where it is: it moves when that is over (mergeOver). Returns what is said of it.
   private waitForMerge(chat: Chat, r: Runtime, { resetsAt, model, cut }: { resetsAt: string | null; model: string | null; cut: boolean }): string {
+    if (!this.handoverEnabled(chat)) {
+      this.setLimit(chat, r, resetsAt, cut, undefined, model);
+      this.moveAfterMerge(chat);
+      return this.atLimitText(chat, { resetsAt, model });
+    }
     const why = `The task is being merged: "${chat.name}" waits to move until the merge is done.`;
     this.setLimit(chat, r, resetsAt, cut, why, model);
     this.moveAfterMerge(chat);
@@ -555,10 +565,10 @@ export class AtLimit {
     const wait = this.wait(chat.id);
     if (!wait?.afterMerge) return false;
     this.change(chat.id, { wait: { ...wait, afterMerge: false } });
-    if (chat.state === 'account_limit' && !r.stopping && !this.host.closing() && this.handoverEnabled(chat)) {
+    if (chat.state === 'account_limit' && !r.stopping && !this.host.closing() && this.goesOn(chat)) {
       this.roomAgain();
       // Nothing waits in it, or no account has room by what is known: this looks again.
-      if (!this.of(chat.id).brake.holds()) void this.lazyHandoverAndRun(chat, this.goesOnAlone(chat, r));
+      if (this.handoverEnabled(chat) && !this.of(chat.id).brake.holds()) void this.lazyHandoverAndRun(chat, this.goesOnAlone(chat, r));
     }
     return true;
   }
@@ -661,11 +671,11 @@ export class AtLimit {
     );
   }
 
-  // The rules let the app go on with what waits in this chat at its limit, and nothing but the limit is in the way.
+  // The app goes on with what waits in this chat at its limit (goesOn), and nothing but the limit is in the way.
   goesOnAlone(chat: Chat, r: Runtime): boolean {
     const wait = this.wait(chat.id);
     if (chat.state !== 'account_limit' || !wait || wait.missed || !this.hasWork(wait, r)) return false;
-    return !r.stopping && !chat.openElsewhere && !r.needsPermission && !r.userQuestions.size && !this.host.doneText(chat) && this.handoverEnabled(chat);
+    return !r.stopping && !chat.openElsewhere && !r.needsPermission && !r.userQuestions.size && !this.host.doneText(chat) && this.goesOn(chat);
   }
 
   private hasWork(wait: Wait | null, r: Runtime): boolean {
@@ -895,9 +905,20 @@ export class AtLimit {
     return `${chat.name}'s ${model ? `model (${modelLimitLabel(model)}) on ${account}` : `account (${account})`} is at its limit${when}`;
   }
 
+  // The rules let the app move it to another account, and go on there or here with what waits.
   private handoverEnabled(chat: Chat): boolean {
     const h = this.host.rulesFor(chat).handover;
     return !!h && h.mode !== 'off' && h.accounts.length > 0;
+  }
+
+  // The app goes on with what waits in it: by the rules, or in Night mode, and then only here. Not on a local model for that.
+  private goesOn(chat: Chat): boolean {
+    return this.handoverEnabled(chat) || (this.host.night() && !onlyAnswers(this.host.accounts.get(chat.accountId)));
+  }
+
+  // Whose room its work waits for.
+  private whoseRoom(chat: Chat): string {
+    return this.handoverEnabled(chat) ? 'an account' : 'its account';
   }
 
   private chatModelKey(chat: Chat): string | null {
@@ -1005,7 +1026,7 @@ export class AtLimit {
     return picked ?? account;
   }
 
-  // Puts a chat into account_limit when handover is on but no allowed account has limit left (for the account or model).
+  // Puts a chat into account_limit when no account that it may go on with has limit left (for the account or model).
   private stopAtNoLimit(chat: Chat, r: Runtime, cut: boolean, fallbackReset: string | null = null, limitModel: string | null = null): string {
     const c = this.of(chat.id);
     const reset = this.nextReset(chat, limitModel) ?? (fallbackReset && Date.parse(fallbackReset) > this.host.now() ? fallbackReset : null);
@@ -1031,6 +1052,7 @@ export class AtLimit {
       // An account seems to have room: only the wait after the app's own start holds it. (A stopped chat is not tried again.)
       return `${limitModel ? `${modelLimitLabel(limitModel)} on ${account}` : account} hit its limit again. The app tries again at ${clock(this.nextTry(chat, reset, limitModel))}.`;
     }
+    if (!this.handoverEnabled(chat)) return `${this.whatIsFull(chat, limitModel)} is at its limit${named ? ` until ${clock(Date.parse(named))}` : ''}.`;
     const company = this.companyStops(chat, limitModel);
     if (company) return `${company}${earliest}.`;
     if (limitModel) {
@@ -1051,7 +1073,7 @@ export class AtLimit {
       if (!isHeld()) return;
       const recs = this.dropCut(chat.id, reason);
       const goesOn = this.wait(chat.id)?.cut && this.goesOnAlone(chat, r);
-      const why = goesOn ? `${reason} It goes on with this work by itself when an account has room, but that answer does not come to you: ask again then if you need it.` : reason;
+      const why = goesOn ? `${reason} It goes on with this work by itself when ${this.whoseRoom(chat)} has room, but that answer does not come to you: ask again then if you need it.` : reason;
       for (const rec of recs) host.failAsk(rec, why);
       host.failPending(chat.id, reason);
     };
@@ -1081,7 +1103,7 @@ export class AtLimit {
       if (!target) {
         const { told } = c;
         const msg = this.stopAtNoLimit(chat, r, held.cut, held.resetsAt, held.model);
-        const noteText = c.brake.holds() || this.companyStops(chat, held.model)
+        const noteText = c.brake.holds() || this.companyStops(chat, held.model) || !this.handoverEnabled(chat)
           ? msg
           : held.model
             ? `No allowed account has room for ${modelLimitLabel(held.model)}; waiting for it to reset, or switch to another model on ${held.fromAccountName}.`
@@ -1272,7 +1294,7 @@ export class AtLimit {
     r.queue.push({ ...d, restored: true });
     const goesOn = this.goesOnAlone(chat, r);
     if (goesOn) this.holdForRoom(chat); // it may have waited for its own reset only, as it had no work
-    const how = goesOn ? 'by itself as soon as an account has room' : `with the next message that "${chat.name}" gets once it has room; the user hears that it waits`;
+    const how = goesOn ? `by itself as soon as ${this.whoseRoom(chat)} has room` : `with the next message that "${chat.name}" gets once it has room; the user hears that it waits`;
     return `${this.limitWords(chat, this.wait(chat.id)!)}. Your message waits there and goes in ${how}. Do not send it again: the reply comes to you as a new message.`;
   }
 
@@ -1282,7 +1304,7 @@ export class AtLimit {
   tellGoesIn(chat: Chat): boolean {
     const { host } = this;
     const { queue, toldBy } = host.runtime(chat.id);
-    if (host.closing() || host.chats.get(chat.id) !== chat || chat.state === 'stopped' || chat.openElsewhere || host.doneText(chat) || !this.handoverEnabled(chat)) return false;
+    if (host.closing() || host.chats.get(chat.id) !== chat || chat.state === 'stopped' || chat.openElsewhere || host.doneText(chat) || !this.goesOn(chat)) return false;
     if (!queue.some((d) => this.isWork(d) && toldBy.get(d.messageId!) === 'limit')) return false;
     queue.findLast(this.isWork)!.restored = false;
     return true;
@@ -1408,6 +1430,19 @@ export class AtLimit {
     if (chat.state !== 'account_limit' || !this.handoverEnabled(chat) || !this.hasWork(this.wait(chat.id), r)) return;
     if (this.host.heldByMerge(chat)) this.moveAfterMerge(chat);
     else void this.lazyHandoverAndRun(chat, true);
+  }
+
+  // Night mode was turned on or off. On: what waits counts from now on, and goes on at once where there is room. Off: it waits for
+  // the user, and a time that only the app had named, for its next try, is no reset.
+  nightTurned(): void {
+    if (this.host.night()) return this.roomAgain();
+    for (const chat of this.host.chats.values()) {
+      const wait = this.wait(chat.id);
+      if (!wait?.resetsAt || !this.host.readings.isGuess(wait.resetsAt) || this.goesOn(chat)) continue;
+      this.holdAtLimit(chat, null, wait.cut, wait.model);
+      this.setReset(chat, null);
+      this.host.saveChat(chat);
+    }
   }
 
   // Starts what was kept in the chat at its limit, which starts no turn by itself. goOn: the prompt for a cut turn. Is there any?
