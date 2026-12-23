@@ -3043,6 +3043,19 @@ describe('one order that becomes too much', () => {
   };
   const ring = ['A', 'B', 'C'];
   const outcome = (call: Promise<{ text: string }>) => call.then((r) => r.text, (e: Error) => e.message);
+  // The three got a No. Then each of them writes with D, fewer than 20 times, until the app asks about all four; the call that waits.
+  const noThenFour = async () => {
+    await round(ring, 50);
+    const no = outcome(tellAs('A', 'B', 'x'));
+    await h.waitFor(() => card('A').length, 'the question about the three');
+    await answer('A', false);
+    expect(await no).toContain('until the user writes to one of you');
+    for (let i = 0; i < 50; i++) await tellAs(...((i % 2 ? ['D', ring[i % 3]!] : [ring[i % 3]!, 'D']) as [string, string]), `no. ${i}`);
+    await round([], 0);
+    const held = outcome(tellAs('C', 'D', 'the 51st'));
+    await h.waitFor(() => card('C').length, 'the question about the four');
+    return held;
+  };
 
   describe('a ring of chats', () => {
     beforeEach(async () => {
@@ -3084,6 +3097,22 @@ describe('one order that becomes too much', () => {
       expect(all(...five)).toHaveLength(1);
       await say('D', 'go on');
       expect(await outcome(tellAs('C', 'A', 'again'))).toContain('Delivered');
+    });
+
+    it('a no to three of them holds also when they go on with a fourth without an answer of the user; only his own yes to all four takes it back', async () => {
+      const held = noThenFour();
+      await h.waitFor(() => card('C').length, 'the question about the four');
+      await say('D', 'hi');
+      expect(await held).toContain('Delivered');
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Refused: the user said no');
+      await h.close();
+      h = await startHarness();
+      await h.setup({ A: 'Claude Work', B: 'Claude Personal', C: 'Claude Personal', D: 'Claude Work' });
+      const again = noThenFour();
+      await h.waitFor(() => card('C').length, 'the question about the four');
+      await answer('C', true);
+      expect(await again).toContain('Delivered');
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Delivered');
     });
 
     it("a word of the user to one of them starts the ring's count again, and one that is held goes out", async () => {
@@ -3219,6 +3248,25 @@ describe('one order that becomes too much', () => {
       for (let i = 0; i < 19; i++) await tellAs('B', 'D', 'x');
       expect(all('B', 'D')).toHaveLength(1);
       turn.open();
+    });
+
+    it('a no that the user gave before stays, also when Night mode lets these go on with a fourth', async () => {
+      const held = noThenFour();
+      await h.waitFor(() => card('C').length, 'the question about the four');
+      await night(true);
+      expect(await held).toContain('Delivered');
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Refused: the user said no');
+      for (let i = 0; i < 60; i++) await tellAs(...((i % 2 ? ['D', ring[i % 3]!] : [ring[i % 3]!, 'D']) as [string, string]), `more ${i}`); // no question holds it now
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Refused: the user said no');
+    });
+
+    it('starts also with a kept value that is damaged: what is no row goes, and a time that is none means off', async () => {
+      const row = { id: 'x', what: 'messages', chatIds: [h.chat('A').id, h.chat('B').id], projectId: h.chat('A').projectId, count: 60, asks: 1, at: now().since ?? new Date().toISOString() };
+      const store = (h.engine as unknown as { store: { putSetting(key: string, value: string): void } }).store;
+      store.putSetting('nightMode', JSON.stringify({ since: 'soon', asks: 1, let: [null, 'x', { ...row, chatIds: null }, { ...row, at: 'late' }, row] }));
+      await h.close(true);
+      h = await startHarness({ dataDir: h.dataDir });
+      expect([now().since, now().let]).toEqual([null, [row]]);
     });
 
     it('a turn starts its agents without a question, and one row says how many; off, the next question comes after 100 more', async () => {

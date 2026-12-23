@@ -41,7 +41,7 @@ beforeEach(async () => {
   question.mockReset();
   exit.mockReset();
   app = emitter({ exit, setName() {}, setPath() {}, getPath: () => dir, getSystemLocale: () => 'en', requestSingleInstanceLock: () => true, whenReady: async () => {} });
-  page = emitter({ session: { flushStorageData() {} }, send() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
+  page = emitter({ session: { flushStorageData() {} }, send() {}, reload() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
   answers = new Map();
   browser.mockReset().mockResolvedValue(undefined);
   const ipcMain = emitter({ handle: (channel: string, f: () => unknown) => void answers.set(channel, f) });
@@ -90,7 +90,7 @@ it('a quit while chats work asks first: Cancel stops nothing, and after a yes th
   expect(exit).toHaveBeenCalledTimes(1);
 });
 
-it('the Mac stays awake from when the window says so until it says no, or the engine is gone', async () => {
+it('the Mac stays awake from when the window says so until it says no, or the window or the engine is gone', async () => {
   const ipcMain = w.electron.ipcMain as Emitter;
   const say = (on: unknown, sender: object = page) => ipcMain.emit(CHANNELS.awake, { sender }, on);
   say(true, {});
@@ -102,9 +102,12 @@ it('the Mac stays awake from when the window says so until it says no, or the en
   say(false);
   expect(awake).toEqual(['prevent-app-suspension', 'stop 7']);
   say(true);
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+  expect(awake.splice(0)).toEqual(['prevent-app-suspension', 'stop 7', 'prevent-app-suspension', 'stop 9']);
+  say(true); // the window that loaded again
   over({ code: 1, signal: null });
   await tick();
-  expect(awake).toEqual(['prevent-app-suspension', 'stop 7', 'prevent-app-suspension', 'stop 9']);
+  expect(awake).toEqual(['prevent-app-suspension', 'stop 7']);
 });
 
 it('the page opens no window, goes to no other address, runs only its own scripts and connects only to the engine', async () => {

@@ -791,6 +791,62 @@ describe('suggested tasks', () => {
     await h.waitFor(() => h.turns.some((t) => t.prompt.includes('The user started the task you suggested, "Fails"')), 'told');
   });
 
+  it('one whose turn to start comes when Night mode is off, or its chat stopped or removed, waits, and nothing is made for it', async () => {
+    h = await startHarness();
+    await h.setup({ Master: 'Claude Work', Stopped: 'Claude Work', Gone: 'Claude Work' });
+    const night = (on: boolean) => h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on }, {} as never);
+    const suggest = (by: string, name: string) => h.engine.toolNewTask(h.chat(by).id, { name, reason: 'A separate job' }).then((r) => r.text);
+    await night(true);
+    const off = [suggest('Master', 'One'), suggest('Master', 'Two')];
+    void night(false);
+    void night(true); // another night: these were not suggested in it
+    for (const said of await Promise.all(off)) expect(said).toContain("Night mode did not start it: it was turned off before its turn came, so it waits for the user's Start");
+    const others = [suggest('Stopped', 'Three'), suggest('Gone', 'Four')];
+    void h.cmd({ type: 'stop_chat', chatId: h.chat('Stopped').id });
+    void h.cmd({ type: 'remove_chat', chatId: h.chat('Gone').id });
+    await Promise.all(others);
+    const why = ['it was turned off before its turn came', 'it was turned off before its turn came', 'the chat that suggested it was stopped before its turn came', 'the chat that suggested it was removed before its turn came'];
+    expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.night?.did, t.night?.why])).toEqual(['One', 'Two', 'Three', 'Four'].map((name, i) => [name, 'suggested', 'held', why[i]]));
+    expect(existsSync(path.join(h.worktrees, 'demo'))).toBe(false);
+  });
+
+  it('Night mode starts 20 and no more: 30 of one turn, or a chain in which each new chat suggests the next one; on again it begins at zero', async () => {
+    h = await startHarness();
+    await h.setup({ Master: 'Claude Work' });
+    const night = (on: boolean) => h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on }, {} as never);
+    const of = (status: string) => h.engine.snapshot().tasks.filter((t) => t.status === status);
+    await night(true);
+    renameSync(h.repo, `${h.repo}-away`);
+    await turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Fails', reason: 'x' })).text);
+    renameSync(`${h.repo}-away`, h.repo);
+    const said: string[] = [];
+    await turn('Master', async (_p, ctx) => {
+      said.push(...(await Promise.all(Array.from({ length: 30 }, (_, i) => ctx.call('new_task', { name: `Part ${i}`, reason: 'x' })))).map((r) => r.text));
+      return 'ok';
+    });
+    expect([of('open').length, of('suggested').length]).toEqual([19, 12]); // the one that failed counts
+    const enough = "Night mode did not start it: it had started 20 already, so it waits for the user's Start on the map.";
+    expect(said.filter((t) => t.includes(enough))).toHaveLength(11);
+    await h.close(true);
+    h = await startHarness({ dataDir: h.dataDir });
+    expect(await turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name: 'Later', reason: 'x' })).text)).toContain(enough);
+
+    await night(false);
+    await night(true);
+    const next = (n: number): Script => async (p, ctx) => {
+      if (p.startsWith('[') && !p.startsWith('[From chat')) return 'ok';
+      const text = (await ctx.call('new_task', { name: `Step ${n}`, reason: 'x' })).text;
+      const taskId = /task id ([\w-]+)/.exec(text)?.[1];
+      if (!taskId) return text;
+      await ctx.call('open_chat', { name: `Chat ${n}`, purpose: 'go on', reason: 'x', taskId, coder: true });
+      return (await ctx.call('tell', { chat: `Chat ${n}`, message: 'go on', reason: 'x' })).text;
+    };
+    for (let n = 1; n < 30; n++) h.scripts.set(`Chat ${n}`, next(n + 1));
+    await turn('Master', next(1));
+    await h.waitFor(() => h.engine.snapshot().tasks.some((t) => t.name.startsWith('Step') && t.status === 'suggested'), 'its end');
+    expect([of('open').length, of('suggested').at(-1)]).toEqual([39, expect.objectContaining({ name: 'Step 21', night: expect.objectContaining({ did: 'held', why: 'it had started 20 already' }) })]);
+  }, 60_000);
+
   it("new_task with startNow starts the task only on the user's word; asked by another chat it stays a suggestion", async () => {
     h = await startHarness();
     await h.setup({ Master: 'Claude Work', Boss: 'Claude Personal', Other: 'Claude Personal' });

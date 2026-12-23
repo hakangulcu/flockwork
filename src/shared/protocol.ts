@@ -288,7 +288,7 @@ export interface Task {
   groupId?: Id | null; // the group it is in on the map (Project.groups)
   // Suggested while Night mode was on: that started it, or did not, because its chat had read text from outside this Mac, or
   // because it could not (why). Missing: Night mode had no part in it, or the user started it after all.
-  night?: { did: 'started' | 'outside' | 'failed'; at: IsoTime; why?: string };
+  night?: { did: 'started' | 'outside' | 'failed' | 'held'; at: IsoTime; why?: string };
   // The chats that are still at its work while its coder rests (MergeState.waitsFor): it is not ready to merge. Not kept on
   // disk. Missing: none.
   waitsFor?: Id[];
@@ -500,6 +500,9 @@ export interface Chat {
   // Text from outside that it or an agent of its read, or that came with another chat's message, since the last order of the user
   // or of another chat that began a turn of it. Missing: none.
   readOutside?: OutsideText | null;
+  // Such text that it had before an order of another chat, which cleared readOutside, or that came with a message of a chat with
+  // this mark: only an order of the user clears it. Nothing that Night mode would start by itself starts on its word.
+  heardOutside?: OutsideText | null;
   givesOutsideTo?: Id[]; // the chats the user let it give work to all the same (RuleSet.askOutside), until their next order to it
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
   openRequests?: { requestId: string; question: string; askers?: Id[] }[];
@@ -651,6 +654,7 @@ export interface Message {
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
   readOutside?: OutsideText; // its sender had text from outside in its work then: the chat that gets it reads that too
+  heardOutside?: OutsideText; // without it: its sender had some since the user's last order to it (Chat.heardOutside). No chat reads that
   parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }
@@ -688,6 +692,7 @@ export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON, OUTSIDE_WORK, 
 export const LOOP_MESSAGES = 20;
 export const RING_MESSAGES = 50;
 export const AGENTS_ASK = 100;
+export const NIGHT_TASKS = 20; // the most that Night mode starts by itself each time that it is on
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
@@ -1106,6 +1111,7 @@ export interface NightMode {
   since: IsoTime | null; // null: it is off
   asks: number; // how often the brakes would have asked the user since it was turned on the last time
   let: LetGo[]; // what it let go on, also in the nights before: the newest rows
+  tasks?: number; // how many suggested tasks it began to start since then, also those that failed: at most NIGHT_TASKS
 }
 
 // Two chats that wrote to each other, a ring of more, or one turn that started many agents.
