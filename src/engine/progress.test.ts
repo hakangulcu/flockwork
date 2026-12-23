@@ -36,6 +36,7 @@ const DIFF: FileDiff = { path: 'src/auth.ts', created: false, hunks: [], truncat
 describe('what counts as progress', () => {
   it.each<[string, (w: ReturnType<typeof world>) => unknown, string | null]>([
     ['a changed file', (w) => w.call('Edit', { file_path: '/r/src/auth.ts' }, true, 'ok', 'coder', [DIFF]), 'file: auth.ts'],
+    ['a file that Gemini wrote over, which brings no lines', (w) => w.call('write_file', { Path: '/r/src/auth.ts', Content: 'x', Overwrite: true }), 'file: auth.ts'],
     ['an edit that failed', (w) => w.call('Edit', { file_path: '/r/src/auth.ts' }, false, 'no match'), null],
     ['a commit', (w) => w.bash('cd /r && git commit -m "Fix it"', true, '[task/a 1a2b3c4] Fix it\n 1 file changed'), 'commit: Fix it'],
     ['a commit of nothing', (w) => w.bash('git commit -m x', true, 'nothing to commit, working tree clean'), null],

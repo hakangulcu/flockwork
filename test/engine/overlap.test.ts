@@ -54,7 +54,7 @@ describe('in the engine', () => {
   const notes = (chat: string): Message[] =>
     h.engine.snapshot().messages.filter((m) => m.from === 'app' && m.kind === 'note' && m.to === h.chat(chat).id && /changed|writing/.test(m.text));
   const open = (projectId: Id, taskId: Id | null, name: string, account = 'Claude Work', parentId: Id | null = null) =>
-    h.cmd({ type: 'open_chat', projectId, taskId, parentId, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null, coder: !!taskId });
+    h.cmd({ type: 'open_chat', projectId, taskId, parentId, name, accountId: h.account(account).id, model: account === 'Gemini' ? 'gemini-neon' : 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null, coder: !!taskId });
   async function turn(chat: string, script: Script): Promise<string> {
     h.scripts.set(chat, script);
     const before = h.turns.length;
@@ -66,7 +66,7 @@ describe('in the engine', () => {
   const edit = (file: string, text = `${++calls}\n`): Script => (_p, ctx) => {
     const callId = `e${++calls}`;
     const at = path.resolve(ctx.cwd, file);
-    ctx.emit({ type: 'item', item: { type: 'tool_call', callId, name: 'Write', input: { file_path: at }, subagentOf: null } });
+    ctx.emit({ type: 'item', item: { type: 'tool_call', callId, ...(h.chat(ctx.chat).accountId === h.account('Gemini').id ? { name: 'write_file', input: { Path: at, Content: text, Overwrite: true } } : { name: 'Write', input: { file_path: at } }), subagentOf: null } });
     mkdirSync(path.dirname(at), { recursive: true });
     writeFileSync(at, text);
     ctx.emit({ type: 'item', item: { type: 'tool_result', callId, ok: true, text: '' } });
@@ -94,8 +94,8 @@ describe('in the engine', () => {
     return tasks as [Task, Task];
   }
 
-  it('two tasks at the same file: the user sees it, each coder reads it once with its next turn, and no turn starts by it', async () => {
-    const [login, signup] = await two();
+  it.each([['Claude Work', 'Claude Work'], ['Claude Work', 'Gemini']])('two tasks at the same file, on %s and %s: the user sees it, each coder reads it once with its next turn, and no turn starts by it', async (...accounts) => {
+    const [login, signup] = await two(accounts);
     await turn('Login coder', edit('src/form.ts'));
     await turn('Login coder', edit('only-here.ts'));
     await turn('Signup coder', edit('src/form.ts'));

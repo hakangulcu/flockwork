@@ -14,7 +14,7 @@ import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
-import { changedIn, folderIn, goesOn, isShell, ranIn } from './request.js';
+import { changedIn, changesFile, folderIn, goesOn, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
@@ -67,7 +67,6 @@ const WHOLE_BYTES = 4_000_000; // of a step that is asked for whole
 const MANY_CALLS = 100; // of one step that are kept by name
 
 const STARTS = new Set(['Agent', 'Task', 'invoke_subagent', 'Workflow']); // a workflow stands above the agents that it starts
-const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']);
 const READS = /^Read$|^(?:view|read)_(?!url)/;
 const SEARCHES = /^(?:Grep|Glob|LS)$|^(?:grep|find|list|search|glob|codebase)_(?!web)/;
 const PAGES = /^Web(?:Fetch|Search)$|^(?:read_url|search_web)/;
@@ -119,7 +118,7 @@ const wants = (name: string, input: unknown): string => ranIn(name, input) || de
 // What a tool call is for a trail: a change, a command, or one of the many that only read and are counted.
 export function callKind(name: string, input: unknown): CallKind {
   if (STARTS.has(name)) return 'agent';
-  if (EDITS.has(name)) return 'file';
+  if (changesFile(name)) return 'file';
   if (isShell(name)) {
     const command = ranIn(name, input);
     return onlyLooks(command) ? 'look' : COMMITS.test(command) ? 'commit' : 'command';
