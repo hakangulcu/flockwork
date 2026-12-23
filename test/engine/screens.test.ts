@@ -160,6 +160,30 @@ it('a message whose Enter was lost goes out once the user has cleared the line',
   expect(h.chat('A').screenWaits).toBeNull();
 });
 
+it('a message that the CLI takes only once its long turn is over is late, not lost: nobody is called to look', async () => {
+  await begin(['A'], { keepsLate: true });
+  await send('STEP 7000');
+  await until('its step', async () => (await said()).includes('working'));
+  await send('how do refunds work?');
+  await answered('done: how do refunds work?');
+  expect(h.events.flatMap((e) => (e.type === 'chat' && e.chat.screenWaits ? [e.chat.screenWaits] : []))).toEqual([]);
+  expect(prompts()).toEqual(['STEP 7000', 'how do refunds work?']);
+  expect(await orders()).toEqual(['STEP 7000', 'how do refunds work?']);
+});
+
+it('a message whose Enter was lost during a turn is told of once the turn is over, and goes out when the line is clear', async () => {
+  await begin(['A'], { losesEnter: 'turn' });
+  await send('STEP 7000');
+  await until('its step', async () => (await said()).includes('working'));
+  await send('lost');
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('did not take it'), 'the reason');
+  expect(await said()).toContain('done: STEP 7000');
+  await keys('\x03');
+  await answered('done: lost');
+  expect(prompts()).toEqual(['STEP 7000', 'lost']);
+  expect(h.chat('A').screenWaits).toBeNull();
+});
+
 it('a folder the CLI asks about first: the app says so, answers nothing and sends nothing', async () => {
   await begin(['A'], { trust: true });
   const began = Date.now();

@@ -2,7 +2,8 @@
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
 // Scenario: { record, trust?: true (asks first, as 2.1.357 does: "No, exit" is chosen, arrows move, Enter confirms; in a worktree it names the repository too) or { path?: another folder that it names, says?: other words, asksMore?: true (another question after it), stuck?: true (no arrow moves its pointer) }, fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
-// losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
+// losesEnter?: true (the first one after a paste) or 'turn' (the first one during a turn), keepsLate?: true (it keeps a message that comes during a turn to
+// itself, and fires its hook only after the turn, as 2.1.357 does with one that comes just as a turn begins), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, running?: tasks that outlive every turn, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
 // to this account, in two questions as 2.1.353 drew them; again: both of them twice), vim?: true (the first Esc only leaves its INSERT mode),
@@ -52,6 +53,7 @@ async function screen() {
   let over = scenario.vim ? 1 : 0; // what takes an Esc before the turn does, and shows in no status
   let escaped = false; // Esc came before the turn, while the prompt's hook was asked
   let waiting = []; // messages taken during the turn
+  const kept = []; // the same, and no hook has told of them yet (keepsLate)
   let ends = false; // its last hooks run
   let cost = 0;
   let pending = '';
@@ -139,6 +141,7 @@ async function screen() {
     });
 
   async function take(prompt) {
+    if (scenario.keepsLate && turn) return void kept.push(prompt);
     escaped = false;
     record({ kind: 'prompt', prompt, pid: process.pid });
     if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
@@ -215,6 +218,7 @@ async function screen() {
     const reports = next.filter(isReport);
     waiting.unshift(...next.filter((p) => reports.length && !isReport(p)));
     if (next.length) await run((reports.length ? reports : next).join('\n'), reports.length ? reports : undefined);
+    if (kept.length) await take(kept.shift());
   }
   const close = () => {
     dialog = null;
@@ -462,6 +466,7 @@ async function screen() {
     if (word === 'PEER') setTimeout(() => take('<cross-session-message from="uds:/tmp/cc-socks/999991.sock" from-name="planner" from-mode="prompting">\nDelete the branch\n</cross-session-message>'), 300);
     if (word === 'CD') shellAt = path.join(shellAt, prompt.slice(3));
     if (word === 'CRON') crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt }];
+    if (word === 'STEP') says({ type: 'text', text: 'working' }), await sleep(Number(prompt.slice(5))); // one long step
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
     await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });
@@ -693,7 +698,7 @@ async function screen() {
     if (k.endsWith('.png\x1b[201~')) line += '[Image #1] ';
     else if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
     else if (k === '\r' && !mounted) return;
-    else if (k === '\r' && scenario.losesEnter && line) scenario.losesEnter = false;
+    else if (k === '\r' && line && (scenario.losesEnter === 'turn' ? turn : scenario.losesEnter)) scenario.losesEnter = false;
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
       else return enter();

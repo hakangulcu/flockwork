@@ -6,6 +6,8 @@
 // - UserPromptSubmit comes for every message it took, also during a turn: the model then reads it at the next tool
 //   boundary (the transcript gets a "queued_command"), or the CLI runs it right after the turn, with no second
 //   UserPromptSubmit. An answer of decision "block" keeps the prompt from the model (from the CLI's docs, not tried live).
+//   One that comes just as a prompt begins can wait in the CLI until that turn is over, and only then has its
+//   UserPromptSubmit (2.1.357: 12 s later).
 // - Stop or StopFailure ends a turn. Esc fires no hook: the transcript gets "[Request interrupted by user…]"; before the
 //   model's first word it gets nothing, and the prompt goes back into the line. Messages that wait then run at once, as
 //   they do after an API error or the account's limit.
@@ -424,6 +426,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   protected async type(out: Out): Promise<void> {
     this.account?.end();
     out.typed = true;
+    out.sent = false;
     this.held = '';
     this.touched = false;
     const gone = () => this.exited || !this.outbox.includes(out);
@@ -461,13 +464,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     }
     this.held ??= '';
     this.pty.write(keys + typed(out.text));
+    out.sent = true;
     if (slashName(out.text)) this.command = { at: Date.now() };
     this.after(1_000, () => {
       const next = this.outbox[0];
       if (next === out && !this.command) this.line.appText = true;
       if (next === out || !next?.typed) this.releaseKeys(); // else the app types the next one
     });
-    this.confirm(out, CONFIRM_MS, NOT_TAKEN);
+    if (!this.busy) this.confirm(out, CONFIRM_MS, NOT_TAKEN); // else once the turn is over (cliDone)
   }
 
   // Whose a prompt is that the CLI took. own: news of the CLI's own. isOut: the message the app types now.
@@ -537,6 +541,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // The CLI is at work on a new prompt.
   private works(): void {
     this.account?.end();
+    this.confirmed(); // what the app has typed may wait in the CLI until this turn is over
     this.busy = true;
     this.planned = 'cut';
     this.escaped = false;
@@ -1086,7 +1091,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       if (!error && !this.interrupting) this.emit({ type: 'answered', waits: [...this.unread, ...this.outbox.map((o) => o.text)] });
       this.atWork = this.unread.join('\n');
       this.unread = [];
+      const out = this.outbox[0];
       if (goesOn) this.works();
+      else if (out?.sent && !out.stuck) this.confirm(out, CONFIRM_MS, NOT_TAKEN); // the CLI takes it now, or it was lost
       return this.pump();
     }
     if (this.turnOpen) this.endTurn(text, error, limit, parsedLimit);
