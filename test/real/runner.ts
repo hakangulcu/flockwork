@@ -228,7 +228,13 @@ export class Runner {
     await this.expects('killed', chat.name, 'the map says that it crashed', () => this.chat(chat.name).state === 'crashed', () => `its process ${pid} was ended, and its card says "${this.chat(chat.name).state}"`);
     // A CLI that is killed cannot end its command, and the app finds one only below a CLI that lives: what the script did, it clears up.
     const command = this.commandOf('K1');
-    for (const p of this.deps.processes.look()) if (p.command.includes(command)) process.kill(p.pid, 'SIGTERM');
+    for (const p of this.deps.processes.look().filter((x) => x.command.includes(command))) {
+      try {
+        process.kill(p.pid, 'SIGTERM');
+      } catch {
+        // it ended with its shell
+      }
+    }
     await this.give('K2');
   }
 
