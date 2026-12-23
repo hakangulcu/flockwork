@@ -9,7 +9,7 @@ import { useSession } from '../state/session';
 import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { IN_CLAUDE_APP, Model, STILL_READING, answersTo, clock, shortPath } from '../model';
-import { aboutOf } from '../requestAbout';
+import { aboutIt } from '../requestAbout';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
@@ -284,7 +284,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
   // Allow only for what can be read: all of it stands on this line, or the user opened it.
   const [text, cut] = useCut<HTMLElement>(c.text);
   const answers = p && ((p.short && !cut) || wide);
-  const asked = p && { tool: p.tool, input: p.input, about: p.about && aboutOf(p.about) };
+  const asked = p && { tool: p.tool, input: p.input, about: aboutIt(p) };
   const reading = useRead(wide ? asked : null);
   const key = p && `${c.id}:${p.requestId}`;
   const does = (what: string, label: string, title: string | undefined, a: HomeAct) => (

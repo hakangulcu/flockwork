@@ -319,6 +319,11 @@ it('states of the other tools only the file or the address that they name', () =
   expect(of('Edit', { file_path: `${main}/package.json`, old_string: 'a', new_string: 'b' })).toEqual(['Writes in the main folder of Shop: package.json']);
   expect(of('write_to_file', { TargetFile: '/Users/me/.gemini/settings.json', CodeContent: '{}' })).toEqual(['Changes the settings of Antigravity: ~/.gemini/settings.json']);
   expect(of('run_command', { CommandLine: 'git push', toolSummary: 'Push' })).toEqual([PUSH]);
+  // Of two fields for the same thing it reads the one that the CLI does, and says that it does not know all.
+  expect(of('run_command', { command: 'git status', CommandLine: 'git push' })).toEqual([PUSH, '…']);
+  expect(of('Bash', { command: 'git push', tool_name: 'x', tool_input: { command: 'git status' } })).toEqual([PUSH, '…']);
+  expect(of('write_to_file', { file_path: `${task}/a.md`, TargetFile: '/Users/me/.gemini/settings.json', CodeContent: '{}' })).toEqual(['Changes the settings of Antigravity: ~/.gemini/settings.json', '…']);
+  expect(of('edit_file', { Path: `${main}/package.json`, Target: 'a', Replacement: 'b' })).toEqual(['Writes in the main folder of Shop: package.json']);
   expect(of('WebFetch', { url: 'https://docs.example.com/a', prompt: 'x' })).toEqual(['Uses the network: docs.example.com']);
   expect(of('mcp__github__create_pull_request', { path: '/etc/hosts', command: 'git push' })).toEqual(['…']);
 });

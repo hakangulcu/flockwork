@@ -23,6 +23,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
+import { changesFile, folderIn, readRequest } from '../shared/request';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
@@ -188,25 +189,11 @@ export const answersTo = (tool: string): { yes: string; no: string } => (tool ==
 export const askedTo = (tool: string, input: unknown): string =>
   OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
 
-// The tools with which a CLI itself changes a file: Claude's, then agy's. Only of these the app knows what their words mean:
-// what a tool of another server does with a "path" and a "content", its name says, and all that it gets.
-const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit_file']);
-
-// The file that a request wants to change.
-export function fileOf(tool: string, input: unknown): string | null {
-  if (!FILE_TOOLS.has(tool)) return null;
-  // Claude: file_path. agy 1.6.0: Path (or TargetFile).
-  const i = (input ?? {}) as Record<string, unknown>;
-  return [i.file_path, i.filePath, i.path, i.Path, i.TargetFile, i.AbsolutePath].find((x): x is string => typeof x === 'string') ?? null;
-}
+// The file that a request wants to change. Null also when the app does not know every field of it: then no name stands for it.
+export const fileOf = (tool: string, input: unknown): string | null => readRequest(tool, input).file;
 
 // What a request is about: the question, the command or the file, else all that the tool gets.
-export function inputText(tool: string, input: unknown): string {
-  const i = (input ?? {}) as Record<string, unknown>;
-  if (OWN_REQUESTS.includes(tool) && typeof i.question === 'string') return i.question;
-  if ((tool === 'Bash' || tool === 'run_command') && typeof i.command === 'string') return i.command;
-  return fileOf(tool, input) ?? allOf(input);
-}
+export const inputText = (tool: string, input: unknown): string => readRequest(tool, input).text;
 
 // What stands under the question of the app itself.
 export function underIt(tool: string, input: unknown): string[] {
@@ -214,25 +201,13 @@ export function underIt(tool: string, input: unknown): string[] {
   return OWN_REQUESTS.includes(tool) && Array.isArray(more) ? more.filter((x): x is string => typeof x === 'string') : [];
 }
 
-// What else a request asks for that its command or its change does not show, in words where the app knows it.
+// What else a request asks for that its command or its change does not show, in words. A field that the app does not know shows
+// with all the others, as inputText gives them.
 export function asksToo(tool: string, input: unknown): string[] {
   const i = (input ?? {}) as Record<string, unknown>;
-  if (tool === 'Bash') {
-    const more = Object.entries(i).filter(([k]) => !BASH_SHOWN.has(k) && k !== 'dangerouslyDisableSandbox');
-    return [...(i.dangerouslyDisableSandbox ? ['Runs outside the sandbox'] : []), ...(typeof i.command === 'string' ? more.map(([k, v]) => `${k}: ${allOf(v)}`) : [])];
-  }
+  if (tool === 'Bash') return i.dangerouslyDisableSandbox ? ['Runs outside the sandbox'] : [];
   const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
-  return FILE_TOOLS.has(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
-}
-// Its command, and what changes nothing about what that does.
-const BASH_SHOWN = new Set(['command', 'description', 'timeout', 'run_in_background']);
-
-export function allOf(input: unknown): string {
-  try {
-    return JSON.stringify(input);
-  } catch {
-    return String(input);
-  }
+  return changesFile(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
 }
 
 export interface Pending {
@@ -244,7 +219,8 @@ export interface Pending {
 
 // Whether the app knows more of a request than its text tells: what it does, or that it runs elsewhere than the chat works.
 // Where that has no room, nobody can allow it.
-export const saysMore = ({ about }: Pending, cwd: string): boolean => !!about && (about.facts.length > 0 || about.folder !== cwd || about.place === NO_PLACE);
+export const saysMore = ({ tool, input, about }: Pending, cwd: string): boolean =>
+  about ? about.facts.length > 0 || about.folder !== cwd || about.place === NO_PLACE : (folderIn(tool, input) ?? cwd) !== cwd;
 
 export interface OpenQuestion {
   requestId: string;
@@ -455,25 +431,11 @@ export function lineDiff(a: string, b: string): DiffRow[] {
 }
 
 // What an ask-first Write or Edit would do to its file: a Write's first lines, an Edit's lines out and in.
-export function writePreview(tool: string, input: unknown, first = 8): { path: string | null; edit: boolean; head: DiffRow[]; rest: DiffRow[]; total: number } | null {
-  if (!FILE_TOOLS.has(tool)) return null;
-  const path = fileOf(tool, input);
-  const i = (input ?? {}) as Record<string, unknown>;
-  const str = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string');
-  // Claude: old_string, new_string, content. agy 1.6.0: Target, Replacement, CodeContent.
-  const pairs = (Array.isArray(i.edits) ? (i.edits as Record<string, unknown>[]) : [i]).flatMap((e) => {
-    const was = str(e?.old_string, e?.oldString, e?.old_text, e?.Target, e?.TargetContent);
-    const now = str(e?.new_string, e?.newString, e?.new_text, e?.newText, e?.Replacement, e?.ReplacementContent);
-    return was !== undefined && now !== undefined ? [[was, now] as const] : [];
-  });
-  let rows: DiffRow[];
-  if (pairs.length) rows = pairs.flatMap(([a, b]) => lineDiff(a, b));
-  else {
-    const text = str(i.content, i.new_string, i.newText, i.text, i.CodeContent);
-    if (text === undefined) return null;
-    rows = text.split('\n').map((t) => ({ k: ' ', t }));
-  }
-  return { path, edit: pairs.length > 0, head: rows.slice(0, first), rest: rows.slice(first), total: rows.length };
+export function writePreview(tool: string, input: unknown, first = 8): { path: string; edit: boolean; head: DiffRow[]; rest: DiffRow[]; total: number } | null {
+  const { file: path, writes, changes } = readRequest(tool, input);
+  if (path === null || (writes === null && !changes)) return null;
+  const rows: DiffRow[] = changes ? changes.flatMap(({ was, now }) => lineDiff(was, now)) : writes!.split('\n').map((t) => ({ k: ' ', t }));
+  return { path, edit: !!changes, head: rows.slice(0, first), rest: rows.slice(first), total: rows.length };
 }
 
 // A model as the account's CLI lists it. Chats read from disk name the full id ("claude-opus-5-5") where the CLI

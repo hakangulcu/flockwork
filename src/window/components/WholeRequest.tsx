@@ -2,9 +2,10 @@
 // of the map, a chat, Home, also in the earlier look) uses these three, so that one rule says when Allow takes a press: useRead
 // watches the box that WholeRequest draws, and AllowRead asks it, once more at the press itself.
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { allOf } from '../../shared/request';
 import { isRead, readOn, type ReadTo, type Sight } from '../allowGuard';
 import { literal } from '../literal';
-import { answersTo, inputText, underIt } from '../model';
+import { answersTo, underIt } from '../model';
 import type { ReadWith } from '../requestAbout';
 import { AllowButton, lookedAt } from './AllowButton';
 import { ToolInput } from './writePreview';
@@ -15,8 +16,8 @@ export interface Asked {
   input: unknown;
   about?: ReadWith; // read with it: a change of it makes the request unread
 }
-// All that he reads of it, as one text.
-export const askedText = ({ tool, input, about }: Asked): string => [tool, inputText(tool, input), ...underIt(tool, input), about?.place, ...(about?.facts ?? [])].join('\n');
+// All that he reads of it, as one text: with every field, so that a change of what a file gets is another request too.
+export const askedText = ({ tool, input, about }: Asked): string => [tool, allOf(input), about?.place, ...(about?.facts ?? [])].join('\n');
 
 export interface Reading {
   box(el: HTMLDivElement | null): void;

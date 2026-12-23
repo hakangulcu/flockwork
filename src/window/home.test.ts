@@ -90,6 +90,11 @@ describe('needs you', () => {
     const about = { place: 'Shop · Search', folder: cwd, branch: null, why: null, order: null, waits: [], facts: [], tellsAll: false };
     const says = (more: Partial<RequestAbout>) => asks('Bash', { command: 'git push' }, { ...about, ...more }).pending!.short;
     expect([says({}), says({ facts: ['Pushes to origin'] }), says({ folder: '/elsewhere' }), says({ place: NO_PLACE })]).toEqual([true, false, false, false]);
+    // agy's: its command is all of it only in the folder that the chat works in, and with no other field.
+    const agy = (input: object) => asks('run_command', input);
+    expect(agy({ CommandLine: 'git push', Cwd: cwd })).toMatchObject({ word: 'Wants to run a command', text: 'git push', pending: { short: true } });
+    expect(agy({ CommandLine: 'git push', Cwd: '/elsewhere' }).pending).toMatchObject({ short: false });
+    expect(agy({ command: 'git status', CommandLine: 'git push' })).toMatchObject({ text: '{"command":"git status","CommandLine":"git push"}', pending: { short: false } });
     // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.
     expect(asks('Write', { file_path: `${heavy.app!.chats.find((c) => c.id === coder)!.cwd}/src/a.ts`, content: 'x' })).toMatchObject({ word: 'Wants to change a.ts', text: 'src/a.ts' });
     const merge = asks('mcp__github__create_or_update_file', { owner: 'acme', repo: 'prod', path: 'deploy.yml', content: 'replicas: 0' });
