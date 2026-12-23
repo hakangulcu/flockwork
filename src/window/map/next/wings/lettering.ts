@@ -4,11 +4,11 @@
 // words of all other talks take a free place beside their line (beside.ts) in a fixed order. A place is looked for only when all
 // stands still and something changed, never because he moves or zooms the map, and is kept while it is free. paint.ts draws it.
 import { ground } from '../hands/places';
-import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size, type Spot } from './beside';
+import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, longOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size, type Spot } from './beside';
 import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
-import { calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
+import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
 import { elsewhere, half, inLine, hisX, hisY, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
@@ -616,12 +616,23 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     blocks.push({ id: `${t.key}:edge`, key: `${last.at}|${who}|${spot.u}|${spot.side}|${spot.form}`, of: t.key, who: [t.a, t.b], box, right: spot.side === 'left', rows: s.map((l, i) => oneRow(m, l, 'ink3', 400, (13 + i * 17) * m.Z)), whole: false, newest: true });
   }
 
-  // He points at the line itself as well.
+  // He points at the line itself as well, from 12 behind one card to 12 before the other. First its middle: there the keyboard finds it.
+  const px = m.byName ? 1 / NAMES : 1;
   for (const { t, lead, way } of talks) {
     const line = wires.get(t.key);
-    if (line && way.length) for (const u of [0.5, 0.2, 0.26, 0.32, 0.38, 0.44, 0.56, 0.62, 0.68, 0.74, 0.8]) {
-      const [x, y] = along(line, u);
-      hits.push([t.key, x - 12, y - (u === 0.5 ? 24 : 12), 24, u === 0.5 ? 48 : 24]);
+    if (line && way.length) {
+      const r = 12 * px;
+      const long = longOf(line);
+      const put = (u: number, high: number) => {
+        const [x, y] = along(line, u);
+        hits.push([t.key, x - r, y - high, 2 * r, 2 * high]);
+      };
+      put(0.5, 2 * r);
+      // The line ends where its head begins.
+      const [x, y] = along(line, 1);
+      const end = Math.min(long, long + Math.hypot(way.at(-1)![6] - x, way.at(-1)![7] - y) - r);
+      const n = Math.ceil((end - r) / (1.4 * r));
+      for (let i = 0; i <= n && end > r; i++) put((r + ((end - r) * i) / n) / long, r);
     }
     const level = lead && tips.get(t.key)?.level;
     if (level) levels.push([t.key, level[0], lineY(lead) - 12, Math.max(72, level[1] - level[0]), 24]);
