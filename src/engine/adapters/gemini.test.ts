@@ -219,7 +219,7 @@ describe('gemini adapter', () => {
       ],
       turns: [
         [
-          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Write new.txt', name: 'write_to_file', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/r/new.txt', oldText: null, newText: 'one\n' }] } },
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Write new.txt', name: 'write_file', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/r/new.txt', oldText: null, newText: 'one\n' }] } },
           { update: { sessionUpdate: 'tool_call_update', toolCallId: 'w1', status: 'completed', content: [{ type: 'diff', path: '/r/new.txt', oldText: null, newText: 'one\n' }] } },
           { update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a.txt', name: 'replace_file_content', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/r/a.txt', oldText: 'a\nb\nc\n', newText: 'a\nB\nc\n' }] } },
           { update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' } },
@@ -366,7 +366,7 @@ describe('gemini adapter', () => {
       turns: [
         [
           ask('e1', 'edit_file', 'edit'),
-          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_to_file', kind: 'other', rawInput: { TargetFile: 'a.ts', ...MCP_CALL } } }, // names an app tool
+          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_file', kind: 'other', rawInput: { Path: 'a.ts', ...MCP_CALL } } }, // names an app tool
           ask('m1', 'mcp__filesystem__write_file'),
           ask('p1', 'switch_mode', 'switch_mode'),
           ask('r1', 'run_command', 'execute'),
@@ -387,7 +387,7 @@ describe('gemini adapter', () => {
     expect(requests('session/set_config_option').filter((p) => p.configId === 'mode').map((p) => p.value)).not.toContain('auto');
     expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer.outcome.optionId)).toEqual(['deny', 'deny', 'deny', 'deny', 'allow', 'allow', 'allow', 'allow']);
     const refused = events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []));
-    expect(refused.map((t) => /^Refused (\S+): this chat reads only/.exec(t)?.[1])).toEqual(['edit_file', 'write_to_file', 'mcp__filesystem__write_file', 'switch_mode']);
+    expect(refused.map((t) => /^Refused (\S+): this chat reads only/.exec(t)?.[1])).toEqual(['edit_file', 'write_file', 'mcp__filesystem__write_file', 'switch_mode']);
     expect(events.some((e) => e.type === 'state' && e.state === 'needs_permission')).toBe(false);
     // agy's own answer to a refusal says no reason: the app says it once, inside the turn.
     expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual(['Look around', expect.stringMatching(/^\[From the app\] Refused edit_file: this chat reads only.*Go on without it/)]);
@@ -432,8 +432,8 @@ describe('gemini adapter', () => {
       turns: [
         [
           say('m1', 'The report: 42 findings.'),
-          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', name: 'write_to_file', title: 'Write', kind: 'edit', status: 'pending', rawInput: {} } },
-          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_to_file', kind: 'edit', rawInput: {} } },
+          { update: { sessionUpdate: 'tool_call', toolCallId: 'w1', name: 'write_file', title: 'Write', kind: 'edit', status: 'pending', rawInput: {} } },
+          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_file', kind: 'edit', rawInput: {} } },
           say('m2', 'It is not saved.'),
           { hold: true }, // until the app's sentence comes
         ],

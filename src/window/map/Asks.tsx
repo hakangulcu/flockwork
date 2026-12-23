@@ -2,6 +2,7 @@
 // card when all of the request does, else, once it was read, at the end of the box that "See what" opens over the map. Pointing at the request
 // shows that box too.
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as Press, type ReactNode } from 'react';
+import { isTold } from '../../shared/request';
 import { AllowButton, RequestButton } from '../components/AllowButton';
 import { Actions, Button } from '../components/parts';
 import { useCut } from '../components/useCut';
@@ -28,7 +29,7 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
   useEscape(open, all, () => setOpen(false));
   const { path, text } = requestOf(p);
   const [box, cut] = useCut<HTMLElement>(text);
-  const whole = textIsAll(p.tool, p.input) && !saysMore(p, cwd) && !cut;
+  const whole = !isTold(p.input) || (textIsAll(p.tool, p.input) && !saysMore(p, cwd) && !cut);
   const key = `${id}:${p.requestId}`;
   const asked = { tool: p.tool, input: p.input, about: readWith(cwd, p) };
   const reading = useRead(open || over ? asked : null);
@@ -49,14 +50,14 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
           {path ? <bdi>{text}</bdi> : text}
         </code>
       </button>
-      <Acts buttons={[whole ? <AllowButton small key="allow" says={answersTo(p.tool).yes} requestKey={`${key} ${askedText(asked)}`} onAllow={() => onAnswer(true)} /> : see, deny]} onMore={onMore}>
+      <Acts buttons={[whole ? <AllowButton input={p.input} small key="allow" says={answersTo(p.tool).yes} requestKey={`${key} ${askedText(asked)}`} onAllow={() => onAnswer(true)} /> : see, deny]} onMore={onMore}>
         {of > 1 && <span className="none">1 of {of}</span>}
       </Acts>
       {(open || over) && (
         <AllOfIt p={p} about={asked.about} of={of} reading={reading}>
           {open && !whole && (
             <Actions>
-              <AllowRead small reading={reading} tool={p.tool} requestKey={key} onAllow={() => onAnswer(true)} />
+              <AllowRead small reading={reading} tool={p.tool} input={p.input} requestKey={key} onAllow={() => onAnswer(true)} />
               {deny}
             </Actions>
           )}

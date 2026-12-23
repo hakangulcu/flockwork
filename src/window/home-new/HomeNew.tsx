@@ -8,6 +8,7 @@ import { Trust } from '../components/Trust';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
+import { isTold } from '../../shared/request';
 import { cutTo } from '../../shared/text';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Id, Project } from '../../shared/protocol';
@@ -666,14 +667,14 @@ function Ask({ p, w, does }: { p: Piece; w: Asking; does: Does }) {
     );
   if (pending) {
     const key = `${card.id}:${pending.requestId}`;
-    const all = fits(reading);
+    const all = fits(reading) || !isTold(pending.input);
     const says = answersTo(pending.tool);
     return (
       <div className="hn-ask">
         <WholeRequest first className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
           {all ? (
-            <AllowRead reading={reading} tool={pending.tool} requestKey={key} onAllow={() => does.answer(p, says.yes, { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+            <AllowRead reading={reading} tool={pending.tool} input={pending.input} requestKey={key} onAllow={() => does.answer(p, says.yes, { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
           ) : (
             <RequestButton requestKey={`${key}:read`} kind="filled" title={`All of it opens at the right, with ${says.yes} below its last line`} onPress={() => does.open({ kind: 'chat', id: card.id })}>
               Read all of it
