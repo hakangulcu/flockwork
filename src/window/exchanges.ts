@@ -2,6 +2,7 @@
 // are a tell and the reply of the turn that read it.
 // Pure: no React, no I/O.
 import { outsideSaid } from '../shared/describe';
+import { behindNotes, NOTE_BEGINS } from '../shared/own-words';
 import { USER_LINE, type Id, type Message } from '../shared/protocol';
 import { firstSentence, preview } from './markdown';
 
@@ -74,6 +75,11 @@ export const appWords = (text: string): string => text.replace(/^\[(?:From|Note 
 // sender: the name of the chat it is from. A first header with another name belongs to a message of another chat that an
 // older version joined in front: then all of it shows as it was written.
 export function readIncoming(text: string, sender?: string): Incoming {
+  const { notes, text: own } = behindNotes(text);
+  if (notes) {
+    const m = readIncoming(own, sender);
+    return { ...m, notes: [notes.replaceAll(NOTE_BEGINS, ''), m.notes].filter(Boolean).join('\n') };
+  }
   const head = HEAD.exec(text);
   // Only at the start, or after the app's own notes: the words may also stand in a message.
   const others = !!head && sender !== undefined && !head[0].includes(`From chat "${sender}"`);

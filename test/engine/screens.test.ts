@@ -633,7 +633,7 @@ it('a chat hears the rules that changed while its CLI ran again after /compact a
     await h.waitFor(() => prompts().length > before && h.chat('A').state === 'finished_unread', text);
     return prompts().at(-1);
   };
-  const told = expect.stringMatching(/Speak Dutch\.\s+(two|four)$/);
+  const told = expect.stringMatching(/Speak Dutch\.\n\n\[End of the notes from the app[^\n]*\]\n\n(two|four)$/);
   expect([await turn('two'), await turn('three')]).toEqual([told, 'three']);
   await keys('/compact\r');
   await h.waitFor(() => records().some((r) => r.kind === 'compacted'), 'compacted');

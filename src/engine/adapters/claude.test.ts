@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
+import { NOTES_END } from '../../shared/own-words.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { HookServer, writeSettings } from './claude-hooks.js';
 import { BLANK, listClaudeChats, parseClaudeLines, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
@@ -926,6 +927,7 @@ describe('claude adapter', () => {
     const chats: [message: string, customTitle: string, title: string][] = [
       ['Search is slow', 'Search', 'Search'], // the user typed it in Claude Code
       [plan, `${plan.slice(0, 20)}...`, 'say what is missing'],
+      [`[Note from the app] main was merged.\n\n${NOTES_END}\n\nSearch is slow`, '', 'Search is slow'], // what the app put in front is no title
       [plan, `${plan.slice(0, 20)}…`, 'say what is missing'],
       [plan, plan.slice(0, 40), 'say what is missing'],
       [plan, 'What the plan for the search still leaves out', 'What the plan for the search still leaves out'],

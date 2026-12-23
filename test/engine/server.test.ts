@@ -750,8 +750,9 @@ describe('the full-size chat view', () => {
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go on' });
     const next = await h.waitFor(() => h.turns.filter((t) => t.chat === 'A')[1]);
-    // Every line of what is not its own order stands as a quote: a chat took its order for the end of the note, and did nothing.
-    expect(next.prompt).toBe('[Note from the app] The user wrote to your chat "B", not to you. That chat does it; this is only for you to know:\n> Write the dates.\n> \n> Use ISO.\n\ngo on');
+    // Every line of what is not its own order stands as a quote, and a line says where the order begins: a chat took it for the
+    // end of the note, and did nothing.
+    expect(next.prompt).toBe('[Note from the app] The user wrote to your chat "B", not to you. That chat does it; this is only for you to know:\n> Write the dates.\n> \n> Use ISO.\n\n[End of the notes from the app. What follows is written to you.]\n\ngo on');
   });
 });
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
 import { exitCode } from '../../shared/checks.js';
+import { behindNotes } from '../../shared/own-words.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { appendSeenKeys, capOutput, capText, lineHash, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
@@ -178,7 +179,7 @@ export function parseGeminiLines(
 
       if (l.type === 'USER_INPUT') {
         const raw = String(l.content ?? '');
-        const words = (/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim();
+        const words = behindNotes((/<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(raw)?.[1] ?? raw).trim()).text;
         if (!words) continue;
         inTurn = true;
         pending.length = 0;

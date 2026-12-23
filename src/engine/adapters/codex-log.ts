@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
+import { behindNotes } from '../../shared/own-words.js';
 import type { Account, TranscriptItem } from '../../shared/protocol.js';
 import { appendSeenKeys, capText, expandHome, lineHash, sanitizeValue } from './common.js';
 import { TEXT_MAX, agentName, thoughtsOf, toolCalls, toolResults, wordsOf } from './codex-items.js';
@@ -173,7 +174,8 @@ export function parseCodexLines(lines: readonly string[], initial: CodexParseSta
       last = text;
       put({ type: 'assistant_text', text: capText(text, TEXT_MAX), ...(phase === 'commentary' ? { goesOn: true as const } : {}) });
     };
-    const asks = (text: string): void => {
+    const asks = (prompt: string): void => {
+      const { text } = behindNotes(prompt);
       if (!text.trim()) return;
       if (fresh) r.userPrompts.push(text);
       put({ type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' });

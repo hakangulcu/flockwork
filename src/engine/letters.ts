@@ -50,7 +50,7 @@ export function onlyBegins(title: string, message: string): boolean {
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 // The words that the app's markers begin with, as they are compared: small letters, without the spaces.
-const MARKERS = ['fromchat', 'notefromtheapp', 'fromtheapp', 'answertoyourask', 'youraskticket', 'outputofthelocalmodel', 'endofoutput', 'replytoyourmessage', 'noreplytoyourmessage', 'noreplyyettoyourmessage', 'beforeithadeveryanswer', 'thenitsfinalreply'];
+const MARKERS = ['fromchat', 'notefromtheapp', 'fromtheapp', 'answertoyourask', 'youraskticket', 'outputofthelocalmodel', 'endofoutput', 'endofthenotesfromtheapp', 'replytoyourmessage', 'noreplytoyourmessage', 'noreplyyettoyourmessage', 'beforeithadeveryanswer', 'thenitsfinalreply'];
 
 // Cyrillic and Greek letters that look like the Latin ones in the markers, and brackets that look like square ones.
 const ALIKE = new Map<string, string>();
