@@ -453,6 +453,7 @@ export async function startHarness(
     allowedOrigins?: string[];
     accounts?: AccountEntry[];
     processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
+    onlyChatsBelow?: string;
     home?: string;
     authTimeoutMs?: number;
     policyCheckMs?: number;
@@ -519,6 +520,7 @@ export async function startHarness(
     // Who is not in the given list has ended, also when the process that stands in for it runs on.
     processes: (open) => (listings.asked++, table(open)),
     worktreesDir: worktrees,
+    onlyChatsBelow: opts.onlyChatsBelow,
     home,
     authTimeoutMs: opts.authTimeoutMs,
     policyFile: path.join(dataDir, 'policy.json'),

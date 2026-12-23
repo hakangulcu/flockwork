@@ -30,7 +30,7 @@ The accounts file names two Claude accounts and one Gemini account, by name and 
 - **What does not end** gets a signal, if it is a process that this run started. The command of the chat whose process the script kills is ended by the script at once: that CLI cannot do it any more. The report names each of these, and what still runs.
 - **Afterwards** `--dir` has `report.txt` and `report.json`. The report lists what stays on your Mac, with the commands to remove it. The test removes nothing.
 
-While it looks for the chat that runs in a plain terminal, its app also shows your other open chats of these accounts and keeps a copy of their text in `--dir`. It stops looking after these cases.
+While it looks for the chat that runs in a plain terminal, its app finds, shows and keeps only chats that work in a folder below `--dir`. Your other open chats are not in its window, its lists or its data (`ORCHESTRATOR_ONLY_CHATS_BELOW`, which only this test sets).
 
 What it costs, from the number of steps (the fake run counts them) and the tokens of earlier small runs. The real test itself was not measured yet:
 

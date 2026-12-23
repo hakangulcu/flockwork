@@ -75,7 +75,7 @@ export async function main(argv: string[]): Promise<number> {
   Object.assign(process.env, { PATH: env.PATH }); // the terminal's `claude` is looked up here
 
   const limited = await makeLimitedAccount(path.join(dir, 'limited-account'));
-  const app = new TestApp(path.join(dir, 'app'), path.join(dir, 'worktrees'), env);
+  const app = new TestApp(dir, env);
   const seen = new Seen();
   const link = new WindowLink(app);
   link.on((e) => seen.event(e));
@@ -90,7 +90,7 @@ export async function main(argv: string[]): Promise<number> {
     /* what it will do, before it does it */
     fs.mkdirSync(app.dataDir, { recursive: true });
     const store = new Store(app.dataDir);
-    store.putSetting('showOpenChats', 'off'); // your other chats are none of its business
+    store.putSetting('showOpenChats', 'off'); // only while a case needs it
     store.close();
     const slots: Record<Slot, Listed> = { ...listed, limited: { name: 'Made-up account', provider: 'claude', configDir: limited.configDir } };
     fs.writeFileSync(path.join(app.dataDir, 'accounts.json'), JSON.stringify(Object.entries(slots).map(([slot, a]) => ({ ...a, look: LOOKS[slot as Slot] })), null, 2));
@@ -117,8 +117,8 @@ Cases      ${Object.values(CASES).join('\n           ')}
 
 You        The app asks once for each of the ${new Set(CHATS.map((c) => c.repo)).size} projects whether you trust it, at the beginning. You press Trust in the window of the
            test's own app, at ${app.url}. The script presses nothing.
-Also       For the chat in a terminal, the test's app looks for open chats on this Mac. It then also shows your other
-           chats of these accounts, reads their files and copies their text into ${app.dataDir}. It sends them nothing.
+Also       For the chat in a terminal, the test's app looks for open chats on this Mac. It shows and keeps only those
+           that work in a folder below ${dir}: none of yours.
 Your app   This test does not write to a running Orchestrator. But that one looks for open chats by itself: it shows the
            Claude chats of this run and their folders too, and keeps them in its data. If you do not want that, switch
            "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
