@@ -26,6 +26,7 @@ npm run real-test -- --fake --dir <folder>
 --accounts  a JSON file: [{ "name": "Claude", "provider": "claude", "configDir": null }, ...], with two Claude accounts and
             one Gemini account. configDir is as in the app's accounts.json: null is the CLI's default folder.
 --dir       a new folder for the repositories, the data of the test's own app and the report. Not a temporary one.
+            One of an earlier run will do if only its limited-account is still in it.
 --turns     the most turns in all
 --points    the most points of each account's limits, more than at the start
 --fake      with the fake CLIs of the test suite: no account, no quota`;
@@ -61,7 +62,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const given = path.resolve(values.dir);
-  if (fs.existsSync(given) && fs.readdirSync(given).length) throw new Error(`${given} is not empty: name a new folder.`);
+  if (fs.existsSync(given) && fs.readdirSync(given).some((x) => x !== 'limited-account')) throw new Error(`${given} is not empty: name a new folder.`);
   fs.mkdirSync(given, { recursive: true });
   const dir = fs.realpathSync(given);
   const mac: FakeMac | null = values.fake ? makeFakeMac(dir) : null;

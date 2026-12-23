@@ -24,12 +24,12 @@ export const CHATS: PlannedChat[] = [
   { name: 'Texts limit', slot: 'limited', repo: 'texts', master: 'Texts lead' },
   { name: 'Texts Gemini', slot: 'gemini', repo: 'texts', master: 'Texts lead' },
   { name: 'Texts notes', slot: 'claude1', repo: 'texts', master: 'Texts lead', opened: true },
-  { name: 'Texts editor', slot: 'claude2', repo: 'texts', master: 'Texts lead', opened: true }, // its account is new in this folder
+  { name: 'Texts editor', slot: 'claude1', repo: 'texts', master: 'Texts lead', opened: true },
   { name: 'Tool lead', slot: 'claude2', repo: 'tool' },
   { name: 'Tool second', slot: 'claude2', repo: 'tool', master: 'Tool lead' },
-  { name: 'Tool checks', slot: 'claude1', repo: 'tool', master: 'Tool lead' },
+  { name: 'Tool checks', slot: 'claude2', repo: 'tool', master: 'Tool lead' },
   { name: 'Tool notes', slot: 'claude2', repo: 'tool', master: 'Tool lead', opened: true },
-  { name: 'Tool Gemini', slot: 'gemini', repo: 'tool', master: 'Tool lead', opened: true }, // and this one's here
+  { name: 'Tool Gemini', slot: 'gemini', repo: 'tool', master: 'Tool lead', opened: true }, // its account is new in this folder
 ];
 export const LEAST_AGENTS = 2; // that each of them starts itself
 
