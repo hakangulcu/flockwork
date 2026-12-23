@@ -232,7 +232,7 @@ it.each(['Work', 'Gemini'])('once the user has pressed a key on its screen, the 
   expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(1);
 });
 
-it('only a window can give the trust: no command of `orch`, no tool of a chat, no letter', async () => {
+it('only a window can give the trust: no command of `flockwork`, no tool of a chat, no letter', async () => {
   await boot();
   const id = await project('Phone app');
   await open('A', id);

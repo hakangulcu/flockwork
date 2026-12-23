@@ -1,4 +1,4 @@
-// The `orch` command in Settings: what it does, where it is, Install and Remove.
+// The `flockwork` command in Settings: what it does, where it is, Install and Remove.
 import { useEffect, useState } from 'react';
 import type { OrchAction, OrchCommand } from '../../main/bridge';
 import { asSettings } from '../settingsName';
@@ -24,16 +24,16 @@ export function OrchLines() {
   return (
     <>
       <Line
-        setting="orch"
-        hint="Type orch claude or orch agy in the folder of a project, and type in either place."
+        setting="command"
+        hint="Type flockwork claude or flockwork agy in the folder of a project, and type in either place."
         words={
           <>
-            The <code>orch</code> command opens a chat here and in your terminal at once
+            The <code>flockwork</code> command opens a chat here and in your terminal at once
           </>
         }
         about={
           <>
-            Type <code>orch claude</code> or <code>orch agy</code> in a terminal window, in the folder of a project: the CLI runs there and here at the same time, and you can type in
+            Type <code>flockwork claude</code> or <code>flockwork agy</code> in a terminal window, in the folder of a project: the CLI runs there and here at the same time, and you can type in
             either.{' '}
             {file && !problem && (
               <>

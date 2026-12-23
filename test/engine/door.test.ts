@@ -1,4 +1,4 @@
-// The door of the `orch` command: what a terminal may ask for, and that it gets its own chat and nothing else.
+// The door of the `flockwork` command: what a terminal may ask for, and that it gets its own chat and nothing else.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -90,7 +90,7 @@ it('opens a chat in the folder\'s project, shows its screen, and takes keys for 
   expect(JSON.stringify(t.got)).not.toMatch(/secret|Other/);
   // A command of a window is not one of the door, and the second start on a connection is none either.
   t.raw(JSON.stringify({ type: 'open_screen', id: '1', chatId: h.chat('Other').id }));
-  expect(await t.until('end')).toMatchObject({ ok: false, text: 'The app did not understand the orch command.' });
+  expect(await t.until('end')).toMatchObject({ ok: false, text: 'The app did not understand the flockwork command.' });
   await t.closed();
   expect(h.chat('Terminal').runs).toBe('screen'); // it goes on in the app
   expect(logs.join()).not.toMatch(/hi|mine|repo|Terminal|picture/);

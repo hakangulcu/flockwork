@@ -1,4 +1,4 @@
-// The door of the `orch` command: a Unix socket that only the user can open. A connection opens one new chat, as the
+// The door of the `flockwork` command: a Unix socket that only the user can open. A connection opens one new chat, as the
 // New chat dialog does, and then sees, types in and sizes that chat's screen. It gets nothing else: no list, no
 // transcript, no chat that was there before, no request card, no setting, and never the window's token.
 
@@ -45,7 +45,7 @@ export interface Door {
   close(): Promise<void>;
 }
 
-const NOT_UNDERSTOOD = 'The app did not understand the orch command.';
+const NOT_UNDERSTOOD = 'The app did not understand the flockwork command.';
 const text = (v: unknown, max = 4_000): string | null => {
   if (v === null || (typeof v === 'string' && v.length <= max)) return v;
   throw new Error(NOT_UNDERSTOOD); // never goes on without what was asked for
@@ -54,7 +54,7 @@ const isCount = (n: unknown): boolean => Number.isInteger(n) && (n as number) > 
 const isSize = (m: { cols: unknown; rows: unknown }): boolean => isCount(m.cols) && isCount(m.rows); // the screen keeps it within what it takes
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
 
-// Null: not from the `orch` command.
+// Null: not from the `flockwork` command.
 function readMessage(line: string): ToDoor | null {
   let m: ToDoor;
   try {
@@ -79,7 +79,7 @@ function readMessage(line: string): ToDoor | null {
 }
 
 function checkedStart(m: OrchStart): OrchStart {
-  if (m.version !== ORCH_VERSION) throw new Error('The app and the orch command are not of the same version. Press Restart in the app\'s window, or quit the app and start it again.');
+  if (m.version !== ORCH_VERSION) throw new Error('The app and the flockwork command are not of the same version. Press Restart in the app\'s window, or quit the app and start it again.');
   const cwd = text(m.cwd);
   if (!['claude', 'agy'].includes(m.cli) || !cwd || !path.isAbsolute(cwd) || !isSize(m)) throw new Error(NOT_UNDERSTOOD);
   if (typeof m.message === 'string' && m.message.length > MESSAGE_MAX) throw new Error(`The first message is longer than ${MESSAGE_MAX.toLocaleString('en-US')} characters.`);
@@ -95,7 +95,7 @@ async function placeOf(engine: Engine, cwd: string, home: string): Promise<{ pro
   if (git.worktreePath !== git.repoPath) {
     const task = tasks.find((t) => t.worktreePath && realPath(t.worktreePath) === git.worktreePath);
     const project = task && projects.find((p) => p.id === task.projectId);
-    if (!project) throw new Error(`${git.worktreePath} is a git worktree that no task of the app works in. Run orch in ${git.repoPath}, or in the worktree of a task.`);
+    if (!project) throw new Error(`${git.worktreePath} is a git worktree that no task of the app works in. Run flockwork in ${git.repoPath}, or in the worktree of a task.`);
     return { project, taskId: task.id };
   }
   const [project] = projects
@@ -119,7 +119,7 @@ async function addProject(engine: Engine, folder: string): Promise<Project> {
 
 // What names an account in a terminal: Claude's config folder, or the HOME agy runs with.
 const folderOf = (a: Account, home: string): string => (a.provider === 'claude' ? claudeConfigRoot(a, home) : geminiHome(a, home));
-const CLI = { claude: 'claude', gemini: 'agy', local: null, grok: null, codex: null }; // null: `orch` starts none of these
+const CLI = { claude: 'claude', gemini: 'agy', local: null, grok: null, codex: null }; // null: `flockwork` starts none of these
 
 // The text of the file at placesPath.
 function placesText(engine: Engine, home: string): string {
@@ -189,7 +189,7 @@ function planChat(engine: Engine, state: AppState, start: OrchStart, { project, 
   if (!startsOnScreen(ownScreen, account.provider, { cwd }, project)) {
     throw new Error(
       ownScreen[account.provider]
-        ? `Gemini chats in a task run without a screen. Run orch agy in ${project.repoPath}, or open the chat in the app.`
+        ? `Gemini chats in a task run without a screen. Run flockwork agy in ${project.repoPath}, or open the chat in the app.`
         : `Settings has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
     );
   }
@@ -239,13 +239,13 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
   const refusal = options.refusal ?? callerRefusal;
   const socketPath = doorPath(dataDir);
   if (!pathFits(socketPath)) {
-    log('the orch command cannot be used: the path of the data folder is too long for a socket');
+    log('the flockwork command cannot be used: the path of the data folder is too long for a socket');
     return null;
   }
   const dir = doorDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid!()) throw new Error('The folder of the orch door is not the user\'s.');
+  if (!stat.isDirectory() || stat.uid !== process.getuid!()) throw new Error('The folder of the flockwork command\'s door is not the user\'s.');
   chmodSync(dir, 0o700);
   rmSync(socketPath, { force: true }); // of an engine that was killed: the data folder's lock is ours
 
@@ -317,7 +317,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
         return send({ type: 'ask_project', folder });
       }
       const { chat, text: about } = await openChat(engine, start, place, home);
-      log(`a terminal opened chat ${chat.id.slice(0, 8)} with orch`);
+      log(`a terminal opened chat ${chat.id.slice(0, 8)} with flockwork`);
       if ((state as string) === 'over') return; // the chat goes on in the app
       chatId = chat.id;
       state = 'open';
@@ -355,7 +355,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
         next = async () => {
           const why = await refusal(socket);
           if (why) {
-            log('the orch door refused a call: from a chat of the app, or from no terminal');
+            log('the door of the flockwork command refused a call: from a chat of the app, or from no terminal');
             return refuse(why);
           }
           start = checkedStart(m);
@@ -376,7 +376,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
     });
     socket.on('error', () => {}); // 'close' follows
     socket.on('close', () => state !== 'over' && leave());
-    within(START_MS, () => refuse('The orch command said nothing.'));
+    within(START_MS, () => refuse('The flockwork command said nothing.'));
     if (visits.size > MAX_OPEN) refuse(`The app shows its chats in ${MAX_OPEN} terminals at most.`);
   };
 
@@ -385,7 +385,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
     server.once('error', reject);
     server.listen(socketPath, resolve);
   });
-  server.on('error', (err) => log(`the orch door failed: ${appError(err)}`));
+  server.on('error', (err) => log(`the door of the flockwork command failed: ${appError(err)}`));
   chmodSync(socketPath, 0o600);
 
   const places = placesPath(dataDir);
@@ -398,7 +398,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
       renameSync(`${places}.next`, places); // whoever reads it now has the old one or the new one, whole
       written = next;
     } catch (err) {
-      log(`the folders for the orch command could not be written: ${appError(err)}`);
+      log(`the folders for the flockwork command could not be written: ${appError(err)}`);
     }
   };
   let soon: NodeJS.Timeout | null = null;

@@ -155,7 +155,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');
   section('limits', 'Limits', 'What chats do when an account is used up', 'handover move local model');
   section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
-  section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen orch terminal');
+  section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen flockwork command terminal');
   section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');
   if (view !== 'all' && model.project(view)) {
     act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });

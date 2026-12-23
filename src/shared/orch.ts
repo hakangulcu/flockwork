@@ -1,4 +1,4 @@
-// What the `orch` command in a terminal and the engine say to each other: one JSON object per line, over a Unix socket
+// What the `flockwork` command in a terminal and the engine say to each other: one JSON object per line, over a Unix socket
 // that only the user can open. Far less than a window can do: one new chat per connection, and that chat's screen.
 import os from 'node:os';
 import path from 'node:path';

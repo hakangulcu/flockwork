@@ -1,4 +1,4 @@
-// The `orch` command: opens a chat in the running app and shows its CLI's screen in this terminal. It runs no CLI itself.
+// The `flockwork` command: opens a chat in the running app and shows its CLI's screen in this terminal. It runs no CLI itself.
 import { execFile, execFileSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import net from 'node:net';
@@ -87,7 +87,7 @@ function run(args: Args, instead: boolean): void {
   for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
     process.on(event, () => {
       giveBack();
-      say('orch stopped because of an error of its own. The chat goes on in the app.', opened && instead);
+      say('flockwork stopped because of an error of its own. The chat goes on in the app.', opened && instead);
       process.exit(1);
     });
   }
@@ -201,7 +201,7 @@ function run(args: Args, instead: boolean): void {
     }
   }, () => SCREEN_LINE_MAX);
   socket.on('data', (chunk) => {
-    if (!ended && !read(decoder.write(chunk))) end('The app sent something orch does not understand.', false);
+    if (!ended && !read(decoder.write(chunk))) end('The app sent something flockwork does not understand.', false);
   });
 }
 
@@ -210,8 +210,8 @@ try {
   const instead = words[0] === CHECKED;
   const args = readArgs(instead ? words.slice(1) : words);
   if (!args) say(USAGE, !instead);
-  else if (process.env[IN_CHAT]) throw new Error('orch does not run inside a chat of the app. Open a terminal window of your own.');
-  else if (!stdin.isTTY || !stdout.isTTY) throw new Error('orch needs a terminal window.');
+  else if (process.env[IN_CHAT]) throw new Error('flockwork does not run inside a chat of the app. Open a terminal window of your own.');
+  else if (!stdin.isTTY || !stdout.isTTY) throw new Error('flockwork needs a terminal window.');
   else run(args, instead);
 } catch (err) {
   say(err instanceof Error ? err.message : String(err), false);

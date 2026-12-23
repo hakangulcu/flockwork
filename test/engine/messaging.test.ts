@@ -3293,7 +3293,7 @@ describe('one order that becomes too much', () => {
       turn.open();
     });
 
-    it('stays on over a restart, and only a window can turn it on: no command of `orch`, no tool of a chat, no text', async () => {
+    it('stays on over a restart, and only a window can turn it on: no command of `flockwork`, no tool of a chat, no text', async () => {
       const on = { type: 'set_night_mode', on: true } as const;
       await expect(h.cmd(on)).rejects.toThrow('Only the user can do that, in the window.');
       const door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home: h.dataDir, refusal: async () => null });

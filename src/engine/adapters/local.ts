@@ -34,8 +34,8 @@ export const OLLAMA_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep';
 export const MAX_REPO_CLAUDE_MD_WORDS = 2_000;
 const PROBE_TIMEOUT_MS = 2_500;
 // A local model gives no work to others (shared/ranks.ts), so it does not start their CLIs either, by name or by a path in
-// a bin folder. No sandbox: a script can still do it.
-export const AI_CLI_DENY = ['claude', 'agy', 'codex', 'gemini', 'grok', 'orch'].flatMap((cli) => [`Bash(${cli}:*)`, `Bash(*/bin/${cli})`, `Bash(*/bin/${cli} *)`]);
+// a bin folder. orch: the earlier name of flockwork, may still be installed. No sandbox: a script can still do it.
+export const AI_CLI_DENY = ['claude', 'agy', 'codex', 'gemini', 'grok', 'flockwork', 'orch'].flatMap((cli) => [`Bash(${cli}:*)`, `Bash(*/bin/${cli})`, `Bash(*/bin/${cli} *)`]);
 
 export interface LocalAdapterOptions {
   command?: string;

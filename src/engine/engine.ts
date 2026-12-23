@@ -9306,7 +9306,7 @@ export class Engine {
         this.emit({ type: 'loop_brake', on: cmd.on });
         return null;
       case 'set_night_mode':
-        // As with trust_project: `orch` comes without a window, and a chat has its tools only.
+        // As with trust_project: `flockwork` comes without a window, and a chat has its tools only.
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.setNight(cmd.on === true);
         return null;
@@ -9374,7 +9374,7 @@ export class Engine {
         return project;
       }
       case 'trust_project': {
-        // `orch`, the only other one that gives commands, comes without a window, and a chat has its tools only.
+        // `flockwork`, the only other one that gives commands, comes without a window, and a chat has its tools only.
         if (!from) throw new Error('Only the user can say that, in the window.');
         const project = this.ownProject(cmd.projectId);
         if (cmd.on === true && this.sized(project).tooWide) throw new Error(`"${project.name}" holds your home folder, so it cannot be trusted as a whole. Answer each chat in its terminal.`);

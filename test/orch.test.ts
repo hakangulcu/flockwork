@@ -1,4 +1,4 @@
-// The real `orch` command in a real pseudo-terminal, with a stand-in for the app behind the door. Whatever ends it, the
+// The real `flockwork` command in a real pseudo-terminal, with a stand-in for the app behind the door. Whatever ends it, the
 // shell that follows must find its terminal as it was.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ beforeEach(() => {
   [server, app, got, shown] = [null, null, [], ''];
 });
 afterEach(() => {
-  listening.dispose(); // `orch` may still say goodbye, while the next test runs
+  listening.dispose(); // it may still say goodbye, while the next test runs
   terminal.kill();
   app?.destroy();
   server?.close();
@@ -191,8 +191,8 @@ it.each<[string, () => unknown, string?]>([
 
 it.each([
   ['the app is not open', 'agy', {}, 'Flockwork is not open. Start it, or run `agy` as usual.'],
-  ['it runs in a chat of the app', 'claude', { ORCHESTRATOR_CHAT: '1' }, 'orch does not run inside a chat of the app.'],
-  ['a flag is not its own', 'claude --resume', {}, 'orch claude does not take --resume.'],
+  ['it runs in a chat of the app', 'claude', { ORCHESTRATOR_CHAT: '1' }, 'flockwork does not run inside a chat of the app.'],
+  ['a flag is not its own', 'claude --resume', {}, 'flockwork claude does not take --resume.'],
 ])('ends with a line and code 1 when %s', async (_, args, env, says) => {
   run(args, env);
   await until('the shell', () => shown.includes('DONE'));

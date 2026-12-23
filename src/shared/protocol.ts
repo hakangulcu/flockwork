@@ -1176,7 +1176,7 @@ export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
   | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
-  // Only the user gives it, in the window: no chat can, and neither can `orch`. on: Project.trusted, also for the chats that ask now.
+  // Only the user gives it, in the window: no chat can, and neither can `flockwork`. on: Project.trusted, also for the chats that ask now.
   // off: the app answers nothing more; what a CLI has kept by itself stays.
   | { type: 'trust_project'; projectId: Id; on: boolean }
   // Takes a project out of the app with its tasks and chats, and stops them; its folder, worktrees, branches and
@@ -1250,7 +1250,7 @@ export type WindowCommandBody =
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
-  // Only the user gives it, in the window: no chat can, and neither can `orch`. on also lets go what a brake holds now, except where
+  // Only the user gives it, in the window: no chat can, and neither can `flockwork`. on also lets go what a brake holds now, except where
   // they said no. off: all counts of the brakes begin at zero.
   | { type: 'set_night_mode'; on: boolean }
   | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith
