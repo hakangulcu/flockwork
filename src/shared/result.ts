@@ -1,10 +1,9 @@
 import { withoutNote } from './own-words.js';
+import { LABEL, titleSays } from './sentence.js';
 
 // What an agent brought back, in one line: the first sentence of its answer, without the signs of Markdown. An answer in
 // fields, as a workflow asks for, says what it holds.
 const LONGEST = 200;
-// What only names the answer, before it. "Yes." or "Blocked." says something: that stays.
-const LABEL = /^(?:answer|result|summary|report|findings|conclusion|verdict|outcome|cevap|sonuç|özet|rapor)\s*[.:](?:\s+|$)/iu;
 const SAYS_IT = 'result|summary|verdict|answer|conclusion|outcome'; // the field that holds what came out
 const ENDS = /(?<=[.!?…])\s+(?=["'(“]?[\p{Lu}\p{N}])/u;
 
@@ -55,15 +54,8 @@ const named = (row: string): string =>
 // Does it say only where something lies: a path, and else words of place or nothing? Or is it only a name with its place?
 const ONLY_PLACE = /^(?:[\s.,:;()…–—-]|\b(?:the|all|these|files?|folders?|paths?|director(?:y|ies)|roots?|repos?|worktrees?|projects?|locations?|is|are|lies|lie|under|in|at|below|from|relative|absolute|to)\b)*$/i;
 const onlyPlace = (s: string): boolean => /^[^\u0001]+\u0001\u0001[.:]?$/.test(s) || (s.includes(MARK) && ONLY_PLACE.test(s.replace(/\u0001[^\u0001]*\u0001/g, ' ')));
-// A row in bold and nothing else, but a colon or a place in brackets, is a heading too. Not one that says how it ended: a whole
-// sentence, or the answer itself. What stands behind a LABEL is none either.
-const BOLD = /^\s*(?:\*\*([^*]+)\*\*|__([^_]+)__):?\s*(?:\((?:`[^`]*\/[^`]*`|`?(?:[~.]*\/[^\s`()]*|[^\s`()]*(?:\/|\.[a-z]\w{0,4}(?::\d+)?))`?)\))?\s*:?\s*$/;
-const ENDED = /[.?!]\s*$|^\s*(?:yes|no|done|blocked|failed|passed|approved)\s*:?\s*$/i;
-const onlyBold = (row: string): boolean => {
-  const [, stars, lines] = BOLD.exec(row) ?? [];
-  const said = stars ?? lines;
-  return said !== undefined && !ENDED.test(said);
-};
+// A row in bold and nothing else, but a colon or a place in brackets, is a heading too.
+const BOLD = /^\s*(\*\*[^*]+\*\*|__[^_]+__):?\s*(?:\((?:`[^`]*\/[^`]*`|`?(?:[~.]*\/[^\s`()]*|[^\s`()]*(?:\/|\.[a-z]\w{0,4}(?::\d+)?))`?)\))?\s*:?\s*$/;
 const ASIDE = /^([^()]*)\((\p{Lu}[^()]*[.!?])\)(.*)$/u; // a whole sentence in brackets
 
 function sentence(text: string): string {
@@ -77,7 +69,8 @@ function sentence(text: string): string {
     const whole = named(plain(shortPaths(raw)));
     let line = whole.replace(LABEL, '');
     if (!whole) continue;
-    if (!line || /^\s*#{1,6}\s/.test(raw) || (line === whole && onlyBold(raw))) {
+    const title = /^\s*#{1,6}\s/.test(raw) ? raw : line === whole ? BOLD.exec(raw)?.[1] : undefined;
+    if (!line || (title && !titleSays(title))) {
       if (whole.includes(MARK)) place ||= whole;
       else heading ||= whole;
       continue;
