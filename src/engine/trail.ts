@@ -1,11 +1,11 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import type { Chat, Id, IsoTime, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { shorten } from '../shared/checks.js';
 import { ownWords, withoutNote } from '../shared/own-words.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import { isShell, plainPath } from '../shared/trail-summary.js';
-import { askedAtRest } from './lookers.js';
+import { askingOf } from './lookers.js';
 import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
 
@@ -78,6 +78,9 @@ export function timesIn(chat: Chat, task: (id: Id) => Task | undefined): TaskTim
   const made = task(chat.taskId)?.createdAt ?? chat.createdAt;
   return [{ id: chat.taskId, from: chat.importedFrom && chat.createdAt > made ? chat.createdAt : made }];
 }
+// When a chat first came to rest in a task. No line ends a turn that ran outside the app: then its last one counts.
+export const firstRest = (store: Store, chat: Chat, task: Task, taskOf: (id: Id) => Task | undefined): IsoTime | null =>
+  store.firstEnd(chat.id, timesIn(chat, taskOf).find((t) => t.id === task.id)?.from ?? task.createdAt) ?? chat.lastTurnAt;
 export const inside = (folder: string, path: string): boolean => plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`);
 
 // What the engine has in memory: also chats that it removed.
@@ -120,25 +123,10 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
     }
     return out;
   };
-  // What others were asked about the code of a task while its coder rested, up to its merge: who asked may stand outside the task.
+  // What others were asked about the work of a task, up to its merge: who asked may stand outside the task.
   const askedOf = (t: Task): Message[] => {
-    const coder = t.coderChatId ? chat(t.coderChatId) : undefined;
-    if (!coder) return [];
-    const until = t.merged?.at ?? null;
-    const rests: { from: string; to: string | null }[] = [];
-    for (let from = 1; ; ) {
-      const page = marks.all(coder.id, from, PAGE).map((r) => parse(coder.id, r));
-      for (const { at, item } of page) {
-        const last = rests.at(-1);
-        if (last && !last.to) last.to = at; // the next turn begins, or this is a later end of the same
-        if (item.type === 'turn_end' && (!until || at < until)) rests.push({ from: at, to: null });
-      }
-      if (page.length < PAGE) break;
-      from = page.at(-1)!.seq + 1;
-    }
-    const last = rests.at(-1);
-    if (last && until) last.to = last.to && last.to < until ? last.to : until;
-    return askedAtRest(t, coder, rests, { known: chat, sentBy: (id, from, to) => store.sentBetween(id, from, to, ASKED) }).asks;
+    const asking = askingOf(t, { chat, chats, firstRest: (c) => firstRest(store, c, t, task), answered: (id, since) => store.answeredBy(id, since) });
+    return (asking?.leads ?? []).flatMap((id) => store.asksOf(id, asking!.since, t.merged?.at ?? null, ASKED).filter(asking!.counts)).sort((a, b) => a.at.localeCompare(b.at));
   };
   return {
     chat,

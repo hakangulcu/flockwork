@@ -333,7 +333,7 @@ export interface MergeState {
   link: string | null; // GitHub's page to compare the pushed branch with its base
   running: 'merge' | 'push' | null; // the app is at it now
   waitsFor: MergeLook[]; // for 'waits': who is still at it, each with a Stop
-  looked: MergeLook[]; // for 'waits' and 'ready': who was asked about it since its coder rests, and is not at it any more
+  looked: MergeLook[]; // for 'waits' and 'ready': who was asked about it since its coder first came to rest, and is not at it any more
 }
 
 // What a chat other than the coder has to do with a task's work since its coder came to rest.
