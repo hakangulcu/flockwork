@@ -599,7 +599,8 @@ const NameOf = ({ x }: { x: Piece }) => (
 function Asking({ x, now, act }: { x: Piece; now: number; act: Doing }) {
   const acts = useContext(Acts);
   // Its lines come a moment later than the page. A command is read whole at the side, where Allow stands.
-  const over = !x.command && !!acts?.model.linesOf(x.id).length && overChat(acts, x.id);
+  const trust = !!acts?.model.chat(x.id)?.asksTrust; // that is answered on Home, on the map or in the chat
+  const over = !x.command && !trust && !!acts?.model.linesOf(x.id).length && overChat(acts, x.id);
   if (!over) return <Plain x={x} now={now} act={act} />;
   return (
     <div className="c-card" data-asks={x.is === 'asks' || undefined}>

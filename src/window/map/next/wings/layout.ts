@@ -2,6 +2,7 @@
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
 import { farRoom, pick } from './beyond';
 import { brief, calmWings, fewOf } from './calm';
+import { BEHIND } from '../../../../shared/says';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
 import { frames, stand, talkRooms } from '../hands/places';
@@ -26,7 +27,8 @@ function cardOf(m: Model, c: Chat): Card {
   const last = c.says.length - 1;
   const close = brisk(m, c);
   const askH = c.folded ? c.askF : c.askH;
-  let say = askH ? [] : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : lines(last);
+  const behind = c.now.asksTrust && c.asks === null && !m.offline ? `${BEHIND}.` : '';
+  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : lines(last);
 
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
@@ -57,7 +59,8 @@ function cardOf(m: Model, c: Chat): Card {
   const tail = other ? `${rest.length ? ` and ${rest.length} more` : ''}, ${when(m, other.at)}` : '';
   let end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
   if (close) {
-    const line = foot.length ? [] : c.says[last] ? wrap(m, c.says[last].text, size, 400, room, 1) : [];
+    const words = behind || c.says[last]?.text;
+    const line = foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];
     return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0), st, n, name: nm, about: [], say: line, end, foot };
   }
   const high = () => 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (askH ? askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);

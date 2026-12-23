@@ -37,6 +37,14 @@ describe('his chats', () => {
     expect(piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-design').is).toBe('waits');
   });
 
+  it('puts his trust in a project before all other questions, and says of the chats behind it that they wait', () => {
+    const { s } = day('trust');
+    const asked = change(s, 'h-rules', { state: 'asked_you', lastTurnAt: ago(50) });
+    expect(inTurn(pieces(asked)).filter((p) => p.is === 'waits').map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't-scale', 'h-rules']);
+    const behind = piece(pieces(s), 't-tests');
+    expect([behind.is, behind.out]).toEqual(['rests', expect.objectContaining({ text: 'Starts once you trust the project.', waits: true, isNew: false })]);
+  });
+
   it('says the whole question, what one can choose in his terminal, and what broke', () => {
     const list = pieces(day('asks').s);
     const [returns, pdf, units, slow] = ['h-returns', 't:t-pdf', 'h-units', 'h-slow'].map((key) => piece(list, key).waits[0]!);

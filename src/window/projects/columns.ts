@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
+import { BEHIND, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
@@ -171,7 +171,8 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
     const asked = model.chat(id)?.words?.asked;
     if (asked && !asked.byChat && asked.at > (out.order?.at ?? '')) out.order = { text: asked.text, at: asked.at, chatId: id };
   }
-  asking.sort((x, y) => (held.get(y.id) ?? 0) - (held.get(x.id) ?? 0) || (x.piece.at ?? '').localeCompare(y.piece.at ?? '') || x.id.localeCompare(y.id));
+  const first = (id: Id) => Number(!!model.chat(id)?.asksTrust); // all chats of the project wait for that answer
+  asking.sort((x, y) => first(y.id) - first(x.id) || (held.get(y.id) ?? 0) - (held.get(x.id) ?? 0) || (x.piece.at ?? '').localeCompare(y.piece.at ?? '') || x.id.localeCompare(y.id));
   out.asks = asking.map(({ piece: x }) => ({ chatId: x.id, name: x.name, text: x.text }));
   out.offers = model.tasks.flatMap((t) => (t.projectId === p.id && t.status === 'suggested' ? [{ taskId: t.id, name: t.name }] : []));
   rests.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : x.id.localeCompare(y.id)));
@@ -253,7 +254,7 @@ function isOf(model: Model, c: Chat): Is {
   if (c.state === 'account_limit') return 'limit';
   if (model.live(c) && (model.waitsForYou(c) || c.needs?.length)) return 'asks';
   if (c.state === 'crashed') return model.needsYou(c) || model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
-  if (c.state === 'waiting_for_chat') return 'waits';
+  if (c.state === 'waiting_for_chat' || c.asksTrust) return 'waits';
   return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
 }
 
@@ -300,7 +301,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     account: account.name,
     place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
     is,
-    text: told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
+    text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
     at: told?.at ?? says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,

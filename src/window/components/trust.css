@@ -1,0 +1,12 @@
+/* Whether he trusts a project (Trust.tsx). The folder always shows whole, in as many rows as it needs. */
+.trust{display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere;color:var(--c-ink);font:var(--c-words)}
+.trust :is(h3,p){margin:0!important;white-space:pre-wrap}.trust [data-small]{font:var(--c-small);color:var(--c-ink2)}
+
+/* the thin outline of Answer, not the white of Allow */
+.ui-button.trust-it{padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:var(--c-card);color:var(--c-ink)}.ui-button.trust-it:hover{border-color:var(--c-ink3);background:var(--c-card)}
+
+/* the card of the map grows with it, up to here: with more, the card has no Trust */
+.ov .trust{max-height:260px;overflow:hidden}.ov .trust h3{font:600 16px/22px var(--c-font)}
+.hn-card .trust{margin-top:16px}.hn-card .trust h3{font:600 20px/28px var(--c-font)}
+.trust-panel.k-ask{flex:none;margin:0}.trust-panel .trust h3{font:600 17px/25px var(--c-font)}.trust-acts{display:flex;margin-top:14px}
+.s-term>.trust-panel.k-ask{margin:14px var(--in) 10px}

@@ -662,6 +662,8 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(silent.top.hush).toEqual({ id: 'a', text: 'Text for the winter sale silent for 7 min' });
   // A long step is no silence: the engine hears of it.
   expect(of({ state: 'working', lastTurnAt: at(30), step: { text: 'Running npm test', since: at(20) } }).text).toBe('At work');
+  const behind = of({ state: 'working', asksTrust: { since: at(1), first: false } });
+  expect([behind.text, behind.words.includes('Starts once you trust the project.')]).toEqual(['Waits', true]);
   expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
   expect(of({ state: 'stopped' }).text).toMatch(/^Stopped \d/);
   const failed = of({ state: 'crashed', lastTurnAt: at(5) });

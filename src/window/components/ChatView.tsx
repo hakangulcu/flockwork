@@ -18,6 +18,7 @@ import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { Talk } from './Talk';
 import { TABS, Terminal, ViewTabs } from './Terminal';
 import { Course } from './Trail';
+import { AsksTrust } from './Trust';
 import { Button, IconButton, MessageBar } from './parts';
 
 export interface ChatViewProps {
@@ -90,6 +91,7 @@ export function ChatView(props: ChatViewProps) {
         )}
       </PanelHead>
       <Know model={model} c={c} run={run} goOn={props.goOn} />
+      {!(tab === 'terminal' && hasScreen(model, c)) && <AsksTrust model={model} c={c} run={run} />}
       <div className="cp-body" role="tabpanel" id={`view-${c.id}`} aria-label={TABS[tab]}>
         {show()}
         <ChatFoot {...props} own={tab === 'terminal'} />

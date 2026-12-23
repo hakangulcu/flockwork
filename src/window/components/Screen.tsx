@@ -15,6 +15,7 @@ import { isOpened, openedByHim } from '../state/opened';
 import { heldByDrag } from '../state/sizes';
 import { PermissionCard, type Run } from './chat';
 import { Button, MessageBar } from './parts';
+import { AsksTrust } from './Trust';
 
 // Does this chat show on a screen of its own? A chat that does not run would get one when it starts.
 export const hasScreen = (model: Model, c: Chat): boolean =>
@@ -110,6 +111,7 @@ export function Screen(props: {
   const takesKeys = useCallback(() => opens.current || mayTakeKeys(document.activeElement, from.current), []);
   return (
     <>
+      <AsksTrust model={model} c={c} run={run} beside />
       {asks.map((o) => (
         <PermissionCard
           key={o.requestId}

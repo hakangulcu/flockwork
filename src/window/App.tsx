@@ -37,6 +37,7 @@ import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
+import type { TrustAsk } from './trust';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
@@ -1185,6 +1186,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return;
     }
   };
+  const trust = (ask: TrustAsk) => taken(run({ type: 'trust_project', projectId: ask.projectId, on: true }, ask.done)); // run said why not
   const onHome = (a: HomeAct) => {
     switch (a.do) {
       case 'chat':
@@ -1196,6 +1198,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return taken(answer(a.chatId, a.requestId, a.do === 'allow'));
       case 'answer':
         return taken(run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId })));
+      case 'trust':
+        return trust(a.ask);
       case 'stop':
         return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
       case 'restart':
@@ -1256,6 +1260,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onOpenAgent: openAgent,
     onAnswer: (chatId, requestId, allow) => taken(answer(chatId, requestId, allow)), // run said why
     onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
+    onTrust: trust,
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
     onMove: (id, accountId) => void run({ type: 'move_chat_account', chatId: id, accountId }, `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`),

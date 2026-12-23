@@ -7,10 +7,13 @@ import { Model } from '../../../model';
 import { overChat } from './Over';
 import { overOf, stillTold, type OverActs, type Told } from './state';
 
+const sight = vi.hoisted(() => ({ whole: false })); // whether he can read a text to its end
+vi.mock('../../../components/useCut', () => ({ useCut: () => [() => {}, !sight.whole] }));
+
 const NOW = Date.parse('2026-12-22T14:00:00Z');
 const actsOf = (day: StateDay) => {
   const did = vi.fn();
-  const names = ['onOpenChat', 'onFullChat', 'onOpenAgent', 'onAnswer', 'onReply', 'onStop', 'onRestart', 'onMove', 'onSwitchModel', 'onRules', 'onRemove', 'onContinue'];
+  const names = ['onOpenChat', 'onFullChat', 'onOpenAgent', 'onAnswer', 'onReply', 'onTrust', 'onStop', 'onRestart', 'onMove', 'onSwitchModel', 'onRules', 'onRemove', 'onContinue'];
   const acts = { model: new Model(day.app, day.transcripts, new Set(), NOW), ...Object.fromEntries(names.map((n) => [n, (...x: unknown[]) => did(n, ...x)])) } as unknown as OverActs;
   return { did, acts, over: (id: string) => overOf(acts, acts.model.chat(id)!)! };
 };
@@ -58,6 +61,22 @@ it('folded, a question is only read there: what it asks in few words, with nothi
   expect(question).toContain(`>${actsOf(day).over('q').text}<`);
   for (const x of [command, question]) expect(x).not.toMatch(/<(button|a|input)|tabindex/i);
   expect(html('u', true, stateDay('failed', NOW))).toContain('Restart');
+});
+
+it('one chat of a project asks for his trust in all of it, with the folder whole, and gives the button only for what he can read', () => {
+  const day = stateDay('asks', NOW);
+  const asks = (id: string, first: boolean): Chat => ({ ...day.app.chats.find((c) => c.id === id)!, state: 'working', step: null, asksTrust: { since: new Date(NOW).toISOString(), first }, screenWaits: first ? 'Trust the project Shop?' : null });
+  day.app.projects = day.app.projects.map((p) => ({ ...p, name: 'Shop', repoPath: '/Users/demo/code/a folder/shop' }));
+  day.app.chats = day.app.chats.map((c) => (c.id === 's' ? asks('s', true) : c.id === 'u' ? asks('u', false) : c));
+  const html = (id: string, folded = false) => renderToStaticMarkup(createElement(Fragment, null, overChat(actsOf(day).acts, id, folded)));
+  for (const text of ['Trust the project Shop?', '~/code/a folder/shop', 'files in this folder can run code without asking you', 'for the 2 chats that wait and all later ones']) expect(html('s')).toContain(text);
+  const buttons = () => [...html('s').matchAll(/<button[^>]*>([^<]*)/g)].map((m) => m[1]);
+  expect(buttons()).toEqual(['See what it asks']);
+  sight.whole = true;
+  expect(buttons()).toEqual(['Trust', 'See what it asks']);
+  sight.whole = false;
+  expect(html('s', true)).toBe('<div class="ov" data-is="asks"><p class="ov-text ov-folded">Trust the project Shop?</p></div>');
+  expect(html('u')).toBe('');
 });
 
 it('a chat at its limit says what is used up until when, and that it goes on by itself only where the rules let it', () => {

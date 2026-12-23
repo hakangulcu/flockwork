@@ -12,6 +12,7 @@ import { blockEnds, limitWords, modelUsedUp, paceWords, triesAgain, usedUpNow, u
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
+import { trustAsk, type TrustAsk } from './trust';
 
 const MIN = 60_000;
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
@@ -51,6 +52,7 @@ export interface NeedCard {
   waits: string; // what else it has for the user, and who else is held up
   pending: (Pending & { short: boolean }) | null; // short: the text is all of it, and shows it if there is room
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
+  trust: TrustAsk | null; // it asks whether its project is trusted, for all chats of that
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
   open: 'Look' | 'Open the chat' | 'See what it asks';
@@ -73,7 +75,7 @@ function neededAt(model: Model, c: Chat, kind: Kind): number {
   const { open, asks } = model.infoOf(c);
   const requestId = kind === 'permission' ? open[0]?.requestId : asks[0]?.requestId;
   const asked = requestId && model.linesOf(c.id).findLast((e) => (e.item.type === 'permission_request' || e.item.type === 'question') && e.item.requestId === requestId)?.at;
-  const at = kind === 'stuck' ? c.quietSince : asked || (asksThere(c) ? c.step?.since : null) || (kind === 'question' ? c.needs?.[0]?.at : null) || c.lastTurnAt || c.createdAt;
+  const at = c.asksTrust ? c.asksTrust.since : kind === 'stuck' ? c.quietSince : asked || (asksThere(c) ? c.step?.since : null) || (kind === 'question' ? c.needs?.[0]?.at : null) || c.lastTurnAt || c.createdAt;
   return at ? Date.parse(at) : model.now;
 }
 
@@ -94,7 +96,8 @@ export function needCards(model: Model, chats: readonly Chat[] = needYou(model))
       const kind = kindOf(model, c);
       return { c, kind, held: heldUp(model, c), at: neededAt(model, c, kind) };
     })
-    .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.held - a.held || a.at - b.at || a.c.id.localeCompare(b.c.id))
+    // The trust in a project comes first: all its chats wait for that.
+    .sort((a, b) => Number(!!b.c.asksTrust) - Number(!!a.c.asksTrust) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.held - a.held || a.at - b.at || a.c.id.localeCompare(b.c.id))
     .map(({ c, kind, held }) => cardOf(model, c, kind, held));
 }
 
@@ -117,6 +120,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
     pending: null,
     ask: null,
+    trust: null,
     can: null,
     move: null,
     open: 'Open the chat',
@@ -125,7 +129,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   switch (kind) {
     case 'permission': {
       const p = info.open[0];
-      if (!p && c.screenWaits) return { ...card, word: 'Waits on its screen', text: asSettings(c.screenWaits), open: 'See what it asks' };
+      if (!p && c.screenWaits) return { ...card, word: 'Waits on its screen', text: asSettings(c.screenWaits), trust: trustAsk(model, c), open: 'See what it asks' };
       if (!p) return { ...card, word: 'Wants your permission', text: 'Open it to see for what.' };
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);

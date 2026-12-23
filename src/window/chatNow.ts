@@ -3,7 +3,7 @@
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
 import { Model, ago, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, stepText, type ChatInfo } from './model';
-import { failedFor, silentFor } from '../shared/says';
+import { BEHIND, failedFor, silentFor } from '../shared/says';
 import { limitWords } from './accountWords';
 import { asSettings } from './settingsName';
 
@@ -72,7 +72,7 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
       ...(other && now?.do === 'move' ? { model: other } : {}),
     });
   }
-  if (c.screenWaits) out.push({ key: 'screen', tone: 'needs', text: asSettings(c.screenWaits) });
+  if (c.screenWaits && !c.asksTrust) out.push({ key: 'screen', tone: 'needs', text: asSettings(c.screenWaits) });
   const cut = /Cut off when the app quit[^·]*/.exec(model.infoOf(c).doing);
   if (cut) out.push({ key: 'cut', tone: 'needs', text: ended(cut[0]) });
   return out;
@@ -83,6 +83,7 @@ export function doingNow(model: Model, c: Chat): { text: string; since: string |
   if (model.offline) return { text: model.label(c), since: null };
   const waits = /^(\d+) messages? waits?/.exec(model.infoOf(c).doing);
   if (waits) return { text: `${waits[0]} for its next turn`, since: null };
+  if (c.asksTrust) return { text: BEHIND, since: null }; // the question stands above it (Trust.tsx)
   switch (model.sign(c)) {
     case 'working':
     case 'quiet':

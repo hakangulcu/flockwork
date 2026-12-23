@@ -7,6 +7,7 @@ import { tabsOf } from './components/TopBar';
 import { atWorkWords, countOf } from './counts';
 import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
+import { withHomeDay } from './demo/home-days';
 import { withSideDay } from './demo/side-day';
 import { homeNow, piecesOf } from './home-new/brought';
 import { newModel, valuesOf } from './map/next/wings/model';
@@ -25,6 +26,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   ['at rest while its agents work', { agents: agents('working', 'working', 'done', 'failed') }, [0, 1, 2]],
   ['a permission, while its agents work', { state: 'needs_permission', agents: agents('working') }, [1, 0, 1]],
   ['a question', { state: 'asked_you' }, [1, 0, 0]],
+  ['behind another chat that asks whether the project is trusted', { state: 'working', asksTrust: { since: '2026-12-22T14:00:00Z', first: false } }, [0, 0, 0]],
   ['crashed', { state: 'crashed' }, [1, 0, 0]],
   ['no sign for long', { state: 'working', quietSince: '2026-12-22T14:00:00Z' }, [1, 0, 0]],
   ['at its limit', { state: 'account_limit' }, [0, 0, 0]],
@@ -39,12 +41,16 @@ it('says them in one way', () => {
   expect([atWorkWords({ chats: 1, agents: 2 }), atWorkWords({ chats: 0, agents: 1 }), atWorkWords({ chats: 0, agents: 0 })]).toEqual(['1 chat and 2 agents at work', '1 agent at work', '']);
 });
 
-it('the tabs, the bottom line, Home, All projects and the maps say the same numbers of one day', () => {
+it.each([
+  ['one day', (now: number) => withSideDay(makeDemo(now), false, now), null],
+  ['a day on which seven chats of three projects ask for his trust', (now: number) => withHomeDay(makeDemo(now), 'trust', now), 3],
+] as const)('the tabs, the bottom line, Home, All projects and the maps say the same numbers of %s', (_, dayOf, asking) => {
   const now = Date.now();
-  const { app: day, transcripts } = withSideDay(makeDemo(now), false, now).events.reduce(reduce, initialState);
+  const { app: day, transcripts } = dayOf(now).events.reduce(reduce, initialState);
   const model = new Model(day!, transcripts, new Set(), now);
   const { waits, chats, agents } = countOf(model);
   expect([waits.length > 1, chats > 1, agents > 1]).toEqual([true, true, true]);
+  if (asking) expect(waits.length).toBe(asking);
 
   const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs: waits.length, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
   expect(bar).toContain(`${chats} chats at work${waits.length} need you`);

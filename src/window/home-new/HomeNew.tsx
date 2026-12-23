@@ -4,6 +4,7 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
+import { Trust } from '../components/Trust';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
@@ -466,7 +467,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   const large = first && !w && width !== undefined && width > 420;
   const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
-  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
     <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
       <div className="hn-top">
@@ -518,7 +519,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
 function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does: Does }) {
   const { card } = w;
   // A question says itself what it is.
-  const what = card.kind === 'question' ? w.who && `${w.who} asks` : w.who ? `${w.who} ${card.word[0]!.toLowerCase()}${card.word.slice(1)}` : card.word;
+  const what = card.kind === 'question' || card.trust ? w.who && `${w.who} asks` : w.who ? `${w.who} ${card.word[0]!.toLowerCase()}${card.word.slice(1)}` : card.word;
   return (
     <>
       {what && (
@@ -571,6 +572,10 @@ function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
         </div>
       </div>
     );
+  }
+  if (card.trust) {
+    const { trust } = card;
+    return <Trust ask={trust} acts="hn-buttons" onTrust={() => does.answer(p, 'Trust', { do: 'trust', ask: trust })} onLook={() => does.open({ kind: 'chat', id: card.id })} />;
   }
   const name = card.name;
   const chat: Thing = { kind: 'chat', id: card.id };
@@ -692,7 +697,7 @@ const Right = memo(function Right({ beside, ended, was, keep, most, any, does }:
           </h2>
           <ul>
             {shown.map((x) => (
-              <Line key={x.key} item={`row:${x.key}`} mark={<Mark is={x.is} />} text={x.text} small={[x.name, x.by, x.project].filter(Boolean).join(' · ')} at={x.at} time={whenOf(x.at, does.now)} bold={x.isNew} failed={x.is === 'failed'} lit={sameThing(x.thing, does.opened)} cut={x.key === now.cut} onOpen={() => does.result(x)}>
+              <Line key={x.key} item={`row:${x.key}`} mark={<Mark is={x.is} />} text={x.text} small={[x.name, x.by, x.project].filter(Boolean).join(' · ')} at={x.at} time={x.waits ? 'Waits' : whenOf(x.at, does.now)} bold={x.isNew} failed={x.is === 'failed'} lit={sameThing(x.thing, does.opened)} cut={x.key === now.cut} onOpen={() => does.result(x)}>
                 <Review ready={x.ready} does={does} />
               </Line>
             ))}
