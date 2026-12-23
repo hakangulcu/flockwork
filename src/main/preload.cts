@@ -18,6 +18,7 @@ const CH = {
   retryEngine: 'orchestrator:retry-engine',
   useDemo: 'orchestrator:use-demo',
   pickFolder: 'orchestrator:pick-folder',
+  openPage: 'orchestrator:open-page',
   newBuild: 'orchestrator:new-build',
   restart: 'orchestrator:restart',
   orchCommand: 'orchestrator:orch-command',
@@ -54,6 +55,7 @@ const bridge: OrchestratorBridge = {
   retryEngine: () => ipcRenderer.send(CH.retryEngine),
   useDemo: () => ipcRenderer.send(CH.useDemo),
   pickFolder: (what) => ipcRenderer.invoke(CH.pickFolder, what) as Promise<string | null>,
+  openPage: (which) => ipcRenderer.invoke(CH.openPage, which) as Promise<void>,
   onNewBuild: (listener) => {
     void (ipcRenderer.invoke(CH.newBuild) as Promise<NewBuild | null>).then(listener);
     return listen<NewBuild | null>(CH.newBuild, listener);
