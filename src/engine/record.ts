@@ -814,7 +814,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       leftOut: { accounts: accountsLeft, projects: projectsLeft, orders: ordersLeft, tasks: tasksLeft, merges: left.merges },
     });
     say(`# Record of work: ${task ? `task ${plain(nameOf(task.id, ''))}` : project ? `project ${plain(nameOf(project.id, ''))}` : 'everything'}`);
-    say(`\nOrders given ${ask.from ? `from ${clock(ask.from)}` : 'from the start'} to ${clock(ask.to ?? now)}. Written ${clock(now)} by Orchestrator. All times are ${Intl.DateTimeFormat().resolvedOptions().timeZone}.\n`);
+    say(`\nOrders given ${ask.from ? `from ${clock(ask.from)}` : 'from the start'} to ${clock(ask.to ?? now)}. Written ${clock(now)} by Flockwork. All times are ${Intl.DateTimeFormat().resolvedOptions().timeZone}.\n`);
     if (somethingLeft) {
       const what = [accountsLeft && `${plural(accountsLeft, 'account')} kept separate`, projectsLeft && plural(projectsLeft, 'project that was removed from the app', 'projects that were removed from the app')].filter(Boolean).join(' and ');
       say(`**Something is left out.**${what ? ` It is of ${what}: what they had a part in is not here and not counted.` : ''}`);

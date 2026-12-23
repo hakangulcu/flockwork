@@ -121,7 +121,7 @@ it('a terminal that goes away leaves the chat running; one whose CLI ends is tol
   await h.waitFor(() => d.shown(), 'the picture');
   await door!.close();
   door = null;
-  expect((await d.until('end')).text).toContain('Orchestrator closed');
+  expect((await d.until('end')).text).toContain('Flockwork closed');
   expect(existsSync(doorPath(h.dataDir))).toBe(false);
 });
 

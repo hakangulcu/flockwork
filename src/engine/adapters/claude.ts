@@ -609,7 +609,7 @@ export class ClaudeChat implements ChatProcess {
     this.permissions.delete(requestId);
     const response = allow
       ? { behavior: 'allow', updatedInput: input ?? {} }
-      : { behavior: 'deny', message: 'The user refused this in Orchestrator.' };
+      : { behavior: 'deny', message: 'The user refused this in Flockwork.' };
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
     this.askedNoMore();
   }
@@ -793,7 +793,7 @@ export class ClaudeChat implements ChatProcess {
     // Nothing else is registered by this host (no hooks, no SDK MCP servers): say so instead of hanging.
     this.write({
       type: 'control_response',
-      response: { subtype: 'error', request_id: m.request_id, error: `Orchestrator does not handle ${request.subtype}` },
+      response: { subtype: 'error', request_id: m.request_id, error: `Flockwork does not handle ${request.subtype}` },
     });
   }
 

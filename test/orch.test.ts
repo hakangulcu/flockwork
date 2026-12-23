@@ -190,7 +190,7 @@ it.each<[string, () => unknown, string?]>([
 });
 
 it.each([
-  ['the app is not open', 'agy', {}, 'Orchestrator is not open. Start it, or run `agy` as usual.'],
+  ['the app is not open', 'agy', {}, 'Flockwork is not open. Start it, or run `agy` as usual.'],
   ['it runs in a chat of the app', 'claude', { ORCHESTRATOR_CHAT: '1' }, 'orch does not run inside a chat of the app.'],
   ['a flag is not its own', 'claude --resume', {}, 'orch claude does not take --resume.'],
 ])('ends with a line and code 1 when %s', async (_, args, env, says) => {

@@ -159,7 +159,7 @@ export async function startCodexServer(command: string, args: string[], cwd: str
   try {
     const client = await withTimeout(connect(file, () => ended), timeoutMs, 'codex app-server');
     const hello = client.request('initialize', {
-      clientInfo: { name: 'orchestrator', title: 'Orchestrator', version: '0' },
+      clientInfo: { name: 'orchestrator', title: 'Flockwork', version: '0' },
       capabilities: { experimentalApi: true, requestAttestation: false },
     });
     await withTimeout(hello, timeoutMs, 'codex app-server');

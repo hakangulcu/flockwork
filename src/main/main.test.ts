@@ -1,6 +1,6 @@
 // The main process as it is, with a stand-in for Electron and for the engine's process.
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -41,7 +41,13 @@ beforeEach(async () => {
   stop.mockReset().mockReturnValue(new Promise<void>((r) => (ended = r)));
   question.mockReset();
   exit.mockReset();
-  app = emitter({ exit, setName() {}, setPath() {}, getPath: () => dir, getSystemLocale: () => 'en', requestSingleInstanceLock: () => true, whenReady: async () => {} });
+  vi.stubEnv('HOME', dir);
+  vi.stubEnv('ORCHESTRATOR_DATA_DIR', undefined);
+  // As in Electron: the name decides the folder until somebody sets it.
+  let name = 'Electron';
+  let userData: string | null = null;
+  const getPath = (what: string) => (what === 'userData' ? (userData ?? path.join(dir, 'Library', 'Application Support', name)) : dir);
+  app = emitter({ exit, setName: (n: string) => (name = n), setPath: (_: string, to: string) => (userData = to), getPath, getSystemLocale: () => 'en', requestSingleInstanceLock: () => true, whenReady: async () => {} });
   page = emitter({ session: { flushStorageData() {} }, send() {}, reload() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
   answers = new Map();
   browser.mockReset().mockResolvedValue(undefined);
@@ -82,7 +88,15 @@ beforeEach(async () => {
 afterEach(() => {
   process.removeAllListeners('SIGTERM');
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it('keeps its data in the folder that has the app\'s earlier name, whatever the app is called', () => {
+  const support = path.join(dir, 'Library', 'Application Support');
+  expect(existsSync(path.join(support, 'Orchestrator', 'app-folder'))).toBe(true);
+  expect(existsSync(path.join(support, 'Orchestrator', 'logs', 'orchestrator.log'))).toBe(true);
+  expect(readdirSync(support)).toEqual(['Orchestrator']); // an app that looks elsewhere starts empty
 });
 
 it('a quit while chats work asks first: Cancel stops nothing, and after a yes the app ends only once the engine has', async () => {

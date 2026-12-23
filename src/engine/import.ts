@@ -369,6 +369,6 @@ export function buildImportBrief(input: {
     why: 'user',
   });
   const where = input.task ? `into task "${input.task.name}" (${input.chat.cwd})` : `(${input.chat.cwd})`;
-  const intro = `Summary made by Orchestrator: this chat ("${input.chat.name}") was imported from an outside session in ${input.existing.cwd} ${where} and starts on a fresh session.`;
+  const intro = `Summary made by Flockwork: this chat ("${input.chat.name}") was imported from an outside session in ${input.existing.cwd} ${where} and starts on a fresh session.`;
   return brief.replace(/^[^\n]*/, intro);
 }

@@ -1,7 +1,7 @@
 // What the user typed after `orch`.
 import type { OrchCli, OrchStart } from '../shared/orch.js';
 
-export const USAGE = `Runs Claude Code or Antigravity here and in the Orchestrator app at the same time.
+export const USAGE = `Runs Claude Code or Antigravity here and in the Flockwork app at the same time.
 
   orch claude [--account <name>] [--model <name>] [--effort <level>] [first message]
   orch agy    [--account <name>] [--model <name>] [--effort <level>] [first message]

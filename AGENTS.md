@@ -1,6 +1,6 @@
 # For people and agents who change this code
 
-Orchestrator is a Mac app (Electron, TypeScript, run from source). It shows all Claude Code and Gemini chats of a Mac on one live map, and you answer them there. What it does for its users stands in [README.md](README.md) and [docs/](docs/interface.md).
+Flockwork is a Mac app (Electron, TypeScript, run from source). It shows all Claude Code and Gemini chats of a Mac on one live map, and you answer them there. What it does for its users stands in [README.md](README.md) and [docs/](docs/interface.md). It was called Orchestrator before: folders, variables, the bundle id, the MCP server and marks in the user's files keep that name, because the user's data and permissions hang on them. Never rename those.
 
 ## Send a change
 

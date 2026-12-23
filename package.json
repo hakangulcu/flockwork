@@ -1,9 +1,16 @@
 {
-  "name": "orchestrator",
+  "name": "flockwork",
   "version": "0.0.1",
   "private": true,
   "description": "Run Claude and Gemini coding chats side by side, and see who manages whom and who asked whom what.",
   "license": "MIT",
+  "author": "Hakan Gulcu",
+  "homepage": "https://github.com/hakangulcu/flockwork",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hakangulcu/flockwork.git"
+  },
+  "bugs": "https://github.com/hakangulcu/flockwork/issues",
   "type": "module",
   "engines": {
     "node": ">=22.16"
@@ -18,6 +25,7 @@
     "build:window": "vite build",
     "build": "npm run build:engine && npm run build:window",
     "app": "npm run build && node scripts/app.mjs",
+    "open": "npm run build && node scripts/open.mjs",
     "dev": "npm run build:engine && node scripts/dev.mjs",
     "real-test": "npm run build && node test/real/run.mjs",
     "show-run": "npm run build && node test/show/run.mjs",

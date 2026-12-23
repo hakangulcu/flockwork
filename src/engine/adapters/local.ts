@@ -538,7 +538,7 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
       // Append repo CLAUDE.md (truncated at ~2,000 words) because `--setting-sources user` does not read it.
       const repoMd = readRepoClaudeMd(wanted.cwd);
       const instructions = repoMd
-        ? `${wanted.instructions}\n\nRepository instructions (from ${repoMd.relPath}; Orchestrator's rules above take precedence):\n${repoMd.content}`
+        ? `${wanted.instructions}\n\nRepository instructions (from ${repoMd.relPath}; Flockwork's rules above take precedence):\n${repoMd.content}`
         : wanted.instructions;
 
       const sessionId = wanted.resumeSessionId ?? randomUUID();

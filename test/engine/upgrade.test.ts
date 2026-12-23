@@ -123,12 +123,12 @@ it('an older version refuses the data of a newer one and changes nothing; the co
   const db = new DatabaseSync(file);
   const upsert = db.prepare('INSERT INTO accounts (id, key, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET key = excluded.key, data = excluded.data');
   const { id, key } = Object.values(old.accounts)[0]!;
-  expect(() => upsert.run(id as string, key as string, '{}')).toThrow(/^A newer version of Orchestrator has changed your data.*if orchestrator-before-update-9\.db is still there/);
+  expect(() => upsert.run(id as string, key as string, '{}')).toThrow(/^A newer version of Flockwork has changed your data.*if orchestrator-before-update-9\.db is still there/);
   // And one that does.
   const { user_version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
   db.exec(`PRAGMA user_version = ${user_version + 1}`);
   db.close();
-  expect(() => new Store(dataDir)).toThrow('A newer version of Orchestrator has changed your data');
+  expect(() => new Store(dataDir)).toThrow('A newer version of Flockwork has changed your data');
   expect(stored()).toEqual(updated);
 
   for (const f of fs.readdirSync(dataDir)) if (f.startsWith('orchestrator.db')) fs.rmSync(path.join(dataDir, f));
