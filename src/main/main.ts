@@ -413,6 +413,7 @@ function main() {
     let reloads: number[] = [];
     win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => {
       log(`the window's process ended: ${reason} (code ${exitCode})`);
+      keepAwake(false); // the window says it again once it has loaded
       if (stopping || exitNow) return;
       reloads = reloads.filter((at) => Date.now() - at < 60_000);
       if (reloads.length >= RELOADS) return log('it ended too often: a click on the Dock icon loads the window again');

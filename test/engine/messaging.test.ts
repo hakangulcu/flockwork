@@ -3250,6 +3250,25 @@ describe('one order that becomes too much', () => {
       turn.open();
     });
 
+    it('a no that the user gave before stays, also when Night mode lets these go on with a fourth', async () => {
+      const held = noThenFour();
+      await h.waitFor(() => card('C').length, 'the question about the four');
+      await night(true);
+      expect(await held).toContain('Delivered');
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Refused: the user said no');
+      for (let i = 0; i < 60; i++) await tellAs(...((i % 2 ? ['D', ring[i % 3]!] : [ring[i % 3]!, 'D']) as [string, string]), `more ${i}`); // no question holds it now
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Refused: the user said no');
+    });
+
+    it('starts also with a kept value that is damaged: what is no row goes, and a time that is none means off', async () => {
+      const row = { id: 'x', what: 'messages', chatIds: [h.chat('A').id, h.chat('B').id], projectId: h.chat('A').projectId, count: 60, asks: 1, at: now().since ?? new Date().toISOString() };
+      const store = (h.engine as unknown as { store: { putSetting(key: string, value: string): void } }).store;
+      store.putSetting('nightMode', JSON.stringify({ since: 'soon', asks: 1, let: [null, 'x', { ...row, chatIds: null }, { ...row, at: 'late' }, row] }));
+      await h.close(true);
+      h = await startHarness({ dataDir: h.dataDir });
+      expect([now().since, now().let]).toEqual([null, [row]]);
+    });
+
     it('a turn starts its agents without a question, and one row says how many; off, the next question comes after 100 more', async () => {
       const turn = gate();
       h.scripts.set('A', async () => (await turn.promise, 'done'));

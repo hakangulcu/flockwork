@@ -352,6 +352,7 @@ describe('Night mode', () => {
     expect([title, countOf(modelOf(night.s)).tasks.map((t) => t.id)]).toEqual(['1 suggested task waits for you', ['t-n3']]);
     expect(all.flatMap((p) => p.waits.map((w) => w.offer?.night))).toEqual(['Night mode could not start it: The branch main has no commit yet.']);
     expect(notStarted({ night: { did: 'outside', at: ago(1) } })).toBe('Night mode did not start it, because its words came from outside this Mac.');
+    expect(notStarted({ night: { did: 'held', at: ago(1), why: 'it had started 20 already' } })).toBe('Night mode did not start it: it had started 20 already.');
   });
 
   it('says before it goes on how many chats can stop for a permission, and what waits for him already; not what a brake holds', () => {

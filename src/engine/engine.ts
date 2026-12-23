@@ -25,6 +25,7 @@ import {
   RING_GO_ON,
   RING_MESSAGES,
   AGENTS_ASK,
+  NIGHT_TASKS,
   OWN_REQUESTS,
   USER_LINE,
   accountProblem,
@@ -170,7 +171,7 @@ import { Night } from './night.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
-import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
+import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
@@ -2523,7 +2524,8 @@ export class Engine {
     const by = this.chats.get(m.from) ?? this.removed.get(m.from);
     const local = !!by && this.onlyAnswers(by);
     const outside = 'readOutside' in m ? m.readOutside : by?.readOutside;
-    const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), id: randomUUID(), at: this.iso() });
+    const heard = outside ? null : m.heardOutside ?? sinceTheUser(by);
+    const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), ...(heard ? { heardOutside: heard } : {}), id: randomUUID(), at: this.iso() });
     if (m.status === 'delivered') this.hasRead(message);
     return message;
   }
@@ -2538,9 +2540,17 @@ export class Engine {
     this.saveChat(chat);
   }
 
+  // The same, but of a chat whose order after that text came from another chat: for this one only Night mode looks at it.
+  private heard(chat: Chat | undefined, text: OutsideText): void {
+    if (!chat || chat.heardOutside) return;
+    chat.heardOutside = text;
+    this.saveChat(chat);
+  }
+
   // The chat that this message went to has it now, with what its sender had from outside.
   private hasRead(m: Message | undefined): void {
     if (m?.readOutside) this.tookIn(this.chats.get(m.to), m.from === 'user' ? m.readOutside : passedOn(m.readOutside));
+    else if (m?.heardOutside) this.heard(this.chats.get(m.to), passedOn(m.heardOutside));
   }
 
   // An ask or tell of another chat, but not what one that this chat manages tells it: that is news of the work it has.
@@ -2553,9 +2563,12 @@ export class Engine {
   // A new order begins this turn: what the chat read from outside before does not count for it. One of the user also closes the
   // requests that came of that; one of another chat leaves it as it is while the user has not answered such a request.
   // goesOn: the turn does the work of one that was cut too, with what that read.
+  // For Night mode (heardOutside) only an order of the user begins anew.
   private newOrder(chat: Chat, r: Runtime, byUser: boolean, goesOn: boolean): void {
     const open = [...r.pairs].filter(([, p]) => p.tool === OUTSIDE_WORK);
     if (open.length && !byUser) return;
+    if (byUser && !goesOn) delete chat.heardOutside;
+    else if (chat.readOutside) chat.heardOutside ??= chat.readOutside;
     if (chat.readOutside && !goesOn) chat.readOutside = null;
     if (!byUser) return;
     if (chat.givesOutsideTo) delete chat.givesOutsideTo;
@@ -5646,7 +5659,7 @@ export class Engine {
     if (rec.said && by?.readOutside) {
       reason += `\n${inFront(by.name, by.readOutside).trimEnd()}`;
       if (rec.from) this.tookIn(this.chats.get(rec.from), passedOn(by.readOutside)); // else with the message that it goes into
-    }
+    } else if (rec.said && rec.from && by?.heardOutside) this.heard(this.chats.get(rec.from), passedOn(by.heardOutside));
     if (rec.said && by && this.onlyAnswers(by)) return `${reason}\n${asMaterial(by.name, rec.said.join('\n\n'))}`;
     return rec.said ? `${reason}\nBefore that, "${this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to}" had replied:\n${rec.said.join('\n\n')}` : reason;
   }
@@ -7207,16 +7220,33 @@ export class Engine {
   // window hears of it only then, so that nothing shows it as waiting before.
   private async startByNight(caller: Chat, task: Task): Promise<Task | string> {
     const at = this.iso();
-    if (caller.readOutside) {
+    const outside = sinceTheUser(caller);
+    if (outside) {
       task.night = { did: 'outside', at };
-      return `Night mode did not start it: you have read text from outside (${caller.readOutside.what}), and the app cannot tell whose wish the task is`;
+      return `Night mode did not start it: you have read text from outside (${outside.what}), and the app cannot tell whose wish the task is`;
+    }
+    let held: string | null = this.night.task() ? null : `it had started ${NIGHT_TASKS} already`;
+    const { nth } = this.night;
+    const { stoppedAt } = caller;
+    // Others can stand before it, and he can turn Night mode off or stop the chat meanwhile.
+    const now = () => {
+      const gone = !this.chats.has(caller.id) ? 'removed' : caller.state === 'stopped' || caller.stoppedAt !== stoppedAt ? 'stopped' : '';
+      return (held = this.night.nth !== nth ? 'it was turned off before its turn came' : gone && `the chat that suggested it was ${gone} before its turn came`) || null;
+    };
+    if (held) {
+      task.night = { did: 'held', at, why: held };
+      return `Night mode did not start it: ${held}`;
     }
     this.store.putTask({ ...task, night: { did: 'failed', at, why: 'the app was closed before that was done' } }); // what is there after a quit
     try {
       const run: Task = { ...task, night: { did: 'started', at }, log: [] };
       this.taskLog(run, 'info', 'Night mode, which you turned on, started it.');
-      return await this.startTask(run);
+      return await this.startTask(run, now);
     } catch (err) {
+      if (held) {
+        task.night = { did: 'held', at, why: held };
+        return `Night mode did not start it: ${held}`;
+      }
       const why = err instanceof Error ? err.message : String(err);
       task.night = { did: 'failed', at, why };
       return `Night mode could not start it (${why})`;
@@ -7384,20 +7414,25 @@ export class Engine {
   }
 
   // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
-  private startTask(task: Task): Promise<Task> {
+  // held: why it must not start after all, asked once its turn has come, before anything is made.
+  private startTask(task: Task, held?: () => string | null): Promise<Task> {
     if (this.policy.broken) return Promise.reject(new Error(`Refused: ${this.policy.broken}.`));
     const run = (this.worktreeQueues.get(task.projectId) ?? Promise.resolve()).then(async () => {
       const project = this.project(task.projectId);
       this.making.add(project.id);
-      await this.endLook();
-      const made = await makeWorktree({
-        repoPath: project.repoPath,
-        projectName: project.name,
-        taskName: task.name,
-        baseBranch: task.baseBranch,
-        root: this.worktreesDir,
-        signal: this.quitting.signal,
-      }).finally(() => this.making.delete(project.id));
+      const make = () => {
+        const why = held?.();
+        if (why) throw new Error(why);
+        return makeWorktree({
+          repoPath: project.repoPath,
+          projectName: project.name,
+          taskName: task.name,
+          baseBranch: task.baseBranch,
+          root: this.worktreesDir,
+          signal: this.quitting.signal,
+        });
+      };
+      const made = await this.endLook().then(make).finally(() => this.making.delete(project.id));
       task.status = 'open';
       const suggested = this.tasks.get(task.id) ?? this.removedTasks.get(task.id);
       if (suggested) task.groupId = suggested.groupId; // the user may have put it into a group since it began to start
@@ -9057,7 +9092,8 @@ export class Engine {
         { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
       ];
       const said = this.visibleParts(to.accountId, parts);
-      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (this.visiblePeer(to.accountId, from.id) && from.readOutside) || undefined });
+      const seen = !!this.visiblePeer(to.accountId, from.id);
+      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (seen && from.readOutside) || undefined, heardOutside: (seen && from.heardOutside) || undefined });
     }
     // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
     const note = (c: Chat, all: MessagePart[]): boolean => {

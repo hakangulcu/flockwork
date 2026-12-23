@@ -62,6 +62,7 @@ export function morning(model: Model, lookedAt: string): string {
 // In place of what a Start does: why a task that was suggested while it was on waits all the same.
 export function notStarted({ night }: Pick<Task, 'night'>): string {
   if (night?.did === 'outside') return 'Night mode did not start it, because its words came from outside this Mac.';
+  if (night?.did === 'held') return `Night mode did not start it: ${night.why ?? 'the app does not know why'}.`;
   return night?.did === 'failed' ? `Night mode could not start it: ${(night.why ?? '').replace(/[.\s]+$/, '')}.` : '';
 }
 

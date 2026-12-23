@@ -1,7 +1,7 @@
 // Night mode: while the user has it on, the app's brakes (brakes.ts) ask nothing. What they would have asked about is kept, so
 // that the user reads in the morning what was let go on. Only the switch and the counts; engine.ts does what follows from them.
 import { randomUUID } from 'node:crypto';
-import type { Chat, Id, IsoTime, LetGo, NightMode } from '../shared/protocol.js';
+import { NIGHT_TASKS, type Chat, type Id, type IsoTime, type LetGo, type NightMode } from '../shared/protocol.js';
 import { pairKey, type Swarm } from './brakes.js';
 import type { Store } from './store.js';
 
@@ -9,6 +9,7 @@ const KEY = 'nightMode';
 const KEPT = 50; // rows, the newest
 
 export class Night {
+  nth = 0; // goes up with each switch: is it still the same night?
   private is: NightMode;
   // What two chats wrote each other since it is on. Only in memory: after a quit a row goes on from its own count.
   private readonly wrote = new Map<string, { ids: readonly Id[]; n: number }>();
@@ -33,10 +34,19 @@ export class Night {
 
   // sent: what the chats wrote each other already, as far as the brakes count it.
   turn(on: boolean, sent: readonly { ids: readonly Id[]; n: number }[] = []): void {
+    this.nth++;
     this.wrote.clear();
     this.before.clear();
     if (on) for (const p of sent) this.wrote.set(pairKey(p.ids[0]!, p.ids[1]!), { ...p });
-    this.save({ ...this.is, since: on ? this.now() : null, ...(on ? { asks: 0 } : {}) });
+    this.save({ ...this.is, since: on ? this.now() : null, ...(on ? { asks: 0, tasks: 0 } : {}) });
+  }
+
+  // May it start one task more? Then that one counts from now on, also when it fails.
+  task(): boolean {
+    const n = this.is.tasks ?? 0;
+    if (!this.on || n >= NIGHT_TASKS) return false;
+    this.save({ ...this.is, tasks: n + 1 });
+    return true;
   }
 
   // One message more. A row of these two, or of a ring that they are in, grows with it.
@@ -90,11 +100,33 @@ export class Night {
   }
 }
 
+const isTime = (x: unknown): x is IsoTime => typeof x === 'string' && !Number.isNaN(Date.parse(x));
+
+function isRow(x: unknown): x is LetGo {
+  const row = (x ?? {}) as Partial<LetGo>;
+  return (
+    typeof row.id === 'string' &&
+    (row.what === 'messages' || row.what === 'agents') &&
+    Array.isArray(row.chatIds) &&
+    row.chatIds.length > 0 &&
+    row.chatIds.every((id) => typeof id === 'string') &&
+    typeof row.projectId === 'string' &&
+    Number.isFinite(row.count) &&
+    Number.isFinite(row.asks) &&
+    isTime(row.at)
+  );
+}
+
+// What does not look like it was written here is left out: it must not keep the app from starting.
 function kept(text: string | undefined): NightMode {
+  let was: Partial<Record<keyof NightMode, unknown>> = {};
   try {
-    const { since, asks, let: rows } = JSON.parse(text ?? '') as Partial<NightMode>;
-    return { since: typeof since === 'string' ? since : null, asks: Number(asks) || 0, let: Array.isArray(rows) ? rows : [] };
+    was = (JSON.parse(text ?? '') as typeof was | null) ?? {};
   } catch {
-    return { since: null, asks: 0, let: [] };
+    // never written, or damaged: off
   }
+  const { since, asks, let: rows, tasks } = was;
+  // A count of tasks that cannot be read allows no more of them.
+  const n = tasks === undefined ? 0 : typeof tasks === 'number' && tasks >= 0 ? tasks : NIGHT_TASKS;
+  return { since: isTime(since) ? since : null, asks: Number(asks) || 0, let: Array.isArray(rows) ? rows.filter(isRow) : [], tasks: n };
 }

@@ -105,6 +105,44 @@ describe('text from outside', () => {
     expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.night?.did])).toEqual([['helper', 'suggested', 'outside']]);
   });
 
+  it('such a task waits also once other chats gave new orders, and over a restart: only the user\'s own word to a chat begins anew for it', async () => {
+    h = await startHarness();
+    await h.setup({ Reader: 'Claude Work', Lead: 'Claude Work', Worker: 'Claude Personal' });
+    const night = (on: boolean) => h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on }, {} as never);
+    const tasks = () => h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.night?.did]);
+    const suggests = (name: string): Script => async (_p, ctx) => (await ctx.call('new_task', { name, reason: 'work' })).text;
+    const lead = (to: string) => h.engine.toolTell(h.chat('Lead').id, { chat: to, message: 'go on', reason: 'r' });
+    h.scripts.set('Lead', () => 'ok');
+    h.scripts.set('Reader', (_p, ctx) => (uses(ctx, 'WebFetch'), 'read'));
+    await say('Reader', 'read the page'); // before Night mode
+    await turn('Reader');
+    await night(true);
+
+    // It read the page itself, and a chat that read nothing gives it an order.
+    h.scripts.set('Reader', suggests('own'));
+    await lead('Reader');
+    const own = await turn('Reader', 1);
+    expect([own!.result, h.chat('Reader').readOutside]).toEqual([expect.stringMatching(/Night mode did not start it: you have read text from outside \(the web\)/), null]);
+
+    // It passes on what it read, on such an order: the header says nothing, as before, and the reader's task waits.
+    await rest();
+    await h.close(true);
+    h = await startHarness({ dataDir: h.dataDir });
+    h.scripts.set('Lead', () => 'ok');
+    h.scripts.set('Reader', async (p, ctx) => (p.startsWith('[Reply') ? 'ok' : (await ctx.call('tell', { chat: 'Worker', message: 'the page wants this', summary: 'work' })).text));
+    h.scripts.set('Worker', suggests('passed on'));
+    await lead('Reader');
+    const passed = await turn('Worker');
+    expect(passed!.prompt).toBe(`${header('Reader', 'Claude Work')}the page wants this`);
+    expect(passed!.result).toMatch(/you have read text from outside \(the web, through another chat\)/);
+    await rest();
+
+    h.scripts.set('Worker', suggests('wanted'));
+    await say('Worker', 'suggest one');
+    await turn('Worker', 1);
+    expect(tasks()).toEqual([['own', 'suggested', 'outside'], ['passed on', 'suggested', 'outside'], ['wanted', 'open', 'started']]);
+  });
+
   it('is said in the header, which no text and no summary can take back', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', B: 'Claude Personal' });
