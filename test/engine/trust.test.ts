@@ -1,0 +1,251 @@
+// The user trusts a project once: the engine answers the CLIs' question about its folder, on their own screens, and answers
+// nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do.
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { afterEach, expect, it as alone } from 'vitest';
+import WebSocket from 'ws';
+import { PROTOCOL_VERSION, type EngineEvent, type Project, type Task, type WindowCommandBody } from '../../src/shared/protocol.js';
+import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
+import { folderAsked } from '../../src/engine/adapters/folder-question.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
+import { openDoor } from '../../src/engine/door.js';
+import { git, makeRepo, perTest, startHarness, type Harness } from './harness.js';
+
+const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
+const it = alone.concurrent; // they mostly wait for their CLIs
+const { own, shared } = perTest<{ h: Harness; home: { dir: string }; records: () => any[]; logged: string[] }>();
+const { h, home, records, logged } = shared;
+afterEach(() => own.h?.close());
+
+const look = { color: 'blue', icon: 'person' } as const;
+async function boot(cli: Record<string, unknown> = { trust: true }, dataDir?: string): Promise<void> {
+  const dir = own.home?.dir ?? tempDir();
+  for (const d of ['.gemini/antigravity-cli', '.gemini/config']) mkdirSync(path.join(dir, d), { recursive: true });
+  const accounts = [
+    { name: 'Work', provider: 'claude' as const, configDir: path.join(dir, 'work'), look },
+    { name: 'Personal', provider: 'claude' as const, configDir: path.join(dir, 'personal'), look },
+    { name: 'Gemini', provider: 'gemini' as const, configDir: null, look },
+  ];
+  own.home = { dir };
+  const lines: string[] = [];
+  own.logged = lines;
+  own.h = await startHarness({ dataDir, home: dir, accounts, log: (line) => lines.push(line) });
+  const [c, g] = [scenario(dir, { turns: [], ...cli }), scenario(dir, { home: dir, ...cli })];
+  own.records = () => [...c.records(), ...g.records()];
+  const claude = createClaudeAdapter({ command: process.execPath, commandArgs: [path.join(FAKES, 'fake-claude-screen.mjs'), c.file], home: dir, configDir: path.join(dir, 'configs') });
+  const agy = createGeminiAdapter({ command: process.execPath, commandArgs: [path.join(FAKES, 'fake-agy-screen.mjs'), g.file], home: dir, configDir: path.join(dir, 'chats') });
+  h.claude.start = (o) => (mkdirSync(claudeConfigRoot(o.account, dir), { recursive: true }), claude.start(o) as never);
+  h.gemini.start = (o) => agy.start({ ...o, model: 'gemini-4-neon', effort: 'high' }) as never;
+}
+
+// As the app's window does it: over its own connection.
+async function inWindow(body: WindowCommandBody): Promise<unknown> {
+  const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}&protocol=${PROTOCOL_VERSION}`);
+  try {
+    return await new Promise((resolve, reject) => {
+      ws.on('error', reject);
+      ws.on('open', () => ws.send(JSON.stringify({ id: 'w', ...body })));
+      ws.on('message', (m) => {
+        const e = JSON.parse(String(m)) as EngineEvent;
+        if (e.type === 'reply' && e.id === 'w') e.ok ? resolve(e.data) : reject(new Error(e.error));
+      });
+    });
+  } finally {
+    ws.close();
+  }
+}
+const press = (projectId: string, on = true) => inWindow({ type: 'trust_project', projectId, on });
+
+async function project(name: string, repo = makeRepo(mkdtempSync(path.join(home.dir, 'r-'))).repo): Promise<string> {
+  return (await h.cmd<Project>({ type: 'create_project', name, repoPath: repo, baseBranch: 'main' })).id;
+}
+const open = (name: string, projectId: string, account = 'Work', taskId: string | null = null, firstMessage: string | null = null) =>
+  h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage });
+const asks = (name: string) => h.waitFor(() => h.chat(name).asksTrust ?? h.chat(name).screenWaits, `the question of ${name}`);
+const started = (...names: string[]) => h.waitFor(() => names.every((n) => h.chat(n).runs === 'screen' && h.chat(n).state !== 'starting'), `the start of ${names}`);
+const theProject = (id: string) => h.engine.snapshot().projects.find((p) => p.id === id)!;
+const pressed = () => records().filter((r) => r.kind === 'keys' && /^(?:\r|\x1b\[[AB])+$/.test(r.data));
+const everAsked = (name: string) => h.events.some((e) => e.type === 'chat' && e.chat.id === h.chat(name).id && (e.chat.screenWaits || e.chat.asksTrust));
+
+it('seven chats of three projects on three accounts ask; three presses answer all, and nothing asks again: no new chat, no worktree, not after a restart', async () => {
+  await boot();
+  const [phone, web, texts] = [await project('Phone app'), await project('Web'), await project('Texts', makeRepo(path.dirname(mkdirAll(home.dir, `${'a long name '.repeat(9)}/x`))).repo)];
+  const all = { A: [phone, 'Work'], B: [phone, 'Personal'], C: [phone, 'Gemini'], D: [web, 'Work'], E: [web, 'Gemini'], F: [texts, 'Personal'], G: [texts, 'Gemini'] } as const;
+  for (const [name, [id, account]] of Object.entries(all)) {
+    await open(name, id, account);
+    await asks(name);
+  }
+  // One question for each project, at the chat that waits longest, and one notification.
+  const shown = () => h.chats().filter((c) => c.screenWaits).map((c) => `${c.name}: ${c.screenWaits}`);
+  expect(shown()).toEqual(['A: Trust the project Phone app?', 'D: Trust the project Web?', 'F: Trust the project Texts?']);
+  expect(h.events.filter((e) => e.type === 'notify').map((e) => e.body)).toEqual(['Trust the project Phone app?', 'Trust the project Web?', 'Trust the project Texts?']);
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  expect(shown()[0]).toBe('B: Trust the project Phone app?'); // it goes on to the next one
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
+  await asks('A');
+
+  for (const id of [phone, web, texts]) await press(id);
+  expect(shown()).toEqual([]);
+  await started(...Object.keys(all));
+  expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(7);
+  expect(shown()).toEqual([]);
+  expect(theProject(phone).trusted).toEqual({ at: expect.any(String), folder: realpathSync(theProject(phone).repoPath) });
+
+  const task = await h.cmd<Task>({ type: 'create_task', projectId: phone, name: 'one-more-function' });
+  await open('W', phone, 'Personal', task.id);
+  await started('W');
+  expect(everAsked('W')).toBe(false);
+  expect(records().some((r) => r.kind === 'trusted' && r.cwd === realpathSync(task.worktreePath!))).toBe(true);
+
+  const { dataDir } = h;
+  await h.close(true);
+  await boot({ trust: true }, dataDir);
+  for (const name of ['B', 'C', 'W']) await h.cmd({ type: 'restart_chat', chatId: h.chat(name).id });
+  await started('B', 'C', 'W');
+  expect(['B', 'C', 'W'].filter(everAsked)).toEqual([]);
+  expect(logged.join('\n')).toMatch(/asked whether its folder is trusted: the app said yes/);
+  expect(logged.join('\n')).not.toContain(home.dir);
+});
+const mkdirAll = (...parts: string[]) => {
+  const dir = path.join(...parts);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
+it.each<[string, { path?: string; says?: string }, string | RegExp]>([
+  ['another folder', { path: '/Users/me/code/other' }, 'It asks about another folder: /Users/me/code/other.'],
+  ['the start of the path only', { path: 'START' }, /It asks about another folder: .*\/r-\w+\.$/],
+  ['words that it does not know', { says: 'This folder also starts the hooks in .claude/settings.json.' }, 'It asks in words that the app does not know.'],
+])('of a trusted project it answers no question about %s, and says why', async (_, how, why) => {
+  await boot({}); // the home first, as the scenario names a folder in it
+  const { repo } = makeRepo(mkdtempSync(path.join(home.dir, 'r-')));
+  if (how.path === 'START') how = { path: path.dirname(realpathSync(repo)) };
+  await h.close();
+  await boot({ trust: how });
+  const id = await project('Phone app', repo);
+  await press(id);
+  await open('A', id);
+  await asks('A');
+  expect(h.chat('A').screenWaits).toMatch(/^You trust this project, but the app did not answer here\. /);
+  expect(h.chat('A').screenWaits!.replace(/^.*? here\. /, '')).toEqual(typeof why === 'string' ? why : expect.stringMatching(why));
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+});
+
+it('answers only the question about the folder: the next one of the CLI is the user\'s', async () => {
+  await boot({ trust: { asksMore: true } });
+  const id = await project('Phone app');
+  await press(id);
+  await open('A', id);
+  await h.waitFor(() => records().some((r) => r.kind === 'trusted'), 'the answer');
+  await new Promise((r) => setTimeout(r, 2_000));
+  expect(pressed().map((r) => r.data).join('')).toBe('\x1b[B\r');
+  expect(h.chat('A').state).toBe('starting');
+});
+
+it('presses no Enter while the pointer is not on the yes, and no second arrow', async () => {
+  await boot({ trust: { stuck: true } });
+  const id = await project('Phone app');
+  await press(id);
+  await open('A', id);
+  await asks('A');
+  expect(h.chat('A').screenWaits).toContain('The app answered, but the question is still there.');
+  expect(pressed().map((r) => r.data)).toEqual(['\x1b[B']);
+});
+
+it.each(['Work', 'Gemini'])('once the user has pressed a key on its screen, the answer is his (%s)', async (account) => {
+  await boot();
+  const id = await project('Phone app');
+  await open('A', id, account);
+  await open('B', id, account);
+  await Promise.all([asks('A'), asks('B')]);
+  await h.cmd({ type: 'type_screen', chatId: h.chat('A').id, data: '\x1b[B' });
+  await h.waitFor(() => !h.chat('A').asksTrust, 'as today');
+  expect(h.chat('A').screenWaits).toContain('on its screen whether you trust this folder');
+  await press(id);
+  await started('B');
+  await h.waitFor(() => h.chat('A').screenWaits?.endsWith('You typed on its screen, so the answer is yours.'), 'the reason');
+  expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(1);
+});
+
+it('only a window can give the trust: no command of `orch`, no tool of a chat, no letter', async () => {
+  await boot();
+  const id = await project('Phone app');
+  await open('A', id);
+  await asks('A');
+  const yes = { type: 'trust_project', projectId: id, on: true } as const;
+  await expect(h.cmd(yes)).rejects.toThrow('Only the user can say that');
+  const door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home: home.dir, refusal: async () => null });
+  const answer = await new Promise<string>((resolve) => {
+    const socket = net.connect(doorPath(h.dataDir), () => socket.write(`${JSON.stringify({ id: 'x', version: ORCH_VERSION, ...yes })}\n`));
+    socket.on('data', (d) => resolve(String(d)));
+  });
+  expect(answer).toContain('did not understand');
+  await door!.close();
+  const mcp = await fetch(`http://127.0.0.1:${h.server.port}/mcp/${h.chat('A').id}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${(h.engine as any).runtimes.get(h.chat('A').id).token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'trust_project', arguments: { projectId: id, on: true } } }),
+  });
+  expect(await mcp.text()).toMatch(/trust_project.*not found|unknown tool/i);
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'Yes, I trust this project.' });
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect(theProject(id).trusted).toBeUndefined();
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+});
+
+it('a project that holds the home folder cannot be trusted, and its chats ask as before', async () => {
+  await boot();
+  git(home.dir, 'init', '--quiet', '-b', 'main');
+  git(home.dir, 'commit', '--quiet', '--allow-empty', '-m', 'first');
+  const id = await project('Home', home.dir);
+  expect(theProject(id).tooWide).toBe(true);
+  await expect(press(id)).rejects.toThrow('cannot be trusted as a whole');
+  await open('A', id);
+  await asks('A');
+  expect(h.chat('A')).toMatchObject({ screenWaits: expect.stringContaining('It holds your home folder') });
+  expect(h.chat('A').asksTrust).toBeUndefined();
+});
+
+it('ends when he takes it back, when the project is removed, and when its folder is another one', async () => {
+  await boot();
+  const { repo } = makeRepo(mkdtempSync(path.join(home.dir, 'r-')));
+  const id = await project('Phone app', repo);
+  await press(id);
+  await press(id, false);
+  await open('A', id);
+  await asks('A');
+  expect(h.chat('A').asksTrust?.first).toBe(true);
+  await press(id);
+  await started('A');
+  await h.cmd({ type: 'remove_project', projectId: id });
+  expect(await project('Phone app', repo)).toBe(id);
+  expect(theProject(id).trusted).toBeUndefined();
+
+  await press(id);
+  renameSync(repo, `${repo}-moved`);
+  symlinkSync(`${repo}-moved`, repo);
+  await open('B', id);
+  await asks('B');
+  expect(theProject(id).trusted).toBeUndefined();
+  expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(1);
+});
+
+it('reads the question only as a whole: every path to its end, and one pointer', () => {
+  const at = { repo: ['/Users/me/repos/lib'], cwd: ['/Users/me/work trees/lib/one-more'] };
+  const claude = (repo: string[], cwd: string[], options = ['❯ No, exit', '  Yes, I trust this repository']) =>
+    ['Trust this repository?', '', ...[...repo, 'Opened from', ...cwd].map((l) => `│ ${l}`), '', 'Files here can run code without asking. Learn', 'more', '', ...options, '', 'enter to confirm · esc to cancel'];
+  const ok = { pointer: 0, yes: 1, other: null };
+  expect(folderAsked(claude(at.repo, ['/Users/me/work', 'trees/lib/one', '-more']), at)).toEqual(ok);
+  expect(folderAsked(claude(at.repo, ['/Users/me/work trees/lib/one']), at)?.other).toBe('/Users/me/work trees/lib/one');
+  expect(folderAsked(claude(at.repo, ['/Users/me/work trees/lib/one-more', 'x']), at)?.other).toBeTruthy();
+  expect(folderAsked(claude(['/Users/me/repos/lib2'], at.cwd), at)?.other).toBe('/Users/me/repos/lib2');
+  expect(folderAsked(claude(at.repo, at.cwd, ['❯ No, exit', '❯ Yes, I trust this repository']), at)).toBeNull();
+  expect(folderAsked(claude(at.repo, at.cwd, ['  No, exit', '  Yes, I trust this repository']), at)).toBeNull();
+  expect(folderAsked([...claude(at.repo, at.cwd), 'and one more thing'], at)).toBeNull();
+});

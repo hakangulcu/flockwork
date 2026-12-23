@@ -115,8 +115,8 @@ Brake      at ${most.turns} turns, or when an account has used ${most.points} po
            The Gemini chats alone may take 3 to 5 points of the 5-hour limit, so fewer than 8 can end the run early (--points)
 Cases      ${Object.values(CASES).join('\n           ')}
 
-You        Each CLI asks whether you trust a new folder: up to ${new Set(CHATS.map((c) => `${c.slot} ${c.repo}`)).size} questions, all at the beginning. You answer them in the
-           window of the test's own app, at ${app.url}. The script answers none.
+You        The app asks once for each of the ${new Set(CHATS.map((c) => c.repo)).size} projects whether you trust it, at the beginning. You press Trust in the window of the
+           test's own app, at ${app.url}. The script presses nothing.
 Also       For the chat in a terminal, the test's app looks for open chats on this Mac. It then also shows your other
            chats of these accounts, reads their files and copies their text into ${app.dataDir}. It sends them nothing.
 Your app   This test does not write to a running Orchestrator. But that one looks for open chats by itself: it shows the

@@ -155,6 +155,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         stopGraceMs,
         modelId: o.model,
         answersChat: o.answersChat,
+        folderTrust: o.folderTrust,
         onExit,
       });
     } catch (err) {

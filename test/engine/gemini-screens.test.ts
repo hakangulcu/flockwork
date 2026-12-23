@@ -213,7 +213,7 @@ it('a master interrupts: what the chat had not read goes out once, and what the 
 it('a folder that agy asks about first: the app says so, answers nothing and sends nothing', async () => {
   await begin(['A'], { trust: true });
   await send('hello');
-  await waitsFor('trust this folder');
+  await waitsFor('Trust the project');
   expect(h.events.filter((e) => e.type === 'notify').at(-1)).toMatchObject({ title: 'A needs you' });
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
   await keys('\r');
@@ -224,9 +224,9 @@ it('a folder that agy asks about first: the app says so, answers nothing and sen
 it('reads the question about the folder from the screen when agy does not tell of it; closed there, the chat is stopped', async () => {
   await begin(['A'], { trust: true, quietTrust: true });
   await send('hello');
-  await waitsFor('trust this folder');
+  await waitsFor('Trust the project');
   expect(h.chat('A').state).toBe('starting');
-  await keys('2');
+  await keys('\x1b[B\r');
   await h.waitFor(() => !h.chat('A').runs && h.chat('A').state !== 'starting', 'the end');
   expect(h.chat('A').state).toBe('stopped');
   expect((await items()).filter((i) => i.type === 'error')).toEqual([]);

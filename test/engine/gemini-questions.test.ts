@@ -72,7 +72,7 @@ it.each(['paste', 'send', 'listed', 'esc'] as const)('a question that opens on %
 
 it('what the user types after the trust question is kept, and is no part of what the app types', async () => {
   await begin(['A'], { trust: true, trustTakes: 300, trustLag: 400 });
-  await waitsFor('trust this folder');
+  await waitsFor('Trust the project');
   await keys('\r');
   await sleep(150); // the question still stands there
   await keys('my words');
@@ -85,7 +85,7 @@ it('what the user types after the trust question is kept, and is no part of what
 it.each([false, true])('what agy names while it starts is not saved as the user\'s choice, whatever key came before (the trust question: %s)', async (trust) => {
   await begin(['A'], { trust, staleMs: 5_000 });
   if (trust) {
-    await waitsFor('trust this folder');
+    await waitsFor('Trust the project');
     await keys('\r');
     await ready(1);
     await send('hello');

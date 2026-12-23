@@ -97,6 +97,7 @@ import {
   type PromptImage,
   type RequestCall,
 } from './adapters/types.js';
+import type { FolderTrust } from './adapters/folder-question.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeStagedFork } from './adapters/claude-common.js';
 import { readClaudeSessionCost } from './adapters/claude-history.js';
@@ -192,6 +193,7 @@ import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
 import { SameWorkWatch } from './overlap.js';
+import { folderTrust, leftLog, tooWide, trustText } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
 import {
@@ -1124,7 +1126,7 @@ export class Engine {
         this.log(`sharing recovery failed for ${acc.id} (${acc.provider}): ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
+    for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, this.sized(p));
     const { unreadable } = this.store; // what belongs to one of these is out of sight with it, and is not written
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
@@ -1197,6 +1199,7 @@ export class Engine {
       chat.quietSince = null;
       chat.stopping = false;
       chat.runs = chat.screenWaits = null;
+      delete chat.asksTrust;
       // Stopped before the time was kept: what the user says from now on is after it.
       if (chat.state === 'stopped') chat.stoppedAt ??= new Date(this.now()).toISOString();
       // Chats stored before the full-size view lack these.
@@ -2666,6 +2669,62 @@ export class Engine {
     return p;
   }
 
+  private sized(project: Project): Project {
+    if (tooWide(project.repoPath, this.home)) project.tooWide = true;
+    else delete project.tooWide;
+    return project;
+  }
+
+  private setTrust(project: Project, on: boolean): void {
+    if (on) project.trusted = { at: this.iso(), folder: real(project.repoPath) };
+    else delete project.trusted;
+    this.store.putProject(project);
+    this.log(`project ${short(project.id)} is ${on ? 'trusted: the user said so' : 'trusted no more'}`);
+    this.emit({ type: 'project', project: { ...project } });
+  }
+
+  // What the user has to do on the chat's screen. Of the chats that ask for his trust in their project, only the one that waits
+  // longest asks him: the others start with the same answer.
+  private setWaits(chat: Chat, r: Runtime, { why, trust }: Extract<ChatProcessEvent, { type: 'waits' }>): void {
+    const was = chat.screenWaits;
+    if (trust?.of === 'project') {
+      chat.asksTrust ??= { since: this.iso(), first: false };
+      chat.screenWaits = null;
+    } else {
+      delete chat.asksTrust;
+      chat.screenWaits = trust ? trustText(trust, this.projects.get(chat.projectId), this.home) : why;
+    }
+    this.lineUpTrust(chat.projectId);
+    // Once the user did it, what the chat does shows again.
+    if (this.waitsThere(chat)) chat.step = null;
+    else if (r.inTurn && ['working', 'starting'].includes(chat.state) && !chat.step) chat.step = this.stepNow(chat, r);
+    this.saveChat(chat);
+    if (chat.screenWaits && chat.screenWaits !== was) this.notify(chat, `${chat.name} needs you`, chat.screenWaits);
+  }
+
+  private waitsThere(chat: Chat): boolean {
+    return !!chat.screenWaits || !!chat.asksTrust;
+  }
+
+  private lineUpTrust(projectId: Id): void {
+    const asking = [...this.chats.values()].filter((c) => c.projectId === projectId && c.asksTrust);
+    asking.sort((a, b) => a.asksTrust!.since.localeCompare(b.asksTrust!.since));
+    asking.forEach((c, i) => {
+      const first = i === 0;
+      if (c.asksTrust!.first === first) return;
+      c.asksTrust = { ...c.asksTrust!, first };
+      c.screenWaits = first ? `Trust the project ${this.projects.get(projectId)?.name}?` : null;
+      this.saveChat(c);
+    });
+  }
+
+  // What the app may answer when this chat's CLI asks about its folder.
+  private folderTrust(chat: Chat): FolderTrust | null {
+    const project = this.projects.get(chat.projectId);
+    if (project?.trusted && project.trusted.folder !== real(project.repoPath)) this.setTrust(project, false); // that was another folder
+    return folderTrust(chat, project, this.tasks.values(), this.home, this.worktreesDir);
+  }
+
   private task(id: Id): Task {
     const t = this.tasks.get(id);
     if (t) return t;
@@ -2802,7 +2861,7 @@ export class Engine {
     const chat = this.policy.on ? this.chats.get(id) : undefined;
     const r = this.runtimes.get(id);
     if (!chat || !r) return null;
-    if (r.inTurn && (this.policy.broken || chat.screenWaits || r.needsPermission || r.userQuestions.size)) return null;
+    if (r.inTurn && (this.policy.broken || this.waitsThere(chat) || r.needsPermission || r.userQuestions.size)) return null;
     const now = r.inTurn && this.policy.refusal(chat);
     const why = now ? `Refused: ${now}.` : r.inTurn ? null : this.policy.holds(chat);
     const stale = why ? null : this.policy.stale(chat);
@@ -3064,6 +3123,7 @@ export class Engine {
             return null; // its work goes on
           }
         },
+        folderTrust: () => this.folderTrust(chat),
         answersChat: () => r.inTurn && [...r.turnWaiters, ...r.questions, ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)].some((a) => !a.done),
         saveImage: (_claimedType, base64) => this.images?.trySave(base64) ?? null, // the type comes from the bytes
       });
@@ -3166,7 +3226,7 @@ export class Engine {
 
   // Of a chat in a turn. While the user has to act on its screen it does nothing else: no step, so nothing reads "Thinking".
   private stepNow(chat: Chat, r: Runtime): Chat['step'] {
-    return chat.screenWaits ? null : ([...r.calls.values()].at(-1) ?? { text: this.begun(r) ? 'Thinking' : 'Starting', since: this.iso() });
+    return this.waitsThere(chat) ? null : ([...r.calls.values()].at(-1) ?? { text: this.begun(r) ? 'Thinking' : 'Starting', since: this.iso() });
   }
 
   // What was set while the CLI started, which it was not started with. Null: nothing. No turn begins before it counts.
@@ -3248,14 +3308,12 @@ export class Engine {
       }
       case 'waits':
         // agy's own questions come with what it wants to do.
-        if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.why.replace(/^(It asks (?:you|for your permission)): .*/s, '$1 on its screen.')}`);
-        else if (chat.screenWaits) this.log(`${this.who(chatId)} waits for the user no more`);
-        chat.screenWaits = event.why;
-        // Once the user did it, what the chat does shows again.
-        if (event.why) chat.step = null;
-        else if (r.inTurn && ['working', 'starting'].includes(chat.state) && !chat.step) chat.step = this.stepNow(chat, r);
-        this.saveChat(chat);
-        if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
+        if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.trust?.of === 'left' ? leftLog(event.trust.why) : event.why.replace(/^(It asks (?:you|for your permission)): .*/s, '$1 on its screen.')}`);
+        else if (this.waitsThere(chat)) this.log(`${this.who(chatId)} waits for the user no more`);
+        this.setWaits(chat, r, event);
+        return;
+      case 'folder_answered':
+        this.log(`${this.who(chatId)} asked whether its folder is trusted: the app said yes, as project ${short(chat.projectId)} is`);
         return;
       case 'item':
         if (event.peer) r.userSpokeLast = false;
@@ -3451,6 +3509,10 @@ export class Engine {
     this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
+    if (chat.asksTrust) {
+      delete chat.asksTrust;
+      this.lineUpTrust(chat.projectId);
+    }
     // It had not begun: nothing would say any more that it has.
     if (chat.state === 'starting') chat.state = chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     r.aside = false;
@@ -4044,7 +4106,7 @@ export class Engine {
 
   // Shown only: the chat's other fields did not change, so nothing is written.
   private showStep(chat: Chat, step: Chat['step']): void {
-    chat.step = chat.screenWaits ? null : step; // see the 'waits' event
+    chat.step = this.waitsThere(chat) ? null : step; // see the 'waits' event
     this.emit({ type: 'chat', chat: { ...chat } });
   }
 
@@ -4181,7 +4243,7 @@ export class Engine {
       // The app's own request alone holds nothing up once the chat's calls have ended.
       const asksUser = (r.needsPermission && (!r.pairs.size || [...r.permissionRequests].some((p) => !r.pairs.has(p)))) || this.heldCalls(r).length > 0;
       this.restartIfFree(chat, r);
-      const waits = asksUser || !!chat.screenWaits || r.userQuestions.size > 0 || this.atLimit.isAtLimit(id) || r.interrupting || r.outgoing.some((a) => a.call);
+      const waits = asksUser || this.waitsThere(chat) || r.userQuestions.size > 0 || this.atLimit.isAtLimit(id) || r.interrupting || r.outgoing.some((a) => a.call);
       if (!r.proc || !r.inTurn || waits) {
         if (!chat.openElsewhere) this.sign(chat, r); // else the follower says it
         continue;
@@ -6000,7 +6062,7 @@ export class Engine {
           model: c.model,
           effort: c.effort,
           state: c.state,
-          ...(c.screenWaits ? { waitsForTheUser: c.screenWaits } : c.step ? { doing: `${this.doing(c)}, for ${span(now - Date.parse(c.step.since))}` } : {}),
+          ...(this.waitsThere(c) ? { waitsForTheUser: c.screenWaits ?? 'whether he trusts its project' } : c.step ? { doing: `${this.doing(c)}, for ${span(now - Date.parse(c.step.since))}` } : {}),
           ...(c.needs?.length && !this.onlyAnswers(c) ? { needsUser: c.needs.map((n) => n.what) } : {}),
           ...(c.quietSince ? { noSignSince: c.quietSince } : {}),
           project: this.projects.get(c.projectId)?.name ?? 'unknown',
@@ -6139,7 +6201,7 @@ export class Engine {
   private mayHelp(caller: Chat, chat: Chat, rules: MergedRules): boolean {
     if (chat.found || !this.visiblePeer(caller.accountId, chat)) return false;
     const r = this.runtimes.get(chat.id);
-    if (chat.state === 'stopped' || chat.openElsewhere || chat.screenWaits || r?.needsPermission || r?.userQuestions.size || this.atLimit.isLimited(chat) || this.doneText(chat)) return false;
+    if (chat.state === 'stopped' || chat.openElsewhere || this.waitsThere(chat) || r?.needsPermission || r?.userQuestions.size || this.atLimit.isLimited(chat) || this.doneText(chat)) return false;
     if (this.waitsOn(chat.id, caller.id) || r?.outgoing.some((a) => a.to === caller.id && !a.done)) return false;
     if ((this.localContextState(chat)?.pct ?? 0) >= LOCAL_CONTEXT_BLOCK_PCT) return false;
     if (this.hiddenReason(rules, chat)) return false;
@@ -8125,7 +8187,7 @@ export class Engine {
       // Its found project left the map with it.
       const folder = folderOfFound(chat.projectId, this.withCallers(chat).map((c) => c.cwd)) ?? chat.cwd;
       const again: Project = { id: chat.projectId, name: plainName(path.basename(folder)) || folder, repoPath: folder, baseBranch: 'main', setupCommand: null, copyFiles: [], found: false };
-      this.projects.set(again.id, again);
+      this.projects.set(again.id, this.sized(again));
       this.store.putProject(again);
     } else if (project?.found) {
       project.found = false;
@@ -8151,7 +8213,7 @@ export class Engine {
     if (known) return known;
     const name = folder === realPath(this.home) ? 'Home' : plainName(path.basename(folder)) || folder;
     const project: Project = { id, name, repoPath: folder, baseBranch: branch ?? 'main', setupCommand: null, copyFiles: [], found: true };
-    this.projects.set(id, project);
+    this.projects.set(id, this.sized(project));
     this.store.putProject(project);
     this.emit({ type: 'project', project });
     return project;
@@ -8389,6 +8451,7 @@ export class Engine {
     if (finishing) throw new Error(`Task "${finishing.name}" is finishing: remove the project when that is done.`);
     const landing = tasks.find((t) => this.landing.has(t.id));
     if (landing) this.assertNotFinishing(landing); // throws
+    delete project.trusted; // added again, he is asked again
     project.removedAt = this.iso(); // saved first: whatever happens next, nothing in it starts again
     this.store.putProject(project);
     const chats = [...this.chats.values()].filter((c) => c.projectId === project.id);
@@ -8851,7 +8914,7 @@ export class Engine {
           setupCommand: null,
           copyFiles: [],
         };
-        this.projects.set(project.id, project);
+        this.projects.set(project.id, this.sized(project));
         this.store.putProject(project);
         this.emit({ type: 'project', project });
         // Its chats that left the map before are listed in it.
@@ -8875,6 +8938,19 @@ export class Engine {
         this.store.putProject(project);
         this.emit({ type: 'project', project: { ...project } });
         return project;
+      }
+      case 'trust_project': {
+        // `orch`, the only other one that gives commands, comes without a window, and a chat has its tools only.
+        if (!from) throw new Error('Only the user can say that, in the window.');
+        const project = this.ownProject(cmd.projectId);
+        if (cmd.on === true && this.sized(project).tooWide) throw new Error(`"${project.name}" holds your home folder, so it cannot be trusted as a whole. Answer each chat on its screen.`);
+        this.setTrust(project, cmd.on === true);
+        if (!cmd.on) return null;
+        for (const chat of this.chats.values()) {
+          const r = this.runtimes.get(chat.id);
+          if (r && chat.projectId === project.id && chat.asksTrust) this.setWaits(chat, r, { type: 'waits', why: null }); // its adapter answers now
+        }
+        return null;
       }
       case 'arrange_map': {
         const project = this.project(cmd.projectId);

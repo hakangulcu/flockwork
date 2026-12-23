@@ -42,6 +42,8 @@ import { InputLine } from './claude-line.js';
 import { isClaudeThrottle, parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { capText, parseLine, realPath, slashName } from './common.js';
+import type { FolderTrust } from './folder-question.js';
+import type { AsksTrust } from './start-screen.js';
 import { type ChatAtRest, type ChatProcess, type PromptImage, TOOL_TIMEOUT_MS } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
 
@@ -102,6 +104,7 @@ export interface ScreenChatOptions {
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
   nudge?: (title: string, prompt: string) => string | null; // see StartOptions
   answersChat?: () => boolean; // the same
+  folderTrust?: () => FolderTrust | null; // the same
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
   onExit: () => void;
 }
@@ -179,7 +182,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private learns: Promise<void> | null = null; // while the lines of the session it goes on from are read
 
   constructor(private readonly options: ScreenChatOptions) {
-    super(options.pty, options.stopGraceMs);
+    super(options.pty, options.stopGraceMs, options.folderTrust);
     this.sessionId = options.sessionId;
     this.startedAt = options.startedAt ?? Date.now();
     const forkSource = options.forkSession ? (findTranscript(options.configRoot, options.sessionId, options.cwd)?.file ?? null) : null;
@@ -696,8 +699,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.pump();
   }
 
-  protected onTrust(open: boolean): void {
-    this.setWaits(open ? TRUST : null);
+  protected onTrust(asks: AsksTrust | null): void {
+    this.setWaits(asks && TRUST, asks ?? undefined);
   }
 
   private notStarted(): void {

@@ -204,7 +204,7 @@ export class Runner {
           this.ids.set(c.name, chat.id);
         }),
       );
-      if (!n) say(`${group.length} chats are open. Each CLI may ask whether you trust its folder: answer in the window, at ${this.deps.app.url}`);
+      if (!n) say(`${group.length} chats are open. Press Trust once for each project, in the window at ${this.deps.app.url}`);
       await this.until(
         () => {
           const lost = group.find((c) => this.chat(c.name).state === 'crashed');
