@@ -1,11 +1,12 @@
 // The parts every screen is put together from. Their look is in parts.css, in the named values of look.css; ?parts in the
 // demo shows them all. A part takes what its HTML element takes (title, disabled, onClick, ref …) besides what is listed.
 // Beside the main button of a group stand text buttons: one `filled` per group.
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { Account } from '../../shared/protocol';
 import { useEscape } from '../escape';
 import { focusBack } from '../focus';
 import type { Shape } from '../model';
+import { Behind } from '../small/now';
 import { Icon, Mark, accColor, type IconName } from './icons';
 
 const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
@@ -300,12 +301,19 @@ export function Dialog({ ref, title, wide, className, onClose, children, ...rest
   useImperativeHandle(ref, () => own.current!, []);
   const close = useRef(onClose);
   close.current = onClose;
+  const behind = useContext(Behind); // the small window shows: an open dialog would take all presses there
+  const away = useRef(false);
+  useEffect(() => {
+    const d = own.current!;
+    if (behind) (away.current = d.open), d.close();
+    else if (away.current) (away.current = false), d.showModal();
+  }, [behind]);
   useEffect(() => {
     const d = own.current!;
     if (!d.open) d.showModal();
     // Ready to be filled in: the first control below the head, not the cross in it.
     if (d.querySelector(':scope>header')) [...d.querySelectorAll<HTMLElement>(':is(input,select,textarea,button):enabled')].find((x) => !x.closest('header'))?.focus();
-    const shut = () => close.current();
+    const shut = () => away.current || close.current();
     d.addEventListener('close', shut);
     return () => {
       d.removeEventListener('close', shut);

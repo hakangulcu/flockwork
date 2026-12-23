@@ -6,10 +6,11 @@
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
 import { NOBODY_WAITS } from '../../../counts';
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
+import { Behind } from '../../../small/now';
 import { BUNCH, carry, type Arranged, type Held } from '../hands/places';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
@@ -126,13 +127,17 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const askers = useRef(new Map<Id, HTMLElement>());
   const covered = useRef(0);
   covered.current = sideWidth;
+  const isBehind = useContext(Behind); // the small window: nothing is drawn that nobody sees
+  const behind = useRef(isBehind);
+  behind.current = isBehind;
+  const wasBehind = useRef(isBehind);
 
   /* ---------- the picture ---------- */
 
   const step = useCallback((now: number) => {
     const [m, r, el] = [model.current!, run.current, canvas.current];
     r.frame = 0;
-    if (!el || !m.VW) return;
+    if (!el || !m.VW || behind.current) return;
     m.side = m.VW - covered.current < 100 ? 0 : covered.current; // else the side has the whole window
     m.dt = r.last ? Math.min(0.05, (now - r.last) / 1000) : 1 / 60;
     r.last = now;
@@ -281,10 +286,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
-      if (!document.hidden) take();
+      if (!document.hidden && !behind.current) take();
     }, BEAT);
     return () => clearInterval(timer);
   }, [take]);
+  useLayoutEffect(() => {
+    if (wasBehind.current && !isBehind) take();
+    wasBehind.current = isBehind;
+  }, [isBehind]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const was = before.current;
     before.current = here.app;

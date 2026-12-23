@@ -1,18 +1,33 @@
 // Which tasks are ready to merge, asked of git through the engine: only for a task whose coder rests, and once until its
 // coder, its log or its branch changes, or the user comes back after a while. One at a time, and only while home shows.
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { Id, MergeState } from '../../shared/protocol';
 import { nextMerge, type Merges } from '../home';
+import { Behind } from '../small/now';
 import type { Connection } from './client';
 
 const AGAIN_MS = 60_000; // after a try that failed
 const WAITS_MS = 1_000; // a chat is still at it, and the task did not say so yet: the end of that changes no key
 
-export function useMerges(conn: Connection, asks: readonly { taskId: Id; key: string }[], on: boolean, since: string): Merges {
-  const [known, setKnown] = useState<{ since: string; steps: Merges }>({ since, steps: new Map() });
+type Known = { since: string; steps: Merges };
+let last: Known | null = null; // what git said, to the small window or the whole one: the other goes on from there
+
+// inSmall: of the small window. It begins with what the whole one knows, which asks nothing as long as it is behind.
+export function useMerges(conn: Connection, asks: readonly { taskId: Id; key: string }[], shows: boolean, since: string, inSmall = false): Merges {
+  const behind = useContext(Behind);
+  const on = shows && !behind;
+  const [known, setKnown] = useState<Known>(() => (inSmall && last?.since === since ? last : { since, steps: new Map() }));
+  const [was, setWas] = useState(behind);
+  if (was !== behind) {
+    setWas(behind);
+    if (!behind && last && last.since === since) setKnown({ since, steps: new Map([...(known.since === since ? known.steps : []), ...last.steps]) });
+  }
   const [, look] = useState(0);
   const { ask, at } = nextMerge(asks, known.since === since ? known.steps : null, Date.now());
   const next = on ? ask : undefined;
+  useEffect(() => {
+    if (on && since && known.since === since && known.steps.size) last = known;
+  }, [on, known, since]);
   useEffect(() => {
     if (!next) return;
     let off = false;

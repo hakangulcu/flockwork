@@ -20,6 +20,7 @@ export type PaletteAction =
   | { type: 'existing' }
   | { type: 'history' }
   | { type: 'night' }
+  | { type: 'small' }
   | { type: 'search_chats'; text: string }
   | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
@@ -50,6 +51,7 @@ export interface PaletteContext {
   hasFolded: boolean;
   hasUnfolded: boolean;
   needingCount: number;
+  canSmall?: boolean; // in the app, not in a browser
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
@@ -150,6 +152,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
   act('history', 'History', 'Closed chats that were open on this Mac', 'continue resume closed', { type: 'history' });
   act('night', nightLine(nightOn(model)), nightOn(model) ? 'The app asks again when chats go in circles' : 'Chats go on without the app\'s questions until you turn it off', 'sleep awake', { type: 'night' });
+  if (ctx.canSmall) act('small', 'Small window', 'Beside your editor: who needs you, what is finished, what is at work', 'narrow pin front', { type: 'small' }, '⌘B');
   act('settings', 'Settings', 'Accounts, limits, permissions, chats, projects and look', 'setup rules preferences options', { type: 'settings' }, '⌘,');
   const section = (at: Section, name: string, sub: string, keywords: string) => act(`settings-${at}`, `Settings: ${name}`, sub, `setup rules ${keywords}`, { type: 'settings', section: at });
   section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');

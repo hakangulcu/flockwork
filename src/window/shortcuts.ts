@@ -31,6 +31,10 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return !!(target as Element).closest(BLOCKED_TARGET);
 }
 
+// ⌘B: the small window and the whole one, in turn. From everywhere: a text field, a CLI's own screen (⌘ keys do not go to a CLI) and
+// an open dialog too, since he comes back right after an answer.
+export const turnsWindow = (e: KeyLike): boolean => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === 'b';
+
 // A key that is held down comes again and again. Enter would press the same button each time, or one that has the focus since,
 // and Escape would shut one thing after the other. Lines in a text, and a CLI on its own screen, do get them all.
 export function heldAgain(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'target'>): boolean {

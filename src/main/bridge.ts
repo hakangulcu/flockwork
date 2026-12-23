@@ -67,6 +67,9 @@ export interface OrchestratorBridge {
   pathOf(file: File): string; // where a file is that was dragged into the window
   zoom(): number; // what the page is zoomed to
   setZoom(to: number): void;
+  setSmall(on: boolean): void; // the window goes to its small place beside the editor, or to its whole one
+  setPin(on: boolean): void; // the small one stays in front of other windows
+  onPin(listener: (on: boolean) => void): () => void; // told now and on every change
   restart(): void; // restart the app on that build; asks first when chats are working
 }
 
@@ -91,4 +94,6 @@ export const CHANNELS = {
   orchCommand: 'orchestrator:orch-command',
   shellLines: 'orchestrator:shell-lines',
   zoomed: 'orchestrator:zoomed',
+  small: 'orchestrator:small',
+  pin: 'orchestrator:pin',
 } as const;

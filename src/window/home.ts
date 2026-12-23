@@ -229,7 +229,7 @@ export interface WorkRow {
 }
 
 // Where a chat is open outside the app: "in your terminal". '' when it is not.
-const openAt = (c: Chat): string => (c.closedAt || !(c.found || c.openElsewhere) ? '' : c.found === 'command' ? 'run by a command' : `in ${foundPlace(c, 'your')}`);
+export const openAt = (c: Chat): string => (c.closedAt || !(c.found || c.openElsewhere) ? '' : c.found === 'command' ? 'run by a command' : `in ${foundPlace(c, 'your')}`);
 
 // What it does now and for how long. own: the chats at work that the line stands for; all: those that rest too.
 function doesNow(model: Model, c: Chat, own: readonly Chat[] = [c], all = own): { does: string; time: string } {

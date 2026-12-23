@@ -47,6 +47,9 @@ const bridge = (): OrchestratorBridge => {
     pathOf: () => '',
     zoom: () => 1,
     setZoom() {},
+    setSmall() {},
+    setPin() {},
+    onPin: none,
     restart() {},
   };
 };

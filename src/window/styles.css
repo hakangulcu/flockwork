@@ -1,6 +1,6 @@
 /* The screens: where things stand. How a part looks is in components/parts.css; the values come from look.css. */
 body{display:flex;flex-direction:column;overflow:hidden}
-#root{display:contents}
+#root,.whole{display:contents}.whole[hidden]{display:none}
 html{scrollbar-color:var(--line) transparent}
 .note{color:var(--second);font-size:var(--small)}.err{color:var(--stuck);font-size:var(--small)}.warn{color:var(--needs);font-size:var(--small)}
 .lnk{color:var(--link)}.lnk:hover{text-decoration:underline}

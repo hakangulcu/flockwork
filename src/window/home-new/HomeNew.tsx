@@ -16,8 +16,8 @@ import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useDraft } from '../state/drafts';
-import { openTerminal } from '../state/opened';
-import { read, write } from '../state/sizes';
+import { OPENED, openedOnHome, openTerminal } from '../state/opened';
+import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
@@ -69,13 +69,9 @@ interface Place {
 let left: Place | null = null;
 const SOON = 5 * 60_000;
 
-const OPENED = 'home:opened';
 const MOST_OPENED = 400;
 function useOpened(): [ReadonlySet<string>, (key: string) => void] {
-  const [keys, setKeys] = useState<readonly string[]>(() => {
-    const was = read(OPENED);
-    return Array.isArray(was) ? was.filter((x) => typeof x === 'string') : [];
-  });
+  const [keys, setKeys] = useState(openedOnHome);
   const add = useCallback(
     (key: string) =>
       setKeys((was) => {
@@ -134,7 +130,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const look = () => setSize((was) => (was.w === el.clientWidth && was.h === el.clientHeight ? was : { w: el.clientWidth, h: el.clientHeight }));
+    // Without a width it is hidden, behind the small window: it stays as it was.
+    const look = () => el.clientWidth && setSize((was) => (was.w === el.clientWidth && was.h === el.clientHeight ? was : { w: el.clientWidth, h: el.clientHeight }));
     look();
     const ro = new ResizeObserver(look);
     ro.observe(el);

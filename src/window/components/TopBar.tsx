@@ -60,6 +60,7 @@ export function TopBar(props: {
   night: boolean; // it is on
   onNight(): void;
   onSettings(): void;
+  onSmall?(e: React.MouseEvent): void; // only in the app: a browser keeps its own size
 }) {
   const { at, projects } = props;
   const list = useRef<HTMLDivElement>(null);
@@ -235,6 +236,7 @@ export function TopBar(props: {
         <Button className="tb-task" title="A task gets a branch and a copy of the code of its own" onClick={props.onNewTask}>
           New task
         </Button>
+        {props.onSmall && <IconButton icon="small" label="Small window" title="Small window (⌘B)" onClick={props.onSmall} />}
         <MenuButton icon="more" label="More" title="Find, Import chats, History, Night mode, Settings" items={more} />
       </div>
       {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={projectItems(props, menu.id)} />}
