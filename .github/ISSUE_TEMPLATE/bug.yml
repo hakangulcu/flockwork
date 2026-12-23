@@ -1,0 +1,27 @@
+name: Something is wrong
+description: The app does not do what it says, or breaks
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: A security problem? Do not write it here, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The commit of Flockwork, macOS, Node.js, and claude or agy.
+      placeholder: 3aab0aa, macOS 26.1, Node 22.16, claude 2.1.354
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or picture
+      description: Look through it first. It can hold names of your chats, folders and accounts.
