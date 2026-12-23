@@ -24,7 +24,7 @@ How it runs:
 - It says first what it will do, and starts when you type `yes`. Its app has its own data in `--dir`, and a window at an address that it prints. That window is what you film. It stays open for 20 seconds after the last event.
 - A small model may leave out a step. The script then reminds that chat once, in your name. What is still missing, the report names.
 - A chat that nobody planned, or on another model, is stopped at once. All chats stop at 140 turns (`--turns`), when an account has used 10 points more of a limit than at the start (`--points`), and at Ctrl+C.
-- **Trust**: the script never presses it. In a new folder the app asks you once for each project: for two at the beginning, for the help pages when "Help writer" opens. To be asked less, use the folders of an earlier real test: move out all of its `--dir` but `limited-account`, and name them with `--folders lib,tool,texts`. They take the place of the shop, its pages and its help pages.
+- **Trust**: the script never presses it. In a new folder the app asks you once for each of the three projects, all at the beginning: their tasks start after that. To be asked less, use the folders of an earlier real test: move out all of its `--dir` but `limited-account`, and name them with `--folders lib,tool,texts`. They take the place of the shop, its pages and its help pages.
 - Your own running app finds the Claude chats of this run too. Switch "Show the chats that are open on this Mac" off in it for the time, or quit it.
 
 Afterwards `--dir` has `report.txt` (scenes, steps left out, turns, tokens and limits, models that answered, what stays on your Mac) and `scenes.json`: each thing that happened, with its time and the seconds since the start, to cut the film by.
