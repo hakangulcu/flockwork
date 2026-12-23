@@ -128,3 +128,17 @@ it('an agent whose start the user is asked about waits, and is on nobody\'s list
   await vi.waitFor(() => expect(start).toEqual([{ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: 'Refused: no more.' } }]));
   expect(hook('PreToolUse', { ...test, tool_use_id: 't2', ...flow })).toEqual([{ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Refused: no more.' } }]);
 });
+
+it.each([['SubagentStart', 'PostToolUse'], ['PostToolUse', 'SubagentStart']])('an agent in the background counts once, also when %s comes before %s', async (...order) => {
+  let asked = 0;
+  const { hook, events } = begin('auto', { mayStartAgent: () => (asked++, null) });
+  hook('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'Explore', description: 'look' }, tool_use_id: 'c1' });
+  const bodies: Record<string, Record<string, unknown>> = {
+    SubagentStart: { agent_id: 'a1', agent_type: 'Explore' },
+    PostToolUse: { tool_name: 'Agent', tool_input: {}, tool_use_id: 'c1', tool_response: { status: 'async_launched', agentId: 'a1' } },
+  };
+  for (const event of order) hook(event, bodies[event]!);
+  const started = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'started' ? [[e.item.agentId, e.item.callId, e.item.description]] : []));
+  await vi.waitFor(() => expect(started()).toEqual([['a1', 'c1', 'look']]));
+  expect(asked).toBe(1);
+});
