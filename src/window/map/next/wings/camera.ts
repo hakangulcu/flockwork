@@ -4,12 +4,12 @@ import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { isCut, isWhole, rests, those, type Edge } from './edge';
-import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
+import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
 import { lookAtNames, newNames } from './names';
 import { half, winged } from './paths';
-import { asIfStill, countRows, recountRows } from './rows';
+import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
 import { askers, failedAt, opens } from './world';
 
@@ -83,6 +83,23 @@ function part(m: Model): Look {
   }
   if (under && d * k + ty + under < m.VH - FOOT) ty += under;
   return [k, tx, ty];
+}
+
+// How much of the window stays empty beside a map that is cut, at the left, the right, the top and the foot; under 0: it goes on there.
+export function gaps(m: Model): Gaps {
+  const [x0, y0, x1, y1] = bounds(m);
+  return [x0 * m.k + m.tx - EDGE, m.VW - EDGE - x1 * m.k - m.tx, y0 * m.k + m.ty - m.top.bottom - ROOF, m.VH - FOOT - y1 * m.k - m.ty];
+}
+// After he answered it stands, but it does not show empty ground at one side while it goes on at the other one. most: what was empty then.
+function withoutGaps(m: Model, most: Gaps): Look | null {
+  const now = gaps(m);
+  const by = (a: number, b: number) => {
+    const [lo, hi] = [now[a]!, now[b]!];
+    if (hi < 0 && lo > 0) return -Math.min(-hi, Math.max(0, lo - Math.max(0, most[a]!)));
+    return lo < 0 && hi > 0 ? Math.min(-lo, Math.max(0, hi - Math.max(0, most[b]!))) : 0;
+  };
+  const [x, y] = [by(0, 1), by(2, 3)];
+  return Math.abs(x) + Math.abs(y) < 0.5 ? null : [m.k, m.tx + x, m.ty + y];
 }
 
 // spare: px below it that have to be free too.
@@ -258,13 +275,16 @@ export function settle(m: Model, soft = false): void {
   m.swift = soft ? 0.9 : 0;
   m.alive = soft && alive;
 }
-// Whether all of it can be read in the window as it is now. While he looks at it himself nobody lays it out anew.
-const canRead = (m: Model): boolean =>
+// How it would be shown if it opened now, with everybody where he stands. While somebody looks at it nobody lays it out anew.
+type Way = Pick<Model, 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows'>;
+const asOpened = (m: Model): Way =>
   asIfStill(m, () => {
     m.auto = true;
     settle(m);
-    return !m.cut;
+    const { cut, tight, level, KF, head, rows } = m;
+    return { cut, tight, level, KF, head, rows };
   });
+const canRead = (m: Model): boolean => !asOpened(m).cut;
 // The window has another size. A view that the app chose goes back to rest, but what he pressed stays while the map is still too large
 // for the window; one that he moved stays as it is.
 export function resized(m: Model): void {
@@ -272,22 +292,28 @@ export function resized(m: Model): void {
   if (m.chosen && !(m.byName ? m.byName.over : m.cut && !canRead(m))) [m.auto, m.back] = [true, null];
   settle(m);
 }
-// While the day goes on: the next closer way to show it, and when it cannot be read as a whole any more, it is cut.
-function closer(m: Model, k: number): void {
-  m.moving = m.recount = true;
-  if (isTall(m)) m.tight = true;
-  if (m.level < 2 && k < 0.9) return setLevel(m, m.level + 1);
-  const [cut, KF, tight, head] = asIfStill(m, () => {
-    const lay = () => layout(m);
-    m.rows = -1;
-    if (isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
-    cutIt(m, lay);
-    return [true, m.KF, m.tight, m.head] as const;
-  });
-  [m.cut, m.tight] = [cut, tight];
+const [GLIDES, WAITS] = [1.2, 0.6]; // s
+// While the day goes on it goes over to that way in one step, and the look glides there.
+function goOver(m: Model, { KF, rows, ...way }: Way): void {
+  for (const c of m.chats) c.kept = 0;
   setScale(m, KF);
-  m.head = cut ? head : Math.max(m.head, headFor(m, k) * 1.02);
+  Object.assign(m, way);
+  m.rows = Math.min(m.rows, rows);
   anew(m);
+  [m.auto, m.moving, m.recount, m.low] = [true, true, true, 0];
+  m.loose = GLIDES; // the cards glide to their new size: how large they were does not count
+}
+// A map that is cut can be read as a whole again after somebody went, or a card got smaller. To find that out it is laid out several
+// times: once for all changes within WAITS, and never in between.
+function wayBack(m: Model): Way | null {
+  const news = `${newsOf(m)}|${m.beyond.length}`;
+  if (m.tried.news !== news) m.tried = { news, wait: m.tried.wait || WAITS };
+  if (!m.tried.wait) return null;
+  m.moving = true;
+  m.tried.wait = Math.max(0, m.tried.wait - m.dt);
+  if (m.tried.wait) return null;
+  const way = asOpened(m);
+  return way.cut ? null : way;
 }
 // The buttons of a question are measured once they stand in the window, so many px of the map. While the map opens it opens again with
 // them: near the limit of what can be read there is one answer, whatever came first.
@@ -304,7 +330,7 @@ export function look(m: Model): boolean {
   m.swift = Math.max(0, m.swift - m.dt);
   if (!m.held && (m.rowsOf !== m.unfolded || (m.recount && m.auto))) recountRows(m);
   if (m.loose > 0) {
-    // A row went: what was in sight before does not hold the map.
+    // A row went, or all is shown in another way: what was in sight before does not hold the map.
     m.loose -= m.dt;
     m.moving = true;
     if (m.auto) anew(m);
@@ -312,17 +338,18 @@ export function look(m: Model): boolean {
   if (m.shows) follow(m);
   if (m.auto) m.chosen = false;
   if (m.clock < m.turned) m.moving = true; // a map that stands has no clock, and the next pinch waits for it
-  const to = m.auto ? wanted(m) : m.aim;
+  if (m.auto) m.answered = null;
+  const answered = m.answered && !m.back && !m.held ? m.answered : null;
+  if (!m.byName && m.cut && (m.auto || answered)) {
+    const way = wayBack(m);
+    if (way) goOver(m, way);
+  }
+  const to = m.auto ? wanted(m) : (m.aim ?? (answered && withoutGaps(m, answered)));
   if (m.auto && to && !m.byName) {
-    // A map that is cut is shown whole again once all of it can be read as it stands.
-    const k = isCut(m) ? fitted(m)[0] : to[0];
-    const other = isCut(m) ? k >= cutSize(m) : !isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05));
+    const [k] = to;
+    const other = !m.cut && m.loose <= 0 && (!isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05)));
     m.low = other ? m.low + m.dt : 0;
-    if (m.low > 0.6) {
-      m.low = 0;
-      if (!isCut(m)) closer(m, k);
-      else [m.cut, m.moving, m.recount] = [false, true, true];
-    }
+    if (m.low > WAITS) goOver(m, asOpened(m));
   }
   if (!to) {
     m.still++;
@@ -335,7 +362,7 @@ export function look(m: Model): boolean {
     m.still++;
     return m.low > 0;
   }
-  const e = 1 - Math.exp(-m.dt * (m.auto && !m.swift ? 2.6 : 7));
+  const e = 1 - Math.exp(-m.dt * ((m.auto || !m.aim) && !m.swift ? 2.6 : 7));
   m.k *= (to[0] / m.k) ** e;
   m.tx += (to[1] - m.tx) * e;
   m.ty += (to[2] - m.ty) * e;
@@ -347,8 +374,7 @@ export function byHand(m: Model): void {
   if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = false;
-  m.aim = null;
-  m.back = null;
+  m.aim = m.back = m.answered = null;
   m.still = 0;
 }
 // It is moved for him, not by him: it ends at the edge as it did before.
