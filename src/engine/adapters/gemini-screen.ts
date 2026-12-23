@@ -31,7 +31,7 @@ import { AgyChoice } from './gemini-choice.js';
 import { ownLimitOf, usedPct } from './gemini-common.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
-import type { AsksTrust } from './start-screen.js';
+import type { AsksTrust, StartAsks } from './start-screen.js';
 import type { ChatAtRest, ChatProcess, PromptImage } from './types.js';
 import { AGY_LOG_LINES, TurnLines, failedOn } from './unreadable.js';
 
@@ -52,13 +52,13 @@ const ESC_MS = 6_000; // a turn ends within this after an Esc
 const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
-const SIGN_IN = 'agy asks you to sign in: do it on its screen.';
+const SIGN_IN = 'agy asks you to sign in: do it in its terminal.';
 const NO_SIGNAL = 'agy runs, but does not tell the app what it does. Choose "No screen" for Gemini chats in Settings.';
-const NO_TOOLS = 'The app\'s tools did not start in this chat, so it cannot reach other chats. Stop it and start it again; on its screen, /mcp shows why.';
-const HALF_TYPED = 'A message waits: something may be half typed on its screen. Send it, or delete it: press End, then hold Ctrl+U.';
-const MENU_OPEN = 'A message waits: a menu may be open on its screen. Close it there with Esc.';
-const NOT_TAKEN = 'The app typed a message on its screen, and agy did not take it. Look there: press Enter if it still stands in the line, or press End and hold Ctrl+U to delete it, and the app types it again.';
-const LEFT_IN_LINE = 'A message of the app stands in the line on its screen, next to words of yours: the chat has not read it. Send it or delete it there.';
+const NO_TOOLS = 'The app\'s tools did not start in this chat, so it cannot reach other chats. Stop it and start it again; in its terminal, /mcp shows why.';
+const HALF_TYPED = 'A message waits: something may be half typed in its terminal. Send it, or delete it: press End, then hold Ctrl+U.';
+const MENU_OPEN = 'A message waits: a menu may be open in its terminal. Esc closes it.';
+const NOT_TAKEN = 'The app typed a message in its terminal, and agy did not take it. Look there: press Enter if it still stands in the line, or press End and hold Ctrl+U to delete it, and the app types it again.';
+const LEFT_IN_LINE = 'A message of the app stands in the line in its terminal, next to words of yours: the chat has not read it. Send it or delete it there.';
 const NO_REPORT = '(The app: a subagent that this chat waited for ended without a report.)';
 const NO_RESULT = '(The app: a command that this chat started runs on, or ended without a word.)';
 const ACCEPTS_EDITS = 'On its screen it edits files without asking now (accept-edits). The map has no name for that and says "Ask first"; the chat starts with that the next time.';
@@ -194,7 +194,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   restartNeeds(): string | null {
     if (!this.takesKeys || this.turnOpen || this.works() || this.asks()) return null;
     if (this.known.task_count) return BACKGROUND;
-    return this.menuIsOurs || (this.line.state === 'empty' && this.line.free) ? null : 'Something may be half typed on its screen, or a menu is open. Close it with Esc, or press End and hold Ctrl+U.';
+    return this.menuIsOurs || (this.line.state === 'empty' && this.line.free) ? null : 'Something may be half typed in its terminal, or a menu is open. Close it with Esc, or press End and hold Ctrl+U.';
   }
 
   canSleep({ permissionMode, scheduled }: ChatAtRest): boolean {
@@ -357,7 +357,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       this.confirmed();
       this.line.took();
       this.setWaits(null);
-      if (images < out.images.length) this.item({ type: 'error', text: 'agy did not take the image of this message, only its text. Paste the path of the image on its screen instead.' });
+      if (images < out.images.length) this.item({ type: 'error', text: 'agy did not take the image of this message, only its text. Paste the path of the image in its terminal instead.' });
     } else {
       // Only an Enter in the window makes it the user's word: what a chat runs could write to the log too.
       const byUser = this.line.entered(prompt);
@@ -454,11 +454,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     }
     this.releaseKeys(); // the next ones answer it
     const ends = /[.?!…]$/.test(what) ? '' : '.';
-    if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer on its screen.`);
+    if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer in its terminal.`);
     else if (kind === 'auth') this.waitsFor(SIGN_IN);
     else {
       this.permitted = true;
-      this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer on its screen.`);
+      this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer in its terminal.`);
     }
   }
 
@@ -468,8 +468,9 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.waitsFor(why, trust);
   }
 
-  protected onTrust(asks: AsksTrust | null): void {
-    if (asks) {
+  protected onAsks(asks: StartAsks | null): void {
+    if (asks?.of === 'cli') this.notKnown(ASKS_FIRST);
+    else if (asks) {
       // agy's signal can come before its screen is read, and the user can have answered since: then the keys are held again.
       if (this.asking !== TRUST) this.asksUser(TRUST, asks);
       else this.waitsFor(TRUST, asks);
@@ -477,6 +478,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       this.held = ''; // the app answers it, and what is typed now is for the chat
       this.waitsFor(null);
     } else if (this.asking === TRUST && !(this.signal.state === 'blocked' && this.signal.kind !== 'auth')) this.waitsFor(null);
+    else if (!this.asking && !this.signal.state) this.setWaits(null);
   }
 
   protected override asksFirst(): boolean {
@@ -551,11 +553,15 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private notStarted(): void {
     if (this.ready) return;
-    if (!this.asking && !this.signal.state) {
-      this.held = null;
-      super.setWaits(this.known.agent_state === 'idle' ? NO_SIGNAL : ASKS_FIRST);
-    }
+    if (!this.start.askedWithin(START_MS)) this.notKnown(this.known.agent_state === 'idle' ? NO_SIGNAL : ASKS_FIRST);
     this.after(2_000, () => this.notStarted());
+  }
+
+  // It says nothing itself, so the keys go to what may stand there.
+  private notKnown(why: string): void {
+    if (this.asking || this.signal.state) return;
+    this.held = null;
+    super.setWaits(why);
   }
 
   private readState(): void {
@@ -806,7 +812,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.outbox.shift();
     this.line.opened();
     this.menuIsOurs = true;
-    const text = 'It ran on its screen: what it says is there.';
+    const text = 'It ran in its terminal: what it says is there.';
     this.item({ type: 'assistant_text', text });
     this.lastTexts = [text];
     this.cliDone();

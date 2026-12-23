@@ -100,7 +100,7 @@ it('a program that prints "working" when the turn is over does not keep the chat
   await answered('done: LATER');
   await sleep(700);
   await send('/usage');
-  await answered('It ran on its screen: what it says is there.');
+  await answered('It ran in its terminal: what it says is there.');
 });
 
 it('does not start on a screen without the user\'s own rules', async () => {
