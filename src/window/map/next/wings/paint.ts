@@ -9,7 +9,7 @@ import { closed, ends, farOut, isCut, isLoose, isSeen, seat, stands } from './ed
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
 import { over, type Box } from './beside';
-import { nameOf, wordOf, wordsHigh } from './names';
+import { hasDot, nameOf, wordOf, wordsHigh } from './names';
 import { headed, inSight, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
@@ -152,8 +152,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
       if (failed || c.t.st.k === 'limit') {
-        // From him the ways part at once; along a trunk its own part is the last bend. One line alone is all its own.
-        const n = way.length === 1 || (!c.parent && !c.away && m.roots.length <= 3) ? 0 : !c.parent && !c.away ? Math.max(0, way.length - 2) : 1;
+        // Its own part is the last bend and what follows, also of one that he moved. A line without a bend is all its own.
+        const n = Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
         own.push({ alpha, way: way.slice(n), failed });
         if (n) sets.get(key)!.ways.push(way.slice(0, n));
       } else sets.get(key)!.ways.push(way);
@@ -219,8 +219,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.closePath();
     g.fill();
   }
+  const sees = m.byName ? Math.min : Math.max; // by names no words say who the other one is: both have to stand there
   function talkLine({ t, way, from, hot, lead }: TalkLine): void {
-    const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis) * Math.max(t.a.inside, t.b.inside);
+    const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis) * sees(t.a.inside, t.b.inside);
     if (t.now || hot || !lead) arrow(way, t.now && from ? vendor(from) : C.ink, alpha * (t.now || hot ? 1 : inkLead), thick(m, { t, hot }), !!from);
   }
   // Words on a line, whole or not at all: not at the edge of the window, nor under a band or behind the sentence, and not where both
@@ -507,7 +508,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const top = n ? f2 * 1.35 : 0;
     // In px of the screen, because the letters are as large as they are whatever the map is.
     const room = Math.floor((2 * H - 24) * k);
-    const name = c.name.split(': ')[0]!;
+    const name = c.twin ? c.name : c.name.split(': ')[0]!;
     const most = Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22)));
     let lines = name.split(' ').every((w) => widthAt(m, w, p, 600) <= room) ? wrapAt(m, name, p, 600, room, most) : [];
     const whole = lines.length > 0 && !lines.at(-1)!.endsWith('…');
@@ -550,9 +551,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillStyle = C.ink;
     g.font = font(13 * z, 600);
     lines.forEach((s, i) => g.fillText(s, px(x), px(y + (13 + i * 17) * z)));
+    if (hasDot(c)) dot(c.x + H - 12 / NAMES, (y + 8.5 * z - m.ty) / k, 3 * z, C.ink, alpha);
     if (!word) return;
     g.fillStyle = word[1] === 'vendor' ? vendor(c) : C[word[1]];
-    g.font = font(12 * z, 600);
+    g.font = font(Math.max(12, 12 * z), 600);
     g.fillText(word[0], px(x), px(y + (lines.length * 17 + 12) * z));
   }
   // And the names of the groups, each above the first card of it.
@@ -574,13 +576,22 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         if (m.byName!.heads.get(c.id) !== b.id || c.inside < 0.5) continue;
         const [x, y] = [X(c.x - H), Y(c.y - c.h! / 2) - 6 * z];
         if (loose && !stands(m, y - 13 * z, y)) continue;
-        const s = wrapAt(m, b.name, 13 * z, 600, 2 * H * k, 1)[0]!;
+        // How many it is says where the group ends: with who asks him where that has room, and rather than the end of a long name.
+        const [size, few, room] = [13 * z, Math.max(12, 12 * z), 2 * H * k];
+        const all = howMany(m, b);
+        const own = widthAt(m, b.name, size, 600) + 12;
+        const count = own + widthAt(m, all, few) <= room ? all : all.split(',')[0]!;
+        const s = wrapAt(m, b.name, size, 600, room - (count ? 12 + widthAt(m, count, few) : 0), 1)[0]!;
+        const long = widthAt(m, s, size, 600);
         g.globalAlpha = c.vis * lit(c.id);
         g.textAlign = 'left';
         g.fillStyle = id === m.hov ? C.ink : C.ink2;
-        g.font = font(13 * z, 600);
+        g.font = font(size, 600);
         g.fillText(s, px(x), px(y));
-        hit(id, c.x - H, c.y - c.h! / 2 - 26 / k, Math.max(widthAt(m, s, 13 * z, 600), 40) / k, 26 / k);
+        g.fillStyle = C.ink2;
+        g.font = font(few);
+        if (count) g.fillText(count, px(x + long + 12), px(y));
+        hit(id, c.x - H, c.y - c.h! / 2 - 26 / k, Math.max(count ? long + 12 + widthAt(m, count, few) : long, 40) / k, 26 / k);
       }
     }
   }
@@ -967,7 +978,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // What he can not read he can not press; the line itself he can.
   const reads = ({ id, after }: Shown['block']): boolean => near >= 0.5 && there.has(id) && (!after || there.has(after));
   const read = new Set(said.filter(({ block }) => reads(block)).map(({ block }) => block.of));
-  const lost = new Set(letters.lines.filter(({ t }) => Math.max(t.a.inside, t.b.inside) < 0.5).map(({ t }) => t.key));
+  const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5).map(({ t }) => t.key));
   const layer = (hand: boolean): void => {
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);

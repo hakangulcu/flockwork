@@ -9,7 +9,7 @@ import { NAMES, clamp, countOf, ease, mix, talkOf, type Chat, type Look, type Mo
 import { half } from './paths';
 import { asIfStill } from './rows';
 import { wrapAt } from './text';
-import { askers, stateOf } from './world';
+import { askers, nameLines, stateOf } from './world';
 
 const [LINE, WORD, PAD] = [17, 15, 10]; // px of a name, of the word below it, and what a card is higher than both
 const [NEAR, TALKED, NAME] = [7, 24, 19]; // px between two cards, between two that have talked, for the name of a group
@@ -24,7 +24,9 @@ export function wordOf(c: Chat): [string, 'waits' | 'failed' | 'vendor'] | null 
   if (c.t.st.k === 'failed') return ['failed', 'failed'];
   return c.t.n.work ? [`${c.t.n.work} at work`, 'vendor'] : null;
 }
-export const nameOf = (m: Model, c: Chat): string[] => wrapAt(m, c.name.split(': ')[0]!, 13, 600, mix(m, 176, 212) - 24, 2);
+// A dot stands behind the name of one at work.
+export const hasDot = (c: Chat): boolean => c.t.st.k === 'works';
+export const nameOf = (m: Model, c: Chat): string[] => nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, mix(m, 176, 212) - 24 - (hasDot(c) ? 10 : 0), 2));
 export const wordsHigh = (m: Model, c: Chat): number => nameOf(m, c).length * LINE + (wordOf(c) ? WORD : 0);
 
 // Where each stands in the size of reading. Asked again when somebody came or went, or he moved something.
