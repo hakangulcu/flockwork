@@ -1,12 +1,33 @@
-# Flockwork
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="Flockwork" width="360">
+  </picture>
+</p>
 
-A Mac app that shows all your Claude Code and Gemini (Antigravity) chats in one place, also those you started in a terminal. You see who started whom, who talks with whom, and what waits for you. You answer questions and allow commands in the same window. Each task has its own git worktree and its own team of chats.
+<p align="center"><b>All your Claude Code and Gemini chats on one live map.</b></p>
+
+You run many coding chats at once, in several projects, on several accounts. Flockwork is a Mac app that shows them all in one place, also those you started in a terminal: who started whom, who talks with whom, what is finished and what waits for you. You answer questions and allow commands in the same window. Each task has its own git worktree and its own team of chats.
 
 ![The map of the project AI agent: you, the chats you gave work to, the coders, researchers and reviewers they lead, their agents, and the words they write to each other; two chats wait for an answer](docs/look-map.png)
 
-*All pictures show invented data, no real chats. `npm run app -- --demo` opens the app with such data.*
+*All pictures show invented data, no real chats.*
 
 **The map** shows one project. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed. Drag a card to move it with the chats it leads, and put chats in a group with a name; `⌘Z` takes that back, and **Tidy up** puts the cards back in the order of the app.
+
+## Start
+
+You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.2`) is optional, for Gemini.
+
+```sh
+git clone https://github.com/hakangulcu/flockwork.git
+cd flockwork
+npm install
+npm run app -- --demo    # look around first, with invented data: nothing runs, nothing is spent
+npm run app              # the app with your own chats
+```
+
+The first start also downloads Electron (about 100 MB). Then the app lists the chats that are open on this Mac and offers **Set up accounts**. To update: `git pull && npm install && npm run open`. It builds the app, opens it and ends; if the app was open, press **Restart** in its window.
 
 ## What waits for you
 
@@ -36,20 +57,6 @@ The agents that a chat starts show live, with what each one does and what came o
 - **Night mode** lets the chats go on while you sleep: the app does not ask when they go in circles, starts up to 20 tasks that they suggest and keeps the Mac awake. It presses no **Allow** and merges nothing. In the morning Home says what it did.
 - **Search** (`Cmd+K`) finds chats, agents, tasks and any word in them.
 
-## Start
-
-You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.2`) is optional, for Gemini.
-
-In a clone of this repository:
-
-```sh
-npm install
-npm run app              # builds and opens the app; the first time it also downloads Electron (about 100 MB)
-npm run app -- --demo    # the same with invented data: nothing runs, nothing is spent
-```
-
-On the first start the app lists the chats that are open on this Mac and offers **Set up accounts**. To update: `git pull && npm install && npm run open`. It builds the app, opens it and ends; if the app was open, press **Restart** in its window.
-
 ## What it does not do
 
 - It runs only on a Mac and only from source. There is no installer.
@@ -73,4 +80,10 @@ Projects, chats and settings are in `~/Library/Application Support/Orchestrator`
 - [Company rules: limits that only an administrator can change](docs/company-rules.md)
 - For people who change the code: [the real test](docs/real-test.md), [the show run](docs/show-run.md), [the load test](docs/load-test.md), [does the engine still do the same?](docs/same.md), [Codex, switched off](docs/codex.md)
 
-MIT licence, see [LICENSE](LICENSE).
+## Take part
+
+Bug reports, ideas and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) says how. Report a security problem in private, as [SECURITY.md](SECURITY.md) says. Flockwork is young, changes fast and is the project of one person, written with Claude.
+
+## Licence
+
+[MIT](LICENSE): use it, change it and share it, also at work. Flockwork is not made, supported or approved by Anthropic or Google. Claude, Claude Code, Gemini and Antigravity are names of their owners.
