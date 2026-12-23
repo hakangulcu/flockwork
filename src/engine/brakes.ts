@@ -51,11 +51,15 @@ export class Loops {
     }
   }
 
-  answered(who: ReadonlySet<Id>, yes: boolean): void {
-    for (const p of this.inRing(who)) this.pairs.delete(pairKey(...p.ids));
-    if (yes) return;
+  // byUser: they pressed it. Only that takes back a no that they gave before: when these go on for another reason, it stays. A no to
+  // some of those that an earlier one named leaves that as it is.
+  answered(who: ReadonlySet<Id>, yes: boolean, byUser: boolean): void {
     const all = [...who];
-    for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) this.pairs.set(pairKey(a, b), { ids: [a, b], sent: 0, ring: 0, last: null, no: who });
+    for (const p of this.inRing(who)) if (!p.no || (yes ? byUser : !all.every((id) => p.no!.has(id)))) this.pairs.delete(pairKey(...p.ids));
+    if (yes) return;
+    for (const [i, a] of all.entries()) {
+      for (const b of all.slice(i + 1)) if (!this.pairs.has(pairKey(a, b))) this.pairs.set(pairKey(a, b), { ids: [a, b], sent: 0, ring: 0, last: null, no: who });
+    }
   }
 
   clear(): void {

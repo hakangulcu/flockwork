@@ -6112,7 +6112,7 @@ export class Engine {
   private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true, word?: { to: Chat; starts: boolean }): void {
     const { from, to, tool, who, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
-    if (who) this.loops.answered(who, yes);
+    if (who) this.loops.answered(who, yes, remember);
     else if (tool === MORE_AGENTS) r.swarm.answered(yes);
     else if (yes && remember && tool === OUTSIDE_WORK) from.givesOutsideTo = [...(from.givesOutsideTo ?? []), to];
     else if (yes && remember && tool === GIVE_WORK) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
@@ -6127,15 +6127,17 @@ export class Engine {
     for (const w of [...waiting]) w.answer(yes);
     for (const [asker, chat] of askers) {
       if (held.has(asker)) continue;
-      const other = chat === from ? name : from.name;
+      const other = chat === from ? { id: to, name } : from;
+      // Not those that the user said no to before, unless this yes is theirs.
+      const may = [other.id, ...(who ?? [])].filter((id) => id !== chat.id && !this.loops.refused(chat.id, id));
       const said =
         who
           ? yes
-            ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : 'The user lets chats go on'}: ${this.youAnd(chat, chat === from ? to : from.id, who)} may write to each other again`
+            ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : 'The user lets chats go on'}: ${this.youAnd(chat, may[0] ?? other.id, new Set(may))} may write to each other again`
             : `The user said no: ${this.youAnd(chat, chat === from ? to : from.id, who)} may not write to each other any more until the user writes to one of you. Finish with what you have and say where things stand`
           : tool === MORE_AGENTS
             ? !remember ? 'You can start agents again' : yes ? 'The user said yes: you may start more agents' : 'The user said no: you may start no more agents for this. Finish with what you have and say where things stand'
-            : !remember ? `You can give "${other}" work now` : yes ? `The user said yes: you may give "${other}" work ${tool === OUTSIDE_WORK ? 'until their next order to you' : 'from now on'}` : `The user said no: you may not give "${other}" work`;
+            : !remember ? `You can give "${other.name}" work now` : yes ? `The user said yes: you may give "${other.name}" work ${tool === OUTSIDE_WORK ? 'until their next order to you' : 'from now on'}` : `The user said no: you may not give "${other.name}" work`;
       const text = `${said}.${!yes ? '' : tool === MORE_AGENTS ? ' None was started meanwhile: start them now if they are still needed.' : ' Nothing was sent before: send it now if it is still needed.'}`;
       if (tool === MORE_AGENTS) r.swarm.told = `[From the app] ${text}`;
       // The turn that the user's words start has this in front. Any other words of theirs bring no turn that reads it: it
