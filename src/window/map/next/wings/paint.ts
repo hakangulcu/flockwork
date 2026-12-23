@@ -3,6 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
+import { usedAccount } from '../../../../shared/protocol';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
@@ -481,12 +482,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     unit(yy - 11, yy);
     if (whole) sign(c, L + 6.5, yy - 4.5, 6.5, a);
     text(c.account, L + 20, yy, small, 500, vendor(c), 'left', a);
-    // Where it runs when that is outside the app, and for whom it works.
+    // Where it runs when that is outside the app, unless that stands in place of an account nobody knows, and for whom it works.
     const by = c.parent ? short(c.parent, c) : c.by;
     const x1 = L + 28 + width(m, c.account, small, 500);
     // A long time does not lie on the account; the card says it below.
     const st = width(m, t.st.text, small, 600) > R - x1 ? wrap(m, t.st.short ?? t.st.text, small, 600, R - x1, 1)[0]! : t.st.text;
-    const place = c.now.found || c.now.openElsewhere ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
+    const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
     const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - width(m, st, small, 600) - 16 - x1);
     text(beside, x1, yy, small, 400, C.ink2, 'left', a);
     const loud = t.st.k === 'limit' || t.st.k === 'silent'; // it stands still, but nothing failed
