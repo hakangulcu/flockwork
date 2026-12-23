@@ -45,8 +45,17 @@ it('says what came out, not where it lies: a row of only a place is skipped, and
     ['**Prices** (`src/pages/price.js`)', 'Prices (src/pages/price.js)'],
     ['**Prices** (12/14)\n\nMore below.', 'Prices (12/14)'],
     ['**All 12 tests pass.**\n\nMore below.', 'All 12 tests pass.'],
+    ['**All 12 tests pass.** (`test/cart.ts`)\n\nMore below.', 'All 12 tests pass. (test/cart.ts)'],
     ['**Verdict: approve**\n\nMore below.', 'approve'],
     ['**Blocked**\n\nMore below.', 'Blocked'],
+    // A verdict is none in any title, in English and in Turkish.
+    ['**Verdict: approve the code. The table has wrong values, so correct it.**\n\n1. Row 3.', 'approve the code. The table has wrong values, so correct it.'],
+    ['## Verdict: approve\n\nMore below.', 'approve'],
+    ['## Verdict\n\n**Request changes**\n\nMore below.', 'Request changes'],
+    ['**Approved with two nits**\n\nMore below.', 'Approved with two nits'],
+    ['**Onaylandı**\n\nMore below.', 'Onaylandı'],
+    ['## Karar: onay\n\nMore below.', 'onay'],
+    ['**Approved orders**\n\nThe list shows them by date.', 'The list shows them by date.'],
     // Any other word, and it stays.
     [`Fixed: ${lib}/a.ts\n\nMore below.`, 'Fixed: a.ts'],
     [`Fixed (${lib}/a.ts)\n\nMore below.`, 'Fixed (a.ts)'],

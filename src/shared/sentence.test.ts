@@ -60,7 +60,19 @@ const ANSWERS: [string, string, string | null][] = [
   ['a sign that it failed', '- ❌ All tests pass in Safari on the phone', '❌ All tests pass in Safari on the phone'],
   ['struck out', '~~All shops have a country now.~~ Two shops still have no country.', 'Two shops still have no country.'],
   ['a short one, then what is not done', 'The PR is open.\n\n**Not done:**\n- The filter for the price list', 'The PR is open. Not done: The filter for the price list'],
-  ['a line and signs only', '---\n\n***\n\n🎉', null],
+  // A verdict at the start is always in it, also when it stands in a title.
+  ['a verdict in bold and what to do about it, then a list', '**Verdict: approve the code and tests. The coder\'s before/after table has wrong "before" values, so correct it before relying on it.**\n\n1. The table names the wrong file in row 3.', 'Verdict: approve the code and tests. The coder\'s before/after table has wrong "before" values, so correct it before relying on it.'],
+  ['a verdict in one word, then more in the same paragraph', '**Approved.** Two nits below.\n\n- The table names the wrong file.', 'Approved. Two nits below.'],
+  ['a verdict in one word as a title over a list', 'Here is my review.\n\n**Approved**\n- The table names the wrong file.', 'Approved. The table names the wrong file.'],
+  ['a verdict as a title over a paragraph', '# Review\n\n## Verdict: approve\n\nThe table names the wrong file.', 'Verdict: approve. The table names the wrong file.'],
+  ['a verdict in front of what to repair', '**Approved. Repair these two first:**\n- The table names the wrong file.', 'Approved. Repair these two first'],
+  ['a refusal with its sign', '❌ Rejected. The discount is counted twice.', '❌ Rejected. The discount is counted twice.'],
+  ['how it ended, as a title over a paragraph', '**Blocked**\n\nThe push needs your login.', 'Blocked. The push needs your login.'],
+  ['how it ended, as a title over a list', '**Failed**\n- The filter for the price list', 'Failed: The filter for the price list'],
+  ['a verdict in Turkish', '**Karar: onay. Tablodaki eski değerler yanlış, önce onları düzelt.**\n\n1. Üçüncü satırda yanlış dosya var.', 'Karar: onay. Tablodaki eski değerler yanlış, önce onları düzelt.'],
+  ['a verdict in one word, Turkish', '**Onay**\n\nTabloda iki yanlış değer var.', 'Onay. Tabloda iki yanlış değer var.'],
+  ['a title that only has the word in it', '## Approved orders\n\nThe list shows them by date.', 'The list shows them by date.'],
+  ['a line and signs only', '---\n\n***\n\n**...**\n\n🎉', null],
   ['nothing', '  \n ', null],
 ];
 

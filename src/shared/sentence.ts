@@ -13,6 +13,7 @@ interface Block {
   text: string;
   item?: true;
   under?: Block;
+  says?: true; // a title that says what came out
 }
 
 const FENCE = /^\s*(`{3,}|~{3,})/;
@@ -51,7 +52,7 @@ function blocksOf(text: string, read = READ): Block[] {
       open = null;
     } else if (!open && !list && /^(?: {4}|\t)/.test(line)) continue; // code
     else if (/^\s{0,3}#{1,6}\s/.test(line) || /^\s*(\*\*|__)[^*_]+\1:?\s*$/.test(line)) {
-      out.push((title = { kind: 'heading', text: line.replace(/^\s*#+\s+|\s+#+\s*$/g, '') }));
+      out.push((title = { kind: 'heading', text: line.replace(/^\s*#+\s+|\s+#+\s*$/g, ''), ...(titleSays(line) ? { says: true } : {}) }));
       [open, intro, list, points] = [null, undefined, false, []];
     } else if (OPEN_ITEM.test(line)) {
       open = { kind: 'text', text: '' }; // with the lines that go on from it
@@ -128,14 +129,18 @@ export function sentencesIn(text: string): string[] {
 }
 
 const lower = (s: string) => s.replace(/İ/g, 'i').toLowerCase().replace(/[’‘]/g, "'");
+const unsigned = (s: string) => s.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]+/gu, '').trim();
 const wordsIn = (s: string): string[] => s.match(/[\p{L}\p{N}][\p{L}\p{N}'’./_-]*/gu) ?? [];
 
 // Whole sentences that only say that it heard, agrees or is glad.
 const NOTHING =
   /^(?:(?:ok|okay|oh|ah|hi|hello|hey|sure|great|perfect|nice|good|excellent|awesome|understood|got it|noted|right|thanks|thank you|of course|absolutely|sounds good|looks good|makes sense|will do|on it|agreed|exactly|correct|you're (?:absolutely |completely )?right|good (?:question|point|catch|idea|news)|great (?:question|point|catch|idea|news)|my (?:mistake|bad)|sorry(?: about that| for that)?|tamam(?:dır)?|peki|anladım|anlaşıldı|harika|süper|mükemmel|güzel|selam|merhaba|teşekkürler|teşekkür ederim|sağ ol|tabii(?: ki)?|elbette|haklısın(?:ız)?|doğru|kesinlikle|iyi (?:soru|fikir|nokta|haber)|güzel (?:soru|fikir)|çok iyi|özür dilerim|kusura bakma(?:yın)?)[\s,!.…:-]*)+$/;
+// What a review comes to, in one word.
+const JUDGED = String.raw`approved?|lgtm|rejected?|onay(?:l[ıi]|land[ıi]|lanmad[ıi]|l[ıi]yorum|lam[ıi]yorum)?|reddedildi|reddediyorum|kabul|uygun`;
 // Short, and still the answer itself: yes or no, done or not.
-const VERDICT =
-  /^(?:(?:no|nope|yes|yep|yeah|not yet|never|none|nothing|failed|fails|failing|broken|blocked|red|green|done|all done|fixed|finished|ready|merged|pushed|impossible|unfortunately|evet|hayır|yok|var|değil|henüz(?: değil)?|daha değil|olmadı|olmaz|olmuyor|oldu|olur|bitti|bitmedi|tamamlandı|hazır|başarısız|bozuk|kırık|yapamadım|maalesef|hiçbiri|kırmızı|yeşil)[\s,!.…:-]*)+$/;
+const VERDICT = new RegExp(
+  String.raw`^(?:(?:${JUDGED}|pass|passed|fail|no|nope|yes|yep|yeah|not yet|never|none|nothing|failed|fails|failing|broken|blocked|red|green|done|all done|fixed|finished|ready|merged|pushed|impossible|unfortunately|evet|hayır|yok|var|değil|henüz|daha değil|olmadı|olmaz|olmuyor|oldu|olur|bitti|bitmedi|tamamlandı|hazır|başarısız|bozuk|kırık|yapamadım|maalesef|hiçbiri|kırmızı|yeşil)[\s,!.…:-]*)+$`,
+);
 // One word that is a whole sentence: "Birleştirildi.", "Yapılamadı.", "Çalışmıyor."
 const TURKISH_VERB = /^\p{L}{3,}(?:[dt][ıiuü](?:k|m|lar|ler)?|[ıiuü]yor(?:um|uz|lar)?|m[ae]z|m[ıiuü]ş)[.!…]*$/u;
 // It says what comes next in the text or in the work, and not yet what there is.
@@ -147,10 +152,26 @@ const ANNOUNCES = [
 ];
 const ASKS_FIRST = /^(?:what|how|why|where|which|ne|neler|nasıl|neden|niye|nerede)(?:\s|$)/;
 
+// What only names the answer, before it: "Verdict: approve".
+export const LABEL = /^(?:answer|result|summary|report|findings|conclusion|(?:final |overall )?verdict|outcome|cevap|sonuç|özet|rapor|karar)\s*[.:](?:\s+|$)/iu;
+const VERDICT_LABEL = /^(?:(?:final |overall )?verdict|karar)(?:\s*[.:–—]|\s+-)\s*\S/iu;
+const JUDGES = new RegExp(String.raw`^(?:${JUDGED}|(?:not|not yet|conditionally) approved|request(?:ing)? changes|changes (?:requested|required)|needs (?:changes|work)|onay (?:var|yok|verildi|verilmedi)|kabul (?:edildi|edilmedi)|uygun değil|değişiklik (?:gerekli|gerekiyor|istiyorum))(?=\s*(?:$|[.,:;!…(–—]|-\s|(?:with|but|once|after|if|pending|provided|subject|ama|ancak|fakat|şart[ıi]yla|koşuluyla)(?!\p{L})))`, 'u');
+const ONLY_ENDED = /^(?:yes|no|done|blocked|failed|passed|evet|hay[ıi]r|bitti|engellendi|başar[ıi]s[ıi]z|geçti)\s*:?$/u;
+
+// Does a title say what came out, and not only what stands below it? A verdict does. So does one in bold without "#" that is a
+// whole sentence, has words behind a LABEL, or is only the answer itself: "Blocked".
+export function titleSays(row: string): boolean {
+  const said = plain(row.replace(/^\s*#+\s+|\s+#+\s*$/g, ''));
+  const words = said.replace(LABEL, '');
+  if (!words) return false;
+  if (VERDICT_LABEL.test(said) || JUDGES.test(unsigned(lower(words)))) return true;
+  return !/^\s*#/.test(row) && (words !== said || /[.?!]$/.test(said) || ONLY_ENDED.test(lower(said)));
+}
+
 type Kind = 'tells' | 'verdict' | 'word' | 'heard' | 'announces';
 
 function kindOf(sentence: string): Kind {
-  const s = lower(sentence.length > 300 ? `${sentence.slice(0, 300)}…` : sentence).trim();
+  const s = unsigned(lower(sentence.length > 300 ? `${sentence.slice(0, 300)}…` : sentence));
   const words = wordsIn(s);
   if (VERDICT.test(s) && !sentence.endsWith(':')) return 'verdict';
   if (NOTHING.test(s)) return 'heard';
@@ -187,9 +208,22 @@ export interface Found {
   kind: Kind;
 }
 
+// A title that says what came out, before any text that tells something, is itself the first text. Not a question, and not one
+// that its list goes on from: "Failed: The filter".
+function verdictFirst(blocks: (Block & { sentences: string[] })[]): void {
+  const first = blocks.findIndex((b) => b.kind === 'text' && b.sentences.some(tells));
+  const title = blocks.slice(0, first < 0 ? undefined : first).find((b) => b.says && b.sentences.length && !/[?？]$/.test(b.sentences.at(-1)!));
+  if (!title) return;
+  const goesOn = title.sentences.length === 1 && (COLON.test(title.text) || ONLY_ENDED.test(lower(title.sentences[0]!)));
+  if (goesOn && blocks[first]?.item && blocks[first].under === title) return;
+  title.kind = 'text';
+  title.sentences.push(title.sentences.pop()!.replace(COLON, ''));
+}
+
 // Null: no sentence in it, as in a text that is only code or a table. headings: of an order, whose title names it.
 export function sentenceOf(text: string, headings = false): Found | null {
-  const blocks = blocksOf(text).map((b) => ({ ...b, sentences: sentencesIn(plain(b.text)).filter((s) => /[\p{L}\p{N}]/u.test(s)) }));
+  const blocks = blocksOf(text).map((b) => Object.assign(b, { sentences: sentencesIn(plain(b.text)).filter((s) => /[\p{L}\p{N}]/u.test(s)) }));
+  if (!headings) verdictFirst(blocks);
   const done = (s: string) => short(s.replace(/\s*[:：]$/, ''));
   const texts = blocks.filter((b) => b.kind === 'text' && b.sentences.length);
   const titles = blocks.filter((b) => b.kind === 'heading');
@@ -202,7 +236,7 @@ export function sentenceOf(text: string, headings = false): Found | null {
       for (; n < b.sentences.length && out.length < (headings ? LITTLE : ROOM) && !out.endsWith(':') && out.length + b.sentences[n]!.length < LONGEST && tells(b.sentences[n]!); n++) out += ` ${b.sentences[n]}`;
       const next = out.length < LITTLE && !headings && b.kind === 'text' && !out.endsWith(':') ? texts[texts.indexOf(b) + 1] : undefined;
       if (headings) return { text: done(out), kind: 'tells' };
-      const more = next && tells(next.sentences[0]!) && next.sentences[0]!.length < LONGEST / 2 ? ` ${withLead(next, done(next.sentences[0]!))}` : '';
+      const more = next && tells(next.sentences[0]!) && next.sentences[0]!.length < LONGEST / 2 ? ` ${next.under === b ? done(next.sentences[0]!) : withLead(next, done(next.sentences[0]!))}` : '';
       const all = n - i === 1 && !more ? kindOf(out) : 'tells';
       return { text: short(`${withLead(b, done(out))}${more && !/[.!?…]$/.test(out) ? '.' : ''}${more}`), kind: b.under && all === 'verdict' ? 'tells' : all };
     }
