@@ -165,9 +165,11 @@ async function screen() {
     dialog = null;
     if (how === 'limit') await hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your limit" });
     else if (how === 'fable_limit') {
+      // A day that is always ahead: once a reset has passed, the app rightly names its own next try instead.
+      const day = new Date(Date.now() + 2 * 86400_000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
       await hook('StopFailure', {
         error: 'rate_limit',
-        last_assistant_message: "You've hit your Fable limit · resets Dec 23 at 4pm (Europe/Brussels). Switch to another model to continue.",
+        last_assistant_message: `You've hit your Fable limit · resets ${day} at 4pm (UTC). Switch to another model to continue.`,
       });
     } else if (how === 'error') {
       await hook('StopFailure', { error: 'unknown', last_assistant_message: 'API Error: 400' });

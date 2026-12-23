@@ -731,10 +731,13 @@ it('at a single-model limit on a screen the account stays free and switching mod
   await send('FABLE_LIMIT');
   await h.waitFor(() => h.chat('A').state === 'account_limit', 'the fable limit');
   expect(h.chat('A').limitModel).toBe('fable');
-  expect(h.chat('A').limitResetsAt).toMatch(/^\d{4}-12-23T15:00:00\.000Z$/);
+  // The moment that Claude named, two days ahead at 4 pm; not a next try of the app's own.
+  const resetsAt = h.chat('A').limitResetsAt!;
+  expect(resetsAt).toMatch(/T16:00:00\.000Z$/);
+  expect(Date.parse(resetsAt)).toBeGreaterThan(Date.now());
   const accLim = h.engine.snapshot().limits.find((l) => l.accountId === h.chat('A').accountId);
   expect(accLim?.blockedUntil ?? null).toBeNull();
-  expect(accLim?.models?.fable?.blockedUntil).toMatch(/^\d{4}-12-23T15:00:00\.000Z$/);
+  expect(accLim?.models?.fable?.blockedUntil).toBe(resetsAt);
   // One-click switch to another model on the same account restarts the screen CLI on opus and runs the waiting prompt.
   await h.cmd({ type: 'set_model', chatId: h.chat('A').id, model: 'opus', resume: true });
   await answered('done: FABLE_LIMIT');
