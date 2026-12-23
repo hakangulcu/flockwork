@@ -1,0 +1,330 @@
+[
+  {
+    "shop": "shop-de",
+    "reason": "\"1.204,50\" is not an amount",
+    "order": {
+      "number": "DE-20418",
+      "placedAt": "2026-12-21T08:00:40.000Z",
+      "customer": {
+        "name": "Ida Holm",
+        "email": "ida.holm@example.com",
+        "city": "Bremen"
+      },
+      "lines": [
+        {
+          "sku": "SOFA-LUND",
+          "quantity": 1,
+          "price": "1.204,50"
+        }
+      ],
+      "discount": "50,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"49,00\" is not an amount",
+    "order": {
+      "number": "DE-20419",
+      "placedAt": "2026-12-21T09:00:05.000Z",
+      "customer": {
+        "name": "Jan Keller",
+        "email": "jan.keller@example.com",
+        "city": "Aachen"
+      },
+      "lines": [
+        {
+          "sku": "LAMP-ALVA",
+          "quantity": 2,
+          "price": "49,00"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "4,95"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"1.049,00\" is not an amount",
+    "order": {
+      "number": "DE-20420",
+      "placedAt": "2026-12-21T10:00:23.000Z",
+      "customer": {
+        "name": "Greta Sommer",
+        "email": "greta.sommer@example.com",
+        "city": "Leipzig"
+      },
+      "lines": [
+        {
+          "sku": "SIDEBOARD-OAK",
+          "quantity": 1,
+          "price": "1.049,00"
+        },
+        {
+          "sku": "MUG-BLUE",
+          "quantity": 4,
+          "price": "17,50"
+        }
+      ],
+      "discount": "50,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"89,95\" is not an amount",
+    "order": {
+      "number": "DE-20421",
+      "placedAt": "2026-12-21T11:00:21.000Z",
+      "customer": {
+        "name": "Paul Brandt",
+        "email": "paul.brandt@example.com",
+        "city": "Kassel"
+      },
+      "lines": [
+        {
+          "sku": "BLANKET-NORA",
+          "quantity": 1,
+          "price": "89,95"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "4,95"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"749,00\" is not an amount",
+    "order": {
+      "number": "DE-20422",
+      "placedAt": "2026-12-21T12:00:40.000Z",
+      "customer": {
+        "name": "Lena Vogt",
+        "email": "lena.vogt@example.com",
+        "city": "Bonn"
+      },
+      "lines": [
+        {
+          "sku": "TABLE-ASH",
+          "quantity": 1,
+          "price": "749,00"
+        },
+        {
+          "sku": "CHAIR-FJORD",
+          "quantity": 4,
+          "price": "139,50"
+        }
+      ],
+      "discount": "50,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"129,00\" is not an amount",
+    "order": {
+      "number": "DE-20423",
+      "placedAt": "2026-12-21T13:00:41.000Z",
+      "customer": {
+        "name": "Felix Arndt",
+        "email": "felix.arndt@example.com",
+        "city": "Mainz"
+      },
+      "lines": [
+        {
+          "sku": "SHELF-OAK",
+          "quantity": 1,
+          "price": "129,00"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "4,95"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"17,50\" is not an amount",
+    "order": {
+      "number": "DE-20424",
+      "placedAt": "2026-12-21T14:00:27.000Z",
+      "customer": {
+        "name": "Nele Hartwig",
+        "email": "nele.hartwig@example.com",
+        "city": "Kiel"
+      },
+      "lines": [
+        {
+          "sku": "MUG-BLUE",
+          "quantity": 6,
+          "price": "17,50"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "4,95"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"1.204,50\" is not an amount",
+    "order": {
+      "number": "DE-20425",
+      "placedAt": "2026-12-21T15:00:13.000Z",
+      "customer": {
+        "name": "Ida Holm",
+        "email": "ida.holm@example.com",
+        "city": "Bremen"
+      },
+      "lines": [
+        {
+          "sku": "SOFA-LUND",
+          "quantity": 1,
+          "price": "1.204,50"
+        },
+        {
+          "sku": "BLANKET-NORA",
+          "quantity": 1,
+          "price": "89,95"
+        }
+      ],
+      "discount": "50,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"139,50\" is not an amount",
+    "order": {
+      "number": "DE-20426",
+      "placedAt": "2026-12-21T16:00:49.000Z",
+      "customer": {
+        "name": "Jan Keller",
+        "email": "jan.keller@example.com",
+        "city": "Aachen"
+      },
+      "lines": [
+        {
+          "sku": "CHAIR-FJORD",
+          "quantity": 2,
+          "price": "139,50"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"49,00\" is not an amount",
+    "order": {
+      "number": "DE-20427",
+      "placedAt": "2026-12-21T17:00:48.000Z",
+      "customer": {
+        "name": "Greta Sommer",
+        "email": "greta.sommer@example.com",
+        "city": "Leipzig"
+      },
+      "lines": [
+        {
+          "sku": "LAMP-ALVA",
+          "quantity": 1,
+          "price": "49,00"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "4,95"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"1.049,00\" is not an amount",
+    "order": {
+      "number": "DE-20428",
+      "placedAt": "2026-12-21T18:00:34.000Z",
+      "customer": {
+        "name": "Paul Brandt",
+        "email": "paul.brandt@example.com",
+        "city": "Kassel"
+      },
+      "lines": [
+        {
+          "sku": "SIDEBOARD-OAK",
+          "quantity": 1,
+          "price": "1.049,00"
+        }
+      ],
+      "discount": "50,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"1.204,50\" is not an amount",
+    "order": {
+      "number": "DE-20429",
+      "placedAt": "2026-12-21T19:00:43.000Z",
+      "customer": {
+        "name": "Lena Vogt",
+        "email": "lena.vogt@example.com",
+        "city": "Bonn"
+      },
+      "lines": [
+        {
+          "sku": "SOFA-LUND",
+          "quantity": 2,
+          "price": "1.204,50"
+        }
+      ],
+      "discount": "50,00",
+      "shipping": "0,00"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"17,50\" is not an amount",
+    "order": {
+      "number": "DE-20430",
+      "placedAt": "2026-12-21T20:00:05.000Z",
+      "customer": {
+        "name": "Felix Arndt",
+        "email": "felix.arndt@example.com",
+        "city": "Mainz"
+      },
+      "lines": [
+        {
+          "sku": "MUG-BLUE",
+          "quantity": 2,
+          "price": "17,50"
+        },
+        {
+          "sku": "LAMP-ALVA",
+          "quantity": 1,
+          "price": "49,00"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "4,95"
+    }
+  },
+  {
+    "shop": "shop-de",
+    "reason": "\"129,00\" is not an amount",
+    "order": {
+      "number": "DE-20431",
+      "placedAt": "2026-12-21T21:00:06.000Z",
+      "customer": {
+        "name": "Nele Hartwig",
+        "email": "nele.hartwig@example.com",
+        "city": "Kiel"
+      },
+      "lines": [
+        {
+          "sku": "SHELF-OAK",
+          "quantity": 2,
+          "price": "129,00"
+        }
+      ],
+      "discount": "0,00",
+      "shipping": "0,00"
+    }
+  }
+]

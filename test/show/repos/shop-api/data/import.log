@@ -1,0 +1,30 @@
+2026-12-20 02:00:01 INFO  nightly import started, 2 files
+2026-12-20 02:00:02 INFO  shop-nl: 41 orders received
+2026-12-20 02:00:03 INFO  shop-be: 27 orders received
+2026-12-20 02:00:03 INFO  nightly import done: 68 imported, 0 left out
+2026-12-21 02:00:01 INFO  nightly import started, 2 files
+2026-12-21 02:00:01 INFO  shop-nl: 47 orders received
+2026-12-21 02:00:02 INFO  shop-nl: NL-70351 is here already, skipped
+2026-12-21 02:00:02 INFO  shop-be: 22 orders received
+2026-12-21 02:00:03 INFO  nightly import done: 68 imported, 0 left out
+2026-12-22 02:00:01 INFO  nightly import started, 3 files
+2026-12-22 02:00:01 INFO  shop-nl: 38 orders received
+2026-12-22 02:00:02 INFO  shop-be: 31 orders received
+2026-12-22 02:00:02 INFO  shop-be: BE-30169 is here already, skipped
+2026-12-22 02:00:03 INFO  shop-be: BE-30170 is here already, skipped
+2026-12-22 02:00:03 INFO  shop-de: 14 orders received
+2026-12-22 02:00:03 WARN  shop-de: DE-20418 left out: "1.204,50" is not an amount
+2026-12-22 02:00:04 WARN  shop-de: DE-20419 left out: "49,00" is not an amount
+2026-12-22 02:00:05 WARN  shop-de: DE-20420 left out: "1.049,00" is not an amount
+2026-12-22 02:00:06 WARN  shop-de: DE-20421 left out: "89,95" is not an amount
+2026-12-22 02:00:06 WARN  shop-de: DE-20422 left out: "749,00" is not an amount
+2026-12-22 02:00:07 WARN  shop-de: DE-20423 left out: "129,00" is not an amount
+2026-12-22 02:00:07 WARN  shop-de: DE-20424 left out: "17,50" is not an amount
+2026-12-22 02:00:08 WARN  shop-de: DE-20425 left out: "1.204,50" is not an amount
+2026-12-22 02:00:08 WARN  shop-de: DE-20426 left out: "139,50" is not an amount
+2026-12-22 02:00:09 WARN  shop-de: DE-20427 left out: "49,00" is not an amount
+2026-12-22 02:00:09 WARN  shop-de: DE-20428 left out: "1.049,00" is not an amount
+2026-12-22 02:00:10 WARN  shop-de: DE-20429 left out: "1.204,50" is not an amount
+2026-12-22 02:00:10 WARN  shop-de: DE-20430 left out: "17,50" is not an amount
+2026-12-22 02:00:10 WARN  shop-de: DE-20431 left out: "129,00" is not an amount
+2026-12-22 02:00:11 WARN  nightly import done: 67 imported, 14 left out

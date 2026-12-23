@@ -1,0 +1,14 @@
+{
+  "name": "web-shop",
+  "version": "3.2.0",
+  "private": true,
+  "description": "The pages of the online shop, made on the server.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  }
+}

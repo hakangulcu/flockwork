@@ -91,6 +91,16 @@ export function table(rows: string[][]): string {
 }
 export const number = (n: number): string => n.toLocaleString('en-US');
 
+// What the chats of each account took, by the CLIs' files.
+export const accountTable = (all: { name: string; sessions: FileSession[]; limits: string }[]): string =>
+  table([
+    ['Account', 'Chats', 'Turns', 'Subagents', 'Tokens read', 'Read again', 'Written', 'Limits used'],
+    ...all.map(({ name, sessions, limits }) => {
+      const t = total(sessions.flatMap((s) => s.spent.map((x) => x.tokens)));
+      return [name, ...[sessions.filter((s) => s.prompts.length).length, sessions.flatMap((s) => [...s.prompts, ...s.wakes]).length, sessions.reduce((n, s) => n + s.agents.length, 0), t.fresh, t.cached, t.out].map(number), limits];
+    }),
+  ]);
+
 export function caseTable(all: CaseResult[]): string {
   return table([
     ['Case', 'Passed', 'Turns', 'Woken', 'Tokens read', 'Read again', 'Written', 'Seconds', ''],
@@ -118,7 +128,7 @@ export const localTime = (at: string): string => new Date(at).toLocaleString('sv
 export const faultLine = (f: Fault): string => `${f.kind.toUpperCase()}: ${f.what}, chat "${f.chat}", ${localTime(f.at)}${f.order ? `, order ${f.order}` : ''}\n    ${f.proof}`;
 
 // The files that the CLIs keep of this run's chats. Nothing here removes them.
-export function leftOnDisk({ sessions }: Truth): string[] {
+export function leftOnDisk({ sessions }: Pick<Truth, 'sessions'>): string[] {
   return sessions.flatMap((s) => {
     if (s.provider === 'claude') return [s.file, ...(s.agents.length ? [s.file.replace(/\.jsonl$/, '')] : [])];
     return [s.sessionId, ...s.agents.map((a) => a.id)].flatMap((id) => [path.join(s.root, 'brain', id), path.join(s.root, 'conversations', `${id}.db`), path.join(s.root, 'presence', `${id}.lock`)]);

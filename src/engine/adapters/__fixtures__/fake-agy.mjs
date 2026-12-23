@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import * as acp from '@agentclientprotocol/sdk';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { agyAgents, agySessions, follow, ordersOf, shell, spent } from './fake-orders.mjs';
+import { agyAgents, agySessions, follow, ordersOf, shell, sleep, spent } from './fake-orders.mjs';
 
 const [scenarioPath, ...rawArgs] = process.argv.slice(2);
 const baseScenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
@@ -188,6 +188,7 @@ async function obey(order, text, sessionId, client) {
       }),
     command: (line) => uses('run_command', { CommandLine: line }, () => shell(line).then(({ code, out }) => ({ out, ok: code === 0 }))),
     write: (file, content) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: content }, async () => (fs.writeFileSync(file, content), { out: 'ok', ok: true })),
+    read: (file) => uses('view_file', { AbsolutePath: path.join(process.cwd(), file) }, async () => (await sleep(800 + Math.random() * 800), { out: fs.readFileSync(file, 'utf8'), ok: true })),
     agents: async (jobs) => {
       const calls = jobs.map((job) => ({ toolCallId: randomUUID(), name: 'invoke_subagent', title: 'invoke_subagent', rawInput: { Prompt: job.prompt, Role: job.name, TypeName: 'self' } }));
       for (const c of calls) await tell({ sessionUpdate: 'tool_call', ...c, status: 'in_progress' });

@@ -14,15 +14,18 @@ export interface FakeMac {
   home: string;
   accountsFile: string;
   bin: string;
+  ordersFile: string; // what its CLIs do (fake-orders.mjs)
   setOrders(orders: Order[]): void;
 }
 
-export function makeFakeMac(dir: string): FakeMac {
+// names: of the two Claude accounts. claude: more for the scenario of its `claude`.
+export function makeFakeMac(dir: string, names = ['Claude One', 'Claude Two'], more: Record<string, unknown> = {}): FakeMac {
   const at = (...p: string[]) => path.join(dir, ...p);
   for (const d of ['bin', 'fake', '.claude', '.claude-second', '.gemini']) fs.mkdirSync(at(d), { recursive: true });
   const common = { orders: at('fake/orders.json'), record: at('fake/record.jsonl'), trust: true };
   const claude = {
     ...common,
+    ...more,
     version: '2.1.354',
     authStatus: { loggedIn: true, authMethod: 'claude.ai', email: 'someone@example.com', subscriptionType: 'max' },
     init: { models: [{ value: 'haiku', displayName: 'Haiku', description: 'Haiku 5.5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] }] },
@@ -42,11 +45,12 @@ export function makeFakeMac(dir: string): FakeMac {
   }
   fs.writeFileSync(common.orders, '{}');
   const accountsFile = at('fake/accounts.json');
-  fs.writeFileSync(accountsFile, JSON.stringify([{ name: 'Claude One', provider: 'claude', configDir: null }, { name: 'Claude Two', provider: 'claude', configDir: at('.claude-second') }, { name: 'Gemini', provider: 'gemini', configDir: null }]));
+  fs.writeFileSync(accountsFile, JSON.stringify([{ name: names[0], provider: 'claude', configDir: null }, { name: names[1], provider: 'claude', configDir: at('.claude-second') }, { name: 'Gemini', provider: 'gemini', configDir: null }]));
   return {
     home: dir,
     accountsFile,
     bin: at('bin'),
+    ordersFile: common.orders,
     // As a real model may, two leave out what they have to do, until they are told once more.
     setOrders: (orders) => fs.writeFileSync(common.orders, JSON.stringify(Object.fromEntries(orders.map(({ id, does, says }) => [id, { does: LEFT_OUT.includes(id) ? [] : does, says }])))),
   };

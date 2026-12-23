@@ -48,6 +48,14 @@ export interface Repo {
   path: string;
 }
 
+// Makes a repository of this folder, on main, with all that is in it as its first commit.
+export function firstCommit(at: string, settings: string[], message = 'Start'): void {
+  const git = (...args: string[]) => execFileSync('git', [...settings.flatMap((s) => ['-c', s]), ...args], { cwd: at, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-q', '-m', message);
+}
+
 export function makeRepos(dir: string): Record<RepoKey, Repo> {
   const make = (key: RepoKey): Repo => {
     const at = path.join(dir, key);
@@ -55,10 +63,7 @@ export function makeRepos(dir: string): Record<RepoKey, Repo> {
       fs.mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
       fs.writeFileSync(path.join(at, file), text);
     }
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Real test', '-c', 'user.email=real-test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: at, stdio: 'pipe' });
-    git('init', '-q', '-b', 'main');
-    git('add', '.');
-    git('commit', '-q', '-m', 'Start');
+    firstCommit(at, ['user.name=Real test', 'user.email=real-test@example.com', 'commit.gpgsign=false']);
     return { name: CONTENT[key].name, path: at };
   };
   return { lib: make('lib'), texts: make('texts'), tool: make('tool') };

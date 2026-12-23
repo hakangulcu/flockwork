@@ -3,7 +3,9 @@
 // The file: { "<id>": { does: [step, ...], says: the reply } }. A step is { ask: { chat, message } }, { askMany: [{ chat, message },
 // ...] }, { open: { name, account, model, effort?, purpose } }, { agents: [{ name, prompt, agents?, waits?, reads? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
 // the background; reads: the files that one of agy's reads), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
-// or { write: { file, text } }.
+// { write: { file, text } }, { read: file } or { question: the input of AskUserQuestion }. An ask and an open can have a reason and a summary of their own.
+// test/show/: an order with `phrase` is found by a line that begins with that, instead of a number; several in one prompt are done
+// one after the other. An agent can have `seconds` (so long it works), `runs` (a command) and `says` (its report).
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -14,10 +16,21 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function ordersOf(scenario) {
   const orders = scenario.orders ? JSON.parse(fs.readFileSync(scenario.orders, 'utf8')) : {};
-  return (text) => orders[/^Order ([A-Z]\d+)\./m.exec(text)?.[1]]; // in the middle of a line, a note or another order quotes one
+  const byPhrase = Object.values(orders).filter((o) => o.phrase);
+  const phrased = (text) => {
+    const at = (o) => (text.startsWith(o.phrase) ? 0 : text.indexOf(`\n${o.phrase}`));
+    // A question that came in the middle of a turn says with which call it is answered; any other has the reply for its answer.
+    const answers = (o) => {
+      const [, chat, ticket] = /^[^]*?\n\n\[From the app\] This question came [^\n]*?with tell\(chat: "([^"]+)", ticket: "([^"]+)"/.exec(text.slice(at(o)).split('\n[From chat ')[0]) ?? [];
+      return ticket ? { does: [...o.does, { tell: { chat, ticket, message: o.says, summary: `${o.says.split(/[.;] /)[0]}.` } }], says: 'The question is answered.' } : o;
+    };
+    const found = byPhrase.filter((o) => at(o) >= 0).map(answers);
+    return found.length > 1 ? { does: found.flatMap((o) => o.does), says: found.map((o) => o.says).join('\n') } : found[0];
+  };
+  return (text) => orders[/^Order ([A-Z]\d+)\./m.exec(text)?.[1]] ?? phrased(text); // in the middle of a line, a note or another order quotes one
 }
 
-// cli: { tool(name, input): the text of the app's tool, agents(jobs): true if they go on in the background, command(line), write(file, text) }
+// cli: { tool(name, input): the text of the app's tool, agents(jobs): true if they go on in the background, command(line), write(file, text), read(file), question(input) }
 export async function follow(order, cli, orderIn) {
   const call = async (name, input) => {
     let text = await cli.tool(name, input);
@@ -27,13 +40,16 @@ export async function follow(order, cli, orderIn) {
     }
   };
   for (const step of order.does) {
-    if (step.open) await call('open_chat', { ...step.open, reason: 'The user asked for it.', summary: `Opens ${step.open.name}` });
-    if (step.ask) await call('ask', { ...step.ask, ...why });
+    if (step.open) await call('open_chat', { reason: 'The user asked for it.', summary: `Opens ${step.open.name}`, ...step.open });
+    if (step.ask) await call('ask', { ...why, ...step.ask });
+    if (step.tell) await call('tell', { ...why, ...step.tell });
     if (step.askMany) await call('ask_many', { asks: step.askMany.map((a) => ({ ...a, ...why })) });
     if (step.agents && (await cli.agents(step.agents)) === true) return 'I wait for them.'; // it says the rest when they have reported
     if (step.interrupt) await cli.tool('interrupt', step.interrupt);
     if (step.thinks) await sleep(step.thinks);
     if (step.run) await cli.command(step.run);
+    if (step.read) await cli.read(step.read);
+    if (step.question) await cli.question(step.question);
     if (step.write) await cli.write(step.write.file, step.write.text);
   }
   return order.says;
@@ -94,16 +110,18 @@ export async function agyAgents(jobs, by, cliDir, log) {
   const works = async (id, job) => {
     const me = lines(id);
     me.told(job.prompt);
-    for (const file of job.reads ?? ['README.md']) {
+    const files = job.reads ?? ['README.md'];
+    for (const file of files) {
       me.calls('view_file', { AbsolutePath: path.join(process.cwd(), file) });
-      await sleep(200 + Math.random() * 300);
+      await sleep(job.seconds ? (job.seconds * 1000) / files.length : 200 + Math.random() * 300);
       me.gets('read');
     }
     if (job.agents) await agyAgents(job.agents, id, cliDir, log);
-    me.calls('send_message', { Message: `${job.name}: 12`, Recipient: by });
+    const report = job.says ?? `${job.name}: 12`;
+    me.calls('send_message', { Message: report, Recipient: by });
     me.gets('Message sent');
     me.says('told it');
-    parent.told(`<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${job.name}: 12\n</SYSTEM_MESSAGE>`);
+    parent.told(`<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${report}\n</SYSTEM_MESSAGE>`);
   };
   await Promise.all(
     jobs.map((job, i) => {

@@ -70,6 +70,6 @@ Projects, chats and settings are in `~/Library/Application Support/Orchestrator`
 - [How chats, tasks and git work](docs/chats-and-tasks.md)
 - [A record of the work, as files](docs/record.md)
 - [Company rules: limits that only an administrator can change](docs/company-rules.md)
-- For people who change the code: [the real test](docs/real-test.md), [the load test](docs/load-test.md), [does the engine still do the same?](docs/same.md), [Codex, switched off](docs/codex.md)
+- For people who change the code: [the real test](docs/real-test.md), [the show run](docs/show-run.md), [the load test](docs/load-test.md), [does the engine still do the same?](docs/same.md), [Codex, switched off](docs/codex.md)
 
 MIT licence, see [LICENSE](LICENSE).

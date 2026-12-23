@@ -1,0 +1,4 @@
+node_modules/
+coverage/
+# The log of the nightly import stays in the repository, so that support can read it.
+!data/import.log

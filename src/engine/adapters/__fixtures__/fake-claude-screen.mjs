@@ -29,7 +29,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { brokenAt, chooseTrust, follow, ordersOf, PRINT_MS, shell, sleep, trustedIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
-const isOrder = /^Order [A-Z]\d+\b/.test(args.at(-1) ?? '');
+const isOrder = /^Order [A-Z]\d+\b/.test(args.at(-1) ?? '') || !!ordersOf(JSON.parse(fs.readFileSync(scenarioPath, 'utf8')))(args.at(-1) ?? '');
 if ((args.includes('-p') && !isOrder) || args[0] === 'auth' || args[0] === '--version') await import('./fake-claude.mjs');
 else await screen();
 
@@ -103,7 +103,7 @@ async function screen() {
   const procStart = scenario.orders && execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim();
   const status = (s) => {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
-    const more = scenario.orders ? { cwd: process.cwd(), procStart, kind: 'interactive', entrypoint: prints ? 'sdk-cli' : 'cli', updatedAt: Date.now() } : {};
+    const more = scenario.orders ? { ...(arg('--name') && { name: arg('--name') }), cwd: process.cwd(), procStart, kind: 'interactive', entrypoint: prints ? 'sdk-cli' : 'cli', updatedAt: Date.now() } : {};
     fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s === 'idle' && scenario.shell && cost ? 'shell' : s, ...(bridge && { bridgeSessionId: bridge }), ...more }));
   };
   const draw = () => prints || process.stdout.write(`\r\x1b[K> ${line}`);
@@ -293,6 +293,15 @@ async function screen() {
         fs.writeFileSync(file, text);
         return { text: 'File created successfully' };
       }),
+    read: (file) => uses('Read', { file_path: path.join(process.cwd(), file) }, async () => (await sleep(800 + Math.random() * 800), { text: fs.readFileSync(file, 'utf8') })),
+    question: (input) =>
+      uses('AskUserQuestion', input, async () => {
+        status('waiting');
+        const answer = await hook('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: input });
+        status('busy');
+        const { behavior, updatedInput, message } = JSON.parse(answer).hookSpecificOutput.decision;
+        return behavior === 'allow' ? { text: `The user answered: ${JSON.stringify(updatedInput.answers)}`, response: updatedInput } : { text: message, isError: true };
+      }),
     agents: (jobs) => startAgents(jobs, null), // true: they go on behind the turn
   };
   // Agents that work side by side, and what they start; by: the agent whose they are.
@@ -355,9 +364,11 @@ async function screen() {
   }
   const handback = (me, text) => `<agent-message from="${me.agent_id}">\n[Subagent hand-back] The report follows:\n  ${text}\n</agent-message>`;
   async function agentWorks({ job }, me, meta, keep) {
-    await uses('Read', { file_path: path.join(process.cwd(), 'README.md') }, async () => (await sleep(300 + Math.random() * 700), { text: 'read' }), me);
+    const files = job.reads ?? ['README.md'];
+    for (const file of files) await uses('Read', { file_path: path.join(process.cwd(), file) }, async () => (await sleep(job.seconds ? (job.seconds * 1000) / files.length : 300 + Math.random() * 700), { text: 'read' }), me);
+    if (job.runs) await uses('Bash', { command: job.runs }, () => shell(job.runs).then(({ code, out }) => ({ text: out, isError: code !== 0 })), me);
     if (job.agents) await startAgents(job.agents, { ...me, depth: meta.spawnDepth });
-    const text = `${job.name}: 12`;
+    const text = job.says ?? `${job.name}: 12`;
     speaks([{ type: 'text', text }], me);
     await hook('SubagentStop', { ...me, last_assistant_message: text });
     keep({ ...meta, finished: true });
