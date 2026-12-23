@@ -15,7 +15,7 @@ import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, goTo, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, forHim, goTo, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
@@ -349,7 +349,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (h) {
         const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
         if (x < 40 || y < roof(m, h[1] * m.k + m.tx) + 40 || x > m.VW - 40 || y > m.VH - 100) {
-          byHand(m);
+          forHim(m);
           m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
         }
       }

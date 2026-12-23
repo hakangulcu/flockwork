@@ -20,6 +20,10 @@ export function part(s: Curve, u: number): Curve {
 
 // A card grows with its letters.
 export const half = (m: Model): number => (m.byName ? mix(m, 176, 212) / NAMES / 2 : (wide(m, 'card-w') / 2) * m.Z);
+export const hisX = (m: Model): number => m.hisX ?? m.him.x; // where he is drawn, and his lines start
+export const hisY = (m: Model): number => m.hisY ?? m.him.y;
+// Where his lines go to several chats: to more than three along a trunk.
+export const forkX = (m: Model, x = hisX(m)): number => x + m.v['him-r'][0]! + (m.roots.length > 3 ? 44 : 0);
 // Where a line comes in: the middle of its card, or higher when that is closed at the edge of the window.
 export const lineY = (c: Chat): number => c.shut?.enter ?? c.y;
 export const winged = (m: Model, c: Chat, side: 'L' | 'R'): boolean => c.ext[side] > half(m) + 5;
@@ -56,7 +60,7 @@ function fork(m: Model, px: number, py: number, c: Chat, early: boolean): Curve[
 }
 // From him to several chats goes one trunk along all of them, with a branch to each.
 function trunk(m: Model, c: Chat): Curve[] {
-  const [px, py, cy] = [m.him.x + m.v['him-r'][0]!, m.hisY ?? m.him.y, lineY(c)];
+  const [px, py, cy] = [hisX(m) + m.v['him-r'][0]!, hisY(m), lineY(c)];
   const line = (x0: number, y0: number, x1: number, y1: number): Curve => [x0, y0, lerp(x0, x1, 0.33), lerp(y0, y1, 0.33), lerp(x0, x1, 0.67), lerp(y0, y1, 0.67), x1, y1];
   const cl = c.x - half(m);
   if (Math.abs(cy - py) < 1) return [line(px, py, cl, py)];
@@ -172,7 +176,7 @@ function corners(m: Model, a: Chat, b: Chat, others: readonly Box[]): Way[] {
 // or in from above or below. off: out at the side that turns away from it.
 function beside(m: Model, y0: number, c: Chat, from: Chat | null, others: readonly Box[], names: readonly Box[], off = false): Way {
   const [H, cy] = [half(m), lineY(c)];
-  const [mid, wide1] = from ? [from.x, H] : [m.him.x, m.v['him-r'][0]!];
+  const [mid, wide1] = from ? [from.x, H] : [hisX(m), m.v['him-r'][0]!];
   // Where both stand below each other the line goes out and in at the right.
   const left = c.x + H < mid - wide1;
   const s = left === off ? 1 : -1;
@@ -224,7 +228,7 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
     return false;
   };
   if (!there.length || !way.some(meets)) return way;
-  return from ? around(m, lineY(from), c, from) : around(m, m.hisY ?? m.him.y, c, null);
+  return from ? around(m, lineY(from), c, from) : around(m, hisY(m), c, null);
 }
 
 // With something moved a way takes looking for. It is kept until something stands elsewhere.
@@ -245,10 +249,11 @@ function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
   return way ?? find();
 }
 
-export const leadCurves = (m: Model, c: Chat): Curve[] => kept(m, c.id, () => lead(m, c));
+// While he slides along the left edge his lines change with each move of the map, and nobody keeps them.
+export const leadCurves = (m: Model, c: Chat): Curve[] => (m.hisX !== null && !c.parent ? lead(m, c) : kept(m, c.id, () => lead(m, c)));
 function lead(m: Model, c: Chat): Curve[] {
-  const x = m.him.x + m.v['him-r'][0]!;
-  const [p, y] = [c.parent, c.parent ? lineY(c.parent) : (m.hisY ?? m.him.y)];
+  const x = hisX(m) + m.v['him-r'][0]!;
+  const [p, y] = [c.parent, c.parent ? lineY(c.parent) : hisY(m)];
   if (c.away && !m.byName) return around(m, y, c, p);
   return past(m, p ? fork(m, p.x + half(m), y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, y, c, true), c, p);
 }

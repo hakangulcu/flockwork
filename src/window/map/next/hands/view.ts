@@ -1,7 +1,7 @@
 // How the window goes along with his hands: near its edge the map moves on under what he holds, and when all goes back into the
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
-import { anew, byHand, pan } from '../wings/camera';
+import { anew, forHim, pan } from '../wings/camera';
 import { isCut, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
@@ -48,7 +48,7 @@ export function whole(m: Model, id: string, wide: number): void {
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.
 export function stay(m: Model, wide: number): void {
   if (m.byName) return; // there all of it is in the window
-  byHand(m);
+  forHim(m);
   const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);
   const [c] = [...m.chats].sort((a, b) => far(a) - far(b));

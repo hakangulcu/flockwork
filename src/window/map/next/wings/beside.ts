@@ -106,6 +106,22 @@ export function boxAt(line: Line, { u, side }: Spot, [w, h]: Size): Box {
   return [x0, y - h / 2, x0 + w, y + h / 2];
 }
 
+// Where a line comes in from outside: the first free place from that end inward for one of these sizes. back: that is its last end.
+export function fromEdge(line: Line, back: boolean, sizes: readonly Size[], there: There, seen: (b: Box) => boolean): (Spot & { form: number }) | null {
+  for (let i = 1; i < 50; i++) {
+    const u = back ? 1 - i / 50 : i / 50;
+    const [x, y] = along(line, u);
+    if (!seen([x, y, x, y])) continue;
+    for (const [form, size] of sizes.entries())
+      for (const side of SIDES) {
+        const box = boxAt(line, { u, side }, size);
+        if (Math.hypot(Math.max(box[0] - x, 0, x - box[2]), Math.max(box[1] - y, 0, y - box[3])) > NEAR || !seen(box)) continue;
+        if (!there.boxes.some((b) => over(b, box, AROUND)) && !meets(line, box, 8) && !there.lines.some((l) => meets(l, box, OTHER, line))) return { u, side, form };
+      }
+  }
+  return null;
+}
+
 export interface There {
   boxes: readonly Box[]; // cards, words, rooms of others
   lines: readonly Line[]; // not its own
