@@ -2882,6 +2882,46 @@ it('also on a map where he moved nothing the talk of two chats goes around the n
   }
 });
 
+// Pairs of a talk and another line that lie on each other, or side by side closer than 11, for more than 24. The line of a talk with
+// one's own lead is the line of that lead.
+const together = (m: Model, less = 11): string[] => {
+  const led = m.chats.filter((c) => (c.parent || c.his) && c.vis > 0.3).map((c) => [c.parent ? `${c.parent.id}>${c.id}` : `you>${c.id}`, leadCurves(m, c)] as const);
+  const said = [...m.talks.values()].filter((t) => t.a.parent !== t.b && t.b.parent !== t.a).map((t) => [t.key, talkCurves(m, t.a, t.b)] as const);
+  const points = (way: readonly Curve[]) => way.flatMap((s) => {
+    const n = Math.max(1, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 4));
+    return Array.from({ length: n }, (_, i) => [...at(s, i / n), ...at(s, (i + 1) / n)] as const);
+  });
+  const all = [...led, ...said].map(([id, way]) => [id, points(way)] as const);
+  return all.slice(led.length).flatMap(([id, mine], i) => all.slice(0, led.length + i).flatMap(([other, its]) => {
+    let long = 0;
+    for (const [x0, y0, x1, y1] of mine) {
+      const [d, x, y] = [Math.hypot(x1 - x0, y1 - y0) || 1, (x0 + x1) / 2, (y0 + y1) / 2];
+      if (its.some(([p, q, r, s]) => Math.abs((x1 - x0) * (s - q) - (y1 - y0) * (r - p)) < 0.3 * d * Math.hypot(r - p, s - q) && Math.hypot(x - (p + r) / 2, y - (q + s) / 2) < Math.max(less, 3.5))) long += d;
+    }
+    return long > 24 ? [`${id} on ${other}`] : [];
+  }));
+};
+
+it('two talks beside each other never run on one line, nor on the line of a lead or of him, and who writes last changes none of their ways', () => {
+  const day = spoken('zolrm', '', [['z', 'm', 4, 'The refund needs the rounded price'], ['r', 'o', 2, 'Which tables are moved?']]);
+  const agents = crew(7, { work: 6 }).app.chats.find((c) => c.id === 'a')!.agents!;
+  day.app.chats = day.app.chats.map((c) => (c.id === 'l' ? { ...c, agents, state: 'working' as const } : c)).concat('udfx'.split('').map((id) => ({ ...day.app.chats[0]!, id, name: `Work on ${id}`, parentId: 'l' })));
+  for (const [w, h] of [[2324, 1189], [1440, 900]] as const)
+    for (const places of [{}, { o: { x: 600, y: -380 } }] as Places[]) {
+      const m = open(day, w, h);
+      put(m, day, places);
+      rest(m);
+      drawn(m);
+      const ways = () => [...m.talks.values()].map((t) => [t.key, talkCurves(m, t.a, t.b)] as const).sort((p, q) => (p[0] < q[0] ? -1 : 1));
+      const was = ways();
+      expect([w, Object.keys(places), together(m), strays(m)]).toEqual([w, Object.keys(places), [], []]);
+      const answered = spoken('zolrm', '', [['z', 'm', 4, 'The refund needs the rounded price'], ['r', 'o', 2, 'Which tables are moved?'], ['m', 'z', 1, 'Good']]);
+      put(m, { ...day, app: { ...day.app, messages: answered.app.messages } }, places);
+      rest(m);
+      expect(ways()).toEqual(was);
+    }
+});
+
 it('after a drop the words stand where he sees them if there is room, and moving the map leaves them there', () => {
   // Two talks share the way at the right side of the first, and right of that way the window ends.
   const day = spoken('ahg', '', [['a', 'h', 6, TOLD[3]!], ['g', 'a', 2, TOLD[2]!]]);
@@ -2937,7 +2977,7 @@ it('a new message takes no place that other words have, and an open question has
   for (const [id, place] of was) if (id !== 'a|s' && !place.form) expect([id, placesNow(m).get(id)]).toEqual([id, place]);
   // The oldest of these talks has only room for its number, unless it is a question that waits.
   const last = (waits: boolean) => {
-    const all: Said[] = [['r', 'a', 1, TOLD[0]!], ['r', 'b', 1.5, TOLD[3]!], ['v', 'p', 2, TOLD[3]!], waits ? ['a', 'p', 2.5, TOLD[3]!, 'waits'] : ['a', 'p', 2.5, TOLD[3]!]];
+    const all: Said[] = [['r', 'a', 1, TOLD[0]!], ['a', 'v', 1.1, TOLD[2]!], ['s', 'p', 1.2, TOLD[3]!], ['r', 'b', 1.5, TOLD[3]!], ['v', 'p', 2, TOLD[3]!], waits ? ['a', 'p', 2.5, TOLD[3]!, 'waits'] : ['a', 'p', 2.5, TOLD[3]!]];
     const q = open(spoken('ab', 'dsprv', all), 2324, 1189);
     drawn(q);
     return q.lettering!.places.get('a|p')?.form;
