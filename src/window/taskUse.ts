@@ -1,9 +1,17 @@
 // What a task used and whether it moves, in words: the line in its panel, and what Home and All projects can show of it.
-import type { Id, ProgressKind, TaskProgress, UseState, UseSum } from '../shared/protocol';
+import type { Id, IsoTime, ProgressKind, Task, TaskProgress, UseState, UseSum } from '../shared/protocol';
 import { clock, tok, type Model } from './model';
 
 export const useOf = (model: Model, taskId: Id): UseState['tasks'][number] | undefined => model.app.use?.tasks.find((t) => t.taskId === taskId);
 export const progressOf = (model: Model, taskId: Id): TaskProgress | undefined => model.app.progress?.find((p) => p.taskId === taskId);
+// The tasks that are busy without progress, with the reason. Not known while the window is not connected.
+export function stalledOf(model: Model): { task: Task; since: IsoTime; why: string }[] {
+  if (model.offline) return [];
+  return (model.app.progress ?? []).flatMap(({ taskId, stalled }) => {
+    const task = model.task(taskId);
+    return stalled && task ? [{ task, ...stalled }] : [];
+  });
+}
 
 const tokens = (n: number) => (n < 1000 ? String(n) : tok(n));
 const MIN = 60_000;

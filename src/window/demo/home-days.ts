@@ -1,11 +1,11 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, suggested or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
 import type { Account, AppState, Chat, ChatAgent, ChatWords, EngineEvent, Id, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'suggested', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -81,6 +81,25 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     chat('h-parcel', 'Customers pay the wrong price for a parcel of exactly 1, 5 or 20 kg', { lookedAt: ago(1) }, [you(8, 'Customers pay the wrong price for a parcel of exactly 1, 5 or 20 kg. Find out why.'), says(3, 'I found the cause, but I cannot write the fix from this chat.'), end(3)]);
     const { coderChatId: _none, ...of } = task('t-parcel', 'Fix the parcel price at the weight limits', '');
     return make(2, [{ ...of, coderChatId: null, status: 'suggested', worktreePath: null, branch: null, codeBranch: null, suggestedBy: 'h-parcel', createdAt: ago(3), reason: SUGGESTS }]);
+  }
+
+  // Everybody works and nobody asks, but the app noticed four things. The fifth, a file that every task changes, stays off Home.
+  if (day === 'noticed') {
+    chat('n-search', 'Search coder', { taskId: 't-search', isCoder: true, ...doing('Running npm test') }, [you(96, 'Make the order search faster.'), says(41, 'The index stands. One test is still red, I run it again.')]);
+    chat('n-refund', 'Refund coder', { taskId: 't-refund', isCoder: true, accountId: 'acc-personal', ...doing('Editing price.js') }, [you(80, 'Build the refund flow.'), says(4, 'A refund of a part of an order works. The rounding is next.')]);
+    chat('n-vat', 'Prices with VAT', { accountId: 'acc-gemini', ...doing('Editing refunds.js') }, [you(30, 'Show all prices with VAT.'), says(6, 'The product page shows them. I am at the refunds now.')]);
+    const dead = PARTS.slice(0, 5).map((p, i) => agent(`d${i}`, `Dead code in ${p}`, { kind: 'explore', step: 'Reading files', ...(i < 3 ? { lastAt: ago(17 - i * 4) } : {}) }));
+    chat('n-dead', 'Find code that nobody uses', { projectId: 'p-recipes', ...doing('5 agents at work'), agents: dead }, [you(51, 'Find the code that nobody uses.'), says(48, 'Five agents look, one for each part.')]);
+    quiet();
+    const [search, refund] = [{ chatId: 'n-search', taskId: 't-search' }, { chatId: 'n-refund', taskId: 't-refund' }];
+    return make(57, [task('t-search', 'Faster order search', 'n-search'), task('t-refund', 'Refund flow', 'n-refund')], {
+      progress: [{ taskId: 't-search', last: { at: ago(42), kind: 'file', text: 'search.js' }, stalled: { since: ago(42), why: 'Search coder ran the same command 14 times with the same result: npm test' } }],
+      sameWork: [
+        { id: 'tasks t-refund t-search', kind: 'tasks', sides: [refund, search], files: ['src/price.js'], fileCount: 1, since: ago(25) },
+        { id: 'main n-vat t-refund', kind: 'main', sides: [{ chatId: 'n-vat', taskId: null }, refund], files: ['src/mail.js', 'src/refunds.js'], fileCount: 2, since: ago(12) },
+        { id: 'main n-vat t-search', kind: 'main', sides: [{ chatId: 'n-vat', taskId: null }, search], files: ['src/routes.js'], fileCount: 1, since: ago(28), usual: true },
+      ],
+    });
   }
 
   if (day === 'back') {

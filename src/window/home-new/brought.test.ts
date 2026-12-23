@@ -1,14 +1,15 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Chat, ChatWords, Task } from '../../shared/protocol';
+import type { AppState, Chat, ChatWords, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
-import { Model } from '../model';
+import { Model, clock } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
 import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, started, takesMiddle, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
+import { openedAs } from './noticed';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
 
@@ -309,6 +310,62 @@ describe('a suggested task', () => {
     const calm = day('calm');
     const h = homeNow(modelOf(change(calm.s, 'h-old', { state: 'crashed' })), pieces(change(calm.s, 'h-old', { state: 'crashed' })), calm.since);
     expect([h.title, h.asks]).toEqual(['1 chat failed', false]);
+  });
+});
+
+describe('what the app noticed', () => {
+  const { s, since } = day('noticed');
+  const noticed = (x: ClientState, opened: string[] = [], offline = false) => homeNow(modelOf(x, offline), [], since, new Set(opened)).noticed;
+  const app = (more: Partial<AppState>): ClientState => ({ ...s, app: { ...s.app!, ...more } });
+  const [pair, main] = s.app!.sameWork!;
+  const agents = s.app!.chats.find((c) => c.id === 'n-dead')!.agents!;
+
+  it('says it in at most three quiet lines, one of each kind first, and counts and asks nothing', () => {
+    expect(noticed(s).map((x) => [x.text, x.small, x.thing])).toEqual([
+      ['Faster order search is busy without progress', 'Search coder ran the same command 14 times with the same result: npm test · web-shop', { kind: 'task', id: 't-search' }],
+      ['Refund flow and Faster order search both changed price.js', 'Neither is merged yet · web-shop', { kind: 'task', id: 't-refund' }],
+      ['3 agents silent for more than 6 min', 'Find code that nobody uses · recipe-box', { kind: 'silent', chatId: 'n-dead' }],
+      ['“Prices with VAT” changed 2 files in the main folder, and Refund flow changed them too', 'mail.js, refunds.js · web-shop', { kind: 'chat', id: 'n-vat' }],
+    ]);
+    const html = drawn(s, since);
+    expect(html).toMatch(/<h1>No question is open</);
+    expect([...html.matchAll(/data-item="noticed:.*?<\/li>/gs)].map(([x]) => [/data-is="(\w+)"/.exec(x)![1], /data-new/.test(x), /<time[^>]*>(.*?)</.exec(x)![1]])).toEqual([['silent', false, '42 min'], ['silent', false, clock(ago(25))], ['silent', false, '17 min']]);
+    expect(html).toMatch(/<h2>Noticed<.*>1 more<.*<h2>Results/s);
+    // With one kind only, the oldest three of it.
+    const pairs = [3, 9, 5, 7].map((min) => ({ ...pair!, id: `${min}`, since: ago(min) }));
+    expect(noticed(app({ progress: [], sameWork: pairs, chats: [] })).map((x) => x.since)).toEqual([9, 7, 5, 3].map(ago));
+  });
+
+  it('has the words for more files and for one folder, and cuts a long name but not what it says of it', () => {
+    const long = 'n'.repeat(100);
+    const x = { ...pair!, files: ['a/one.ts', 'b/two.ts', 'c/three.ts'], fileCount: 3 };
+    const words = (more: Partial<AppState>) => noticed(app({ progress: [], chats: s.app!.chats.map((c) => ({ ...c, agents: undefined })), ...more })).map((n) => [n.text, n.small]);
+    expect(words({ sameWork: [x] })).toEqual([['Refund flow and Faster order search both changed the same 3 files', 'one.ts, two.ts, three.ts · Neither is merged yet · web-shop']]);
+    expect(words({ sameWork: [{ ...x, kind: 'folder' }] })).toEqual([['“Refund coder” and “Search coder” write in the same folder at the same time', 'one.ts, two.ts, three.ts · web-shop']]);
+    const [cut] = noticed(app({ sameWork: [pair!], progress: [], tasks: s.app!.tasks.map((t) => ({ ...t, name: long })) }));
+    expect([cut!.text, cut!.whole]).toEqual([`${'n'.repeat(40)}… and ${'n'.repeat(40)}… both changed price.js`, `${long} and ${long} both changed price.js`]);
+  });
+
+  it('goes by itself once it is not true any more, and says nothing of what is not known', () => {
+    const kinds = (x: ClientState, offline = false) => noticed(x, [], offline).map((n) => n.key.split(' ')[0]);
+    expect(kinds(s)).toEqual(['busy', 'same', 'silent', 'same']);
+    expect(kinds(app({ progress: s.app!.progress!.map((p) => ({ ...p, stalled: null })) }))).toEqual(['same', 'same', 'silent']);
+    expect(kinds(app({ sameWork: [] }))).toEqual(['busy', 'silent']);
+    expect(kinds(change(s, 'n-dead', { agents: agents.map((a, i) => (i < 2 ? { ...a, lastAt: ago(1) } : a)) }))).toEqual(['busy', 'same', 'same']); // one silent agent stands on the map only
+    expect(kinds(s, true)).toEqual([]);
+  });
+
+  it('is gone the next time once he opened it, until there is another file or a new standstill', () => {
+    const list = noticed(s);
+    const opened = list.map(openedAs);
+    expect(noticed(s, opened)).toEqual([]);
+    expect(noticed(s, opened.slice(1)).map((x) => x.key)).toEqual([list[0]!.key]);
+    const back = (x: ClientState) => noticed(x, opened).map((n) => n.key.split(' ')[0]);
+    expect(back(app({ progress: s.app!.progress!.map((p) => ({ ...p, stalled: { ...p.stalled!, since: ago(31) } })) }))).toEqual(['busy']);
+    expect(back(app({ sameWork: [{ ...pair!, files: ['src/price.js', 'src/tax.js'], fileCount: 2 }, main!] }))).toEqual(['same']);
+    expect(back(app({ sameWork: [pair!, { ...main!, files: ['src/mail.js'], fileCount: 1 }] }))).toEqual([]); // one file fewer
+    expect(back(change(s, 'n-dead', { agents: agents.map((a, i) => (i === 3 ? { ...a, lastAt: ago(7) } : a)) }))).toEqual(['silent']);
+    expect(back(change(s, 'n-dead', { agents: agents.slice(1) }))).toEqual([]); // one of them ended
   });
 });
 
