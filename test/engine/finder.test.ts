@@ -1879,6 +1879,52 @@ it('knows a CLI that runs inside another command, or behind it, and waits for th
   expect(chats().map((c) => c.name).sort()).toEqual(['Caller', ...[1, 2, 3, 4, 5, 9].map((n) => `Session ${n}`)]);
 });
 
+it('finds a run of one prompt that was over before the app looked, by its words and its time, and rather none than a wrong one', async () => {
+  const dir = repo('code/app');
+  const at = (ms: number) => ({ timestamp: new Date(clock + ms).toISOString() });
+  const id = (n: number) => `${String(n).repeat(8)}-2222-4333-8444-555555555555`;
+  const began = (n: number, prompt: string, ms: number) => write(fileOf(id(n), dir), { ...said(dir, `u${n}`, prompt), ...at(ms) }, { ...answered(`a${n}`, `Did ${n}`), ...at(ms + 1_000) });
+  const ran = (n: number, command: string, ms: number) => write(fileOf('s-c', dir), { ...commands(`k${n}`, command), ...at(ms) }, { ...result(`k${n}`, 'compass'), ...at(ms + 4_000) });
+  session('s-c', dir, 'Caller');
+  ran(1, 'claude -p --model haiku "Say the word compass"', -60_000);
+  began(1, 'Say the word compass', -58_000);
+  // Two of them can be it.
+  ran(2, 'claude -p "Count the open issues"', -50_000);
+  began(2, 'Count the open issues', -48_000);
+  began(3, 'Count the open issues', -47_000);
+  // It was there before, with the same words.
+  began(4, 'Sum up the notes', -45_000);
+  ran(4, 'claude -p "Sum up the notes"', -40_000);
+  // It began meanwhile, with other words.
+  ran(5, 'claude -p "Read the plan of today"', -30_000);
+  began(5, 'What the user wrote himself', -28_000);
+  await open('s-c', dir);
+  await start();
+  await h.waitFor(() => h.chat('Say the word compass')?.closedAt, 'the run, and its end');
+  await h.waitFor(() => messages().length === 2, 'the exchange');
+  await looks();
+  expect(chats().map((c) => c.name).sort()).toEqual(['Caller', 'Say the word compass']);
+  expect(h.chat('Say the word compass').parentId).toBe(h.chat('Caller').id);
+  expect(exchanged()).toEqual([['ask', 'Say the word compass', 'answered'], ['answer', 'Did 1', '']]);
+});
+
+it('finds a run that a chat of the app started and that was over before the app looked', async () => {
+  await start({ now: Date.now });
+  await h.setup({ Own: 'Claude Work' });
+  const { cwd, id } = h.chat('Own');
+  h.scripts.set('Own', async (_p, ctx) => {
+    ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'k1', name: 'Bash', input: { command: 'claude -p "Say the word compass"' }, subagentOf: null } });
+    // A CLI can write its times to the second: agy does.
+    write(fileOf('77777777-2222-4333-8444-555555555555', cwd), { ...said(cwd, 'u1', 'Say the word compass'), timestamp: new Date().toISOString().replace(/\.\d+/, '') }, answered('a1', 'Done.'));
+    ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 'k1', ok: true, text: 'Done.' } });
+    return 'Done.';
+  });
+  await h.cmd({ type: 'send', chatId: id, text: 'go' });
+  await h.waitFor(() => h.chat('Say the word compass')?.parentId === id, 'the run under its chat');
+  await h.waitFor(() => exchanged().length === 2, 'the exchange');
+  expect(exchanged()).toEqual([['ask', 'Say the word compass', 'answered'], ['answer', 'Done.', '']]);
+});
+
 it('keeps every run of a chat that a script started and asks again, in whichever order they are read, also over a restart', async () => {
   const dir = repo('code/app');
   const at = (minutes: number, seconds = 0) => ({ timestamp: new Date(clock - minutes * MINUTE + seconds * 1_000).toISOString() });

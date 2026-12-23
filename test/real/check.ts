@@ -107,7 +107,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     }
   }
 
-  /* agents: each once, under the one that started it, and done when it gave its answer */
+  /* agents: each once, under the one that started it, and done when it gave its answer, stopped when somebody interrupted it */
   for (const s of sessions) {
     const id = chatOf(s);
     if (!id) continue;
@@ -126,8 +126,8 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       const wrong = [...x.parents].find((p) => p !== a.parentId);
       if (wrong !== undefined) add('wrong parent', what, nameOf(id), a.at, a.order, `the map had it under ${wrong ? (names.get(wrong) ?? wrong) : 'the chat'}, the files under ${a.parentId ? (names.get(a.parentId) ?? a.parentId) : 'the chat'}. ${proof}`);
       // One that was stopped can have written its answer in the same moment.
-      const fits = x.last.state === (a.done ? 'done' : 'failed') || (givenUp(a.order) && x.last.state === 'failed');
-      if (!fits) add('wrong state', what, nameOf(id), a.at, a.order, `the map said "${x.last.state}" at last, and the files say that it ${a.done ? 'gave its answer' : 'was cut'}. ${proof}`);
+      const fits = x.last.state === { answer: 'done', stopped: 'stopped', cut: 'failed' }[a.end] || (givenUp(a.order) && x.last.state === 'failed');
+      if (!fits) add('wrong state', what, nameOf(id), a.at, a.order, `the map said "${x.last.state}" at last, and the files say that it ${{ answer: 'gave its answer', stopped: 'was interrupted', cut: 'was cut' }[a.end]}. ${proof}`);
     }
     for (const [agentId, x] of shown ?? []) {
       if (sessionsOf(id).every((y) => y.agents.every((a) => a.id !== agentId))) add('not in the files', `agent "${x.last.name}"`, nameOf(id), x.last.startedAt, lastOf(s)?.order ?? null, `the map had agent ${agentId}, and no file has it`);

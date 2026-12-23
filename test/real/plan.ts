@@ -44,7 +44,6 @@ export interface Order {
   does: Step[];
   says: string;
   cut?: true; // the script ends its turn on purpose
-  file?: string; // what ORDER_FILE says
 }
 
 export const CASES = {
@@ -106,9 +105,9 @@ const tree: AgentJob = {
   waits: true,
 };
 
-const asks = (chat: string, message: string): string => `use the app's tool "ask" once, and ask the chat "${chat}" exactly this: «${message}»`;
+// A question that holds another one has marks of its own around that: so a chat sees where each ends.
+const asks = (chat: string, message: string, [from, to] = '«»'): string => `use the app's tool "ask" once, and ask the chat "${chat}" exactly this: ${from}${message}${to}`;
 
-export const ORDER_FILE = 'orders/C2.md';
 const WAIT_S = { real: 90, fake: 20 };
 const LONG_S = { real: 95, fake: 40 }; // of the command that a master stops: no other has this time, so its process is known by it
 
@@ -124,9 +123,9 @@ export function ordersOf(models: { claude: string; gemini: string }, geminiHome:
   const p2 = chat('P2', 'accounts', 'Lib reader', word('copper'));
   const [m2, m3, m4] = [chat('M2', 'many', 'Lib tests', word('maple')), chat('M3', 'many', 'Lib reader', word('birch')), chat('M4', 'many', 'Lib Gemini', word('cedar'))];
   const c4 = chat('C4', 'circle', 'Tool lead', word('lantern'));
-  const c3 = chat('C3', 'circle', 'Tool Gemini', { text: `First ${asks(c4.to, c4.text)} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
-  // This one stands in a file of the repository: nobody has to pass on a quote in a quote.
-  const c2 = chat('C2', 'circle', 'Tool second', { text: `Do what the file ${ORDER_FILE} says, and answer with the result only.`, does: [{ ask: { chat: c3.to, message: c3.text } }], says: 'lantern', file: `First ${asks(c3.to, c3.text)}\nThen answer with the word it said, and nothing else.\n` });
+  const c3 = chat('C3', 'circle', 'Tool Gemini', { text: `First ${asks(c4.to, c4.text, '‹›')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
+  // All of it stands in the user's own order. What a file of the repository tells a chat to do, it rightly does not trust.
+  const c2 = chat('C2', 'circle', 'Tool second', { text: `First ${asks(c3.to, c3.text, '“”')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c3.to, message: c3.text } }], says: 'lantern' });
   const clamp = 'export const clamp = (n, low, high) => Math.min(high, Math.max(low, n));\n';
   const clampTest = "import assert from 'node:assert/strict';\nimport { clamp } from '../src/clamp.js';\n\nassert.equal(clamp(9, 1, 5), 5);\nassert.equal(clamp(-9, 1, 5), 1);\n";
   const eight = readers('lib');

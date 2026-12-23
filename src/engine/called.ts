@@ -1,4 +1,4 @@
-// Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, where
+// Finds the chats outside the app that a chat on the map calls with a command, for example `agy -r <id> -p`, where
 // the app did not see the process itself (started.ts), or writes to or hears from with Claude Code's own messaging (peers.ts).
 // - A called chat comes into the app by itself, under the chat that called it. While the user has the switch for open chats
 //   off, and for messaging, the user can add it with one click instead.
@@ -9,10 +9,10 @@
 //   only when the session began while the command ran. A command can print the ids of chats that were there before, as a list
 //   of processes does: that starts nothing. Of several commands that name it the first that fits counts, and those after it
 //   are runs of it too: a script goes on with the chat that it started.
-// - agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing here.
-// - One more case: a run that a chat of the app started, and that was over before the engine looked again after a kill.
-//   Only its session file is left. It counts as called when it is the only session that began since the command that was
-//   cut and whose first prompt stands in it. Each command is looked for once, for good.
+// - A run of one prompt mostly prints no id, and can be over before the finder has seen its process: then only its session
+//   file is left. It counts as called when it is the only session that began while the command ran and whose first prompt
+//   stands in that command. The same goes for one that a chat of the app started, and that was over before the engine
+//   looked again after a kill: it began since the command that was cut. Each command is looked for once, for good.
 import fs from 'node:fs';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
@@ -31,6 +31,7 @@ const LOOKED = 'cut-commands-looked'; // setting: up to when the commands that a
 const HEAD_BYTES = 64 * 1024;
 const BEGAN_SLACK_MS = 1_000; // a session file can give its times to the second
 const BEHIND_MS = 15_000; // a CLI that a command left running begins this soon after it
+const UNNAMED_CHECKS = 3; // so many times the finder looks first for a run that printed no id: it knows more of it
 const PROMPT_SAYS = 10; // so many letters of a prompt say which command it stood in
 
 export interface CalledDeps {
@@ -90,6 +91,8 @@ interface Pending {
   offered?: number; // when the chat named the session itself: its file need not be written since
 }
 
+type Ran = Call & { command: string };
+
 const LEFT_BEHIND = /(?:^|[^&>|])&(?![&>\d])/; // `&` behind a command, not `&&`, `2>&1` or `&>`
 
 // Can this call have started a session that began then?
@@ -99,7 +102,8 @@ const canHaveStarted = (began: number, call: Named['call']): boolean =>
 const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
 
 export class CalledChats {
-  private readonly calls = new Map<string, Call & { command: string }>(); // chat and call id -> a command that runs a CLI
+  private readonly calls = new Map<string, Ran>(); // chat and call id -> a command that runs a CLI
+  private unnamed: { chat: Chat; call: Ran; checks: number }[] = []; // runs of one prompt that are over and named no session
   private readonly pending = new Map<string, Pending>(); // chat and session -> what names the session, not looked at yet or not written since
   private readonly passed = new Map<string, Named[]>(); // those that did not start it: an earlier command may be read after them
   private timer: NodeJS.Timeout | null = null;
@@ -120,7 +124,7 @@ export class CalledChats {
     this.timer = null;
   }
 
-  // New lines of an outside chat.
+  // New lines of a chat, of the app or outside.
   seen(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void {
     const now = this.deps.now();
     for (const { at, item } of entries) {
@@ -129,8 +133,9 @@ export class CalledChats {
         const command = input?.command ?? input?.CommandLine;
         const runs = typeof command === 'string' ? running(command) : '';
         if (typeof command !== 'string' || !RUNS_CLI.test(runs) || now - Date.parse(at) > LOOK_MS) continue;
-        const call = { command, callId: item.callId, at: Date.parse(at), to: null };
-        this.calls.set(`${chat.id} ${item.callId}`, call);
+        const key = `${chat.id} ${item.callId}`;
+        const call: Ran = this.calls.get(key) ?? { command, callId: item.callId, at: Date.parse(at), to: null }; // what ran outside while nobody looked comes twice
+        this.calls.set(key, call);
         this.found(chat, runs, call, (id) => !new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(runs));
       } else if (item.type === 'tool_result') {
         const call = this.calls.get(`${chat.id} ${item.callId}`);
@@ -138,6 +143,7 @@ export class CalledChats {
         if (call && behind) call.behind = true;
         else if (call) call.to = Date.parse(at);
         this.deps.started.callOver(chat, item.callId, Date.parse(at), behind);
+        if (call && RUNS_PROMPT.test(running(call.command)) && !item.text.match(IDS) && !this.unnamed.some((u) => u.call === call)) this.unnamed.push({ chat, call, checks: 0 });
         if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(running(call.command)) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
       }
     }
@@ -159,26 +165,53 @@ export class CalledChats {
       for (const { by, callId, command, text, at } of fresh) {
         const chat = this.deps.chats().find((c) => c.id === by);
         if (!chat) continue;
-        const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && a.provider !== 'codex' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
-        const fits: { e: ExistingChat; account: Account }[] = []; // also one that still runs: it can be the run
-        for (const account of accounts) {
-          for (const e of await this.deps.listExisting(account.id)) {
-            const prompt = plain(e.title);
-            if (Date.parse(e.lastUsedAt) < at || prompt.length < PROMPT_SAYS || !text.includes(prompt)) continue;
-            if ((await begun(this.deps.adapterOf(account)?.sessionFile?.(account, e.sessionId, e.cwd))) >= at) fits.push({ e, account });
-          }
-        }
-        // Rather none than a wrong one.
-        if (fits.length !== 1) continue;
-        const { e, account } = fits[0]!;
-        const others = cuts.some((c) => c.by !== by && c.text.includes(plain(e.title)));
-        if (others || e.openElsewhere || !this.deps.canTalk(chat, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) continue;
-        const shown = await this.deps.show(chat, account, e.sessionId, e, true);
-        if (shown) started.called(chat, shown, { callId, at, to: null, behind: true }, true);
+        await this.showBegun(chat, { command, text, at }, { callId, at, to: null, behind: true }, (began) => began >= at, (prompt) => cuts.some((c) => c.by !== by && c.text.includes(prompt)));
       }
     } catch (err) {
       this.deps.log(`looking for what a cut command started failed: ${appError(err)}`);
     }
+  }
+
+  // The runs of one prompt that named no session. What the finder shows meanwhile is known, and stays as it is.
+  private async showUnnamed(): Promise<void> {
+    const due = this.unnamed.filter((u) => ++u.checks > UNNAMED_CHECKS);
+    if (!due.length) return;
+    this.unnamed = this.unnamed.filter((u) => !due.includes(u));
+    const listed = new Map<Id, Promise<ExistingChat[]>>(); // many can be over at once
+    for (const { chat, call } of due) {
+      if (this.deps.closing()) return;
+      if (!this.deps.chats().includes(chat)) continue;
+      const others = [...this.calls.values()].filter((c) => c !== call);
+      await this.showBegun(chat, { command: running(call.command), text: plain(call.command), at: call.at }, call, (began) => canHaveStarted(began, call), (prompt, began) => others.some((c) => plain(c.command).includes(prompt) && canHaveStarted(began, c)), listed);
+    }
+  }
+
+  // Shows the session that this command began: the only one that began at a time that fits, and whose first prompt stands in
+  // the command. others: another command can have begun it too. Rather none than a wrong one.
+  private async showBegun(
+    chat: Chat,
+    { command, text, at }: { command: string; text: string; at: number },
+    call: Call,
+    when: (began: number) => boolean,
+    others: (prompt: string, began: number) => boolean,
+    listed = new Map<Id, Promise<ExistingChat[]>>(),
+  ): Promise<void> {
+    const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && a.provider !== 'codex' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
+    const fits: { e: ExistingChat; account: Account; prompt: string; began: number }[] = []; // also one that still runs: it can be the run
+    for (const account of accounts) {
+      if (!listed.has(account.id)) listed.set(account.id, this.deps.listExisting(account.id));
+      for (const e of await listed.get(account.id)!) {
+        const prompt = plain(e.title);
+        if (Date.parse(e.lastUsedAt) < at || prompt.length < PROMPT_SAYS || !text.includes(prompt)) continue;
+        const began = await begun(this.deps.adapterOf(account)?.sessionFile?.(account, e.sessionId, e.cwd));
+        if (when(began)) fits.push({ e, account, prompt, began });
+      }
+    }
+    if (fits.length !== 1) return;
+    const { e, account, prompt, began } = fits[0]!;
+    if (others(prompt, began) || e.openElsewhere || !this.deps.canTalk(chat, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) return;
+    const shown = await this.deps.show(chat, account, e.sessionId, e, true);
+    if (shown) this.deps.started.called(chat, shown, call, true);
   }
 
   // A chat outside the app that this one wrote to or heard from with Claude Code's own messaging: its session is sure.
@@ -261,7 +294,7 @@ export class CalledChats {
   }
 
   private async check(): Promise<void> {
-    if (this.checking || this.deps.closing() || !this.pending.size) return;
+    if (this.checking || this.deps.closing() || !(this.pending.size || this.unnamed.length)) return;
     this.checking = true;
     try {
       for (const [key, p] of [...this.pending]) {
@@ -311,6 +344,7 @@ export class CalledChats {
         chat.called = [...(chat.called ?? []), { accountId: owner.account.id, sessionId, title: e.name ?? e.title }];
         this.deps.saveChat(chat);
       }
+      await this.showUnnamed();
     } catch (err) {
       this.deps.log(`looking for called chats failed: ${appError(err)}`);
     } finally {

@@ -2567,6 +2567,8 @@ export class Engine {
     this.words.follow(event);
     this.tookIn(this.chats.get(chatId), this.reading.follow(chatId, item));
     if (item.type === 'user_text' && item.messageId) this.hasRead(this.store.getMessage(item.messageId));
+    const chat = item.type === 'tool_call' || item.type === 'tool_result' ? this.chats.get(chatId) : undefined;
+    if (chat && !chat.openElsewhere && this.showOpenChats) this.called.seen(chat, [{ at, item }]); // what comes from outside: once the follower has read it
   }
 
   private runtime(chatId: Id): Runtime {
@@ -5324,7 +5326,7 @@ export class Engine {
     // still waits in the queue.
     const notes = takesNotes ? this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.given!.includes(n.id) && !r.queue.some((q) => q.messageId === n.id)) : [];
     if (notes.length) {
-      text = `${notes.map((n) => `[Note from the app] ${n.text}`).join('\n')}\n\n${text}`;
+      text = `${notes.map((n) => `[Note from the app] ${this.noteFor(n)}`).join('\n')}\n\n${text}`;
       for (const n of notes) {
         r.given!.push(n.id);
         // From a chat: an answer that was kept for this turn.
@@ -7853,6 +7855,14 @@ export class Engine {
       this.newMessage({ from: 'app', to: parent.id, kind: 'note', replyTo: message.id, text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued' });
     }
     return { text, from: 'user', waiter: null, messageId: message.id, images };
+  }
+
+  // A note as the chat reads it. What the user wrote to a chat it manages is a quote there: the chat's own order stands right
+  // behind it, and it could not tell where the one ends and the other begins.
+  private noteFor({ text, from, replyTo }: Message): string {
+    const about = from === 'app' && replyTo ? this.store.getMessage(replyTo) : undefined;
+    if (about?.kind !== 'user' || !text.endsWith(`: ${about.text}`)) return text;
+    return `${text.slice(0, -about.text.length - 2)}, not to you. That chat does it; this is only for you to know:\n${about.text.replace(/^/gm, '> ')}`;
   }
 
   private saidInTurn(chat: Chat, r: Runtime, d: Delivery): void {

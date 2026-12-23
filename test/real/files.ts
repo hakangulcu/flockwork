@@ -27,7 +27,7 @@ export interface FileAgent {
   id: string;
   parentId: string | null; // the agent that started it; null: the chat
   name: string;
-  done: boolean; // it gave its answer
+  end: 'answer' | 'stopped' | 'cut'; // stopped: the user, or a master, interrupted it. cut: its file just ends.
   at: string;
   order: string | null;
 }
@@ -80,9 +80,7 @@ export function claudeSessions(root: string, folders: string[], roots: string[])
 function claudeSession(root: string, file: string, roots: string[]): FileSession {
   const s: FileSession = { provider: 'claude', root, file, sessionId: path.basename(file, '.jsonl'), prompts: [], wakes: [], calls: [], words: [], agents: [], end: null, spent: [] };
   const all = lines(file);
-  // A moved chat takes its old lines along: they count where they were written.
-  const from = all.find((l) => l.type === 'derived-from')?.sourceSessionId;
-  const old = new Set<unknown>(from ? roots.flatMap((r) => lines(path.join(r, 'projects', path.basename(path.dirname(file)), `${from}.jsonl`)).flatMap((l) => l.uuid ?? [])) : []);
+  const old = takenAlong(file, all, roots);
   let order: string | null = null;
   const reported = new Set<string>(); // agents whose notice is still to come
   let woken = false; // no word of the model since the report
@@ -145,10 +143,21 @@ function claudeSession(root: string, file: string, roots: string[]): FileSession
     if (!m.toolUseId) continue; // the CLI's own, which nobody asked for
     const own = lines(path.join(dir, `agent-${m.id}.jsonl`));
     const last = own.findLast((l) => l.type === 'assistant');
-    s.agents.push({ id: m.id, parentId: m.parentAgentId ?? null, name: String(m.description ?? ''), done: m.finished === true || last?.message?.stop_reason === 'end_turn', at: String(own[0]?.timestamp ?? ''), order: orderOf(m) });
+    const stopped = textOf(own.findLast((l) => l.type === 'user')?.message?.content).startsWith('[Request interrupted');
+    s.agents.push({ id: m.id, parentId: m.parentAgentId ?? null, name: String(m.description ?? ''), end: m.finished === true || last?.message?.stop_reason === 'end_turn' ? 'answer' : stopped ? 'stopped' : 'cut', at: String(own[0]?.timestamp ?? ''), order: orderOf(m) });
     s.spent.push(...claudeSpent(own, true).map((x) => ({ ...x, order: orderOf(m) })));
   }
   return s;
+}
+
+// A moved chat takes its old lines along: they count where they were written. Their ids stay the same, so these are the
+// lines of the older files that begin like this one. 2.1.353 also named the session it came from; 2.1.357 does not.
+function takenAlong(file: string, all: Json[], roots: string[]): Set<unknown> {
+  const first = all.find((l) => l.uuid)?.uuid as string | undefined;
+  const born = (f: string) => fs.statSync(f).birthtimeMs;
+  const dirs = [...new Set(roots.map((r) => path.join(r, 'projects', path.basename(path.dirname(file)))))];
+  const others = dirs.flatMap((dir) => list(dir).flatMap((f) => (f.endsWith('.jsonl') && f !== path.basename(file) ? [path.join(dir, f)] : [])));
+  return new Set(first ? others.filter((f) => born(f) < born(file) && fs.readFileSync(f, 'utf8').includes(first)).flatMap((f) => lines(f).flatMap((l) => l.uuid ?? [])) : []);
 }
 
 // The usage stands in every line of a reply: it counts once.
@@ -184,7 +193,7 @@ function geminiSession(root: string, sessionId: string): FileSession {
       const all = lines(logOf(root, id));
       const own = by ? of : (orders.get(id) ?? order);
       const last = all.findLast((l) => l.type === 'PLANNER_RESPONSE');
-      s.agents.push({ id, parentId: by, name: String(d.subagentDescriptor?.role ?? ''), done: !!last && !last.tool_calls?.length && last.status !== 'ERROR', at: String(all[0]?.created_at ?? ''), order: own });
+      s.agents.push({ id, parentId: by, name: String(d.subagentDescriptor?.role ?? ''), end: last && !last.tool_calls?.length && last.status !== 'ERROR' ? 'answer' : 'cut', at: String(all[0]?.created_at ?? ''), order: own });
       s.spent.push(...all.flatMap((l) => geminiSpent(l, own, true)));
       under(id, id, own);
     }

@@ -744,13 +744,14 @@ describe('the full-size chat view', () => {
     // A note from the app waiting for A's next turn is not glued in front of a command: it goes with the next message.
     const b = await h.cmd<{ id: string }>({ type: 'open_chat', projectId: h.chat('A').projectId, taskId: null, parentId: h.chat('A').id, name: 'B', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     await h.waitFor(() => h.chat('B').state === 'idle', 'B started');
-    await h.cmd({ type: 'send', chatId: b.id, text: 'use ISO dates' });
+    await h.cmd({ type: 'send', chatId: b.id, text: 'Write the dates.\n\nUse ISO.' });
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/compact keep the plan' });
     expect(await h.waitFor(() => h.turns.find((t) => t.chat === 'A' && t.result))).toMatchObject({ prompt: '/compact keep the plan' });
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go on' });
     const next = await h.waitFor(() => h.turns.filter((t) => t.chat === 'A')[1]);
-    expect(next.prompt).toMatch(/^\[Note from the app\] The user wrote to your chat "B": use ISO dates\n\ngo on$/);
+    // Every line of what is not its own order stands as a quote: a chat took its order for the end of the note, and did nothing.
+    expect(next.prompt).toBe('[Note from the app] The user wrote to your chat "B", not to you. That chat does it; this is only for you to know:\n> Write the dates.\n> \n> Use ISO.\n\ngo on');
   });
 });
 

@@ -651,9 +651,9 @@ it('counts those that the list of the chat itself has no room for, as ended', ()
 
 it('says on the card how a chat stands, in words that are true, and at the top whom nobody heard of', () => {
   const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
-  const of = (x: Partial<MapChat>) => {
+  const of = (x: Partial<MapChat>, transcripts = dayOf('three', NOW).transcripts) => {
     const day = dayOf('three', NOW);
-    const m = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, ...x } : c)) } }, 1720, 980);
+    const m = open({ ...day, transcripts, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, ...x } : c)) } }, 1720, 980);
     return { m, text: stateOf(m, m.byId.get('a') as Chat).text, words: said(m), top: topOf(m) };
   };
   const silent = of({ state: 'working', quietSince: at(7), step: { text: 'Running npm test', since: at(9) } });
@@ -664,6 +664,8 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(of({ state: 'working', lastTurnAt: at(30), step: { text: 'Running npm test', since: at(20) } }).text).toBe('At work');
   const behind = of({ state: 'working', asksTrust: { since: at(1), first: false } });
   expect([behind.text, behind.words.includes('Starts once you trust the project.')]).toEqual(['Waits', true]);
+  // It has started, and nobody wrote to it yet: it finished nothing.
+  expect(of({ state: 'idle', step: null, lastTurnAt: null, words: undefined, agents: [] }, {}).text).toBe('New');
   expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
   expect(of({ state: 'stopped' }).text).toMatch(/^Stopped \d/);
   const failed = of({ state: 'crashed', lastTurnAt: at(5) });

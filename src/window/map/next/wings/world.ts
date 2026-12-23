@@ -116,7 +116,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };
   }
-  if (c.now.state !== 'stopped') return { k: 'rests', text: `Finished ${when(m, c.last)}` };
+  if (c.now.state !== 'stopped') return { k: 'rests', text: c.now.lastTurnAt || c.says.length ? `Finished ${when(m, c.last)}` : 'New' };
   const at = time(c.now.stoppedAt); // only he stops a chat so
   return at === null ? { k: 'rests', text: `Stopped ${when(m, c.last)}` } : { k: 'rests', text: `Stopped by you ${when(m, at)}`, short: `Stopped ${when(m, at)}` };
 }

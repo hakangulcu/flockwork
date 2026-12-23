@@ -7,7 +7,7 @@ import { CASES, CHATS, type AgentJob, type CaseId, type Order } from './plan.js'
 // What the CLIs' files do not show, though the case needs it: the model did something else, or it never came to it.
 export function notDone(id: CaseId, orders: Order[], { sessions, accounts }: Truth): string[] {
   const own = orders.filter((o) => o.case === id);
-  const has = (o: Order) => sessions.some((s) => s.prompts.some((p) => p.order === o.id) || s.calls.some((c) => c.result?.includes(`Order ${o.id}.`)));
+  const has = (o: Order) => sessions.some((s) => s.prompts.some((p) => p.order === o.id) || s.calls.some((c) => appTool(c) && c.result?.includes(`Order ${o.id}.`))); // a question can come as the result of a tool of the app's
   const out = own.filter((o) => !has(o)).map((o) => `order ${o.id} reached no chat`);
   const agents = sessions.flatMap((s) => s.agents.map((a) => ({ ...a, depth: depthIn(s, a.id) }))).filter((a) => own.some((o) => o.id === a.order));
   const wanted = own.reduce((n, o) => n + o.does.reduce((m, step) => m + ('agents' in step ? count(step.agents) : 0), 0), 0);
@@ -17,6 +17,7 @@ export function notDone(id: CaseId, orders: Order[], { sessions, accounts }: Tru
   if (id === 'levels' && Math.max(0, ...agents.map((a) => a.depth)) < 3) out.push('no subagent stood three levels deep');
   if (id === 'behind' && !sessions.some((s) => s.wakes.some((w) => own.some((o) => o.id === w.order)))) out.push('no report of a subagent woke its chat');
   if (id === 'many' && !sessions.some((s) => s.calls.some((c) => appTool(c)?.tool === 'ask_many' && c.order === 'M1'))) out.push('ask_many was not used');
+  if (id === 'circle') out.push(...['C1', 'C2', 'C3'].filter((o) => !sessions.some((s) => s.calls.some((c) => appTool(c)?.tool === 'ask' && !c.failed && c.order === o))).map((o) => `the chat with order ${o} asked nobody`));
   if (id === 'limit' && !of('L1').some((s) => s.end === 'limit')) out.push('no chat came to the limit');
   if (id === 'limit' && !sessions.some((s) => s.words.some((w) => w.order === 'L1'))) out.push('it was not finished on another account');
   if (id === 'accounts' && of('P1')[0] && accounts.get(of('P1')[0]!.root) === accounts.get(of('P2')[0]?.root ?? '')) out.push('both chats were on one account');
