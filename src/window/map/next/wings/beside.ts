@@ -73,6 +73,12 @@ export function meets(line: Line, b: Box, by: number, own?: Line): boolean {
   for (let i = 0; i < x.length; i++) if (x[i]! > x0 && x[i]! < x1 && y[i]! > y0 && y[i]! < y1 && !(own && runsOn(pointsOf(own), x[i]!, y[i]!))) return true;
   return false;
 }
+// Whether a point of it that he sees belongs to these words: as near to them as they ever stand.
+export function isBeside(line: Line, b: Box, sees: (x: number, y: number) => boolean): boolean {
+  const { x, y } = pointsOf(line);
+  for (let i = 0; i < x.length; i++) if (x[i]! > b[0] - NEAR && x[i]! < b[2] + NEAR && y[i]! > b[1] - NEAR && y[i]! < b[3] + NEAR && sees(x[i]!, y[i]!)) return true;
+  return false;
+}
 export const longOf = (line: Line): number => pointsOf(line).far.at(-1)!;
 export function along(line: Line, u: number): [x: number, y: number] {
   const { x, y, far } = pointsOf(line);
@@ -147,7 +153,7 @@ export function placeOf(line: Line, sizes: readonly (Size | null)[], there: Ther
       for (const side of SIDES) {
         const box = boxAt(line, { u, side }, size);
         if (Math.hypot(Math.max(box[0] - x, 0, x - box[2]), Math.max(box[1] - y, 0, y - box[3])) > NEAR) continue;
-        const inside = seen(box);
+        const inside = seen(box) && seen([x, y, x, y]);
         if (!inside && outside) continue;
         const pushes = after.some((b) => over(b, box, AROUND));
         if (pushes && (first || !inside)) continue;

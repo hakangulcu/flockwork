@@ -11,7 +11,7 @@ import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, with
 import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, seat } from './edge';
-import { meets } from './beside';
+import { along as pointAt, meets } from './beside';
 import { layout, sized } from './layout';
 import { hasDot, nameOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
@@ -2779,6 +2779,36 @@ const edgeFaults = (m: Model): string[] => {
     }
   return out;
 };
+
+it('words stand only beside a part of their line that is drawn and in sight, and the open side counts as outside', () => {
+  const r = random(23);
+  const bad: string[] = [];
+  let [seen, opened] = [0, 0];
+  for (let n = 0; n < 90; n++) {
+    const { m } = invented(r, n, WINDOWS, n % 3 === 0 ? 'ghijkl' : '');
+    const side = Math.round(m.VW * 0.45);
+    for (const c of m.chats.filter((_, i) => i % 4 === n % 4)) {
+      m.auto = true;
+      m.back = null;
+      settle(m);
+      const d = openAt(m, c.id, side);
+      opened++;
+      for (const { block: b } of m.sayings.values()) {
+        const [x0, y0, x1, y1] = [b.box[0] * m.k + m.tx, b.box[1] * m.k + m.ty, b.box[2] * m.k + m.tx, b.box[3] * m.k + m.ty];
+        if (!b.rows.some((q) => d.words.some((w) => w.s === q.s && w.y0 > y0 - 5 && w.y1 < y1 + 5 && w.x0 > x0 - 40 && w.x1 < x1 + 40))) continue;
+        seen++;
+        const line = known(m).lines.get(b.of === 'you' ? `you|${b.who[0]!.id}` : b.of);
+        const near = 62 * m.k;
+        const drawnBeside = Array.from({ length: 201 }, (_, i) => pointAt(line!, i / 200))
+          .map(([x, y]) => [x * m.k + m.tx, y * m.k + m.ty] as const)
+          .some(([x, y]) => x > 0 && x < m.VW - side && x > x0 - near && x < x1 + near && y > y0 - near && y < y1 + near && d.lines.some((l) => l.points.some(([px, py]) => Math.abs(px - x) < 14 && Math.abs(py - y) < 14)));
+        if (!drawnBeside || x1 > m.VW - side) bad.push(`${n} ${c.id} ${b.id}: ${b.rows.map((q) => q.s).join(' ')}`);
+      }
+    }
+  }
+  expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
+  expect([seen > 200, opened > 100], `${[seen, opened]}`).toEqual([true, true]);
+});
 
 it('invented maps that are cut by their window: words stand whole between the bands and on nothing, name who is outside, and keep their place when he moves the map', () => {
   const r = random(17);

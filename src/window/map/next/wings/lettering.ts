@@ -578,7 +578,8 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     const there = { boxes: taken, lines: lasting.filter((l) => l.id !== o.line!.id) };
     const kept = boxOf(o, had);
     let place = kept && stands(kept, there, o.line) && (had!.form !== COUNT || isAlone(kept, there.lines)) ? had! : null;
-    const hidden = leaves && !!kept && !seen(kept);
+    const point = had && along(o.line, had.u);
+    const hidden = leaves && !!kept && !(seen(kept) && seen([...point!, ...point!]));
     if ((o.passing ? tries && !place : look) && (!place || place.form > 0 || hidden)) {
       const later = rest.slice(i + 1).map((q) => boxOf(q, places.get(q.id))).filter((b) => b !== null);
       const next = placeOf(o.line, o.forms.map((f, n) => (f && (!place || n < place.form || hidden) ? f.size : null)), there, later, seen, COUNT);

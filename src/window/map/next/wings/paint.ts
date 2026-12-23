@@ -8,7 +8,7 @@ import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
-import { lineOf, meets, over, type Box } from './beside';
+import { isBeside, lineOf, meets, over, type Box } from './beside';
 import { hasDot, nameOf, wordOf, wordsHigh } from './names';
 import { headed, inSight, isHidden, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
@@ -144,10 +144,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
-      // It goes with his place, and with a card that is not drawn where the line would begin or end in sight.
-      const [[sx, sy], [ex, ey]] = [way[0]!, way.at(-1)!.slice(6) as [number, number]];
-      const there = (!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1;
-      const alpha = c.vis * both(c.id, from) * Math.min(there, c.parent && isSeen(m, X(sx), Y(sy)) ? c.parent.inside : 1);
+      const alpha = c.vis * both(c.id, from) * isThere(c, way);
       const key = from + alpha.toFixed(2);
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
@@ -219,6 +216,22 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.closePath();
     g.fill();
   }
+  // The line to who works for him or for another chat goes with his place, and with a card that is not drawn where the line would
+  // begin or end in sight.
+  function isThere(c: Chat, way: readonly Curve[]): number {
+    const [[sx, sy], [ex, ey]] = [way[0]!, way.at(-1)!.slice(6) as [number, number]];
+    const end = (!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1;
+    return Math.min(end, c.parent && isSeen(m, X(sx), Y(sy)) ? c.parent.inside : 1);
+  }
+  // Whether the line of such words is drawn, and he sees the part of it at which they stand.
+  function hasLine({ of, who, box: b }: Shown['block']): boolean {
+    const [c] = who;
+    const line = m.lettering!.lines.get(of === 'you' ? `you|${c.id}` : of);
+    if (!line) return true;
+    const led = of === 'you' ? c : leds.get(of);
+    if (led && isThere(led, line.way) < 0.5) return false;
+    return isBeside(line, b, (x, y) => isSeen(m, X(x), Y(y)));
+  }
   const sees = m.byName ? Math.min : Math.max; // by names no words say who the other one is: both have to stand there
   function talkLine({ t, way, from, hot, lead }: TalkLine): void {
     const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis) * sees(t.a.inside, t.b.inside);
@@ -226,7 +239,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   // Words on a line, whole or not at all: not at the edge of the window, nor under a band or behind the sentence, and not where both
   // who talk are outside. His order on the line on which he stands at the edge begins beside him.
-  function boxNow({ box, of, who, to }: Shown['block']): Box | null {
+  function boxNow(block: Shown['block']): Box | null {
+    const { box, of, who, to } = block;
     if (who.every((c) => c.inside < 0.5)) return null;
     let b = box;
     if (you?.on || m.hisX !== null) {
@@ -239,7 +253,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     // His lines came nearer to words that had their place before he moved the map.
     if (his.some((l) => meets(l, b, 4))) return null;
-    return inSight(m, b) ? b : null;
+    return inSight(m, b) && hasLine(block) ? b : null;
   }
   function letter({ block: { id, of, who, right, rows, after }, a }: Shown): void {
     const b = there.get(id);
@@ -975,6 +989,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
   const his = m.hisX === null || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
+  // Talks that have no line of their own: who of the two is led by the other one.
+  const leds = new Map(letters.lines.flatMap(({ t, lead, hot }) => (lead && !t.now && !hot ? [[t.key, t.a === lead ? t.b : t.a] as const] : [])));
   const there = new Map<string, Box>();
   if (near > 0) for (const { block } of said) {
     const b = boxNow(block);
@@ -983,7 +999,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // What he can not read he can not press; the line itself he can.
   const reads = ({ id, after }: Shown['block']): boolean => near >= 0.5 && there.has(id) && (!after || there.has(after));
   const read = new Set(said.filter(({ block }) => reads(block)).map(({ block }) => block.of));
-  const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5).map(({ t }) => t.key));
+  const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5 || (leds.has(t.key) && isThere(leds.get(t.key)!, leadCurves(m, leds.get(t.key)!)) < 0.5)).map(({ t }) => t.key));
   const layer = (hand: boolean): void => {
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
