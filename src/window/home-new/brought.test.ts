@@ -7,7 +7,7 @@ import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, started, type Piece } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, started, takesMiddle, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
@@ -89,6 +89,19 @@ describe('what came out', () => {
   });
 });
 
+it('after the merge the chat that led the task does not say what it said before it', () => {
+  const { s } = day('suggested');
+  const merge = (t: Partial<Task>, x = s) => pieces(reduce(x, { type: 'task', task: { ...s.app!.tasks[0]!, status: 'open', merged: { head: 'a1', at: ago(1) }, ...t } }));
+  const says = (list: Piece[]) => piece(list, 'h-parcel').out!;
+  const line = { text: '“Fix the parcel price at the weight limits” was merged into main.', at: ago(1), isNew: false };
+  expect(says(merge({ merged: null })).text).toMatch(/^I found the cause/);
+  expect(says(merge({}))).toMatchObject(line); // it suggested the task
+  const led = change(s, 'h-know', { parentId: 'h-parcel' });
+  expect(says(merge({ suggestedBy: null, coderChatId: 'h-know' }, led))).toMatchObject(line); // it leads the coder
+  const later = change(s, 'h-parcel', {}, { said: { text: 'The next one is the zone table.', at: ago(0) }, answeredAt: ago(0) });
+  expect(says(merge({}, later)).text).toBe('The next one is the zone table.');
+});
+
 describe('several chats in one', () => {
   const rests = (s: ClientState, id: string, min: number, text: string) => change(s, id, { state: 'idle', step: null, waitingFor: null, parentId: null, lookedAt: undefined }, { said: { text, at: ago(min) }, answeredAt: ago(min), userAt: ago(60), orderBy: undefined, asks: undefined });
 
@@ -150,6 +163,22 @@ describe('where each stands', () => {
     expect(around(['a', 'b', 'c', 'd', 'e'])).toEqual(['e', 'c', 'a', 'b', 'd']);
   });
 
+  it('who waits takes the middle once the one there is done, never from one that works or is open', () => {
+    const { s } = day('asks');
+    const ended = pieces(change(s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) }));
+    const [pdf, units] = ['t:t-pdf', 'h-units'].map((key) => piece(ended, key).waits[0]!.key);
+    const next = (list: Piece[], keys: string[], main: string, open: string | null) => {
+      const x = takesMiddle(list, { keys, main }, open);
+      return x && [x.p.key, x.w.key, ...x.keys];
+    };
+    expect(next(ended, ['h-photos', 'h-rules', 'h-lead'], 'h-rules', null)).toEqual(['t:t-pdf', pdf, 'h-photos', 't:t-pdf', 'h-lead']);
+    expect(next(ended, ['t:t-pdf', 'h-rules', 'h-lead'], 'h-rules', null)).toEqual(['t:t-pdf', pdf, 't:t-pdf', 'h-lead']); // it had a card
+    expect(next(pieces(s), ['h-photos', 'h-rules'], 'h-rules', null)).toBeNull();
+    expect(next(ended, ['h-rules', 'h-units'], 'h-units', units!)).toBeNull();
+    expect(next(ended, ['h-rules', 'h-units'], 'h-units', null)).toEqual(['h-units', units, 'h-rules', 'h-units']); // it began to wait itself
+    expect(next(pieces(day('calm').s), ['h-old'], 'h-old', null)).toBeNull();
+  });
+
   it('tells what failed first, and what ends on a card there, not twice', () => {
     expect(texts(right(pieces(day('back').s)).out).slice(0, 2)).toEqual(['The command “npm run lint” failed.', 'It is never used again. The check that guards it is in orders.ts, and I added a test for it.']);
     const next = pieces(change(day('work').s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) }));
@@ -190,7 +219,9 @@ describe('what stands under his name', () => {
     expect(of(back.s, back.since)[1]).toMatch(/^4 results since .*, 1 failed · Nobody is at work$/);
     expect(of(back.s, ago(20))[1]).toBe('4 new results, 1 failed · Nobody is at work');
     const calm = day('calm');
-    expect(of(calm.s, calm.since)).toEqual(['No question is open', 'Nothing new · Nobody is at work']);
+    expect(of(calm.s, calm.since)).toEqual(['No question is open', 'Nobody is at work']);
+    // Not over a list of results.
+    expect(of({ ...calm.s, app: { ...calm.s.app!, chats: [] } }, calm.since)).toEqual(['No question is open', 'Nothing new · Nobody is at work']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
 });
@@ -279,4 +310,17 @@ describe('a suggested task', () => {
     const h = homeNow(modelOf(change(calm.s, 'h-old', { state: 'crashed' })), pieces(change(calm.s, 'h-old', { state: 'crashed' })), calm.since);
     expect([h.title, h.asks]).toEqual(['1 chat failed', false]);
   });
+});
+
+it('a chat that waits in its terminal says so and leads there, on the card that is open', () => {
+  const { s, since } = day('calm');
+  const html = drawn(change(s, 'h-old', { screenWaits: 'It has not started yet. It may ask something first; your message goes in after that.' }), since);
+  expect(html).toMatch(/Waits in its terminal<.*It has not started yet\..*>Open its terminal</s);
+  expect(html).not.toContain('Open the chat');
+});
+
+it('the first box says what its button does', () => {
+  const { s, since } = day('calm');
+  const button = (names: string[]) => /class="hn-go">([^<]*)</.exec(drawn({ ...s, app: { ...s.app!, chats: [], projects: names.map((name, i) => ({ ...s.app!.projects[0]!, id: `p${i}`, name })) } }, since))![1];
+  expect([[], ['Parcel rates'], ['A project whose name does not end'], ['a', 'b']].map(button)).toEqual(['Choose the folder', 'New chat in Parcel rates', 'New chat in A project whose name doe…', 'New chat']);
 });

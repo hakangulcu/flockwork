@@ -8,16 +8,18 @@ import { Trust } from '../components/Trust';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
+import { cutTo } from '../../shared/text';
 import { mergeAsks, share, type Merges } from '../home';
-import type { Id } from '../../shared/protocol';
+import type { Id, Project } from '../../shared/protocol';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useDraft } from '../state/drafts';
+import { openTerminal } from '../state/opened';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, type Waiting, whenOf } from './brought';
+import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import './home-new.css';
 
@@ -207,15 +209,6 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     shows.current = null;
   });
 
-  // The cards of suggested tasks, each with the piece of the chat that suggested it.
-  const offers = useRef<ReadonlyMap<string, string | null>>(new Map());
-  useLayoutEffect(() => {
-    const was = offers.current;
-    offers.current = new Map(home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.offer ? [[p.key, w.offer.from] as const] : []))));
-    const gone = places?.keys.find((key) => was.has(key) && !offers.current.has(key) && model.task(key.slice(2))?.status === 'open');
-    if (gone) setPlaces({ ...places!, ...started(places!, gone, was.get(gone)!) });
-  });
-
   const { load } = useContext(LoadLines);
   const there = home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.card && w.where && !w.choices.length ? [w.card.id] : []))).join(' ');
   useEffect(() => {
@@ -284,6 +277,43 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       setPlaces({ ...made, main: p.key });
     },
   };
+
+  // While he points at the cards, or the keyboard is in them, nothing there changes by itself: it happens when he leaves them.
+  const points = useRef(false);
+  const [, look] = useState(0);
+  const leaves = () => look((n) => n + 1);
+  useEffect(() => {
+    const at = (on: boolean) => {
+      const was = points.current;
+      points.current = on;
+      if (was && !on) leaves();
+    };
+    // Of the whole window: a card that goes from under the pointer does not say that he left it.
+    const move = (e: MouseEvent) => at(!!box.current && onCards(box.current, e));
+    const out = () => at(false);
+    document.addEventListener('mousemove', move);
+    document.documentElement.addEventListener('mouseleave', out);
+    return () => {
+      document.removeEventListener('mousemove', move);
+      document.documentElement.removeEventListener('mouseleave', out);
+    };
+  }, []);
+  const offers = useRef<ReadonlyMap<string, string | null>>(new Map()); // the suggested tasks, each with the piece of its chat
+  useLayoutEffect(() => {
+    const was = offers.current;
+    offers.current = new Map(home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.offer ? [[p.key, w.offer.from] as const] : []))));
+    const gone = places?.keys.find((key) => was.has(key) && !offers.current.has(key) && model.task(key.slice(2))?.status === 'open');
+    if (gone) return setPlaces({ ...places!, ...started(places!, gone, was.get(gone)!) }); // he pressed Start
+    if (!made?.keys.length || points.current || box.current?.querySelector('.hn-chats :focus-visible')) return;
+    const next = takesMiddle(home.pieces, made, open);
+    if (!next) return;
+    const card = box.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(made.main)}"]`);
+    if (card) held.current = { key: next.p.key, y: card.offsetTop };
+    shows.current = next.p.key;
+    setOpen(next.w.key);
+    setPlaces({ ...made, keys: next.keys, main: next.p.key });
+  });
+
   // The page is worked out again with each piece of news; a card is drawn again only when its own words change, or an age does.
   const latest = useRef(now);
   latest.current = now;
@@ -352,9 +382,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             </button>
           )}
           {any && (
-            <section className="hn-chats" aria-label="Your chats" style={{ width: room.narrow ? undefined : column, gap, paddingTop: made?.top ?? 120 }}>
+            <section className="hn-chats" aria-label="Your chats" onBlur={leaves} style={{ width: room.narrow ? undefined : column, gap, paddingTop: made?.top ?? 120 }}>
               {empty ? (
-                <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
+                <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} projects={model.ownProjects} does={does} />
               ) : (
                 cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} restarting={restartsNow(p)} starting={!!starting?.has(p.taskId ?? '')} does={does} />)
               )}
@@ -373,6 +403,13 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
 }
 const SETTLED = 8000; // ms after the window opened
 const MOST = 12; // cards that are tried
+
+// Between two of them is on them too, above the first and below the last is not.
+function onCards(box: HTMLElement, { target, clientY: y }: MouseEvent): boolean {
+  const cards = box.querySelectorAll('.hn-chats .hn-card');
+  if (!cards.length || !(target as Element | null)?.closest?.('.hn-chats')) return false;
+  return y >= cards[0]!.getBoundingClientRect().top && y <= cards[cards.length - 1]!.getBoundingClientRect().bottom;
+}
 
 interface Does {
   now: number;
@@ -662,7 +699,19 @@ function Ask({ p, w, does }: { p: Piece; w: Asking; does: Does }) {
               Stop
             </RequestButton>
           )}
-          {!card.can && !card.move && (
+          {card.screen && (
+            <RequestButton
+              requestKey={`${card.id}:terminal`}
+              kind="filled"
+              onPress={() => {
+                openTerminal(card.id);
+                does.open(chat);
+              }}
+            >
+              Open its terminal
+            </RequestButton>
+          )}
+          {!card.can && !card.move && !card.screen && (
             <button className="c-link" onClick={() => does.open(chat)}>
               {card.kind === 'question' ? 'Write the answer' : 'Open the chat'}
             </button>
@@ -786,8 +835,8 @@ const Right = memo(function Right({ beside, ended, was, keep, most, any, does }:
 
 /* ---------- the first start ---------- */
 
-function First({ noAccount, chooses, does }: { noAccount: string | null; chooses: boolean; does: Does }) {
-  const [text, setText] = useDraft('newchat:msg', ''); // the dialog has it too, and asks for the folder
+function First({ noAccount, chooses, projects, does }: { noAccount: string | null; chooses: boolean; projects: readonly Project[]; does: Does }) {
+  const [text, setText] = useDraft('newchat:msg', ''); // the dialog has it too, and without a project asks for the folder
   const start = () => does.act({ do: 'new_chat' });
   return (
     <>
@@ -817,7 +866,7 @@ function First({ noAccount, chooses, does }: { noAccount: string | null; chooses
             />
             <div className="hn-buttons">
               <button className="hn-go" onClick={start}>
-                Choose the folder
+                {projects.length > 1 ? 'New chat' : projects[0] ? `New chat in ${named(projects[0].name)}` : 'Choose the folder'}
               </button>
               {chooses && (
                 <button className="c-link" onClick={() => does.act({ do: 'guide' })}>
@@ -832,6 +881,8 @@ function First({ noAccount, chooses, does }: { noAccount: string | null; chooses
     </>
   );
 }
+
+const named = (project: string) => (project.length > 24 ? `${cutTo(project, 24).trimEnd()}…` : project);
 
 // He has no project of his own yet: the chats that the app found are only read.
 function Found({ home, does }: { home: HomeNow; does: Does }) {

@@ -140,6 +140,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const { tasks } = countOf(model);
   const asking = cards.filter((c) => c.kind === 'permission' || c.kind === 'question').length;
   const offers = tasks.map((t, i) => offerOf(model, t, asking - 1 + (i + 1) / (tasks.length + 1), keyOf.get(t.suggestedBy ?? '') ?? null));
+  const merged = mergedBy(model);
   const pieces = [...all].map(([key, chats]) => {
     const task = key.startsWith('t:') ? model.task(key.slice(2)) : undefined;
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
@@ -177,6 +178,9 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     if (behind) piece.out = outOf(behind, { key: `${key}:trust`, is: 'made', isNew: false, text: `${BEHIND}.`, name, by: '', project: project.name, at: behind.asksTrust!.since, thing: { kind: 'chat', id: behind.id }, waits: true });
     else if (piece.is === 'rests') {
       piece.out = endOf(model, told ? { ...piece, by: nameOf(shown) } : piece, shown, says, opened, told);
+      const t = merged.get((told ?? shown).id);
+      // What it said before the merge, such as "ready for you to merge", is not so any more.
+      if (t && piece.out.is === 'came' && !piece.out.asks && Date.parse(piece.out.at) < Date.parse(t.merged!.at)) piece.out = { ...piece.out, key: `${key}:merged:${t.merged!.at}`, isNew: false, text: key === `t:${t.id}` ? `Merged into ${t.baseBranch}.` : `“${t.name}” was merged into ${t.baseBranch}.`, at: t.merged!.at };
       // Others of the same task that answered him too: what he has not read of them has a line of its own.
       const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && c !== told && isNew([c], { now: model.now }));
       piece.inside.push(...others.flatMap((c) => {
@@ -187,6 +191,17 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     return piece;
   });
   return [...pieces, ...offers];
+}
+
+// Who led a task that is merged, with the last one of each: who suggested it, and who leads its coder, or the coder itself.
+function mergedBy(model: Model): Map<Id, Task> {
+  const done = model.tasks.filter((t) => t.merged).sort((a, b) => a.merged!.at.localeCompare(b.merged!.at));
+  return new Map(
+    done.flatMap((t) => {
+      const coder = model.named(t.coderChatId);
+      return [t.suggestedBy, coder?.parentId ?? coder?.startedBy?.chatId ?? coder?.id].flatMap((id) => (id ? [[id, t] as const] : []));
+    }),
+  );
 }
 
 function offerOf(model: Model, t: Task, turn: number, from: string | null): Piece {
@@ -381,6 +396,17 @@ export function started(places: { keys: string[]; main: string }, task: string, 
   return { keys, main: places.main === task ? (by ?? keys[0] ?? '') : places.main };
 }
 
+// Who takes the middle: the first who waits, once the one there is done; or the one there itself, when it begins to wait. One that
+// still works keeps its place, and so does one that is open. null: all stays. The done one goes to the results.
+export function takesMiddle(pieces: readonly Piece[], places: { keys: string[]; main: string }, open: string | null): { p: Piece; w: Waiting; keys: string[] } | null {
+  const at = pieces.find((p) => p.key === places.main);
+  if (at?.is === 'works') return null;
+  const p = at?.is === 'waits' ? at : inTurn(pieces)[0];
+  const w = p?.is === 'waits' ? shownOf(p, open) : undefined;
+  if (!p || !w || (p === at && w.key === open)) return null;
+  return { p, w, keys: places.keys.filter((key) => key !== p.key || key === places.main).map((key) => (key === places.main ? p.key : key)) };
+}
+
 // The first one in the middle, the next ones below and above it in turn.
 export function around<T>(list: readonly T[]): T[] {
   const out: T[] = [];
@@ -429,7 +455,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
     offline: model.offline,
     title: model.offline ? 'Not connected' : at.reads && !at.waits.length && !at.tasks.length ? STILL_READING : titleOf(at.waits.length, at.tasks.length, waiting[0], ended.length),
     asks: at.asks.length + at.tasks.length > 0,
-    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : `${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
+    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : [newsLine(news, from, model.now, pieces), atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')].filter(Boolean).join(' · '), ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
     pieces,
     ended,
     folders: model.ownProjects.length ? null : foundFolders(model),
@@ -443,9 +469,9 @@ function titleOf(n: number, tasks: number, first: Waiting | undefined, ended: nu
   return first?.is === 'silent' ? '1 chat went silent' : first?.is === 'failed' ? '1 chat failed' : '1 chat waits for you';
 }
 
-function newsLine(news: readonly Out[], from: number, now: number): string {
+function newsLine(news: readonly Out[], from: number, now: number, pieces: readonly Piece[]): string {
   const n = news.length;
-  if (!n) return 'Nothing new';
+  if (!n) return pieces.some((p) => p.out || p.inside.length) ? '' : 'Nothing new'; // not over a list of results
   const failed = news.filter((x) => x.is === 'failed').length;
   const but = failed && failed < n ? `, ${failed} failed` : '';
   const day = whenOf(from, now);
