@@ -111,6 +111,7 @@ async function run(seed: number): Promise<string[]> {
       // The call is a sign of work: from a chat that does nothing else it would count for a turn that gave none.
       const master = NAMES.filter((x) => x !== n).map((x) => h.chat(x)).find((c) => ['idle', 'finished_unread'].includes(c.state));
       if (!master) return;
+      master.parentId = null; // else the two could manage each other, and after a hand-over one of them itself
       h.chat(n).parentId = master.id;
       h.claude.untaken = h.gemini.untaken = [...(h.proc(n)?.sentNow ?? [])];
       await h.engine.toolInterrupt(master.id, { chat: n, reason: 'enough' }).catch(() => {}); // not in a turn
