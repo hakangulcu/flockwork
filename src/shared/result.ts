@@ -16,29 +16,77 @@ export const isAnswer = (result: string): boolean => !NO_ANSWER.test(result);
 export function resultLine(answer: string): string {
   const text = withoutNote(answer).trim();
   if (!text && answer.trim()) return 'No answer in words';
-  return cut(/^[[{]/.test(text) ? fields(text) : sentence(text));
+  return cut(/^[[{]/.test(text) ? unmarked(shortPaths(fields(text))) : sentence(text));
 }
 
 const cut = (line: string): string => (line.length > LONGEST ? `${line.slice(0, LONGEST - 1).trimEnd()}…` : line);
 
+/* ---------- where something lies ---------- */
+
+// A folder of this Mac. Between backticks all is the path, also with spaces; else a full stop behind it is not part of it.
+const MAC = String.raw`(?:~|\/(?:Users|private|tmp|var|Volumes))\/`;
+const PATH = new RegExp(String.raw`\`(${MAC}[^\`\n]*)\`|(?<![\w/.~)}\]>-])(${MAC}(?:[^\s\`'"<>()[\]{}|,;]*[^\s\`'"<>()[\]{}|,;.:!?…*])?)`, 'g');
+// It is cut to its last part, and stands between two of these signs until the line is found: so one knows what was a path.
+const MARK = '\u0001';
+const unmarked = (line: string): string => line.replaceAll(MARK, '').trim();
+function shortPaths(row: string): string {
+  const last = (path: string, n: number): string => {
+    const parts = path.split('/').filter(Boolean);
+    return parts.slice(/[\p{L}\p{N}~]/u.test(parts.at(-1)!) ? -n : -n - 1).join('/');
+  };
+  const all = new Set([...row.matchAll(PATH)].map((m) => (m[1] ?? m[2])!.replace(/\/+$/, '')));
+  const names = [...all].map((path) => last(path, 1));
+  return row.replace(PATH, (_all, quoted?: string, bare?: string) => {
+    const name = last((quoted ?? bare)!, 1);
+    return MARK + (names.filter((x) => x === name).length > 1 ? last((quoted ?? bare)!, 2) : name) + MARK; // two that would read the same
+  });
+}
+
+// In brackets behind a name that says the same (capitals, spaces and hyphens do not count) a place goes. Two signs stay where the name is all that stood in front of it.
+const named = (row: string): string =>
+  row.replace(/\s*\(\u0001([^\u0001]*)\u0001\)/g, (place, name: string, at: number) => {
+    const same = name.replace(/[\s-]+/g, '').toLowerCase();
+    const words = row.slice(0, at).toLowerCase().split(/[\s-]+/);
+    let said = '';
+    while (words.length && said.length < same.length) said = words.pop()! + said;
+    return said !== same ? place : words.length ? '' : MARK + MARK;
+  });
+
+// Does it say only where something lies: a path, and else words of place or nothing? Or is it only a name with its place?
+const ONLY_PLACE = /^(?:[\s.,:;()…–—-]|\b(?:the|all|these|files?|folders?|paths?|director(?:y|ies)|roots?|repos?|worktrees?|projects?|locations?|is|are|lies|lie|under|in|at|below|from|relative|absolute|to)\b)*$/i;
+const onlyPlace = (s: string): boolean => /^[^\u0001]+\u0001\u0001[.:]?$/.test(s) || (s.includes(MARK) && ONLY_PLACE.test(s.replace(/\u0001[^\u0001]*\u0001/g, ' ')));
+const ASIDE = /^([^()]*)\((\p{Lu}[^()]*[.!?])\)(.*)$/u; // a whole sentence in brackets
+
 function sentence(text: string): string {
   let heading = '';
+  let place = ''; // the first row that says only where, and what stood in brackets behind such a one
+  let aside = '';
   let code = false;
   for (const raw of text.slice(0, 8_000).split('\n')) {
     if (/^\s*(```|~~~)/.test(raw)) code = !code;
     if (code || /^[\s`~>|*_=:-]*$/.test(raw)) continue;
-    const whole = plain(raw);
-    const line = whole.replace(LABEL, '');
+    const whole = named(plain(shortPaths(raw)));
+    let line = whole.replace(LABEL, '');
     if (!whole) continue;
     if (!line || /^\s*#{1,6}\s/.test(raw)) {
-      heading ||= whole;
+      if (whole.includes(MARK)) place ||= whole;
+      else heading ||= whole;
       continue;
     }
+    const label = whole.slice(0, whole.length - line.length);
+    const [, front = '', inside = '', behind = ''] = ASIDE.exec(line) ?? [];
+    if (onlyPlace(front.trim())) {
+      aside ||= inside;
+      line = front.trim() + behind;
+    }
+    const says = line.split(ENDS);
+    while (says.length && onlyPlace(says[0]!)) place ||= label + says.shift()!;
+    if (!says.length) continue;
     // The next one too when the first is as short as "Yes."
-    const [first = '', ...more] = line.split(ENDS);
-    return more.reduce((out, s) => (out.length < 25 ? `${out} ${s}` : out), first);
+    const [first = '', ...more] = says;
+    return unmarked(more.reduce((out, s) => (out.length < 25 ? `${out} ${s}` : out), first));
   }
-  return heading;
+  return unmarked(aside || place || heading);
 }
 
 const plain = (line: string): string =>
