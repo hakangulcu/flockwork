@@ -221,13 +221,14 @@ describe('the state a chat shows', () => {
     expect(shown({ state: 'idle', lastTurnAt: null }, { messages: [] })).toMatchObject({ word: 'New', doing: 'New: no message yet' });
   });
 
-  it('needs you at a limit only when nothing ends it: no reset time and no automatic move', () => {
+  it('needs you at a limit only when nothing ends it: no reset time, no automatic move and no Night mode', () => {
     const limit = { state: 'account_limit' as const, limitResetsAt: null };
     const none = { limits: [], rules: [] };
     expect(shown(limit, none)).toMatchObject({ word: 'Needs you', needs: true });
     expect(shown({ ...limit, limitResetsAt: at }, none)).toMatchObject({ word: 'Limit', needs: false });
     const rule: RuleSet = { scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'most_weekly', accounts: ['acc-work'] }, mayPublish: null, maxChatAgeMinutes: null, text: '' };
     expect(shown(limit, { ...none, rules: [rule] }).needs).toBe(false);
+    expect(shown(limit, { ...none, night: { since: at, asks: 0, let: [] } }).needs).toBe(false);
     // Automatic moves are on, but the last account to move to was taken out.
     expect(shown(limit, { ...none, rules: [{ ...rule, handover: { mode: 'most_weekly', accounts: [] } }] }).needs).toBe(true);
     // One model is full: the time of the app's next try is no reset time.

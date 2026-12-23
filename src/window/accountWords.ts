@@ -54,26 +54,31 @@ export function limitWords(model: Model, c: Chat): { says: string; next: string 
   const says = `${modelOn(c.limitModel, model.accountOf(c).name)} is ${usedUpUntil(until, model.now)}.`;
   if (c.found || c.openElsewhere) return { says, next: until ? 'It can go on then.' : 'It can go on once its account has room again.' };
   if (goesOnAlone(model, c)) return { says, next: `It goes on by itself ${until ? 'then, or sooner if another account has room' : 'as soon as an account has room'}.${tries} The app must be open then.` };
+  if (model.goesOnAtNight(c)) return { says, next: `It goes on by itself ${until ? 'then' : 'as soon as its account has room'}.${tries} The app must be open then.` };
   return { says, next: until ? 'Write to it then: it does not start by itself.' : 'It is not known when it can go on. It does not start by itself.' };
 }
 
 // An account, or a model on it, is used up and nobody has said until when: when the app tries it again. Only where a chat stands
-// at that limit, or would (at), and the rules let it go on: nothing else is tried.
+// at that limit, or would (at), and the rules or Night mode let it go on: nothing else is tried.
 export function triesAgain(model: Model, a: Account, key: string | null = null, at?: Place): string | null {
   const l = key ? model.limits(a.id)?.models?.[key] : model.limits(a.id);
   if (!l?.blockedGuess || !l.blockedUntil || Date.parse(l.blockedUntil) <= model.now || (key ? modelUsedUp(model, a, key).until : fullUntil(model, a))) return null;
-  const waits = (c: Chat) => c.state === 'account_limit' && c.accountId === a.id && (c.limitModel ?? null) === key && model.live(c) && !c.found && !c.openElsewhere && goesOnAlone(model, c);
-  return (at ? goesOnAlone(model, at) : model.chats.some(waits)) ? `The app tries again ${resetTime(l.blockedUntil, model.now)}.` : null;
+  const night = !!model.app.night?.since;
+  const waits = (c: Chat) => c.state === 'account_limit' && c.accountId === a.id && (c.limitModel ?? null) === key && model.live(c) && !c.found && !c.openElsewhere && (goesOnAlone(model, c) || model.goesOnAtNight(c));
+  return (at ? goesOnAlone(model, at) || night : model.chats.some(waits)) ? `The app tries again ${resetTime(l.blockedUntil, model.now)}.` : null;
 }
 
 // The same for the chats of an account that is used up. at: one place, for a chat that would start there; else all of them,
-// for which the rules can differ. known: is it known until when. tries: triesAgain.
+// for which the rules can differ. In Night mode all go on, but only by the rules on another account. known: is it known until when. tries: triesAgain.
 export function nextThere(model: Model, known: boolean, at?: Place, tries?: string | null): string {
   const then = known ? 'then' : 'once it has room';
   const open = `${tries ? `${tries} ` : ''}The app must be open then.`;
-  if (at) return goesOnAlone(model, at) ? `A chat there goes on by itself ${then}, or sooner if another account has room. ${open}` : `A chat there does not start by itself: write to it ${then}.`;
+  const night = !!model.app.night?.since;
+  if (at && (night || goesOnAlone(model, at))) return `A chat there goes on by itself ${then}${goesOnAlone(model, at) ? ', or sooner if another account has room' : ''}. ${open}`;
+  if (at) return `A chat there does not start by itself: write to it ${then}.`;
   const all = [goesOnAlone(model, { projectId: null }), ...model.app.rules.flatMap((r) => (r.scope.level !== 'app' && r.handover ? [alone(r.handover)] : []))];
   if (all.every(Boolean)) return `Its chats go on by themselves ${then}, or sooner if another account has room. ${open}`;
+  if (night) return `Its chats go on by themselves ${then}. ${open}`;
   if (all.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.${tries ? ` ${tries}` : ''}`;
   return `Write to its chats ${then}: they do not start by themselves.`;
 }
