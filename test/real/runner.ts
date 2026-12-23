@@ -94,17 +94,24 @@ export class Runner {
       return;
     }
     const by = (ids: CaseId[]) => this.deps.orders.filter((o) => o.by === 'user' && !o.again && ids.includes(o.case));
-    await Promise.all(by(['start', 'levels', 'behind', 'limit']).map((o) => this.part(o.case, () => this.give(o.id)).then(() => this.part('agents', () => this.agents(o)))));
-    await Promise.all(by(['opens']).map((o) => this.part('opens', () => this.opens(o)).then(() => this.part('agents', async () => void (await Promise.all(this.givenOn(o).map((x) => this.agents(x))))))));
+    const opens = async (order: Order) => {
+      await this.part('opens', () => this.opens(order));
+      await this.part('agents', async () => void (await Promise.all(this.givenOn(order).map((o) => this.agents(o)))));
+    };
+    const first = by(['start', 'levels', 'behind', 'limit']).map((o) => [o, this.part(o.case, () => this.give(o.id)).then(() => this.part('agents', () => this.agents(o)))] as const);
+    // Then each project goes on for itself, one case after the other: while one of them has work, none lies still for long.
+    const inOrder = async (repo: RepoKey, ...then: (() => Promise<void>)[]) => {
+      const here = (o: Order) => CHATS.find((c) => c.name === o.to)!.repo === repo;
+      await Promise.all(first.flatMap(([o, done]) => (here(o) ? [done] : [])));
+      for (const o of by(['opens']).filter(here)) await opens(o);
+      for (const work of then) await work();
+    };
     await Promise.all([
-      this.part('accounts', () => this.give('P1'))
-        .then(() => this.part('many', () => this.give('M1')))
-        .then(() => this.part('circle', () => this.give('C1')))
-        .then(() => this.part('stopped', () => this.stopTurn())),
-      this.part('gemini', () => this.whileFinding(() => this.command())),
-      this.part('killed', () => this.kill()),
-      this.part('terminal', () => this.whileFinding(() => this.terminal())),
+      inOrder('lib', () => this.part('accounts', () => this.give('P1')), () => this.part('many', () => this.give('M1')), () => this.part('circle', () => this.give('C1')), () => this.part('stopped', () => this.stopTurn())),
+      inOrder('texts', () => this.part('killed', () => this.kill()), () => this.part('terminal', () => this.whileFinding(() => this.terminal()))),
+      inOrder('tool', () => this.part('gemini', () => this.whileFinding(() => this.command()))),
     ]);
+    // The end of the engine cuts whatever works, so it comes last.
     await this.part('restart', () => this.restart());
     await this.part('here', () => this.here());
     this.closeTerminals();

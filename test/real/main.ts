@@ -20,7 +20,7 @@ import { makeRepos } from './repos.js';
 import { caseTable, faultLine, leftOnDisk, localTime, modelsOf, modelTable, number, results, table, total } from './report.js';
 import { messageOf, Runner } from './runner.js';
 
-const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 110] [--points 18]
+const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 100] [--points 10]
 npm run real-test -- --fake --dir <folder>
 
 --accounts  a JSON file: [{ "name": "Claude", "provider": "claude", "configDir": null }, ...], with two Claude accounts and
@@ -55,7 +55,7 @@ function accountsIn(file: string, home: string): Record<Exclude<Slot, 'limited'>
 const shares = (l: AccountLimits | undefined): string => (l ? `5 hours ${l.fiveHour ? `${l.fiveHour.usedPct}%` : 'unknown'}, week ${l.weekly ? `${l.weekly.usedPct}%` : 'unknown'}` : 'unknown');
 
 export async function main(argv: string[]): Promise<number> {
-  const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '110' }, points: { type: 'string', default: '18' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
+  const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '100' }, points: { type: 'string', default: '10' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
   const most = { turns: Number(values.turns), points: Number(values.points) };
   if (values.help || !values.dir || (!values.accounts && !values.fake) || !(most.turns > 0) || !(most.points > 0)) {
     say(USAGE);
@@ -117,7 +117,8 @@ Accounts   ${real.map((a) => `${a.name}: ${CHATS.filter((c) => accounts[c.slot].
 Turns      about ${turns}, with those that a report of a subagent wakes; ${most.turns} at the most
            A chat that starts no subagents, or opens no chat, though it has to, gets its order once more
 Brake      at ${most.turns} turns, or when an account has used ${most.points} points more of a limit than now, by whatever: all chats stop.
-           The Gemini chats alone may take 9 to 15 points of the 5-hour limit, so fewer than 18 can end the run early (--points)
+           The Gemini chats take about 2 points of the 5-hour limit
+Time       ${mac ? 'about a minute' : 'about 6 to 9 minutes, most of it waiting on purpose, so that the map can be watched'}
 Cases      ${Object.values(CASES).join('\n           ')}
 
 You        The app asks once for each of the ${new Set(CHATS.map((c) => c.repo)).size} projects whether you trust it, at the beginning. You press Trust in the window of the
