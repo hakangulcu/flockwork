@@ -6,6 +6,7 @@ import { usedAccount, type Account, type Chat, type Id } from '../../shared/prot
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
+import { nightHint, nightOn } from '../night';
 import { clock, isRunning, isWorking, limitsText, Model, resetTime, SIGNS, STILL_READING, type Shape } from '../model';
 import { fullUntil } from '../home';
 import { howMuch, paceWords, usedUpUntil } from '../accountWords';
@@ -443,13 +444,14 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
 
 // The line at the bottom, the same on every page: how many chats of all projects work and how many need the user, which
 // messages wait, and how much each account has left. What one project has is on its tab.
-export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, onSetup, children }: {
+export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, onNight, onSetup, children }: {
   model: Model;
   needs: number;
   status: ConnectionStatus;
   engineNote: string;
   hidden?: boolean;
   onNeeds(): void;
+  onNight(): void; // to the words about Night mode, while it is on
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
@@ -470,6 +472,11 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
       {needs > 0 && (
         <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
           {needs} {needs === 1 ? 'needs' : 'need'} you
+        </button>
+      )}
+      {nightOn(model) && (
+        <button type="button" className="night" title={nightHint(model)} onClick={onNight}>
+          Night mode is on
         </button>
       )}
       {children}

@@ -1,10 +1,11 @@
 // What the app noticed and nobody asked him about: a task that is busy without progress, two at the same files, agents that went
-// silent. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
+// silent, and what Night mode did. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
 // goes once it is not true any more, or after he opened it. Pure.
 import { nameOf } from '../../shared/says';
-import { cutTo } from '../../shared/text';
+import { cutTo, named } from '../../shared/text';
 import type { Id, IsoTime } from '../../shared/protocol';
 import type { Model } from '../model';
+import { whoOf } from '../night';
 import { pairOf } from '../sameWork';
 import { isSilent, lastSign } from '../side/around';
 import type { Thing } from '../side/thing';
@@ -27,6 +28,39 @@ const NAME = 40; // letters of a name: what the line says of it stays in sight
 const cut = (name: string) => (name.length > NAME ? `${cutTo(name, NAME).trimEnd()}…` : name);
 const under = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
 const projectOf = (model: Model, id: Id) => model.project(id)?.name;
+
+// The tasks that Night mode started, until he has merged or finished them; the newest first.
+function byNight(model: Model): Noticed[] {
+  return model.tasks
+    .filter((t) => t.night?.did === 'started' && t.status === 'open' && !t.merged)
+    .sort((a, b) => b.night!.at.localeCompare(a.night!.at))
+    .map((t) => {
+      const by = model.named(t.suggestedBy);
+      const text = (name: string) => `Night mode started “${name}”`;
+      return { key: `night ${t.id}`, of: [t.night!.at], text: text(cut(t.name)), whole: text(t.name), small: under(by && `Suggested by ${nameOf(by)}`, projectOf(model, t.projectId)), since: t.night!.at, lasts: false, thing: { kind: 'task', id: t.id } };
+    });
+}
+
+// What it let go on where the app would have asked him; the largest first. Also once it is off.
+function letGo(model: Model): Noticed[] {
+  return [...(model.app.night?.let ?? [])]
+    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
+    .map((x) => {
+      const messages = x.what === 'messages';
+      const text = (names: string[]) => (messages ? `${named(names)} wrote each other ${x.count} messages` : `${names[0]} started ${x.count} agents in one turn`);
+      const [last, other] = x.chatIds;
+      return {
+        key: `night ${x.id}`,
+        of: [`${x.asks}`],
+        text: text(whoOf(model, x, cut)),
+        whole: text(whoOf(model, x)),
+        small: under(`Night mode let ${messages ? 'them' : 'it'} go on`, projectOf(model, x.projectId)),
+        since: x.at,
+        lasts: false,
+        thing: messages && x.chatIds.length === 2 ? { kind: 'talk', a: last!, b: other! } : { kind: 'chat', id: last! },
+      };
+    });
+}
 
 function busy(model: Model): Noticed[] {
   return stalledOf(model).map(({ task, since, why }) => {
@@ -59,7 +93,7 @@ function silent(model: Model): Noticed[] {
 // What is kept of a line that he opened.
 export const openedAs = (x: Pick<Noticed, 'key' | 'of'>): string => ['noticed', x.key, ...x.of].join('\n');
 
-// First the lines that show, then the rest, each in the order of the kinds: what uses up a limit now, what costs him at the
+// First the lines that show, then the rest, each in the order of the kinds: what Night mode did, what uses up a limit now, what costs him at the
 // merge, what often ends by itself. The oldest of each kind has a place before the second one of another.
 export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] {
   const seen = new Map<string, Set<string>[]>();
@@ -68,7 +102,8 @@ export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] 
     if (what === 'noticed') seen.set(key!, [...(seen.get(key!) ?? []), new Set(of)]);
   }
   const isNew = (x: Noticed) => !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y)));
-  const kinds = [busy(model), same(model), silent(model)].map((of) => of.filter(isNew).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key)));
+  const oldest = (of: Noticed[]) => of.sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
+  const kinds = [byNight(model), letGo(model), oldest(busy(model)), oldest(same(model)), oldest(silent(model))].map((of) => of.filter(isNew));
   const shown = new Set([...kinds.flatMap((of) => of.slice(0, 1)), ...kinds.flatMap((of) => of.slice(1))].slice(0, NOTICED));
   const all = kinds.flat();
   return [...all.filter((x) => shown.has(x)), ...all.filter((x) => !shown.has(x))];

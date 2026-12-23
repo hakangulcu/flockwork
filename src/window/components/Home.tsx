@@ -30,7 +30,7 @@ export type HomeAct =
   | { do: 'move'; chatId: Id; accountId: Id; to: string; name: string }
   | { do: 'start_task' | 'dismiss_task'; taskId: Id } // a suggested one
   | { do: 'project'; project: Project } // make it one of the user's own
-  | { do: 'new_chat' | 'guide' | 'guide_off' | 'setup' };
+  | { do: 'new_chat' | 'guide' | 'guide_off' | 'setup' | 'night_off' };
 type Act = (a: HomeAct) => void;
 
 let lastItem = ''; // where the user went from here: back on it when they return

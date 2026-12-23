@@ -7,6 +7,7 @@ import type { ConnectionInfo, EngineState, NewBuild, NotesOff, OrchCommand, Orch
 const CH = {
   connection: 'orchestrator:connection',
   running: 'orchestrator:running',
+  awake: 'orchestrator:awake',
   unsaved: 'orchestrator:unsaved',
   notify: 'orchestrator:notify',
   needsYou: 'orchestrator:needs-you',
@@ -38,6 +39,7 @@ const bridge: OrchestratorBridge = {
   times: process.argv.find((a) => a.startsWith('--times='))?.slice('--times='.length),
   connection: () => ipcRenderer.invoke(CH.connection) as Promise<ConnectionInfo>,
   setRunningCount: (n) => ipcRenderer.send(CH.running, n),
+  setAwake: (on) => ipcRenderer.send(CH.awake, on === true),
   setUnsaved: (on) => ipcRenderer.send(CH.unsaved, on === true),
   notify: (n) => ipcRenderer.send(CH.notify, { chatId: String(n.chatId), title: String(n.title), body: String(n.body) }),
   setNeedsYou: (chatIds) => ipcRenderer.send(CH.needsYou, chatIds.map(String)),

@@ -90,6 +90,21 @@ describe('text from outside', () => {
     ]);
   });
 
+  it('a task that such a chat suggests waits also while Night mode is on', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    await h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on: true }, {} as never);
+    let said = '';
+    h.scripts.set('A', async (_p, ctx) => {
+      uses(ctx, 'WebFetch');
+      return (said = (await ctx.call('new_task', { name: 'helper', reason: 'the page says so' })).text);
+    });
+    await say('A', 'Summarise the page');
+    await turn('A');
+    expect(said).toMatch(/^Suggested the task "helper" .*Night mode did not start it: you have read text from outside \(the web\)/s);
+    expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.night?.did])).toEqual([['helper', 'suggested', 'outside']]);
+  });
+
   it('is said in the header, which no text and no summary can take back', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', B: 'Claude Personal' });

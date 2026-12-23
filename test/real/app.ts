@@ -28,6 +28,7 @@ const bridge = (): OrchestratorBridge => {
       }
     },
     setRunningCount() {},
+    setAwake() {},
     setUnsaved() {},
     notify() {},
     setNeedsYou() {},

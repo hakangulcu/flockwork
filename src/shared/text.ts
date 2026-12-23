@@ -44,3 +44,9 @@ export function cutTo(text: string, max: number): string {
 // A text for a CLI: half an emoji in it, wherever it was cut, becomes the sign for an unknown character.
 export const whole = (text: string): string => (text as unknown as { toWellFormed(): string }).toWellFormed(); // the types of ES2023 lack it
 export const wholeJson = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => (typeof v === 'string' ? whole(v) : v));
+
+// "Coder, Reviewer and Price rounding"; of more than three the first three, "and 2 more".
+export function named(names: readonly string[]): string {
+  const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
+  return shown.length < 2 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+}

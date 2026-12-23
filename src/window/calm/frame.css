@@ -14,7 +14,7 @@
 [data-pages=new] .tb{height:52px;border-color:var(--c-line)}
 [data-pages=new] .tb-tabs button[aria-selected=true]{border-color:var(--c-ink)}
 [data-pages=new] .tb-count{background:none;padding:0;min-width:0;font-size:var(--small)}
-[data-pages=new] .status :is(.out,.lim .low){color:var(--c-ink);font-weight:500}[data-pages=new] .status .ui-sign.working{color:var(--c-ink2)}
+[data-pages=new] .status :is(.out,.lim .low,.night){color:var(--c-ink);font-weight:500}[data-pages=new] .status .ui-sign.working{color:var(--c-ink2)}
 [data-pages=new] .status{height:32px;border-color:var(--c-line);color:var(--c-ink3)}
 /* the list of all chats comes from the left, as the side does from the right: over the page, which stays */
 [data-pages=new] .body{overflow:clip}

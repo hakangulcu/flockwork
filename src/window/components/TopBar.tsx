@@ -8,6 +8,7 @@ import { keepInSight } from './openTab';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
 import { projectItems } from '../calm/find/ThingMenus';
+import { nightLine } from '../night';
 
 export type Page = 'home' | 'map';
 
@@ -56,6 +57,8 @@ export function TopBar(props: {
   onImport(): void;
   onHistory(): void;
   onPalette(): void;
+  night: boolean; // it is on
+  onNight(): void;
   onSettings(): void;
 }) {
   const { at, projects } = props;
@@ -206,6 +209,7 @@ export function TopBar(props: {
     ...(props.onList ? [{ label: props.list ? 'Hide the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
+    { label: nightLine(props.night), onPick: props.onNight },
     { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings },
   ];
   const needs = projects.reduce((n, p) => n + (out.has(p.id) ? p.needs : 0), 0);
@@ -231,7 +235,7 @@ export function TopBar(props: {
         <Button className="tb-task" title="A task gets a branch and a copy of the code of its own" onClick={props.onNewTask}>
           New task
         </Button>
-        <MenuButton icon="more" label="More" title="Find, Import chats, History, Settings" items={more} />
+        <MenuButton icon="more" label="More" title="Find, Import chats, History, Night mode, Settings" items={more} />
       </div>
       {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={projectItems(props, menu.id)} />}
     </header>

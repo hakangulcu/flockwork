@@ -57,6 +57,8 @@ import { forgetDrafts, ownWords, setDraft } from './state/drafts';
 import { always, forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, projectForNew, useTabOrder } from './state/tabs';
 import { useFolds } from './state/folds';
+import { NightDialog } from './components/NightMode';
+import { nightOn } from './night';
 import { useKept } from './projects/kept';
 import { NEXT } from './state/pages';
 import { tabOf, type Tab } from './state/tab';
@@ -120,7 +122,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const removed = undos.find((t) => t.pause); // Cmd+Z brings it back, before what was moved on the map (which has its own steps)
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'import' | 'remove'>('dialog', '', (d) => d === 'new'); // with what he typed in it
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'import' | 'remove' | 'night'>('dialog', '', (d) => d === 'new'); // with what he typed in it
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
   const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
   const [engine, setEngine] = useState<EngineState | null>(null);
@@ -390,6 +392,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
+
+  // Night mode keeps the Mac awake as long as a chat works.
+  const awake = !!model && !demo && nightOn(model) && (countOf(model).chats > 0 || model.chats.some((c) => c.state === 'starting' && !c.asksTrust && model.live(c)));
+  useEffect(() => bridge?.setAwake(awake), [bridge, awake]);
+  const turnNight = (on: boolean) => void run({ type: 'set_night_mode', on }).catch(() => {}); // run said why not
+  const night = () => (model && nightOn(model) ? turnNight(false) : setDialog('night'));
 
   const since = useLookedAt(model?.now ?? Date.now(), lookedAt); // here, not in Home: the user looks at the map too
   const counts = model && countOf(model);
@@ -1174,6 +1182,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       case 'history':
         openHistory();
         return;
+      case 'night':
+        night();
+        return;
       case 'search_chats':
         setSearch(a.text);
         return;
@@ -1231,6 +1242,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return void run({ type: 'complete_setup', skipped: true }).catch(() => {});
       case 'setup':
         return openSetup();
+      case 'night_off':
+        return turnNight(false);
     }
   };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
@@ -1413,6 +1426,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onImport={() => setDialog('existing')}
         onHistory={openHistory}
         onPalette={() => setPaletteOpen(true)}
+        night={nightOn(model)}
+        onNight={night}
         onSettings={() => openSettings()}
       />
       <div className="body" ref={bodyRef}>
@@ -1625,7 +1640,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           )}
         </Mended>
       </div>
-      <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onSetup={openSetup}>
+      <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onNight={() => setDialog('night')} onSetup={openSetup}>
         <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
         {NEXT && demo !== null && (
           <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
@@ -1699,6 +1714,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           }}
         />
       )}
+      {dialog === 'night' && <NightDialog model={model} onTurn={turnNight} onOpenChat={open} onClose={() => setDialog('')} />}
       {recordOf && model.project(recordOf) && <RecordDialog of={{ projectId: recordOf }} name={model.project(recordOf)!.name} run={run} onClose={() => setRecordOf(null)} />}
       {stoppingCover}
       {NEXT && <Tips />}

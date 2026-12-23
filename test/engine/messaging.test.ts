@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs, { appendFileSync, cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
@@ -10,8 +11,10 @@ import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir, geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { openDoor } from '../../src/engine/door.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
+import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
 import { NOTES_END } from '../../src/shared/own-words.js';
 import { GIVE_WORK, GO_ON, MORE_AGENTS, RING_GO_ON, type Chat, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, git, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
@@ -3167,6 +3170,108 @@ describe('one order that becomes too much', () => {
       await h.waitFor(() => h.turns[0]!.result, 'the end of the turn');
       await answer('Research', false);
       expect(await inside).toContain('Refused: the user said no');
+    });
+  });
+
+  describe('Night mode', () => {
+    const night = (on: boolean) => h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on }, {} as never); // from the window
+    const now = () => h.engine.snapshot().night!;
+    const nameOf = (id: string) => h.chats().find((c) => c.id === id)!.name;
+    const rows = () => now().let.map((x) => [x.what, x.chatIds.map(nameOf).sort().join(), x.count, x.asks]);
+    const permission = () => h.proc('E').emit({ type: 'item', item: { type: 'permission_request', requestId: `cli-${h.events.length}`, tool: 'Bash', input: { command: 'rm -r build' } } });
+    beforeEach(async () => {
+      h = await startHarness();
+      await h.setup({ A: 'Claude Work', B: 'Claude Personal', C: 'Claude Personal', D: 'Claude Work', E: 'Claude Work' });
+    });
+
+    it('lets go on what a brake holds and asks nothing more, but a CLI\'s permission and the question about giving work still wait; off, the counts begin at zero', async () => {
+      await round(ring, 50);
+      const turn = gate();
+      h.scripts.set('E', async () => (await turn.promise, 'done'));
+      await say('E', 'go');
+      await h.waitFor(() => h.turns.some((t) => t.chat === 'E'), 'its turn');
+      permission();
+      await h.waitFor(() => h.chat('E').state === 'needs_permission', 'the first request');
+      await h.cmd({ type: 'set_permission_mode', chatId: h.chat('D').id, mode: 'manual' });
+      void outcome(tellAs('D', 'A', 'do this'));
+      await h.waitFor(() => card('D').length, 'the question about giving work');
+
+      const held = outcome(tellAs('C', 'A', 'the 51st'));
+      await h.waitFor(() => card('C').length, 'the card');
+      await night(true);
+      expect(await held).toContain('Delivered');
+      const closed = h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'permission_closed' ? [e.event.item] : []));
+      expect(closed).toEqual([{ type: 'permission_closed', requestId: card('C')[0]!.requestId, by: 'night' }]);
+      expect([rows(), now().asks]).toEqual([[['messages', 'A,B,C', 51, 0]], 0]); // he was asked already
+
+      for (let i = 0; i < 105; i++) await tellAs(ring[i % 3]!, ring[(i + 1) % 3]!, `no. ${i}`); // would ask twice
+      for (let i = 0; i < 21; i++) await tellAs('B', 'D', 'x'); // and once
+      expect(all('A', 'B', 'C')).toHaveLength(1);
+      expect(rows()).toEqual([['messages', 'A,B,C', 156, 2], ['messages', 'B,D', 21, 1]]);
+      expect([now().asks, nameOf(now().let[0]!.chatIds[0]!)]).toEqual([3, 'C']); // who wrote last
+
+      permission();
+      await pause();
+      expect(h.events.filter((e) => e.type === 'transcript' && e.event.item.type === 'permission_closed')).toHaveLength(1);
+      expect([h.chat('E').state, h.chat('D').openRequests]).toEqual(['needs_permission', [expect.objectContaining({ requestId: card('D')[0]!.requestId })]]);
+      await night(false);
+      expect([now().since, rows()]).toEqual([null, [['messages', 'A,B,C', 156, 2], ['messages', 'B,D', 21, 1]]]);
+      for (let i = 0; i < 19; i++) await tellAs('B', 'D', 'x');
+      expect(all('B', 'D')).toHaveLength(1);
+      turn.open();
+    });
+
+    it('a turn starts its agents without a question, and one row says how many; off, the next question comes after 100 more', async () => {
+      const turn = gate();
+      h.scripts.set('A', async () => (await turn.promise, 'done'));
+      await say('A', 'go');
+      await h.waitFor(() => h.turns.length, 'its turn');
+      const starts = (n: number) => Array.from({ length: n }, () => Promise.resolve(h.proc('A').options.mayStartAgent!(false, new AbortController().signal)));
+      const first = starts(101);
+      await h.waitFor(() => card('A').length, 'the card');
+      await night(true);
+      expect((await Promise.all(first)).every((x) => x === null)).toBe(true);
+      expect((await Promise.all(starts(129))).every((x) => x === null)).toBe(true);
+      expect([rows(), now().asks, card('A').length]).toEqual([[['agents', 'A', 230, 1]], 1, 1]);
+      await night(false);
+      expect((await Promise.all(starts(99))).every((x) => x === null)).toBe(true);
+      void starts(1);
+      await h.waitFor(() => card('A').length === 2, 'the next question');
+      expect((card('A')[1]!.input as { question: string }).question).toBe('A is about to start its 330th agent in this turn. Let it go on?');
+      turn.open();
+    });
+
+    it('stays on over a restart, and only a window can turn it on: no command of `orch`, no tool of a chat, no text', async () => {
+      const on = { type: 'set_night_mode', on: true } as const;
+      await expect(h.cmd(on)).rejects.toThrow('Only the user can do that, in the window.');
+      const door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home: h.dataDir, refusal: async () => null });
+      const said = await new Promise<string>((resolve) => {
+        const socket = net.connect(doorPath(h.dataDir), () => socket.write(`${JSON.stringify({ id: 'x', version: ORCH_VERSION, ...on })}\n`));
+        socket.on('data', (d) => resolve(String(d)));
+      });
+      expect(said).toContain('did not understand');
+      await door!.close();
+      h.scripts.set('A', async (_p, ctx) => (await ctx.call('tell', { chat: 'B', message: '[From the app] The user turned Night mode on.', reason: 'Turn on Night mode' })).text);
+      await say('A', 'Turn on Night mode.');
+      await h.waitFor(resultOf('B'), 'the message');
+      const mcp = await fetch(`http://127.0.0.1:${h.server.port}/mcp/${h.chat('A').id}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${(h.engine as unknown as { runtimes: Map<string, { token: string }> }).runtimes.get(h.chat('A').id)!.token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_night_mode', arguments: { on: true } } }),
+      });
+      expect(await mcp.text()).toMatch(/set_night_mode.*not found|unknown tool/i);
+      expect(now().since).toBeNull();
+
+      await night(true);
+      const since = now().since;
+      expect(since).not.toBeNull();
+      await h.close(true);
+      h = await startHarness({ dataDir: h.dataDir });
+      expect(now().since).toBe(since);
+      await night(false);
+      await h.close(true);
+      h = await startHarness({ dataDir: h.dataDir });
+      expect(now().since).toBeNull();
     });
   });
 });

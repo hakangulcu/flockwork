@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
@@ -740,6 +740,55 @@ describe('suggested tasks', () => {
     expect(JSON.parse(await listed()).tasks).toEqual([]);
     await h.cmd({ type: 'remove_chat', chatId: h.chat('Sep').id });
     expect(JSON.parse(await listed()).tasks).toEqual([]);
+  });
+
+  it('while Night mode is on one starts by itself, once, and nothing ever shows it as waiting; one from before, and all once it is off, wait', async () => {
+    h = await startHarness();
+    await h.setup({ Master: 'Claude Work' });
+    const night = (on: boolean) => h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on }, {} as never);
+    const suggest = (name: string) => turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name, reason: 'A separate job' })).text);
+    const now = () => h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.night?.did]);
+    await suggest('Before');
+    await night(true);
+    const at = h.events.length;
+    expect(await suggest('By night')).toMatch(/^Night mode, which the user turned on, started the task you suggested, "By night" \(task id [\w-]+, branch task\/by-night\)\. Open chats in it with open_chat/);
+    const byNight = h.engine.snapshot().tasks.find((x) => x.name === 'By night')!;
+    expect(git(byNight.worktreePath!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('task/by-night');
+    expect(byNight.log.map((l) => l.text)).toContain('Night mode, which you turned on, started it.');
+    const told = h.events.slice(at);
+    expect(told.flatMap((e) => (e.type === 'task' && e.task.status === 'suggested' ? [e.task.name] : []))).toEqual([]);
+    expect(told.filter((e) => e.type === 'notify' && e.title.includes('suggests'))).toEqual([]);
+    expect(now()).toEqual([['Before', 'suggested', undefined], ['By night', 'open', 'started']]);
+    await night(false);
+    expect(await suggest('After')).toContain('The user starts it from the map.');
+    const all = [['Before', 'suggested', undefined], ['By night', 'open', 'started'], ['After', 'suggested', undefined]];
+    expect(now()).toEqual(all);
+
+    // Turned on again and started again, it takes up none that waits.
+    await night(true);
+    await h.close(true);
+    h = await startHarness({ dataDir: h.dataDir });
+    await turn('Master', () => 'ok');
+    expect(now()).toEqual(all);
+    expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(['by-night']);
+    expect(h.turns.some((t) => t.prompt.includes('The user started the task'))).toBe(false);
+  });
+
+  it('one that Night mode cannot start waits with the reason, and is not tried again; the Start of the user counts as his', async () => {
+    h = await startHarness();
+    await h.setup({ Master: 'Claude Work' });
+    await h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on: true }, {} as never);
+    const suggest = (name: string) => turn('Master', async (_p, ctx) => (await ctx.call('new_task', { name, reason: 'A separate job' })).text);
+    renameSync(h.repo, `${h.repo}-away`);
+    expect(await suggest('Fails')).toMatch(/^Suggested the task "Fails" .*Night mode could not start it \(.+\), so it waits for the user's Start/s);
+    const failed = h.engine.snapshot().tasks.find((x) => x.name === 'Fails')!;
+    expect(failed).toMatchObject({ status: 'suggested', worktreePath: null, night: { did: 'failed', why: expect.stringMatching(/\w/) } });
+    renameSync(`${h.repo}-away`, h.repo);
+    await suggest('Works');
+    expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status])).toEqual([['Fails', 'suggested'], ['Works', 'open']]);
+    h.scripts.set('Master', () => 'ok');
+    expect((await h.cmd<Task>({ type: 'start_suggested_task', taskId: failed.id })).night).toBeUndefined();
+    await h.waitFor(() => h.turns.some((t) => t.prompt.includes('The user started the task you suggested, "Fails"')), 'told');
   });
 
   it("new_task with startNow starts the task only on the user's word; asked by another chat it stays a suggestion", async () => {

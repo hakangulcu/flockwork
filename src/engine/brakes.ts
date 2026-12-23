@@ -3,7 +3,7 @@
 import { AGENTS_ASK, LOOP_MESSAGES, RING_MESSAGES, type Id, type IsoTime } from '../shared/protocol.js';
 import { cutTo } from '../shared/text.js';
 
-const pairKey = (a: Id, b: Id): string => [a, b].sort().join('|');
+export const pairKey = (a: Id, b: Id): string => [a, b].sort().join('|');
 
 interface Pair {
   ids: readonly [Id, Id];
@@ -62,6 +62,15 @@ export class Loops {
     this.pairs.clear();
   }
 
+  // All counts begin at zero; what the user said no to stays.
+  zero(): void {
+    for (const [key, p] of this.pairs) if (!p.no) this.pairs.delete(key);
+  }
+
+  sent(): { ids: readonly Id[]; n: number }[] {
+    return [...this.pairs.values()].flatMap((p) => (p.sent ? [{ ids: p.ids, n: p.sent }] : []));
+  }
+
   // All that wrote to each other, over whomever.
   private ringOf(id: Id): Set<Id> {
     const wrote = [...this.pairs.values()].filter((p) => p.ring);
@@ -89,6 +98,7 @@ export class Swarm {
   since = 0; // when the first of them did
   no = false; // the user said no: none starts any more
   told = ''; // the user's answer, when the chat gets it as a message: the turn that this begins is no new order
+  row = ''; // of what Night mode let go on (night.ts)
   private left = AGENTS_ASK - 1; // so many may start before the user is asked
 
   // One more starts, if it may.
@@ -103,16 +113,19 @@ export class Swarm {
     this.no = !yes;
     this.left = yes ? AGENTS_ASK : 0;
   }
+
+  // The user is asked again after as many as at the start.
+  zero(): void {
+    this.row = '';
+    if (!this.no) this.left = AGENTS_ASK - 1;
+  }
 }
+
+// "100th", "331st"
+export const nth = (n: number): string => `${n}${[11, 12, 13].includes(n % 100) ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`;
 
 const NAME = 40;
 export const shortName = (name: string): string => (name.length > NAME ? `${cutTo(name, NAME - 1).trimEnd()}…` : name);
-
-// "Coder, Reviewer and Price rounding"; of more than three the first three, "and 2 more".
-export function named(names: readonly string[]): string {
-  const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
-  return shown.length < 2 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
-}
 
 export const NO_MORE_AGENTS = 'Refused: the user said no, you may start no more agents in this turn. Those at work go on. Do not try again: finish with what you have and say where things stand.';
 export const AGENTS_LATER = 'The user has not said yet whether you may start more agents. This one was not started. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.';

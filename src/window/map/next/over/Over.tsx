@@ -15,11 +15,13 @@ import { AllowRead, WholeRequest, fits, useRead } from '../../../components/Whol
 import { chatItems } from '../../chatItems';
 import { startsNow } from '../../../../shared/map-data';
 import { nameIn } from '../../../../shared/says';
+import { LET_GO_ON, letGoOn } from '../../../night';
 import { clean } from '../wings/text';
 import { foldedOf, lastSaid, overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
 import './over.css';
 
 const told = new Map<Id, Answered>(); // by chat
+const LET_MS = 30_000; // how long it says that Night mode let a chat go on, when nothing comes from it
 const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
 
 const requestOf = ({ pending, ask, trust }: Over): string | undefined => pending?.requestId ?? ask?.requestId ?? trust?.key;
@@ -33,7 +35,8 @@ export function overChat(acts: OverActs, id: Id, folded = false): ReactNode {
     // With his trust the question is gone at once, and its CLI starts only now.
     if (said && c && said.of.startsWith('trust:') && startsNow(c) && stillTold(said, c, undefined, Date.now())) return <Told>{said.text}</Told>;
     told.delete(id);
-    return null;
+    const at = c && letGoOn(acts.model, id);
+    return at && Date.now() - Date.parse(at) < LET_MS ? <Let /> : null;
   }
   const open = requestOf(over);
   if (said && !stillTold(said, c, open, Date.now())) told.delete(id);
@@ -59,6 +62,11 @@ export function inShort(acts: OverActs, id: Id): string {
 const Told = ({ children }: { children: string }) => (
   <div className="ov" role="status">
     <p>You said: {children}</p>
+  </div>
+);
+const Let = () => (
+  <div className="ov" role="status">
+    <p>{LET_GO_ON}</p>
   </div>
 );
 const Note = ({ children }: { children: string }) => <p className="ov-note">{children}</p>;
