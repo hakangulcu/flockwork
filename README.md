@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo-light.svg" alt="Flockwork" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/dark.svg">
+    <img src="docs/logo/light.svg" alt="Flockwork" width="352">
   </picture>
 </p>
 
@@ -41,7 +41,7 @@ Beside them stand the results since you last looked, and what is at work. **Noti
 
 ![The task Add dark mode, open over Home: what you asked, who works on it, the tests that passed, and Merge into main](docs/look-task.png)
 
-A task has its own branch and worktree, and one chat that writes its code. The other chats of the task read, plan and review. The task says what came out, what was checked, what went wrong and what changed, and it says so when not all tests were run. You press **Merge** or **Push**; while another chat still checks the work, there is no merge button. Chats may push only if you allow it in Settings.
+A task has its own branch and worktree, and one chat that writes its code. The other chats of the task read, plan and review. The task says what came out, what was checked, what went wrong and what changed, and it says so when not all tests were run. You press **Merge** or **Push**; while another chat still checks the work, there is no merge button. Chats are told not to push unless you allow it in Settings.
 
 ## Many agents
 
