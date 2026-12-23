@@ -100,6 +100,7 @@ export interface Out {
   images: PromptImage[];
   prompt: boolean; // it starts the turn
   typed: boolean;
+  sent?: boolean; // all of it is written, and its Enter (claude-screen.ts)
   stuck?: boolean; // typed long ago: it goes again once the line is known to be empty
 }
 
