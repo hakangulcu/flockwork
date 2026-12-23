@@ -162,7 +162,7 @@ import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
-import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
+import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
@@ -1135,6 +1135,10 @@ export class Engine {
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
+    for (const top of ringTops(stored)) {
+      this.log(`${this.who(top.id, top)} was managed by a chat that it manages itself: it stands alone now`);
+      top.parentId = null;
+    }
     this.chatsComeBack(stored);
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
     const cutByEnd: Chat[] = [];
@@ -8457,7 +8461,8 @@ export class Engine {
     }
     if (this.onlyAnswers(to)) throw new Error(noManager(to));
     if (to.state === 'stopped' || to.state === 'crashed') throw new Error(`"${to.name}" is ${to.state}: hand over to a chat that runs.`);
-    if (to.parentId === from.id) {
+    if (this.manages(from, to)) {
+      // At any level below: it takes the old master's place, and the chats between the two come under it with the others.
       to.parentId = this.visiblePeer(to.accountId, from.parentId)?.id ?? null;
       this.saveChat(to);
     }
@@ -8472,6 +8477,15 @@ export class Engine {
     // Open questions move too: messages from other chats still waiting in the old master's queue,
     // questions it read during its turn and has not answered, and the notes it has not read.
     const fr = this.runtime(from.id);
+    // What the heir itself asked or told the old master, which has not read it, is no order to the heir: it reads that this is
+    // its own job now.
+    const yours = `The user handed the master role of "${from.name}" to you: `;
+    for (const d of fr.queue.filter((x) => x.from === to.id && !x.answerTo)) {
+      if (d.waiter) this.failAsk(d.waiter, `${yours}this question is yours now.`);
+      else if (this.store.getMessage(d.messageId ?? '')?.kind === 'tell') this.undelivered(from, d.messageId, `${yours}what you told it is yours now.`);
+      else continue;
+      fr.queue = fr.queue.filter((x) => x !== d);
+    }
     // Its own running asks: all of them move when it is in no turn, as nobody else would go on with them. In a turn it may
     // still use those to chats outside its team. An ask to the heir itself ends: it is the heir's own job now.
     const own = [...fr.outgoing, ...fr.left].filter((a) => !!this.visiblePeer(to.accountId, a.to));
@@ -8497,7 +8511,7 @@ export class Engine {
         continue;
       }
       const heirs = job.askers.filter((q) => q.from === to.id);
-      for (const q of heirs) this.failAsk(q, `The user handed the master role of "${from.name}" to you: this question is yours now.`);
+      for (const q of heirs) this.failAsk(q, `${yours}this question is yours now.`);
       const askers = job.askers.filter((q) => !heirs.includes(q));
       for (const q of askers) {
         q.to = to.id;
@@ -8526,7 +8540,7 @@ export class Engine {
       const asker = this.chats.get(q.from);
       if (!m || !asker) continue;
       if (asker.id === to.id) {
-        this.failAsk(q, `The user handed the master role of "${from.name}" to you: this question is yours now.`);
+        this.failAsk(q, `${yours}this question is yours now.`);
         continue;
       }
       q.to = to.id;

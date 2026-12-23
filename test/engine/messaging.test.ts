@@ -2002,6 +2002,50 @@ describe('hand over master', () => {
     expect(h.turns.filter((t) => t.chat === 'Old')).toHaveLength(3);
   });
 
+  it('to a chat further down: it takes the place of the old master, and nobody manages himself or his own master, also after the next one and in old data', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Top: 'Claude Work' });
+    const under = () => Object.fromEntries(h.engine.snapshot().chats.map((c) => [c.name, h.engine.snapshot().chats.find((x) => x.id === c.parentId)?.name ?? null]));
+    for (const [name, master] of Object.entries({ Lead: 'Top', Other: 'Lead', Mid: 'Lead', Low: 'Mid', Heir: 'Low', Kid: 'Heir' })) {
+      await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat(master).id, name, accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    }
+    const handOver = (from: string) => h.cmd({ type: 'hand_over_master', fromChatId: h.chat(from).id, toChatId: h.chat('Heir').id });
+    await handOver('Lead');
+    expect(under()).toEqual({ Top: null, Lead: 'Top', Heir: 'Top', Other: 'Heir', Mid: 'Heir', Low: 'Mid', Kid: 'Heir' });
+    await handOver('Mid');
+    expect(under()).toEqual({ Top: null, Lead: 'Top', Heir: 'Top', Other: 'Heir', Mid: 'Heir', Low: 'Heir', Kid: 'Heir' });
+
+    // An older version left Heir under Low here.
+    const [{ dataDir }, heir, low] = [h, h.chat('Heir').id, h.chat('Low').id];
+    await h.close(true);
+    const store = new Store(dataDir);
+    store.putChat({ ...store.listChats().find((c) => c.id === heir)!, parentId: low });
+    store.close();
+    h = await startHarness({ dataDir });
+    expect(under()).toEqual({ Top: null, Lead: 'Top', Heir: null, Other: 'Heir', Mid: 'Heir', Low: 'Heir', Kid: 'Heir' });
+  });
+
+  it.each(['tell', 'ask'])('to a chat whose %s it has not read: the heir does not get it as an order of its own, and reads what became of it', async (tool) => {
+    h = await startHarness({ askWaitMs: 30 });
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Personal' });
+    h.scripts.set('Old', () => new Promise<string>(() => {}));
+    h.scripts.set('Heir', async (p, ctx) => (p === 'go' ? (await ctx.call(tool, { chat: 'Old', message: 'the port moved' })).text : 'ok'));
+    await say('Old', 'long');
+    await h.holdForUser('Old');
+    await say('Heir', 'go');
+    await h.waitFor(resultOf('Heir'), 'sent');
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
+    await new Promise((r) => setTimeout(r, 50));
+    await say('Heir', 'take over');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'Heir' && t.prompt.endsWith('take over') && t.result), 'Heir works');
+    const prompts = h.turns.filter((t) => t.chat === 'Heir').map((t) => t.prompt).join('\n');
+    expect(prompts).not.toContain('From chat "Heir"');
+    expect(prompts).toContain('The user handed the master role of "Old" to you');
+    const { messages } = h.engine.snapshot();
+    expect(messages.find((m) => m.text === 'the port moved')).toMatchObject({ to: h.chat('Old').id, status: 'failed' });
+    expect(messages.filter((m) => m.from === m.to)).toEqual([]);
+  });
+
   it('to a chat it manages: a queued note about the user writing to the heir is dropped, not sent to the heir', async () => {
     h = await startHarness();
     await h.setup({ Old: 'Claude Work', Heir: 'Claude Personal' });
