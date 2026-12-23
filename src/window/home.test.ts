@@ -367,6 +367,8 @@ describe('home', () => {
     const again = change(reduce(state, { type: 'task', task: { ...task } }), task.coderChatId!, {});
     expect(mergeAsks(modelOf(again))).toEqual(asks);
     expect(mergeAsks(modelOf(change(state, task.coderChatId!, { state: 'working' }))).some((a) => a.taskId === taskId)).toBe(false);
+    // Another chat is still at its work: no page says that it is ready.
+    expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, waitsFor: ['somebody'] } }))).some((a) => a.taskId === taskId)).toBe(false);
     expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, merged: { head: 'x', at: ago(1) } } }))).some((a) => a.taskId === taskId)).toBe(false);
   });
 

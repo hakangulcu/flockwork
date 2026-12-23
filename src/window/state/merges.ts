@@ -6,6 +6,7 @@ import { nextMerge, type Merges } from '../home';
 import type { Connection } from './client';
 
 const AGAIN_MS = 60_000; // after a try that failed
+const WAITS_MS = 1_000; // a chat is still at it, and the task did not say so yet: the end of that changes no key
 
 export function useMerges(conn: Connection, asks: readonly { taskId: Id; key: string }[], on: boolean, since: string): Merges {
   const [known, setKnown] = useState<{ since: string; steps: Merges }>({ since, steps: new Map() });
@@ -23,7 +24,7 @@ export function useMerges(conn: Connection, asks: readonly { taskId: Id; key: st
       });
     };
     conn.send({ type: 'get_merge', taskId: next.taskId }).then(
-      (m) => take({ step: (m as MergeState).step, way: (m as MergeState).way }),
+      (m) => take({ step: (m as MergeState).step, way: (m as MergeState).way, ...((m as MergeState).step === 'waits' ? { again: Date.now() + WAITS_MS } : {}) }),
       () => take({ step: 'blocked', way: 'merge', again: Date.now() + AGAIN_MS }), // git could not say: not ready
     );
     return () => void (off = true);

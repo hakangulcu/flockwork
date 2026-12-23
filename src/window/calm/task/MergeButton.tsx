@@ -6,6 +6,7 @@ import type { Merging } from './useMerge';
 
 // quiet: its tests failed, so it is not the first thing to do.
 export function MergeButton({ t, m, quiet, merging: { doing, act } }: { t: Task; m: MergeState; quiet?: boolean; merging: Merging }) {
+  if (t.waitsFor?.length) return null; // the engine said so since it was asked about the branch
   const push = m.way === 'push';
   return (
     <RequestButton requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={quiet ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>

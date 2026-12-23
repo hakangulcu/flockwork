@@ -4,6 +4,9 @@ import { cameOf, leadOf, takerOf, testsOf, wayOf } from './words';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MergeBox } from '../../components/MergeBox';
+import { makeDemo } from '../../demo/data';
+import { Model, clock, resetTime } from '../../model';
+import { initialState, reduce } from '../../state/reducer';
 import { End, type EndProps } from './End';
 import type { Merging } from './useMerge';
 
@@ -65,14 +68,63 @@ it('takes the same chat for the lead whatever its chats do now, so that a senten
 
 it('offers the push of a task whose base is gone on the remote, and says so', () => {
   const t = { id: 't', status: 'open', worktreePath: '/wt', branch: 'task/b', baseBranch: 'task/a', log: [] } as unknown as Task;
-  const m: MergeState = { way: 'push', branch: 'task/b', base: 'origin/task/a', at: { head: 'h', base: '' }, step: 'ready', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
+  const m: MergeState = { way: 'push', branch: 'task/b', base: 'origin/task/a', at: { head: 'h', base: '' }, step: 'ready', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   merging.m = m;
   const run = async () => {};
   const end = { model: { app: { tasks: [t], chats: [] } }, run, t, merging, finishing: {}, summary: null } as unknown as EndProps;
-  for (const box of [createElement(End, end), createElement(MergeBox, { t, coder: undefined, run, same: [] })]) {
+  for (const box of [createElement(End, end), createElement(MergeBox, { model: end.model, t, coder: undefined, run, same: [], onChat: () => {} })]) {
     const html = renderToStaticMarkup(box);
     expect(html).toContain('task/a is gone on origin; it may have been merged.');
     expect(html).toContain('Push branch');
     expect(html).not.toContain('Reading what it changes'); // there is no base to compare with
   }
+});
+
+it('shows no button while another chat is at it, says who and what he can do, and then what came of it', () => {
+  const now = Date.parse(at) + 20 * 60_000;
+  const state = makeDemo(now).events.reduce(reduce, initialState);
+  const [a, b, c] = state.app!.chats.filter((x) => !x.found && !x.removedAt && !x.openElsewhere).map((x, i) => ({ ...x, name: ['Reviewer', 'Boss', 'Planner'][i] ?? x.name, state: 'working' as Chat['state'], quietSince: null, screenWaits: null, asksTrust: undefined, agents: [], step: { text: 'Running npm test', since: at } })) as Chat[] as [Chat, Chat, Chat];
+  const t = { id: 't', status: 'open', worktreePath: '/wt', branch: 'task/b', baseBranch: 'main', coderChatId: 'coder', log: [] } as unknown as Task;
+  const base: MergeState = { way: 'merge', branch: 'task/b', base: 'main', at: { head: 'h', base: 'b' }, step: 'waits', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
+  const asked = { chatId: a.id, is: 'asked' as const, at, text: 'Check the fix' };
+  const run = async () => {};
+  // Both panels, as text; of the foot alone, whose field to send it back stays.
+  const words = (html: string) => html.replaceAll('&#x27;', "'").replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const drawn = (m: Partial<MergeState>, reviewer: Partial<Chat> = {}, task: Partial<Task> = {}) => {
+    merging.m = { ...base, ...m };
+    const model = new Model({ ...state.app!, tasks: [t], chats: [{ ...a, ...reviewer }, b, c] }, {}, new Set(), now, state.answered);
+    const end = renderToStaticMarkup(createElement(End, { model, run, t: { ...t, ...task }, lead: b, merging, finishing: {}, summary: null, onChat: () => {} } as unknown as EndProps));
+    const box = renderToStaticMarkup(createElement(MergeBox, { model, t: { ...t, ...task }, coder: undefined, run, same: [], onChat: () => {} }));
+    return [words(end), words(box), end] as const;
+  };
+  const one = drawn({ waitsFor: [asked] });
+  for (const text of one.slice(0, 2)) {
+    expect(text).toContain('1 chat still works on this');
+    expect(text).toContain(`Reviewer was asked at ${clock(at)} Open the chat`);
+    expect(text).toContain('The merge button comes back by itself when it is done.');
+    expect(text).not.toMatch(/Merge into|Ready to/);
+  }
+  expect(one[0]).toContain('Check the fix');
+  const push = drawn({ way: 'push', conflicts: ['a.ts'], waitsFor: [asked, { ...asked, chatId: b.id, is: 'reads', of: 'coder' }, { ...asked, chatId: c.id, is: 'works' }] });
+  for (const text of push.slice(0, 2)) {
+    expect(text).toContain('3 chats still work on this');
+    expect(text).toContain("Boss reads the coder's answer");
+    expect(text).toContain('and 1 more');
+    expect(text).toContain('The push button comes back by itself when they are done.');
+    expect(text).not.toMatch(/Push branch|resolve it/);
+  }
+  expect(drawn({ waitsFor: [asked] }, { quietSince: new Date(now - 12 * 60_000).toISOString() })[0]).toContain('Silent for 12 min. If it hangs, open it and press Stop: then you can merge.');
+  expect(drawn({ waitsFor: [asked] }, { state: 'asked_you', words: { asks: { text: 'Which price?', at } } as Chat['words'] })[0]).toMatch(/Reviewer waits for you Open the chat Which price\?/);
+  // Told by the engine before git was asked again.
+  for (const text of drawn({ step: 'ready' }, {}, { waitsFor: [a.id] }).slice(0, 2)) expect(text).not.toContain('Merge into');
+
+  for (const [is, says] of [['answered', `Reviewer answered at ${clock(at)}`], ['stopped', 'Reviewer stopped before it answered'], ['failed', 'Reviewer failed before it answered'], ['limit', `Reviewer is at its limit until ${resetTime(at, now).replace('at ', '')} and has not answered`]] as const) {
+    for (const text of drawn({ step: 'ready', looked: [{ ...asked, is, text: 'All cases hold.' }] }, { state: 'account_limit', limitResetsAt: at, limitGuess: undefined }).slice(0, 2)) {
+      expect(text).toContain('Ready to merge');
+      expect(text).toContain(says);
+      expect(text).toContain('Merge into main');
+    }
+  }
+  expect(one[2]).toContain('Not right yet?');
+  expect(drawn({ step: 'landed' })[2]).toContain('More to change?');
 });

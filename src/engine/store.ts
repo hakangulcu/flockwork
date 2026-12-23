@@ -899,6 +899,30 @@ export class Store {
       .reverse();
   }
 
+  // What a chat asked others between two times, oldest first; of more than `limit` the newest. to null: up to now.
+  asksOf(chatId: Id, from: IsoTime, to: IsoTime | null, limit: number): Message[] {
+    return (
+      this.every(`SELECT data FROM messages WHERE ${FROM} = ? AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ? AND kind = 'ask' ORDER BY json_extract(data, '$.at') DESC, seq DESC LIMIT ?`).all(chatId, from, to ?? '9', limit) as Row[]
+    )
+      .map((r) => parse<Message>(r)!)
+      .reverse();
+  }
+
+  // The chats that a chat has answered since then, in the order of its answers.
+  answeredBy(chatId: Id, since: IsoTime): Id[] {
+    return (this.every(`SELECT to_id FROM messages WHERE ${FROM} = ? AND json_extract(data, '$.at') >= ? AND kind = 'answer' ORDER BY json_extract(data, '$.at'), seq`).all(chatId, since) as Row[]).map((r) => String(r.to_id));
+  }
+
+  // When a turn of the chat ended for the first time since then. The type is asked as the index transcript_turns has it.
+  firstEnd(chatId: Id, since: IsoTime): IsoTime | null {
+    const r = this.every("SELECT at FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'turn_end' AND at >= ? ORDER BY seq LIMIT 1").get(chatId, since) as Row | undefined;
+    return r ? String(r.at) : null;
+  }
+
+  answerTo(messageId: Id): Message | undefined {
+    return parse<Message>(this.every("SELECT data FROM messages WHERE json_extract(data, '$.replyTo') = ? AND kind = 'answer' ORDER BY seq LIMIT 1").get(messageId) as Row | undefined);
+  }
+
   // The newest `limit` messages to or from a chat (excluding shell output), oldest first.
   recentMessagesOf(chatId: Id, limit: number): Message[] {
     return (

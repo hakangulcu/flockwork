@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 62;
+export const PROTOCOL_VERSION = 63;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -286,6 +286,9 @@ export interface Task {
   merged?: { head: string; at: IsoTime } | null;
   toldMerge?: string; // the last `head` whose merge the chats heard of: it is told once, also when the mark comes back
   groupId?: Id | null; // the group it is in on the map (Project.groups)
+  // The chats that are still at its work while its coder rests (MergeState.waitsFor): it is not ready to merge. Not kept on
+  // disk. Missing: none.
+  waitsFor?: Id[];
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -319,9 +322,9 @@ export interface MergeState {
   branch: string; // task/<name>
   base: string; // "main", or "origin/main" with a remote, as last fetched
   at: MergeCommits; // empty texts when there is nothing to merge; only the base's when it is gone on the remote: a push still goes
-  // empty: no commit yet. conflict: the base went on and both changed the same lines. pushed: the remote has all of it.
+  // empty: no commit yet. waits: it would be ready, but other chats are still at it (waitsFor): nothing merges or pushes it. conflict: the base went on and both changed the same lines. pushed: the remote has all of it.
   // landed: the base has all of it.
-  step: 'empty' | 'blocked' | 'ready' | 'conflict' | 'pushed' | 'landed';
+  step: 'empty' | 'blocked' | 'waits' | 'ready' | 'conflict' | 'pushed' | 'landed';
   commits: number; // not in the base yet; with a remote, not on it yet
   behind: boolean; // the base went on since
   conflicts: string[]; // the files in conflict: still open when `unfinished`, else foreseen and nothing touched
@@ -329,6 +332,21 @@ export interface MergeState {
   blocker: (FinishBlocker & { ask: CoderJob | null }) | null; // for 'blocked'; ask: what the coder can do about it
   link: string | null; // GitHub's page to compare the pushed branch with its base
   running: 'merge' | 'push' | null; // the app is at it now
+  waitsFor: MergeLook[]; // for 'waits': who is still at it, each with a Stop
+  looked: MergeLook[]; // for 'waits' and 'ready': who was asked about it since its coder first came to rest, and is not at it any more
+}
+
+// What a chat other than the coder has to do with a task's work since its coder came to rest.
+// Still at it: asked: it has a question of the chat that leads the coder, or that its last answer went to. reads: that chat
+// itself, in the turn that has the answer of `of`. agents: it has agents at work since then. works: a chat of the task in a turn.
+// Not any more: answered; silent: its turn ended without a word; stopped or failed before it answered; limit: it cannot answer
+// at its account's limit; elsewhere: it was opened outside the app.
+export interface MergeLook {
+  chatId: Id;
+  is: 'asked' | 'reads' | 'agents' | 'works' | 'answered' | 'silent' | 'stopped' | 'failed' | 'limit' | 'elsewhere';
+  at: IsoTime; // since when; of one that was asked, when that was; answered: when it did
+  text: string; // one line: what it was asked; answered: what came out. '': nothing to say
+  of?: Id;
 }
 
 // What the merge of exactly these two commits brings into the base, read before the user presses the button. When both

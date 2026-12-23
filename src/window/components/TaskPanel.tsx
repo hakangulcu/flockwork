@@ -198,7 +198,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} openWith={model.app.openWith} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox model={model} onChat={onOpenChat} t={t} coder={coder} run={run} same={sameWorkOf(model, t)} openWith={model.app.openWith} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
