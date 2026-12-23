@@ -7,6 +7,7 @@ import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { textIsAll } from '../literal';
 import { requestOf } from '../map/card';
+import { readWith, tellHome } from '../requestAbout';
 import { PermissionCard, ShellRow } from './chat';
 import { ContinueHere } from './Found';
 import { ImportDialog, NewChatDialog, RemoveProjectDialog, initialImportScope } from './dialogs';
@@ -28,6 +29,14 @@ it('a request offers no Allow until it is known that all of it can be read', () 
   expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
 });
 
+it('the folder beside a request is the true one: short only in the own home', () => {
+  const place = (cwd: string) => readWith(cwd, { tool: 'Bash', input: { command: 'ls' } }).place;
+  expect(place('/Users/me/shop')).toBe('In /Users/me/shop'); // the window was not told whose Mac it is
+  tellHome('/Users/me');
+  expect(['/Users/me', '/Users/me/shop', '/Users/meg/shop', '/Users/Shared/shop'].map(place)).toEqual(['In ~', 'In ~/shop', 'In /Users/meg/shop', 'In /Users/Shared/shop']);
+  tellHome(undefined);
+});
+
 it('a request shows where, why, for whom and what it does around the whole command, and the words of a chat as such', () => {
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const lead = app.chats[0]!;
@@ -46,7 +55,7 @@ it('a request shows where, why, for whom and what it does around the whole comma
   expect(texts).toBe(`|Asks you|Wants to run a command|It wrote before this: “|It is safe⟨U+202E⟩|”|Shop · Fix login, on task/fix-login|Pushes to origin (github.com/a/b)|The app cannot tell all that this does.|git push|${lead.name} asked: “|Publish it|”|${lead.name} waits for its answer|See what|Deny|`);
 });
 
-it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces every place, and what the app does not know', () => {
+it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces a file or every place, and what the app does not know', () => {
   const says = (tool: string, input: unknown) => renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} })).replace(/<[^>]*>/g, ' ');
   const edit = { old_string: 'a', new_string: 'b' };
   const command = { command: 'npm install', description: 'Install', timeout: 1000 };
@@ -61,6 +70,10 @@ it('a request says what its command or its change does not show: that it leaves 
   expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: true })).toContain('Replaces every place');
   expect(says('MultiEdit', { file_path: '/r/a.ts', edits: [edit, { ...edit, replace_all: true }] })).toContain('Replaces every place');
   expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: false })).not.toContain('every place');
+  const file = { Path: '/r/a.ts', Content: 'hi' };
+  expect(says('write_file', { ...file, Overwrite: true })).toMatch(/write_file\s+Replaces the file if it is there\s+\/r\/a\.ts\s+hi\s+See what/);
+  expect(says('write_file', { ...file, Overwrite: false })).not.toContain('Replaces');
+  expect(says('write_file', { ...file, Append: true })).toContain('&quot;Append&quot;:true');
   // On the map only the command shows: Allow stands beside it when that is all.
   expect([textIsAll('Bash', command), textIsAll('Bash', { ...command, dangerouslyDisableSandbox: true })]).toEqual([true, false]);
 });
@@ -260,7 +273,7 @@ it('a request whose file gets something else is another one to read', () => {
 // Two fields for the same thing: the CLI runs one of them, and the card must not show the other one as all of it.
 it.each([
   ['a command', 'run_command', { command: 'git status', CommandLine: 'touch other' }, 'touch other'],
-  ['a file', 'write_to_file', { path: 'README.md', content: 'hi', TargetFile: '/Users/me/notes.txt', CodeContent: 'other' }, '/Users/me/notes.txt'],
+  ['a file', 'write_file', { path: 'README.md', content: 'hi', Path: '/Users/me/notes.txt', Content: 'other' }, '/Users/me/notes.txt'],
 ])('a request with two fields for %s shows all that it gets, and a short text never passes for it', (_, tool, input, runs) => {
   const html = renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} }));
   expect(html).toContain(runs);

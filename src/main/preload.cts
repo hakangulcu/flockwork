@@ -37,6 +37,7 @@ const listen = <T,>(channel: string, listener: (value: T) => void) => {
 
 const bridge: OrchestratorBridge = {
   times: process.argv.find((a) => a.startsWith('--times='))?.slice('--times='.length),
+  home: process.argv.find((a) => a.startsWith('--home='))?.slice('--home='.length),
   connection: () => ipcRenderer.invoke(CH.connection) as Promise<ConnectionInfo>,
   setRunningCount: (n) => ipcRenderer.send(CH.running, n),
   setAwake: (on) => ipcRenderer.send(CH.awake, on === true),

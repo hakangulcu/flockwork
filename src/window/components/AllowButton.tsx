@@ -2,10 +2,12 @@
 // a task and can change while the user looks (Stop, Restart, Move, Merge …). A double click, a held key, or a press that was
 // meant for what stood there before does nothing.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isTold } from '../../shared/request';
 import { ALLOW_HOLD_MS, getLastAllowAt, isStray, markAllowAt, mayAllow, standing, type Place, type PressAt, type Stood } from '../allowGuard';
 import { Button, type ButtonKind } from './parts';
 
 export interface AllowButtonProps {
+  input: unknown; // what the request gets. Where the app was not told, there is no Allow
   requestKey: string; // unique per (chat, request) so "1 of 2" -> "2 of 2" resets the hold
   place?: string | number; // row slot/index when in a list, so a shifted row resets the hold
   small?: boolean;
@@ -68,11 +70,12 @@ function shutBy(el: Element, on: string): boolean {
   return here && isStray(pressed, { x, y, at: Date.now(), on });
 }
 
-export const AllowButton = ({ onAllow, says = 'Allow', ...rest }: AllowButtonProps) => (
-  <RequestButton kind="filled" title={rest.disabled ? 'Read it to its end first' : undefined} wait={rest.disabled ? undefined : 'Wait a moment before allowing'} onPress={onAllow} {...rest}>
-    {says}
-  </RequestButton>
-);
+export const AllowButton = ({ input, onAllow, says = 'Allow', ...rest }: AllowButtonProps) =>
+  isTold(input) && (
+    <RequestButton kind="filled" title={rest.disabled ? 'Read it to its end first' : undefined} wait={rest.disabled ? undefined : 'Wait a moment before allowing'} onPress={onAllow} {...rest}>
+      {says}
+    </RequestButton>
+  );
 
 export function RequestButton({ requestKey, place, small, kind, className, title, wait, disabled, onPress, children }: {
   requestKey: string;

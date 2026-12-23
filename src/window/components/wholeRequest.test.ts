@@ -94,14 +94,15 @@ afterAll(() => {
 
 // The chat "Receipts" asks for one thing.
 const aboutOf = (facts: string[]) => ({ place: 'Shop', folder: '/shop', branch: null, why: null, order: null, waits: [], facts, tellsAll: true });
-const modelOf = (requestId: string, command: string, facts: string[] = []) => {
+const inputOf = (command: string | null) => command === null ? null : { command }; // null: the app never saw what it gets
+const modelOf = (requestId: string, command: string | null, facts: string[] = []) => {
   const now = Date.now();
   const day = stateDay('long', now);
-  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command }, about: aboutOf(facts) } as TranscriptItem;
+  const item = { type: 'permission_request', requestId, tool: 'Bash', input: inputOf(command), about: aboutOf(facts) } as TranscriptItem;
   day.transcripts.u = [...day.transcripts.u!.filter((e) => e.item.type !== 'permission_request'), { chatId: 'u', seq: 99, at: new Date(now).toISOString(), item }];
   return new Model(day.app, day.transcripts, new Set(), now);
 };
-type Draw = (requestId: string, command: string, sent: (requestId: string, allow: boolean) => Promise<boolean>, facts?: string[]) => Promise<ReactNode>;
+type Draw = (requestId: string, command: string | null, sent: (requestId: string, allow: boolean) => Promise<boolean>, facts?: string[]) => Promise<ReactNode>;
 const places: Record<string, Draw> = {
   Home: async (id, command, sent, facts) => {
     const { HomeNew } = await import('../home-new/HomeNew');
@@ -123,7 +124,7 @@ const places: Record<string, Draw> = {
 
 const sent: [string, boolean][] = [];
 // The engine takes none of the answers, so the request stays and can be answered again.
-const ask = async (place: string, id: string, command: string, facts?: string[]) => {
+const ask = async (place: string, id: string, command: string | null, facts?: string[]) => {
   const drawn = await places[place]!(id, command, async (...x) => (sent.push(x), false), facts);
   await act(async () => root.render(drawn));
   const folded = body.all().find((x) => x.props?.title === ('Answer it here' as never)); // Home opens another one only at a press
@@ -301,14 +302,14 @@ it('a stray press of the mouse is not counted against one without mouse and key'
   expect(sent).toEqual([['r1', true], ['r2', true]]);
 });
 
-const earlier: Record<string, (answer: (allow: boolean) => void) => Promise<ReactNode>> = {
-  'the earlier Home': async (answer) => {
+const earlier: Record<string, (answer: (allow: boolean) => void, command?: string | null) => Promise<ReactNode>> = {
+  'the earlier Home': async (answer, command = 'a long command') => {
     const { Home } = await import('./Home');
-    return createElement(Home, { model: modelOf('r1', 'a long command', ['Deletes dist']), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, onAct: (a) => a.do === 'allow' && answer(true), onMerges() {} });
+    return createElement(Home, { model: modelOf('r1', command, ['Deletes dist']), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, onAct: (a) => (a.do === 'allow' || a.do === 'deny') && answer(a.do === 'allow'), onMerges() {} });
   },
-  'the earlier map': async (answer) => {
+  'the earlier map': async (answer, command = 'a long command') => {
     const { Asks } = await import('../map/Asks');
-    return createElement('div', null, createElement(Asks, { id: 'u', cwd: '/shop', p: { requestId: 'r1', tool: 'Bash', input: { command: 'a long command' }, about: aboutOf(['Deletes dist']) }, of: 1, onMore() {}, onAnswer: answer }));
+    return createElement('div', null, createElement(Asks, { id: 'u', cwd: '/shop', p: { requestId: 'r1', tool: 'Bash', input: inputOf(command), about: aboutOf(['Deletes dist']) }, of: 1, onMore() {}, onAnswer: answer }));
   },
 };
 it.each(Object.keys(earlier))('%s: "See what" opens all of it, and Allow waits until its end was in sight', async (place) => {
@@ -324,4 +325,19 @@ it.each(Object.keys(earlier))('%s: "See what" opens all of it, and Allow waits u
   await toEnd();
   await press('Allow');
   expect(answer).toHaveBeenCalledWith(true);
+});
+
+it.each([...Object.keys(places), ...Object.keys(earlier)])('%s: a request of which the app never saw what it gets has Deny and no Allow, and says so', async (place) => {
+  Object.assign(page, { full: 100, cut: 0 });
+  if (places[place]) await ask(place, 'r1', null);
+  else {
+    const drawn = await earlier[place]!((allow) => sent.push(['r1', allow]), null);
+    await act(async () => root.render(drawn));
+  }
+  await later();
+  expect(['Allow', 'See what', 'Read all of it'].map(button)).toEqual([undefined, undefined, undefined]);
+  expect(body.textContent).toContain('The app does not know what this would do');
+  expect(body.textContent).not.toContain('null');
+  await press('Deny');
+  expect(sent).toEqual([['r1', false]]);
 });

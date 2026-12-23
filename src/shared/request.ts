@@ -17,6 +17,7 @@ interface Tool {
   behind?: string; // the flag that lets it go on after the call, and after the turn
   file?: string; // the file that it changes
   writes?: string; // all that the file holds then
+  replaces?: string; // the flag that lets it write over a file that is there: said beside every Allow (replacesFile)
   change?: Change; // one, beside the file
   changes?: { in: string; each: Change }; // a list of them
   more?: Record<string, Kind>; // what the app says elsewhere (why), or what changes nothing about what it does
@@ -27,14 +28,14 @@ const AGY_CHANGE: Change = { was: 'Target', now: 'Replacement' };
 const TOOLS = new Map<string, Tool>([
   // Claude Code: the shapes of its session files (test/real/cli-shapes.ts), and claude-common.ts for MultiEdit.
   ['Bash', { command: 'command', unboxed: 'dangerouslyDisableSandbox', behind: 'run_in_background', more: { description: 'string', timeout: 'number' } }],
-  ['Write', { file: 'file_path', writes: 'content' }],
+  ['Write', { file: 'file_path', writes: 'content', more: { description: 'string' } }],
   ['Edit', { file: 'file_path', change: CLAUDE_CHANGE }],
   ['MultiEdit', { file: 'file_path', changes: { in: 'edits', each: CLAUDE_CHANGE } }],
-  // agy: run_command and edit_file as real calls of agy 1.6 have them, December 2026. No call seen had a Cwd; if one comes, it
-  // is taken for the folder (request-about.ts), and shown. write_to_file as the fakes have it (adapters/__fixtures__).
-  // toolSummary is its reason. The two numbers say how long agy waits for the command, and when it tells of it.
+  // agy: run_command, write_file and edit_file as real calls of agy 1.6 have them, December 2026. No call seen had a Cwd; if
+  // one comes, it is taken for the folder (request-about.ts), and shown. toolSummary is its reason. The two numbers say how
+  // long agy waits for the command, and when it tells of it.
   ['run_command', { command: 'CommandLine', folder: 'Cwd', unboxed: 'BypassSandbox', behind: 'IsDaemon', more: { toolSummary: 'string', WaitMsBeforeAsync: 'number', NotificationTimeoutSeconds: 'number' } }],
-  ['write_to_file', { file: 'TargetFile', writes: 'CodeContent' }],
+  ['write_file', { file: 'Path', writes: 'Content', replaces: 'Overwrite' }],
   ['edit_file', { file: 'Path', change: AGY_CHANGE, changes: { in: 'Edits', each: AGY_CHANGE } }],
   // Of these only the file is known, not how they name what they write: their input always shows whole.
   ['replace_file_content', { file: 'TargetFile' }],
@@ -49,7 +50,7 @@ const textIn = (input: unknown, field: string | undefined): string | null => {
   return typeof text === 'string' && text ? text : null;
 };
 
-const flagIn = (tool: string, input: unknown, flag: 'unboxed' | 'behind'): unknown => {
+const flagIn = (tool: string, input: unknown, flag: 'unboxed' | 'behind' | 'replaces'): unknown => {
   const field = TOOLS.get(tool)?.[flag];
   return field && fieldsOf(input)?.[field];
 };
@@ -61,9 +62,14 @@ export const fileIn = (tool: string, input: unknown): string | null => textIn(in
 export const folderIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.folder);
 // Also when the flag holds something else than yes or no: then the whole input shows too.
 export const leavesSandbox = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'unboxed');
+export const replacesFile = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'replaces');
 export const goesOn = (tool: string, input: unknown): boolean => flagIn(tool, input, 'behind') === true;
 export const isShell = (tool: string): boolean => !!TOOLS.get(tool)?.command;
 export const changesFile = (tool: string): boolean => !!TOOLS.get(tool)?.file;
+
+// Whether the app was told what a call gets. Not of a request that came without it, and whose call was never seen: nobody can
+// allow what nobody showed them. {} is told: a tool without arguments.
+export const isTold = (input: unknown): boolean => input !== null && input !== undefined;
 
 // A tool call's arguments: agy and Grok wrap those of an MCP tool.
 export function toolArgs(input: unknown): Record<string, unknown> {
@@ -106,7 +112,7 @@ export function readRequest(tool: string, input: unknown): Reading {
   const t = TOOLS.get(tool);
   if (!t) return all;
   const more = Object.entries(t.more ?? {}).flatMap(([name, kind]) => (typeof i[name] === kind ? [name] : []));
-  for (const flag of [t.unboxed, t.behind]) if (flag && typeof i[flag] === 'boolean') more.push(flag);
+  for (const flag of [t.unboxed, t.behind, t.replaces]) if (flag && typeof i[flag] === 'boolean') more.push(flag);
   const command = commandIn(tool, i);
   if (command !== null) return only(i, [t.command!, ...(folderIn(tool, i) ? [t.folder!] : []), ...more]) ? { ...all, whole: true, text: command, command } : all;
   const file = fileIn(tool, i);

@@ -417,7 +417,7 @@ function main() {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        additionalArguments: [`--times=${macTimes()}`],
+        additionalArguments: [`--times=${macTimes()}`, `--home=${os.homedir()}`],
       },
     });
     win.once('ready-to-show', () => win?.show());

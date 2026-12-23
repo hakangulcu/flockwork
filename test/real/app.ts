@@ -20,6 +20,7 @@ const bridge = (): OrchestratorBridge => {
   };
   return {
     times: 'en-GB', // the browser would write days and months in the language of the Mac
+    home: undefined,
     connection: async () => {
       for (;;) {
         const now = (await (await fetch('/connection')).json()) as ConnectionInfo | null;

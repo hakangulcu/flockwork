@@ -2,7 +2,7 @@
 import { NOT_ALL, OWN_REQUESTS, type RequestAbout } from '../shared/protocol';
 import { folderIn } from '../shared/request';
 import { literal } from './literal';
-import { shortPath, type Pending } from './model';
+import type { Pending } from './model';
 
 export interface ReadWith {
   place: string;
@@ -14,9 +14,14 @@ export const aboutOf = ({ place, branch, facts, tellsAll }: RequestAbout): ReadW
   facts: [...facts, ...(tellsAll ? [] : [NOT_ALL])].map(literal),
 });
 
+// The user's home folder, as the main process tells it at the start. Only that one is ~: /Users/Shared is not in it.
+let home: string | undefined;
+export const tellHome = (folder?: string): void => void (home = folder);
+const shown = (folder: string): string => (home && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder);
+
 // The engine says nothing about the app's own requests, and an older one about none. A folder that the request names shows all the same.
 type Of = Pick<Pending, 'tool' | 'input' | 'about'>;
-const inFolder = (folder: string): ReadWith => ({ place: literal(`In ${shortPath(folder)}`), facts: [] });
+const inFolder = (folder: string): ReadWith => ({ place: literal(`In ${shown(folder)}`), facts: [] });
 export function aboutIt({ tool, input, about }: Of): ReadWith | undefined {
   const folder = folderIn(tool, input);
   return about ? aboutOf(about) : folder ? inFolder(folder) : undefined;
