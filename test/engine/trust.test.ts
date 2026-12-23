@@ -1,6 +1,6 @@
 // The user trusts a project once: the engine answers the CLIs' question about its folder, on their own screens, and answers
 // nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do.
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, expect, it as alone } from 'vitest';
@@ -137,6 +137,54 @@ it.each<[string, { path?: string; says?: string }, string | RegExp]>([
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
 });
 
+const worktree = async (projectId: string) => (await h.cmd<Task>({ type: 'create_task', projectId, name: 'one-more' })).worktreePath!;
+it.each<[string, (id: string) => Promise<string>]>([
+  ['a folder below its own', async (id) => mkdirAll(theProject(id).repoPath, 'sub')],
+  ['a worktree that became a link', async (id) => {
+    const at = await worktree(id);
+    renameSync(at, `${at}-moved`);
+    symlinkSync(`${at}-moved`, at);
+    return at;
+  }],
+  ["a worktree of another project's task", async () => {
+    const at = await worktree(await project('Web'));
+    rmSync(path.join(at, '.git')); // then the question names no repository, which alone would give it away
+    return at;
+  }],
+])('the trust in a project is none in %s: the app presses nothing there, and asks him', async (_, folder) => {
+  await boot();
+  const id = await project('Phone app');
+  await open('A', id);
+  await asks('A');
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  const cwd = await folder(id);
+  (h.engine as any).chats.get(h.chat('A').id).cwd = cwd;
+  await press(id);
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
+  await asks('A');
+  await new Promise((r) => setTimeout(r, 2_500)); // longer than the app takes to answer
+  expect(records().filter((r) => ['keys', 'trusted'].includes(r.kind))).toEqual([]);
+  expect(h.chat('A').screenWaits).toContain('on its screen whether you trust this folder');
+});
+
+it('a trust that he takes back before the app has answered leaves the question where it was', async () => {
+  await boot();
+  const id = await project('Phone app');
+  for (const name of ['A', 'B']) {
+    await open(name, id);
+    await asks(name);
+  }
+  const say = (on: boolean) => h.engine.handleCommand({ id: 'x', type: 'trust_project', projectId: id, on } as never, {} as never);
+  await Promise.all([say(true), say(false)]); // between two looks at the screens
+  const now = () => ['A', 'B'].map((n) => [h.chat(n).screenWaits, h.chat(n).asksTrust?.first]);
+  expect(now()).toEqual([['Trust the project Phone app?', true], [null, false]]);
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect(now()).toEqual([['Trust the project Phone app?', true], [null, false]]);
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+  await press(id);
+  await started('A', 'B');
+});
+
 it('answers only the question about the folder: the next one of the CLI is the user\'s', async () => {
   await boot({ trust: { asksMore: true } });
   const id = await project('Phone app');
@@ -245,6 +293,7 @@ it('reads the question only as a whole: every path to its end, and one pointer',
   expect(folderAsked(claude(at.repo, ['/Users/me/work trees/lib/one']), at)?.other).toBe('/Users/me/work trees/lib/one');
   expect(folderAsked(claude(at.repo, ['/Users/me/work trees/lib/one-more', 'x']), at)?.other).toBeTruthy();
   expect(folderAsked(claude(['/Users/me/repos/lib2'], at.cwd), at)?.other).toBe('/Users/me/repos/lib2');
+  expect(folderAsked(claude(at.cwd, at.repo), at)?.other).toBe(at.cwd[0]); // each in its own place
   expect(folderAsked(claude(at.repo, at.cwd, ['❯ No, exit', '❯ Yes, I trust this repository']), at)).toBeNull();
   expect(folderAsked(claude(at.repo, at.cwd, ['  No, exit', '  Yes, I trust this repository']), at)).toBeNull();
   expect(folderAsked([...claude(at.repo, at.cwd), 'and one more thing'], at)).toBeNull();

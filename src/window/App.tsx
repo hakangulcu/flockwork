@@ -37,7 +37,7 @@ import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
-import type { TrustAsk } from './trust';
+import { passedOn, type TrustAsk } from './trust';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
@@ -277,7 +277,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // A project or a suggested task on its way out is not there any more for anything below.
   const app = useMemo(() => {
     const all = client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app);
-    return all && all.tasks.some((t) => hidden.has(t.id)) ? { ...all, tasks: all.tasks.filter((t) => !hidden.has(t.id)) } : all;
+    const left = all && all.tasks.some((t) => hidden.has(t.id)) ? { ...all, tasks: all.tasks.filter((t) => !hidden.has(t.id)) } : all;
+    return left && hidden.size ? passedOn(left, hidden) : left;
   }, [client.app, hidden]);
   // The map paints from the state itself: a removed chat goes at once, as everywhere.
   const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);

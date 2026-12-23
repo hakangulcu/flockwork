@@ -6,6 +6,7 @@ import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
+import { passedOn } from '../trust';
 import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 
@@ -43,6 +44,10 @@ describe('his chats', () => {
     expect(inTurn(pieces(asked)).filter((p) => p.is === 'waits').map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't-scale', 'h-rules']);
     const behind = piece(pieces(s), 't-tests');
     expect([behind.is, behind.out]).toEqual(['rests', expect.objectContaining({ text: 'Starts once you trust the project.', waits: true, isNew: false })]);
+    // He removed the one that asks: until Undo is over it is hidden, and the next one asks.
+    const hidden = new Set(['t-greeting']);
+    const left = piecesOf(new Model(passedOn(s.app!, hidden), s.transcripts, hidden, NOW));
+    expect(inTurn(left).flatMap((p) => p.waits.map((w) => `${p.key}: ${w.question}`))).toEqual(['t-tests: Trust the project help-bot?', 't-orders: Trust the project web-shop?', 't-scale: Trust the project recipe-box?']);
   });
 
   it('says the whole question, what one can choose in his terminal, and what broke', () => {

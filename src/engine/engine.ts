@@ -416,6 +416,7 @@ export interface Runtime {
   sendingBrief: boolean; // the running turn carried a pending handover brief, cleared once the model takes it up
   turn: number; // counts its turns
   cut: number; // the last of them that did not end by itself: a stop, a crash, an interrupt, a limit or an error ended it
+  answers: Chat['asksTrust'] | null; // the question that his trust took away, until its adapter says that it answers it
   restart: boolean; // the user changed a setting its CLI takes only when it starts
   pendingStart: { model: string | null; effort: Effort | null; fromTool: boolean } | null; // desired model/effort until a probe settles
   lowering: Promise<void>; // the rules' changes to its effort, one after another
@@ -2615,6 +2616,7 @@ export class Engine {
         turn: 0,
         cut: 0,
         restart: false,
+        answers: null,
         pendingStart: null,
         lowering: Promise.resolve(),
         stopping: false,
@@ -2683,12 +2685,25 @@ export class Engine {
     this.store.putProject(project);
     this.log(`project ${short(project.id)} is ${on ? 'trusted: the user said so' : 'trusted no more'}`);
     this.emit({ type: 'project', project: { ...project } });
+    for (const chat of this.chats.values()) {
+      const r = this.runtimes.get(chat.id);
+      if (!r || chat.projectId !== project.id) continue;
+      if (on && chat.asksTrust) {
+        const was = chat.asksTrust;
+        this.setWaits(chat, r, { type: 'waits', why: null }); // its adapter answers now
+        r.answers = was;
+      } else if (!on && r.answers) {
+        chat.asksTrust = r.answers; // taken back before its adapter looked: that has nothing new to say, and the question stands there still
+        this.setWaits(chat, r, { type: 'waits', why: null, trust: { of: 'project' } });
+      }
+    }
   }
 
   // What the user has to do on the chat's screen. Of the chats that ask for his trust in their project, only the one that waits
   // longest asks him: the others start with the same answer.
   private setWaits(chat: Chat, r: Runtime, { why, trust }: Extract<ChatProcessEvent, { type: 'waits' }>): void {
     const was = chat.screenWaits;
+    r.answers = null;
     if (trust?.of === 'project') {
       chat.asksTrust ??= { since: this.iso(), first: false };
       chat.screenWaits = null;
@@ -2713,9 +2728,10 @@ export class Engine {
     asking.sort((a, b) => a.asksTrust!.since.localeCompare(b.asksTrust!.since));
     asking.forEach((c, i) => {
       const first = i === 0;
-      if (c.asksTrust!.first === first) return;
+      const says = first ? `Trust the project ${this.projects.get(projectId)?.name}?` : null;
+      if (c.asksTrust!.first === first && c.screenWaits === says) return;
       c.asksTrust = { ...c.asksTrust!, first };
-      c.screenWaits = first ? `Trust the project ${this.projects.get(projectId)?.name}?` : null;
+      c.screenWaits = says;
       this.saveChat(c);
     });
   }
@@ -8955,11 +8971,6 @@ export class Engine {
         const project = this.ownProject(cmd.projectId);
         if (cmd.on === true && this.sized(project).tooWide) throw new Error(`"${project.name}" holds your home folder, so it cannot be trusted as a whole. Answer each chat on its screen.`);
         this.setTrust(project, cmd.on === true);
-        if (!cmd.on) return null;
-        for (const chat of this.chats.values()) {
-          const r = this.runtimes.get(chat.id);
-          if (r && chat.projectId === project.id && chat.asksTrust) this.setWaits(chat, r, { type: 'waits', why: null }); // its adapter answers now
-        }
         return null;
       }
       case 'arrange_map': {
