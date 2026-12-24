@@ -494,16 +494,17 @@ export interface MixState {
   base: string; // "main", or "origin/main" with a remote, as last fetched
   folder: string | null; // null: there is none, as nothing was switched on yet or it was taken away
   commit: string | null; // what lies in the folder: merge_mix sends it back. Another one whenever its files are others
+  baseAt: IsoTime | null; // since when the folder has the base that lies in it. null: there is no folder
   tasks: MixTask[]; // that have something committed which the base does not have, in the order in which they are joined and merged
   baseNewer: boolean; // the base has commits that are not in the folder. Nothing changes there before update_mix
   gone: MixGone[]; // tasks that were closed or went on without this work, which still lies in the folder until the next change of it
-  changed: string[]; // files of the repository that something there has changed, such as the product that runs; the first ones
+  changed: string[]; // files of the repository that something there has changed, such as the product that runs; all of them
   notes: string[]; // what did not go as the project's settings say when the folder was made: a file that was not copied
   problem: string | null; // why no switch moves now, and what to do: the folder is not as the app left it
   doing: MixDoing | null; // the app is at it now: no other command of it goes
   setup: MixSetup | null; // null: the project has no setup command, or there is no folder
   merged: MixMerged | null; // how the last merge_mix ended. Gone with the next switch
-  loses: string[]; // what remove_mix found that would be lost, and so took nothing away. Empty otherwise
+  loses: string[]; // what remove_mix found that would be lost, and so took nothing away, all of it. Empty otherwise
 }
 
 export type MixDoing = 'switch' | 'update' | 'put_back' | 'merge' | 'remove';
@@ -530,6 +531,9 @@ export interface MixUnfit {
   others: { taskId: Id; files: string[] }[]; // for tasks: the files with that one
   files: string[]; // all of them, the first ones
   text: string; // the same in one sentence
+  // Which press it answers. on: it would not go in, also when nobody pressed yet and git foresees it. off: without it another one
+  // would not fit, so it stayed. update: with its newest commits it would not fit, so nothing changed
+  by: 'on' | 'off' | 'update';
 }
 
 export interface MixGone {
@@ -1408,15 +1412,15 @@ export type WindowCommandBody =
   // The mix of a project (MixState). Only the user gives these, in the window: no chat can, and neither can `flockwork`. Each replies
   // with a MixState. get_mix asks git about every open task of the project: send it when the page opens, and when a task changes.
   | { type: 'get_mix'; projectId: Id }
-  // Puts the last commit of the task into the folder, or takes its work out. All else in it stays at the commits it has. When it
-  // does not fit nothing changes, and the switch is off again: MixTask.unfit.
-  | { type: 'switch_mix'; projectId: Id; taskId: Id; on: boolean }
+  // Puts the last commits of these tasks into the folder, or takes their work out: the files are written once. All else in it stays
+  // at the commits it has. One that does not fit to those before it in the list stays as it was: MixTask.unfit.
+  | { type: 'switch_mix'; projectId: Id; taskIds: Id[]; on: boolean }
   | { type: 'update_mix'; projectId: Id } // the newest base that is here and the newest commits of all that is on; also runs a setup again that failed
-  | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now
+  | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now, or when other files stand in their place
   // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when
   // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge ends the one that goes now.
   | { type: 'merge_mix'; projectId: Id; commit: string }
-  | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it
+  | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it. What was written into an ignored folder since then is named first
   | {
       type: 'open_chat';
       projectId: Id;

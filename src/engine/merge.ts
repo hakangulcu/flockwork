@@ -586,17 +586,24 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
   throw new Error(`${text}${other.length ? ` These files there are not as they were: ${some(other).join(', ')}.` : ''}\n${tail(r.err)}`);
 }
 
+// What stands in the way where a folder goes from one commit to another: changed files, and ones that git does not track or ignores.
+export const inTheWay = async (dir: string, from: string, to: string): Promise<string[]> =>
+  (await compare(dir, from, await changes(dir, ['diff-tree', '-r', from, to], GIT_LIMITS.write), GIT_LIMITS.write)).way;
+
 // Brings a folder that is on no branch from one commit to another (mix.ts): only the files that differ are written. Returns what
-// stands in the way there, changed files and ones that git does not track or ignores: then nothing was changed.
-export async function moveFolder(dir: string, from: string, to: string): Promise<string[]> {
+// stands in the way there: then nothing was changed. `before` runs when nothing does; true: it is looked at once more after that.
+export async function moveFolder(dir: string, from: string, to: string, before: () => Promise<boolean>): Promise<string[]> {
   const { write } = GIT_LIMITS;
   const list = await changes(dir, ['diff-tree', '-r', from, to], write);
-  const { way, same } = await compare(dir, from, list, write);
+  let { way, same } = await compare(dir, from, list, write);
+  if (!way.length && (await before())) ({ way, same } = await compare(dir, from, list, write));
   if (way.length) return way;
   if (same.length) await git(dir, ['update-index', '-z', '--index-info'], { limitMs: write, input: same.map((c) => `${c.to}\t${c.file}\0`).join('') });
+  // The files and HEAD are there before a hook of the repository runs, which can fail or take long.
+  const moved = async () => (await git(dir, ['rev-parse', 'HEAD'])).out === to;
   // It goes on when the engine dies: ended half-way it would leave the files in between.
-  const r = await git(dir, ['checkout', '--quiet', '--detach', '--no-overwrite-ignore', '--no-recurse-submodules', to], { limitMs: write, outlive: true });
-  if (!r.ok) throw new Error(`git did not change the files in ${dir}:\n${tail(r.err)}`);
+  const r = await git(dir, ['checkout', '--quiet', '--detach', '--no-overwrite-ignore', '--no-recurse-submodules', to], { limitMs: write, outlive: true, mayEnd: moved });
+  if (!r.ok && !(await moved())) throw new Error(`git did not change the files in ${dir}:\n${tail(r.err)}`);
   return [];
 }
 

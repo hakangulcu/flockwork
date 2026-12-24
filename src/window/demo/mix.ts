@@ -11,10 +11,10 @@ export function demoMix(projectId: Id, all: readonly Task[], now: string): MixSt
   const tasks = open.map((t, i): MixTask => {
     const own: MixTask = { taskId: t.id, on: false, is: 'ready', waits: null, files: [], commit: null, newer: null, unfit: null };
     if (i < 2) return { ...own, on: true, commit: `c${i}`, newer: i ? 'commits' : null };
-    if (i === 2) return { ...own, unfit: { with: 'tasks', others: [{ taskId: open[0]!.id, files: [FILE] }], files: [FILE], text: `It conflicts with "${open[0]!.name}" in ${FILE}.` } };
+    if (i === 2) return { ...own, unfit: { with: 'tasks', others: [{ taskId: open[0]!.id, files: [FILE] }], files: [FILE], text: `It conflicts with "${open[0]!.name}" in ${FILE}.`, by: 'on' } };
     return i === 3 ? { ...own, is: 'not_ready', waits: '"Coder" is still at work' } : own;
   });
-  return { ...folderOf(tasks), projectId, at: now, way: 'merge', base: 'main', tasks, baseNewer: false, gone: [], changed: ['next-env.d.ts'], notes: [], problem: null, doing: null, setup: { command: 'npm ci', is: 'done', at: now, text: 'Setup command "npm ci" finished.' }, merged: null, loses: [] };
+  return { ...folderOf(tasks), projectId, at: now, way: 'merge', base: 'main', baseAt: now, tasks, baseNewer: false, gone: [], changed: ['next-env.d.ts'], notes: [], problem: null, doing: null, setup: { command: 'npm ci', is: 'done', at: now, text: 'Setup command "npm ci" finished.' }, merged: null, loses: [] };
 }
 
 const folderOf = (tasks: readonly MixTask[]) => ({ folder: '/Users/demo/.orchestrator/worktrees/_mixes/web-app', commit: `mix ${tasks.filter((t) => t.on).map((t) => t.commit).join(' ')}` });
@@ -25,9 +25,10 @@ export function demoMixDoes(mix: MixState, cmd: MixCommand, now: string): MixSta
     case 'get_mix':
       return mix;
     case 'switch_mix': {
-      const rival = mix.tasks.find((t) => t.taskId === cmd.taskId)?.unfit?.others[0]?.taskId;
-      if (cmd.on && mix.tasks.some((t) => t.on && t.taskId === rival)) return mix;
-      return put(mix.tasks.map((t) => (t.taskId === cmd.taskId ? { ...t, on: cmd.on, commit: cmd.on ? `c ${t.taskId}` : null, newer: null, unfit: null } : t)));
+      const stays = (t: MixTask) => cmd.on && mix.tasks.some((o) => o.on && o.taskId === t.unfit?.others[0]?.taskId);
+      const moves = cmd.taskIds.filter((id) => !mix.tasks.some((t) => t.taskId === id && stays(t)));
+      if (!moves.length) return mix;
+      return put(mix.tasks.map((t) => (moves.includes(t.taskId) ? { ...t, on: cmd.on, commit: cmd.on ? `c ${t.taskId}` : null, newer: null, unfit: null } : t)));
     }
     case 'update_mix':
       return put(mix.tasks.map((t) => (t.newer === 'commits' ? { ...t, commit: `${t.commit}+`, newer: null } : t)), { baseNewer: false, gone: [] });
@@ -40,6 +41,6 @@ export function demoMixDoes(mix: MixState, cmd: MixCommand, now: string): MixSta
     }
     case 'remove_mix':
       if (mix.changed.some((f) => !cmd.loses?.includes(f))) return { ...mix, loses: mix.changed };
-      return put(mix.tasks.map((t) => ({ ...t, on: false, commit: null, newer: null })), { folder: null, commit: null, changed: [], setup: null });
+      return put(mix.tasks.map((t) => ({ ...t, on: false, commit: null, newer: null })), { folder: null, commit: null, baseAt: null, changed: [], setup: null });
   }
 }
