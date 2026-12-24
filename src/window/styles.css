@@ -115,6 +115,9 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .sub-h{margin:var(--s40) 0 var(--s12)}
 .tlog{display:flex;flex-direction:column;gap:var(--s8);list-style:none;margin:0;padding:0;font-size:var(--small)}.tlog li{display:grid;grid-template-columns:minmax(56px,auto) 1fr;gap:var(--s8)}.tlog time{white-space:nowrap;color:var(--second)}.tlog span{white-space:pre-wrap;overflow-wrap:anywhere}.tlog li.warning span{color:var(--needs)}
 .hist section{margin-bottom:var(--s32)}.hist h3{margin-bottom:var(--s4);font-size:var(--small);color:var(--second)}.hist summary{padding:var(--s8) 0}.hist details .hrow{padding-left:var(--s16)}
+.hist-h{display:flex;align-items:center;justify-content:space-between;gap:var(--s8);min-height:28px;margin-bottom:var(--s4)}.hist .hist-h h3{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hist-h .ui-button{flex:none}
+.hist details{position:relative}.hist details>.ui-button{position:absolute;top:6px;right:0}.hist details[open]:has(>.ui-button)>summary{padding-right:112px;overflow-wrap:anywhere}
+.hist-ask{flex:none;display:flex;flex-wrap:wrap;gap:12px 20px;padding:16px var(--s20);border-top:1px solid var(--c-line)}.hist-ask>div:first-child{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}.hist-ask b{font:var(--c-words);font-weight:600}.hist-ask p{font:var(--c-small);color:var(--c-ink2)}.hist-do{display:flex;gap:8px;margin-left:auto}
 .hrow{display:flex;align-items:center;gap:var(--s4);min-height:52px}.hrow>div{flex:1;overflow:hidden}.hrow strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hrow>div>span{display:flex;gap:var(--s12);align-items:center;font-size:var(--small);color:var(--second);white-space:nowrap}.hrow i{font-style:normal}
 
 /* ---------- forms and dialogs ---------- */
