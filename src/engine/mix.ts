@@ -11,7 +11,7 @@ import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Id, IsoTime, MergeCommits, MergeState, MixDoing, MixState, MixTask, MixUnfit, Project, Task, WindowCommandBody } from '../shared/protocol.js';
-import { baseOf, commitOf, foresee, hasLanded, holds, inTheWay, moveFolder, tail, type TaskBranch } from './merge.js';
+import { baseOf, commitOf, foresee, hasLanded, holds, inTheWay, moveFolder, tail } from './merge.js';
 import { isMap, isText, listOf, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { copyIntoWorktree, git, GIT_LIMITS, inside, listWorktrees, makeMixFolder, mixesIn, onDisk, ownGitDir, readCopies, real, runSetup, some, unsavedFiles, writtenSince, type SetupRun } from './worktrees.js';
@@ -122,7 +122,6 @@ export interface MixDeps {
   now(): IsoTime;
   project(id: Id): Project | undefined; // in the app
   tasks(project: Project): Task[]; // the open ones with a branch, cut from the project's base
-  branchOf(task: Task): TaskBranch;
   busy(task: Task): string | null; // why its code is not at rest
   chatName(id: Id): string;
   look(task: Task): Promise<MergeState>;

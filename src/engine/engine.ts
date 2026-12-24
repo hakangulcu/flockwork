@@ -1026,7 +1026,6 @@ export class Engine {
       now: () => this.iso(),
       project: (id) => this.projects.get(id),
       tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch),
-      branchOf: (task) => this.branchOf(task),
       busy: (task) => this.coderBusy(task) ?? (this.setups.has(task.id) ? 'its setup command still runs' : null),
       chatName: (id) => plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'),
       look: (task) => this.lookAtMerge(task),
