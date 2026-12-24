@@ -76,6 +76,7 @@ export class StartScreen {
   // folder is timed by the looks at it, and one look after a long pause counts like any other.
   private clock = 1;
   private lookedAt = Date.now();
+  private later: { at: number; then: () => void }[] = [];
 
   private touched = false; // the user pressed a key, also one that has not reached the CLI
   private over = false; // answered, or left to the user
@@ -123,6 +124,11 @@ export class StartScreen {
     this.keep();
   }
 
+  // Once it has looked for so long, unless the CLI started or ended before.
+  after(ms: number, then: () => void): void {
+    this.later.push({ at: this.clock + ms, then });
+  }
+
   // The CLI has started.
   close(): void {
     this.closed = true;
@@ -158,9 +164,13 @@ export class StartScreen {
     if (!trust && this.answeredAt) this.went = true; // one that stands there from now on is another
     this.open = trust;
     const asks = trust ? this.answer(this.clock) : this.another(now);
-    if (asks?.of === this.told?.of) return;
-    this.told = asks;
-    this.cli.onAsks(asks);
+    if (asks?.of !== this.told?.of) {
+      this.told = asks;
+      this.cli.onAsks(asks);
+    }
+    const due = this.later.filter((l) => l.at <= this.clock);
+    this.later = this.later.filter((l) => l.at > this.clock);
+    for (const { then } of due) then();
   }
 
   // One after the other is one wait for the user.
