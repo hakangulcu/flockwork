@@ -161,7 +161,7 @@ function sizes(m: Model): void {
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     c.t = cardOf(m, c);
-    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h);
+    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h + c.askMore);
     ease(m, c, 'h', c.t.h, 7);
     c.card = { up: Math.max(c.h!, c.kept) / 2, dn: Math.max(c.h!, c.kept) / 2 + c.listH! * c.open };
     wings(m, c);

@@ -169,7 +169,7 @@ function setScale(m: Model, v: number): void {
   const was = m.Z;
   m.KF = v;
   m.Z = grown(m, 14) / 14;
-  for (const c of m.chats) for (const q of ['askH', 'askF'] as const) c[q] *= m.Z / was; // the buttons grow with their card
+  for (const c of m.chats) for (const q of ['askH', 'askF', 'askMore'] as const) c[q] *= m.Z / was; // the buttons grow with their card
 }
 // The name of a group is the hand it is moved by: 26 px high, and 5 px from the card, however small the map is.
 const headFor = (m: Model, k: number) => (m.bunches.length ? Math.max(HEAD, 31 / k) : HEAD);
@@ -317,10 +317,10 @@ function wayBack(m: Model): Way | null {
 }
 // The buttons of a question are measured once they stand in the window, so many px of the map. While the map opens it opens again with
 // them: near the limit of what can be read there is one answer, whatever came first.
-export function hasButtons(m: Model, c: Chat, high: number): void {
+export function hasButtons(m: Model, c: Chat, high: number, more = 0): void {
   const q = c.folded ? 'askF' : 'askH';
-  if (Math.abs(high - c[q]) <= 1) return;
-  c[q] = high;
+  if (Math.abs(high - c[q]) <= 1 && Math.abs(more - c.askMore) <= 1) return;
+  [c[q], c.askMore] = [high, more];
   if (m.auto && opens(m)) settle(m);
   m.moving = m.recount = true;
 }

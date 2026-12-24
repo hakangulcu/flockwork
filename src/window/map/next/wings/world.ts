@@ -304,6 +304,17 @@ function stand(m: Model): void {
   m.aim = null;
 }
 
+// The buttons on the cards as they are now, by what they are for. A question that was answered is seen by sync; also when those of
+// another card go, or others come in their place, nothing moves under him.
+export function buttonsOn(m: Model, now: ReadonlyMap<Id, string>): void {
+  for (const c of m.chats) {
+    const of = now.get(c.id) ?? null;
+    if (c.askOf !== null && c.askOf !== of && c.asks === null && !m.byName) stand(m);
+    if (of === null) c.askH = c.askF = c.askMore = 0;
+    c.askOf = of;
+  }
+}
+
 // His chats: who leads most stands in the middle (4 for each chat, 1 for each agent). Around it, by turns below and above, two who
 // lead others, two who lead nobody, and so on, each by the time of its start. Settled by the first state that knows them
 // and kept while the map is open and one of them is left; who is new comes outermost, on the side with fewer.
@@ -356,7 +367,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, opens: null, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 

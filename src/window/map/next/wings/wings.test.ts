@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
-import type { Message, Project } from '../../../../shared/protocol';
+import type { Message, Project, Task } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
+import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
@@ -20,7 +21,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
+import { AGAIN, buttonsOn, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -921,6 +922,31 @@ it('nothing moves that he did not touch when he answered one', () => {
   }
 });
 
+it('no other card moves when a suggested task goes from its card, or the next one of the same chat comes, also where he placed cards', () => {
+  const [few, many] = [dayOf('led', NOW), crowd(25, {})];
+  for (const [day, id, places] of [[few, 'q', {}], [many, 'n6', {}], [few, 'q', { q: { x: 900, y: 40 } }], [many, 'n6', { n6: { x: 900, y: 40 } }], [many, 'n4', { n4: { x: 500, y: 40 } }]] as const)
+    for (const [w, h] of [[1440, 900], [2324, 1189]] as const) {
+      const m = open(day, w, h);
+      if (Object.keys(places).length) put(m, day, places);
+      const c = m.byId.get(id) as Chat;
+      // As the window does it: its buttons, and how much higher those of its highest task are, both measured in each frame.
+      const has = (task: string | null, high = 0, more = 0) => {
+        buttonsOn(m, new Map(task === null ? [] : [[id, task]]));
+        m.dt = 1 / 30;
+        for (let i = 0; i < 300; i++) (layout(m), look(m), task !== null && hasButtons(m, c, high * m.Z, more * m.Z), (m.alive = true));
+      };
+      const where = () => m.chats.filter((q) => q !== c).map((q) => [q.id, Math.round(q.x * m.k + m.tx), Math.round(q.y * m.k + m.ty)]);
+      has('one', 120, 60);
+      const was = where();
+      has('two', 180, 0);
+      expect([w, id, places, where()]).toEqual([w, id, places, was]);
+      has('three', 100, 0);
+      expect([w, id, places, where()]).toEqual([w, id, places, was]);
+      has(null);
+      expect([w, id, places, where(), c.askH]).toEqual([w, id, places, was, 0]);
+    }
+});
+
 /* ---------- what he moved and grouped ---------- */
 
 type Places = Record<string, { x: number; y: number }>;
@@ -1787,6 +1813,18 @@ it('a map that stands after he answered has no empty ground at one side while ch
   const [above, below] = [y0 * m.k + m.ty - m.top.bottom - 22, m.VH - 88 - y1 * m.k - m.ty];
   expect([m.cut, m.auto]).toEqual([true, false]);
   expect([Math.min(above, below) < -100, Math.max(above, below) < 1], `${above} ${below}`).toEqual([true, true]);
+});
+
+it('a chat that suggested a task stays on the map after three hours, for as long as the task waits', () => {
+  const day = crowd(3, {});
+  const lastTurnAt = new Date(NOW - 3.5 * 3_600_000).toISOString();
+  const app = { ...day.app, chats: day.app.chats.map((c): MapChat => ({ ...c, parentId: null, agents: [], createdAt: lastTurnAt, lastTurnAt, ...(c.id === 'n0' ? {} : { state: 'idle', step: null }) })) };
+  const here = (by: string | null) => {
+    const m = newModel(values, measure, NOW);
+    sync(m, { app, transcripts: {}, project: 'shop', keeps: new Set(offersBy([{ id: 't', suggestedBy: by, status: 'suggested', createdAt: lastTurnAt } as Task]).keys()) }, NOW);
+    return m.chats.map((c) => c.id).sort();
+  };
+  expect([here('n2'), here(null)]).toEqual([['n0', 'n2'], ['n0']]);
 });
 
 it('only where height is missing one question stands open, that of who waits longest; the next one opens after it', () => {

@@ -49,8 +49,11 @@ export function ground(m: Model, c: Chat): Box[] {
   const { up, dn } = c.wing;
   return [[-H, -c.card.up, H, c.card.dn], ...(winged(m, c, 'L') ? [[-c.ext.L, -up, -H, dn] as const] : []), ...(winged(m, c, 'R') ? [[H, -up, c.ext.R, dn] as const] : [])];
 }
+// One that he placed is as high as the room that it keeps, and gets smaller in the middle of that, as the others do: so nobody
+// around it moves when its buttons go.
+const highOf = (c: Chat): number => Math.max(c.h ?? 0, c.kept);
 function planOf(m: Model): Plan {
-  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: c.h ?? 0 });
+  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
   // Beside a wing there is room for what he said; before a bare card it needs some.
   const n = m.roots.length;
   const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
@@ -158,7 +161,8 @@ function allInto(m: Model, id: Id, group: Id | null): Record<Id, Id | null> {
 // Where the upper left corner of a chat is, as the engine keeps it. One that came in this moment has no height yet: nothing is written
 // for it, and in a group it stands below the others.
 function cornerOf(m: Model, c: Chat, { x, y }: Spot = { x: c.X, y: c.Y }): Record<Id, Spot> {
-  const at = { x: (x - half(m)) / REM, y: (y - c.h! / 2) / REM };
+  if (c.h === undefined) return {};
+  const at = { x: (x - half(m)) / REM, y: (y - highOf(c) / 2) / REM };
   return Number.isFinite(at.x) && Number.isFinite(at.y) ? { [c.id]: at } : {};
 }
 // What he held, where he let it go. Only that is kept, and the cards of its group; the others give way by themselves.

@@ -6,8 +6,9 @@
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
 import { NOBODY_WAITS } from '../../../counts';
-import { memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { isValidElement, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../../shared/map-data';
+import { isStray, type PressAt } from '../../../allowGuard';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
@@ -25,7 +26,7 @@ import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { recountRows } from './rows';
 import { font, forget } from './text';
-import { calls, failedOnes, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { buttonsOn, calls, failedOnes, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -183,6 +184,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near * c.inside; // what he holds lies over it
       const other = (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
       const high = box.offsetHeight;
+      const room = box.querySelector<HTMLElement>('.ov-room'); // of what may stand there next
+      const more = room ? Math.max(0, room.offsetHeight - (room.previousElementSibling as HTMLElement).offsetHeight) : 0;
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * s, covered.current);
@@ -192,7 +195,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
       const cut = !!c.shut || (isLoose(m) && !isClear(m, x0, by, x1, by + high * s, 0));
       box.style.visibility = seen < 0.02 || other || cut ? 'hidden' : '';
-      if (!other) hasButtons(m, c, high * m.Z);
+      if (!other) hasButtons(m, c, high * m.Z, more * m.Z);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
@@ -451,8 +454,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [gx, gy] = ground(e);
       drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e, true), gx, gy, holds: false, over };
     };
+    // The second press of a double click on a button of a card can come on the map, as the card gets smaller at once: it was not meant for it.
+    let onButton: PressAt | null = null;
+    const isSecond = (e: MouseEvent) => isStray(onButton, { x: e.clientX, y: e.clientY, at: e.timeStamp, on: el });
+    root.current!.addEventListener('pointerdown', (e) => {
+      const button = (e.target as HTMLElement).closest('.wings-ask button');
+      if (button) onButton = { x: e.clientX, y: e.clientY, at: e.timeStamp, on: button, stray: false };
+    }, { capture: true, signal: off.signal });
     on('pointerdown', (e) => {
-      if (e.button || e.ctrlKey) return; // that is a right click
+      if (e.button || e.ctrlKey || isSecond(e)) return; // ctrlKey: that is a right click
       press(e, false);
       el.setPointerCapture(e.pointerId);
     });
@@ -537,7 +547,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     addEventListener('keydown', key, { capture: true, signal: off.signal });
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
-      if (document.elementFromPoint(e.clientX, e.clientY)?.closest('.wings-band')) return;
+      if (isSecond(e) || document.elementFromPoint(e.clientX, e.clientY)?.closest('.wings-band')) return;
       const o = m.byId.get(pick(e) ?? '');
       if (o) goTo(m, o.x, o.y);
       wake();
@@ -596,7 +606,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
-  if (m) for (const c of m.chats) if ((c.askH || c.askF) && !asking.some(([x]) => x === c)) c.askH = c.askF = 0;
+  if (m) buttonsOn(m, new Map(asking.map(([c, x]) => [c.id, (isValidElement(x) && x.key) || ''])));
   return (
     <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
