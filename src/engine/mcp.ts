@@ -92,7 +92,7 @@ const TOOLS = {
       purpose: z.string().min(1).describe('What it is for and what it knows: other chats read this'),
       sendMe: z.string().optional().describe('What a message to it should contain'),
       asksUserFirst: z.string().optional().describe('What it never does without the user'),
-      reason: z.string().min(1).describe('What a subagent of your own or an open chat could not give, e.g. "a review by the other provider" or "the coder of this task"'),
+      reason: z.string().min(1).describe('What a subagent of your own or an open chat could not give, e.g. "a review by the other provider" or "the implementer of this task"'),
       summary,
       coder: z.boolean().optional().describe('This chat answers for the code in the task'),
       taskId: z.string().min(1).optional().describe('A task of your project, by id or name from list_chats; your own task when left out'),
