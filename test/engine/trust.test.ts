@@ -13,6 +13,7 @@ import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
 import { folderAsked } from '../../src/engine/adapters/folder-question.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { GeminiScreen } from '../../src/engine/adapters/gemini-screen.js';
 import { StartScreen } from '../../src/engine/adapters/start-screen.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
@@ -400,6 +401,25 @@ alone('answers a question that was half drawn when the app stood still for a whi
     setImmediate(() => r(screen.draw(text.slice(half))));
   }));
   await expect.poll(() => keys, { timeout: 5_000 }).toEqual(['\r']).finally(() => screen.close());
+});
+
+alone('says nothing wrong of a start at which the app stood still', async () => {
+  await boot({ trust: true, statusMs: 60_000 });
+  const id = await project('Phone app');
+  await press(id);
+  const proto = GeminiScreen.prototype as unknown as { onSignal(state: string, ...rest: string[]): void };
+  const { onSignal } = proto;
+  proto.onSignal = function (state, ...rest) {
+    onSignal.call(this, state, ...rest);
+    if (state === 'blocked') for (const until = Date.now() + 1_600; Date.now() < until; ); // what agy drew since is not read yet
+  };
+  try {
+    await open('A', id, 'Gemini');
+    await asks('A');
+    expect(h.chat('A').screenWaits).toContain('It asks in words that the app does not know.');
+  } finally {
+    proto.onSignal = onSignal;
+  }
 });
 
 it('leaves the question to the user when that row never gets whole', async () => {

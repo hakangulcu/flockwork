@@ -447,8 +447,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       const ask = (why: string) => {
         if (this.signal.at === at && !this.start.trust) this.asksUser(why);
       };
-      if (kind === 'auth') this.after(SIGN_IN_MS, () => ask(SIGN_IN));
-      else if (this.start.mayAnswer) this.after(READ_MS, () => !this.start.answered && ask(TRUST)); // its screen says first whose the answer is
+      if (kind === 'auth') this.start.after(SIGN_IN_MS, () => ask(SIGN_IN));
+      else if (this.start.mayAnswer) this.start.after(READ_MS, () => !this.start.answered && ask(TRUST)); // its screen says first whose the answer is
       else ask(TRUST);
       return;
     }
