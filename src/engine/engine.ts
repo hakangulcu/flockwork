@@ -7776,11 +7776,21 @@ export class Engine {
     return null;
   }
 
-  // What GitHub said last stays with the task.
+  // What GitHub said last stays with the task. A merge that is news is in the base there, and git here has not heard of it: the
+  // base is looked at once, now, and not when its turn comes.
   private notePull(task: Task, pull: PullRequest | null): void {
-    if (!this.tasks.has(task.id) || (task.pull?.number === pull?.number && task.pull?.repo === pull?.repo)) return;
+    const was = task.pull;
+    if (!this.tasks.has(task.id) || (was?.number === pull?.number && was?.repo === pull?.repo && was?.merged === pull?.merged)) return;
     task.pull = pull;
     this.saveTask(task);
+    if (pull?.merged) void this.lookAtBaseNow(task).catch((err: unknown) => this.log(`looking for a merge failed: ${appError(err)}`));
+  }
+
+  private async lookAtBaseNow(task: Task): Promise<void> {
+    const repo = await this.repoOf(this.project(task.projectId).repoPath);
+    await this.endLook();
+    this.looks.delete(`${repo} ${task.baseBranch}`);
+    this.lookForMerges();
   }
 
   private planOf({ repo, account, public: isPublic, head, base }: Seen, task: Task): PullPlan | null {
@@ -7833,8 +7843,8 @@ export class Engine {
       ({ pull, mine } = await this.pulls!.open(task.id, at, seen, title.trim(), text));
     }
     if (this.tasks.has(task.id)) {
-      this.taskLog(task, 'info', mine ? `Opened pull request #${pull.number}.` : `Pull request #${pull.number} was open already.`);
-      task.pull = pull;
+      this.taskLog(task, 'info', mine ? `Opened pull request #${pull.number}.` : `Pull request #${pull.number} was ${pull.merged ? 'merged' : 'open'} already.`);
+      this.notePull(task, pull);
       this.saveTask(task);
     }
     return { pull, sure: true, plan: null, why: null, mine };
@@ -8155,6 +8165,7 @@ export class Engine {
       await this.warnOfSubmodules(task, branch, state.at);
       signal.throwIfAborted();
       await pushTask(branch, state.at.head, { signal });
+      if (task.pull?.merged) task.pull = null; // these commits came after it
       const { step } = await mergeState(branch);
       return step === 'blocked' ? `${branch.branch} was not pushed: the remote has commits on it that are not here.` : `Pushed ${branch.branch}.`;
     });

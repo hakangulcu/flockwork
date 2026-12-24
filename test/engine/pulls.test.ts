@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 interface Hub {
-  pulls: { number: number; repo: string; from: string; head: string; base: string }[];
+  pulls: { number: number; repo: string; from: string; head: string; base: string; state?: string; oid?: string }[];
   ways: string[];
   calls: { args: string[]; input: any; cwd: string; prompts: boolean }[];
 }
@@ -117,6 +117,31 @@ it('shows a pull request that was opened elsewhere and offers no other one, but 
   w.later(61_000);
   expect(await w.pull()).toMatchObject({ pull: null, plan: { repo: REPO } }); // closed there
   expect(w.task().pull).toBeNull();
+});
+
+it('offers nothing for work that was merged on GitHub a moment ago, and finds it in the base by itself', async () => {
+  const w = await world();
+  await w.push();
+  const shown = await w.pull();
+  const other = mkdtempSync(path.join(roots[0]!, 'other-'));
+  git(other, 'clone', '--quiet', h.origin, '.');
+  git(other, 'merge', '--quiet', '--squash', 'origin/task/two-cards');
+  git(other, 'commit', '--quiet', '-m', 'Refund over two cards (#5)');
+  git(other, 'push', '--quiet');
+  const merged = { number: 5, repo: REPO, from: REPO, head: 'task/two-cards', base: 'main', state: 'MERGED', oid: shown.plan!.head };
+  w.change({ pulls: [merged] });
+  expect((await w.look()).step).toBe('pushed'); // git has not heard of it
+  expect(await w.open(shown)).toMatchObject({ pull: { number: 5, merged: true }, mine: false });
+  expect(posts(w.hub())).toEqual([]);
+  expect(await w.pull()).toMatchObject({ pull: { repo: REPO, number: 5, merged: true }, sure: true, plan: null });
+  await vi.waitFor(async () => expect((await w.look()).step).toBe('landed'), { timeout: 10_000 });
+
+  w.commit('More, after the merge');
+  writeFileSync(path.join(w.t.worktreePath!, 'b.txt'), 'b\n');
+  git(w.t.worktreePath!, 'add', '.');
+  w.commit('And a file');
+  expect((await w.push()).step).toBe('pushed');
+  expect(await w.pull()).toMatchObject({ pull: null, plan: { repo: REPO } });
 });
 
 it('pushes and links as before when gh is missing, not signed in or silent, and says what the user can do', async () => {

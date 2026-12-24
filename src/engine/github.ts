@@ -121,7 +121,7 @@ export interface Seen {
   public: boolean;
   head: string | null; // where the branch is on GitHub
   base: boolean; // the base is there
-  pull: PullRequest | null; // the open one
+  pull: PullRequest | null; // the open one, else the one that was merged with all that is pushed
 }
 // Nothing is known. why: only when the user can do something about it.
 export interface Unknown {
@@ -129,14 +129,14 @@ export interface Unknown {
 }
 export const isSeen = (x: Seen | Unknown): x is Seen => 'repo' in x;
 
-const PULL = 'number baseRefName headRepository{nameWithOwner} repository{nameWithOwner}';
+const PULL = 'number state baseRefName headRefOid headRepository{nameWithOwner} repository{nameWithOwner}';
 // By the branch's name, and by the branch itself: that also finds the ones it has in the repository that this one is a fork of.
 const QUESTION = `query($owner:String!,$name:String!,$branch:String!,$head:String!,$base:String!){
   viewer{login}
   repository(owner:$owner,name:$name){
     nameWithOwner visibility
-    pullRequests(headRefName:$branch,states:OPEN,first:50){nodes{${PULL}}}
-    head:ref(qualifiedName:$head){target{oid} associatedPullRequests(states:OPEN,first:50){nodes{${PULL}}}}
+    pullRequests(headRefName:$branch,states:[OPEN,MERGED],first:50,orderBy:{field:CREATED_AT,direction:DESC}){nodes{${PULL}}}
+    head:ref(qualifiedName:$head){target{oid} associatedPullRequests(states:[OPEN,MERGED],first:50,orderBy:{field:CREATED_AT,direction:DESC}){nodes{${PULL}}}}
     base:ref(qualifiedName:$base){name}
   }
 }`;
@@ -164,7 +164,7 @@ export class Pulls {
     return entry.answer;
   }
 
-  private async ask({ owner, name, branch, base }: Pushed): Promise<Seen | Unknown> {
+  private async ask({ owner, name, branch, base, head }: Pushed): Promise<Seen | Unknown> {
     if (!this.gh.found) return { why: NO_GH };
     if (!PLAIN.test(owner) || !PLAIN.test(name)) return { why: null };
     const said = await this.gh.graphql(QUESTION, { owner, name, branch, head: `refs/heads/${branch}`, base: `refs/heads/${base}` });
@@ -174,14 +174,16 @@ export class Pulls {
     if (!r) return { why: said.body.errors?.some((e: any) => e?.type === 'NOT_FOUND') ? `gh is signed in as ${account}, who cannot see ${owner}/${name}. \`gh auth switch\` changes the account.` : null };
     const repo = String(r.nameWithOwner);
     if (!repo.split('/').every((x) => PLAIN.test(x))) return { why: null };
-    const open = [...(r.pullRequests?.nodes ?? []), ...(r.head?.associatedPullRequests?.nodes ?? [])].filter(
+    const all = [...(r.pullRequests?.nodes ?? []), ...(r.head?.associatedPullRequests?.nodes ?? [])].filter(
       (p: any) => p?.headRepository?.nameWithOwner === repo && Number.isSafeInteger(p.number) && String(p.repository?.nameWithOwner).split('/').every((x) => PLAIN.test(x)), // not a fork's branch of the same name
     );
-    const pull = open.find((p) => p.repository.nameWithOwner === repo && p.baseRefName === base) ?? open[0];
-    return { repo, account, public: r.visibility === 'PUBLIC', head: r.head?.target?.oid ?? null, base: !!r.base, pull: pull ? { repo: pull.repository.nameWithOwner, number: pull.number } : null };
+    const open = all.filter((p) => p.state === 'OPEN');
+    // One that was merged counts only for the commit that is pushed: what came after it can go into a new one.
+    const pull = open.find((p) => p.repository.nameWithOwner === repo && p.baseRefName === base) ?? open[0] ?? all.find((p) => p.state === 'MERGED' && p.baseRefName === base && p.headRefOid === head);
+    return { repo, account, public: r.visibility === 'PUBLIC', head: r.head?.target?.oid ?? null, base: !!r.base, pull: pull ? { repo: pull.repository.nameWithOwner, number: pull.number, ...(pull.state === 'MERGED' ? { merged: true as const } : {}) } : null };
   }
 
-  // Opens it, unless one is open by now: then that one is the answer. Call it only after a fresh look that found none. `mine`: it is
+  // Opens it, unless there is one by now: then that one is the answer. Call it only after a fresh look that found none. `mine`: it is
   // the one that was asked for here.
   async open(taskId: Id, at: Pushed, seen: Seen, title: string, text: string): Promise<{ pull: PullRequest; mine: boolean }> {
     const said = await this.gh.post(`repos/${seen.repo}/pulls`, { title, body: text, head: at.branch, base: at.base });

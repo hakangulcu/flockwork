@@ -1,8 +1,9 @@
 // A fake `gh` for tests: `gh api graphql` and `gh api repos/<repo>/pulls --method POST` for one repository of GitHub, from a file that
 // the test and every call share. The answers have the form of gh 2.107.0 and GitHub on 24 Dec 2026.
 // Usage: node fake-gh.mjs <github.json> <gh args...>
-// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base }], next, ways, calls }
+// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid? }], next, ways, calls }
 // origin: the bare repository that is on GitHub: where its branches are is read from it. from: the repository of the head branch.
+// state: MERGED or CLOSED; without it the pull request is open. oid: the last commit it had.
 // ways: what goes wrong with each call from now on, one after the other; '' is nothing:
 //   'signed out'   gh has no login       'silent'  no answer ever comes        'taken'  the pull request is opened, and no answer comes
 //   'refused'      GitHub does not take it
@@ -42,9 +43,9 @@ else if (args[1] === 'graphql') {
     const message = `Could not resolve to a Repository with the name '${v.owner}/${v.name}'.`;
     end({ data: { viewer: { login: hub.account }, repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message }] }, `gh: ${message}\n`);
   } else {
-    const node = (p) => ({ number: p.number, baseRefName: p.base, headRepository: { nameWithOwner: p.from }, repository: { nameWithOwner: p.repo } });
+    const node = (p) => ({ number: p.number, state: p.state ?? 'OPEN', baseRefName: p.base, headRefOid: p.oid ?? branch(v.head), headRepository: { nameWithOwner: p.from }, repository: { nameWithOwner: p.repo } });
     const oid = branch(v.head);
-    const named = hub.pulls.filter((p) => p.head === v.branch);
+    const named = hub.pulls.filter((p) => p.head === v.branch && (input.query.match(/states:\[?([A-Z,]+)/)[1].split(',')).includes(p.state ?? 'OPEN'));
     end({
       data: {
         viewer: { login: hub.account },
@@ -62,7 +63,7 @@ else if (args[1] === 'graphql') {
   const refuse = (message) => end({ message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message }], status: '422' }, 'gh: Validation Failed (HTTP 422)\n');
   const { head, base } = input;
   if (way === 'refused') refuse(`No commits between ${base} and ${head}`);
-  else if (hub.pulls.some((p) => p.repo === hub.repo && p.from === hub.repo && p.head === head && p.base === base)) refuse(`A pull request already exists for ${hub.repo.split('/')[0]}:${head}.`);
+  else if (hub.pulls.some((p) => !p.state && p.repo === hub.repo && p.from === hub.repo && p.head === head && p.base === base)) refuse(`A pull request already exists for ${hub.repo.split('/')[0]}:${head}.`);
   else {
     const number = hub.next++;
     hub.pulls.push({ number, repo: hub.repo, from: hub.repo, head, base });
