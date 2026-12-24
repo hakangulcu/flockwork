@@ -109,6 +109,7 @@ if (scenario.alone) {
   if (waits) await new Promise(() => setInterval(() => {}, 1_000));
   const after = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const around = [
+    !args.includes('-p') && 'it waits for a user',
     after('--tools') !== '' && 'ran a tool',
     !args.includes('--safe-mode') && 'a hook, a plugin and CLAUDE.md had a word',
     !args.includes('--strict-mcp-config') && 'the servers of the user are there',
@@ -120,7 +121,8 @@ if (scenario.alone) {
   ].filter(Boolean);
   const usage = { input_tokens: 2, cache_creation_input_tokens: 8298, cache_read_input_tokens: 0, output_tokens: 500 };
   const result = fails ?? (around.length ? around.join(', ') : answer);
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: !!fails, num_turns: 1, result, total_cost_usd: 0.04, usage }));
+  if (after('--output-format') !== 'json') process.stdout.write(result);
+  else process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: !!fails, num_turns: 1, result, total_cost_usd: 0.04, usage }));
   process.exit(fails ? 1 : 0);
 }
 if (args.includes('--output-format') && args[args.indexOf('--output-format') + 1] === 'json') {

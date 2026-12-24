@@ -3,6 +3,7 @@
 // - It spends the user's limits, so: once for each state of a task's record, also when it fails and over a restart; only what is newer
 //   than the last question, a report or a word of the lead, leads to another one. The answer writes neither, so it cannot loop. At
 //   most so many a day as Settings say, and none while Night mode is on.
+// - Nothing by itself about what was written before the app looked for this the first time: an update must not spend anything.
 // - On the account whose chat leads the task: that chat got the same reports. One that this account may not see stays out.
 // - What others wrote is material. Only words that stand in a report are shown, taken from the report.
 // - No chat hears of it. That he was not told is a guess of the model: nothing here says it as a fact.
@@ -36,15 +37,15 @@ import { timesIn } from './trail.js';
 import { QUESTIONS, SYSTEM, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
-const LEAD_LETTERS = 14_000; // of what the lead told, but for the first words after each report
-const FIRST_WORDS = 3; // of the lead after each report, of any length
-const LONG_WORDS = 200;
+const LEAD_LETTERS = 14_000; // of what the user was told, but for the first words after each report
+const FIRST_WORDS = 3; // of the lead after each report
 const PULL_LETTERS = 20_000;
 const MOST_LETTERS = 120_000; // of one question: about 46,000 tokens
 const QUOTE = { min: 10, max: 1_500 };
 const EARLIER = 20;
-const [ON, MOST, ASKED] = ['unheard', 'unheardMost', 'unheardAsked']; // settings
-const LATER: ReadonlySet<UnheardWhy | undefined> = new Set(['none', 'off', 'rules', 'provider', 'account', 'night', 'limit', 'cap']);
+const [ON, MOST, ASKED, SINCE] = ['unheard', 'unheardMost', 'unheardAsked', 'unheardSince']; // settings
+const LIMIT_MS = 3_600_000; // that a limit counts whose reset nobody knows
+const LATER: ReadonlySet<UnheardWhy | undefined> = new Set(['before', 'none', 'off', 'rules', 'provider', 'account', 'night', 'limit', 'cap']);
 
 /* ---------- the material ---------- */
 
@@ -54,7 +55,8 @@ export interface HeardReport {
   at: IsoTime;
   text: string;
   place: UnheardFinding['place'];
-  outside?: OutsideText;
+  agent?: string; // the call that started it
+  messageId?: Id; // of a chat's answer
 }
 export interface ToldWords {
   chatId: Id;
@@ -75,15 +77,16 @@ const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
 const inside = (text: string): string => text.trim().replace(/^([^\S\n]*)={5}/gm, '$1= ===');
 const name = (text: string): string => inside(cutTo(text.replace(/\s+/g, ' '), 80));
 
-// Of a long talk: the first words of the lead after each report, and of the rest the newest that are long enough to say something.
+// All of it, when there is room. Of a long talk: the first words of the lead after each report, and of the rest the newest.
 export function toldIn({ reports, told }: Pick<Material, 'reports' | 'told'>): ToldWords[] {
+  const length = (all: Iterable<ToldWords>) => [...all].reduce((n, w) => n + w.text.length, 0);
+  if (length(told) <= LEAD_LETTERS) return [...told];
   const keep = new Set<ToldWords>();
   const lead = told.filter((w) => w.name === null);
   for (const r of reports) for (const w of lead.filter((x) => x.at > r.at).slice(0, FIRST_WORDS)) keep.add(w);
-  let letters = [...keep].reduce((n, w) => n + w.text.length, 0);
+  let letters = length(keep);
   for (const w of [...told].reverse()) {
-    if (keep.has(w) || w.text.length < LONG_WORDS) continue;
-    if (letters + w.text.length > LEAD_LETTERS) break;
+    if (keep.has(w) || letters + w.text.length > LEAD_LETTERS) continue;
     keep.add(w);
     letters += w.text.length;
   }
@@ -168,12 +171,11 @@ export function findingsIn(answer: string, reports: readonly HeardReport[], told
     };
     const said = kind && place(reports, x.agent_words);
     if (!said || out.some((f) => sameQuote(f.text, said.text))) continue;
-    const { by, at, place: where, outside } = said.from;
+    const { by, at, place: where } = said.from;
     const more = place(told, (x as Record<string, unknown>).chat_words);
     out.push({
       ...{ id: randomUUID(), kind, by, at, text: said.text, place: where },
       told: more && { chatId: more.from.chatId, at: more.from.at, text: more.text, place: more.from.place },
-      ...(outside ? { outside } : {}),
     });
   }
   return out;
@@ -201,6 +203,7 @@ export interface UnheardDeps {
   full(accountId: Id, model: string): { full: boolean; resetsAt: string | null };
   pullWords(taskId: Id): Promise<{ title: string; text: string } | null>; // when the app has them
   ask(account: Account, question: LoneQuestion, signal: AbortSignal): Promise<LoneAnswer>;
+  outsideAt(line: { chatId: Id; seq: number; at: IsoTime }, agent: string): Promise<OutsideText | null>; // what that chat, or an agent of its, had from outside then
   used(task: Task, accountId: Id, usage: LoneUsage | null): void;
   save(task: Task): void;
   emit(event: EngineEvent): void;
@@ -214,8 +217,9 @@ interface TaskRecord {
   leftOut: number;
 }
 interface Seen {
-  newest: IsoTime | null; // newestOf. Null: there is no report
+  newest: IsoTime | null; // of what leads to a question. Null: there is no report
   report: IsoTime | null; // of the reports
+  word: IsoTime | null; // of the lead's words
 }
 interface Not {
   why: UnheardWhy;
@@ -229,11 +233,13 @@ const dayOf = (ms: number): string => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
 };
 const newest = (all: readonly { at: IsoTime }[]): IsoTime | null => all.reduce<IsoTime | null>((n, x) => (n && n > x.at ? n : x.at), null);
-// What another question needs. A lead that is not in the task speaks of others too: there only a report counts.
-const newestOf = (lead: Lead, { reports, told }: Pick<TaskRecord, 'reports' | 'told'>): IsoTime | null =>
-  reports.length ? newest([...reports, ...(lead.from ? [] : told.filter((w) => w.name === null))]) : null;
-// The newest report, when the answer that is there does not know it.
-const newerThan = (u: Unheard | undefined, report: IsoTime | null): IsoTime | null => (u?.answer && report && (u.newer || (u.asked && report > u.asked)) ? report : null);
+// A lead that is not in the task speaks of others too: there only a report leads to a question.
+const seenIn = (lead: Lead, { reports, told }: Pick<TaskRecord, 'reports' | 'told'>): Seen => {
+  const [report, word] = [newest(reports), newest(told.filter((w) => w.name === null))];
+  return { report, word, newest: report && !lead.from && word && word > report ? word : report };
+};
+// The newest report, or word of the lead, when the answer that is there does not know it. was: what it said until now.
+const newerThan = (u: Unheard | undefined, was: IsoTime | null | undefined, at: IsoTime | null): IsoTime | null => (u?.answer && at && (was || (u.asked && at > u.asked)) ? at : null);
 const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'];
 
 export class UnheardLook {
@@ -244,6 +250,7 @@ export class UnheardLook {
   private timer: NodeJS.Timeout | null = null;
   private busy: Promise<void> | null = null; // one task after the other
   private told = '';
+  private readonly limits = new Map<Id, number>(); // by account: a question met one that the app did not know, until then
 
   constructor(
     private readonly deps: UnheardDeps,
@@ -255,6 +262,7 @@ export class UnheardLook {
 
   // Once the tasks are there. The app ended while the model read: that question counts as asked.
   start(): void {
+    if (!this.deps.store.setting(SINCE)) this.deps.store.putSetting(SINCE, this.iso());
     for (const t of this.deps.tasks()) this.wasCut(t);
   }
 
@@ -318,7 +326,7 @@ export class UnheardLook {
   // Night mode, a limit, a rule or the day can have changed: what waits for that is looked at again.
   turn(): void {
     this.tell();
-    for (const t of this.deps.tasks()) if (t.unheard?.state === 'not' && LATER.has(t.unheard.why)) this.soon(t.id);
+    for (const t of this.deps.tasks()) if (t.unheard?.state === 'asking' || (t.unheard?.state === 'not' && LATER.has(t.unheard.why))) this.soon(t.id);
   }
 
   soon(taskId: Id): void {
@@ -361,15 +369,18 @@ export class UnheardLook {
   }
 
   private async look(id: Id): Promise<void> {
+    const its = this.deps.task(id);
+    if (its) this.wasCut(its); // none is asked about now, as one follows the other: its project came back into the app like this
     const found = this.resting(id);
     if (!found) return;
     const { task, lead } = found;
-    this.wasCut(task); // none is asked about now, as one follows the other: its project came back into the app like this
     const seen = await this.timesOf(task, lead);
+    const toldSince = newerThan(task.unheard, task.unheard?.toldSince, seen.word);
+    if (task.unheard && task.unheard.toldSince !== toldSince) this.put(task, { ...task.unheard, toldSince });
     const was = task.unheard;
     if (seen.newest && was?.asked && seen.newest <= was.asked) return; // that was asked
     const not = this.whyNot(task, lead, seen);
-    const newer = newerThan(was, seen.report);
+    const newer = newerThan(was, was?.newer, seen.report);
     const same = () => {
       const u = task.unheard;
       return !!not && u?.state === 'not' && u.why === not.why && u.until === not.until && u.says === not.says && u.newer === newer && u.leadId === lead.chat.id;
@@ -392,16 +403,21 @@ export class UnheardLook {
     const { on, most, today } = this.setting;
     if (!on) return { why: 'off' };
     const account = deps.account(lead.accountId);
+    const old = !task.unheardOpened && !task.unheard?.asked && seen.newest <= (deps.store.setting(SINCE) ?? '');
+    if (!account && old) return { why: 'before' };
     if (!account) return { why: 'account', says: `It is not known on which account "${lead.chat.name}" works.` };
     const way = WAYS[account.provider];
     if (!way) return { why: 'provider' };
     const refused = deps.refuses(task, account, way.model);
     if (refused) return { why: 'rules', says: refused };
+    if (old) return { why: 'before' };
     const cannot = deps.cannotRun(account);
     if (cannot) return { why: 'account', says: cannot };
     if (deps.night()) return { why: 'night' };
     const { full, resetsAt } = deps.full(account.id, way.model);
     if (full) return { why: 'limit', ...(resetsAt ? { until: resetsAt } : {}) };
+    const met = this.limits.get(account.id);
+    if (met && met > deps.now()) return { why: 'limit', until: new Date(met).toISOString() };
     return today >= most ? { why: 'cap' } : null;
   }
 
@@ -412,14 +428,17 @@ export class UnheardLook {
   // Only the times, and from memory while nothing was written.
   private async timesOf(task: Task, lead: Lead): Promise<Seen> {
     const was = this.seen.get(task.id);
-    const of = `${lead.chat.id} ${lead.accountId} ${lead.from ? this.source.answersTo(lead.chat.id) : ''}`;
+    // What the reports of others need: a wall can go up or down. And what a lead says that is not in the task, once an answer can be out of date.
+    const unseen = [...this.deps.chats()].filter((c) => lead.accountId && !this.deps.sees(lead.accountId, c)).map((c) => c.id);
+    const outside = lead.from ? [this.source.answersTo(lead.chat.id), task.unheard?.answer ? this.deps.store.lastSeq(lead.chat.id) : 0] : [];
+    const of = [lead.chat.id, lead.accountId, ...outside, ...unseen].join(' ');
     if (was?.of === of) {
       const { changed, mark } = await reportsChanged(this.deps.store, this.known, task.id, was.mark);
       was.mark = mark;
       if (!changed) return was;
     }
     const { mark, ...r } = await this.read(task, lead);
-    const seen = { mark, of, report: newest(r.reports), newest: newestOf(lead, r) };
+    const seen = { mark, of, ...seenIn(lead, r) };
     this.seen.set(task.id, seen);
     return seen;
   }
@@ -428,16 +447,11 @@ export class UnheardLook {
     const { deps, known } = this;
     const { store } = deps;
     const { since, reports: all, told: words, mark } = await reportsOf(store, known, task.id);
-    const outside = (chatId: Id, messageId?: Id): Pick<HeardReport, 'outside'> => {
-      const m = messageId ? store.getMessage(messageId) : undefined;
-      const text = m?.readOutside ?? m?.heardOutside ?? sinceTheUser(deps.chat(chatId));
-      return text ? { outside: text } : {};
-    };
     const nameOf = (id: Id) => deps.chat(id)?.name ?? 'A chat';
     let reports = all.map(
       ({ by, at, text, place, messageId }): HeardReport => ({
         ...{ by: { chatId: by.chatId, ...(by.agent ? { agent: by.agent.name } : {}) }, name: by.agent?.name ?? nameOf(by.chatId), at, text, place },
-        ...outside(by.chatId, messageId),
+        ...(by.agent ? { agent: by.agent.callId } : { messageId }),
       }),
     );
     let told = words.map((w): ToldWords => ({ chatId: w.chatId, name: null, at: w.at, text: w.text, place: { chatId: w.chatId, seq: w.seq } }));
@@ -451,7 +465,7 @@ export class UnheardLook {
         const { chatId, agent } = s.from;
         if (s.kind === 'words' && !agent) told.push({ chatId, name: null, at: s.at, text: s.text, place: { chatId, seq: s.seq! } });
         else if (s.kind === 'answer' && chatId !== lead.id && s.to && typeof s.to !== 'string' && s.to.chatId === lead.id && deps.chat(chatId) && its(chatId, s.at)) {
-          reports.push({ by: { chatId }, name: nameOf(chatId), at: s.at, text: s.text, place: { chatId, seq: this.source.lastUpTo(chatId, s.at) || 1 }, ...outside(chatId, s.messageId) });
+          reports.push({ by: { chatId }, name: nameOf(chatId), at: s.at, text: s.text, place: { chatId, seq: this.source.lastUpTo(chatId, s.at) || 1 }, messageId: s.messageId });
         }
       }
     }
@@ -476,16 +490,23 @@ export class UnheardLook {
     const { deps } = this;
     const before = this.resting(id);
     if (!before) return;
-    const pull = await deps.pullWords(id);
+    // Nobody knows which of the task's chats wrote it: behind a wall it stays out.
+    const open = [...deps.chats()].every((c) => !timesIn(c, deps.task).some((t) => t.id === id) || (before.lead.accountId && deps.sees(before.lead.accountId, c)));
+    const pull = open ? await deps.pullWords(id) : null;
     const { reports: all, told, leftOut } = await this.read(before.task, before.lead);
     // Reading took a moment: once more, right before it costs something.
     const found = this.resting(id);
-    const asked = newestOf(before.lead, { reports: all, told });
+    const seen = seenIn(before.lead, { reports: all, told });
     if (!found || this.stop.signal.aborted) return;
     const { task, lead } = found;
-    if (lead.chat.id !== before.lead.chat.id || !all.length || this.whyNot(task, lead, { newest: asked, report: asked })) return void this.due.add(id);
-    if ((task.unheard?.asked ?? '') >= asked!) return;
-    const base = { ...this.kept(task), leadId: lead.chat.id, asked, newer: newerThan(task.unheard, newest(all)) };
+    if (lead.chat.id !== before.lead.chat.id || this.whyNot(task, lead, seen) || (task.unheard?.asked ?? '') >= seen.newest!) {
+      this.seen.delete(id); // it says something else than what is in memory
+      this.due.add(id);
+      return;
+    }
+    const asked = newest([...all, ...told.filter((w) => w.name === null)]);
+    const u = task.unheard;
+    const base = { ...this.kept(task), leadId: lead.chat.id, asked, newer: newerThan(u, u?.newer, seen.report), toldSince: newerThan(u, u?.toldSince, seen.word) };
     const material = materialOf({ title: pull?.title || task.name, reports: all, told, pull: pull?.text ?? null });
     if (!material) return this.put(task, { ...base, state: 'not', why: 'big', at: this.iso() }); // nothing was spent, and only something newer can change it
     const account = deps.account(lead.accountId)!;
@@ -501,12 +522,17 @@ export class UnheardLook {
     if (this.stop.signal.aborted) return; // the next start of the app says that it failed
     const { usage } = got;
     if (usage || !('why' in got) || got.why === 'failed') deps.used(task, account.id, usage ?? null);
-    if (deps.task(id) !== task) return;
+    if ('why' in got && got.why === 'limit') this.limits.set(account.id, Date.parse(got.resetsAt ?? '') || deps.now() + LIMIT_MS);
+    const findings = 'why' in got ? null : findingsIn(got.text, material.reports, toldIn({ reports: material.reports, told }));
+    for (const f of findings ?? []) {
+      const outside = await this.outsideOf(material.reports.find((r) => r.place.chatId === f.place.chatId && r.place.seq === f.place.seq && r.at === f.at)!);
+      if (outside) f.outside = outside;
+    }
+    if (deps.task(id) !== task || this.stop.signal.aborted) return;
     const { earlier, answer: last } = this.kept(task); // he may have said meanwhile what he knows
     const at = this.iso();
     const none = (not: Not) => this.put(task, { ...base, answer: last, earlier, ...not, state: 'not', at });
     if ('why' in got) return none({ why: got.why, ...(got.resetsAt ? { until: got.resetsAt } : {}) });
-    const findings = findingsIn(got.text, material.reports, toldIn({ reports: material.reports, told }));
     if (!findings) return none({ why: 'unreadable' });
     const acted = [...(last?.findings ?? []), ...earlier].filter((f) => f.did);
     for (const f of findings) {
@@ -518,6 +544,13 @@ export class UnheardLook {
       answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings },
       earlier: acted.filter((x) => !findings.some((f) => sameQuote(x.text, f.text))).slice(0, EARLIER),
     });
+  }
+
+  // What its writer had from outside when it wrote it.
+  private outsideOf({ by, at, place, agent, messageId }: HeardReport): Promise<OutsideText | null> | OutsideText | null {
+    if (agent) return this.deps.outsideAt({ ...place, at }, agent);
+    const m = messageId && this.deps.store.getMessage(messageId);
+    return (m ? (m.readOutside ?? m.heardOutside) : sinceTheUser(this.deps.chat(by.chatId))) ?? null;
   }
 
   private put(task: Task, unheard: Unheard): void {
@@ -533,7 +566,7 @@ export class UnheardLook {
   /* ---------- what the user did with it ---------- */
 
   opened(task: Task): void {
-    if (task.unheardOpened) return;
+    if (task.unheardOpened || task.unheard?.asked || task.status !== 'open') return;
     task.unheardOpened = true;
     this.deps.save(task);
     this.soon(task.id);
@@ -548,10 +581,11 @@ export class UnheardLook {
     this.change(task, of);
   }
 
-  // A finding whose words stand in this text of the user's.
+  // Do the words of findings stand in this text of the user's? outside: one of them had some.
   quoted(text: string): { outside?: OutsideText } | null {
-    for (const t of this.deps.tasks()) for (const f of t.unheard?.answer?.findings ?? []) if (holdsQuote(text, f.text)) return f.outside ? { outside: f.outside } : {};
-    return null;
+    const all = [...this.deps.tasks()].flatMap(({ unheard: u }) => [...(u?.answer?.findings ?? []), ...(u?.earlier ?? [])]).filter((f) => holdsQuote(text, f.text));
+    const outside = all.find((f) => f.outside)?.outside;
+    return all.length ? (outside ? { outside } : {}) : null;
   }
 
   // Did he send the words of a finding to a chat?

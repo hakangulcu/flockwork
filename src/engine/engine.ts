@@ -1189,6 +1189,7 @@ export class Engine {
         },
         pullWords: async (taskId) => (await this.pulls?.wordsOf(taskId)) ?? null,
         ask: async (account, question, signal) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal })) ?? { why: 'cli' },
+        outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
         used: (task, accountId, usage) => this.tally.own('reports compared', task.id, accountId, usage),
         save: (task) => this.saveTask(task),
         emit: (event) => this.emit(event),

@@ -108,12 +108,12 @@ export class WhoHeardIt {
 
   // What this chat had from outside when it wrote this line, out of the record, as later orders take the mark from the chat itself: what
   // it read since the user's last order before the line. In doubt whether an order began a turn it does not count as one, so that the
-  // mark stays.
-  private async outsideAt(line: TranscriptEvent): Promise<OutsideText | null> {
+  // mark stays. agent: whose words the line has, by the call that started it. What that one read counts too, also before the order.
+  async outsideAt(line: Pick<TranscriptEvent, 'chatId' | 'seq' | 'at'>, agent?: string): Promise<OutsideText | null> {
     const { chatId } = line;
     const pause = pauses();
     const lines: TranscriptEvent[] = []; // the last one first
-    const calls = new Set<string>(); // whose result is among them, and not yet the call itself
+    const calls = new Set(agent ? [agent] : []); // whose result is among them, and not yet the call itself
     let begins: number | null = null; // the first line of the turn of his order
     let order = false; // one of his, and until now nothing but what can stand in front of a turn
     let more = MORE_LINES;
@@ -146,6 +146,8 @@ export class WhoHeardIt {
       const found = read ?? (item.type === 'shell' ? known(ofCommand(item.command)) : item.type === 'user_text' && item.messageId ? of(this.deps.store.getMessage(item.messageId)) : null);
       if (found) return found;
     }
+    const its = agent && reading.follow(chatId, { type: 'subagent', callId: agent, status: 'done', description: '' });
+    if (its) return its;
     // Answers that came as the result of a call have no line.
     for (const m of this.source.got(chatId, first, line.at)) if (of(m)) return of(m)!;
     return null;

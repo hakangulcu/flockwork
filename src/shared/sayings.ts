@@ -126,6 +126,8 @@ export class ChatReader {
           if (other) return says(own && own.by === other.callId ? 'report' : 'order', by, this.who(other), all());
           if (own) return says('report', by, this.over(own), all());
         }
+        // The user sees it on the map.
+        if (item.name.endsWith('__need_user') && typeof input.what === 'string') return says('words', me, 'user', input.what);
         const file = changedIn(item.name, item.input);
         if (!file && !changesFile(item.name)) return says('call', by, null, all(), { tool: item.name });
         const [now, was] = [(key: string) => !WENT_OUT.test(key) && !PLACES.test(key), (key: string) => WENT_OUT.test(key)].map((pick) => texts(input, pick).join('\n'));

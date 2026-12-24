@@ -1,6 +1,6 @@
 // What an agent warned of and the user may not have heard: when the app asks a model for it, what that one gets, and what of its answer
 // the user sees. The switches of the call are in adapters/claude.test.ts.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
@@ -42,13 +42,18 @@ describe('what of the answer counts', () => {
 });
 
 describe('the material', () => {
-  it('has every report whole, and of a long talk the first words after each report and the newest long ones', () => {
-    const told = [word('Early and short.', 0), word('x'.repeat(5_000), 1), word('y'.repeat(9_000), 2), word('Short.', 3), word('It is done.', 6), word('z'.repeat(4_970), 8)];
-    const { text, reports } = materialOf({ title: 'Refunds', reports: [report('One', 5), report('Two', 7, 'Reviewer')], told: [...told, word('I look.', 9, 'Reviewer')], pull: null })!;
-    expect(reports).toHaveLength(2);
-    expect(text).toContain('TASK: Refunds\n');
-    expect(text).toMatch(/===== AGENT REPORT 2 of 2 \(Reviewer, \d\d:\d\d\) =====\nTwo\n/);
-    expect(['Early', 'xxx', 'yyy', 'Short.', 'It is done.', 'zzz', '(no pull request)'].map((s) => text.includes(s))).toEqual([false, false, true, false, true, true, true]);
+  it('has every report whole, and all that was told; of a long talk the first words after each report and the newest', () => {
+    const reports = [report('One', 5), report('Two', 7, 'Reviewer')];
+    const told = [word('Early.', 0), word('I look at it.', 6), word('The tests pass.', 6), word('Now the diff.', 6), word('Careful: it can run twice.', 6), word('I look too.', 9, 'Reviewer')];
+    const all = materialOf({ title: 'Refunds', reports, told, pull: null })!;
+    expect(all.reports).toHaveLength(2);
+    expect(all.text).toContain('TASK: Refunds\n');
+    expect(all.text).toMatch(/===== AGENT REPORT 2 of 2 \(Reviewer, \d\d:\d\d\) =====\nTwo\n/);
+    expect(all.text).toContain('(no pull request)');
+    expect(told.every((w) => all.text.includes(w.text))).toBe(true);
+
+    const long = materialOf({ title: 'Refunds', reports, told: [...told.slice(0, 5), word('x'.repeat(9_000), 6), word('y'.repeat(9_000), 8), word('Done, but a refund can fail.', 9)], pull: null })!.text;
+    expect(['Early.', 'I look at it.', 'Now the diff.', 'xxx', 'yyy', 'Done, but'].map((t) => long.includes(t))).toEqual([true, true, true, false, true, true]);
   });
 
   it('lets no text end its part, leaves the oldest of too many reports out, and gives up when the newest has no room', () => {
@@ -206,6 +211,11 @@ describe('in the engine', () => {
     h.engine['unheard'].soon(taskId);
     await quiet();
     expect([questions.length, h.engine.snapshot().unheard!.today]).toEqual([3, 3]);
+    // Its project was out of the app when that was cut, and came back.
+    h.engine['tasks'].get(taskId)!.unheard = { ...unheard()!, state: 'asking' };
+    h.engine['unheard'].turn();
+    await until('not', 'failed');
+    expect(questions).toHaveLength(3);
   });
 
   it('asks at most so many a day, over a restart, and goes on the next day; the old answer stays and says what it does not know', async () => {
@@ -327,11 +337,12 @@ describe('in the engine', () => {
     // It speaks of its other tasks too, and that is no reason to ask about this one again.
     await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'And the other task?' });
     await h.waitFor(() => h.turns.findLast((t) => t.chat === 'Boss')!.result === 'ok', 'its next words');
+    await h.waitFor(() => unheard()!.toldSince, 'that it said something since');
     await quiet();
     expect(questions).toHaveLength(1);
   });
 
-  it('counts what the lead told the user since it gave the work with `tell`, long before an agent wrote a report', async () => {
+  it('counts what the lead told the user since it gave the work with `tell`, and what it showed him with need_user', async () => {
     await team();
     h.scripts.set('Coder', async (_p: string, ctx: TurnContext) => {
       await h.waitFor(() => h.turns.find((t) => t.chat === 'Lead')?.result, 'the lead to end its turn');
@@ -347,16 +358,176 @@ describe('in the engine', () => {
       if (p !== 'Build it') return 'ok'; // it hears that the coder is done
       await ctx.call('tell', { chat: 'Coder', message: 'Build it' });
       ctx.emit(text('A refund may still run twice, know that.'));
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'n', name: 'mcp__orchestrator__need_user', input: { what: 'Decide whether that may go in' }, subagentOf: null } });
       return 'ok';
     });
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build it' });
     await until('answered');
-    expect(questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).toContain('A refund may still run twice, know that.');
+    expect(questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).toMatch(/A refund may still run twice, know that\.\n\n.*Decide whether that may go in/);
   });
 
-  it('leaves the report of an account out that the lead may not see, and counts it', async () => {
+  it('sees a wall that goes up or down after it looked, and then asks', async () => {
+    await team({ lead: 'Claude Work', coder: 'Claude Personal' });
+    h.engine['unheard']['deps'].pullWords = async () => ({ title: 'Refunds', text: 'Words of the pull request.' });
+    await window({ type: 'set_unheard', on: false });
+    await round(WARNS, 'It works.');
+    await until('not', 'off');
+    await window({ type: 'set_chats_cross_account', on: false });
+    await window({ type: 'set_unheard', on: true });
+    await until('not', 'none');
+    const looks = vi.spyOn(h.engine as any, 'lookAtMerge');
+    await quiet();
+    expect([looks.mock.calls.length, questions.length]).toEqual([0, 0]);
+    await window({ type: 'set_chats_cross_account', on: true });
+    await until('answered');
+    expect(questions[0]!.text).toContain('Words of the pull request.');
+    await window({ type: 'set_chats_cross_account', on: false });
+    await window({ type: 'send', chatId: h.chat('Lead').id, text: 'Is it safe?' });
+    await h.waitFor(() => h.turns.at(-1)!.chat === 'Lead' && h.turns.at(-1)!.result, 'its answer');
+    await until('not', 'none');
+    expect(questions).toHaveLength(1);
+  });
+
+  it('knows that an agent had text from outside when it reported, whatever the user wrote since, and marks a message with its words', async () => {
+    await team();
+    const tool = (callId: string, name: string, input: object, subagentOf: string | null = null) => ({ type: 'item', item: { type: 'tool_call', callId, name, input, subagentOf } }) as const;
+    const BOTH = [WARNS, 'The rates on that page can be wrong.', 'Nobody tried it with yen.'];
+    gives = () => ({ text: answer(says(BOTH[2]), says(BOTH[1])), usage });
+    // A clean agent warns; another one reads a page, and hands its report over after the user wrote something else.
+    h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
+      if (p === 'Go') {
+        for (const callId of ['a', 'b']) ctx.emit(tool(callId, 'Agent', { description: `Agent ${callId}`, prompt: 'Look' }));
+        ctx.emit({ type: 'item', item: { type: 'subagent', callId: 'a', status: 'done', description: 'Agent a', text: BOTH[2] } });
+        ctx.emit(tool('web', 'WebFetch', { url: 'https://example.com/rates' }, 'b'));
+      } else if (p === 'Thanks') {
+        ctx.emit(tool('over', 'SubagentHandback', { message: BOTH[1] }, 'b'));
+        writeFileSync(path.join(task().worktreePath!, 'a.txt'), 'x\n');
+        git(task().worktreePath!, 'add', '.');
+        git(task().worktreePath!, 'commit', '-q', '-m', 'a');
+      }
+      ctx.emit(text('Noted.'));
+      return 'ok';
+    });
+    for (const [n, t] of ['Go', 'Thanks', 'Is it safe?'].entries()) {
+      await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: t });
+      await h.waitFor(() => h.turns.length > n && h.turns.at(-1)!.result, t);
+    }
+    await h.waitFor(() => questions.length > 0 && unheard()!.state === 'answered', 'the answer');
+    expect(unheard()!.answer!.findings.map((f) => [f.text, f.outside])).toEqual([[BOTH[2], undefined], [BOTH[1], { what: expect.stringContaining('web') }]]);
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Agents wrote: “${BOTH[2]}” and “${BOTH[1]}”` });
+    await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.to === h.chat('Coder').id && m.readOutside), 'the mark');
+  });
+
+  it('says that the lead told him something since the answer, also when nothing may be asked', async () => {
+    await team();
+    await round(WARNS, 'It works.');
+    await until('answered');
+    expect(unheard()!.toldSince).toBeNull();
+    await window({ type: 'set_unheard', on: false });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Is it safe?' });
+    await until('not', 'off');
+    expect(unheard()).toMatchObject({ newer: null, answer: { findings: [{ text: WARNS }] } });
+    expect(unheard()!.toldSince! > unheard()!.asked!).toBe(true);
+    await window({ type: 'set_unheard', on: true });
+    await until('answered');
+    expect([questions.length, unheard()!.toldSince]).toEqual([2, null]);
+  });
+
+  it('asks no other task on an account whose limit a question met, until it resets', async () => {
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    gives = () => ({ why: 'limit', resetsAt });
+    await team();
+    await window({ type: 'set_unheard', on: false });
+    await round(WARNS, 'It works.');
+    await until('not', 'off');
+    const first = taskId;
+    taskId = (await h.cmd<Task>({ type: 'create_task', projectId: task().projectId, name: 'second' })).id;
+    await open('Alone', { coder: true });
+    h.scripts.set('Alone', (_p: string, ctx: TurnContext) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'a', name: 'Agent', input: { description: 'Review', prompt: 'Look' }, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'subagent', callId: 'a', status: 'done', description: 'Review', text: WARNS } });
+      writeFileSync(path.join(task().worktreePath!, 'a.txt'), 'x\n');
+      git(task().worktreePath!, 'add', '.');
+      git(task().worktreePath!, 'commit', '-q', '-m', 'a');
+      return 'ok';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Alone').id, text: 'Go' });
+    await until('not', 'off');
+    const second = taskId;
+    const states = () => [first, second].map((id) => ((taskId = id), [unheard()!.why, unheard()!.until]));
+    await window({ type: 'set_unheard', on: true });
+    await h.waitFor(() => states().every(([why]) => why === 'limit'), 'both to wait');
+    expect(states()).toEqual([['limit', resetsAt], ['limit', resetsAt]]);
+    await quiet();
+    expect(questions).toHaveLength(1);
+    gives = () => ({ text: answer(), usage });
+    shift = 3_700_000;
+    await h.waitFor(() => questions.length === 2, 'the one that was not asked');
+  });
+
+  it('asks nothing by itself about what was there before the app looked for it', async () => {
+    // As an engine from before leaves them: three tasks that are ready, and no answer.
+    await window({ type: 'set_unheard', on: false });
+    await team();
+    await round(WARNS, 'It works.');
+    await until('not', 'off');
+    const old = async () => {
+      h.engine['store'].db.exec("DELETE FROM settings WHERE key LIKE 'unheard%'");
+      for (const t of h.engine['tasks'].values()) {
+        delete t.unheard;
+        delete t.unheardOpened;
+        h.engine['store'].putTask(t);
+      }
+      await h.close(true);
+      await begin(h.dataDir);
+    };
+    await old();
+    const nothing = async () => {
+      h.engine['unheard'].soon(taskId);
+      await until('not', 'before');
+      await quiet();
+      expect(questions).toEqual([]);
+    };
+    await nothing();
+    // No switch, no Night mode, no look at the merge and no commit makes it new.
+    await window({ type: 'set_unheard', on: false });
+    await until('not', 'off');
+    await window({ type: 'set_unheard', on: true });
+    await window({ type: 'set_night_mode', on: true });
+    await window({ type: 'set_night_mode', on: false });
+    git(task().worktreePath!, 'commit', '-q', '--allow-empty', '-m', 'more');
+    await window({ type: 'get_merge', taskId });
+    await nothing();
+    await h.close(true);
+    await begin(h.dataDir);
+    await nothing();
+
+    // He opens it: like any other from then on, also when something holds it.
+    await expect(h.cmd({ type: 'unheard_open', taskId })).rejects.toThrow('Only the user');
+    await window({ type: 'set_night_mode', on: true });
+    await window({ type: 'unheard_open', taskId });
+    await until('not', 'night');
+    await h.close(true);
+    await begin(h.dataDir);
+    await window({ type: 'set_night_mode', on: false });
+    await until('answered');
+    await window({ type: 'unheard_open', taskId });
+    await quiet();
+    expect(questions).toHaveLength(1);
+
+    // Another one, with something new.
+    questions = [];
+    await old();
+    await nothing();
+    await round('Again.', 'It still works.');
+    await until('answered');
+    expect(questions).toHaveLength(1);
+  });
+
+  it('leaves the report of an account out that the lead may not see, and counts it; the text of a pull request then too', async () => {
     await team();
     await open('Private', { parentId: h.chat('Lead').id }, 'Claude Personal');
+    h.engine['unheard']['deps'].pullWords = async () => ({ title: 'Refunds', text: 'Perhaps the secret chat wrote it.' });
     h.scripts.set('Private', (_p: string, ctx: TurnContext) => (ctx.emit(text('The secret of the other account.')), 'The secret of the other account.'));
     h.scripts.set('Lead', async (_p: string, ctx: TurnContext) => (await ctx.call('ask', { chat: 'Private', message: 'Look' }), ctx.emit(text('I asked.')), 'ok'));
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Go' });
