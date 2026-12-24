@@ -947,6 +947,22 @@ it('no other card moves when a suggested task goes from its card, or the next on
     }
 });
 
+it('a card is higher by the line that comes to what stands on it, and lies over no other', () => {
+  for (const [day, id] of [[dayOf('led', NOW), 'u'], [crowd(25, {}), 'n6']] as const) {
+    const m = open(day, 1440, 900);
+    const c = m.byId.get(id) as Chat;
+    const high = (px: number) => {
+      buttonsOn(m, new Map([[id, 'task']]));
+      m.dt = 1 / 30;
+      for (let i = 0; i < 300; i++) (layout(m), look(m), hasButtons(m, c, px * m.Z), (m.alive = true));
+      return Math.round(c.h! / m.Z);
+    };
+    const was = high(120);
+    expect(Math.abs(high(140) - was - 20)).toBeLessThanOrEqual(3); // one pixel on the screen does not move a card
+    expect(covers(m)).toEqual([]);
+  }
+});
+
 /* ---------- what he moved and grouped ---------- */
 
 type Places = Record<string, { x: number; y: number }>;

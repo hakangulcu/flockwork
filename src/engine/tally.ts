@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { setImmediate as breath } from 'node:timers/promises';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { usedAccount, type Chat, type ChatNews, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
-import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
+import type { ImportedTranscriptEntry, LoneUsage, TurnUsage, Used } from './adapters/types.js';
 import { appError } from '../shared/clean.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
@@ -168,6 +168,12 @@ export class Tally {
     const known = listOf(saved(store, CUT), isText);
     for (const c of chats) if (!known.includes(c.id)) this.cut(c);
     store.putSetting(CUT, '[]');
+  }
+
+  // A question of the app's own to a model, for a task: no chat used it, so it has a name of its own. Null: nobody knows how much.
+  own(name: string, taskId: Id, accountId: Id, u: LoneUsage | null): void {
+    const row = { id: `own ${randomUUID()}`, chatId: `app:${name}`, taskId, accountId, at: this.deps.now() };
+    this.write([{ ...row, input: u?.input ?? null, output: u?.output ?? null, cached: u?.cached ?? null, cost: u?.costUsd ?? null, fixed: true }]);
   }
 
   // Told while they work: by a chat, whose turn's end says it all again, or by the agents of a Gemini chat, in the app or outside.

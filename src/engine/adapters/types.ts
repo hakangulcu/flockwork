@@ -354,6 +354,22 @@ export type LimitsRead =
   | 'unsupported'
   | null;
 
+// One question to a model, without a chat.
+export interface LoneQuestion {
+  model: string;
+  effort: Effort;
+  system: string; // one line, in the place of all that the CLI would tell its model
+  text: string;
+}
+export interface LoneUsage {
+  input: number | null; // null: the CLI did not say
+  output: number | null;
+  cached: number | null; // read from the cache
+  costUsd: number | null;
+}
+// why: 'cli': it does not know one of the switches, and asked no model. limit: the account or this model there is used up.
+export type LoneAnswer = { text: string; usage: LoneUsage } | { why: 'cli' | 'limit' | 'failed'; resetsAt?: string | null; usage?: LoneUsage };
+
 export interface Adapter {
   readonly provider: Provider;
   probe(account: Account, options?: { signal?: AbortSignal }): Promise<AccountProbe>; // no model call, no tokens
@@ -362,6 +378,9 @@ export interface Adapter {
   // Reads the account's limits without a chat and without spending tokens, when this CLI can.
   // 'unsupported': this CLI cannot report them at all; null: failed, slow, signed out or missing.
   readLimits?(account: Account, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<LimitsRead>;
+  // The model gets no tools, and nothing of the user's or of a project: no settings, hooks, servers, commands or memory. No session is
+  // kept. Never throws.
+  askAlone?(account: Account, question: LoneQuestion, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<LoneAnswer>;
   // Interactive CLI sign-in in a PTY (window command only).
   signIn?(account: Account, options?: { method?: SignInMethod; screen?: { cols: number; rows: number } }): Promise<AuthProcess>;
   // Non-interactive CLI sign-out (window command only).

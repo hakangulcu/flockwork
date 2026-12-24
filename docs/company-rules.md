@@ -52,6 +52,7 @@ Only `version` is needed. What is left out has no rule.
 | `acrossAccounts` | `false`: chats do not see chats on another account, and cannot write to them |
 | `moveToOtherAccount`, `moveToOtherVendor` | `false`: no chat and no master role moves there, by hand or at a limit |
 | `keepRecord` | `true`: the app deletes no copy of a chat. It otherwise drops its copy of a chat from a terminal 14 days after that was closed |
+| `compareReports` | `false`: the app does not ask a model by itself [whether an agent's warning reached the user](chats-and-tasks.md#what-an-agent-warned-of-and-you-may-not-have-heard) |
 | `folders` | Rules for the repositories in a folder, with their worktrees: `path` and any of the first group (`vendors` to `push`). They count besides the general ones |
 
 ## What happens

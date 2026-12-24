@@ -184,6 +184,7 @@ import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, t
 import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { fileIn } from '../shared/request.js';
+import { leadOf } from '../shared/lead.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
@@ -219,6 +220,7 @@ import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
+import { UnheardLook } from './unheard.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -525,6 +527,7 @@ export interface EngineOptions {
   mergeLook?: typeof MERGE_LOOK;
   programs?: Programs; // starts the user's programs; without it nothing can be opened
   gh?: GhOptions; // GitHub's command line tool; without it the app asks GitHub nothing
+  unheardMs?: number; // after the last chat of a task came to rest, before the app looks whether it is to be asked about
   sameWorkMs?: number; // how long changes are gathered before git is asked whether two chats do the same work
   limitsPoll?: Partial<typeof LIMITS_POLL>;
   policyFile?: string; // tests: the company's rules; never from the environment, which a user can set
@@ -673,6 +676,7 @@ export class Engine {
   private readonly sameWork: SameWorkWatch;
   private readonly mixes: Mixes;
   private readonly meanwhile: MeanwhileWatch | null;
+  private readonly unheard: UnheardLook;
   private readonly search: ChatSearcher;
   private readonly whoHeard: WhoHeardIt;
   private correcting: Promise<unknown> = Promise.resolve(); // one press after the other: the second finds what the first sent
@@ -746,6 +750,7 @@ export class Engine {
       notify: (chat, title, body) => this.notify(chat, title, body),
       changed: () => {
         this.emit({ type: 'policy', policy: this.policy.state() });
+        this.unheard.turn();
         this.emitSetup();
         if (!this.policy.acrossAccounts) this.closeWalledAsks('The company\'s rules do not let chats write to chats on another account.');
       },
@@ -1164,6 +1169,41 @@ export class Engine {
         this.mergeLook.waitingMs,
       );
     if (this.meanwhile) this.onEvent((event) => this.meanwhile!.saw(event));
+    this.unheard = new UnheardLook(
+      {
+        store: this.store,
+        now: () => this.now(),
+        task: (id) => this.tasks.get(id),
+        tasks: () => this.tasks.values(),
+        chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+        chats: () => [...this.removed.values(), ...this.chats.values()],
+        lead: (task) => this.whoLeads(task),
+        account: (id) => this.accounts.get(id ?? ''),
+        sees: (accountId, chat) => !this.wallBetween(accountId, chat),
+        rests: (task) => this.isAtRest(task),
+        ready: async (task) => ['ready', 'pushed'].includes((await this.lookAtMerge(task).catch(() => null))?.step ?? ''),
+        night: () => this.night.on,
+        forbidden: () => this.policy.noComparing,
+        refuses: (task, account, model) => {
+          const rules = this.rulesFor(task.projectId, task.id);
+          return accountRefusal(rules, account) ?? policyModel(rules.policy, account, model);
+        },
+        cannotRun: (account) => this.cannotRun(account),
+        full: (accountId, model) => {
+          const account = this.readings.accountFull(accountId);
+          return account.full ? account : this.readings.modelFull(accountId, model);
+        },
+        pullWords: async (taskId) => (await this.pulls?.wordsOf(taskId)) ?? null,
+        ask: async (account, question, signal) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal })) ?? { why: 'cli' },
+        outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
+        used: (task, accountId, usage) => this.tally.own('reports compared', task.id, accountId, usage),
+        save: (task) => this.saveTask(task),
+        emit: (event) => this.emit(event),
+        log: (line) => this.log(line),
+      },
+      options.unheardMs,
+    );
+    this.onEvent((event) => this.unheard.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -1266,6 +1306,7 @@ export class Engine {
       const project = this.projects.get(t.projectId);
       (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
+    this.unheard.start();
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
@@ -2439,6 +2480,7 @@ export class Engine {
       sameWork: this.sameWork.list,
       mixes: this.mixes.states(),
       policy: this.policy.state(),
+      unheard: this.unheard.setting,
     };
   }
 
@@ -2461,7 +2503,7 @@ export class Engine {
     this.called.shutdown();
     this.finder.shutdown();
     this.links.shutdown();
-    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown()]);
+    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown()]);
     this.lostEnds.shutdown();
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
@@ -6201,6 +6243,7 @@ export class Engine {
   // Only from the user's window. What a brake holds goes on; what the user said no to stays.
   private setNight(on: boolean): void {
     if (on === this.night.on) return;
+    queueMicrotask(() => this.unheard.turn());
     this.night.turn(on, on ? this.loops.sent() : []);
     if (on) {
       for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (r.pairs.has(id) && (p.who || p.tool === MORE_AGENTS)) this.answerPair(r, id, true, false, 'night');
@@ -8100,7 +8143,21 @@ export class Engine {
     const src = this.lookSource();
     const waitsFor = lookersOf(task, src);
     this.tellLookers(task, waitsFor); // so that their end is news too, however soon it comes
+    if (!waitsFor.length) this.unheard.soon(task.id); // also when nothing but a commit made it so
     return { ...state, step: waitsFor.length ? 'waits' : 'ready', waitsFor, looked: lookedOf(task, src, waitsFor) };
+  }
+
+  // Nobody is at its work, as far as the engine knows without git.
+  private isAtRest(task: Task): boolean {
+    return task.status === 'open' && !!task.coderChatId && !!task.branch && !this.landing.has(task.id) && !this.setups.has(task.id) && !this.coderBusy(task) && !lookersOf(task, this.lookSource()).length;
+  }
+
+  // The chat that the task's own chats work for: one of them, or the one outside the task that opened the first of them.
+  private whoLeads(task: Task): { chat: Chat; from: IsoTime | null } | null {
+    const chat = leadOf([...this.chats.values()].filter((c) => c.taskId === task.id));
+    const above = chat && this.masterOf(chat.accountId, chat);
+    if (!above || above.taskId === task.id || !this.chats.has(above.id)) return chat ? { chat, from: null } : null;
+    return { chat: above, from: chat.tasks?.findLast((t) => t.id === task.id)?.from ?? chat.createdAt };
   }
 
   private lookSource(): LookSource {
@@ -8229,6 +8286,7 @@ export class Engine {
       .finally(() => {
         this.looking = null;
         this.meanwhile?.turn(); // after it, so that both do not fetch the base at once
+        this.unheard.turn();
       });
     this.looking = { stop, done };
   }
@@ -9739,6 +9797,18 @@ export class Engine {
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.setNight(cmd.on === true);
         return null;
+      case 'set_unheard':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.unheard.set(cmd);
+        return null;
+      case 'unheard_open':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.unheard.opened(this.task(cmd.taskId));
+        return null;
+      case 'unheard_known':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.unheard.know(this.task(cmd.taskId), String(cmd.finding), cmd.on === true);
+        return null;
       case 'set_open_with':
         this.opener?.choose(cmd.kind, String(cmd.program));
         if (this.opener) this.emit({ type: 'open_with', openWith: this.opener.offered() });
@@ -10017,7 +10087,9 @@ export class Engine {
       }
       case 'send': {
         const chat = this.chat(cmd.chatId);
-        await this.userSend(chat, cmd.text, cmd.images);
+        // Words of a report that he sends on are still those of a chat.
+        const quoted = this.unheard.quoted(cmd.text);
+        await this.userSend(chat, quoted ? quoteMarkers(cmd.text) : cmd.text, cmd.images, quoted?.outside);
         return null;
       }
       case 'answer_permission': {

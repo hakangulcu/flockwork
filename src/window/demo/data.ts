@@ -26,6 +26,7 @@ import {
 } from '../../shared/protocol';
 import { SKEPTIC_ANSWER, SKEPTIC_ASK, SKEPTIC_SUMMARY } from './exchange';
 import { demoDiff } from './merge';
+import { UNHEARD_SETTING } from './unheard-day';
 
 const MIN = 60_000;
 export const HOME = '/Users/demo';
@@ -478,6 +479,7 @@ export function makeDemo(now = Date.now()): DemoData {
     codexOn: false,
     loopBrake: true,
     showOpenChats: true,
+    unheard: UNHEARD_SETTING,
     openWith: { editors: [{ id: 'vscode', name: 'VS Code' }, { id: 'zed', name: 'Zed' }], terminals: [{ id: 'iterm', name: 'iTerm' }, { id: 'terminal', name: 'Terminal' }], editor: 'vscode', terminal: 'iterm' },
     apiKeySet: false,
     use: {
