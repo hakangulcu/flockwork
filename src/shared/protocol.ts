@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 68;
+export const PROTOCOL_VERSION = 69;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -482,6 +482,76 @@ export interface MergeFile {
   from: string | null; // its old path, when renamed
   lines: { added: number; removed: number } | null; // null: binary
 }
+
+/* ---------- the mix: ready tasks side by side in one folder ---------- */
+
+// One folder more of a project, in which the tasks that the user switched on lie together with the base branch. Only the user moves
+// a switch, in the window. No branch and no folder of a task is touched for it, and no chat works there.
+export interface MixState {
+  projectId: Id;
+  at: IsoTime | null; // when git was asked about all of it. null: not yet
+  way: 'merge' | 'push'; // what merge_mix does with each task, as MergeState.way
+  base: string; // "main", or "origin/main" with a remote, as last fetched
+  folder: string | null; // null: there is none, as nothing was switched on yet or it was taken away
+  commit: string | null; // what lies in the folder: merge_mix sends it back. Another one whenever its files are others
+  tasks: MixTask[]; // that have something committed which the base does not have, in the order in which they are joined and merged
+  baseNewer: boolean; // the base has commits that are not in the folder. Nothing changes there before update_mix
+  gone: MixGone[]; // tasks that were closed or went on without this work, which still lies in the folder until the next change of it
+  changed: string[]; // files of the repository that something there has changed, such as the product that runs; the first ones
+  notes: string[]; // what did not go as the project's settings say when the folder was made: a file that was not copied
+  problem: string | null; // why no switch moves now, and what to do: the folder is not as the app left it
+  doing: MixDoing | null; // the app is at it now: no other command of it goes
+  setup: MixSetup | null; // null: the project has no setup command, or there is no folder
+  merged: MixMerged | null; // how the last merge_mix ended. Gone with the next switch
+  loses: string[]; // what remove_mix found that would be lost, and so took nothing away. Empty otherwise
+}
+
+export type MixDoing = 'switch' | 'update' | 'put_back' | 'merge' | 'remove';
+
+export interface MixTask {
+  taskId: Id;
+  on: boolean;
+  // ready: as the app says it of a task that can be merged or pushed. pushed: the remote has all of it. not_ready: see `waits`.
+  is: 'ready' | 'pushed' | 'not_ready';
+  waits: string | null; // for not_ready: why, such as "the worktree has uncommitted changes". What is committed can be switched on all the same
+  files: string[]; // that `waits` is about, the first ones
+  commit: string | null; // on: the last commit of the task that is in the folder
+  // on: what the task has and the folder has not. commits: newer ones; update_mix brings them. open: work that is not committed, or a
+  // chat is still at it. null: nothing, as far as the app knows
+  newer: 'commits' | 'open' | null;
+  unfit: MixUnfit | null; // why its switch went back, or why update_mix changed nothing. Gone once it is tried again, or another switch moved
+}
+
+// It does not fit, as git says it: the same lines were changed. That something fits says nothing of whether it works.
+export interface MixUnfit {
+  // base: with the base branch alone. tasks: with each of `others` alone. together: only with all of `others` at once, no two of
+  // them conflict. files: a file that is no part of the repository, or that was changed, lies in the folder where it would write
+  with: 'base' | 'tasks' | 'together' | 'files';
+  others: { taskId: Id; files: string[] }[]; // for tasks: the files with that one
+  files: string[]; // all of them, the first ones
+  text: string; // the same in one sentence
+}
+
+export interface MixGone {
+  taskId: Id;
+  name: string;
+}
+
+export interface MixSetup {
+  command: string;
+  is: 'running' | 'done' | 'failed'; // failed: also when it was cut short. It runs again with the next switch or update_mix
+  at: IsoTime; // since when
+  text: string; // its last lines, once it ended
+}
+
+export interface MixMerged {
+  at: IsoTime;
+  way: 'merge' | 'push';
+  done: Id[]; // these are in the base now, or on the remote
+  stopped: { taskId: Id; why: string } | null; // this one did not go, and none after it was tried
+}
+
+/* ---------- a task's branch, and two chats at the same work ---------- */
 
 // What the user can ask a task's coder for with one click, on the way to a merge: commit the work, merge the base,
 // merge what others pushed to the branch.
@@ -1207,6 +1277,7 @@ export interface AppState {
   use?: UseState;
   progress?: TaskProgress[];
   sameWork?: SameWork[]; // missing: none
+  mixes?: MixState[]; // of the projects that have one, or were asked about. Missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
 }
 
@@ -1262,6 +1333,7 @@ export type EngineEvent =
   | { type: 'open_chats_read' } // AppState.readsOpenChats is over
   | { type: 'open_with'; openWith: OpenWith }
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
+  | { type: 'mix'; mix: MixState } // whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   | { type: 'policy'; policy: PolicyState | null }
@@ -1333,6 +1405,18 @@ export type WindowCommandBody =
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
   | { type: 'ask_coder'; taskId: Id; job: CoderJob } // sends the coder the request as the user's message; starts a stopped one
+  // The mix of a project (MixState). Only the user gives these, in the window: no chat can, and neither can `flockwork`. Each replies
+  // with a MixState. get_mix asks git about every open task of the project: send it when the page opens, and when a task changes.
+  | { type: 'get_mix'; projectId: Id }
+  // Puts the last commit of the task into the folder, or takes its work out. All else in it stays at the commits it has. When it
+  // does not fit nothing changes, and the switch is off again: MixTask.unfit.
+  | { type: 'switch_mix'; projectId: Id; taskId: Id; on: boolean }
+  | { type: 'update_mix'; projectId: Id } // the newest base that is here and the newest commits of all that is on; also runs a setup again that failed
+  | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now
+  // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when
+  // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge ends the one that goes now.
+  | { type: 'merge_mix'; projectId: Id; commit: string }
+  | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it
   | {
       type: 'open_chat';
       projectId: Id;

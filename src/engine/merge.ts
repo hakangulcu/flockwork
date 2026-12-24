@@ -28,19 +28,19 @@ export interface MergeOptions {
 
 const names = (raw: string) => raw.split('\0').filter(Boolean);
 // What git, or a hook it ran, said last.
-const tail = (said: string) =>
+export const tail = (said: string) =>
   said
     .split('\n')
     .filter((l) => l.trim() && !l.startsWith('hint:'))
     .slice(-6)
     .join('\n');
 
-const commitOf = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).out;
+export const commitOf = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).out;
 export const holds = async (repo: string, ref: string, commit: string) => (await git(repo, ['merge-base', '--is-ancestor', '--end-of-options', commit, ref])).ok;
 
 // What a merge of two commits gives, without touching anything: its tree when it is clean, the files in conflict, or why
 // git could not say (one before 2.38 cannot).
-async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
+export async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
   // The attributes (merge=union and the like) of `ours`, as in a merge on it, whatever is checked out in `repo`.
   const env = { ...where, GIT_ATTR_SOURCE: ours };
   const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs], { limitMs, signal, env });
@@ -187,7 +187,7 @@ const fetchBranch = (t: OnRemote, remote: string, env: NodeJS.ProcessEnv, limitM
 
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
 const landedBefore = new Map<string, boolean>();
-async function hasLanded(repo: string, { head, base }: MergeCommits, signal?: AbortSignal): Promise<boolean> {
+export async function hasLanded(repo: string, { head, base }: MergeCommits, signal?: AbortSignal): Promise<boolean> {
   const key = `${head} ${base}`;
   const known = landedBefore.get(key);
   if (known !== undefined) return known;
@@ -584,6 +584,20 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
     ? `git stopped half-way. ${not}, but these files of the task are already in your checkout: ${some(here).join(', ')}. Press Merge again to finish.`
     : `${not}${other.length ? '' : ', and your checkout is as it was'}.`;
   throw new Error(`${text}${other.length ? ` These files there are not as they were: ${some(other).join(', ')}.` : ''}\n${tail(r.err)}`);
+}
+
+// Brings a folder that is on no branch from one commit to another (mix.ts): only the files that differ are written. Returns what
+// stands in the way there, changed files and ones that git does not track or ignores: then nothing was changed.
+export async function moveFolder(dir: string, from: string, to: string): Promise<string[]> {
+  const { write } = GIT_LIMITS;
+  const list = await changes(dir, ['diff-tree', '-r', from, to], write);
+  const { way, same } = await compare(dir, from, list, write);
+  if (way.length) return way;
+  if (same.length) await git(dir, ['update-index', '-z', '--index-info'], { limitMs: write, input: same.map((c) => `${c.to}\t${c.file}\0`).join('') });
+  // It goes on when the engine dies: ended half-way it would leave the files in between.
+  const r = await git(dir, ['checkout', '--quiet', '--detach', '--no-overwrite-ignore', '--no-recurse-submodules', to], { limitMs: write, outlive: true });
+  if (!r.ok) throw new Error(`git did not change the files in ${dir}:\n${tail(r.err)}`);
+  return [];
 }
 
 const heads = async (repo: string) =>

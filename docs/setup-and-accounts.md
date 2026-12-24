@@ -82,7 +82,7 @@ On a fresh start the window lists the chats that are open on this Mac by folder,
   - **In it**: starts and ends of the app (with checkout folder, why it ended, and at the next start whether it ended without closing), its engine (with data folder) and each chat's CLI (with versions and exit codes); chats that crashed, were cut off, hit a limit or gave no sign; each step of a chat at its limit (it waits, looks for an account, moves); lines of a CLI that the app could not read, by type and number; messages that failed; permission requests by tool name and your answers; the app's own errors by kind and place in the code. A chat appears only as its short ID, provider and account. When the OS refuses a file, its error names the path.
   - **Not in it**: messages, prompts, answers, commands, file contents, tokens, keys, environment values, or the names of chats, tasks and projects. Raw output from a failed CLI is not logged either: the log names the kind of fault when the app recognizes it (such as "not signed in", "HTTP 529" or an unknown option) and points to where the full text is (usually the chat).
 - **A record** that you ask for goes only into the folder you choose, as two files that only you can read. See [A record of the work](record.md).
-- **`~/.orchestrator/worktrees/<project>/<task>`**: the git worktrees for tasks. Only you can open the folder. Set `ORCHESTRATOR_WORKTREES_DIR` to use another one.
+- **`~/.orchestrator/worktrees/<project>/<task>`**: the git worktrees for tasks. Only you can open the folder. Set `ORCHESTRATOR_WORKTREES_DIR` to use another one. `_mixes/<project>` in it holds [ready tasks together](chats-and-tasks.md).
 
 ## What goes where
 
