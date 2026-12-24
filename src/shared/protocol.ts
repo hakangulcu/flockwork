@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 68;
+export const PROTOCOL_VERSION = 69;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -761,6 +761,7 @@ export interface Message {
   readOutside?: OutsideText; // its sender had text from outside in its work then: the chat that gets it reads that too
   heardOutside?: OutsideText; // without it: its sender had some since the user's last order to it (Chat.heardOutside). No chat reads that
   parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
+  corrects?: string; // from the user, sent with tell_heard: the words that it corrects. `text` names them in its first line
   at: IsoTime;
 }
 
@@ -947,6 +948,89 @@ export interface ChatSearch {
   chats: { chatId: Id; places: FoundPlace[] }[]; // the best first, and the newest of those
   more: boolean; // there is more than this
   unread: number; // chats that were not read to their end yet: they may have more
+}
+
+/* ---------- who heard this? ---------- */
+
+// Words in a line of a chat's transcript: what the user marked there, else the sentence. What is found was said after them.
+export interface HeardOf {
+  chatId: Id;
+  seq: number;
+  text: string;
+}
+
+export interface WhoHeard {
+  text: string; // the words that were looked for, in one line
+  said: { from: Id | 'user' | 'app'; agent?: string; at: IsoTime }; // who said them in that line, and when. agent: its name; from is its chat
+  chats: HeardChat[]; // first the one where they were said, then in the order they got it
+  // What tells most in the words, and in how many chats it stands since then: the user can ask with one of them. The sentence itself
+  // is seldom passed on word for word.
+  parts: { text: string; chats: number }[];
+  work: HeardWork[]; // finished work, first what holds the words
+  looked: { chats: number; lines: number; left: number }; // the chats with lines since then, and those lines. left: chats that were not read yet
+  whole: boolean; // false: `left` chats are still to be read, so there can be more: ask again with `whole`
+}
+
+// has: the words stand in what it got, wrote or put into a file. may: they do not, but it got a message, an order or an answer of one
+// that has them or may have them, after that one got them. No more than that is known.
+export type Heard = 'has' | 'may';
+
+export interface HeardChat {
+  chatId: Id;
+  heard: Heard; // the most that is known of the chat and its agents
+  at: IsoTime; // since when
+  place?: HeardPlace; // where the words stand first, in the chat or an agent of its. Missing: 'may'
+  way?: HeardWay; // by which message it came. Missing: the chat where they were said, or the app knows no way
+  onlyAgents?: true; // so far only agents of the chat have them or may have them, and not the chat itself
+  waits?: true; // that message still waits: the chat reads it with its next turn
+  files?: string[]; // into which it put the words, the first ones
+  agents?: HeardAgent[]; // first those that have them
+  agentsMore?: number; // so many more are not in the list
+  told?: { at: IsoTime; read: boolean }; // the user's last correction of these words to it (tell_heard)
+  tell: HeardTell; // as it is now
+}
+
+export interface HeardPlace extends FoundPlace {
+  agent?: string; // by name: it stands in what this agent of the chat got or did
+  file?: string; // it stands in an edit of this file
+}
+
+export interface HeardWay {
+  from: Id | 'user'; // a chat of the list, or the user
+  messageId?: Id; // missing: what the user wrote outside the app
+  kind: MessageKind;
+  at: IsoTime;
+  text: string; // the message in one line
+  holds: boolean; // the words stand in it
+}
+
+export interface HeardAgent {
+  callId: string; // the call that started it: ChatAgent.callId
+  name: string;
+  under?: string; // the callId of the agent that started it. Missing: the chat did
+  heard: Heard;
+  at: IsoTime;
+  seq: number; // the line of the chat to go to
+}
+
+// What tell_heard would do with a chat. now: it goes into the turn that runs. next: the chat reads it in front of its next turn, and
+// nothing starts for it. not: it cannot get it; `why` says it.
+export interface HeardTell {
+  how: 'now' | 'next' | 'not';
+  rests?: true; // of 'next': the user can tick it, and then a turn starts for it at once
+  why?: string;
+}
+
+export interface HeardWork {
+  taskId: Id;
+  is: 'merged' | 'finished' | 'ready'; // ready: nobody is at it any more, and it is not merged
+  holds: boolean; // false: a chat that has the words or may have them changed files for it after that; more is not known
+  files: { path: string; chatId: Id; seq: number; out?: true }[]; // with the words in an edit, the first ones. out: a later edit took them out there, maybe not everywhere
+}
+
+// What tell_heard did. before: the chat was told exactly this already, and got nothing new.
+export interface HeardTold {
+  chats: { chatId: Id; did: 'now' | 'next' | 'started' | 'before' | 'not'; why?: string }[];
 }
 
 /* ---------- the trail: one order of the user and all that came of it ---------- */
@@ -1425,6 +1509,14 @@ export type WindowCommandBody =
   // What was said and done in all chats, also the closed ones of the history. Only the window can ask, no chat can: it finds
   // chats of every account. text: words, and phrases in quotes. Reply data: ChatSearch.
   | { type: 'search_chats'; text: string }
+  // Which chats have these words and which may have them, by which way, and what was built on them. Only the window can ask, no chat
+  // can. It asks no model, and sends, wakes and marks nothing. The first answer comes in under half a second; when it is not whole, the
+  // same question with `whole` goes on from there, and its answer has all. A new question of a window ends the one before.
+  // Reply data: WhoHeard.
+  | { type: 'who_heard'; of: HeardOf; whole?: boolean }
+  // Only the user gives it, in the window: a message from him to each of these chats, the same for all, with a line in front that quotes
+  // the words that it corrects. It starts a turn only in a chat that rests and that he ticked (start). Reply data: HeardTold.
+  | { type: 'tell_heard'; of: HeardOf; text: string; to: { chatId: Id; start?: boolean }[] }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

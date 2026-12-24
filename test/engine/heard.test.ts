@@ -1,0 +1,275 @@
+// Who heard this?: which chats have a sentence, which may have it, by which way, and the user's correction to those that he chose.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { WhoHeardIt } from '../../src/engine/heard.js';
+import { Store } from '../../src/engine/store.js';
+import { tellingParts } from '../../src/shared/heard.js';
+import type { Chat, HeardOf, HeardTold, HeardWork, Message, Task, TranscriptItem, WhoHeard, WindowCommandBody } from '../../src/shared/protocol.js';
+import { gate, startHarness, type Harness } from './harness.js';
+
+const RULE = 'Cancel unpaid orders after 14 days.';
+
+describe('what it finds', () => {
+  let dir: string;
+  let store: Store;
+  let now: number;
+  let firstMs: number | undefined;
+  const chats = new Map<string, Chat>();
+  const tasks = new Map<string, Task & { is: HeardWork['is'] | null }>();
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'orch-heard-'));
+    store = new Store(dir);
+    now = Date.parse('2026-12-21T09:00:00.000Z');
+    firstMs = undefined;
+    chats.clear();
+    tasks.clear();
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const tick = () => new Date((now += 60_000)).toISOString();
+  const chat = (id: string, x: Partial<Chat> = {}) => void chats.set(id, { id, name: id, accountId: 'a', cwd: '/r', state: 'idle', createdAt: '2026-12-01T00:00:00.000Z', ...x } as Chat);
+  const lines = (chatId: string, ...items: TranscriptItem[]) => items.map((item) => (chats.has(chatId) || chat(chatId), store.appendTranscript(chatId, tick(), item).seq))[0]!;
+  const user = (text: string): TranscriptItem => ({ type: 'user_text', text, from: 'user' });
+  const says = (text: string): TranscriptItem => ({ type: 'assistant_text', text });
+  const call = (callId: string, name: string, input: unknown, subagentOf: string | null = null): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf });
+  const back = (callId: string, text: string): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text });
+  const agent = (callId: string, status: 'started' | 'done', text?: string): TranscriptItem => ({ type: 'subagent', callId, status, description: '', ...(status === 'started' ? { agentId: `id-${callId}` } : {}), ...(text ? { text } : {}) });
+  // A message, with the call that sends it and the line that it comes in.
+  const sends = (id: string, from: string, to: string, kind: Message['kind'], text: string, x: Partial<Message> = {}, comes = true) => {
+    if (kind !== 'answer') lines(from, call(id, `mcp__orchestrator__${kind}`, { chat: to, message: text }));
+    store.putMessage({ id, from, to, kind, text, replyTo: null, status: 'delivered', reason: null, at: tick(), ...x });
+    if (comes) lines(to, { type: 'user_text', text: `[From chat "${from}", project P, account A]\n${text}`, from, messageId: id });
+  };
+  const known = {
+    chat: (id: string) => chats.get(id),
+    task: (id: string) => tasks.get(id),
+    chats: () => chats.values(),
+  };
+  const heard = () => new WhoHeardIt({ store, ...known, worktreesOf: () => ['/w'], isOver: (t) => tasks.get(t.id)!.is, tell: (id) => (chats.get(id)!.removedAt ? { how: 'not', why: 'It was removed.' } : { how: 'next', rests: true }), firstMs });
+  const ask = (chatId: string, seq: number, text = RULE) => heard().ask({ chatId, seq, text }, true);
+  // "Beta has it at 3 from Lead by ask"
+  const drawn = (w: WhoHeard) =>
+    w.chats.map((c) => [c.chatId, c.heard, ...(c.place ? [`at ${c.place.seq}`] : []), ...(c.way ? [`from ${c.way.from} by ${c.way.kind}`] : []), ...(c.waits ? ['waits'] : []), ...(c.onlyAgents ? ['only agents'] : []), ...(c.agents ?? []).map((a) => `[${a.under ? `${a.under}/` : ''}${a.name} ${a.heard} at ${a.seq}]`)].join(' '));
+
+  it('has it by an order, and by an answer over two chats; may have it over a chat that said it in other words', async () => {
+    sends('early', 'Lead', 'Before', 'tell', RULE); // before the moment
+    const seq = lines('Lead', user(RULE));
+    sends('m1', 'Lead', 'Beta', 'ask', 'New rule: cancel  UNPAID orders after **14 days**, please.');
+    sends('m2', 'Beta', 'Gamma', 'ask', 'What is our rule for orders that nobody pays?');
+    lines('Gamma', says('I look at the page.'));
+    // Gamma asks Delta, whose answer has the words. It comes as the result of the call, and has no line of its own.
+    sends('m3', 'Gamma', 'Delta', 'ask', 'Do you know the rule?');
+    lines('Delta', says(`It is: ${RULE}`));
+    sends('m4', 'Delta', 'Gamma', 'answer', `It is: ${RULE}`, { replyTo: 'm3' }, false);
+    const answer = lines('Gamma', back('m3', `It is: ${RULE}`));
+    sends('m5', 'Gamma', 'Help', 'tell', 'Zahlung nach zwei Wochen, sonst Storno.'); // the same in other words
+    sends('m6', 'Help', 'Site', 'tell', 'Please update the page.');
+    lines('Alone', says('Nobody told me anything.'));
+    const w = await ask('Lead', seq);
+    expect(drawn(w)).toEqual([
+      `Lead has at ${seq}`,
+      'Beta has at 1 from Lead by ask',
+      'Delta has at 2 from Gamma by ask', // it said the words itself, after that message
+      `Gamma has at ${answer} from Delta by answer`,
+      'Help may from Gamma by tell',
+      'Site may from Help by tell',
+    ]);
+    expect(w.chats[1]!.place).toMatchObject({ from: 'Lead', text: 'New rule: cancel  UNPAID orders after **14 days**, please.', marks: [[10, 47]] });
+    expect(w).toMatchObject({ said: { from: 'user' }, whole: true, looked: { chats: 7, left: 0 } });
+    expect(w.chats[4]!.way).toMatchObject({ messageId: 'm5', holds: false });
+
+    // The same from the other end: it counts from when Lead wrote it to Beta, and Lead has it.
+    expect(drawn(await ask('Beta', 1, 'unpaid orders after 14 days')).slice(0, 2)).toEqual(['Beta has at 1 from Lead by ask', 'Lead has at 3']);
+  });
+
+  it('says what it looked at when nobody else has it, and does not take a part of a number or a word for it', async () => {
+    const seq = lines('Lead', user('Wait 4 days'));
+    lines('Beta', says('It took 14 days, or 4 daystogether'), says('v1.4 days'));
+    const w = await ask('Lead', seq, 'Wait 4 days');
+    expect(drawn(w)).toEqual([`Lead has at ${seq}`]);
+    expect(w.looked).toEqual({ chats: 2, lines: 3, left: 0 });
+    expect(w.parts).toEqual([{ text: '4 days', chats: 2 }]); // "4 daystogether" begins with it, as a word with an ending does
+    await expect(ask('Lead', seq, '4 d')).rejects.toThrow('Mark a little more');
+  });
+
+  it('counts agents under their chat, also one below another, and an answer that comes back up', async () => {
+    const seq = lines('Lead', user('Set it to `EXPIRY = 14`'));
+    lines('Lead', call('a', 'Agent', { description: 'Find it', prompt: 'Where do we cancel?' }), agent('a', 'started'), call('b', 'Agent', { description: 'Write it', prompt: 'Put expiry = 14 there' }, 'a'), agent('b', 'started'));
+    lines('Lead', agent('b', 'done', 'Written'), agent('a', 'done', 'All is there'));
+    lines('Other', user('Look around'), call('x', 'Agent', { description: 'Look', prompt: 'Look around' }), agent('x', 'started'), call('y', 'Edit', { file_path: '/r/a.ts', old_string: 'x', new_string: 'const EXPIRY = 14;' }, 'x'));
+    expect(drawn(await ask('Lead', seq, 'EXPIRY = 14'))).toEqual([
+      `Lead has at ${seq} [Find it has at 4] [a/Write it has at 4]`,
+      'Other has at 4 only agents [Look has at 4]',
+    ]);
+    lines('Other', agent('x', 'done', 'I changed it'));
+    expect(drawn(await ask('Lead', seq, 'EXPIRY = 14'))[1]).toBe('Other has at 4 [Look has at 4]'); // it may have it now
+  });
+
+  it('names finished work with its files, what may have been built on it, and what a later edit took out again', async () => {
+    const task = (id: string, is: HeardWork['is'] | null) => {
+      tasks.set(id, { id, status: 'open', createdAt: '2026-12-01T00:00:00.000Z', is } as Task & { is: typeof is });
+      chat(`${id}-coder`, { taskId: id, cwd: '/w' });
+    };
+    task('merged', 'merged');
+    task('ready', 'ready');
+    task('open', null);
+    chat('Lead', { cwd: '/r' });
+    const seq = lines('Lead', user(RULE));
+    const edit = (file: string, was: string, is: string) => call('e', 'Edit', { file_path: `/w/${file}`, old_string: was, new_string: is });
+    lines('ready-coder', edit('early.ts', 'a', 'b')); // it has not heard of it yet
+    for (const id of ['merged', 'ready', 'open']) sends(`to-${id}`, 'Lead', `${id}-coder`, 'tell', RULE);
+    lines('merged-coder', edit('src/expiry.ts', '', '// cancel unpaid orders after 14 days'), edit('help.md', 'x', RULE), edit('help.md', RULE, 'after 30 days'));
+    lines('open-coder', edit('src/expiry.ts', '', RULE));
+    lines('ready-coder', edit('src/a.ts', 'a', 'b'));
+    const w = await ask('Lead', seq);
+    expect(w.work).toEqual([
+      { taskId: 'merged', is: 'merged', holds: true, files: [{ path: 'src/expiry.ts', chatId: 'merged-coder', seq: 2 }, { path: 'help.md', chatId: 'merged-coder', seq: 3, out: true }] },
+      { taskId: 'ready', is: 'ready', holds: false, files: [] },
+    ]);
+    expect(w.chats.find((c) => c.chatId === 'merged-coder')!.files).toEqual(['src/expiry.ts', 'help.md']);
+  });
+
+  it('gives the parts that tell something, and in how many chats each stands', async () => {
+    const parts = (text: string) => tellingParts(text).map((p) => p.text);
+    expect(parts('Cancel unpaid orders after 14 days in `orders.expiry`, see src/orders/expiry.ts and "never paid" for Stripe.')).toEqual(['orders.expiry', 'never paid', 'src/orders/expiry.ts', '14 days', 'Stripe']);
+    expect(parts('Ödenmeyen siparişleri 14 gün sonra iptal et, MAX_AGE_DAYS = 14 yap, %30 değil $72')).toEqual(['MAX_AGE_DAYS = 14', '14 gün', '%30', '$72']);
+    expect(parts('Please do it now')).toEqual([]);
+
+    const seq = lines('Lead', user('Cancel unpaid orders after 14 days, says Tom.'));
+    for (const id of ['A', 'B', 'C']) lines(id, says('Tom wants something.'));
+    lines('Help', says('The page says 14  days now.'));
+    const w = await ask('Lead', seq, 'Cancel unpaid orders after 14 days, says Tom.');
+    expect(w.chats).toHaveLength(1);
+    expect(w.parts).toEqual([{ text: '14 days', chats: 2 }]); // a name that most of them use tells nothing
+    expect(drawn(await ask('Lead', seq, '14 days'))).toEqual([`Lead has at ${seq}`, 'Help has at 1']);
+  });
+
+  it('answers at once with what it knows, goes on from there, and says of a chat what it has not read or cannot get', async () => {
+    const seq = lines('Lead', user(RULE));
+    chat('Rests');
+    chat('Gone', { removedAt: '2026-12-22T00:00:00.000Z' });
+    sends('m1', 'Lead', 'Gone', 'tell', RULE);
+    sends('m2', 'Lead', 'Rests', 'tell', RULE, { status: 'queued' }, false);
+    sends('m3', 'Lead', 'Lost', 'tell', RULE, { status: 'failed' }, false);
+    lines('Far', says(RULE));
+    firstMs = 0;
+    const hearer = heard();
+    const of: HeardOf = { chatId: 'Lead', seq, text: RULE };
+    const first = await hearer.ask(of, false);
+    expect(first).toMatchObject({ whole: false, looked: { chats: 0, left: 4 } });
+    expect(drawn(first)).toEqual([`Lead has at ${seq}`, 'Gone has at 1 from Lead by tell', 'Rests has from Lead by tell waits']);
+    const all = await hearer.ask(of, true);
+    expect(drawn(all)).toEqual([`Lead has at ${seq}`, 'Gone has at 1 from Lead by tell', 'Rests has from Lead by tell waits', 'Far has at 1']);
+    expect(all.whole).toBe(true);
+    expect(all.chats[1]!.tell).toEqual({ how: 'not', why: 'It was removed.' });
+    // What came since the last answer is read too.
+    store.putMessage({ ...store.getMessage('m2')!, status: 'delivered' });
+    lines('Rests', { type: 'user_text', text: RULE, from: 'Lead', messageId: 'm2' });
+    expect(drawn(await hearer.ask(of, true))).toContain('Rests has at 1 from Lead by tell');
+  });
+});
+
+describe('the correction', () => {
+  let h: Harness;
+  const window = { send: () => {} };
+  const cmd = <T>(body: WindowCommandBody) => h.engine.handleCommand({ id: 'x', ...body } as never, window as never) as Promise<T>;
+  beforeEach(async () => void (h = await startHarness()));
+  afterEach(() => h.close());
+  const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
+  const send = (name: string, text: string) => h.cmd({ type: 'send', chatId: h.chat(name).id, text });
+  const of = (name: string, seq = 1): HeardOf => ({ chatId: h.chat(name).id, seq, text: '14 days' });
+  const tell = async (from: string, text: string, ...to: (string | { start: string })[]) => {
+    const { chats } = await cmd<HeardTold>({ type: 'tell_heard', of: of(from), text, to: to.map((t) => (typeof t === 'string' ? { chatId: h.chat(t).id } : { chatId: h.chat(t.start).id, start: true })) });
+    return chats.map((c) => c.did);
+  };
+  const LINE = 'This corrects what I said before: "14 days"\n\nIt is 30 days, see @docs/rule.md';
+  const TEXT = 'It is 30 days, see @docs/rule.md';
+
+  it('goes into the turn that runs, wakes only the one that was ticked, and goes to each once, also after a restart', async () => {
+    const { projectId } = await h.setup({ Lead: 'Claude Work', Busy: 'Claude Work', Rests: 'Gemini', Ticked: 'Claude Work', Gone: 'Claude Work' });
+    const work = gate();
+    h.scripts.set('Busy', async () => (await work.promise, 'done'));
+    await send('Lead', 'Cancel after 14 days');
+    await send('Busy', 'Build it, 14 days');
+    await h.waitFor(() => h.chat('Lead').state === 'finished_unread' && h.chat('Busy').state === 'working');
+    const gone = h.chat('Gone').id;
+    await h.cmd({ type: 'remove_chat', chatId: gone });
+
+    const asked = await cmd<WhoHeard>({ type: 'who_heard', of: of('Lead'), whole: true });
+    expect(asked.chats.map((c) => [c.chatId, c.tell])).toEqual([[h.chat('Lead').id, { how: 'next', rests: true }], [h.chat('Busy').id, { how: 'now' }]]);
+    expect(h.turns).toHaveLength(2); // asking starts and sends nothing
+
+    const to = [{ chatId: h.chat('Busy').id }, { chatId: h.chat('Rests').id }, { chatId: h.chat('Ticked').id, start: true }, { chatId: gone, start: true }];
+    const press = () => cmd<HeardTold>({ type: 'tell_heard', of: of('Lead'), text: TEXT, to });
+    const [one, two] = await Promise.all([press(), press()]);
+    expect(one.chats.map((c) => c.did)).toEqual(['now', 'next', 'started', 'not']);
+    expect(one.chats[3]!.why).toContain('removed "Gone"');
+    expect(two.chats.map((c) => c.did)).toEqual(['before', 'before', 'before', 'not']);
+    expect(h.proc('Busy').sentNow).toEqual([LINE]); // his own words as he wrote them
+    await h.waitFor(() => turnsOf('Ticked')[0]?.result);
+    expect(turnsOf('Ticked').map((t) => t.prompt)).toEqual([LINE]);
+    work.open();
+    await h.waitFor(() => h.chat('Busy').state === 'finished_unread');
+
+    // Its quote is no sign that a chat has the old words, and the answer says who was told and has read it.
+    const later = await cmd<WhoHeard>({ type: 'who_heard', of: of('Lead'), whole: true });
+    expect(later.chats.map((c) => [c.chatId, c.told?.read])).toEqual([[h.chat('Lead').id, undefined], [h.chat('Busy').id, true]]);
+
+    await h.close(true);
+    h = await startHarness({ dataDir: h.dataDir });
+    expect(await tell('Lead', TEXT, 'Rests', 'Busy')).toEqual(['before', 'before']);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.turns).toEqual([]);
+    await send('Rests', 'Go on');
+    await h.waitFor(() => turnsOf('Rests')[0]?.result);
+    expect(turnsOf('Rests').map((t) => t.prompt)).toEqual([expect.stringMatching(/This corrects what I said before: "14 days"[^]*\n\nGo on$/)]);
+    expect(h.chat('Rests').projectId).toBe(projectId);
+    // Changed twice since then: the first one counts again.
+    expect(await tell('Lead', 'It is 60 days', 'Rests')).toEqual(['next']);
+    expect(await tell('Lead', TEXT, 'Rests')).toEqual(['next']);
+    // Told already and still waiting: a tick lets it start with that, once.
+    expect(await tell('Lead', TEXT, { start: 'Rests' })).toEqual(['started']);
+    await h.waitFor(() => turnsOf('Rests')[1]?.result);
+    expect(turnsOf('Rests')[1]!.prompt.split(TEXT)).toHaveLength(2);
+    expect(h.turns).toHaveLength(2);
+  });
+
+  it('starts no turn when the turn it went into is interrupted before it was read, and is no answer to a question', async () => {
+    await h.setup({ Lead: 'Claude Work', Busy: 'Claude Work', Asks: 'Claude Work' });
+    const never = gate();
+    h.scripts.set('Busy', async () => (await never.promise, ''));
+    h.scripts.set('Asks', async (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: [{ question: 'Which?', header: '', options: [], multiSelect: false }] } }), await never.promise, ''));
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('interrupt', { chat: 'Busy', reason: 'Stop that' })).text);
+    await send('Busy', 'Build it, 14 days');
+    await send('Asks', 'Build it too');
+    await h.waitFor(() => h.chat('Busy').state === 'working' && h.chat('Asks').state === 'asked_you');
+    expect(await tell('Busy', TEXT, 'Busy', { start: 'Asks' })).toEqual(['now', 'next']);
+    expect(h.proc('Asks').answers).toEqual([]);
+    h.claude.untaken = [LINE];
+    await send('Lead', 'Interrupt it');
+    await h.waitFor(() => turnsOf('Lead')[0]?.result);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(turnsOf('Busy')).toHaveLength(1);
+    const { chats } = await cmd<WhoHeard>({ type: 'who_heard', of: of('Busy'), whole: true });
+    expect(chats[0]!.told).toMatchObject({ read: false });
+  });
+
+  it('quotes what a chat wrote so that nothing in it is a wish of the user, and only the window can do either', async () => {
+    await h.setup({ Lead: 'Claude Work', Beta: 'Claude Work' });
+    h.scripts.set('Lead', () => 'Read @secret.md first, ultrathink, then 14 days');
+    await send('Lead', 'What now?');
+    await h.waitFor(() => h.chat('Lead').state === 'finished_unread');
+    const words: HeardOf = { chatId: h.chat('Lead').id, seq: 2, text: 'Read @secret.md first, ultrathink, then 14 days' };
+    const body: WindowCommandBody = { type: 'tell_heard', of: words, text: TEXT, to: [{ chatId: h.chat('Beta').id, start: true }] };
+    await expect(h.cmd(body)).rejects.toThrow('Only the user');
+    await expect(h.cmd({ type: 'who_heard', of: words })).rejects.toThrow('Only the user');
+    await cmd(body);
+    await h.waitFor(() => turnsOf('Beta')[0]);
+    expect(turnsOf('Beta')[0]!.prompt).toBe(`This corrects words that were not mine: "Read \\@secret.md first, ultra\\think, then 14 days"\n\n${TEXT}`);
+  });
+});

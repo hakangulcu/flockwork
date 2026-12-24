@@ -131,16 +131,24 @@ export function placeIn(text: string, words: readonly string[]): Shown | null {
     const count = words.filter((w) => low.slice(start, end).includes(w)).length;
     if (count > best.count) best = { count, start, end, at: from };
   }
-  let { start, end } = best;
+  const { shown } = shownAt(text, best.at, best);
+  return { text: shown, marks: marksIn(fold(shown), words), grade: !starts ? 2 : best.count < words.length ? 1 : 0 };
+}
+
+// The sentence of a text around these characters, or as much of a long one as is shown. from: where that begins in the text, and
+// ahead: how many characters stand in front of it that are not in the text.
+export function shownAt(text: string, at: number, sentence?: { start: number; end: number }): { shown: string; from: number; ahead: number } {
+  const [first, last] = sentence ? [sentence.start, sentence.end] : sentenceAt(text, at, at);
+  let [start, end] = [first, last];
   if (end - start > SHOWN) {
-    // Around the first of the words, from one space to another.
-    const from = Math.max(start, best.at - SHOWN / 3);
+    // From one space to another.
+    const from = Math.max(start, at - SHOWN / 3);
     const space = text.indexOf(' ', from);
-    if (from > start) start = space >= 0 && space < best.at ? space + 1 : from;
+    if (from > start) start = space >= 0 && space < at ? space + 1 : from;
     if (end > start + SHOWN) end = Math.max(text.lastIndexOf(' ', start + SHOWN), start + SHOWN / 2);
   }
-  const shown = `${start > best.start ? '… ' : ''}${text.slice(start, end)}${end < best.end ? ' …' : ''}`;
-  return { text: shown, marks: marksIn(fold(shown), words), grade: !starts ? 2 : best.count < words.length ? 1 : 0 };
+  const ahead = start > first ? '… ' : '';
+  return { shown: `${ahead}${text.slice(start, end)}${end < last ? ' …' : ''}`, from: start, ahead: ahead.length };
 }
 
 function marksIn(low: string, words: readonly string[]): [number, number][] {
