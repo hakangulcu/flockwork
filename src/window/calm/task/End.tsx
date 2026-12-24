@@ -12,9 +12,11 @@ import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
 import { taskAsk } from '../../trust';
+import { countOf, messageOf } from './comments';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
+import { useComments } from './useComments';
 import type { Finishing } from './useFinish';
 import { baseGone, hasMerge, type Merging } from './useMerge';
 import { stillAt, takerOf, testsOf } from './words';
@@ -217,7 +219,7 @@ function CopyBranch({ name }: { name: string }) {
   );
 }
 
-// One sentence, and the one who wrote the code goes on.
+// One sentence, or his comments on the lines, or both: and the one who wrote the code goes on.
 function SendBack(p: EndProps) {
   const { model, coder, lead } = p;
   const c = coder ?? lead;
@@ -230,16 +232,22 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
   const draft = `task:back:${t.id}:${to.id}`;
   const [text, setText] = useDraft(draft, '');
   const [sending, setSending] = useState(false);
+  const { all: comments, acts } = useComments(t.id);
+  const along = comments.length;
   const name = to.name.length > 24 ? 'its chat' : to.name;
   const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
   const inBase = !!t.merged || merging.m?.step === 'landed'; // the task stays open for more
-  const off = !text.trim() || sending || model.offline;
+  const off = (!text.trim() && !along) || sending || model.offline;
   const send = () => {
     if (off) return;
     setSending(true);
     const sent = sendDraft(draft); // the field is empty at once: what he types meanwhile stays, and what was sent does not come back
-    run({ type: 'send', chatId: to.id, text: text.trim() }, `Sent to ${to.name}`)
-      .then(sent.taken, sent.refused) // refused, as run says: the words come back
+    const went = along ? acts.send(comments) : null;
+    run({ type: 'send', chatId: to.id, text: messageOf(text.trim(), comments) }, `Sent to ${to.name}`)
+      .then(
+        () => (sent.taken(), went?.taken()),
+        () => (sent.refused(), went?.refused()), // as run says: the words come back
+      )
       .finally(() => setSending(false));
   };
   return (
@@ -253,8 +261,8 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
       <textarea
         rows={1}
         value={text}
-        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}`}
-        placeholder={fresh ? `Tell ${name} what to do` : inBase ? `More to change? Tell ${name} what` : `Not right yet? Tell ${name} what to change`}
+        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}${along ? `; ${countOf(along)} ${along === 1 ? 'goes' : 'go'} along` : ''}`}
+        placeholder={along ? `${countOf(along)} ${along === 1 ? 'goes' : 'go'} along. Add a sentence?` : fresh ? `Tell ${name} what to do` : inBase ? `More to change? Tell ${name} what` : `Not right yet? Tell ${name} what to change`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -262,8 +270,8 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
           if (!e.repeat) send();
         }}
       />
-      <Button type="submit" disabled={off} title={`To ${to.name}`}>
-        <span className="t-to">{sending ? 'Sending…' : `${fresh || inBase ? 'Send' : 'Send back'} to ${to.name}`}</span>
+      <Button type="submit" kind={along && (merging.m?.step === 'ready' || merging.m?.step === 'waits') ? 'filled' : 'text'} disabled={off} title={`To ${to.name}`}>
+        <span className="t-to" data-along={along || undefined}>{sending ? 'Sending…' : `${along ? `Send ${countOf(along)}` : fresh || inBase ? 'Send' : 'Send back'} to ${to.name}`}</span>
       </Button>
     </form>
   );

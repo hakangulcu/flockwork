@@ -1,13 +1,17 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, CoderJob, FileDiff, Id, MergeChanges, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import type { Chat, CoderJob, FileDiff, Id, MergeChanges, MergeCommits, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
 import { fileLine, type OpenLine } from '../openIn';
 import type { Model } from '../model';
 import type { SameWorkLine } from '../sameWork';
 import { taskAsk } from '../trust';
 import { TaskTrust } from './Trust';
 import { nameOf } from '../../shared/says';
+import { ChangeLines } from '../calm/task/ChangeLines';
+import { countOf, fileOf, type Comment } from '../calm/task/comments';
+import { Loose } from '../calm/task/Note';
+import type { Comments } from '../calm/task/useComments';
 import { comesBack, lookRows, stillAt } from '../calm/task/words';
 import { baseGone, useMerge } from '../calm/task/useMerge';
 import { DiffView } from './chat';
@@ -143,27 +147,51 @@ const FILES = 8; // shown before "Show all"
 const counted = (count: number, what: string) => `${count.toLocaleString('en')} ${what}${count === 1 ? '' : 's'}`;
 
 // What the button brings in. It stands below the button, which so stays where it is while this loads and unfolds.
-export function Changes({ t, m, run, openWith, stale }: { t: Task; m: MergeState; run: Run; openWith?: OpenWith; stale: () => void }) {
-  const [c, setC] = useState<MergeChanges | null>(null);
+// comments: his, on its lines; without them it only shows. When the branch or the base goes on, the list and the files that are
+// open stand as they were until the new ones are read.
+export function Changes({ t, m, run, openWith, stale, comments }: { t: Task; m: MergeState; run: Run; openWith?: OpenWith; stale: () => void; comments?: Comments }) {
+  const [got, setGot] = useState<{ at: MergeCommits; c: MergeChanges; into?: string } | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
-  const at = useRef(m.at).current; // the key: other commits are another list
+  const { head, base } = m.at;
+  const into = m.behind && !m.conflicts.length ? m.base : undefined;
   useEffect(() => {
     let gone = false;
+    const at = { head, base };
     run({ type: 'get_merge_changes', taskId: t.id, at })
-      .then((r) => !gone && (r ? setC(r as MergeChanges) : stale()))
+      .then((r) => {
+        if (gone) return;
+        setError('');
+        if (r) setGot({ at, c: r as MergeChanges, into });
+        else stale();
+      })
       .catch((e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)));
     return () => void (gone = true);
-  }, [run, t.id, at, stale]);
-  const diff = (path: string) =>
-    run({ type: 'get_merge_diff', taskId: t.id, at, path }).then((r) => {
-      if (!r) stale();
-      return r as FileDiff | null;
-    });
+  }, [run, t.id, head, base, into, stale]);
+  const at = got?.at;
+  const diff = useCallback(
+    (path: string) =>
+      run({ type: 'get_merge_diff', taskId: t.id, at: at!, path }).then((r) => {
+        if (!r) stale();
+        return r as FileDiff | null;
+      }),
+    [run, t.id, at, stale],
+  );
+  const { all: kept, writing } = comments ?? { all: NONE, writing: null };
+  const every = writing && !kept.some((x) => x.id === writing.id) ? [...kept, writing] : kept;
 
-  if (!c) return <p className="note">{error || 'Reading what it changes…'}</p>;
+  if (!got) return <p className="note">{error || 'Reading what it changes…'}</p>;
+  const { c } = got;
+  const of = new Map<string, Comment[]>();
+  const gone: Comment[] = [];
+  for (const x of every) {
+    const f = fileOf(x, c.files);
+    if (f) of.set(f.path, [...(of.get(f.path) ?? []), x]);
+    else gone.push(x);
+  }
   const fold = c.files.length > FILES + 2;
-  const files = fold && !all ? c.files.slice(0, FILES) : c.files;
+  // One with a comment, or that he opened, stands there too.
+  const files = c.files.map((f, no) => ({ f, no })).filter(({ f, no }) => !fold || all || no < FILES || of.has(f.path) || comments?.files.has(f.path));
   const more = c.commitCount - c.commits.length;
   return (
     <div className="brings">
@@ -186,8 +214,8 @@ export function Changes({ t, m, run, openWith, stale }: { t: Task; m: MergeState
         )}
       </p>
       <ul>
-        {files.map((f, no) => (
-          <File key={f.path} f={f} open={fileLine(openWith, run, t.id, f.path, { at, no })} id={`merge ${at.head} ${at.base} ${f.path}`} diff={diff} />
+        {files.map(({ f, no }) => (
+          <File key={f.path} f={f} open={fileLine(openWith, run, t.id, f.path, { at: got.at, no })} id={comments ? `change ${t.id} ${f.path}` : `merge ${got.at.head} ${got.at.base} ${f.path}`} at={got.at} into={got.into} diff={diff} talk={comments} own={of.get(f.path) ?? NONE} />
         ))}
       </ul>
       {fold && (
@@ -196,30 +224,53 @@ export function Changes({ t, m, run, openWith, stale }: { t: Task; m: MergeState
         </Button>
       )}
       {c.fileCount > c.files.length && (all || !fold) && <p className="note">And {counted(c.fileCount - c.files.length, 'more file')}, too many to list here.</p>}
+      {comments && gone.map((x) => <Loose key={x.id} c={x} file why="This file is not among the changed ones any more. This is the code you wrote it on." writing={writing?.id === x.id} acts={comments.acts} />)}
     </div>
   );
 }
+const NONE: readonly Comment[] = [];
 
-function File({ f, id, open: opens, diff }: { f: MergeFile; id: string; open: OpenLine | null; diff: (path: string) => Promise<FileDiff | null> }) {
-  const [open, setOpen] = useState(false);
-  const [d, setD] = useState<FileDiff | null>(null);
+interface FileProps {
+  f: MergeFile;
+  id: string;
+  open: OpenLine | null;
+  at: MergeCommits;
+  into?: string;
+  diff: (path: string) => Promise<FileDiff | null>;
+  talk?: Comments;
+  own: readonly Comment[]; // his comments on it
+}
+
+function File({ f, id, open: opens, at, into, diff, talk, own }: FileProps) {
+  const [mine, setMine] = useState(false);
+  const open = talk ? talk.files.has(f.path) : mine;
+  const [got, setGot] = useState<{ d: FileDiff; at: MergeCommits; into?: string } | null>(null);
   const [error, setError] = useState('');
   const none = !f.lines ? 'A binary file: there are no lines to show.' : f.lines.added + f.lines.removed ? '' : `No line of it ${f.kind === 'changed' ? 'changed, only its mode' : f.kind === 'renamed' ? 'changed, only its name' : 'to show: it is empty'}.`;
-  const click = () => {
-    setOpen(!open);
+  const reads = open && !none && got?.at !== at;
+  useEffect(() => {
+    if (!reads) return;
+    let gone = false;
     setError('');
-    if (!open && !d && !none) diff(f.path).then(setD, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  };
+    diff(f.path).then(
+      (d) => !gone && d && setGot({ d, at, into }),
+      (e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => void (gone = true);
+  }, [reads, diff, f.path, at, into]);
   const cut = f.path.lastIndexOf('/') + 1;
+  const said = own.filter((c) => c.text.trim()).length;
+  const d = none ? null : got?.d;
   return (
     <li>
-      <button className="mf" aria-expanded={open} title={f.from ? `${f.from} → ${f.path}` : f.path} onClick={click}>
+      <button className="mf" aria-expanded={open} title={f.from ? `${f.from} → ${f.path}` : f.path} onClick={() => (talk ? talk.acts.show(f.path, !open) : setMine(!open))}>
         <span className="p">
           <span>
             <bdi dir="ltr">{f.path.slice(0, cut)}</bdi>
           </span>
           <b>{f.path.slice(cut)}</b>
         </span>
+        {said > 0 && <strong>{countOf(said)}</strong>}
         {f.kind !== 'changed' && <em>{f.kind}</em>}
         {f.lines ? (
           <>
@@ -236,7 +287,9 @@ function File({ f, id, open: opens, diff }: { f: MergeFile; id: string; open: Op
           {opens.label}
         </Button>
       )}
-      {open && (d ? <DiffView diff={d} id={id} /> : <p className="note">{error || none || 'Reading…'}</p>)}
+      {open && !d && <p className="note">{error || none || 'Reading…'}</p>}
+      {open && d && (talk ? <ChangeLines id={id} diff={d} file={f} at={got!.at} into={got!.into} comments={own} writing={talk.writing?.id ?? null} acts={talk.acts} /> : <DiffView diff={d} id={id} />)}
+      {open && talk && !d && (error || none) && own.map((c) => <Loose key={c.id} c={c} why={none && 'Its lines are not in the change any more. This is the code you wrote it on.'} writing={talk.writing?.id === c.id} acts={talk.acts} />)}
     </li>
   );
 }

@@ -9,6 +9,8 @@ import { Model, clock, resetTime } from '../../model';
 import { initialState, reduce } from '../../state/reducer';
 import { End, type EndProps } from './End';
 import type { Merging } from './useMerge';
+import { commentOn, picked, rowsOf } from './comments';
+import { setDraft } from '../../state/drafts';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
 vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
@@ -126,5 +128,14 @@ it('shows no button while another chat is at it, says who and what he can do, an
     }
   }
   expect(one[2]).toContain('Not right yet?');
+  // While he has comments that are not sent, sending them is the first thing to do, and Merge stands there all the same.
+  const button = (html: string, text: string) => html.match(/<button.*?<\/button>/g)?.find((x) => x.includes(text)) ?? '';
+  const ready = () => drawn({ step: 'ready' })[2];
+  expect(button(ready(), 'Merge into main')).toContain('filled');
+  const rows = rowsOf({ path: 'a.ts', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: ['+a'] }] });
+  setDraft('task:comments:t', [{ ...commentOn(rows, picked(rows, 0, 0), { path: 'a.ts', from: null }, { head: 'h', base: 'b' }), id: '1', text: 'Why?' }]);
+  expect(button(ready(), 'Merge into main')).toMatch(/^(?!.*(filled| disabled=))./);
+  expect(button(ready(), 'Send 1 comment to Boss')).toMatch(/^(?=.*filled)(?!.* disabled=)/);
+  setDraft('task:comments:t', null);
   expect(drawn({ step: 'landed' })[2]).toContain('More to change?');
 });
