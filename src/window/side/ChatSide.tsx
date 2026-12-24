@@ -115,6 +115,8 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   }, [screen]);
 
   const asks = waits || by === 'app'; // nothing of the app's goes into its line, and no key by itself
+  // data-waits, on the terminal: he may be asked something there, by the word that all counts go by (counts.ts), or nobody knows. When
+  // the side was hidden and is shown again, the keys do not go into it (useSide.ts).
   const own = face === 'terminal' && !both; // the terminal has the questions and the prompt itself
   return (
     <Frame
@@ -141,7 +143,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
-          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-asks={asks || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
+          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-waits={asks || model.offline || model.needsYou(c) || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
             <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !asks}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>

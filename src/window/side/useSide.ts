@@ -1,6 +1,6 @@
 // What is open at the right, in the App: the way there and back, its width, and what had the keys before. Each page keeps its own
 // (Home, All projects, each project's map), also over a restart. Hidden, all of it stays as it is, only out of sight.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
 import { always, useSession } from '../state/session';
 import { clampSize, usePanelSize, type Limits } from '../state/sizes';
@@ -28,12 +28,15 @@ function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
   return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) }, t));
 }
 
-// Shown again: the keys go to what had them, but never into a question that he may not have read: those go to its frame.
-function keysTo(had: HTMLElement): void {
-  const side = had.closest<HTMLElement>('.c-side,.side');
-  if (!side?.isConnected) return;
-  const asks = had.closest('.k-ask,.permit,.s-term[data-asks]');
-  if (!asks && canHave(had)) return had.focus({ preventScroll: true });
+// Shown again: the keys go to what had them, or stay where they came to by themselves, but never into a question that he may not have
+// read, nor into a terminal that may show one: his next Enter would answer it. Then they go to the frame around it.
+const ASKS = '.k-ask,.permit,.s-term[data-waits]';
+function keysTo(had: HTMLElement | null): void {
+  if (had?.isConnected && !had.closest(ASKS) && canHave(had)) return had.focus({ preventScroll: true });
+  const at = document.activeElement;
+  const from = had?.isConnected ? had : at?.closest(ASKS) ? at : null;
+  const side = from?.closest<HTMLElement>('.c-side,.side');
+  if (!side) return;
   const to = [...side.querySelectorAll<HTMLElement>('.k-ask,.permit,.s-term')].find(canHave) ?? side.querySelector<HTMLElement>('h2');
   if (!to) return;
   to.tabIndex = -1;
@@ -70,6 +73,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const card = useRef(toCard);
   card.current = toCard;
   const keys = useRef<Element | null>(null); // what he pressed on the page
+  const had = useRef<HTMLElement | null>(null); // what had the keys in it when he hid it
   const then = useRef<(() => void) | null>(null); // what shows again after it
   useEffect(() => void (then.current = null), [page]);
 
@@ -92,6 +96,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // From the page. after: what shows again once it is shut, as a list of what was found.
   const open = useCallback(
     (t: Thing, after?: () => void) => {
+      had.current = null; // he goes on with what he pressed
       if (t.kind === 'chat') openedByHim(t.id);
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
@@ -132,7 +137,6 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   }, [whole, setWhole, go, onShut]);
 
   // Out of sight and back, without a word to anything in it. What is drawn stays drawn: a field, a scrolled list, the screen of a CLI.
-  const had = useRef<HTMLElement | null>(null); // what had the keys in it
   const onHide = useCallback(() => {
     shutMenus();
     const at = document.activeElement as HTMLElement | null;
@@ -143,12 +147,14 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     const was = shownOf(now.current.path);
     focusBack(keys.current, () => was && card.current(was));
   }, [setAway]);
-  const onShow = useCallback(() => setAway(false), [setAway]);
-  useLayoutEffect(() => {
-    if (off || !had.current) return;
+  const [shows, setShows] = useState(0); // how often he showed it again
+  const onShow = useCallback(() => (setAway(false), setShows((n) => n + 1)), [setAway]);
+  // After all that is in it took the keys as it came: a terminal that is only drawn now does.
+  useEffect(() => {
+    if (!shows) return;
     keysTo(had.current);
     had.current = null;
-  }, [off]);
+  }, [shows]);
   // Only what he has seen is drawn while it is hidden: after a restart, or on another page, no CLI hears of it before he shows it.
   const met = useRef<string | null>(null);
   const key = thing && keyOf(thing);
