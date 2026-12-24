@@ -123,6 +123,7 @@ interface Edit {
   seq: number;
   holds: boolean;
   out: boolean;
+  line: Hit['line'];
 }
 
 const ms = (at: IsoTime): number => Date.parse(at);
@@ -168,7 +169,8 @@ export class Hearing {
   private letters: Edge[] = []; // between chats
   private readonly came = new Map<Id, { at: number; seq: number }>(); // messages, in the chat that got them
   private corrections = new Map<Id, Message>();
-  private readonly edits: Edit[] = [];
+  private readonly edits = new Set<Edit>();
+  private readonly calls = new Map<string, Edit>(); // the last edit of each call id of a chat
   private readonly agents = new Map<Id, ReadonlyMap<string, AgentOf>>();
   private readonly looked = new Map<Id, number>(); // lines
 
@@ -229,7 +231,18 @@ export class Hearing {
     if (from && line) this.hit(from, { at, line });
     if (to && line) this.hit(to, { at, line, ...(s.from === 'user' ? { by: { from: 'user', to, at, got: at, kind: 'user', text: s.text, holds, ...(s.messageId ? { messageId: s.messageId } : {}) } } : {}) });
     if (from && to) this.inner.push({ from, to, at, got: at, kind: s.kind === 'report' ? 'answer' : 'ask', text: '', holds });
-    if (from && s.file) this.edits.push({ node: from, file: s.file, at, seq: s.seq, holds, out: !holds && !!s.was && this.wanted.in(flat(s.was)) >= 0 });
+    if (!from || !s.file) return;
+    const edit = { node: from, file: s.file, at, seq: s.seq, holds, out: !holds && !!s.was && this.wanted.in(flat(s.was)) >= 0, line };
+    this.edits.add(edit);
+    if (s.callId) this.calls.set(`${s.chatId}\n${s.callId}`, edit);
+  }
+
+  // This call did not work, or was refused: nothing of it is in a file. Who wrote it knows the words all the same.
+  failed(chatId: Id, callId: string): void {
+    const edit = this.calls.get(`${chatId}\n${callId}`);
+    if (!edit) return;
+    this.edits.delete(edit);
+    if (edit.line) delete edit.line.file;
   }
 
   // All messages since then, again with each answer: what still waited may have been read. The user's come first.

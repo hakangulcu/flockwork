@@ -143,6 +143,23 @@ describe('what it finds', () => {
     expect(w.chats.find((c) => c.chatId === 'merged-coder')!.files).toEqual(['src/expiry.ts', 'help.md']);
   });
 
+  it('an edit that failed or was refused is in no file and no work, but the chat that wrote it knows the words', async () => {
+    tasks.set('T', { id: 'T', status: 'done', createdAt: '2026-12-01T00:00:00.000Z', is: 'merged' } as Task & { is: 'merged' });
+    chat('Coder', { taskId: 'T', cwd: '/w' });
+    const seq = lines('Lead', user(RULE));
+    const edit = (callId: string, file: string, was: string, is: string, ok: boolean) => [call(callId, 'Edit', { file_path: `/w/${file}`, old_string: was, new_string: is }), { type: 'tool_result', callId, ok, text: ok ? 'x'.repeat(5_000) : 'Refused' } as TranscriptItem];
+    lines('Coder', ...edit('e1', 'refused.ts', '', RULE, false));
+    const only = await ask('Lead', seq);
+    expect(only.work).toEqual([]);
+    expect(only.chats[1]).toMatchObject({ chatId: 'Coder', heard: 'has', place: { seq: 1, tool: 'Edit' } });
+    expect([only.chats[1]!.files, only.chats[1]!.place!.file]).toEqual([undefined, undefined]);
+    // The same call id again, one that worked, and one that failed to take the words out.
+    lines('Coder', ...edit('e1', 'a.ts', '', RULE, true), ...edit('e2', 'a.ts', RULE, 'x', false));
+    const both = await ask('Lead', seq);
+    expect(both.work).toEqual([{ taskId: 'T', is: 'merged', holds: true, files: [{ path: 'a.ts', chatId: 'Coder', seq: 3 }] }]);
+    expect(both.chats[1]!.files).toEqual(['a.ts']);
+  });
+
   it('gives the parts that tell something, and in how many chats each stands', async () => {
     const parts = (text: string) => tellingParts(text).map((p) => p.text);
     expect(parts('Cancel unpaid orders after 14 days in `orders.expiry`, see src/orders/expiry.ts and "never paid" for Stripe.')).toEqual(['orders.expiry', 'never paid', 'src/orders/expiry.ts', '14 days', 'Stripe']);

@@ -113,6 +113,7 @@ export class WhoHeardIt {
         if (!goesOn()) return left.size;
         const page = source.page(id, read.to, run.since);
         for (const e of page.events) {
+          if (e.item.type === 'tool_result' && !e.item.ok) run.hearing.failed(id, e.item.callId);
           const s = read.reader.read(e);
           if (s) run.hearing.said(s);
         }

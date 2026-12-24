@@ -85,6 +85,7 @@ export function demoHeard({ app, transcripts }: ClientState, of: HeardOf): WhoHe
     const reader = new ChatReader(id);
     const lines = (transcripts[id] ?? []).filter((e) => e.at >= origin.at);
     for (const e of lines) {
+      if (e.item.type === 'tool_result' && !e.item.ok) hearing.failed(id, e.item.callId);
       const s = reader.read(e);
       if (s) hearing.said(s);
     }
