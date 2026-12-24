@@ -146,7 +146,7 @@ export const CLAUDE: Known = {
 const STEP = 'type:string! status:string!=DONE,ERROR,CANCELED,RUNNING created_at:string!';
 const agy: Record<string, Shape> = {
   USER_INPUT: shape(LOG, `${STEP} content:string!`, 'step_index source media'),
-  PLANNER_RESPONSE: shape(LOG, `${STEP} step_index:number! model:string! content:string thinking:string tool_calls:array`, 'source input_tokens cache_read_tokens output_tokens'),
+  PLANNER_RESPONSE: shape(LOG, `${STEP} step_index:number! model:string! content:string thinking:string tool_calls:array`, 'source input_tokens cache_read_tokens output_tokens response_id'),
   GENERIC: shape(LOG, `${STEP} content:string! error:string exit_code:number`, 'step_index source media'),
   SYSTEM_MESSAGE: shape(`${LOG}, gemini-agents.ts`, `${STEP} content:string!`, 'step_index source'),
   call: shape(LOG, 'name:string! args:object!', ''),
