@@ -2,7 +2,7 @@
 
 For people who change the code or show the app. Chats do developer work in invented projects. It is made to be filmed, so the map shows what the app is for. `docs/real-test.md` is its sister: that one looks for faults, this one shows the product, and says at its end whether the app showed the truth.
 
-There are two shows. **The shop** is the one that starts by itself: fourteen chats in an online shop, its pages and its help pages. **The flock** (`--show flock`) is the app at full work: twenty-one chats in four invented apps, and more than fifty subagents at once in one of them.
+There are two shows. **The shop** is the one that starts by itself: thirteen chats in an online shop, its pages and its help pages. **The flock** (`--show flock`) is the app at full work: twenty-one chats in four invented apps, and more than fifty subagents at once in one of them.
 
 ```bash
 npm run show-run -- --fake --dir ~/orchestrator-show-1                                 # the rehearsal: no account, no quota, about 3 minutes
@@ -30,7 +30,7 @@ Its plan is `test/show/flock.ts`. A small model follows it, so each step is writ
 
 - **Mosstrail**, hiking maps, has four tasks at once, each with a lead, somebody who writes or scouts, and a reviewer, on both Claude accounts and Gemini. "Faster trail search" is under review, "Offline maps" gets a fault mended that its reviewer found, "Share a route" is being written, and "Rain on the route" only reads. A shared **Code guide** answers all of them.
 - **Suppershelf** (recipes), **Starporch** (the sky tonight) and **Joglark** (running) have one or two smaller pieces of work each. In Starporch the model on your Mac writes a note, and in Joglark a chat asks you something.
-- **The peak**: the subagents walk trails, cook and watch the sky in small programs of the repositories (`sim/`), which take their time and cost no tokens. When fifty of them have worked for 50 seconds, the script writes the file `evening` into `--dir`, and all of them come home. It does so at the latest 210 seconds after the orders.
+- **The peak**: the subagents walk trails, cook and watch the sky in small programs of the repositories (`sim/`), which take their time and cost no tokens. When fifty of them have worked for 50 seconds, or no new one began for 45, the script writes the file `evening` into `--dir`, and all of them come home. It does so at the latest 210 seconds after the orders.
 - **Then** the script answers the question and merges four tasks, each after its tests are green. "Planets of tonight" stays ready to merge, so Home has something in each group.
 
 ## How it runs
@@ -53,7 +53,5 @@ At the end the script compares what a new window gets from the app with the file
 
 ## What it costs
 
-- The shop's plan has about 40 turns and 20 subagents, on Haiku and Gemini Helium with low effort.
-- The flock's plan has about 40 turns and 90 subagents: 47 on the first Claude account, 36 on the second, 8 on Gemini.
-
-Neither has a measured number here yet. The real test took 4.4 to 5.6 million tokens for each Claude account, most of them read again from the cache, with 26 to 30 subagents, and about 1 point of a 5-hour limit on 23 December. By that the flock takes 2 to 4 points of each Claude account. Its eight Gemini subagents read about ten small files each: 4 to 6 points is a guess.
+- The shop's plan has about 40 turns and 20 subagents, on Haiku and Gemini Helium with low effort. It has not run with real accounts yet.
+- The flock ran once with real accounts, on 24 December, with the same models: 174 seconds from the start to the last merge, 45 turns, 91 subagents, 54 of them at once in Mosstrail. It read and wrote 8.8 million tokens on the first Claude account, 6.9 on the second and 2 on Gemini, most of them read again from the cache. No weekly limit went up, and the 5-hour limit of Gemini went from 1 to 2 %. Those of the Claude accounts began anew during the run, so what it took of them is not known.

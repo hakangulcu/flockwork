@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { saidIn } from './check.js';
 import { claudeSessions } from './files.js';
 
 const text = (lines: object[]) => lines.map((l, i) => JSON.stringify({ uuid: `u${i}`, timestamp: `${i}`, ...l })).join('\n');
@@ -15,11 +16,14 @@ function account(): [root: string, dir: string] {
   mkdirSync(dir, { recursive: true });
   return [root, dir];
 }
-function read(lines: object[]) {
+function session(lines: object[]) {
   const [root, dir] = account();
   writeFileSync(path.join(dir, 's.jsonl'), text(lines));
-  const [s] = claudeSessions(root, [root], [root]);
-  return { end: s!.end, wakes: s!.wakes.map((w) => [w.at, w.order]), prompts: s!.prompts.length };
+  return claudeSessions(root, [root], [root])[0]!;
+}
+function read(lines: object[]) {
+  const s = session(lines);
+  return { end: s.end, wakes: s.wakes.map((w) => [w.at, w.order]), prompts: s.prompts.length };
 }
 const user = (content: string, more: object = {}) => ({ type: 'user', message: { role: 'user', content }, ...more });
 const says = (text: string) => ({ type: 'assistant', message: { id: text, model: 'm', content: [{ type: 'text', text }], stop_reason: 'end_turn' } });
@@ -49,6 +53,13 @@ it('a chat that moved has only its own lines, though since 2.1.357 its file does
   writeFileSync(path.join(dir, 'a-new.jsonl'), text([...old, user('Order L1. Read it.'), says('A train is late.')]));
   const all = claudeSessions(root, [root], [root]).map((s) => [s.sessionId, s.prompts.map((p) => p.at), s.end]);
   expect(all).toEqual([['a-new', ['2'], 'answer'], ['z-old', ['0'], 'limit']]);
+});
+
+it('an answer is all that the chat said from some text on to the end of its turn, also after a question that came in the middle', () => {
+  const s = session([user('What is a route?'), says('I look.'), says('A name and points.'), user('And the hour?\n[From the app] This question came in the middle of your turn.'), says('I told the scout.'), user('Thanks.'), says('Bye.')]);
+  for (const answer of ['A name and points.\n\nI told the scout.', 'I look.\n\nA name and points.\n\nI told the scout.', 'I told the scout.', 'Bye.']) expect([answer, saidIn(s, answer)]).toEqual([answer, true]);
+  // Another order, a part missing at the end, in the middle or inside a text, words of the next turn, other words.
+  for (const answer of ['I told the scout.\n\nA name and points.', 'A name and points.', 'I look.\n\nI told the scout.', 'told the scout.', 'I told the scout.\n\nBye.', 'A name.']) expect([answer, saidIn(s, answer)]).toEqual([answer, false]);
 });
 
 it('an agent that the user interrupted was stopped, and one whose file just ends was not', () => {
