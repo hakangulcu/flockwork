@@ -1,10 +1,9 @@
 // What happened in the run, in the order of time, with who did it to whom: the film is cut by this list (scenes.json).
-import type { SceneId } from './plan.js';
 
 export interface SceneEvent {
   at: string;
   s: number; // seconds since the run started
-  scene: SceneId;
+  scene: string;
   project: string;
   what:
     | 'chat opened'
@@ -22,7 +21,9 @@ export interface SceneEvent {
     | 'tests green'
     | 'tests red'
     | 'merged'
-    | 'reminder';
+    | 'reminder'
+    | 'peak begins'
+    | 'evening'; // the subagents of the peak go home
   from: string; // a chat, or "You"
   to: string; // a chat, a branch, an account or "You"; empty when it is about nobody else
   text: string;

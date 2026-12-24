@@ -5,7 +5,8 @@
 // the background; reads: the files that one of agy's reads), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
 // { write: { file, text } }, { read: file } or { question: the input of AskUserQuestion }. An ask and an open can have a reason and a summary of their own.
 // test/show/: an order with `phrase` is found by a line that begins with that, instead of a number; several in one prompt are done
-// one after the other. An agent can have `seconds` (so long it works), `runs` (a command) and `says` (its report).
+// one after the other. An agent can have `seconds` (so long it works), `runs` (a command, or several with their
+// descriptions), `writes` (a file) and `says` (its report).
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';

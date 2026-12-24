@@ -380,7 +380,8 @@ async function screen() {
   async function agentWorks({ job }, me, meta, keep) {
     const files = job.reads ?? ['README.md'];
     for (const file of files) await uses('Read', { file_path: path.join(process.cwd(), file) }, async () => (await sleep(job.seconds ? (job.seconds * 1000) / files.length : 300 + Math.random() * 700), { text: 'read' }), me);
-    if (job.runs) await uses('Bash', { command: job.runs }, () => shell(job.runs).then(({ code, out }) => ({ text: out, isError: code !== 0 })), me);
+    if (job.writes) await uses('Write', { file_path: path.join(process.cwd(), job.writes.file), content: job.writes.text }, async () => (fs.mkdirSync(path.dirname(job.writes.file), { recursive: true }), fs.writeFileSync(job.writes.file, job.writes.text), { text: 'File created successfully' }), me);
+    for (const run of [job.runs ?? []].flat().map((r) => (typeof r === 'string' ? { command: r } : r))) await uses('Bash', run, () => shell(run.command).then(({ code, out }) => ({ text: out, isError: code !== 0 })), me);
     if (job.agents) await startAgents(job.agents, { ...me, depth: meta.spawnDepth });
     const text = job.says ?? `${job.name}: 12`;
     await uses('SubagentHandback', { message: text }, async () => ({ text: 'Handed over.' }), me);

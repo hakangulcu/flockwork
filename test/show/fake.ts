@@ -5,20 +5,22 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createFakeOllama } from '../../src/engine/adapters/__fixtures__/fake-ollama.js';
-import { chatOf, GUIDE_AGENTS, OPTIONS, ordersOf, QUESTION, TASKS, type Names, type TaskKey } from './plan.js';
+import { chatOf, GUIDE_AGENTS, OPTIONS, ordersOf, QUESTION, TASKS, type TaskKey } from './plan.js';
+import type { Names } from './show.js';
 
 const HERE = import.meta.dirname;
 
-interface FakeAgent {
+export interface FakeAgent {
   name: string;
   prompt: string;
   waits: true;
   seconds: number;
   reads: string[];
-  runs?: string;
+  runs?: string | { command: string; description: string }[];
+  writes?: { file: string; text: string };
   says: string;
 }
-type FakeStep =
+export type FakeStep =
   | { read: string }
   | { thinks: number }
   | { run: string }
@@ -26,25 +28,26 @@ type FakeStep =
   | { agents: FakeAgent[] }
   | { question: unknown }
   | { open: { name: string; account: string; model: string; effort?: string; coder?: true; purpose: string; reason: string; summary: string } }
-  | { ask: { chat: string; message: string; reason: string; summary: string } };
-interface FakeOrder {
+  | { ask: { chat: string; message: string; reason: string; summary: string } }
+  | { tell: { chat: string; message: string; reason: string; summary: string } };
+export interface FakeOrder {
   phrase: string; // how a line of the prompt begins that brings it
   does: FakeStep[];
   says: string;
 }
 
 const agent = (name: string, seconds: number, reads: string[], says: string, runs?: string): FakeAgent => ({ name, prompt: `Read ${reads.join(', ')}${runs ? ` and run ${runs}` : ''}, and report in two sentences. Change no file.`, waits: true, seconds, reads, says, ...(runs ? { runs } : {}) });
-const thinks = (seconds: number): FakeStep => ({ thinks: seconds * 1000 });
-const read = (...files: string[]): FakeStep[] => files.map((file) => ({ read: file }));
+export const thinks = (seconds: number): FakeStep => ({ thinks: seconds * 1000 });
+export const read = (...files: string[]): FakeStep[] => files.map((file) => ({ read: file }));
 
 // What a coder writes: whole files, the tests last.
-function writes(task: TaskKey): FakeStep[] {
+export function writes(task: string, seconds = 8): FakeStep[] {
   const from = path.join(HERE, 'solutions', task);
   const files = fs.readdirSync(from, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(from, path.join(f.parentPath, f.name)));
   const isTest = (f: string) => Number(f.includes('.test.'));
-  return files.sort((a, b) => isTest(a) - isTest(b) || a.localeCompare(b)).flatMap((file) => [thinks(8), { write: { file, text: fs.readFileSync(path.join(from, file), 'utf8') } }]);
+  return files.sort((a, b) => isTest(a) - isTest(b) || a.localeCompare(b)).flatMap((file) => [thinks(seconds), { write: { file, text: fs.readFileSync(path.join(from, file), 'utf8') } }]);
 }
-const commits = (words: string): FakeStep => ({ run: `git add -A && git commit -q -m "${words}"` });
+export const commits = (words: string): FakeStep => ({ run: `git add -A && git commit -q -m "${words}"` });
 
 // One question from one chat to another, and what the other does for it.
 interface Talk {
@@ -68,7 +71,7 @@ export function fakeOrders(names: Names, forgets: boolean): Record<string, FakeO
   const open = (name: string, purpose: string, reason: string, summary: string): FakeStep => {
     const { slot, coder } = chatOf(name);
     const { id: model, effort } = slot === 'gemini' ? names.models.gemini : names.models.claude;
-    return { open: { name, account: names.accounts[slot], model, ...(slot === 'gemini' && effort ? { effort } : {}), ...(coder ? { coder } : {}), purpose, reason, summary } };
+    return { open: { name, account: names.accounts[slot]!, model, ...(slot === 'gemini' && effort ? { effort } : {}), ...(coder ? { coder } : {}), purpose, reason, summary } };
   };
 
   lead(
@@ -304,15 +307,13 @@ Keep the tone of STYLE.md. Ask "Code guide" how many days customers have and wha
   return orders;
 }
 
-const NOTE = 'You can now send back single items of an order within 30 days and get back what you paid for them. The shipping is paid back when you send back everything.';
-
-// "Small jobs" runs without a screen (fake-claude.mjs), where each message has a list of what comes: always this note.
-export const localTurns = (model: string) =>
+// "Small jobs" runs without a screen (fake-claude.mjs), where each message has a list of what comes: always the note of its show.
+export const localTurns = (model: string, note: string) =>
   Array.from({ length: 3 }, () => [
     { echo: true },
     { sleep: 5_000 },
-    { out: { type: 'assistant', parent_tool_use_id: null, message: { model, content: [{ type: 'text', text: NOTE }] } } },
-    { out: { type: 'result', subtype: 'success', is_error: false, result: NOTE, total_cost_usd: 0, usage: { input_tokens: 900, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 65_536 } } } },
+    { out: { type: 'assistant', parent_tool_use_id: null, message: { model, content: [{ type: 'text', text: note }] } } },
+    { out: { type: 'result', subtype: 'success', is_error: false, result: note, total_cost_usd: 0, usage: { input_tokens: 900, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 65_536 } } } },
   ]);
 
 // What the app asks an Ollama: which models it has, and which are loaded.
