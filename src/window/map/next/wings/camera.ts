@@ -44,12 +44,29 @@ function focus(m: Model): Focus | null {
   const talk: Focus['talk'] = last && [last.from.id, last.to.id];
   if (c) return was?.what === c.id ? was : { what: c.id, ids: [c.id], talk: last && last.from.parent === last.to.parent ? talk : null };
   if (was?.what === 'word' && (!talk || isWhole(m, chatOf(m, talk[0])!))) return was;
-  if (talk) return { what: 'word', ids: talk, talk: null };
+  if (talk) return was?.what === 'word' && was.ids.join() === talk.join() ? was : { what: 'word', ids: talk, talk: null };
   const o = chatOf(m, m.first ?? '') ?? m.roots[0];
+  if (was?.what === 'most' && was.ids[0] === o?.id) return was;
   return o ? { what: 'most', ids: [o.id], talk: null } : null;
 }
+// Those at work or asking that stand in the window too: the nearest first, each one if there is still room for all. It is settled once
+// for whom the map shows, and as room, not as names: it does not move when somebody begins to work or ends.
+function alongOf(m: Model, there: readonly Chat[], card: (c: Chat) => Box, hasRoom: (b: Box) => boolean): Focus['along'] {
+  const [first] = there;
+  if (!first) return null;
+  const far = (c: Chat) => Math.hypot(c.X - first.X, c.Y - first.Y);
+  const come = m.chats.filter((c) => !there.includes(c) && (c.works || c.asks !== null)).sort((a, b) => far(a) - far(b));
+  let all = around(there.map(card));
+  let any = false;
+  for (const c of come) {
+    const more = around([all, card(c)]);
+    if (hasRoom(more)) [all, any] = [more, true];
+  }
+  return any ? [all[0] - first.X, all[1] - first.Y, all[2] - first.X, all[3] - first.Y] : null;
+}
 // A map that is cut: in the middle of the window stands who has to be in it, with the one it works for and the newest talk if there is
-// room for them. No empty ground beside the map, and nobody half below the sentence.
+// room for them. It moves from there only as far as those at work need who have room too. No empty ground beside the map, and nobody
+// half below the sentence.
 function part(m: Model): Look {
   const k = cutSize(m);
   const [x0, y0, x1, y1] = bounds(m);
@@ -58,22 +75,41 @@ function part(m: Model): Look {
   m.focus = focus(m);
   const chats = (ids: readonly Id[]) => ids.map((id) => chatOf(m, id)).filter((c) => c !== undefined);
   const card = (c: Chat): Box => [c.x - H, c.y - c.h! / 2, c.x + H, c.y + c.h! / 2];
+  const later = (c: Chat): Box => [c.X - H, c.Y - c.t!.h / 2, c.X + H, c.Y + c.t!.h / 2]; // where it glides to
   const hasRoom = (b: Box) => (b[2] - b[0]) * k < w && (b[3] - b[1]) * k < h;
   const its = chats(m.focus?.ids ?? []);
   const [first] = its; // who asks, or who wrote it
   let [l, u, r, d]: Box = first ? card(first) : [m.him.x, m.him.y, m.him.x, m.him.y];
-  if (first) for (const more of [around(its.map(card)), around([...its, ...(first.parent ? [first.parent] : [])].map(card))]) if (hasRoom(more)) [l, u, r, d] = more;
+  let there = its.slice(0, 1);
+  if (first)
+    for (const all of [its, [...its, ...(first.parent ? [first.parent] : [])]]) {
+      const more = around(all.map(card));
+      if (hasRoom(more)) [there, l, u, r, d] = [all, ...more];
+    }
   // In the middle; what is larger than the window shows where it begins.
   const put = (lo: number, hi: number, a: number, b: number, from: number, long: number) => ((hi - lo) * k <= long ? from + (long - (lo + hi) * k) / 2 : clamp(Math.max(from + long / 2 - ((a + b) / 2) * k, from - a * k), from + long - hi * k, from - lo * k));
-  const tx = put(x0, x1, l, r, EDGE, w);
+  let tx = put(x0, x1, l, r, EDGE, w);
   // Of the lower one of the talk at least the name.
   const talk = chats(m.focus?.talk ?? []).sort((a, b) => a.y - b.y);
   if (talk.length > 1) {
     const [up, low] = talk as [Chat, Chat];
     const [t, b] = [Math.min(u, up.y - up.h! / 2), Math.max(d, low.y - low.h! / 2 + 68)];
-    if ((b - t) * k <= h && talk.every((c) => (c.x - H) * k + tx >= 0 && (c.x + H) * k + tx <= m.VW)) [u, d] = [t, b];
+    if ((b - t) * k <= h && talk.every((c) => (c.x - H) * k + tx >= 0 && (c.x + H) * k + tx <= m.VW)) {
+      [l, r] = [Math.min(l, up.x - H, low.x - H), Math.max(r, up.x + H, low.x + H)];
+      [u, d, there] = [t, b, [...there, up, low]];
+    }
   }
   let ty = put(y0, y1, u, d, top, h);
+  if (m.focus && m.focus.along === undefined) m.focus.along = alongOf(m, there, later, hasRoom);
+  const along = first && m.focus?.along;
+  if (along && hasRoom([l, u, r, d])) {
+    // Only as far as they need it. Those it opened on stay whole, and there is no empty ground also when one of the others went.
+    const into = (v: number, a: number, b: number, from: number, long: number) => clamp(v, from - a * k, from + long - b * k);
+    const on = (v: number, lo: number, hi: number, from: number, long: number) => clamp(v, from + long - hi * k, from - lo * k);
+    if ((x1 - x0) * k > w) tx = on(into(into(tx, first.x + along[0], first.x + along[2], EDGE, w), l, r, EDGE, w), x0, x1, EDGE, w);
+    if ((y1 - y0) * k > h) ty = on(into(into(ty, first.y + along[1], first.y + along[3], top, h), u, d, top, h), y0, y1, top, h);
+    d = Math.max(d, first.y + along[3]);
+  }
   let under = 0;
   for (const c of m.chats) {
     if (c.vis < 0.5) continue;
@@ -320,6 +356,7 @@ function wayBack(m: Model): Way | null {
 export function hasButtons(m: Model, c: Chat, high: number, more = 0): void {
   const q = c.folded ? 'askF' : 'askH';
   if (Math.abs(high - c[q]) <= 1 && Math.abs(more - c.askMore) <= 1) return;
+  if (!c[q] && m.focus?.what === c.id) m.focus.along = undefined; // it needs more room than when that was settled
   [c[q], c.askMore] = [high, more];
   if (m.auto && opens(m)) settle(m);
   m.moving = m.recount = true;
