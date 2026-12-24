@@ -17,6 +17,7 @@ it('a task of a project that he has not trusted asks for that first, with the qu
   expect(askBefore(of({}), create)).toMatchObject({ projectId, question: `Trust the project ${name}?`, holds: 'One answer for this task and all later ones of this project.', done: `You trust ${name}.` });
   expect(askBefore(of({}, 2), { type: 'ask_coder', taskId, job: 'commit' })).toMatchObject({ holds: 'One answer for this task, the 2 chats that wait and all later ones of this project.', done: `You trust ${name}. 2 chats start now.` });
   expect(askBefore(of({}), { type: 'finish_task', taskId })).not.toBeNull();
+  expect([of({}), of({ otherFolder: true })].map((m) => askBefore(m, create)!.again)).toEqual([undefined, expect.stringContaining('not the folder that you trusted')]);
 
   for (const body of [{ type: 'finish_task', taskId, anyway: true }, { type: 'get_merge', taskId }, { type: 'dismiss_task', taskId }] as const) expect(askBefore(of({}), body)).toBeNull();
   for (const project of [{ trusted: { at: '2026-12-01T08:00:00Z', folder: repoPath } }, { tooWide: true }] as const) expect(askBefore(of(project), create)).toBeNull();

@@ -5,6 +5,7 @@ import { Terminal as Xterm } from '@xterm/xterm';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
+import { BEHIND } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { setWidths } from '../../shared/widths';
 import { forReader, screenKeys } from '../focus';
@@ -116,7 +117,7 @@ export function Screen(props: {
   const takesKeys = useCallback(() => (may.current?.() ?? true) && (opens.current || mayTakeKeys(document.activeElement, from.current)), []);
   return (
     <>
-      <AsksTrust model={model} c={c} run={run} beside />
+      <AsksTrust model={model} c={c} run={run} beside={c.runs === 'screen'} />
       {asks.map((o) => (
         <PermissionCard
           key={o.requestId}
@@ -131,7 +132,7 @@ export function Screen(props: {
         <Live c={c} run={run} takesKeys={takesKeys} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (
         <div className="screen" style={{ background: THEMES[theme].background, color: THEMES[theme].foreground }}>
-          <p>Starting {cli}…</p>
+          <p>{c.asksTrust && !starts ? `${BEHIND}.` : `Starting ${cli}…`}</p>
         </div>
       ) : could ? (
         <div

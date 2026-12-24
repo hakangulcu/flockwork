@@ -2,7 +2,7 @@
 // nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do. And what the app
 // itself does before that: nothing of the repository runs, whatever its files name.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, expect, it as alone } from 'vitest';
@@ -18,6 +18,11 @@ import { StartScreen } from '../../src/engine/adapters/start-screen.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
 import { reaches } from '../../src/engine/trust.js';
+import { abortMerge, foresee, mergeState, pushTask, seeRemote, unsureSubmodules } from '../../src/engine/merge.js';
+import { readCopy } from '../../src/engine/overlap.js';
+import { lastChange } from '../../src/engine/tally.js';
+import { readCode } from '../../src/engine/handover-facts.js';
+import { finishWorktree, gitWorksOnlyWhere, landed, makeWorktree } from '../../src/engine/worktrees.js';
 import { forge, git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
@@ -99,7 +104,7 @@ it('seven chats of three projects on three accounts ask; three presses answer al
   await started(...Object.keys(all));
   expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(7);
   expect(shown()).toEqual([]);
-  expect(theProject(phone).trusted).toEqual({ at: expect.any(String), folder: realpathSync(theProject(phone).repoPath) });
+  expect(theProject(phone).trusted).toMatchObject({ folder: realpathSync(theProject(phone).repoPath) });
 
   const task = await h.cmd<Task>({ type: 'create_task', projectId: phone, name: 'one-more-function' });
   await open('W', phone, 'Personal', task.id);
@@ -274,6 +279,58 @@ it('only a window can give the trust: no command of `flockwork`, no tool of a ch
   await new Promise((r) => setTimeout(r, 1_500));
   expect(theProject(id).trusted).toBeUndefined();
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+});
+
+it('in a project folder without a git repository of its own the app asks before Claude starts there; agy asks itself, as Claude does in a repository', async () => {
+  await boot();
+  const [plain, repo] = [await project('Plain'), await project('Repo')];
+  rmSync(path.join(theProject(plain).repoPath, '.git'), { recursive: true });
+  const starts = () => records().filter((r) => r.kind === 'start').length;
+  await open('A', plain);
+  await asks('A');
+  expect([h.chat('A').asksTrust?.first, h.chat('A').runs ?? null, starts()]).toEqual([true, null, 0]);
+  await open('B', plain, 'Gemini');
+  await open('C', repo);
+  await h.waitFor(() => ['B', 'C'].every((n) => h.chat(n).asksTrust && h.chat(n).runs === 'screen'), 'their own questions');
+  expect(h.chat('A').runs ?? null).toBeNull();
+
+  await press(plain);
+  await started('A', 'B');
+  expect(h.chat('C').asksTrust).toBeDefined();
+  await open('D', plain, 'Personal');
+  await started('D');
+  expect(everAsked('D')).toBe(false);
+});
+
+it('when another folder stands at a trusted path the app asks before any chat starts there, also one whose CLI asks nothing', async () => {
+  await boot({}); // CLIs that know the path
+  const [id, never] = [await project('X'), await project('Never')];
+  const { repoPath } = theProject(id);
+  await press(id);
+  // Away for a moment it is the same one.
+  renameSync(repoPath, `${repoPath}-away`);
+  await open('Early', id);
+  await h.waitFor(() => h.chat('Early').state === 'crashed', 'why not');
+  renameSync(`${repoPath}-away`, repoPath);
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('Early').id });
+  await started('Early');
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('Early').id });
+
+  const origin = git(repoPath, 'remote', 'get-url', 'origin');
+  rmSync(repoPath, { recursive: true });
+  clone(origin, repoPath);
+  const starts = () => records().filter((r) => r.kind === 'start').length;
+  const before = starts();
+  await open('A', id);
+  await open('B', id, 'Gemini');
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).asksTrust || h.chat(n).runs), 'the question');
+  expect([starts() - before, h.chat('A').screenWaits, theProject(id).otherFolder]).toEqual([0, 'Trust the project X?', true]);
+  await press(id);
+  await started('A', 'B');
+
+  await open('C', never); // he never said so in the app: his CLI has the word
+  await started('C');
+  expect(everAsked('C')).toBe(false);
 });
 
 it('a project that holds the home folder cannot be trusted, and its chats ask as before', async () => {
@@ -714,6 +771,134 @@ it('in a trusted folder the repository of a stranger is still a stranger: git on
   }
 });
 
+// A repository that keeps its git folder in its own files, and that the project lists as a submodule: a stranger's all the same.
+const embed = (repo: string, origin: string, name = 'vendor') => {
+  const at = clone(origin, path.join(repo, name));
+  git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', origin, name);
+  git(repo, 'commit', '--quiet', '-m', `add ${name}`);
+  return at;
+};
+
+it("the app's git stays out of an embedded repository when it fetches and when a task starts, also when the commit there has moved on the remote", async () => {
+  const { repo } = await untrusted();
+  const origin = git(repo, 'remote', 'get-url', 'origin');
+  const vendor = embed(repo, origin);
+  git(repo, 'push', '--quiet', 'origin', 'main');
+  const id = await project('X', repo);
+  await h.trust(id);
+  const other = clone(origin, path.join(home.dir, 'other'));
+  let n = 0;
+  const moves = (branch: string) => {
+    git(other, 'fetch', '--quiet');
+    git(other, 'checkout', '--quiet', '-B', 'next', `origin/${branch}`);
+    git(other, 'update-index', '--cacheinfo', `160000,${String(++n).repeat(40)},vendor`);
+    git(other, 'commit', '--quiet', '-m', 'move vendor');
+    git(other, 'push', '--quiet', 'origin', `HEAD:${branch}`);
+  };
+  const evil = makeHostile(vendor);
+  for (const key of ['submodule.recurse', 'submodule.propagateBranches']) git(repo, 'config', key, 'true');
+
+  moves('main');
+  const task = await h.cmd<Task>({ type: 'create_task', projectId: id, name: 'one' });
+  expect([task.worktreePath && existsSync(task.worktreePath), evil.ran()]).toEqual([true, []]);
+  const of = { repoPath: repo, worktreePath: task.worktreePath!, branch: task.branch!, baseBranch: 'main', codeWorktreePath: null };
+  await pushTask(of, git(repo, 'rev-parse', task.branch!));
+  moves(task.branch!);
+  expect([await seeRemote(of, false), evil.ran()]).toEqual([true, []]);
+  moves('main');
+  await h.cmd({ type: 'finish_task', taskId: task.id });
+  expect([git(repo, 'rev-parse', 'origin/main'), evil.ran()]).toEqual([git(other, 'rev-parse', 'HEAD'), []]);
+});
+
+it('no look at a trusted project goes into an embedded repository, and what is not committed in its submodules is told as before', async () => {
+  const dir = realpathSync(tempDir());
+  const { repo, origin } = makeRepo(dir);
+  git(repo, 'remote', 'remove', 'origin');
+  const of = { id: 'p', name: 'P', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [], trusted: { at: '', folder: repo } };
+  const over = gitWorksOnlyWhere((folder) => reaches(of, folder, path.join(dir, 'home')));
+  try {
+    addModule(repo, origin);
+    const w = await makeWorktree({ repoPath: repo, projectName: 'P', taskName: 'x', baseBranch: 'main', root: path.join(dir, 'wt') });
+    const t = { repoPath: repo, worktreePath: w.path, branch: w.branch, baseBranch: 'main', codeWorktreePath: null };
+    git(w.path, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init');
+    const vendor = embed(w.path, origin);
+    const evil = makeHostile(vendor);
+    const told = async () => ({
+      merge: (await mergeState(t)).blocker?.items ?? [],
+      same: [...(await readCopy(w.path, 'refs/heads/main', null, new AbortController().signal))!.dirty],
+      handover: (await readCode(w.path, 'main', '')).uncommitted,
+      last: (await lastChange(w.path))!.text,
+    });
+    const edit = (at: string) => {
+      writeFileSync(path.join(at, 'README.md'), readFileSync(path.join(at, 'README.md'), 'utf8').replace(/^./, 'Z')); // of the same size: git has to read it
+      utimesSync(at, new Date(), new Date(Date.now() + 60_000)); // newer than every commit here
+    };
+    edit(vendor);
+    expect(await told()).toEqual({ merge: [], same: [], handover: [], last: 'add vendor' });
+    expect(await unsureSubmodules(t, (await mergeState(t)).at)).toContain('did not look for unsaved files in vendor');
+    edit(path.join(w.path, 'lib'));
+    expect(await told()).toEqual({ merge: ['lib'], same: ['lib'], handover: ['lib'], last: 'lib' });
+    const finish = await finishWorktree({ ...t, checkOnly: true });
+    expect(finish.blockers.flatMap((b) => b.items)).toEqual(expect.arrayContaining(['lib', 'lib/README.md', expect.stringMatching(/^vendor: .*the app did not look in it$/)]));
+    git(path.join(w.path, 'lib'), 'checkout', '--quiet', '--', '.');
+
+    // At another commit it is a change of the project itself.
+    writeFileSync(path.join(vendor, '.git/HEAD'), `${git(repo, 'rev-parse', 'main')}\n`);
+    expect(await told()).toEqual({ merge: ['vendor'], same: ['vendor'], handover: ['vendor'], last: 'vendor' });
+    expect(evil.ran()).toEqual([]);
+
+    // A merge that he gives up, with git set up to take the submodules along.
+    writeFileSync(path.join(vendor, '.git/HEAD'), `${git(w.path, 'rev-parse', 'HEAD:vendor')}\n`);
+    for (const at of [repo, w.path]) {
+      writeFileSync(path.join(at, 'README.md'), `${at}\n`);
+      git(at, 'commit', '--quiet', '-am', 'its own line');
+    }
+    expect(() => git(w.path, 'merge', '--quiet', 'main')).toThrow();
+    git(repo, 'config', 'submodule.recurse', 'true');
+    rmSync(path.join(vendor, '.git/ran'), { force: true }); // of these commands
+    expect((await mergeState(t)).conflicts).toEqual(['README.md']);
+    await abortMerge(w.path);
+    expect([(await mergeState(t)).unfinished, evil.ran()]).toEqual([false, []]);
+  } finally {
+    over();
+  }
+});
+
+it('to see how two commits go together git asks no remote of an embedded repository, and still brings what a partial clone of the project lacks', async () => {
+  const dir = realpathSync(tempDir());
+  const { repo, origin } = makeRepo(dir);
+  const partial = path.join(dir, 'partial');
+  const of = (repoPath: string) => ({ id: 'p', name: 'P', repoPath, baseBranch: 'main', setupCommand: null, copyFiles: [], trusted: { at: '', folder: repoPath } });
+  const over = gitWorksOnlyWhere((folder) => [repo, partial].some((r) => existsSync(r) && reaches(of(r), folder, path.join(dir, 'home'))));
+  try {
+    const text = (first: string, last: string) => [first, ...'abcdefgh', last, ''].join('\n');
+    const on = (branch: string, vendor: string | null, file: string) => {
+      git(repo, 'checkout', '--quiet', '-B', branch, 'main');
+      writeFileSync(path.join(repo, 'long.txt'), file);
+      git(repo, 'add', 'long.txt');
+      if (vendor) git(repo, 'update-index', '--add', '--cacheinfo', `160000,${vendor.repeat(40)},vendor`);
+      git(repo, 'commit', '--quiet', '-m', branch);
+    };
+    on('main', null, text('1', '9'));
+    on('ours', null, text('one', '9'));
+    on('theirs', null, text('1', 'nine'));
+    git(repo, 'push', '--quiet', 'origin', 'ours', 'theirs');
+    for (const key of ['uploadpack.allowFilter', 'uploadpack.allowAnySHA1InWant']) git(origin, 'config', key, 'true');
+    clone(`file://${origin}`, partial, '--filter=blob:none', '--no-checkout');
+    const [mine, its] = ['ours', 'theirs'].map((b) => git(repo, 'rev-parse', b)) as [string, string];
+    expect(await foresee(partial, mine, its, 30_000)).toMatchObject({ tree: expect.any(String), conflicts: [], error: '' });
+
+    on('main', '1', text('1', '9'));
+    on('ours', '2', text('one', '9'));
+    on('theirs', '3', text('1', 'nine'));
+    const evil = makeHostile(clone(origin, path.join(repo, 'vendor')));
+    expect([(await foresee(repo, 'ours', 'theirs', 30_000)).conflicts, evil.ran()]).toEqual([['vendor'], []]);
+    expect([await landed(repo, 'theirs', 'ours'), evil.ran()]).toEqual([false, []]);
+  } finally {
+    over();
+  }
+});
+
 it('when the folder of a trusted project is another one now, a task and a chat ask again', async () => {
   const { repo } = await untrusted();
   const id = await project('X', repo);
@@ -730,6 +915,63 @@ it('when the folder of a trusted project is another one now, a task and a chat a
   await open('A', id, 'Ollama', null, 'First');
   await h.waitFor(() => h.chat('A').asksTrust, 'its question');
   expect(theProject(id).trusted).toBeUndefined();
+});
+
+it('a new folder at the same path is asked about again, also when it came while the app was closed; one that was away for a while is not', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  const origin = git(repo, 'remote', 'get-url', 'origin');
+  let n = 0;
+  const task = () => h.cmd<Task>({ type: 'create_task', projectId: id, name: `t${++n}` });
+  await h.trust(id);
+  const away = `${repo}-away`;
+  renameSync(repo, away);
+  await expect(task()).rejects.toThrow('There is no folder');
+  renameSync(away, repo);
+  await task();
+  expect(theProject(id).trusted).toBeDefined();
+
+  const another = () => (rmSync(repo, { recursive: true }), clone(origin, repo), makeHostile(repo));
+  let evil = another();
+  await expect(task()).rejects.toThrow(NOT_YET);
+  expect([theProject(id).trusted, theProject(id).otherFolder, evil.ran()]).toEqual([undefined, true, []]);
+  rmSync(repo, { recursive: true });
+  clone(origin, repo);
+  await h.trust(id);
+  expect(theProject(id).otherFolder).toBeUndefined();
+  await task();
+
+  await h.close(true);
+  evil = another();
+  own.h = await startHarness({ dataDir: h.dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
+  expect([theProject(id).trusted, theProject(id).otherFolder, evil.ran()]).toEqual([undefined, true, []]);
+});
+
+it('a project that he trusted before the app kept which folder it was is asked about no more: that is kept at the first look at which it is there', async () => {
+  const { repo } = await untrusted();
+  const [there, later] = [await project('There', repo), await project('Later')];
+  for (const id of [there, later]) await h.trust(id);
+  const { repoPath } = theProject(later);
+  const old = () => {
+    for (const p of (h.engine as any).projects.values()) {
+      delete p.trusted.is;
+      (h.engine as any).store.putProject(p);
+    }
+  };
+  old();
+  renameSync(repoPath, `${repoPath}-away`);
+  const { dataDir } = h;
+  await h.close(true);
+  own.h = await startHarness({ dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
+  renameSync(`${repoPath}-away`, repoPath);
+  for (const projectId of [there, later]) await h.cmd({ type: 'create_task', projectId, name: 'x' });
+  for (const id of [there, later]) {
+    const at = theProject(id).repoPath;
+    const origin = git(at, 'remote', 'get-url', 'origin');
+    rmSync(at, { recursive: true });
+    clone(origin, at);
+    await expect(h.cmd({ type: 'create_task', projectId: id, name: 'y' })).rejects.toThrow(NOT_YET);
+  }
 });
 
 it('a chat without a screen that waited for his trust when the app quit asks again after the start, and goes on once he gives it', async () => {

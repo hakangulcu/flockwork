@@ -100,6 +100,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, openWith: action.openWith } };
     case 'same_work':
       return { ...state, app: { ...app, sameWork: action.list } };
+    case 'mix_off':
+      return { ...state, app: { ...app, mixes: (app.mixes ?? []).filter((m) => m.projectId !== action.projectId) } };
     case 'mix':
       return { ...state, app: { ...app, mixes: upsert(app.mixes ?? [], action.mix, (a, b) => a.projectId === b.projectId) } };
     case 'setup':

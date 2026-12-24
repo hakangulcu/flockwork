@@ -2,9 +2,9 @@
 // CLI starts that would not ask him itself. After it the app also answers for him what the CLIs of its chats ask for each new
 // pair of account and folder (adapters/start-screen.ts), in the project's folder and in the worktrees that the app makes of it.
 
-import { existsSync, lstatSync, statSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { Chat, Project, Task } from '../shared/protocol.js';
+import type { Chat, Project, Provider, Task } from '../shared/protocol.js';
 import type { FolderTrust } from './adapters/folder-question.js';
 import { TRUST } from './adapters/cli-screen.js';
 import type { AsksTrust, TrustLeft } from './adapters/start-screen.js';
@@ -22,7 +22,43 @@ export function tooWide(folder: string, home: string): boolean {
 
 // A project whose folder holds the home folder cannot be trusted as a whole. What git and the CLIs read in that folder itself is
 // what the user has there for all of them, so it needs no trust. In a folder that is away for now nothing can run.
-export const trusts = ({ found, tooWide: wide, trusted, repoPath }: Project): boolean => !found && (!!wide || (!!trusted && (trusted.folder === real(repoPath) || !existsSync(repoPath))));
+export const trusts = ({ found, tooWide: wide, trusted, repoPath }: Project): boolean => !found && (!!wide || (!!trusted && isStill(trusted, repoPath)));
+
+// Which folder it is: its number on the disk, and when it was made. A clone or a copy from a backup in its place has another
+// number. That of the disk says nothing: a Mac gives one that was away another each time. Null: it is not there.
+function whichIs(folder: string): string | null {
+  try {
+    const { ino, birthtimeNs } = statSync(folder, { bigint: true });
+    return `${ino} ${birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+function isStill(trusted: NonNullable<Project['trusted']>, repoPath: string): boolean {
+  const is = whichIs(repoPath);
+  return !is || (trusted.folder === real(repoPath) && (!trusted.is || trusted.is === is));
+}
+
+// His trust in the folder that stands there now.
+export function trustNow(repoPath: string, at: string): NonNullable<Project['trusted']> {
+  const is = whichIs(repoPath);
+  return { at, folder: real(repoPath), ...(is ? { is } : {}) };
+}
+
+// A trust from before the app kept which folder it was, or in one that was away, takes the first one that it sees there. True:
+// it did now.
+export function sawFolder({ trusted, repoPath }: Project): boolean {
+  if (!trusted || trusted.is) return false;
+  const { folder, is } = trustNow(repoPath, trusted.at);
+  if (!is || folder !== trusted.folder) return false;
+  trusted.is = is;
+  return true;
+}
+
+// Does the CLI of a chat on a screen ask by itself whether he trusts the project's folder? Seen on 24 December 2026, below a
+// folder that the CLI knew: Claude Code 2.1.358 asks in a folder with a repository of its own, and in one without git it does
+// not. agy 1.6.4 asks in both.
+export const cliAsks = (provider: Provider, { repoPath }: Project): boolean => provider !== 'claude' || there(path.join(real(repoPath), '.git'));
 
 // Where git stops on its way up from a folder, and which repository it then uses, is read here from its files. Git decides, so
 // this reads them as git does (linked.ts), and where it cannot know what git would do, his trust does not reach.

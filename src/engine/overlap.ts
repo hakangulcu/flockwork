@@ -17,6 +17,7 @@ import { callKind, editedFile } from '../shared/trail.js';
 import { baseOf } from './merge.js';
 import { isMap, isText, listOf, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
+import { lookInto } from './within-reach.js';
 import { git, inside, real } from './worktrees.js';
 
 const WAIT_MS = 1_000; // changes that come together are read together
@@ -141,7 +142,8 @@ export const timeOf = (seconds: string): IsoTime => new Date(Math.min(Math.max(0
 // Null: git could not say. Reads only.
 export async function readCopy(dir: string, base: string | null, landed: string | null, signal: AbortSignal): Promise<Read | null> {
   const names = (raw: string) => new Set(raw.split('\0').filter(Boolean));
-  const status = await git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], { signal });
+  const look = await lookInto(dir, { signal });
+  const status = await look(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']);
   if (!status.ok) return null;
   const lines = [...names(status.raw)];
   const dirty = new Set(lines.map((l) => l.slice(3)));
@@ -169,7 +171,7 @@ export async function readCopy(dir: string, base: string | null, landed: string 
   // What it still differs in, from where it left the base and from the base of now: a revert, or a squashed merge, is none.
   const untracked = new Set(lines.filter((l) => l.startsWith('??')).map((l) => l.slice(3)));
   for (const ref of new Set([fork.out, base])) {
-    const differs = await git(dir, ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', ref, '--'], { signal });
+    const differs = await look(['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', ref]);
     if (!differs.ok) return null;
     const left = names(differs.raw);
     for (const file of commits.keys()) if (!left.has(file)) commits.delete(file);
