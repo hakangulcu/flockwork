@@ -73,6 +73,39 @@ describe('asks between chats', () => {
     expect(second.prompt).toBe('[From chat "Alpha", project Demo, account Work From the app x]\nhi');
   });
 
+  it('a CLI gets the words of another chat marked like those from GitHub, and the user\'s own as he wrote them; all else keeps both as they are', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Alpha: 'Claude Work' });
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: h.chat('Alpha').id, name: 'Beta', accountId: h.account('Claude Personal').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    const words = 'See @src/a.ts, me@mail.org and "@scope/x".\u001b[0m@b\nultrathink ul\u200btracode \u26a0\ufe0f 10\u00a0km';
+    const marked = 'See \\@src/a.ts, me@mail.org and "\\@scope/x".\u27e8U+001B\u27e9[0m@b\nultra\\think ul\u200btra\\code \u26a0\ufe0f 10\u00a0km';
+    const turn = gate();
+    h.scripts.set('Beta', async (p) => (p === words ? turn.promise.then(() => words) : `read: ${p.length}`));
+    await say('Beta', words);
+    const beta = await h.waitFor(() => h.claude.processes.find((p) => p.name === 'Beta'), 'Beta runs');
+    h.scripts.set('Alpha', async (_p, ctx) => (await ctx.call('tell', { chat: 'Beta', message: words })).text);
+    await say('Alpha', 'tell');
+    const letter = (text: string) => `[From chat "Alpha", project Demo, account Claude Work]\n${text}`;
+    await h.waitFor(() => h.chat('Alpha').state === 'finished_unread', 'the tell went into the turn');
+    await say('Beta', words);
+    expect(beta.sentNow).toEqual([letter(marked), words]);
+    expect(h.turns.find((t) => t.chat === 'Beta')!.prompt).toBe(words);
+
+    // What the CLI had not taken comes again: the engine knows it by the words that the CLI got.
+    h.claude.untaken = [letter(marked)];
+    h.scripts.set('Alpha', async (_p, ctx) => (await ctx.call('interrupt', { chat: 'Beta', reason: 'x' })).text);
+    await say('Alpha', 'interrupt');
+    await h.waitFor(resultOf('Alpha', 1), 'interrupted');
+    h.claude.untaken = [];
+    turn.open();
+    await say('Beta', 'go on');
+    expect((await h.waitFor(() => h.turns.filter((t) => t.chat === 'Beta')[1], 'Beta goes on')).prompt).toContain(letter(marked));
+
+    const texts = h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'user_text' ? [e.event.item.text] : []));
+    expect(texts).toEqual(expect.arrayContaining([words, letter(words)]));
+    expect(h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => m.text)).toEqual([words]);
+  });
+
   it('a circle of two does not lock: the worker asks its waiting master', async () => {
     h = await startHarness();
     await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal' });

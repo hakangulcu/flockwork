@@ -211,6 +211,20 @@ it('answers only the question about the folder: the next one of the CLI is the u
   expect(h.chat('A').state).toBe('starting');
 });
 
+it('what the user types into a Claude chat after the app has answered waits for its line', async () => {
+  await boot({ trust: true, slowStart: 1_500 });
+  const id = await project('Phone app');
+  await press(id);
+  await open('A', id);
+  await h.waitFor(() => records().some((r) => r.kind === 'trusted'), 'the answer');
+  await h.cmd({ type: 'type_screen', chatId: h.chat('A').id, data: 'my words' });
+  await started('A');
+  await h.waitFor(() => records().some((r) => r.kind === 'keys' && r.data.includes('my words')), 'the words');
+  await h.cmd({ type: 'type_screen', chatId: h.chat('A').id, data: '\r' });
+  await h.waitFor(() => records().some((r) => r.kind === 'prompt'), 'the message');
+  expect(records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt] : []))).toEqual(['my words']);
+});
+
 it('presses no Enter while the pointer is not on the yes, and no second arrow', async () => {
   await boot({ trust: { stuck: true } });
   const id = await project('Phone app');
