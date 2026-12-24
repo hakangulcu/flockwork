@@ -27,6 +27,7 @@ import { git, inside, quietSsh } from './worktrees.js';
 const SOON_MS = 1_000; // edits that come together are compared together
 const AGAIN_MS = 60_000; // when the user opens a task: not again before that
 const MAX_MS = 60 * 60_000; // after failures, and for a commit that could not be had
+const ASK_MS = 20_000; // GitHub took up to 6 seconds for a repository with many
 const PULLS = 50; // read in one question, each with its first 100 files
 const BASES = 10;
 const FETCHES = 5; // in one look
@@ -399,7 +400,7 @@ export class MeanwhileWatch {
   private async ask(g: Group, h: Heard, bases: readonly string[]): Promise<void> {
     h.asked = this.deps.now();
     const at = new Date(h.asked).toISOString();
-    const said = await this.deps.gh.graphql(question(bases.length), { owner: g.owner, name: g.name, ...Object.fromEntries(bases.map((b, i) => [`b${i}`, `refs/heads/${b}`])) });
+    const said = await this.deps.gh.graphql(question(bases.length), { owner: g.owner, name: g.name, ...Object.fromEntries(bases.map((b, i) => [`b${i}`, `refs/heads/${b}`])) }, this.deps.gh.options.lookMs ?? ASK_MS);
     this.stop.signal.throwIfAborted();
     const answer = openPulls(said.body?.data, bases);
     if (answer) return void Object.assign(h, { answer, at, late: null, why: null, fails: 0 });
