@@ -177,7 +177,7 @@ import { Night } from './night.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
-import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
+import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { fileIn } from '../shared/request.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
@@ -4153,7 +4153,7 @@ export class Engine {
   // what still waits in the CLI.
   private tellsRead(r: Runtime, waits: readonly string[] = []): void {
     const there = new Set(waits.map((t) => t.trim()));
-    const read = r.sentNow.filter((d) => !there.has(d.text.trim()));
+    const read = r.sentNow.filter((d) => !there.has(forCli(d).trim()));
     r.sentNow = r.sentNow.filter((d) => !read.includes(d));
     for (const d of read) this.setMessageStatus(d.messageId, 'delivered');
   }
@@ -4472,7 +4472,7 @@ export class Engine {
       } else if (this.goesIn(asker, ar)) {
         for (const a of mine) this.goesOn(asker, a);
         this.transcript(asker, { type: 'user_text', text: `[From the app] ${text}`, from: chat.id });
-        ar.proc!.sendNow(`[From the app] ${text}`);
+        ar.proc!.sendNow(forCli({ text: `[From the app] ${text}`, from: chat.id }));
       } else {
         this.deliver(who, { text: `[From the app] ${text}`, from: chat.id, waiter: null, messageId: null, about: mine });
       }
@@ -4575,7 +4575,7 @@ export class Engine {
       // The next turn waits until the CLI has said what it had not read; if it does not say, it gets all of it again:
       // rather twice than never.
       const left = await Promise.race([unread, new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_000).unref())]);
-      const resend = left ? r.sentNow.filter((d) => left.includes(d.text)) : r.sentNow;
+      const resend = left ? r.sentNow.filter((d) => left.includes(forCli(d))) : r.sentNow;
       r.sentNow = r.sentNow.filter((d) => !resend.includes(d));
       this.tellsRead(r);
       again(resend);
@@ -5484,7 +5484,7 @@ export class Engine {
     chat.failedCommand = null;
     chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
-    let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
+    let text = (typed ? restored : [...restored, d]).map(forCli).join('\n\n');
     const images = (typed ? restored : all).flatMap((q) => q.images?.data ?? []);
     r.turnWaiters = [d, ...restored, ...also].flatMap((q) => q.waiter ?? []);
     r.given = all.flatMap((q) => q.messageId ?? []);
@@ -5528,7 +5528,7 @@ export class Engine {
       r.sendingBrief = true;
       front = `${NOTE_BEGINS}${brief}${front && `\n\n${front}`}`;
     }
-    if (front) text = [front, ...(text || images.length ? [NOTES_END] : []), ...(text ? [text] : [])].join('\n\n');
+    if (front) text = [forCli({ text: front, from: 'app' }), ...(text || images.length ? [NOTES_END] : []), ...(text ? [text] : [])].join('\n\n');
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     for (const id of r.given) this.hasRead(this.store.getMessage(id));
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
@@ -6746,7 +6746,7 @@ export class Engine {
         this.transcript(caller.id, { type: 'user_text', text, from: d.from, ...withId(d.messageId) });
         r.sentNow.push(d);
         if (d.messageId) r.heard.add(d.messageId);
-        r.proc!.sendNow(text);
+        r.proc!.sendNow(forCli(d));
       } else this.deliver(caller, d);
       return note;
     });
@@ -6810,10 +6810,10 @@ export class Engine {
     if (!live.length) {
       tr.resumes = rec.resumes;
       this.transcript(target.id, { type: 'user_text', text: d.text, from: caller.id, ...withId(d.messageId) });
-      tr.proc!.sendNow(
-        `${d.text}\n\n[From the app] This question came in the middle of your turn. If you can answer it shortly, do it now with ${how} and go on with your work. ` +
-          `${later} The reply you end this turn with does not go to "${caller.name}".`,
-      );
+      const more =
+        `[From the app] This question came in the middle of your turn. If you can answer it shortly, do it now with ${how} and go on with your work. ` +
+        `${later} The reply you end this turn with does not go to "${caller.name}".`;
+      tr.proc!.sendNow(forCli({ ...d, text: `${d.text}\n\n${more}` }));
       return;
     }
     const names = [...new Set(live.map((a) => `"${this.chats.get(a.to)?.name ?? a.to}"`))].join(' and ');
@@ -6986,7 +6986,7 @@ export class Engine {
     tr.userSpokeLast = false;
     tr.sentNow.push(d);
     if (d.messageId) tr.heard.add(d.messageId);
-    tr.proc!.sendNow(d.text);
+    tr.proc!.sendNow(forCli(d));
     return true;
   }
 
@@ -8489,7 +8489,7 @@ export class Engine {
       r.queue = r.queue.filter((q) => !q.shell);
       for (const q of [...ran, d]) {
         r.sentNow.push(q);
-        r.proc.sendNow(q.text, q.images?.data);
+        r.proc.sendNow(forCli(q), q.images?.data);
       }
       this.endWaits(r);
     } else {
@@ -8559,7 +8559,7 @@ export class Engine {
   // What waited in a CLI runs there by itself once the turn before it was interrupted: the next turn, which it has already.
   private runsOn(chat: Chat, r: Runtime, texts: string[]): void {
     if (!this.mayGoOn(chat, r, null)) return;
-    const has = r.queue.filter((d) => texts.includes(d.text));
+    const has = r.queue.filter((d) => texts.includes(forCli(d)));
     r.queue = r.queue.filter((d) => !has.includes(d));
     for (const { messageId } of has) if (messageId) r.shown.add(messageId);
     this.startTurn(chat, r, has.pop() ?? { text: '', from: chat.id, waiter: null, messageId: null }, true, has);
@@ -9410,8 +9410,9 @@ export class Engine {
       if (!this.takesMore(c.id, r) || !r.proc) return false;
       const now = `[Note from the app] ${text}`;
       this.transcript(c.id, { type: 'user_text', text: now, from: 'app', messageId: m.id });
-      r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
-      r.proc.sendNow(now);
+      const d: Delivery = { text: now, from: to.id, waiter: null, messageId: m.id };
+      r.sentNow.push(d);
+      r.proc.sendNow(forCli(d));
       return true;
     };
     // A child mid-turn learns now, so its report goes to the heir and not to the old master.
