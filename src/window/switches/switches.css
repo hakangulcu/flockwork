@@ -13,7 +13,7 @@
 .mx :is(.mx-update,.mx-acts>.ui-button){height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}
 .mx .mx-acts>.ui-button.filled{border-color:transparent;color:var(--c-ground)}
 
-.mx-list{grid-area:list;overflow:hidden auto;padding:6px 32px 24px}
+.mx-list{grid-area:list;overflow:hidden auto;padding:6px 32px 20px}
 .mx-h{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:4px}.mx-h h2{font:var(--c-small);font-weight:600;color:var(--c-ink2)}
 ul+.mx-h{margin-top:26px}
 .mx-none{padding:2px 0 22px;color:var(--c-ink2);max-width:560px}
