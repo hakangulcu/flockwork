@@ -6,7 +6,8 @@
 // a screen, it asks for trust once per folder and account, and what is no chat goes to fake-agy.mjs.
 // Scenario: { record, home, trust?: true (asks first, as 1.6.3 does: the yes is chosen, arrows move, Enter confirms, and its status row stands below), statusMs?: ms (600: until that row is whole; it is recorded), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
-// is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
+// is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started; 'end': until the file <record>.end is there), trustDeaf?: true (the first Enter at that question
+// does nothing), trustNext?: true (another question follows it, and its state does not tell of that), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
 // claude?: true (it runs Claude Opus 5, whose own limit is used up), staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
 // keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: BROKEN writes a line
@@ -476,7 +477,7 @@ if (trust ? !trust.yes : scenario.trust) {
   const status = (...parts) => [...(mode === 'default' ? [] : [mode]), ...parts].join(' · ').padStart(process.stdout.columns);
   let below = status('Orchestrator (Neon)');
   const lines = (at) => ['Accessing workspace:', '', ...brokenAt(process.stdout.columns - 2, process.cwd()), '', 'Do you trust the contents of this project?', '', ...brokenAt(process.stdout.columns, 'Antigravity CLI requires permission to read, edit, and execute files here.'), '', option('Yes, I trust this folder', at === 0), option('No, exit', at === 1), '', '  ↑/↓ Navigate · enter Confirm', below];
-  const chosen = chooseTrust(0, 1, lines, (d) => (dialog = d));
+  const chosen = chooseTrust(0, 1, lines, (d) => (dialog = scenario.trustDeaf ? (k) => (k === '\r' ? (dialog = d) : d(k)) : d));
   const whole = setTimeout(() => {
     below = status('Orchestrator', called, level);
     process.stdout.write(`\x1b[${lines(0).length};1H${below}\r\n`);
@@ -490,7 +491,14 @@ if (trust ? !trust.yes : scenario.trust) {
   dialog = null;
   await sleep(scenario.trustTakes ?? 0);
   process.stdout.write('\x1b[2J\x1b[H');
-  await sleep(scenario.trustLag ?? 0);
+  if (scenario.trustNext) {
+    process.stdout.write('Use the dark theme?\r\n\r\n> Yes\r\n  No\r\n\r\nPress Enter to continue\r\n');
+    await new Promise((resolve) => asks((key) => key === '\r' && resolve()));
+    dialog = null;
+    process.stdout.write('\x1b[2J\x1b[H');
+  }
+  if (scenario.trustLag === 'end') while (!fs.existsSync(`${scenario.record}.end`)) await sleep(10);
+  else await sleep(scenario.trustLag ?? 0);
 }
 say('idle');
 draw();
