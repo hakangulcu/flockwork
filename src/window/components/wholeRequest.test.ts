@@ -1,12 +1,13 @@
 // Allow and Deny wherever a request shows: Home and a card of the map, which show the first lines of a long one, the foot of a
-// chat at the side, where all of it stands, and the earlier look. React draws them for
-// real on a page made of plain objects, so the effects run; a press calls what React keeps for that button.
+// chat at the side, where all of it stands, and the earlier look. Also Merge, which has the same guard, and Enter in the field of a chat.
+// React draws them for real on a page made of plain objects, so the effects run; a press calls what React keeps for that button.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { TranscriptItem } from '../../shared/protocol';
 import { ALLOW_HOLD_MS, markAllowAt } from '../allowGuard';
 import { stateDay } from '../demo/map-states';
 import { Model } from '../model';
+import { composerOf, setDraft } from '../state/drafts';
 
 // Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it something hides above.
 const page = { full: 0, cut: 0 };
@@ -340,4 +341,41 @@ it.each([...Object.keys(places), ...Object.keys(earlier)])('%s: a request of whi
   expect(body.textContent).not.toContain('null');
   await press('Deny');
   expect(sent).toEqual([['r1', false]]);
+});
+
+it('Merge: a press that began before a finding came does not count, also when the finding takes the place of "Comparing…" and nothing moves', async () => {
+  const { MergeButton } = await import('../calm/task/MergeButton');
+  const act_ = vi.fn();
+  const m = { way: 'merge', base: 'main', at: { head: 'h', base: 'b' } };
+  const show = (state: string, ...ids: string[]) => act(async () => root.render(createElement(MergeButton, { t: { id: 't', unheard: { state, answer: { findings: ids.map((id) => ({ id })) } } }, m, merging: { doing: null, act: act_ } } as never)));
+  await show('asking');
+  await later();
+  button('Merge into main').props.onPointerDown!();
+  await show('answered', 'f1');
+  await click(button('Merge into main'));
+  await after(150);
+  await press('Merge into main');
+  await later();
+  button('Merge into main').props.onPointerDown!();
+  await show('answered', 'f1', 'f2'); // and one more
+  await click(button('Merge into main'));
+  expect(act_).not.toHaveBeenCalled();
+  await later();
+  await press('Merge into main');
+  expect(act_).toHaveBeenCalledTimes(1);
+});
+
+it('a held Enter sends nothing from the field of a chat, whoever put the words there', async () => {
+  const { Composer } = await import('./chat');
+  const model = modelOf('r1', 'ls');
+  const c = { ...model.chat('u')!, state: 'idle', openRequests: undefined, needs: undefined };
+  setDraft(composerOf('u'), 'Is it still so?');
+  const run = vi.fn(async () => null);
+  Object.assign(document, { activeElement: null, querySelector: () => null });
+  await act(async () => root.render(createElement(Composer, { model, c, run } as never)));
+  const key = (repeat: boolean) => act(async () => void body.all().find((x) => x.nodeName === 'TEXTAREA')!.props.onKeyDown!({ key: 'Enter', repeat, nativeEvent: {}, preventDefault() {} }));
+  for (let i = 0; i < 3; i++) await key(true);
+  expect(run).not.toHaveBeenCalled();
+  await key(false);
+  expect(run).toHaveBeenCalledWith({ type: 'send', chatId: 'u', text: 'Is it still so?' }, undefined);
 });

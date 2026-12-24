@@ -30,6 +30,7 @@ function drawn(x: Inline, key: number): ReactNode {
   return <Tag key={key}>{x.c.map(drawn)}</Tag>;
 }
 
+// One row for each, and his words lighter than those of the app: whatever he wrote, none of it reads as a line of the app.
 export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(finding: string): void }) {
   const open = openOf(t.unheard);
   const says = footLine(t.unheard, model);
@@ -39,7 +40,10 @@ export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(fin
         <button key={f.id} className="t-tests t-un" data-one={open.length > 1 || undefined} title="See it whole, and what you were told" onClick={() => onGo(f.id)}>
           <Mark is="open" />
           <span>
-            <b>{KIND[f.kind]}:</b> “<Words text={f.text} />”
+            <b>{KIND[f.kind]}:</b>{' '}
+            <span className="literal">
+              “<Words text={f.text.replace(/\s+/g, ' ')} />”
+            </span>
           </span>
         </button>
       ))}
@@ -102,7 +106,7 @@ export function Unheard({ model, t, coder, back, run, r, going, onBack, onGo }: 
 // A finding goes when he is told of it, and the next one comes into its place: a press that began on the one never counts for the other.
 const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
 
-function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: UnheardFinding; onKnow(on: boolean): void }) {
+export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: UnheardFinding; onKnow(on: boolean): void }) {
   const { by, told, did, place } = f;
   const name = (id: Id | null | undefined) => {
     const c = model.named(id ?? null);
@@ -112,7 +116,9 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
     const c = model.named(id ?? null);
     return c ? <Named model={model} c={c} /> : <span>A closed chat</span>;
   };
-  const { leadId, toldSince } = t.unheard!;
+  const { leadId, toldSince, answer } = t.unheard!;
+  // Of an earlier answer: the engine could not put it back, and nobody knows what the lead told him of it since.
+  const old = !answer?.findings.some((x) => x.id === f.id);
   // Who told him, else who leads it, else the one who writes the code; and only one that takes the words as his.
   const asked = model.chat(told?.chatId ?? null) ?? model.chat(leadId ?? null) ?? coder;
   const ask = takerOf(asked, asked ? model.infoOf(asked) : null).to;
@@ -138,11 +144,13 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
             <p className="literal">
               “<Words text={f.text} />”
             </p>
-            <p className="t-quiet">
-              {!told && !leadId ? <span>No chat</span> : who(told?.chatId ?? leadId)}
-              <span>{told ? `told you, ${clock(told.at, model.now)}` : toldSince ? `told you more at ${clock(toldSince, model.now)}, and that was not compared` : 'told you nothing of it, as far as the app can see'}</span>
-            </p>
-            {told && (
+            {!old && (
+              <p className="t-quiet">
+                {!told && !leadId ? <span>No chat</span> : who(told?.chatId ?? leadId)}
+                <span>{told ? `told you, ${clock(told.at, model.now)}` : toldSince ? `told you more at ${clock(toldSince, model.now)}, and that was not compared` : 'told you nothing of it, as far as the app can see'}</span>
+              </p>
+            )}
+            {told && !old && (
               <p className="literal t-told">
                 “<Words text={told.text} />”
               </p>
@@ -179,7 +187,7 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
                 )}
               </>
             )}
-            {(!did || did.what === 'known') && t.status === 'open' && (
+            {(!did || did.what === 'known') && !old && t.status === 'open' && (
               <Act of={key('know')} onPress={() => onKnow(!did)}>
                 {did ? 'Take that back' : 'I know'}
               </Act>

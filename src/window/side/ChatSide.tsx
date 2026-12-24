@@ -13,7 +13,7 @@ import { AsksTrust } from '../components/Trust';
 import { mayAsk } from '../counts';
 import { ago } from '../model';
 import { writesTo } from '../state/drafts';
-import { openedByHim, wantsTerminal } from '../state/opened';
+import { isOpened, openedByHim, wantsTerminal } from '../state/opened';
 import { useSession } from '../state/session';
 import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
@@ -34,17 +34,20 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const draft = s.draft?.chatId === c.id ? s.draft.text : '';
   const [, draw] = useState(0);
   const state = useRef({ id: c.id, turn: UNTURNED, keys: false }); // keys: he gave them to the terminal
-  const led = thing.seq !== undefined || !!thing.field; // to a line of the conversation, or to the field below it
+  const line = thing.seq !== undefined; // led to a line of the conversation
   const look = () => {
     if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false };
     const now = state.current;
     const { by } = now.turn;
-    now.turn = turnOf(now.turn, { waits, writes: both || led || !!draft || writesTo(c.id), now: Date.now() });
+    now.turn = turnOf(now.turn, { waits, writes: both || line || !!draft || writesTo(c.id), now: Date.now() });
     if (!by && now.turn.by) now.keys = false;
     return now.turn.by !== by;
   };
   look();
   const { by } = state.current.turn;
+  // Or to the field below it, by his press: until the chat waits in its terminal and nothing stands in the field any more.
+  const field = !!thing.field && isOpened(c.id);
+  const led = line || (field && by !== 'app');
   const face: Face = screen && !led ? (by === 'app' ? 'terminal' : chosen) : 'chat';
   // The terminal starts when he turns to it, and then goes on behind the conversation.
   const [met, setMet] = useState(false);
@@ -98,11 +101,11 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   });
 
   useEffect(() => {
-    const field = thing.field && box.current!.querySelector<HTMLTextAreaElement>('.say textarea');
-    if (!field) return;
-    field.focus({ preventScroll: true });
-    field.setSelectionRange(field.value.length, field.value.length);
-  }, [thing]);
+    const at = field && box.current!.querySelector<HTMLTextAreaElement>('.say textarea');
+    if (!at) return;
+    at.focus({ preventScroll: true });
+    at.setSelectionRange(at.value.length, at.value.length);
+  }, [thing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cmd+T turns it, also from inside the CLI: the one key that the window takes from it.
   const flip = useRef(() => {});

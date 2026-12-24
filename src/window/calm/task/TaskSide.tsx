@@ -213,7 +213,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
               </section>
             )}
             <Who s={s} t={t} chats={chats} />
-            <Where s={s} t={t} coder={coder} />
+            <Where s={s} t={t} coder={coder} hasLead={!!lead} />
           </div>
         </div>
       </Body>
@@ -459,12 +459,12 @@ function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] })
   );
 }
 
-function Where({ s, t, coder }: { s: SideProps; t: Task; coder: Chat | undefined }) {
+function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean }) {
   const { model } = s;
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const other = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
-  const compared = foldLine(t.unheard, model, t.status === 'open');
+  const compared = foldLine(t.unheard, model, t.status === 'open' && !t.merged && hasLead);
   const [use, progress] = [useText(model, t.id), t.status === 'open' ? progressText(model, t.id) : null];
   return (
     <>
