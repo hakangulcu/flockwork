@@ -1247,7 +1247,7 @@ export class AtLimit {
       if (host.closing()) return 'The app is closing.';
       const done = host.doneText(chat);
       if (done) return done;
-      if (!by && host.heldByMerge(chat)) return 'The task is being merged: write to its coder again in a moment.';
+      if (!by && host.heldByMerge(chat)) return 'The task is being merged: write to its implementer again in a moment.';
       const stoppedMeanwhile = chat.state === 'stopped' && (state !== 'stopped' || chat.stoppedAt !== stoppedAt);
       return stoppedMeanwhile ? `The user stopped "${chat.name}".` : null;
     };

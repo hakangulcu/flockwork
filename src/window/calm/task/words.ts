@@ -87,7 +87,7 @@ function lookRow(model: Model, l: MergeLook, coderId: Id | null): LookRow {
       return row(`was asked at ${clock(l.at)}`);
     case 'reads': {
       const by = l.of === coderId ? undefined : model.named(l.of ?? null);
-      return row(by ? `reads the answer of ${nameOf(by)}` : "reads the coder's answer");
+      return row(by ? `reads the answer of ${nameOf(by)}` : "reads the implementer's answer");
     }
     case 'agents': {
       const n = c ? workingAgents(c).length : 0;

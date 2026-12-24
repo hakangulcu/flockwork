@@ -103,7 +103,7 @@ function Merge(p: EndProps) {
       </Say>
     );
   const ask = (job: CoderJob, label = ASK[job], second = false) => (
-    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind={second ? 'text' : 'filled'} disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
+    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind={second ? 'text' : 'filled'} disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open an implementer in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
     </RequestButton>
   );
@@ -139,7 +139,7 @@ function Merge(p: EndProps) {
           name={m.unfinished ? `A merge of ${m.base} is not finished` : `It conflicts with ${m.base}`}
           text={m.conflicts.length ? 'Both changed the same lines in:' : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
-          note={`The coder merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
+          note={`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
           below={same}
         >
           {m.unfinished && (
@@ -147,7 +147,7 @@ function Merge(p: EndProps) {
               Cancel the merge
             </RequestButton>
           )}
-          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the coder finish it' : undefined)}
+          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the implementer finish it' : undefined)}
         </Say>
       );
     case 'landed':

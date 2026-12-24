@@ -71,7 +71,7 @@ function whoseOf(model: Model, p: Piece, who: Chat | undefined): string[] {
   const others = p.chats.flatMap((id) => model.chat(id) ?? []).filter((c) => vendorOf(model, c) !== vendorOf(model, who));
   if (!others.length) return [saysWho(model, who)];
   const shown = others.slice(0, 3).map((c) => `${nameOf(c)}, ${saysWho(model, c)}`);
-  return [`${who.isCoder ? 'Coder' : nameOf(who)}: ${saysWho(model, who)}`, `Also here: ${[...shown, ...(others.length > 3 ? [`${others.length - 3} more`] : [])].join('; ')}`];
+  return [`${who.isCoder ? 'Implementer' : nameOf(who)}: ${saysWho(model, who)}`, `Also here: ${[...shown, ...(others.length > 3 ? [`${others.length - 3} more`] : [])].join('; ')}`];
 }
 
 // When he gave it. One that no word of his began: when its first chat came. What a chat says moves nothing.

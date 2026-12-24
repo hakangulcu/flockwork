@@ -57,7 +57,7 @@ describe('his chats', () => {
     const list = pieces(day('asks').s);
     const [returns, pdf, units, slow] = ['h-returns', 't:t-pdf', 'h-units', 'h-slow'].map((key) => piece(list, key).waits[0]!);
     expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
-    expect([pdf!.who, pdf!.question, pdf!.about!.place]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', 'In /Users/demo/.orchestrator/worktrees/invoices-as-pdf']);
+    expect([pdf!.who, pdf!.question, pdf!.about!.place]).toEqual(['Invoice implementer', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', 'In /Users/demo/.orchestrator/worktrees/invoices-as-pdf']);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
     expect([slow!.is, slow!.question, slow!.card!.can]).toEqual(['failed', 'The program was ended from outside, code 137.', 'restart']);
   });
@@ -121,7 +121,7 @@ describe('several chats in one', () => {
     const two = rests(rests({ ...day('asks').s, transcripts: {} as ClientState['transcripts'] }, 'h-pdf-lead', 2, 'It is ready for you.'), 'h-pdf-code', 4, 'An invoice can be loaded as PDF.');
     const s = change(two, 'h-pdf-code', { unread: false }, { orderBy: 'chat' });
     const p = piece(pieces(s), 't:t-pdf');
-    expect(p.out).toMatchObject({ text: 'An invoice can be loaded as PDF.', by: 'Invoice coder', at: ago(2), isNew: true, marks: ['h-pdf-lead'], thing: { kind: 'chat', id: 'h-pdf-code' } });
+    expect(p.out).toMatchObject({ text: 'An invoice can be loaded as PDF.', by: 'Invoice implementer', at: ago(2), isNew: true, marks: ['h-pdf-lead'], thing: { kind: 'chat', id: 'h-pdf-code' } });
     expect(p.inside).toEqual([]);
   });
 
@@ -400,7 +400,7 @@ describe('what the app noticed', () => {
 
   it('says it in at most three quiet lines, one of each kind first, and counts and asks nothing', () => {
     expect(noticed(s).map((x) => [x.text, x.small, x.thing])).toEqual([
-      ['Faster order search is busy without progress', 'Search coder ran the same command 14 times with the same result: npm test · web-shop', { kind: 'task', id: 't-search' }],
+      ['Faster order search is busy without progress', 'Search implementer ran the same command 14 times with the same result: npm test · web-shop', { kind: 'task', id: 't-search' }],
       ['Refund flow and Faster order search both changed price.js', 'Neither is merged yet · web-shop', { kind: 'task', id: 't-refund' }],
       ['3 agents silent for more than 6 min', 'Find code that nobody uses · recipe-box', { kind: 'silent', chatId: 'n-dead' }],
       ['“Prices with VAT” changed 2 files in the main folder, and Refund flow changed them too', 'mail.js, refunds.js · web-shop', { kind: 'chat', id: 'n-vat' }],
@@ -419,7 +419,7 @@ describe('what the app noticed', () => {
     const x = { ...pair!, files: ['a/one.ts', 'b/two.ts', 'c/three.ts'], fileCount: 3 };
     const words = (more: Partial<AppState>) => noticed(app({ progress: [], chats: s.app!.chats.map((c) => ({ ...c, agents: undefined })), ...more })).map((n) => [n.text, n.small]);
     expect(words({ sameWork: [x] })).toEqual([['Refund flow and Faster order search both changed the same 3 files', 'one.ts, two.ts, three.ts · Neither is merged yet · web-shop']]);
-    expect(words({ sameWork: [{ ...x, kind: 'folder' }] })).toEqual([['“Refund coder” and “Search coder” write in the same folder at the same time', 'one.ts, two.ts, three.ts · web-shop']]);
+    expect(words({ sameWork: [{ ...x, kind: 'folder' }] })).toEqual([['“Refund implementer” and “Search implementer” write in the same folder at the same time', 'one.ts, two.ts, three.ts · web-shop']]);
     const [cut] = noticed(app({ sameWork: [pair!], progress: [], tasks: s.app!.tasks.map((t) => ({ ...t, name: long })) }));
     expect([cut!.text, cut!.whole]).toEqual([`${'n'.repeat(40)}… and ${'n'.repeat(40)}… both changed price.js`, `${long} and ${long} both changed price.js`]);
   });

@@ -11,8 +11,8 @@ The accounts file is the one of the real test. For the chat on a local model, Ol
 
 What the map shows, in `test/show/plan.ts` with the words that each chat gets:
 
-- **Code guide**, a shared chat, reads the Shop API once with five subagents. The coders of all tasks ask it, also from the other projects.
-- **Leads** open their coder and reviewer themselves, on the other accounts: Claude asks Claude, Claude asks Gemini, Gemini asks Claude.
+- **Code guide**, a shared chat, reads the Shop API once with five subagents. The implementers of all tasks ask it, also from the other projects.
+- **Leads** open their implementer and reviewer themselves, on the other accounts: Claude asks Claude, Claude asks Gemini, Gemini asks Claude.
 - **Lead** asks you something. The script answers after 12 seconds, as you would in the window.
 - **The limit is made up**: "Claude Extra" is a folder inside `--dir` whose settings send its CLI to a small server of the script, which answers as at a limit. The move of its chat to your second Claude account is real.
 - **Small jobs** runs on the model on your Mac and writes a release note. It only answers.

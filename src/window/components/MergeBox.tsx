@@ -17,7 +17,7 @@ import { Actions, Button, Card, Sign } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 
-export const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
+export const ASK: Record<CoderJob, string> = { commit: 'Ask the implementer to commit', merge: 'Let the implementer resolve it', pull: 'Let the implementer merge them' };
 
 // same: who else changed the same files, to know before the button is pressed.
 // onFinish: the task can be closed from here, the main thing to do once its work is in.
@@ -25,7 +25,7 @@ export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onCha
   const trust = taskAsk(model, model.project(t.projectId));
   const { m, error, doing, cancelling, changed, look, act, cancel } = useMerge(t, coder, run, !trust);
   const ask = (job: CoderJob, label = ASK[job]) => (
-    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
+    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open an implementer in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
     </RequestButton>
   );
@@ -66,9 +66,9 @@ export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onCha
           title={m.unfinished ? `A merge of ${m.base} is not finished` : `${m.branch} conflicts with ${m.base}`}
           text={m.conflicts.length ? 'Both changed the same lines in:' : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
-          note={`The coder merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge again.` : 'Then push again.'}`}
+          note={`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge again.` : 'Then push again.'}`}
         >
-          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the coder finish it' : undefined)}
+          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the implementer finish it' : undefined)}
           {m.unfinished && (
             <RequestButton key="drop" requestKey={`${t.id}:drop`} disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onPress={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
               Cancel the merge

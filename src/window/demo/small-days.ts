@@ -126,7 +126,7 @@ export function withSmallDay(data: DemoData, day: SmallDay, now = Date.now()): D
     const said = (text: string): [number, TranscriptItem][] => [order, [x.min, { type: 'assistant_text', text }], [x.min, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }]];
     const failed: [number, TranscriptItem][] = [order, [x.min, { type: 'error', text: x.text ?? '' }]];
     if (x.end === 'merge' || REVIEWED.includes(x.name)) {
-      Object.assign(over, { taskId: `s-t${i}`, isCoder: true, name: 'Coder' });
+      Object.assign(over, { taskId: `s-t${i}`, isCoder: true, name: 'Implementer' });
       task({});
       if (x.end === 'merge') ready.push(`s-t${i}`);
     }

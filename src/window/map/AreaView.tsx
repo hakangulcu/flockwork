@@ -35,7 +35,7 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
   const state = stateOf(model, a);
   const picked = !!a.task && sel === `t:${a.task.id}`;
   if (a.kind === 'offer') return <Offer {...props} />;
-  const title = [a.name, chatsTitle(a.chats, 'here'), a.task?.branch && `Branch ${a.task.branch}`, a.task?.codeBranch && a.task.codeBranch !== a.task.branch && `The code is on ${a.task.codeBranch}: another worktree the coder works in`, a.task?.worktreePath && `Worktree ${shortPath(a.task.worktreePath)}`].filter(Boolean).join('\n');
+  const title = [a.name, chatsTitle(a.chats, 'here'), a.task?.branch && `Branch ${a.task.branch}`, a.task?.codeBranch && a.task.codeBranch !== a.task.branch && `The code is on ${a.task.codeBranch}: another worktree the implementer works in`, a.task?.worktreePath && `Worktree ${shortPath(a.task.worktreePath)}`].filter(Boolean).join('\n');
   if (box.slim)
     return (
       <section className={'area slim' + (picked ? ' picked' : '')} data-area={a.key} style={place(box)} onContextMenu={(e) => act.areaMenu(e, a)}>

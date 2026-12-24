@@ -1065,7 +1065,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     }
     const count = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
     if (files.changed.length) {
-      blockers.push({ text: `${shown} has uncommitted changes (${count(files.changed.length)})`, items: some(files.changed), fix: 'Commit them, or ask the coder to; delete what nobody needs.' });
+      blockers.push({ text: `${shown} has uncommitted changes (${count(files.changed.length)})`, items: some(files.changed), fix: 'Commit them, or ask the implementer to; delete what nobody needs.' });
     }
     if (removing.includes(w)) {
       // Only what is removed loses its ignored files, its hidden edits and its own log.

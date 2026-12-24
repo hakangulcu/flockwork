@@ -9,7 +9,7 @@
 
 You run many coding chats at once, in several projects, on several accounts. Flockwork is a Mac app that shows them all in one place, also those you started in a terminal: who started whom, who talks with whom, what is finished and what waits for you. You answer questions and allow commands in the same window. Each task has its own git worktree and its own team of chats.
 
-![The map of the project AI agent: you, the chats you gave work to, the coders, researchers and reviewers they lead, their agents, and the words they write to each other; two chats wait for an answer](docs/look-map.png)
+![The map of the project AI agent: you, the chats you gave work to, the implementers, researchers and reviewers they lead, their agents, and the words they write to each other; two chats wait for an answer](docs/look-map.png)
 
 *All pictures show invented data, no real chats.*
 

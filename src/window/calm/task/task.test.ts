@@ -108,7 +108,7 @@ it('shows no button while another chat is at it, says who and what he can do, an
   const push = drawn({ way: 'push', conflicts: ['a.ts'], waitsFor: [asked, { ...asked, chatId: b.id, is: 'reads', of: 'coder' }, { ...asked, chatId: c.id, is: 'works' }] });
   for (const text of push.slice(0, 2)) {
     expect(text).toContain('3 chats still work on this');
-    expect(text).toContain("Boss reads the coder's answer");
+    expect(text).toContain("Boss reads the implementer's answer");
     expect(text).toContain('and 1 more');
     expect(text).toContain('The push button comes back by itself when they are done.');
     expect(text).not.toMatch(/Push branch|resolve it/);

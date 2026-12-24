@@ -20,7 +20,7 @@ const type = (text) => ({ js: `(() => { const i = document.activeElement; if (i.
 const PICTURES = [
   { file: 'look-map.png', day: '', size: [1728, 1440], steps: [tab(4)], see: 'chats and' },
   { file: 'home.png', day: '', steps: [], see: 'need you' },
-  { file: 'look-chat.png', day: '', steps: [tab(4), press('Cut token cost · Coder')], see: 'Add prompt caching' },
+  { file: 'look-chat.png', day: '', steps: [tab(4), press('Cut token cost · Implementer')], see: 'Add prompt caching' },
   { file: 'look-agents.png', day: 'projects=agents', steps: [tab(3)], see: '85 agents' },
   { file: 'look-projects.png', day: '', steps: [tab(2)], see: 'Update quickstart' },
   { file: 'look-task.png', day: '', steps: [{ key: 'k', mod: ['meta'] }, type('dark mode'), { key: 'Enter' }], see: 'Add dark mode' },
