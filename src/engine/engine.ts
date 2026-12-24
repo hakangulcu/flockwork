@@ -82,6 +82,7 @@ import { EndedAgents } from './ended-agents.js';
 import { LastCommand } from './last-command.js';
 import { Stricter } from './stricter.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
+import { heldFor } from '../shared/held.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
   ASK_PROGRESS_MS,
@@ -689,7 +690,7 @@ export class Engine {
     };
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     closeToOthers(this.worktreesDir);
-    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => reaches(p, folder)));
+    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => reaches(p, folder, this.home)));
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
@@ -1259,6 +1260,7 @@ export class Engine {
       if (chat.shell) this.shellEnded(chat, { exitCode: null, ended: 'The app closed', text: '' });
       this.atLimit.load(chat);
     }
+    for (const id of this.projects.keys()) this.lineUpTrust(id); // the chat that held the question may be one that asks no more
     if (unreadable.size) this.tellUnreadable([...unreadable]);
     this.freeTeams(this.chats.values());
     this.policy.start(options.policyCheckMs);
@@ -1278,7 +1280,7 @@ export class Engine {
     for (const chat of this.chats.values()) {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
-      if (chat.asksTrust) for (const d of queue) d.restored = false; // his Trust sends it, as before the end
+      if (chat.asksTrust) for (const d of queue) d.restored = !!d.shell; // his Trust sends it, as before the end; what his command printed starts no turn
       if (queue.length) this.runtime(chat.id).queue = queue;
       const passed = queue.length ? this.store.messagesPassed(chat.id) : null;
       for (const d of queue) {
@@ -2810,7 +2812,7 @@ export class Engine {
   private async inTrusted<T>(project: Project, run: () => Promise<T>): Promise<T> {
     this.assertTrusted(project);
     const was = { ...project };
-    const over = gitWorksOnlyWhere((folder) => reaches(was, folder));
+    const over = gitWorksOnlyWhere((folder) => reaches(was, folder, this.home));
     return run().finally(over);
   }
 
@@ -2831,7 +2833,9 @@ export class Engine {
     if (!project || startsOnScreen(this.ownScreen, account.provider, chat, project)) return;
     this.dropOldTrust(project);
     if (!trusts(project)) throw new NotTrusted();
-    if (!reaches(project, chat.cwd)) throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
+    if (reaches(project, chat.cwd, this.home)) return;
+    if (real(chat.cwd) === real(project.repoPath)) throw new Error(`the folder of "${project.name}" lies in another repository, which your trust in the project does not reach. Add the folder of that repository as a project, and go on with the chat there.`);
+    throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
   }
 
   private asksFirst(chat: Chat, r: Runtime): void {
@@ -6458,14 +6462,19 @@ export class Engine {
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: cut(plainName(chat.card.knows)), jobs: this.lastJobs(chat, caller) }))
       .filter((o) => o.knows || o.jobs.length)
-      .map((o) => ({ ...o, has: words([o.chat.name, o.chat.card.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }));
+      .map((o) => {
+        const card = [o.chat.name, o.chat.card.knows, o.chat.card.sendMe].join('\n');
+        const has = words([card, ...o.jobs.map((j) => j.line)].join('\n'));
+        // Orders sound alike in every project, so what one of another project was asked says nothing about this job: its card does.
+        return { ...o, has, about: o.chat.projectId === caller.projectId ? has : words(card) };
+      });
     // What the job is about: the fewer chats have a word, the more it says, and the title says it better than a long prompt,
     // of which one word alone says nothing.
     const [inTitle, inPrompt] = [jobWords(title), jobWords(prompt)];
     const weight = new Map([...inTitle, ...inPrompt].map((w) => [w, ((inTitle.has(w) ? 3 : 0) + (inPrompt.has(w) ? 0.5 : 0)) / all.filter((o) => o.has.has(w)).length]));
     const score = (has: Set<string>) => [...has].reduce((sum, w) => sum + (weight.get(w) ?? 0), 0);
     const latest = all
-      .map((o) => ({ ...o, fits: score(o.has) }))
+      .map((o) => ({ ...o, fits: score(o.about) }))
       .sort((a, b) => Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''));
     const best = Math.max(0, ...latest.map((o) => o.fits));
     // Nobody fits: no nudge. Nor does the next best stand in for one that is a coder, busy or nearly full.
@@ -6487,7 +6496,7 @@ export class Engine {
       return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`, this.isCold(chat) && `It is cold${reads}`].filter(Boolean).join('. ')}`;
     });
     return (
-      `[From the app] Not started yet. "${this.refFor(caller, others[0]!.chat)}" seems to know this already, ask it first:\n${lines.join('\n')}\n` +
+      `${heldFor(this.refFor(caller, others[0]!.chat))}${lines.join('\n')}\n` +
       `It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes${small}, make the same call again: it goes through now.`
     );
   }

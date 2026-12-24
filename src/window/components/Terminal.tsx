@@ -274,7 +274,7 @@ export function Tool({ t, run }: { t: ToolCall; run: Run }) {
   const quiet = t.status === 'ok' && (t.diffs.length > 0 || (onlyLooks(t.name) && lines > 2));
   return (
     <div className={`ln1 tool ${t.status}`}>
-      <span className="sign" title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished' }[t.status]}>
+      <span className="sign" title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished', held: 'Held back once by the app' }[t.status]}>
         ●
       </span>
       <div>
