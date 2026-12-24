@@ -23,7 +23,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
-import { changesFile, folderIn, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
+import { changesFile, folderIn, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
@@ -182,12 +182,15 @@ export const describeTool = (name: string, input: unknown): string => describe(n
 // In place of what is counted, while the first look at the open chats goes on (AppState.readsOpenChats).
 export const STILL_READING = 'Still reading the chats on this Mac';
 
-// What a permission request is for, after "wants to", and one that is no longer open.
-export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : tool === RING_GO_ON ? 'go on writing to other chats' : tool === MORE_AGENTS ? 'start more agents' : `use ${tool}`);
+// Stands in front of the command, so that a cut end cannot hide it.
+export const outsideOf = (tool: string, input: unknown): string => (leavesSandbox(tool, input) ? ' outside the sandbox' : '');
+// What a permission request is for, after "wants to", and one that is no longer open. Without its input for the heading of a
+// whole request, which has its own line for what leaves the sandbox (asksToo).
+export const wantsTo = (tool: string, input?: unknown): string => (isShell(tool) ? `run a command${outsideOf(tool, input)}` : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : tool === RING_GO_ON ? 'go on writing to other chats' : tool === MORE_AGENTS ? 'start more agents' : `use ${tool}`);
 // What the two buttons under it say.
 export const answersTo = (tool: string): { yes: string; no: string } => (tool === GO_ON || tool === RING_GO_ON ? { yes: 'Go on', no: 'No more messages' } : tool === MORE_AGENTS ? { yes: 'Go on', no: 'No more agents' } : { yes: 'Allow', no: 'Deny' });
 export const askedTo = (tool: string, input: unknown): string =>
-  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
+  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${isShell(tool) ? `run${outsideOf(tool, input) && `${outsideOf(tool, input)}:`}` : `use ${tool}:`} ${inputText(tool, input)}`;
 
 // The file that a request wants to change. Null also when the app does not know every field of it: then no name stands for it.
 export const fileOf = (tool: string, input: unknown): string | null => readRequest(tool, input).file;
@@ -903,7 +906,7 @@ export class Model {
     if (this.offline) return 'Not known: not connected to the engine';
     if (c.screenWaits) return `Needs you: ${asSettings(c.screenWaits)}`;
     if (c.asksTrust) return BEHIND;
-    if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
+    if (pending) return `Needs you: wants to ${wantsTo(pending.tool, pending.input)}`;
     if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
     const long = this.longStep(c);
     if (long) return long;

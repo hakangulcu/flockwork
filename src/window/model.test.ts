@@ -8,7 +8,7 @@ import { withSwarm } from './demo/swarm';
 import { needCards } from './home';
 import { areasOf } from './map/scene';
 import { sightOf } from './map/sight';
-import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, askedTo, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject, wantsTo } from './model';
 import { span } from '../shared/describe';
 import { sameWorkOf } from './sameWork';
 import { needsDetail } from './triage';
@@ -83,6 +83,12 @@ describe('open permission requests', () => {
     expect(info(s).doing).toBe(`Needs you: wants to ${wants}`);
     expect(open(openRequests(s, []))).toEqual([]);
   });
+});
+
+it('names a command by one name for both CLIs, and says before it that it leaves the sandbox, when the app was told', () => {
+  const free = { CommandLine: 'npm test', BypassSandbox: true };
+  expect([wantsTo('run_command', { CommandLine: 'npm test' }), wantsTo('run_command', free), wantsTo('run_command', null)]).toEqual(['run a command', 'run a command outside the sandbox', 'run a command']);
+  expect([askedTo('run_command', { CommandLine: 'npm test' }), askedTo('Bash', { command: 'npm test', dangerouslyDisableSandbox: true })]).toEqual(['Asked to run npm test', 'Asked to run outside the sandbox: npm test']);
 });
 
 describe('messages that wait for the next turn', () => {

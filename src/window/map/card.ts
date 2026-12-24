@@ -2,6 +2,7 @@
 // without them. The layout takes the fullest that has room; a card draws what fits in the height it got. Pure.
 // The numbers here and the lines of .chat in map.css go together.
 import type { Chat, Id } from '../../shared/protocol';
+import { leavesSandbox } from '../../shared/request';
 import { literal } from '../literal';
 import { Model, asksThere, fileOf, foundPlace, inputText, isWorking, shortPath, span, stepText, wantsTo, type Pending } from '../model';
 import { countsOf } from '../taskFold';
@@ -37,7 +38,7 @@ export function wordsOf(model: Model, c: Chat, drawn: boolean): Words {
   const since = c.step ? model.now - Date.parse(c.step.since) : 0;
   let text = saysOf(model, c, drawn);
   let time = rests !== null && model.now - rests >= 60_000 ? `${span(model.now - rests)} ago` : '';
-  if (p && want === 'permission') text = `Wants to ${pathOf(p) ? `change ${pathOf(p)!.split('/').at(-1)}` : wantsTo(p.tool)}`;
+  if (p && want === 'permission') text = `Wants to ${pathOf(p) ? `change ${pathOf(p)!.split('/').at(-1)}` : wantsTo(p.tool, p.input)}`;
   else if (asksThere(c)) [text, time] = [`Waits for your answer in ${foundPlace(c, 'its')}`, since >= 60_000 ? span(since) : ''];
   else if (isWorking(c) && since >= 60_000 && model.infoOf(c).doing === model.longStep(c)) {
     // The step whole, and its time apart.
@@ -87,7 +88,7 @@ export function formsOf(model: Model, c: Chat, open: boolean): Form[] {
   if (n && n <= NAMED) add(beside.lines, 'names');
   if (n > 1) add(beside.lines, 'count');
   add(w.lines, null);
-  add(1, null);
+  if (!p || !leavesSandbox(p.tool, p.input)) add(1, null); // one line would cut that it leaves the sandbox
   return forms;
 }
 export const formIn = (forms: readonly Form[], h: number): Form => forms.find((f) => f.h <= h) ?? forms.at(-1)!;

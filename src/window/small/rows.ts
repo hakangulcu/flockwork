@@ -7,7 +7,7 @@ import { cutTo } from '../../shared/text';
 import { countOf, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
-import { lowAccounts, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
+import { inOneLine, lowAccounts, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
 import { isWorking, STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';
 import type { Thing } from '../side/thing';
@@ -110,7 +110,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     return row(p, {
       key: w.key, is: w.is === 'waits' ? 'asks' : w.is, word, time, asks: w.card?.id,
       thing: w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id },
-      more: [w.offer ? `${w.offer.by}: ${w.offer.why}` : w.question, w.where && `It waits in ${w.where}. Answer it there.`],
+      more: [w.offer ? `${w.offer.by}: ${w.offer.why}` : inOneLine(w), w.where && `It waits in ${w.where}. Answer it there.`],
       says: [word.toLowerCase(), time],
     });
   };

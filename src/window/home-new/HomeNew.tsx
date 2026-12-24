@@ -20,7 +20,7 @@ import { useDraft } from '../state/drafts';
 import { OPENED, openedOnHome, openTerminal } from '../state/opened';
 import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
+import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
 import { LET_GO_ON } from '../night';
@@ -628,7 +628,8 @@ function Suggested({ offer, wide, starting, does }: { offer: Offer; wide: boolea
 function Asks({ p, w, wide, does }: { p: Piece; w: Asking; wide: boolean; does: Does }) {
   const { card } = w;
   // A question says itself what it is.
-  const what = card.kind === 'question' || card.trust ? w.who && `${w.who} asks` : w.who ? `${w.who} ${card.word[0]!.toLowerCase()}${card.word.slice(1)}` : card.word;
+  const word = (wide && card.head) || card.word;
+  const what = card.kind === 'question' || card.trust ? w.who && `${w.who} asks` : w.who ? `${w.who} ${word[0]!.toLowerCase()}${word.slice(1)}` : word;
   return (
     <>
       {what && (
@@ -807,7 +808,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
           <ul>
             {also.map(({ p, w }) => (
-              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={w.question} small={w.offer ? [w.offer.by, p.project.name].filter(Boolean).join(' · ') : small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
+              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={inOneLine(w)} small={w.offer ? [w.offer.by, p.project.name].filter(Boolean).join(' · ') : small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
             ))}
           </ul>
         </>
