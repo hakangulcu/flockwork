@@ -61,7 +61,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
   small: (
     <>
       <rect x="1.8" y="3" width="12.4" height="10" rx="1.6" />
-      <path d="M10 3h2.6a1.6 1.6 0 0 1 1.6 1.6v6.8a1.6 1.6 0 0 1-1.6 1.6H10Z" fill="currentColor" />
+      <rect x="8.4" y="8" width="3.8" height="3" rx="0.6" fill="currentColor" />
     </>
   ),
   side: (
