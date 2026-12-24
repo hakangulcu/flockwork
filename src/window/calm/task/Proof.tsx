@@ -6,7 +6,7 @@ import { Tool } from '../../components/Terminal';
 import { buildRows } from '../../rows';
 import type { Connection } from '../../state/client';
 import { when } from '../../trail';
-import { clockOf } from '../parts';
+import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import type { Is } from './words';
 
@@ -37,7 +37,7 @@ export function useDetail(conn: Connection, of: TrailOf | undefined, trail: Trai
     );
     return () => void (gone = true);
   }, [conn, of, key]);
-  return { got, error: rows || !trail ? error : 'The app has no lines of it.' };
+  return { got: key ? got : null, error: rows || !trail ? error : 'The app has no lines of it.' }; // the effect forgets it only after a drawing
 }
 
 export function Proof({ r, at, step, is, more, warn, code, end, children }: { r: Read; at: string; step: string; is?: Is; more?: ReactNode; warn?: string; code?: boolean; end?: ReactNode; children: ReactNode }) {
@@ -46,7 +46,7 @@ export function Proof({ r, at, step, is, more, warn, code, end, children }: { r:
     <div className="t-claim">
       <button className="c-row" aria-expanded={open} title={open ? 'Less' : 'What this rests on'} onClick={() => setOpen(!open)}>
         <time className="c-time" dateTime={at} title={when(at)}>
-          {clockOf(at)}
+          {whenOf(at)}
         </time>
         <div className="t-line">
           {is && <Mark is={is} />}
