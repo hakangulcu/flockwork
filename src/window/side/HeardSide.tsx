@@ -48,7 +48,7 @@ interface Shows {
 export function HeardSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { kind: 'heard' }> }) {
   const { model } = s;
   const ask = s.heard.now;
-  const stands = useSyncExternalStore(ask.subscribe, ask.get);
+  const stands = useSyncExternalStore(ask.subscribe, ask.get, ask.get);
   const n = stands && sameOf(stands.of, thing.of) ? stands : fresh(thing.of);
   const h2 = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);

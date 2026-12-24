@@ -191,7 +191,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
   const heard = useMemo(() => new HeardNow(conn), [conn]);
-  const onMapNow = useSyncExternalStore(heard.subscribe, heard.getMap);
+  const onMapNow = useSyncExternalStore(heard.subscribe, heard.getMap, heard.getMap);
   const litOn = useRef<string | null>(null); // the project where the question stands: on another page it waits
   const { lit } = side;
   useLayoutEffect(() => {
