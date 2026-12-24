@@ -13,10 +13,12 @@ const [id = 'ridge-loop', back] = process.argv.slice(2);
 const route = routeOf(trailOf(id));
 if (back) route.points.reverse();
 
+const last = route.points.length - 1;
+const at = (n) => (Math.floor(n / last) % 2 ? last - (n % last) : n % last); // up to the last point, and down again
 let checked = 0;
 await untilDark((n) => {
-  const [here, next] = [route.points[n % route.points.length], route.points[(n + 1) % route.points.length]];
-  if (!(kmBetween(here, next) < 5) || !tileOf(here, 14)) throw new Error(`The way ends at point ${n % route.points.length}`);
+  const [here, next] = [route.points[at(n)], route.points[at(n + 1)]];
+  if (!(kmBetween(here, next) < 3) || !tileOf(here, 14)) throw new Error(`The way ends at point ${at(n)}`);
   checked++;
 });
 for (let left = back ? 1 : route.points.length; left > 0; left--) await second(); // the way home

@@ -12,6 +12,7 @@ import { BrakeHit, type Brake } from '../real/brake.js';
 import type { Processes } from '../real/processes.js';
 import type { Repo } from '../real/repos.js';
 import { messageOf, stopChats } from '../real/runner.js';
+import type { Given } from './check.js';
 import { Scenes, type SceneEvent } from './scenes.js';
 import { chatIn, providerOf, type Facts, type PlannedChat, type Show, type Slot, type Step } from './show.js';
 
@@ -63,8 +64,10 @@ export class Conductor implements Facts {
   readonly notStopped: string[] = [];
   readonly forced: string[] = []; // what only a signal ended
   readonly tasks = new Map<string, Task>();
-  private readonly ids = new Map<string, Id>(); // of the chats, by name
-  private readonly heads = new Map<string, string>(); // where each branch began
+  readonly given: Given[] = []; // what the script wrote to the chats
+  haltedAt: string | null = null;
+  readonly ids = new Map<string, Id>(); // of the chats, by name
+  readonly heads = new Map<string, string>(); // where each branch began
   private readonly clean = new Set<string>(); // the tasks whose work is committed, all of it
   private readonly counts = new Map<string, number>(); // of commits
   private readonly done = new Set<string>(); // merged
@@ -125,6 +128,7 @@ export class Conductor implements Facts {
   halt(why: string): Promise<void> {
     if (!this.halted) {
       this.halted = why;
+      this.haltedAt = new Date().toISOString();
       this.deps.say(`\n${why}. All chats are being stopped.`);
       this.closeTerminal();
       this.stopping = stopChats(this.deps, () => this.opening, () => this.engineGone).then(({ notStopped, forced }) => {
@@ -283,7 +287,9 @@ export class Conductor implements Facts {
   private give(id: string, to: string, turns: number, text: string): void {
     this.deps.brake.take({ id, turns });
     this.spoken.set(to, Date.now());
-    this.deps.link.send({ type: 'send', chatId: this.ids.get(to)!, text }).catch((err: unknown) => {
+    const chatId = this.ids.get(to)!;
+    this.given.push({ chat: to, chatId, text, at: new Date().toISOString() });
+    this.deps.link.send({ type: 'send', chatId, text }).catch((err: unknown) => {
       if (this.halted) return;
       this.notes.push(`"${to}" did not get its message: ${messageOf(err)}`);
       this.deps.say(`  ${this.notes.at(-1)}`);
@@ -551,7 +557,8 @@ export class Conductor implements Facts {
     this.looking = true;
     const all = [...this.tasks].map(async ([key, task]) => {
       const cwd = task.worktreePath!;
-      const coder = this.deps.show.chats.find((c) => c.task === key && c.coder)!;
+      const coder = this.deps.show.chats.find((c) => c.task === key && c.coder);
+      if (!coder) return; // nobody writes in this task
       const commits = (await run('git', ['log', '--reverse', '--first-parent', '--format=%H%x09%cI%x09%s', `${this.heads.get(key)}..HEAD`], { cwd })).stdout.split('\n').filter(Boolean);
       for (const c of commits) {
         const [hash, at, subject] = c.split('\t') as [string, string, string];

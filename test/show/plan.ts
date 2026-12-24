@@ -244,5 +244,5 @@ export const SHOP: Show = {
   time: { real: 'about 5 minutes after the trust questions', fake: 'about 3 minutes' },
   ordersOf,
   fakes: (names, forgets) => fakeOrders(names, forgets),
-  note: 'You can now send back single items of an order within 30 days and get back what you paid for them. The shipping is paid back when you send back everything.',
+  notes: ['You can now send back single items of an order within 30 days and get back what you paid for them. The shipping is paid back when you send back everything.'],
 };

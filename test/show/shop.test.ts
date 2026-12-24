@@ -1,4 +1,4 @@
-// The invented shop of the show run: its repositories are sound, and the solutions laid over them do what their tasks ask.
+// The invented projects of both shows: their repositories are sound, and the solutions laid over them do what their tasks ask.
 import { execFile } from 'node:child_process';
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -30,6 +30,10 @@ describe.each([
   ['shop-api', ['partial-refunds', 'faster-search']],
   ['web-shop', ['order-page-returns']],
   ['help-centre', ['help-page']],
+  ['mosstrail', ['faster-trail-search', 'offline-maps-first', 'offline-maps', 'share-a-route']],
+  ['suppershelf', ['use-it-first']],
+  ['starporch', ['planets-tonight']],
+  ['joglark', []],
 ])('%s', (repo, solutions) => {
   it('has green tests, and more of them with each solution', async () => {
     const before = await testsOf(copy(repo));
@@ -47,8 +51,11 @@ it('the faster search is at least ten times faster', async () => {
   expect(await each(copy('shop-api', 'faster-search'))).toBeLessThan(before / 10);
 });
 
-it('both solutions of shop-api merge into main one after the other', async () => {
-  const dir = copy('shop-api');
+it.each([
+  ['shop-api', ['partial-refunds', 'faster-search']],
+  ['mosstrail', ['faster-trail-search', 'offline-maps', 'share-a-route']],
+])('the solutions of %s merge into main one after the other', async (repo, solutions) => {
+  const dir = copy(repo);
   const git = (...args: string[]) => run('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir });
   const commit = async (what: string) => {
     await git('add', '-A');
@@ -56,13 +63,12 @@ it('both solutions of shop-api merge into main one after the other', async () =>
   };
   await git('init', '-q', '-b', 'main');
   await commit('The shop');
-  for (const key of ['partial-refunds', 'faster-search']) {
+  for (const key of solutions) {
     await git('switch', '-qc', key, 'main');
     lay(key, dir);
     await commit(key);
   }
   await git('switch', '-q', 'main');
-  await git('merge', '-q', '--no-ff', '--no-edit', 'partial-refunds');
-  await git('merge', '-q', '--no-ff', '--no-edit', 'faster-search'); // rejects at a conflict
-  expect(await testsOf(dir)).toBeGreaterThan(await testsOf(copy('shop-api', 'partial-refunds')));
+  for (const key of solutions) await git('merge', '-q', '--no-ff', '--no-edit', key); // rejects at a conflict
+  expect(await testsOf(dir)).toBeGreaterThan(await testsOf(copy(repo, solutions[0]!)));
 });

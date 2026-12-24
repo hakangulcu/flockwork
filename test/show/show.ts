@@ -77,6 +77,6 @@ export interface Show {
   ordersOf(names: Names): Record<string, { text: string; turns: number }>;
   files?(names: Names, repo: string): Record<string, string>; // more files of a repository
   fakes(names: Names, forgets: boolean): Record<string, FakeOrder>;
-  note: string; // what the chat on the local model answers in the rehearsal
+  notes: string[]; // what the chat on the local model answers in the rehearsal, one after the other
 }
 export const chatIn = (show: Show, name: string): PlannedChat | undefined => show.chats.find((c) => c.name === name);

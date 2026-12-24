@@ -40,7 +40,8 @@ const short = (text: string): string => (squash(text).length > 90 ? `${squash(te
 // How the app puts a question into a turn that goes on. Left there, it comes again as a turn of its own.
 const IN_TURN = 'This question came in the middle of your turn';
 
-export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]): Fault[] {
+// masterOf: whom the script itself put above a chat; a call of open_chat in the files says it of all others.
+export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[], masterOf = (chat: string): Id | undefined => sent.find((x) => x.order.to === CHATS.find((c) => c.name === chat)?.master)?.chatId): Fault[] {
   const faults: Fault[] = [];
   // What the app had no time to show before a stop is no fault of its own. What it shows twice or in a wrong place is.
   const cutOff = truth.stopped ? Date.parse(truth.stopped) - JUST_BEFORE_MS : Infinity;
@@ -99,9 +100,9 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       }
       if (!chat || !now) continue;
       const caller = callerOf(s);
-      const master = CHATS.find((c) => !chat.found && c.name === chat.name)?.master;
+      const master = chat.found ? undefined : masterOf(chat.name);
       const opener = opens.find((o) => o.id === id)?.by;
-      const parent = caller ? chatOf(caller) : opener ? opener : master ? sent.find((x) => x.order.to === master)?.chatId : null;
+      const parent = caller ? chatOf(caller) : (opener ?? master ?? null);
       if (chat.parentId !== (parent ?? null)) {
         add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, ${caller || opener ? 'the files' : 'the plan'} under ${parent ? `"${nameOf(parent)}"${caller ? ', whose command started it' : ''}` : 'nobody'}. ${proof}`);
       }

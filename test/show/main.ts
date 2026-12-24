@@ -10,16 +10,17 @@ import { probeLocalEndpoint } from '../../src/engine/adapters/local.js';
 import { inTempFolder } from '../../src/engine/repos.js';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, DEFAULT_OLLAMA_CONCURRENT, DEFAULT_OLLAMA_URL } from '../../src/shared/local.js';
 import type { Account } from '../../src/shared/protocol.js';
-import { Seen, TestApp, WindowLink } from '../real/app.js';
+import { openWindow, Seen, TestApp, WindowLink } from '../real/app.js';
 import { Brake } from '../real/brake.js';
 import { answerTrust, makeFakeMac, type FakeMac } from '../real/fake.js';
 import { type FileSession } from '../real/files.js';
 import { makeLimitedAccount } from '../real/limit.js';
 import { accountsIn, cheapest, LOOKS, readSessions, rootIn, settled, shares, terminalEnv, typedYes, usable, WORKS, type Listed } from '../real/main.js';
 import { Processes } from '../real/processes.js';
-import { accountTable, leftOnDisk, localTime, modelsOf, modelTable, table } from '../real/report.js';
+import { accountTable, faultLine, leftOnDisk, localTime, modelsOf, modelTable, table } from '../real/report.js';
 import { firstCommit, type Repo } from '../real/repos.js';
 import { messageOf } from '../real/runner.js';
+import { checkShow } from './check.js';
 import { Conductor } from './conductor.js';
 import { localTurns, serveOllama } from './fake.js';
 import { FLOCK } from './flock.js';
@@ -83,7 +84,7 @@ export async function main(argv: string[]): Promise<number> {
   if (fs.existsSync(given) && fs.readdirSync(given).some((x) => x !== 'limited-account' && x !== 'local-account')) throw new Error(`${given} is not empty: name a new folder.`);
   fs.mkdirSync(given, { recursive: true });
   const dir = fs.realpathSync(given);
-  const mac: FakeMac | null = values.fake ? makeFakeMac(dir, ['Claude Work', 'Claude Personal'], { turns: localTurns(values.local!, show.note) }) : null;
+  const mac: FakeMac | null = values.fake ? makeFakeMac(dir, ['Claude Work', 'Claude Personal'], { turns: localTurns(values.local!, show.notes) }) : null;
   const home = mac?.home ?? os.homedir();
   if (inTempFolder(dir, home)) throw new Error(`${dir} is a temporary folder: the app shows no outside chats that work in one. Name a folder in your home.`);
   const listed = accountsIn(mac?.accountsFile ?? path.resolve(values.accounts!), home);
@@ -184,8 +185,14 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     await conductor.run();
     await settled(seen);
 
-    /* the end of all that it started */
+    /* the check: does the window say what the files of the CLIs and git say? */
+    if (!app.ready) await app.startEngine();
+    const window = await openWindow(app, (c) => own(c.cwd));
+    for (const c of window.state.removedChats) if (own(c.cwd)) window.transcripts.set(c.id, seen.rows.get(c.id) ?? []);
     const sessions = read();
+    const checked = checkShow(show, { sessions, accounts: new Map(Object.values(accounts).map((a) => [rootOf(a as Listed), a])), stopped: conductor.haltedAt, cut: new Set() }, seen, window, conductor, !!mac);
+
+    /* the end of all that it started */
     stopUser();
     link.close();
     processes.look();
@@ -213,6 +220,8 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
       table([['Scene', 'Seen', ''], ...scenes.map(({ id, why }) => [show.scenes[id]!, why.length ? 'NO' : 'yes', why.join('; ')])]),
       steps.length ? `Steps that a chat left out:\n${steps.join('\n')}` : 'No chat left out a step.',
       ...[...conductor.notMerged].map(([key, why]) => `Not merged: ${key}, as ${why}.`),
+      checked.faults.length ? `The app and the files DO NOT AGREE in ${checked.faults.length} things:\n${checked.faults.map(faultLine).join('\n')}` : `The app showed what the files of the CLIs and git say.`,
+      `Compared: ${checked.compared}`,
       ...(conductor.notes.length ? [conductor.notes.join('\n')] : []),
       accountTable(Object.values(accounts).map((a) => ({ name: a.name, sessions: sessions.filter((s) => s.root === rootOf(a as Listed)), limits: limitsOf(a) }))),
       modelTable(answered),
@@ -221,8 +230,9 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     ].join('\n\n');
     fs.writeFileSync(path.join(dir, 'report.txt'), `${report}\n`);
     fs.writeFileSync(path.join(dir, 'scenes.json'), `${JSON.stringify({ startedAt: conductor.scenes.startedAt, events: conductor.scenes.events }, null, 2)}\n`);
-    say(`\n${report}\n\nThis report: ${dir}/report.txt\nThe scenes, with their times: ${dir}/scenes.json`);
-    return conductor.halted || ended.length || answered.some((m) => m.other) || scenes.some((s) => s.why.length) ? 1 : 0;
+    fs.writeFileSync(path.join(dir, 'check.json'), `${JSON.stringify(checked, null, 2)}\n`);
+    say(`\n${report}\n\nThis report: ${dir}/report.txt\nThe scenes, with their times: ${dir}/scenes.json\nThe check: ${dir}/check.json`);
+    return conductor.halted || checked.faults.length || ended.length || answered.some((m) => m.other) || scenes.some((s) => s.why.length) ? 1 : 0;
   } finally {
     process.off('SIGINT', interrupted);
     stopUser();

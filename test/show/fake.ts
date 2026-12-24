@@ -307,13 +307,14 @@ Keep the tone of STYLE.md. Ask "Code guide" how many days customers have and wha
   return orders;
 }
 
-// "Small jobs" runs without a screen (fake-claude.mjs), where each message has a list of what comes: always the note of its show.
-export const localTurns = (model: string, note: string) =>
-  Array.from({ length: 3 }, () => [
+// A chat on the local model runs without a screen (fake-claude.mjs), where each message has a list of what comes: the notes of its
+// show, and the last one again.
+export const localTurns = (model: string, notes: string[]) =>
+  [...notes, ...Array.from({ length: 3 }, () => notes.at(-1)!)].map((text) => [
     { echo: true },
     { sleep: 5_000 },
-    { out: { type: 'assistant', parent_tool_use_id: null, message: { model, content: [{ type: 'text', text: note }] } } },
-    { out: { type: 'result', subtype: 'success', is_error: false, result: note, total_cost_usd: 0, usage: { input_tokens: 900, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 65_536 } } } },
+    { out: { type: 'assistant', parent_tool_use_id: null, message: { model, content: [{ type: 'text', text }] } } },
+    { out: { type: 'result', subtype: 'success', is_error: false, result: text, total_cost_usd: 0, usage: { input_tokens: 900, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 65_536 } } } },
   ]);
 
 // What the app asks an Ollama: which models it has, and which are loaded.

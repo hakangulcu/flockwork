@@ -34,7 +34,7 @@ export interface Part {
 
 export interface Script {
   chats: PlannedChat[];
-  parts: Record<string, Part>; // "Maps coder, part 1"; an order by the script has the name of its chat
+  parts: Record<string, Part>; // "Maps implementer, part 1"; an order by the script has the name of its chat
   answers: { question: string; reads: string[]; says: string }[]; // in the rehearsal, to the questions that need no plan
   planOf(part: string): { file: string; solution: string } | null; // where the steps of a chat stand that another one opens
 }
@@ -67,7 +67,8 @@ function stepText(s: Script, names: Names, by: PlannedChat, step: Do, plan: { fi
       by.slot === 'gemini'
         ? 'with invoke_subagent, each with TypeName "self". The Role is the name in quotes, the Prompt is all that stands behind it'
         : `in one step, each a call of Agent with subagent_type "${writes ? 'general-purpose' : 'Explore'}", model "haiku" and run_in_background false. The description is the name in quotes, the prompt is all that stands behind it`;
-    return `Start these ${step.agents.length} subagents side by side ${how}, word for word:\n${step.agents.map((j) => `   - "${j.name}": ${jobText(j, plan?.file)}`).join('\n')}\n   Wait until all of them have answered.`;
+    const [n, each] = [step.agents.length, step.agents.length > 1];
+    return `Start ${each ? `these ${n} subagents side by side` : 'this subagent'} ${each ? how : how.replace('in one step, each', 'with').replace(', each with', ' and')}, word for word:\n${step.agents.map((j) => `   - "${j.name}": ${jobText(j, plan?.file)}`).join('\n')}\n   Wait until ${each ? 'all of them have' : 'it has'} answered.`;
   }
   if ('write' in step) return `Write the file ${step.write} with exactly the text under "${step.write}" below.`;
   if ('run' in step) return `Run "${step.run}".`;
@@ -87,7 +88,7 @@ export const ordersIn = (s: Script, names: Names): Record<string, { text: string
   Object.fromEntries(
     Object.entries(s.parts)
       .filter(([, p]) => p.first)
-      .map(([key, p]) => [p.chat, { text: `${p.first}\n${p.about ? `${p.about} ` : ''}Do these steps in this order, one after the other, and nothing else:\n${stepsText(s, names, key)}`, turns: p.turns ?? 1 }]),
+      .map(([key, p]) => [p.chat, { text: !p.does.length ? p.first! : `${p.first}\n${p.about ? `${p.about} ` : ''}Do these steps in this order, one after the other, and nothing else:\n${stepsText(s, names, key)}`, turns: p.turns ?? 1 }]),
   );
 
 // The files with the steps of the chats that a lead opens.
