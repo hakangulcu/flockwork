@@ -54,6 +54,8 @@ import {
   type PullPlan,
   type PullRequest,
   type PullState,
+  type HeardTell,
+  type HeardTold,
   type Id,
   type ImageRef,
   type LimitWindow,
@@ -83,6 +85,7 @@ import {
   type Effort,
   type OutsideText,
 } from '../shared/protocol.js';
+import { correction } from '../shared/correction.js';
 import { AgentTree } from './agents.js';
 import { EndedAgents } from './ended-agents.js';
 import { LastCommand } from './last-command.js';
@@ -211,6 +214,7 @@ import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork,
 import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, type Pushed, type Seen } from './github.js';
 import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
+import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { Mixes } from './mix.js';
@@ -358,6 +362,7 @@ export interface Delivery {
   about?: AskRec[]; // news on these asks of the chat's own: their target gives no sign
   shown?: boolean; // the transcript has it already, from a try before
   shell?: boolean; // what the user's own shell command printed: always restored, its transcript has it already, and it asks for nothing
+  quiet?: boolean; // the user's correction (tell_heard) to a chat that he did not tick: no turn starts for it, whatever ends
 }
 
 // Asks a chat could not answer when its turn ended: an ask it made in that turn was still open. The turn which that
@@ -668,6 +673,8 @@ export class Engine {
   private readonly mixes: Mixes;
   private readonly meanwhile: MeanwhileWatch | null;
   private readonly search: ChatSearcher;
+  private readonly whoHeard: WhoHeardIt;
+  private correcting: Promise<unknown> = Promise.resolve(); // one press after the other: the second finds what the first sent
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
   private readonly tally: Tally; // what each chat and task used, and whether it moves
@@ -1064,6 +1071,17 @@ export class Engine {
     this.onEvent((event) => this.sameWork.saw(event));
     // Of all accounts, also those kept separate: only the user searches.
     this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].map((c) => c.id), log: (line) => this.log(line) });
+    this.whoHeard = new WhoHeardIt({
+      store: this.store,
+      ownServer: MCP_SERVER_NAME,
+      chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+      onMap: (id) => this.chats.has(id),
+      chats: () => [...this.removed.values(), ...this.chats.values()],
+      task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
+      worktreesOf: (task) => this.worktreesOf(task),
+      isOver: (task) => (task.merged ? 'merged' : task.status === 'done' ? 'finished' : task.status === 'open' && task.coderChatId && !this.coderBusy(task) && !lookersOf(task, this.lookSource()).length ? 'ready' : null),
+      tell: (id) => this.wayTo(id),
+    });
     this.finder = new ChatFinder(
       {
         home: this.home,
@@ -1347,7 +1365,7 @@ export class Engine {
     for (const chat of this.chats.values()) {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
-      if (chat.asksTrust) for (const d of queue) d.restored = !!d.shell; // his Trust sends it, as before the end; what his command printed starts no turn
+      if (chat.asksTrust) for (const d of queue) d.restored = !!d.shell || !!d.quiet; // his Trust sends it, as before the end; what his command printed starts no turn, nor does a correction
       if (queue.length) this.runtime(chat.id).queue = queue;
       const passed = queue.length ? this.store.messagesPassed(chat.id) : null;
       for (const d of queue) {
@@ -4593,8 +4611,9 @@ export class Engine {
         this.setMessageStatus(d.messageId, 'queued');
         if (d.messageId) r.shown.add(d.messageId);
       }
-      r.queue.unshift(...unread.filter((d) => d.from === 'user' && !d.shell));
-      r.queue.push(...unread.filter((d) => d.from !== 'user' || d.shell).map((d) => ({ ...d, restored: true })));
+      const starts = (d: Delivery) => d.from === 'user' && !d.shell && !d.quiet;
+      r.queue.unshift(...unread.filter(starts));
+      r.queue.push(...unread.filter((d) => !starts(d)).map((d) => ({ ...d, restored: true })));
       this.restore(target); // also what its calls held, or what it had not begun to work on
       // The next turn may be about something else: what this one was told ends here. The caller knows.
       this.replyToTells(target, r, { why }, new Set([caller.id]));
@@ -5425,7 +5444,7 @@ export class Engine {
     if (this.stricter.holds(chat, r.proc, i >= 0, this.atWork(r)) || i < 0) return;
     if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
-    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
+    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !d.quiet && !slashName(d.text) && !r.failed.has(d.messageId));
     if (i < 0) i = command;
     const [next] = r.queue.splice(i, 1);
     this.startTurn(this.chat(chatId), r, next!);
@@ -5445,7 +5464,7 @@ export class Engine {
         : m.text;
       const images = m.images && this.storedImages(m.images);
       const answerTo = needs.find((a) => a.answer === m.id); // a job goes on once it is read
-      return [{ text, from: m.from, waiter: null, messageId: m.id, restored: true, ...(answerTo ? { answerTo } : {}), ...(m.byApp ? { byApp: true } : {}), ...(m.kind === 'shell' ? { shell: true } : {}), ...(images ? { images } : {}) }];
+      return [{ text, from: m.from, waiter: null, messageId: m.id, restored: true, ...(answerTo ? { answerTo } : {}), ...(m.byApp ? { byApp: true } : {}), ...(m.kind === 'shell' ? { shell: true } : {}), ...(m.corrects !== undefined ? { quiet: true } : {}), ...(images ? { images } : {}) }];
     });
   }
 
@@ -8485,7 +8504,7 @@ export class Engine {
     this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
   }
 
-  private async userSend(chat: Chat, text: string, pasted: { mimeType: string; data: string }[] = [], outside?: OutsideText): Promise<void> {
+  private async userSend(chat: Chat, text: string, pasted: { mimeType: string; data: string }[] = [], outside?: OutsideText, corrects?: string): Promise<void> {
     if (await this.stillOpenElsewhere(chat)) {
       throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
     }
@@ -8528,8 +8547,8 @@ export class Engine {
     this.atLimit.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!this.takesMore(chat.id, r) || !!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
-    const d = this.fromUser(chat, text, images, outside);
+    const waits = !!r.proc && ((r.inTurn && (!this.takesMore(chat.id, r) || !!command || r.queue.some((q) => q.from === 'user' && !q.shell && !q.quiet && !slashName(q.text)))) || r.interrupting);
+    const d = this.fromUser(chat, text, images, outside, corrects);
     if (!r.proc) {
       if (waited) r.queue.push(d); // after the cut turn and what else waited, in the order it came
       else this.queueUser(r, d); // the user's message goes first, once the process runs
@@ -8555,14 +8574,81 @@ export class Engine {
   }
 
   // Keeps what the user wrote to a chat. outside: he put text from outside into it.
-  private fromUser(chat: Chat, text: string, images?: Delivery['images'], outside?: OutsideText): Delivery {
-    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}), ...(outside ? { readOutside: outside } : {}) });
-    const parent = chat.parentId ? this.chats.get(chat.parentId) : undefined;
+  // corrects: it goes to the chats that he chose (tell_heard), so its master does not read of it here.
+  private fromUser(chat: Chat, text: string, images?: Delivery['images'], outside?: OutsideText, corrects?: string): Delivery {
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', ...(images ? { images: images.refs } : {}), ...(outside ? { readOutside: outside } : {}), ...(corrects !== undefined ? { corrects } : {}) });
+    const parent = chat.parentId && corrects === undefined ? this.chats.get(chat.parentId) : undefined;
     if (parent && !parent.found && this.visiblePeer(parent.accountId, chat)) {
       // Its master reads this on its next turn, without being woken.
       this.newMessage({ from: 'app', to: parent.id, kind: 'note', replyTo: message.id, text: `The user wrote to your chat "${chat.name}": ${text}`, status: 'queued', ...(outside ? { readOutside: outside } : {}) });
     }
     return { text, from: 'user', waiter: null, messageId: message.id, images };
+  }
+
+  // What a correction of the user would do with this chat now (tell_heard).
+  private wayTo(id: Id): HeardTell {
+    const chat = this.chats.get(id) ?? this.removed.get(id);
+    if (!chat) return { how: 'not', why: 'It is not in the app any more.', code: 'removed' };
+    const gone = this.doneText(chat);
+    if (gone) {
+      const code = this.removed.has(id) ? (chat.leftAt && !chat.removedAt ? 'left' : 'removed') : chat.found ? 'shown' : this.tasks.get(chat.taskId!)?.status === 'done' ? 'task_done' : 'task_ends';
+      return { how: 'not', why: gone, code };
+    }
+    if (chat.openElsewhere) return { how: 'next', why: 'It is open outside the app, where this does not reach it: it reads it with its next turn here.', code: 'elsewhere' };
+    const r = this.runtime(id);
+    // As the messages of chats do it: not past the user's own words that still wait there, and never as the answer to a question.
+    if (this.goesIn(id, r) && !r.queue.some((q) => q.from === 'user')) return { how: 'now' };
+    const rests = !this.atWork(r) && !r.userQuestions.size && !r.starting && !r.interrupting && !this.heldByMerge(chat) && !this.waitsThere(chat) && r.queue.every((d) => d.restored);
+    return { how: 'next', ...(rests ? { rests } : {}) };
+  }
+
+  // The user's press in the window: his correction, to the chats that he chose. A chat that rests is not woken, unless he ticked it.
+  private async tellHeard({ of, text, to }: Extract<WindowCommand, { type: 'tell_heard' }>): Promise<HeardTold> {
+    if (!text.trim()) throw new Error('Write what they should know.');
+    if (!to.length) throw new Error('Choose the chats that should get it.');
+    const { byUser, outside } = await this.whoHeard.whose(of);
+    const whole = correction(of.text, byUser, text);
+    const chats: HeardTold['chats'] = [];
+    for (const { chatId, start } of new Map(to.map((t) => [t.chatId, t])).values()) {
+      try {
+        chats.push({ chatId, ...(await this.correct(chatId, whole, of.text, start === true, outside)) });
+      } catch (err) {
+        chats.push({ chatId, did: 'not', why: err instanceof Error ? err.message : String(err), code: 'failed' }); // the others get theirs
+      }
+    }
+    return { chats };
+  }
+
+  private async correct(id: Id, text: string, corrects: string, start: boolean, outside?: OutsideText): Promise<Omit<HeardTold['chats'][number], 'chatId'>> {
+    const now = this.wayTo(id);
+    const why = now.why ? { why: now.why, code: now.code } : {};
+    if (now.how === 'not') return { did: 'not', ...why };
+    const chat = this.chat(id);
+    const r = this.runtime(id);
+    const wakes = start && !!now.rests;
+    const before = toldBefore(this.store, id, corrects, text);
+    if (before && !(wakes && before.status === 'queued')) return { did: 'before' };
+    if (wakes) {
+      // The same that still waited there goes with this one: the chat reads it once.
+      const waited = r.queue.filter((d) => before && d.messageId === before.id);
+      r.queue = r.queue.filter((d) => !waited.includes(d));
+      if (before) this.setMessageStatus(before.id, 'dropped', 'Sent again, to start a turn.');
+      try {
+        await this.userSend(chat, text, [], outside, corrects);
+      } catch (err) {
+        if (before) this.setMessageStatus(before.id, 'queued', '');
+        r.queue.unshift(...waited);
+        throw err;
+      }
+      return { did: 'started' };
+    }
+    const d: Delivery = { ...this.fromUser(chat, text, undefined, outside, corrects), quiet: true };
+    if (now.how === 'now' && this.sendInto(chat, d)) {
+      this.readNow([d]);
+      return { did: 'now' };
+    }
+    this.keep(chat, d);
+    return { did: 'next', ...why };
   }
 
   // A note as the chat reads it. What the user wrote to a chat it manages is a quote there: the chat's own order stands right
@@ -10174,6 +10260,15 @@ export class Engine {
         );
       case 'search_chats':
         return this.search.search(cmd.text, from);
+      case 'who_heard':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.whoHeard.ask(cmd.of, cmd.whole === true, from);
+      case 'tell_heard': {
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        const told = this.correcting.then(() => this.tellHeard(cmd));
+        this.correcting = told.catch(() => {});
+        return told;
+      }
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);

@@ -235,6 +235,19 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 The index is made in the background after an update, in some seconds; until then the search says how many chats it still has to read.
 
+## Who heard this?
+
+For a sentence of anybody in any chat the app can say who has it since then, and take your correction to them. So far the engine answers this and no page of the window asks it; `--demo` has a rule that went from one chat to others.
+
+- **Has it**: the words stand in a message that the chat got, in what it wrote, or in what it put into a file, after the moment they were said. The answer names the first such place and the message that brought them. The words are compared as they stand, without regard to case, accents, spaces and typographic signs. No model is asked, so the same thing in other words is not found this way.
+- **May have it**: the words are not there, but the chat got a message, an order or an answer from one that has them or may have them, after that one got them. The answer names from whom. More the app does not know, and it does not say more.
+- **Parts that tell something**: numbers with their word (`14 days`), names in code, paths, words in quotes, names. The answer says in how many chats each stands, and you can ask with one of them. That finds more than a whole sentence, which chats seldom pass on word for word. A correction quotes the whole sentence all the same.
+- **Agents** count under their chat, also agents of agents. Chats on a local model, finished ones and removed ones count as far as the app still has their lines.
+- **Work that is done**: tasks that are merged, finished or ready whose edits hold the words, with the files, also when a later edit took them out again; and tasks where a chat that has or may have them changed files afterwards. What a command wrote into a file is not seen, and not what a chat only read in one.
+- It always says how many chats and lines it looked at, never that nobody knows it. The first answer comes at once and may not be all of it; it says how many chats are left to read. Asking sends nothing, wakes nobody and marks nothing.
+- **Tell them**: you write the correction once and choose the chats. Each gets your words whole, with one line in front that quotes what they correct. A chat at work reads it in its running turn when it can. A chat that rests is **not** started: it reads it in front of its next turn, unless you tick it. Before you press, the answer says which of these it will be for each chat, and afterwards what it was. The same correction reaches a chat once, however often you press. A chat that is gone does not get it, and the answer says why.
+- Only you can ask and tell, in the window. No chat has a tool for it.
+
 ## Keyboard shortcuts
 
 They are never captured inside text fields, dialogs or a CLI's own screen, except `Cmd+B`, which works everywhere.
