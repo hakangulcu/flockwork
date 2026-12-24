@@ -19,6 +19,7 @@ import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
 import { demoMix, demoMixDoes } from './mix';
+import { toldOf } from './meanwhile-day';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
 
@@ -466,6 +467,13 @@ export class DemoEngine implements Connection {
       case 'give_pull':
         this.emit({ type: 'task', task: { ...this.app.tasks.find((k) => k.id === body.taskId)!, pullGiven: Object.fromEntries(body.comments.map((key) => [wordsKey(key), new Date().toISOString()])) } });
         return null;
+      case 'get_meanwhile':
+        return this.app.tasks.find((k) => k.id === body.taskId)?.meanwhile ?? null;
+      case 'tell_meanwhile': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId)!;
+        this.emit({ type: 'task', task: { ...t, meanwhile: t.meanwhile && toldOf(t.meanwhile, body.key, body.chatId, new Date().toISOString()) } });
+        return null;
+      }
       case 'open_pull': {
         const m = this.merge(body.taskId);
         const t = this.app.tasks.find((k) => k.id === body.taskId)!;
