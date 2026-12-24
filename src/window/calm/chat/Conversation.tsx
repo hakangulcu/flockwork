@@ -5,15 +5,18 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 import { nameOf } from '../../../shared/says';
 import type { Chat, Id } from '../../../shared/protocol';
 import { workingAgents } from '../../agents';
+import { askedWith } from '../../heard';
 import { firstSentence, preview } from '../../markdown';
 import { appWords, readIncoming } from '../../exchanges';
 import { awaitsAnswer, isRunning, shortPath, type Model } from '../../model';
 import { buildRows } from '../../rows';
 import { alone, sayOf, seqOf, type Steps } from '../../steps';
 import { FirstMessage, Img, Long, ShellRow, setUnfolded, useUnfolded, isUnfolded, type Run } from '../../components/chat';
+import { AskWho, markedIn } from '../../components/AskWho';
 import { Gap, useLines } from '../../components/Gap';
 import { Icon } from '../../components/icons';
 import { Markdown } from '../../components/Markdown';
+import { Button } from '../../components/parts';
 import { StepRow, namesOf, opened } from '../../components/Talk';
 import { TrailButton } from '../../components/TrailButton';
 import { Transcript } from '../../components/Transcript';
@@ -24,8 +27,8 @@ import { clockOf } from '../parts';
 import { lastOrder, storyOf, type Did, type StoryRow } from './story';
 import './chat.css';
 
-// place: the line to show first. mem: where he left it, and where he is now. onGo: opens one thing further.
-export function Conversation({ model, c, run, place: from, mem, onGo }: { model: Model; c: Chat; run: Run; place?: number; mem?: Mem; onGo(t: Thing): void }) {
+// place: the line to show first. words: those that get marked in it. mem: where he left it, and where he is now. onGo: opens one thing further.
+export function Conversation({ model, c, run, place: from, words, mem, onGo }: { model: Model; c: Chat; run: Run; place?: number; words?: string; mem?: Mem; onGo(t: Thing): void }) {
   const [left] = useState(() => (from === undefined ? mem?.current : null) ?? null);
   const { events, lead, place, end, begin, fill, times } = useLines(model, c, from ?? left?.seq);
   const there = useRef(!left);
@@ -59,6 +62,13 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [built, waiting, folds, place, came, since, c.agents, c.parentId, model.chats.length, model.messages.length],
   );
+  // A letter with the words that he came for is open.
+  const cameTo = useRef(false);
+  const letter = words && !cameTo.current ? rows.find((r) => r.kind === 'did' && seqOf(r.key) === from) : undefined;
+  if (letter) {
+    cameTo.current = true;
+    setUnfolded(`${letter.key}:did`, true);
+  }
   const order = lastOrder(rows);
   useEffect(() => {
     if (order && (end.current || !since)) setSince(order);
@@ -95,7 +105,7 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
           </div>
         );
       case 'mine':
-        return <Mine row={row} c={c} run={run} who={row.by ? nameOf(model.named(row.by) ?? { name: 'A closed chat' } as Chat) : 'You'} />;
+        return <Mine row={row} c={c} run={run} who={row.by ? nameOf(model.named(row.by) ?? { name: 'A closed chat' } as Chat) : 'You'} onWho={(marked) => who(row.key, askedWith(row.text, { marked }))} />;
       case 'did':
         return row.what === 'from' ? <Letter row={row} model={model} c={c} onGo={onGo} /> : <DidLine row={row} c={c} run={run} onGo={onGo} />;
       case 'fold':
@@ -138,8 +148,19 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
         );
     }
   };
-  return <Transcript rows={all} draw={draw} place={place} off={times ? undefined : left?.off} mem={there.current ? mem : undefined} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
+  const who = (key: string, text: string) => onGo({ kind: 'heard', of: { chatId: c.id, seq: seqOf(key), text } });
+  return (
+    <AskWho textOf={(key) => saidIn(all.find((r) => r.key === key))} onAsk={who} mark={words && place !== undefined ? { seq: place, words } : undefined}>
+      <Transcript rows={all} draw={draw} place={place} off={times ? undefined : left?.off} mem={there.current ? mem : undefined} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />
+    </AskWho>
+  );
 }
+// What somebody said in this line; null: nobody did, or it is still being written, or it is his answer to a question.
+const saidIn = (row: StoryRow | undefined): string | null => {
+  if (!row || !seqOf(row.key)) return null;
+  if (row.kind === 'said' || (row.kind === 'mine' && !row.answer)) return row.text;
+  return row.kind === 'did' && ['to', 'from', 'opened', 'back'].includes(row.what) ? row.text || null : null;
+};
 
 // 14:05 today, "12 Dec, 14:05" else.
 const when = (at: string) => (new Date(at).toDateString() === new Date().toDateString() ? clockOf(at) : `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clockOf(at)}`);
@@ -151,7 +172,7 @@ const At = ({ at, day }: { at?: string; day?: boolean }) =>
     </time>
   ) : null;
 
-function Mine({ row, c, run, who }: { row: Extract<StoryRow, { kind: 'mine' }>; c: Chat; run: Run; who: string }) {
+function Mine({ row, c, run, who, onWho }: { row: Extract<StoryRow, { kind: 'mine' }>; c: Chat; run: Run; who: string; onWho(marked: string): void }) {
   const m = useMemo(() => (row.by ? readIncoming(row.text) : null), [row.by, row.text]);
   return (
     <div className="k-mine">
@@ -181,6 +202,11 @@ function Mine({ row, c, run, who }: { row: Extract<StoryRow, { kind: 'mine' }>; 
         )}
       </div>
       <p className="k-by">
+        {!row.answer && !row.by && row.text && (
+          <Button small title="Which chats have these words, or those that you mark in them" onClick={(e) => onWho(markedIn(e.currentTarget.closest('.k-mine')!))}>
+            Who heard this?
+          </Button>
+        )}
         {!row.answer && <TrailButton of={{ chatId: c.id }} row={row.key} />}
         <span>
           {row.answer ? 'You answered' : who}

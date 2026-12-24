@@ -4,6 +4,7 @@ import { useContext, useEffect, useState } from 'react';
 import type { Id, Message } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { Sign, Time } from '../calm/parts';
+import { AskWho } from '../components/AskWho';
 import { useUnfolded } from '../components/chat';
 import { Markdown } from '../components/Markdown';
 import { gist } from '../exchanges';
@@ -35,6 +36,18 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
     s.onOlder().catch(() => !gone && setWants(null));
     return () => void (gone = true);
   }, [wants, hidden, more, letters.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Who heard words of a letter: asked with the line of the chat where it came in.
+  const { read } = useContext(LoadLines);
+  const [asks, setAsks] = useState<{ id: string; is: 'looks' | 'none' } | null>(null);
+  const askable = (m: Message | undefined) => !!m && m.status !== 'queued' && m.status !== 'failed' && !!model.named(m.to);
+  const ask = (id: string, text: string) => {
+    const m = letters.find((x) => x.id === id)!;
+    setAsks({ id, is: 'looks' });
+    lineOf(m, model.transcripts[m.to] ?? [], (of) => read(m.to, of)).then(
+      (seq) => (seq === null ? setAsks({ id, is: 'none' }) : (setAsks(null), s.onGo({ kind: 'heard', of: { chatId: m.to, seq, text } }))),
+      () => setAsks({ id, is: 'none' }),
+    );
+  };
   const first = letters.at(-1);
   const boss = [a, b].map((c) => c.parentId ?? c.startedBy?.chatId);
   const up = boss[0] && boss[0] === boss[1] ? model.named(boss[0]) : undefined;
@@ -54,30 +67,32 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
       }
       about={<Words words={[{ key: 'n', text: says }, ...(up ? [{ key: 'up', text: `both work for ${nameOf(up)}`, ...(model.chat(up.id) && { to: { kind: 'chat' as const, id: up.id } }) }] : [])]} onGo={s.onGo} />}
     >
-      <Body thing={thing}>
-        {letters.slice(0, shown).map((m, i) => {
-          const day = dayOf(m.at, model.now);
-          return (
-            <div key={m.id}>
-              {day !== (i ? dayOf(letters[i - 1]!.at, model.now) : '') && <h3 className="s-day">{day || 'today'}</h3>}
-              <Letter model={model} m={m} newest={i === 0} right={m.from === b.id} onGo={s.onGo} />
-            </div>
-          );
-        })}
-        {!letters.length && <p className="s-none">{all ? 'Their messages are older than what is loaded.' : 'They have not written to each other yet.'}</p>}
-        {(letters.length > shown || more) && (
-          <button
-            className="s-link s-more"
-            disabled={wants !== null}
-            onClick={() => {
-              setShown((n) => n + FIRST);
-              if (letters.length <= shown + FIRST && more) setWants(letters.length);
-            }}
-          >
-            {wants !== null ? 'Reading older messages…' : `${all - Math.min(shown, letters.length)} older`}
-          </button>
-        )}
-      </Body>
+      <AskWho textOf={(id) => (askable(letters.find((m) => m.id === id)) ? letters.find((m) => m.id === id)!.text : null)} onAsk={ask}>
+        <Body thing={thing}>
+          {letters.slice(0, shown).map((m, i) => {
+            const day = dayOf(m.at, model.now);
+            return (
+              <div key={m.id}>
+                {day !== (i ? dayOf(letters[i - 1]!.at, model.now) : '') && <h3 className="s-day">{day || 'today'}</h3>}
+                <Letter model={model} m={m} newest={i === 0} right={m.from === b.id} asks={asks?.id === m.id ? asks.is : ''} onGo={s.onGo} />
+              </div>
+            );
+          })}
+          {!letters.length && <p className="s-none">{all ? 'Their messages are older than what is loaded.' : 'They have not written to each other yet.'}</p>}
+          {(letters.length > shown || more) && (
+            <button
+              className="s-link s-more"
+              disabled={wants !== null}
+              onClick={() => {
+                setShown((n) => n + FIRST);
+                if (letters.length <= shown + FIRST && more) setWants(letters.length);
+              }}
+            >
+              {wants !== null ? 'Reading older messages…' : `${all - Math.min(shown, letters.length)} older`}
+            </button>
+          )}
+        </Body>
+      </AskWho>
       <Foot
         to={
           <>
@@ -89,7 +104,7 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
   );
 }
 
-function Letter({ model, m, newest, right, onGo }: { model: Model; m: Message; newest: boolean; right: boolean; onGo(t: Thing): void }) {
+function Letter({ model, m, newest, right, asks, onGo }: { model: Model; m: Message; newest: boolean; right: boolean; asks: '' | 'looks' | 'none'; onGo(t: Thing): void }) {
   const { read } = useContext(LoadLines);
   const [open, setOpen] = useUnfolded(`letter ${m.id}`);
   const [way, setWay] = useState<'' | 'looks' | 'none'>('');
@@ -109,7 +124,7 @@ function Letter({ model, m, newest, right, onGo }: { model: Model; m: Message; n
     );
   };
   return (
-    <article className={`s-lt${right ? ' b' : ''}${newest ? ' first' : ''}`}>
+    <article className={`s-lt${right ? ' b' : ''}${newest ? ' first' : ''}`} data-key={m.id}>
       <header>
         {from && <Named model={model} c={from} />}
         <Time at={m.at} />
@@ -126,8 +141,8 @@ function Letter({ model, m, newest, right, onGo }: { model: Model; m: Message; n
           <button className="s-link" onClick={go}>
             Show it in {nameOf(to)}
           </button>
-          {way === 'looks' && ' Looking for it…'}
-          {way === 'none' && ' Its line was not found there.'}
+          {(way || asks) === 'looks' && ' Looking for it…'}
+          {(way || asks) === 'none' && ' Its line was not found there.'}
         </p>
       )}
     </article>

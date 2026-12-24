@@ -18,6 +18,7 @@ export interface Input {
   project: Id;
   offline?: boolean;
   keeps?: ReadonlySet<Id>; // chats that never become older ones
+  guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
 }
 
@@ -175,7 +176,7 @@ export function sameHere(was: Input, now: Input): boolean {
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app, transcripts, project, offline = false, keeps, arranged }: Input, at: number): boolean {
+export function sync(m: Model, { app, transcripts, project, offline = false, keeps, guests, arranged }: Input, at: number): boolean {
   const now = offline && m.offline ? m.now : at; // time stands still while nothing is known
   const knew = !m.offline;
   m.now = now;
@@ -188,12 +189,14 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   // Work of long ago is older. Who stands there already stays.
   const all = works(app, project);
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id) || guests?.has(c.id)) && !w.asks.length && !w.chats.some((c) => (m.byId.has(c.id) && !m.guests.has(c.id)) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
   const rested = (w: Work) => now - Date.parse(w.lastAt);
   const older = new Set(rests.filter((w, i) => busy + i > 0 && rested(w) > FRESH && (rested(w) > RECENT || busy + i >= WORKS)));
   const here = all.filter((w) => !older.has(w));
+  // Who comes only because he asked who heard something goes again with the answer.
+  m.guests = new Set(guests ? here.filter((w) => w.chats.some((c) => guests.has(c.id)) && w.chats.every((c) => m.guests.has(c.id) || !m.byId.has(c.id))).flatMap((w) => w.chats.map((c) => c.id)) : []);
   m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '' })));
 
   const orders = new Map<Id, Message>();
@@ -381,7 +384,7 @@ function inOrder(m: Model): void {
 
 // He went to another project and comes back: all stand in the order in which he left them.
 export function asLeft(m: Model, was: Model): void {
-  [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id))];
+  [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id).filter((id) => !was.guests.has(id)))];
 }
 // Whether a map that opens now would show other chats, or the same ones in another order.
 export function isPast(m: Model, input: Input, at: number): boolean {
@@ -391,7 +394,7 @@ export function isPast(m: Model, input: Input, at: number): boolean {
   return JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
 }
 // Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group.
-export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || m.chats.some((c) => c.asks !== null);
+export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || !!m.heard || m.chats.some((c) => c.asks !== null);
 
 const OPENS = 1500; // ms in which it is still opening: what comes later has no movement
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
@@ -771,7 +774,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
 
 // What a screen reader says of each, in reading order: him, leads, chats, talks, teams, agents.
 export function readerOf(m: Model): { id: string; name: string }[] {
-  const chat = (c: Chat) => [`${c.name}, ${stateOf(m, c).text}`, c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.says.at(-1)?.text].filter(Boolean).join('. ');
+  const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.says.at(-1)?.text].filter(Boolean).join('. ');
   const leads = m.chats.filter((c) => c.kids.length || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) out.push({ id: c.id, name: chat(c) });

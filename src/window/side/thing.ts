@@ -1,15 +1,17 @@
 // What can be open at the right: one thing of the map, of Home or of All projects. A page only says which one was pressed
 // (onOpen); the side (OpenSide.tsx) shows it. Pure.
-import type { Chat, Id } from '../../shared/protocol';
+import type { Chat, HeardOf, Id } from '../../shared/protocol';
 import type { Model } from '../model';
 
 export type Thing =
   // seq: the line of its transcript to show first, as an answer or his order. A question is its chat: it stands in the foot.
-  | { kind: 'chat'; id: Id; seq?: number }
+  // words: they get marked in that line.
+  | { kind: 'chat'; id: Id; seq?: number; words?: string }
   | { kind: 'agent'; chatId: Id; agentId: Id } // a result is the agent that gave it
   | { kind: 'team'; chatId: Id; name: string; agentIds: readonly Id[] } // agents that a chat called for one purpose
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
   | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
+  | { kind: 'heard'; of: HeardOf } // who heard words of that line: HeardSide.tsx, and the map
   | { kind: 'you' } // what he asked for, the newest first
   | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
   | { kind: 'older'; chatIds: readonly Id[] }; // chats at rest, by name
@@ -25,6 +27,8 @@ export function keyOf(t: Thing): string {
       return `agent ${t.chatId} ${t.agentId}`;
     case 'team':
       return `team ${t.chatId} ${t.name}`;
+    case 'heard':
+      return `heard ${t.of.chatId} ${t.of.seq} ${t.of.text}`;
     case 'talk':
       return `talk ${[t.a, t.b].sort().join(' ')}`;
     case 'silent':
@@ -38,7 +42,7 @@ export const sameThing = (a: Thing | null, b: Thing | null): boolean => (a && b 
 
 // The chats it is about: where "On the map" goes.
 export function chatsOf(model: Model, t: Thing): Chat[] {
-  const ids = t.kind === 'chat' ? [t.id] : t.kind === 'talk' ? [t.a, t.b] : 'chatId' in t && t.chatId ? [t.chatId] : [];
+  const ids = t.kind === 'heard' ? [t.of.chatId] : t.kind === 'chat' ? [t.id] : t.kind === 'talk' ? [t.a, t.b] : 'chatId' in t && t.chatId ? [t.chatId] : [];
   return ids.flatMap((id) => model.named(id) ?? []);
 }
 // The project whose map shows it. A task has one also without a chat.

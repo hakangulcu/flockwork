@@ -4,6 +4,7 @@ import { TaskSide } from '../calm/task/TaskSide';
 import { AgentSide } from './AgentSide';
 import { ChatSide } from './ChatSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
+import { HeardSide } from './HeardSide';
 import { TalkSide } from './TalkSide';
 import type { SideProps } from './parts';
 import { keyOf, type Thing } from './thing';
@@ -33,6 +34,8 @@ function Shown({ s, thing }: { s: SideProps; thing: Thing }) {
       return c && <TeamSide s={s} thing={thing} c={c} />;
     case 'talk':
       return <TalkSide s={s} thing={thing} />;
+    case 'heard':
+      return <HeardSide s={s} thing={thing} />;
     case 'you':
       return <YouSide s={s} thing={thing} />;
     case 'older':

@@ -891,8 +891,13 @@ export class DemoEngine implements Connection {
         }
         return { ...found.list(), unread: 0 };
       }
-      case 'who_heard':
-        return demoHeard(this.state, body.of);
+      case 'who_heard': {
+        const all = demoHeard(this.state, body.of);
+        const { looksMs } = this.data;
+        if (!looksMs) return all;
+        if (body.whole) return new Promise((r) => setTimeout(() => r(all), looksMs));
+        return { ...all, chats: all.chats.slice(0, 3), work: [], looked: { chats: 9, lines: 2_100, left: 32 }, whole: false };
+      }
       case 'tell_heard': {
         const { told, send } = demoTell(this.state, body.of, body.text, body.to);
         for (const { chatId, message, started } of send) {

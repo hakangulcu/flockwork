@@ -138,7 +138,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     >
       <div className="s-chat cp" ref={box} data-both={both || undefined} style={both ? ({ '--term': `${s.width}px` } as React.CSSProperties) : undefined}>
         <div className="s-said" data-led={thing.seq !== undefined || undefined} hidden={own} role="log" aria-live="off" aria-label={`What ${nameOf(c)} and you wrote`}>
-          <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
+          <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} words={thing.words} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
           <div className="s-term" tabIndex={-1} hidden={!own && !both} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
