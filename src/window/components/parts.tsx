@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { Account } from '../../shared/protocol';
 import { useEscape } from '../escape';
-import { focusBack } from '../focus';
+import { focusBack, keysInto } from '../focus';
 import type { Shape } from '../model';
 import { Icon, Mark, accColor, type IconName } from './icons';
 
@@ -174,7 +174,7 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
   const from = useRef(globalThis.document?.activeElement); // before the first entry takes the keys
   const close = useRef(onClose);
   close.current = (back) => {
-    if (back && from.current instanceof HTMLElement) from.current.focus({ preventScroll: true });
+    if (back && from.current instanceof HTMLElement) keysInto(from.current);
     onClose(back);
   };
   useLayoutEffect(() => {
@@ -201,7 +201,7 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
   }, [at]);
   useEscape(true, list, () => close.current(true));
   return <MenuList label={label} items={items} ref={list} style={{ position: 'fixed', right: 'auto' }} onPicked={() => {
-    if (from.current instanceof HTMLElement) from.current.focus({ preventScroll: true });
+    if (from.current instanceof HTMLElement) keysInto(from.current);
     onClose(false);
   }} onKeyDown={(e) => step(list.current)(e)} onClick={(e) => e.stopPropagation()} />;
 }

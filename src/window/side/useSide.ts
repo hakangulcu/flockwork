@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
 import { always, useSession } from '../state/session';
 import { clampSize, usePanelSize, type Limits } from '../state/sizes';
-import { canHave, focusBack } from '../focus';
+import { canHave, focusBack, keysInto } from '../focus';
 import { shutMenus } from '../escape';
 import { NEXT } from '../state/pages';
 import { openedByHim } from '../state/opened';
@@ -28,16 +28,15 @@ function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
   return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) }, t));
 }
 
-// Shown again: the keys go to what had them, or stay where they came to by themselves, but never into a question that he may not have
-// read, nor into a terminal that may show one: his next Enter would answer it. Then they go to the frame around it.
-const ASKS = '.k-ask,.permit,.s-term[data-waits]';
+// Shown again, or on another page: the keys go to what had them, or stay where they came to by themselves. Not onto a button of what
+// is asked, but to the frame around it: he may not have read it.
 function keysTo(had: HTMLElement | null): void {
-  if (had?.isConnected && !had.closest(ASKS) && canHave(had)) return had.focus({ preventScroll: true });
   const at = document.activeElement;
-  const from = had?.isConnected ? had : at?.closest(ASKS) ? at : null;
-  const side = from?.closest<HTMLElement>('.c-side,.side');
-  if (!side) return;
-  const to = [...side.querySelectorAll<HTMLElement>('.k-ask,.permit,.s-term')].find(canHave) ?? side.querySelector<HTMLElement>('h2');
+  if (!had?.isConnected) return at?.closest('.xterm') ? keysInto(at as HTMLElement) : undefined;
+  const asks = had.closest('.k-ask,.permit');
+  if (!asks && canHave(had)) return keysInto(had);
+  const side = had.closest<HTMLElement>('.c-side,.side');
+  const to = [...(side?.querySelectorAll<HTMLElement>('.k-ask,.permit,.s-term') ?? [])].find(canHave) ?? side?.querySelector<HTMLElement>('h2');
   if (!to) return;
   to.tabIndex = -1;
   to.focus({ preventScroll: true });
@@ -149,12 +148,13 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   }, [setAway]);
   const [shows, setShows] = useState(0); // how often he showed it again
   const onShow = useCallback(() => (setAway(false), setShows((n) => n + 1)), [setAway]);
-  // After all that is in it took the keys as it came: a terminal that is only drawn now does.
+  // After all that is in it took the keys as it came: a terminal that is only drawn now does, also as he comes back to this page.
+  const known = !!app;
   useEffect(() => {
-    if (!shows) return;
+    if (off || (!shows && !known)) return;
     keysTo(had.current);
     had.current = null;
-  }, [shows]);
+  }, [shows, page, known]); // eslint-disable-line react-hooks/exhaustive-deps
   // Only what he has seen is drawn while it is hidden: after a restart, or on another page, no CLI hears of it before he shows it.
   const met = useRef<string | null>(null);
   const key = thing && keyOf(thing);
