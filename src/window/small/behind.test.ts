@@ -1,6 +1,6 @@
-// While the small window shows, the whole one is still there behind it, and a page can be behind another one. React runs the effects of both for real, on a page that is
+// While the small window shows, the whole one is still there behind it, and a page can be behind another one, and the side can be hidden. React runs the effects of both for real, on a page that is
 // only what these need of one.
-import { act, createElement, type ReactNode } from 'react';
+import { act, createElement, useState, type ReactNode } from 'react';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
@@ -8,6 +8,8 @@ import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
 import { flat } from '../projects/columns';
 import { useColumns } from '../projects/useColumns';
+import { keyOf, type Thing } from '../side/thing';
+import { useSide } from '../side/useSide';
 import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useMerges } from '../state/merges';
@@ -146,4 +148,48 @@ it('on All projects who finished keeps the row while he looks, and lies with the
   expect(rows).toEqual(all.slice(0, 2));
   await at(93);
   expect(rows).toEqual(all.slice(0, 1));
+});
+
+// The side as the App has it, with one field in it. key: another window, as after a restart.
+const LEAD: Thing = { kind: 'chat', id: 'lead' };
+const TASK: Thing = { kind: 'task', id: 'task' };
+const both = { chats: [{ id: 'lead' }], tasks: [{ id: 'task', status: 'open' }], removedChats: [] } as unknown as AppState;
+let side: ReturnType<typeof useSide>;
+let type: (text: string) => void;
+let field = '';
+const Field = () => {
+  const [typed, setTyped] = useState('');
+  [field, type] = [typed, setTyped];
+  return null;
+};
+const Window = ({ app }: { app: AppState }) => {
+  side = useSide(app, new Set(), 'home', 1440, () => {});
+  return side.drawn && createElement(Field, { key: keyOf(side.drawn) });
+};
+const opens = (key: string, app = both) => act(async () => root.render(createElement(Window, { key, app })));
+
+it('the side is hidden and comes back as it was, with what he typed; hidden over a restart nothing of it is drawn before he shows it, and a press on a card shows it', async () => {
+  await opens('one');
+  await act(async () => side.open(LEAD));
+  await act(async () => (side.onGo(TASK), side.onWhole(true)));
+  await act(async () => type('half a sentence'));
+  await act(async () => side.onHide());
+  expect([side.shown, side.covers, side.thing, side.width, field]).toEqual([null, 0, TASK, 700, 'half a sentence']);
+  await act(async () => side.onShow());
+  expect([side.shown, side.far, side.whole, field]).toEqual([TASK, LEAD, true, 'half a sentence']);
+  await act(async () => side.onHide());
+  await opens('two');
+  expect([side.off, side.thing, side.drawn]).toEqual([true, TASK, null]);
+  await act(async () => side.open(LEAD));
+  expect([side.off, side.shown]).toEqual([false, LEAD]);
+});
+
+it('what is gone while the side is hidden is not shown again, nor what he had come by before it', async () => {
+  await opens('three');
+  await act(async () => (side.open(LEAD), side.onGo(TASK)));
+  await act(async () => side.onHide());
+  await opens('three', { ...both, tasks: [] });
+  expect([side.thing, side.lost]).toEqual([null, true]);
+  await act(async () => side.onShow());
+  expect(side.shown).toBe(null);
 });
