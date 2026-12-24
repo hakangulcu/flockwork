@@ -13,6 +13,7 @@ import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
 import { folderAsked } from '../../src/engine/adapters/folder-question.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { StartScreen } from '../../src/engine/adapters/start-screen.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
 import { reaches } from '../../src/engine/trust.js';
@@ -384,6 +385,21 @@ it('waits for a status row of agy that is not whole yet, and presses nothing bef
   await started('A');
   expect(everAsked('A')).toBe(false);
   expect(records().map((r) => r.kind).filter((k) => ['status', 'keys', 'trusted'].includes(k)).slice(0, 3)).toEqual(['status', 'keys', 'trusted']);
+});
+
+alone('answers a question that was half drawn when the app stood still for a while', async () => {
+  const cwd = '/Users/me/lib';
+  const text = ['Accessing workspace:', '', cwd, '', 'Do you trust the contents of this project?', '', 'Antigravity CLI requires permission to read, edit, and execute files here.', '', '> Yes, I trust this folder', '  No, exit', '', '  ↑/↓ Navigate · enter Confirm'].join('\r\n');
+  const keys: string[] = [];
+  const screen = new StartScreen({ size: () => ({ cols: 110, rows: 40 }), asks: () => false, onAsks: () => {}, folder: () => ({ repo: [cwd], cwd: [cwd], given: true }), press: (k) => keys.push(k), onAnswer: () => {} });
+  const half = text.indexOf('↑');
+  screen.draw(text.slice(0, half));
+  await new Promise((r) => setTimeout(r, 300)); // it looked at this half
+  await new Promise<void>((r) => setImmediate(() => {
+    for (const until = Date.now() + 1_500; Date.now() < until; ); // the rest came meanwhile, and is read after the next look
+    setImmediate(() => r(screen.draw(text.slice(half))));
+  }));
+  await expect.poll(() => keys, { timeout: 5_000 }).toEqual(['\r']).finally(() => screen.close());
 });
 
 it('leaves the question to the user when that row never gets whole', async () => {
