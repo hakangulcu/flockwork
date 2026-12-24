@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
-import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, BACKGROUND, CliScreen, HOLD_MS, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
 import type { FolderTrust } from './folder-question.js';
@@ -47,7 +47,6 @@ const LAG_MS = 1_500; // its state and the log agree within this
 const LOST_MS = 3_000; // a turn that agy says is over, and whose log has no end
 const FALSE_MS = 2_000; // a state that only a command printed
 const READ_MS = 1_500; // the question about the folder is read from its screen within this
-const HOLD_MS = 3_000; // after an answer of the user's at the start, agy goes on within this; one about the folder it has taken by then
 const ESC_MS = 6_000; // a turn ends within this after an Esc
 const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
@@ -132,11 +131,6 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private saidEdits = false;
   private permitted = false; // it asked for a permission: the app cannot see whether the answer counts for all of the conversation
   private keysFrom = Infinity; // since when the user's keys are for the chat, and not for what it asks first
-
-  // The user pressed Enter at the question about the folder: what he types from then on waits until agy has started. late:
-  // agy had its time to take that answer.
-  private answered: { late: boolean } | null = null;
-  private early = ''; // what he typed so, when the keyboard went back to him before that: it goes into the line first
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs, options.folderTrust);
@@ -263,29 +257,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (this.busy && !this.agentsWork() && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
     // It answered what agy asks first, perhaps: what follows is for the line.
     if (!this.ready && this.asking && keys.endsWith('\r')) {
-      this.held = '';
       if (this.asking === TRUST) return this.answersTrust();
+      this.held = '';
       const { signal } = this;
       this.after(HOLD_MS, () => this.signal === signal && this.releaseKeys());
     }
-  }
-
-  // Its screen says whether agy took the answer. While the question is gone, nothing there takes a key. When that cannot be
-  // read, he gets the keyboard back as after any other answer.
-  private answersTrust(): void {
-    const answer = { late: false };
-    this.answered = answer;
-    this.start.after(HOLD_MS, () => {
-      answer.late = true;
-      if (this.answered === answer && (this.start.trust || !this.start.trustSeen)) this.handBack();
-    });
-  }
-
-  // He sees what the next keys answer. What he typed before was for the line.
-  private handBack(): void {
-    this.answered = null;
-    this.early += this.held ?? '';
-    this.held = null;
   }
 
   // agy's signal and what it says of itself must both have nothing open: a command's output could print the one.
@@ -488,20 +464,20 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   // What was pressed before goes nowhere; from here on the user sees what the keys answer.
   private asksUser(why: string, trust?: AsksTrust): void {
-    this.answered = null;
+    this.trustAnswer = null;
     this.early = '';
     this.held = null;
     this.waitsFor(why, trust);
   }
 
   protected onAsks(asks: StartAsks | null): void {
-    if (asks?.of === 'cli' && this.answered) this.asksUser(ASKS_FIRST); // agy went on to another question
+    if (asks?.of === 'cli' && this.trustAnswer) this.asksUser(ASKS_FIRST); // agy went on to another question
     else if (asks?.of === 'cli') this.notKnown(ASKS_FIRST);
     else if (asks) {
       // agy's signal can come before its screen is read, and the user can have answered since: then the keys are held again.
       if (this.asking !== TRUST) this.asksUser(TRUST, asks);
       else this.waitsFor(TRUST, asks);
-      if (this.answered?.late) this.handBack(); // it stands there again
+      if (this.trustAnswer?.late) this.handBack(); // it stands there again
     } else if (this.start.trust) {
       this.held = ''; // the app answers it, and what is typed now is for the chat
       this.waitsFor(null);
@@ -584,7 +560,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (this.ready) return;
     if (!this.start.askedWithin(START_MS)) {
       const why = this.known.agent_state === 'idle' ? NO_SIGNAL : ASKS_FIRST;
-      if (this.answered?.late) {
+      if (this.trustAnswer?.late) {
         this.handBack();
         this.asking = null; // that question is gone
         super.setWaits(why);

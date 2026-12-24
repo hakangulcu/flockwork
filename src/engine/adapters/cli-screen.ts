@@ -20,6 +20,7 @@ type Json = Record<string, any>;
 
 const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
 const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
+export const HOLD_MS = 3_000; // after an answer at the start the CLI goes on within this; one about the folder it has taken by then
 
 export const ASKS_FIRST = 'It has not started yet. It may ask something first; your message goes in after that.';
 // Why it cannot be started again now (restartNeeds).
@@ -126,6 +127,10 @@ export abstract class CliScreen {
   protected readonly outbox: Out[] = [];
   protected command: { at: number } | null = null; // the first of the outbox is a slash command, and runs
   protected held: string | null = null; // the user's keys while the app types
+  // The question about the folder is answered: what the user types from then on waits until the CLI has started. late: the CLI had
+  // its time to take that answer.
+  protected trustAnswer: { late: boolean } | null = null;
+  protected early = ''; // what he typed so, when the keyboard went back to him before that: it goes into the line first
   private aside = ''; // of these, what was pressed before a question opened: it would answer that, unseen
   private readonly child: EventEmitter & { pid: number; exitCode: number | null; signalCode: null; stdin: { end(): void } };
   protected state: 'working' | 'needs_permission' | 'idle' = 'idle';
@@ -151,7 +156,7 @@ export abstract class CliScreen {
       onAsks: (asks) => this.onAsks(asks),
       folder,
       press: (key) => this.pty.write(key),
-      onAnswer: () => this.emit({ type: 'folder_answered' }),
+      onAnswer: () => this.folderAnswered(),
     });
     this.screen.onData((data) => {
       if (!this.ready) this.start.draw(data);
@@ -222,6 +227,30 @@ export abstract class CliScreen {
     const keys = this.aside;
     this.aside = '';
     this.userTyped(keys);
+  }
+
+  // The app has pressed the yes.
+  protected folderAnswered(): void {
+    this.emit({ type: 'folder_answered' });
+  }
+
+  // The CLI's screen says whether it took the answer. While the question is gone, nothing there takes a key. When that cannot be
+  // read, the user gets the keyboard back as after any other answer.
+  protected answersTrust(): void {
+    const answer = { late: false };
+    this.trustAnswer = answer;
+    this.held ??= '';
+    this.start.after(HOLD_MS, () => {
+      answer.late = true;
+      if (this.trustAnswer === answer && (this.start.trust || !this.start.trustSeen)) this.handBack();
+    });
+  }
+
+  // He sees what the next keys answer. What he typed before was for the line.
+  protected handBack(): void {
+    this.trustAnswer = null;
+    this.early += this.held ?? '';
+    this.held = null;
   }
 
   protected justTyped(): boolean {
