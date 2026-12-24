@@ -30,7 +30,7 @@ import { flat, holdsQuote, sameQuote } from '../shared/quote.js';
 import { cutTo, whole } from '../shared/text.js';
 import type { LoneAnswer, LoneQuestion, LoneUsage } from './adapters/types.js';
 import { sinceTheUser } from './provenance.js';
-import { isMap, isNumber, isText, saved } from './saved.js';
+import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { reportsChanged, reportsOf, sayings, SayingsIn } from './sayings.js';
 import type { Store } from './store.js';
 import { timesIn } from './trail.js';
@@ -38,12 +38,14 @@ import { QUESTIONS, SYSTEM, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
 const LEAD_LETTERS = 14_000; // of what the user was told, but for the first words after each report
+const NEWEST_LETTERS = 4_000; // of these for the lead's newest words, before all else
 const FIRST_WORDS = 3; // of the lead after each report
 const PULL_LETTERS = 20_000;
 const MOST_LETTERS = 120_000; // of one question: about 46,000 tokens
 const QUOTE = { min: 10, max: 1_500 };
 const EARLIER = 20;
 const [ON, MOST, ASKED, SINCE] = ['unheard', 'unheardMost', 'unheardAsked', 'unheardSince']; // settings
+const GONE = 'unheardGone '; // and the id of a task: the findings that went unanswered. A setting, as the window must not get them
 const LIMIT_MS = 3_600_000; // that a limit counts whose reset nobody knows
 const LATER: ReadonlySet<UnheardWhy | undefined> = new Set(['before', 'none', 'off', 'rules', 'provider', 'account', 'night', 'limit', 'cap']);
 
@@ -77,12 +79,19 @@ const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
 const inside = (text: string): string => text.trim().replace(/^([^\S\n]*)={5}/gm, '$1= ===');
 const name = (text: string): string => inside(cutTo(text.replace(/\s+/g, ' '), 80));
 
-// All of it, when there is room. Of a long talk: the first words of the lead after each report, and of the rest the newest.
+// All of it, when there is room. Of a long talk: the lead's newest words, as they can be what led to the question; its first ones after each
+// report; and of the rest the newest.
 export function toldIn({ reports, told }: Pick<Material, 'reports' | 'told'>): ToldWords[] {
   const length = (all: Iterable<ToldWords>) => [...all].reduce((n, w) => n + w.text.length, 0);
   if (length(told) <= LEAD_LETTERS) return [...told];
   const keep = new Set<ToldWords>();
   const lead = told.filter((w) => w.name === null);
+  let room = NEWEST_LETTERS;
+  for (const w of lead.toReversed()) {
+    room -= w.text.length;
+    if (keep.size && room < 0) break;
+    keep.add(w);
+  }
   for (const r of reports) for (const w of lead.filter((x) => x.at > r.at).slice(0, FIRST_WORDS)) keep.add(w);
   let letters = length(keep);
   for (const w of [...told].reverse()) {
@@ -239,7 +248,11 @@ const seenIn = (lead: Lead, { reports, told }: Pick<TaskRecord, 'reports' | 'tol
   return { report, word, newest: report && !lead.from && word && word > report ? word : report };
 };
 // The newest report, or word of the lead, when the answer that is there does not know it. was: what it said until now.
-const newerThan = (u: Unheard | undefined, was: IsoTime | null | undefined, at: IsoTime | null): IsoTime | null => (u?.answer && at && (was || (u.asked && at > u.asked)) ? at : null);
+const newerThan = (u: Unheard | undefined, was: IsoTime | null | undefined, at: IsoTime | null): IsoTime | null => {
+  if (!u?.answer) return null;
+  if (!at) return was ?? null; // behind a wall now
+  return was || (u.asked && at > u.asked) ? at : null;
+};
 const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'];
 
 export class UnheardLook {
@@ -262,7 +275,12 @@ export class UnheardLook {
 
   // Once the tasks are there. The app ended while the model read: that question counts as asked.
   start(): void {
-    if (!this.deps.store.setting(SINCE)) this.deps.store.putSetting(SINCE, this.iso());
+    const { store } = this.deps;
+    if (!store.setting(SINCE)) {
+      // Of each chat the last line: the clock can have been moved back since.
+      const last = store.db.prepare('SELECT MAX((SELECT at FROM transcript WHERE chat_id = chats.id ORDER BY seq DESC LIMIT 1)) AS at FROM chats').get()?.at;
+      store.putSetting(SINCE, isText(last) && last > this.iso() ? last : this.iso());
+    }
     for (const t of this.deps.tasks()) this.wasCut(t);
   }
 
@@ -362,23 +380,36 @@ export class UnheardLook {
   // The task, when nobody is at it, and who leads it.
   private resting(id: Id): { task: Task; lead: Lead } | null {
     const task = this.deps.task(id);
-    if (!task || task.status !== 'open' || task.merged || !this.deps.rests(task)) return null;
-    const lead = this.deps.lead(task);
-    if (!lead) return null;
-    return { task, lead: { ...lead, accountId: usedAccount(lead.chat) } };
+    const lead = task && !task.merged && this.deps.rests(task) && this.leadOf(task);
+    return lead ? { task, lead } : null;
+  }
+
+  private leadOf(task: Task): Lead | null {
+    const lead = task.status === 'open' ? this.deps.lead(task) : null;
+    return lead && { ...lead, accountId: usedAccount(lead.chat) };
   }
 
   private async look(id: Id): Promise<void> {
     const its = this.deps.task(id);
-    if (its) this.wasCut(its); // none is asked about now, as one follows the other: its project came back into the app like this
+    if (!its) return;
+    this.wasCut(its); // none is asked about now, as one follows the other: its project came back into the app like this
+    // Also while somebody is at work: that the lead told him is news at once, and leads to no question then.
+    const leads = its.unheard?.answer && this.leadOf(its);
+    if (leads) {
+      const toldSince = newerThan(its.unheard, its.unheard!.toldSince, (await this.timesOf(its, leads)).word);
+      if (its.unheard!.toldSince !== toldSince) this.put(its, { ...its.unheard!, toldSince });
+    }
     const found = this.resting(id);
     if (!found) return;
     const { task, lead } = found;
     const seen = await this.timesOf(task, lead);
-    const toldSince = newerThan(task.unheard, task.unheard?.toldSince, seen.word);
-    if (task.unheard && task.unheard.toldSince !== toldSince) this.put(task, { ...task.unheard, toldSince });
     const was = task.unheard;
-    if (seen.newest && was?.asked && seen.newest <= was.asked) return; // that was asked
+    if (seen.newest && was?.asked && seen.newest <= was.asked) {
+      // That was asked. A wall that stood in front of it is gone: does the answer know all of it, or had the last question none?
+      const { asked, answer, newer, toldSince } = was;
+      if (was.why === 'none') this.put(task, answer && !newer && !(toldSince && toldSince <= asked) ? { ...was, state: 'answered' } : { ...was, why: 'failed' });
+      return;
+    }
     const not = this.whyNot(task, lead, seen);
     const newer = newerThan(was, was?.newer, seen.report);
     const same = () => {
@@ -475,10 +506,10 @@ export class UnheardLook {
     };
     const count = reports.length;
     reports = reports.filter((r) => sees(r.by)).sort((a, b) => a.at.localeCompare(b.at));
-    // What a chat wrote as its answer to another one is that report, and no word to the user.
+    // What a chat wrote as its answer to another one is that report, and no word to the user. What it asked him or showed him is one.
     const answers = reports.filter((r) => !r.by.agent).map((r) => ({ chatId: r.by.chatId, text: r.text }));
     told = told
-      .filter((w) => sees(w) && (w.chatId === lead.id || !answers.some((a) => a.chatId === w.chatId && holdsQuote(a.text, w.text))))
+      .filter((w) => sees(w) && (w.chatId === lead.id || !answers.some((a) => a.chatId === w.chatId && holdsQuote(a.text, w.text)) || this.source.line(w.chatId, w.place.seq)?.item.type !== 'assistant_text'))
       .map((w) => (w.chatId === lead.id ? w : { ...w, name: nameOf(w.chatId) }))
       .sort((a, b) => a.at.localeCompare(b.at));
     return { reports, told, leftOut: count - reports.length, mark };
@@ -490,10 +521,11 @@ export class UnheardLook {
     const { deps } = this;
     const before = this.resting(id);
     if (!before) return;
+    const words = await deps.pullWords(id);
+    const { reports: all, told, leftOut } = await this.read(before.task, before.lead);
     // Nobody knows which of the task's chats wrote it: behind a wall it stays out.
     const open = [...deps.chats()].every((c) => !timesIn(c, deps.task).some((t) => t.id === id) || (before.lead.accountId && deps.sees(before.lead.accountId, c)));
-    const pull = open ? await deps.pullWords(id) : null;
-    const { reports: all, told, leftOut } = await this.read(before.task, before.lead);
+    const pull = open ? words : null;
     // Reading took a moment: once more, right before it costs something.
     const found = this.resting(id);
     const seen = seenIn(before.lead, { reports: all, told });
@@ -539,6 +571,8 @@ export class UnheardLook {
       const did = acted.find((x) => sameQuote(x.text, f.text))?.did;
       if (did) f.did = did;
     }
+    const gone = (last?.findings ?? []).filter((f) => !f.did && !findings.some((x) => sameQuote(x.text, f.text)));
+    if (gone.length) deps.store.putSetting(GONE + id, JSON.stringify([...gone, ...this.gone(id)].slice(0, EARLIER)));
     this.put(task, {
       ...{ state: 'answered', at, leadId: lead.chat.id, asked, newer: null, toldSince: null },
       answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings },
@@ -581,9 +615,15 @@ export class UnheardLook {
     this.change(task, of);
   }
 
-  // Do the words of findings stand in this text of the user's? outside: one of them had some.
+  // Findings of the task that a later answer did not have, the last ones.
+  private gone(id: Id): Pick<UnheardFinding, 'text' | 'outside'>[] {
+    return listOf(saved(this.deps.store, GONE + id), (f): f is UnheardFinding => isMap(f) && isText(f.text));
+  }
+
+  // Do the words of findings stand in this text of the user's? He can have them in a field since an answer before the last one. outside:
+  // one of them had some.
   quoted(text: string): { outside?: OutsideText } | null {
-    const all = [...this.deps.tasks()].flatMap(({ unheard: u }) => [...(u?.answer?.findings ?? []), ...(u?.earlier ?? [])]).filter((f) => holdsQuote(text, f.text));
+    const all = [...this.deps.tasks()].flatMap(({ id, unheard: u }) => (u?.answer ? [...u.answer.findings, ...u.earlier, ...this.gone(id)] : [])).filter((f) => holdsQuote(text, f.text));
     const outside = all.find((f) => f.outside)?.outside;
     return all.length ? (outside ? { outside } : {}) : null;
   }

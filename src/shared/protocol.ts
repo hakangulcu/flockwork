@@ -412,7 +412,7 @@ export interface PullOpened extends PullState {
 // never take an empty answer for "all is well". No chat hears of it.
 export interface Unheard {
   // Of the task as it was when it was ready last. asking: the model reads. answered: `answer` counts. not: it was not asked, or gave
-  // no answer: `why`. While somebody works on the task this stays as it was.
+  // no answer: `why`. While somebody works on the task this stays as it was, but for `toldSince`.
   state: 'asking' | 'answered' | 'not';
   at: IsoTime; // since when
   why?: UnheardWhy; // of 'not', and only there
