@@ -138,7 +138,7 @@ function What({ onSetting }: { onSetting(): void }) {
         <div className="mx-what" role="dialog" aria-label="Switches">
           <b>Switches</b>
           <About />
-          <button type="button" className="s-link" onClick={onSetting}>
+          <button type="button" className="s-link" onClick={() => (setOpen(false), onSetting())}>
             Turn them off in Settings
           </button>
         </div>
@@ -366,7 +366,7 @@ function End({ foot, busy, requestKey, onTo, onDo }: { foot: Foot; busy: boolean
         name={foot.title}
         acts={
           act && (
-            <RequestButton key={act.does} requestKey={act.does === 'merge' ? requestKey : `${act.does}:${act.now ?? ''}`} kind={act.does === 'merge' && !act.quiet ? 'filled' : 'text'} disabled={act.does === 'merge' && busy} onPress={() => onDo(act.does)}>
+            <RequestButton key={act.does} requestKey={act.does === 'merge' ? requestKey : act.does} kind={act.does === 'merge' && !act.quiet ? 'filled' : 'text'} disabled={act.does === 'merge' && busy} onPress={() => onDo(act.does)}>
               {act.label}
             </RequestButton>
           )
