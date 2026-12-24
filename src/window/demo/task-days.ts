@@ -6,11 +6,12 @@ import type { DemoData } from './data';
 import { answersPull, passedPull } from './pull-day';
 import { alone, clashed, early, MEANWHILE, noGh, silent, together } from './meanwhile-day';
 import { finishedStory, type Finished } from './trail';
+import { UNHEARD, unheardDay } from './unheard-day';
 
 const MIN = 60_000;
 export const TASK_DAYS = ['work', 'waits', 'ready', 'conflict', 'finished', 'review', 'answers', 'passed', 'many', 'bare'] as const;
 
-const SPLIT: Finished = { order: 'Refunds fail for orders that were paid with two cards. Find out why, mend it, and tell me when it is ready.', question: 'Which card gets its money back first?', said: 'The one that was charged first', files: ['src/refunds/split.ts', 'test/split.test.ts', 'docs/refunds.md'], tests: 'npm test -- split', last: 'A refund now goes back over all cards of an order, the one charged first at the beginning. The last card gets what is left, so the cents add up. Three cases have a test that failed before.\n\nI did not look at orders that are older than the second card provider.' };
+const SPLIT: Finished = { order: 'Refunds fail for orders that were paid with two cards. Find out why, mend it, and tell me when it is ready.', question: 'Which card gets its money back first?', said: 'The one that was charged first', files: ['src/refunds/split.ts', 'test/split.test.ts', 'docs/refunds.md'], tests: 'npm test -- split', last: 'A refund now goes back over all cards of an order, the one charged first at the beginning. The last card gets what is left, so the cents add up. Three cases have a test that failed before.\n\n**Not tried for real:** all of it ran against the test mode of the payment provider. No real card was charged.\n\nI did not look at orders that are older than the second card provider.' };
 const LIMIT: Finished = { order: 'Let one shop send at most so many requests a minute, and say so in the docs.', question: 'How many requests a minute may one shop send?', said: '300', files: ['src/api/limit.ts', 'test/limit.test.ts', 'docs/api.md'], tests: 'npm test -- limit', last: 'One shop can send 300 requests a minute. The next one gets a clear answer with the time to wait.' };
 const CARGO: Finished = { order: 'Kargo sayfasını dört ekran boyutunda da düzgün göster. Uzun adresler taşmasın.', question: 'Uzun adresler iki satıra mı bölünsün, kısalsın mı?', said: 'İki satıra bölünsün', files: ['src/pages/kargo.tsx', 'test/kargo.test.ts', 'docs/ekranlar.md'], tests: 'npm test -- kargo', last: 'Kargo sayfası dört boyutta da düzgün görünüyor. Uzun adresler iki satıra bölünüyor.' };
 
@@ -60,6 +61,8 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
   make('bare', 'Gift cards', { merge: { step: 'empty' } });
   const which = new URLSearchParams(globalThis.location?.search).get('meanwhile'); // here: another task alone
   if (which) for (const t of tasks) if (t.status === 'open') t.meanwhile = MEANWHILE[which]?.(ago, t.coderChatId!);
+  const quiet = new URLSearchParams(globalThis.location?.search).get('unheard') ?? '';
+  for (const t of tasks) if (t.status === 'open') t.unheard = UNHEARD[quiet]?.(ago, t) ?? unheardDay(ago, t);
   const pair: SameWork = { id: 'tasks td-many td-ready', kind: 'tasks', sides: [{ chatId: 'td-ready-backend-engineer', taskId: 'td-ready' }, { chatId: 'td-many-backend-engineer', taskId: 'td-many' }], files: ['src/refunds/split.ts'], fileCount: 1, since: ago(25) };
   const state = { ...snap.state, projects: [project('p-shop', 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app'), ...(which === 'here' || which === 'many' ? { sameWork: [pair] } : {}) };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, pulls };
