@@ -15,6 +15,7 @@ function normalizeRule(r: RuleSet): RuleSet {
     mayPublish: r.mayPublish ?? null,
     localFirst: r.localFirst ?? null,
     askOutside: r.askOutside ?? null,
+    switches: r.switches ?? null,
     maxChatAgeMinutes: r.maxChatAgeMinutes ?? null,
     handover: r.handover ?? null,
     text: r.text ?? '',

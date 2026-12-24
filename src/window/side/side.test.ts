@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
+import { openedByHim } from '../state/opened';
 import { aroundOf, isSilent, standsOf } from './around';
 import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
@@ -132,9 +133,9 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   const says = 'It has not started yet. It may ask something first; your message goes in after that.';
   const c = chat('waits', { state: 'starting', runs: 'screen', accountId: 'acc', cwd: '/x', screenWaits: says });
   const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
-  const drawn = () => {
+  const drawn = (x: { field?: true } = {}) => {
     const s = { model: modelOf({ chats: [c], accounts, ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] }), room: [300, 900], width: 460, draft: null, tasks: {} } as unknown as SideProps;
-    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id }, c }));
+    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id, ...x }, c }));
     return { text: html.replace(/ (?:title|aria-label)="[^"]*"/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), face: /aria-pressed="true"[^>]*>(Chat|Terminal)/.exec(html)?.[1] };
   };
   const terminal = drawn();
@@ -142,7 +143,11 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   expect(terminal.text).toContain(`Waits for you here. ${says}`);
   setDraft(composerOf(c.id), 'half a sen');
   const written = drawn();
+  // Opened for words that the app put into its field: that shows, but only while they stand there.
+  openedByHim(c.id);
+  const field = drawn({ field: true });
   setDraft(composerOf(c.id), null);
+  expect([field.face, drawn({ field: true }).face]).toEqual(['Chat', 'Terminal']);
   expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
   expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
   vi.unstubAllGlobals();

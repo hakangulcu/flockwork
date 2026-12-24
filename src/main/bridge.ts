@@ -43,6 +43,9 @@ export type ShellLinesAction = 'look' | 'preview' | 'add' | 'remove';
 // How to install each CLI, as its maker says it. The addresses are in pages.ts.
 export type SetupPage = 'claude' | 'antigravity';
 
+// Of the product that runs for the page of Switches: its page in the user's browser, or its folder in Finder.
+export type ProductPlace = 'address' | 'folder';
+
 export interface OrchestratorBridge {
   times: string | undefined; // how this Mac writes times, as a locale (times.ts)
   home: string | undefined; // the user's home folder
@@ -61,6 +64,7 @@ export interface OrchestratorBridge {
   useDemo(): void; // after 'failed', on the user's choice: reload with demo data
   pickFolder(what?: 'record'): Promise<string | null>; // a native folder picker, for a repository or where a record goes: the folder's path; null when cancelled
   openPage(which: SetupPage): Promise<void>; // in the user's browser; rejects when it did not open
+  openProduct(projectId: string, what: ProductPlace): Promise<void>; // the engine says where that is, not the window; rejects when it did not open
   // Told now, on every change and when the app is started again; null when there is none.
   onNewBuild(listener: (build: NewBuild | null) => void): () => void;
   orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work
@@ -90,6 +94,7 @@ export const CHANNELS = {
   useDemo: 'orchestrator:use-demo',
   pickFolder: 'orchestrator:pick-folder',
   openPage: 'orchestrator:open-page',
+  openProduct: 'orchestrator:open-product',
   newBuild: 'orchestrator:new-build',
   restart: 'orchestrator:restart',
   orchCommand: 'orchestrator:orch-command',

@@ -1,0 +1,74 @@
+/* The page of Switches: the list hangs from the top, all that can grow stands on the foot. Values: calm/values.css. */
+.mx{flex:1;min-height:0;display:grid;background:var(--c-ground);color:var(--c-ink);font:var(--c-words);
+  grid-template:"head" auto "list" minmax(180px,1fr) "run" minmax(0,auto) "end" auto/minmax(0,1fr)}
+.mx p,.mx h1,.mx h2{margin:0}.mx ul{margin:0;padding:0;list-style:none}
+.mx code{font:12.5px/20px var(--mono)}
+.mx-quiet{font:var(--c-small);color:var(--c-ink2)}
+.mx .s-link{color:var(--c-ink2);font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.mx .s-link:hover{color:var(--c-ink)}
+
+.mx-head{grid-area:head;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 16px;min-height:84px;align-content:start;padding:26px 32px 10px}
+.mx-head h1{font:var(--c-top);letter-spacing:-.01em}
+.mx-head>p{min-height:32px;padding-top:0;line-height:32px;color:var(--c-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mx-head>p b{font-weight:500;color:var(--c-ink)}
+.mx-map{justify-self:end;color:var(--c-ink2)}.mx-map:hover{color:var(--c-ink)}
+.mx :is(.mx-update,.mx-acts>.ui-button){height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}
+.mx .mx-acts>.ui-button.filled{border-color:transparent;color:var(--c-ground)}
+
+.mx-list{grid-area:list;overflow:hidden auto;padding:6px 32px 20px}
+.mx-h{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:4px}.mx-h h2{font:var(--c-small);font-weight:600;color:var(--c-ink2)}
+ul+.mx-h{margin-top:26px}
+.mx-none{padding:2px 0 22px;color:var(--c-ink2);max-width:560px}
+
+/* a row is always two lines high: whatever it has to say takes the place of what he asked */
+.mx-row{position:relative;display:grid;grid-template:"s n" 22px "s l" 20px/36px minmax(0,1fr);gap:1px 16px;padding:12px 0;border-top:1px solid var(--c-line)}
+.mx-row:first-child{border-top:0}
+.mx-row>.ui-switch{grid-area:s;align-self:center}
+.mx-row>.mx-tick{grid-area:s;align-self:center;justify-self:center;fill:none;stroke:var(--c-ink);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mx-name{grid-area:n;justify-self:start;max-width:100%;font:500 15px/22px var(--c-font);color:var(--c-ink2);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}[data-on]>.mx-name{color:var(--c-ink)}
+.mx-name:hover{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-ink3)}
+.mx-line{grid-area:l;font:var(--c-small);color:var(--c-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mx-line b[data-bad]{color:var(--c-failed)}.mx-line[data-is=says]{color:var(--c-ink1)}.mx-line b{font-weight:500;color:var(--c-ink)}.mx-line[data-is=asks]{color:var(--c-waits)}.mx-line[data-is=over]{color:var(--c-ink2)}
+.mx-back{position:absolute;right:0;top:18px;height:32px;padding:0 12px;background:var(--c-ground);border-radius:var(--c-r-control);color:var(--c-ink2);font:var(--c-small);visibility:hidden}.mx-back:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
+.mx-row:is(:hover,:focus-within)>.mx-back{visibility:visible}
+
+/* the switch of Settings; in the middle while it is on its way */
+.mx .ui-switch{background:none;box-shadow:inset 0 0 0 1.5px var(--c-off)}.mx .ui-switch i{width:12px;height:12px;margin:2px;background:var(--c-off)}
+.mx .ui-switch[aria-checked=true]{background:var(--c-ink);box-shadow:none}.mx .ui-switch[aria-checked=true] i{background:var(--c-ground)}
+.mx .ui-switch[aria-busy=true]{background:none;box-shadow:inset 0 0 0 1.5px var(--c-ink2)}.mx .ui-switch[aria-busy=true] i{transform:translateX(8px);background:var(--c-ink2)}
+
+/* the foot: the product, then the end. In a wide window the product stands beside the list, on a card */
+.mx-run,.mx-end{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:14px 32px 16px;border-top:1px solid var(--c-line)}
+.mx-run{grid-area:run;min-height:0;overflow:hidden auto}.mx-end .mx-say{flex-basis:240px}.mx-end{grid-area:end;align-items:flex-end;padding-bottom:18px}
+.mx-say{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}
+.mx .mx-title{font:600 16px/23px var(--c-font)}.mx-title[data-bad]{color:var(--c-failed)}.mx-at{font:inherit;text-decoration:underline;text-decoration-color:var(--c-ink3);text-underline-offset:4px}.mx-at:hover{text-decoration-color:currentColor}
+.mx-acts{display:flex;flex-wrap:wrap;gap:8px}.mx-acts .ui-icon-button{color:var(--c-ink2)}
+.mx-run>.mx-quiet{flex:1 0 100%}
+.mx .mx-inline{display:inline;height:auto;padding:0;color:var(--c-ink1);font:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.mx .mx-inline:hover{background:none;color:var(--c-ink)}
+.mx-field{flex:1 0 100%;min-height:36px;max-height:88px;padding:7px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:13px/20px var(--mono);resize:none;field-sizing:content;overflow-wrap:anywhere}.mx-field:focus{outline:0;border-color:var(--c-ink3)}
+.mx-since{color:var(--c-ink1);font:var(--c-small)}
+.mx-two{flex:1 0 100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:10px 14px;border:1px solid var(--c-line);border-radius:var(--c-r-control);color:var(--c-ink2);font:var(--c-small);max-height:140px;overflow:auto}.mx .mx-two code{color:var(--c-ink2);white-space:pre-wrap;overflow-wrap:anywhere}.mx .mx-two .mx-now{color:var(--c-ink)}
+.mx-from{flex-basis:160px}.mx-to{font:inherit;color:var(--c-ink);font-weight:500;text-align:left}.mx-to:hover{text-decoration:underline;text-underline-offset:3px}
+.mx-out{flex:1 0 100%;width:100%;margin:0;max-height:min(220px,28vh);padding:12px 14px;border:1px solid var(--c-line);border-radius:var(--c-r-control);background:none;color:var(--c-ink1);font:12.5px/19px var(--mono);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere}
+
+.mx:not([data-wide])>.mx-run>.mx-acts{margin-left:auto}
+.mx[data-wide]{grid-template:"head run" auto "list run" minmax(0,1fr) "end run" auto/minmax(0,760px) clamp(380px,42%,600px);justify-content:start}
+.mx[data-wide]>.mx-run{align-self:start;max-height:calc(100% - 52px);flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:14px;margin:26px 32px 26px 24px;padding:20px var(--c-pad) 20px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
+.mx[data-wide]>.mx-run>*{flex:none}.mx[data-wide]>.mx-run>.mx-out{flex:0 1 auto;max-height:none;min-height:60px}
+
+.mx-trust>.t-end{max-width:696px;border:1.6px solid var(--c-waits-edge);border-radius:var(--c-r-card);padding:20px var(--c-pad);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}
+
+/* what Switches are: the same words behind the sign in Settings and beside the headline, where they lie over the list */
+.mx-about{display:grid;gap:6px}.mx .mx-about p,.mx-about p{margin:0}
+.mx-head{position:relative}.mx-sign{height:26px;display:flex;align-items:center}.mx-sign .ui-icon-button{margin-block:-6px}.mx-head h1{display:flex;align-items:center;gap:4px}.mx-sign .ui-icon-button{color:var(--c-ink3)}.mx-sign .ui-icon-button:is(:hover,[aria-expanded=true]){color:var(--c-ink)}
+.mx-what{position:absolute;z-index:3;top:62px;left:32px;width:min(520px,calc(100% - 64px));display:grid;gap:8px;justify-items:start;padding:18px var(--c-pad);border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift);font:var(--c-small);letter-spacing:0;color:var(--c-ink1)}
+.mx-what>b{font:600 15px/22px var(--c-font);color:var(--c-ink)}.mx-what .mx-about{gap:8px}
+.mx-then,.mx-stays p{margin:8px 0 2px;font:var(--c-small);color:var(--c-ink1);max-width:620px}
+.mx-stays{display:flex;align-items:center;gap:8px;margin-top:8px}.mx-stays p{flex:1;min-width:0;margin:0 8px 0 0}.mx-stays b{font-weight:500;color:var(--c-ink)}.mx-stays span{display:block;font:12px/18px var(--mono);color:var(--c-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.mx-spoken{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.mx-rest{margin-top:8px}
+.mx-reads{max-height:140px;overflow:auto;overflow-wrap:anywhere}.mx-reads code{white-space:pre-wrap;color:var(--c-ink)}.mx-reads code[data-block]{display:block;margin:4px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control)}
+.mx-files{margin:0 0 12px;padding:0;list-style:none;max-height:min(320px,40vh);overflow:auto;overflow-wrap:anywhere}
+.mx button:disabled{transition:opacity .15s .6s} /* the app is at it: for a moment nothing goes pale */
+/* a low window: how what runs differs from what is on takes the place of its command */
+@media (max-height:640px){.mx:not([data-wide]) .mx-cmd[data-under]{display:none}}
+.mx-see{font:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}

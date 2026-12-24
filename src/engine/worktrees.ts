@@ -15,6 +15,7 @@ import { gitFolderAt } from './linked.js';
 import { readPlain } from './plain-file.js';
 import { runShell, type ShellRun } from './shell.js';
 import { submoduleWork } from './submodules.js';
+import { lookInto, mergesWith, onlyHere } from './within-reach.js';
 import { killTree } from './adapters/common.js';
 
 // How long a git command may take. write: whatever fills, checks or empties a worktree, with the hooks and filters (LFS) it runs.
@@ -39,7 +40,7 @@ export function closeToOthers(root: string): void {
   }
 }
 
-interface GitResult {
+export interface GitResult {
   ok: boolean;
   out: string; // trimmed
   raw: string; // as git wrote it
@@ -47,7 +48,7 @@ interface GitResult {
   timedOut: boolean;
 }
 
-interface GitOptions {
+export interface GitOptions {
   limitMs?: number;
   signal?: AbortSignal; // ends it: the app quits, or the user cancels
   env?: NodeJS.ProcessEnv;
@@ -76,9 +77,9 @@ export function gitWorksOnlyWhere(trusted: (folder: string) => boolean): () => v
   return () => void trusting.delete(trusted);
 }
 const READS = ['--version', 'check-ref-format', 'rev-parse', 'symbolic-ref', 'for-each-ref', 'remote', 'config --get', 'worktree list'].map((r) => r.split(' '));
-const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
+export const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
 
-const mayWork = (folder: string): boolean => !guarded || [...trusting].some((t) => t(folder));
+export const mayWork = (folder: string): boolean => !guarded || [...trusting].some((t) => t(folder));
 
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
 export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
@@ -357,7 +358,7 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   if (remote) {
     // The remote branch is named in full: a clone of one branch would not keep another one it fetches.
     const tracking = `refs/remotes/${remote}/${base}`;
-    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`], { limitMs: limits.fetch, signal });
+    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`], { limitMs: limits.fetch, signal });
     if (!fetched.ok) {
       const why = fetched.err.split('\n').filter(Boolean).at(-1) ?? 'unknown error';
       if (await hasRef(repo, tracking)) {
@@ -417,7 +418,7 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
     }
     // The branch first, on its own: git makes it only if there is none, so a failure after this takes back our own branch.
     // --no-track: the task branch must never push to the base branch by itself.
-    const b = await git(repo, ['branch', '--no-track', branch, startSha]);
+    const b = await git(repo, [...(await onlyHere(repo)), 'branch', '--no-track', branch, startSha]);
     if (!b.ok) {
       rmdirSync(where);
       if (await taken(branch)) continue; // made by someone else just now
@@ -456,7 +457,7 @@ export const makeMixFolder = (spec: { repoPath: string; projectName: string; com
       const r = await git(repo, ['worktree', 'add', '--quiet', '--detach', where, commit], { limitMs: GIT_LIMITS.write, signal });
       // It is whole before a hook of the repository runs, which can fail: then git's own mark that it is being made is gone.
       const own = r.ok || r.timedOut || signal?.aborted ? null : ownGitDir(where);
-      if (r.ok || (own && !existsSync(path.join(own, 'locked')) && !existsSync(path.join(own, 'index.lock')) && (await git(where, ['diff-index', '--quiet', commit])).ok)) return where;
+      if (r.ok || (own && !existsSync(path.join(own, 'locked')) && !existsSync(path.join(own, 'index.lock')) && (await git(where, ['diff-index', '--quiet', '--ignore-submodules=dirty', commit])).ok)) return where;
       await rm(where, { recursive: true, force: true, maxRetries: 3 });
       await git(repo, ['worktree', 'remove', '--force', '--force', where]); // only its entry is left
       throw new Error(`Making the folder ${r.timedOut ? r.err : `failed: ${r.err.split('\n').slice(-3).join(' ')}`}. Nothing was left behind.`);
@@ -770,7 +771,7 @@ function ignoredWork(wt: string, copies: Record<string, string>, caches: Map<str
 // --untracked-files=normal: a status.showUntrackedFiles=no setting must not hide work (and "all" would list
 // every file inside an ignored node_modules).
 export async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>, limitMs: number, project?: string): Promise<Unsaved | string> {
-  const status = await git(wt, ['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal'], { limitMs });
+  const status = await (await lookInto(wt, { limitMs }))(['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal']);
   if (!status.ok) return status.err;
   const index = await git(wt, ['ls-files', '-v', '-s', '-z'], { limitMs });
   if (!index.ok) return index.err;
@@ -909,6 +910,7 @@ export async function landed(repo: string, head: string, base: string, limitMs =
   const drivers = (await git(repo, ['config', '-z', '--name-only', '--get-regexp', '^merge\\..*\\.driver$'])).out.split('\0').filter(Boolean);
   const merge = [...drivers.flatMap((d) => ['-c', `${d}=false`]), 'merge-tree', '--write-tree', '--no-messages'];
   const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', fork, head], { limitMs, signal })).raw.split('\0').filter(Boolean);
+  const env = await mergesWith(repo, head, { limitMs, signal });
   const commits = ['log', '--first-parent', '--no-show-signature', '--format=%H %T'];
   const now = await git(repo, [...commits, '-n1', '--end-of-options', base]);
   // The commits of the base since then that touched the same files; the newest 200 are enough to look at.
@@ -918,7 +920,7 @@ export async function landed(repo: string, head: string, base: string, limitMs =
     const [commit, tree] = line.split(' ');
     if (!commit || !tree) continue;
     signal?.throwIfAborted();
-    const merged = await git(repo, [...merge, commit, head], { limitMs, signal });
+    const merged = await git(repo, [...merge, commit, head], { limitMs, signal, env });
     if (merged.ok && merged.out === tree) return true;
   }
   signal?.throwIfAborted();
@@ -1052,7 +1054,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
 
   const remote = await remoteOf(repo, spec.baseBranch);
   if (remote && !spec.fetched) {
-    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote, ...refs], { limitMs: limits.fetch, signal });
+    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', remote, ...refs], { limitMs: limits.fetch, signal });
     const f = await fetch();
     if (!f.ok) warnings.push(`Could not fetch ${remote} (${f.err.split('\n').at(-1)}); checked against what was last fetched.`);
     else if (!(await git(repo, ['config', '--get-all', `remote.${remote}.fetch`])).out.includes('refs/heads/*')) {

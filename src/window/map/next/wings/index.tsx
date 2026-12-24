@@ -33,6 +33,7 @@ import { half } from './paths';
 import { recountRows } from './rows';
 import { font, forget } from './text';
 import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { ToSwitches } from '../../../switches/ways';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -725,6 +726,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
                 {say.silent}
               </button>
             )}
+            <ToSwitches project={project} />
             <LastOut m={m} onOpen={open} />
             {!offers && more}
             {m.farMore > 0 && onMessages && (

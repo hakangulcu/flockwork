@@ -17,6 +17,7 @@ import { useSide } from '../side/useSide';
 import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useMerges } from '../state/merges';
+import { isOpened } from '../state/opened';
 import { Behind } from './now';
 
 const START = Date.parse('2026-12-22T14:00:00Z');
@@ -196,6 +197,15 @@ it('what is gone while the side is hidden is not shown again, nor what he had co
   expect([side.thing, side.lost]).toEqual([null, true]);
   await act(async () => side.onShow());
   expect(side.shown).toBe(null);
+});
+
+it('a task that only stands there again after a restart was not opened by him; shown again by his press it was', async () => {
+  kept.set('side:paths', JSON.stringify({ home: [{ kind: 'task', id: 'old' }] }));
+  kept.set('side:hidden', 'true');
+  await opens('old', { ...both, tasks: [{ id: 'old', status: 'open' }] } as unknown as AppState);
+  expect(isOpened('old')).toBe(false);
+  await act(async () => side.onShow());
+  expect(isOpened('old')).toBe(true);
 });
 
 it('when the side or the whole window comes back, or a dialog shuts, the keys go into the terminal again, but never while its chat waits for him in any way: then beside it', async () => {

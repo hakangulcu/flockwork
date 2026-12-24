@@ -29,10 +29,13 @@ export interface ProjectActs {
   onNewChatIn?(id: Id): void;
   onProjectSettings(id: Id): void;
   onRecord(id: Id): void;
+  onSwitches(id: Id): void;
+  switches(id: Id): boolean;
   onRemoveProject?(id: Id): void;
 }
 export const projectItems = (p: ProjectActs, id: Id): MenuItem[] => [
   { label: 'Show its map', onPick: () => p.onGo(id) },
+  ...(p.switches(id) ? [{ label: 'Switches', title: 'Try finished tasks together before anything is merged', onPick: () => p.onSwitches(id) }] : []),
   ...(p.onNewChatIn ? [{ label: 'New chat in it', onPick: () => p.onNewChatIn!(id) }] : []),
   'line',
   { label: 'Project settings', title: 'What its new tasks start from, and what its chats may do', onPick: () => p.onProjectSettings(id) },

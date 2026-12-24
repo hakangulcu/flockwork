@@ -20,6 +20,9 @@ export const sideRoom = (window: number): Limits => {
   return { min, max: Math.max(min, window - PAGE) };
 };
 
+// What he comes to by a press, not what stands there again after a restart.
+const pressed = (t: Thing | null) => (t?.kind === 'chat' || t?.kind === 'task') && openedByHim(t.id);
+
 const NONE: Path = [];
 const NOWHERE: Record<string, Path> = {};
 
@@ -100,7 +103,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const open = useCallback(
     (t: Thing, after?: () => void) => {
       had.current = null; // he goes on with what he pressed
-      if (t.kind === 'chat') openedByHim(t.id);
+      pressed(t);
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
       go(begin(now.current.path, t));
@@ -110,7 +113,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   );
   const onGo = useCallback(
     (t: Thing) => {
-      if (t.kind === 'chat') openedByHim(t.id);
+      pressed(t);
       go(t.kind === 'heard' ? asked(now.current.path, t) : further(now.current.path, t));
     },
     [go],
@@ -118,6 +121,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // The same thing, on another page.
   const carry = useCallback(
     (t: Thing, to: string) => {
+      pressed(t);
       go([t], to);
       setWhole(false);
       setAway(false);
@@ -143,6 +147,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     else {
       go(next);
       if (now.current.off) focusBack(keys.current, () => card.current(to));
+      else pressed(to);
     }
   }, [setWhole, go, onShut]);
 
@@ -158,7 +163,11 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     focusBack(keys.current, () => was && card.current(was));
   }, [setAway]);
   const [shows, setShows] = useState(0); // how often he showed it again
-  const onShow = useCallback(() => (setAway(false), setShows((n) => n + 1)), [setAway]);
+  const onShow = useCallback(() => {
+    setAway(false);
+    setShows((n) => n + 1);
+    pressed(shownOf(now.current.path));
+  }, [setAway]);
   // After all that is in it took the keys as it came: a terminal that is only drawn now does, also as he comes back to this page,
   // or out of the lit map to the chat that he asked from.
   const known = !!app;

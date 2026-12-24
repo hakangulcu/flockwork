@@ -1,8 +1,9 @@
 // Settings: one page, a card for each kind, a line for each setting. An account, a project and a task have a page of their
 // own behind their line. It lies over Home or the map, which stay as they are below it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { LOOP_MESSAGES, RING_MESSAGES, type Id, type Provider, type RuleScope } from '../../shared/protocol';
+import { LOOP_MESSAGES, RING_MESSAGES, UNHEARD_MOST, type Id, type Provider, type RuleScope, type UnheardSetting } from '../../shared/protocol';
 import { AccountCards, Use } from '../calm/settings/AccountCards';
+import { sentence } from '../calm/task/unheardLines';
 import { Model, shortPath } from '../model';
 import { useRuleDraft, type RuleDraft, type Unsaved } from '../ruleDraft';
 import { NEXT } from '../state/pages';
@@ -17,7 +18,7 @@ import { OpenWithLines } from './OpenWithLines';
 import { OrchLines } from './OrchRow';
 import { FoundLines, ProjectLines, TrustLine, useProjectDraft } from './ProjectLines';
 import { RecordDialog } from './Record';
-import { AllowedAccounts, AllowedProviders, AskOutside, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
+import { AllowedAccounts, AllowedProviders, AskOutside, Instructions, LimitLines, MayPublish, StartsOn, Switches, UsedAgain, type RuleProps } from './RuleLines';
 import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide';
 import { PolicyLines } from './PolicyLines';
 import { AccountIcon, Area, Button, IconButton, MessageBar } from './parts';
@@ -296,6 +297,27 @@ const BackIcon = () => (
 
 const APP: RuleScope = { level: 'app' };
 
+// The one question that the app asks a model by itself. While it is off, how many a day does not matter.
+function LooksForUnheard({ u, run }: { u: UnheardSetting; run: Run }) {
+  const way = u.ways.find((w) => w.provider === 'claude') ?? u.ways[0];
+  const set = (x: { on?: boolean; most?: UnheardSetting['most'] }) => void run({ type: 'set_unheard', ...x }).catch(() => {});
+  return (
+    <Line
+      setting="set_unheard"
+      words="When a task is ready, look for what nobody told you"
+      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports with what you were told, once for each finished task, and again after new reports. It uses a little of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
+      about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the task, and only for tasks that a Claude chat leads. A usual task costs about 9,000 tokens, a big one about 14,000. It has no tools and changes nothing, and it never runs because of Night mode. The app shows only words that stand in a report exactly so. It can miss things: no line does not mean that all is told.`}
+    >
+      {!u.fixed && (
+        <>
+          {u.on && <Choose menu="Most of them in one day" value={u.most} options={UNHEARD_MOST.map((n) => ({ value: n, label: `at most ${n} a day` }))} onChoose={(most) => set({ most })} />}
+          <Switch on={u.on} onSwitch={(on) => set({ on })} />
+        </>
+      )}
+    </Line>
+  );
+}
+
 function Main(props: SettingsProps) {
   const { model, run, onGo } = props;
   const rules = useRuleDraft(model, run, APP);
@@ -369,6 +391,7 @@ function Main(props: SettingsProps) {
       >
         <Switch on={app.showOpenChats} onSwitch={(on) => void run({ type: 'set_show_open_chats', on }).catch(() => {})} />
       </Line>
+      {app.unheard && <LooksForUnheard u={app.unheard} run={run} />}
       <OrchLines />
       <OpenWithLines model={model} run={run} />
       <InstructionsOf {...p} />
@@ -437,7 +460,12 @@ function Main(props: SettingsProps) {
               Add project
             </Button>
           ),
-          body: <Projects model={model} onGo={onGo} />,
+          body: (
+            <>
+              <Switches {...p} run={run} />
+              <Projects model={model} onGo={onGo} />
+            </>
+          ),
         },
         { id: 'look', name: NAMES.look, body: <LookLines /> },
       ]}
@@ -454,7 +482,7 @@ function InstructionsOf(p: RuleProps) {
 
 const ownChoices = (model: Model, scope: RuleScope): boolean => {
   const r = model.app.rules.find((x) => JSON.stringify(x.scope) === JSON.stringify(scope));
-  return !!r && !!(r.allowedAccounts || r.allowedProviders || r.defaults.accountId || r.defaults.model || r.defaults.effort || r.mayPublish != null || r.localFirst != null || r.askOutside != null || r.maxChatAgeMinutes || r.handover || r.text.trim());
+  return !!r && !!(r.allowedAccounts || r.allowedProviders || r.defaults.accountId || r.defaults.model || r.defaults.effort || r.mayPublish != null || r.localFirst != null || r.askOutside != null || r.switches != null || r.maxChatAgeMinutes || r.handover || r.text.trim());
 };
 
 function Projects({ model, onGo }: { model: Model; onGo(place: string): void }) {
@@ -619,7 +647,20 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
           : { id: 'new', name: 'New tasks', body: <ProjectLines p={project} draft={draft} run={run} /> },
         ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} run={run} /> }]),
         ...ruleCards(p),
-        ...(tasks.length ? [{ id: 'tasks', name: 'Tasks', body: <Tasks model={model} projectId={id} onGo={onGo} /> }] : []),
+        ...(project.found && !tasks.length
+          ? []
+          : [
+              {
+                id: 'tasks',
+                name: 'Tasks',
+                body: (
+                  <>
+                    {!project.found && <Switches {...p} run={run} />}
+                    {tasks.length > 0 && <Tasks model={model} projectId={id} onGo={onGo} />}
+                  </>
+                ),
+              },
+            ]),
       ]}
       foot={
         !project.found && (

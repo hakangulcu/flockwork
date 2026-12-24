@@ -8,6 +8,9 @@ import { Choose, Drop, Switch } from './choose';
 import { Own } from './icons';
 import { Line } from './line';
 import { Button, Check, Field, IconButton, Select, Textarea } from './parts';
+import { About, HINT } from '../switches/About';
+import { LeftFolders } from '../switches/Setting';
+import type { Run } from './chat';
 
 export interface RuleProps {
   model: Model;
@@ -62,10 +65,10 @@ function Own_({ p, of, says }: { p: RuleProps; of(r: RuleSet): boolean; says?(r:
   );
 }
 
-// Yes or no. For the whole app a switch, where nothing set means off; below it there is a third way: as above.
-function OnOff({ p, field, above }: { p: RuleProps; field: 'mayPublish' | 'localFirst' | 'askOutside'; above: boolean }) {
+// Yes or no. For the whole app a switch, where nothing set means off (nothing: on); below it there is a third way: as above.
+function OnOff({ p, field, above, nothing = false }: { p: RuleProps; field: 'mayPublish' | 'localFirst' | 'askOutside' | 'switches'; above: boolean; nothing?: boolean }) {
   const { d, saved, set } = p.rules;
-  if (isApp(p)) return <Switch on={d[field] === true} onSwitch={(on) => set({ [field]: on ? true : saved[field] === true ? false : (saved[field] ?? null) })} />;
+  if (isApp(p)) return <Switch on={d[field] ?? nothing} onSwitch={(on) => set({ [field]: on === (saved[field] ?? nothing) ? (saved[field] ?? null) : on })} />;
   return (
     <Choose
       menu="On or off"
@@ -261,6 +264,21 @@ export function AskOutside(p: RuleProps) {
     >
       <Own_ p={p} of={(r) => r.askOutside != null} says={(r) => (r.askOutside ? 'On' : 'Off')} />
       <OnOff p={p} field="askOutside" above={p.rules.above.askOutside} />
+    </Line>
+  );
+}
+
+export function Switches({ run, ...p }: RuleProps & { run: Run }) {
+  return (
+    <Line
+      setting="switches"
+      words="Switches"
+      hint={HINT}
+      about={<About />}
+      below={<LeftFolders model={p.model} rules={p.rules} run={run} />}
+    >
+      <Own_ p={p} of={(r) => r.switches != null} says={(r) => (r.switches ? 'On' : 'Off')} />
+      <OnOff p={p} field="switches" above={p.rules.above.switches} nothing />
     </Line>
   );
 }

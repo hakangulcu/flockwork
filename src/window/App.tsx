@@ -72,6 +72,9 @@ import { NightDialog } from './components/NightMode';
 import { nightOn, waitsForReset } from './night';
 import { useKept } from './projects/kept';
 import { NEXT } from './state/pages';
+import { switchOf } from './switches/parts';
+import { switchesOn } from './switches/on';
+import { WaysTo, readyIn, type Ways } from './switches/ways';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
@@ -95,6 +98,7 @@ interface Toast {
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
 const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew })));
 const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
+const NextSwitches = lazy(() => import('./switches/SwitchesPage').then((m) => ({ default: m.SwitchesPage })));
 const NextMap = lazy(() => import('./map/next/hands').then((m) => ({ default: m.MapNext })));
 const LATELY = 12 * 3600_000;
 const SETTLES_MS = 150; // the window has its size again, and the zoom that goes with it
@@ -115,6 +119,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [page, setPage] = useSession<Page>('page', 'home', always);
   const [cameFrom, setCameFrom] = useSession<'home' | 'all' | null>('cameFrom', null, always); // what is on the map was opened there: Escape goes back
   const [view, setView] = useSession<string | null>('view', null, always);
+  const [switchesFrom, setSwitchesFrom] = useSession<{ page: Page; view: string | null; cameFrom: 'home' | 'all' | null } | null>('switchesFrom', null, always); // where he was before that page
   const [sel, setSel] = useSession<string | null>('sel', null, always);
   const [panel, setPanel] = useSession<Panel>('panel', '', always);
   const [full, setFull] = useSession<boolean>('full', false, always); // the chat in the panel shows full size
@@ -187,7 +192,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width, (t) => page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t));
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), width, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)));
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
   const heard = useMemo(() => new HeardNow(conn), [conn]);
@@ -382,7 +387,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setOrder(everyProject.map((p) => (ids.includes(p.id) ? next.shift()! : p.id)));
   };
   const { folded, fold, over } = useFolds(model, demo === null ? client.app : null, sel);
-  const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
+  const mapShows = page !== 'switches' && shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
     if (!mapShows) over(false); // a map that goes away under the pointer does not say that it left
   }, [mapShows, over]);
@@ -702,7 +707,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       () => {
         setTrail(null);
         setFull(false);
-        if (to === (page === 'home' ? 'home' : view)) return;
+        if (to === (page === 'home' ? 'home' : page === 'switches' ? '' : view)) return;
         setCameFrom(null);
         setPage(to === 'home' ? 'home' : 'map');
         if (to !== 'home') setView(to);
@@ -757,6 +762,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const sideBack = () => {
     if (!backTo) return side.onBack();
     side.clear(view!);
+    if (!side.off) openedByHim(lit!.of.chatId);
     setAskedOn(null);
     setPage(backTo.page);
     setView(backTo.view);
@@ -791,6 +797,46 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (!openIds.some((id) => folded.has(id) !== on)) return;
     setFoldEvent((e) => ({ key: '', seq: e.seq + 1, all: e.all + 1 }));
     fold(openIds, on);
+  };
+  // The page of Switches, and back to where he came from.
+  const openSwitches = (projectId: Id) =>
+    leaveSettings(() => {
+      setTrail(null);
+      setSel(null);
+      setPanel('');
+      setFull(false);
+      if (page !== 'switches') setSwitchesFrom({ page, view, cameFrom });
+      side.clear(`switches ${projectId}`);
+      setPage('switches');
+      setView(projectId);
+    }, 'open Switches');
+  const leaveSwitches = () => {
+    const to = switchesFrom ?? { page: 'map', view, cameFrom: null };
+    setPage(to.page);
+    setView(to.view);
+    setCameFrom(to.cameFrom);
+  };
+  const showsSwitches = page === 'switches' && !!model && switchesOn(model, view);
+  useEffect(() => {
+    if (model && page === 'switches' && !switchesOn(model, view)) setPage('map'); // they were switched off, or the project is gone
+  }, [model, page, view, setPage]);
+  const waysOpen = useRef(openSwitches);
+  waysOpen.current = openSwitches;
+  const ways = useMemo<Ways | null>(() => model && { model, ready: readyIn(model, merges), at: page === 'switches' ? view : null, open: (id) => waysOpen.current(id) }, [model, merges, page, view]);
+  // The task beside the page, with the keys in the field of its Send back, once that is there.
+  const sendBack = (id: Id) => {
+    openThing({ kind: 'task', id });
+    let left = 30;
+    const stop = () => (left = 0);
+    addEventListener('keydown', stop, true);
+    addEventListener('pointerdown', stop, true);
+    const look = () => {
+      const field = document.querySelector<HTMLElement>('.t-foot .t-back textarea');
+      if (left > 0 && field) field.focus();
+      if (field || left-- <= 0) return removeEventListener('keydown', stop, true), removeEventListener('pointerdown', stop, true);
+      setTimeout(look, 100);
+    };
+    setTimeout(look, 50);
   };
   // The New chat dialog, with what is already known filled in; without a project, first the one that makes one. While no account can
   // run a chat it goes to what helps: the first steps on Home, or the accounts.
@@ -959,6 +1005,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           e.preventDefault(); // or this key shuts the search that shows again
           leaveFull(); // back to the map, the same chat still selected, to the trail or to the search
         }
+        else if (showsSwitches) leaveSwitches();
         else if (shuts === 'home') go(cameFrom!); // Home, or all projects
         else if (shuts === 'place') shutAll();
         return;
@@ -1314,7 +1361,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     <>
       <Behind value={small}>
         <div className="whole" inert={small} data-held={held || undefined} style={small || held ? wholeSize.current : undefined} ref={wholeBox}>
-          <InFront value={small || settings || trailOf || fullChat ? null : page === 'home' ? 'home' : shown}>{is}</InFront>
+          <InFront value={small || settings || trailOf || fullChat ? null : page === 'home' ? 'home' : page === 'switches' ? 'switches' : shown}>{is}</InFront>
         </div>
       </Behind>
       {front}
@@ -1457,6 +1504,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return;
       case 'project_settings':
         openSettings('p:' + shown);
+        return;
+      case 'switches':
+        openSwitches(a.projectId);
         return;
       case 'next_needs':
         nextNeeding();
@@ -1605,7 +1655,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Once seen, the map keeps its place and its zoom behind the other pages and a full-size chat. It is not drawn again there: it
   // stays the same element. One that could not be drawn does not stay there: it would take the other pages with it.
-  if (broken.current && (shown === 'all' || fullChat || settings)) mid.current = null;
+  if (page === 'switches') {
+    if (broken.current) mid.current = null;
+  } else if (broken.current && (shown === 'all' || fullChat || settings)) mid.current = null;
   else if (NEXT && shown !== 'all' && !fullChat && (mid.current || !settings))
     mid.current = (
       <main className="map" aria-label="Live map">
@@ -1675,6 +1727,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   behind.current = (
     <OpenTrail value={openTrail}>
+    <WaysTo value={ways}>
     <LoadLines value={lines}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
@@ -1686,6 +1739,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
         onRecord={setRecordOf}
+        onSwitches={openSwitches}
+        switches={(id) => switchesOn(model, id)}
         onNewChatIn={(id) => openNew({ project: id })}
         onRemoveProject={askRemoveProject}
         onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
@@ -1814,9 +1869,29 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                 {toastBox}
               </AllProjects>
             )}
+            {showsSwitches && (
+              <Suspense>
+                <NextSwitches
+                  key={shown}
+                  model={model}
+                  conn={conn}
+                  run={run}
+                  projectId={shown}
+                  covered={side.covers}
+                  onOpen={(id) => openThing({ kind: 'task', id })}
+                  onBack={sendBack}
+                  onMap={() => go(shown)}
+                  onSetting={() => openSettings('', 'projects')}
+                  onPlace={demo !== null ? () => say('This is the demo: nothing runs here.') : bridge && ((what) => void bridge.openProduct(shown, what).catch(() => say(what === 'address' ? 'The page did not open in your browser.' : 'Its folder did not open in Finder.')))}
+                >
+                  {offbar}
+                  {toastBox}
+                </NextSwitches>
+              </Suspense>
+            )}
             {/* The map stays mounted under the full view and behind the other pages, so coming back finds it as it was. */}
             {mid.current && (
-              <div className="mid" hidden={shown === 'all'}>
+              <div className="mid" hidden={shown === 'all' || page === 'switches'}>
                 {mid.current}
               </div>
             )}
@@ -2040,6 +2115,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         />
       )}
     </LoadLines>
+    </WaysTo>
     </OpenTrail>
   );
   return around(behind.current);

@@ -199,6 +199,12 @@ export class Pulls {
     }
   }
 
+  // The words of the pull request as it was read last, without asking GitHub.
+  async wordsOf(taskId: Id): Promise<Words | null> {
+    const answer = await this.asked.get(taskId)?.answer;
+    return answer && isSeen(answer) ? answer.words : null;
+  }
+
   // After a push: what GitHub said before is old, also when it is the same commit.
   forget(taskId: Id): void {
     this.asked.delete(taskId);

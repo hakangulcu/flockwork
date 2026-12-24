@@ -1379,6 +1379,32 @@ describe('claude adapter', () => {
     expect(end.usage.sessionCostUsd).toBeCloseTo(0.03988, 5);
   });
 
+  it('asks a model alone: without a tool, in an empty folder, with nothing of the user or a project around it', async () => {
+    const question = { model: 'sonnet', effort: 'low', system: 'Answer with JSON only.', text: 'Is anything wrong?' } as const;
+    const ask = async (alone: object, options = {}) => {
+      const { adapter, records } = setup({ alone });
+      const answer = await adapter.askAlone!(account('claude', '~/.claude-personal'), question, options);
+      return { answer, records: records() };
+    };
+    const { answer, records } = await ask({ answer: '{"unheard": []}' });
+    // The fake answers otherwise when one of the switches is missing.
+    expect(answer).toEqual({ text: '{"unheard": []}', usage: { input: 8300, output: 500, cached: 0, costUsd: 0.04 } });
+    expect(records.find((r) => r.kind === 'start').args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'low']));
+    const got = records.find((r) => r.kind === 'alone');
+    expect(got).toMatchObject({ stdin: 'Is anything wrong?', files: [] });
+    expect(fs.existsSync(got.cwd)).toBe(false);
+
+    // A CLI that does not know one of them is not asked without it.
+    const old = await ask({ answer: 'yes', unknown: '--safe-mode' });
+    expect(old.answer).toEqual({ why: 'cli' });
+    expect(old.records.filter((r) => r.kind === 'start')).toHaveLength(1);
+    expect((await ask({ fails: "You've hit your session limit · resets 7pm (Europe/Brussels)" })).answer).toMatchObject({ why: 'limit', resetsAt: expect.any(String), usage: { output: 500 } });
+    expect((await ask({ fails: 'API Error: 500' })).answer).toMatchObject({ why: 'failed' });
+    const slow = await ask({ waits: true }, { timeoutMs: 1_500 });
+    expect(slow.answer).toEqual({ why: 'failed' });
+    expect(isPidAlive(slow.records.find((r) => r.kind === 'start').pid)).toBe(false);
+  });
+
   it('reads account limits via /usage with no model call or session file, including per-model weekly lines and ignoring advice', async () => {
     const usageText = [
       'Current session: 4% used · 46m of 5h · resets Dec 20 at 7:20pm (Europe/Brussels)',

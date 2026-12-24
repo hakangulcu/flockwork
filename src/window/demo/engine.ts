@@ -18,8 +18,9 @@ import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
-import { demoMix, demoMixDoes } from './mix';
+import { demoMix, demoMixSteps, demoOutput } from './mix';
 import { toldOf } from './meanwhile-day';
+import { doneWith, sentWith } from './unheard-day';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
 import { demoHeard, demoTell } from './who-heard';
@@ -201,6 +202,15 @@ export class DemoEngine implements Connection {
     this.addTranscript(chatId, { type: 'shell_end', id, exitCode: ended ? null : 0, ended, text });
   }
 
+  // The folder of Switches: each state for its while. The last one is the answer.
+  private async steps(all: ReturnType<typeof demoMixSteps>): Promise<unknown> {
+    for (const { mix, ms } of all) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      this.emit({ type: 'mix', mix });
+    }
+    return all.at(-1)!.mix;
+  }
+
   // One live step: messages get fresh ids and times, chats keep what the user changed.
   private play(): void {
     if (document.hidden || this.empty) return;
@@ -318,6 +328,10 @@ export class DemoEngine implements Connection {
         if (!c) throw new Error('No such chat.');
         if (c.openElsewhere) throw new Error('This chat is open elsewhere and read only here.');
         this.addTranscript(c.id, { type: 'user_text', text: body.text, from: 'user' });
+        for (const t of this.app.tasks) {
+          const next = sentWith(t, c.id, body.text, new Date().toISOString());
+          if (JSON.stringify(next) !== JSON.stringify(t)) this.emit({ type: 'task', task: next });
+        }
         this.updateChat(c.id, { needs: [] });
         if (!HOLD.includes(c.state) || c.state === 'asked_you') this.updateChat(c.id, { state: 'working', unread: false });
         setTimeout(() => {
@@ -475,6 +489,21 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task: { ...t, meanwhile: t.meanwhile && toldOf(t.meanwhile, body.key, body.chatId, new Date().toISOString()) } });
         return null;
       }
+      case 'unheard_known': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId)!;
+        this.emit({ type: 'task', task: doneWith(t, (f) => (f.id !== body.finding ? f.did : body.on ? { what: 'known', at: new Date().toISOString() } : undefined)) });
+        return null;
+      }
+      case 'unheard_open': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId)!;
+        if (t.unheard?.why !== 'before') return null;
+        const { why: _, ...was } = t.unheard;
+        this.emit({ type: 'task', task: { ...t, unheard: { ...was, state: 'asking', at: new Date().toISOString() } } });
+        return null;
+      }
+      case 'set_unheard':
+        this.emit({ type: 'unheard', unheard: { ...this.app.unheard!, ...(body.on === undefined ? {} : { on: body.on }), ...(body.most ? { most: body.most } : {}) } });
+        return null;
       case 'open_pull': {
         const m = this.merge(body.taskId);
         const t = this.app.tasks.find((k) => k.id === body.taskId)!;
@@ -488,11 +517,14 @@ export class DemoEngine implements Connection {
       case 'update_mix':
       case 'put_back_mix':
       case 'merge_mix':
+      case 'set_mix_command':
+      case 'start_mix':
+      case 'stop_mix':
       case 'remove_mix': {
-        const mix = demoMixDoes(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now);
-        this.emit({ type: 'mix', mix });
-        return mix;
+        return this.steps(demoMixSteps(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now));
       }
+      case 'get_mix_output':
+        return { text: demoOutput(this.app.projects.find((p) => p.id === body.projectId)?.name ?? '') };
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);
