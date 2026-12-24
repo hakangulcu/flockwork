@@ -417,7 +417,7 @@ export interface Unheard {
   until?: IsoTime; // of the reason 'limit': when it resets, if known
   says?: string; // the reason in one sentence, where there is more to say, such as which rule
   leadId: Id | null; // the chat that leads the task: on its account the model is asked. It need not be in the task
-  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another question
+  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task only a report)
   newer: IsoTime | null; // when the newest report came that `answer` does not know
   answer: UnheardAnswer | null; // the last one. It stays while a newer one is awaited or cannot be had: then `at` in it is older
   // Findings of answers before that one which the user knows, sent back or asked about: `did` is always set. In no answer the same words
@@ -427,9 +427,9 @@ export interface Unheard {
 
 // none: no agent or chat has reported anything that may be read here. off: Settings. rules: the company's or the user's. provider: no Claude chat
 // leads the task. account: it is not known which account the lead runs on, or that one cannot run now. night: Night mode is on. limit:
-// the account, or this model there, is used up. cap: today's questions are used up. big: the lead's words alone are too many.
-// These are looked at again when they change; what follows is final for this state of the task.
-// cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
+// the account, or this model there, is used up. cap: today's questions are used up.
+// These are looked at again when they change, but for a limit that the question itself met; what follows is final for this state of the task.
+// big: the lead's words and the newest report are too many. cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
 // failed: the question failed or was cut.
 export type UnheardWhy = 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
 
