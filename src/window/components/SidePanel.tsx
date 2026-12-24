@@ -19,6 +19,7 @@ export type Panel = '' | 'history' | 'chat' | 'message' | 'task';
 export interface PanelProps {
   model: Model;
   panel: Panel;
+  off?: boolean; // hidden until he shows it again
   sel: string | null;
   view: string;
   width: number;
@@ -81,7 +82,7 @@ export function SidePanel(props: PanelProps) {
     return () => focusBack(from.current);
   }, [opened]);
   return (
-    <aside ref={box} className="side" style={{ width: props.width }} aria-label="Details" hidden={!body}>
+    <aside ref={box} className="side" style={{ width: props.width }} aria-label="Details" hidden={!body || props.off}>
       <Splitter edge="left" label="Width of the details panel" size={props.width} limits={props.limits} onSize={props.onWidth} />
       {body}
     </aside>
