@@ -352,14 +352,17 @@ function wayBack(m: Model): Way | null {
   return way.cut ? null : way;
 }
 // The buttons of a question are measured once they stand in the window, so many px of the map. While the map opens it opens again with
-// them: near the limit of what can be read there is one answer, whatever came first.
-export function hasButtons(m: Model, c: Chat, high: number, more = 0): void {
+// them: near the limit of what can be read there is one answer, whatever came first. fresh: nothing of it was drawn yet. Says true
+// when it did.
+export function hasButtons(m: Model, c: Chat, high: number, more = 0, fresh = false): boolean {
   const q = c.folded ? 'askF' : 'askH';
-  if (Math.abs(high - c[q]) <= 1 && Math.abs(more - c.askMore) <= 1) return;
+  if (Math.abs(high - c[q]) <= 1 && Math.abs(more - c.askMore) <= 1) return false;
   if (!c[q] && m.focus?.what === c.id) m.focus.along = undefined; // it needs more room than when that was settled
   [c[q], c.askMore] = [high, more];
-  if (m.auto && opens(m)) settle(m);
+  const again = m.auto && (fresh || opens(m));
+  if (again) settle(m);
   m.moving = m.recount = true;
+  return again;
 }
 
 // One step. Says true while it moves.

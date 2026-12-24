@@ -7,6 +7,7 @@
 // It draws while something moves, and rests otherwise.
 import { NOBODY_WAITS } from '../../../counts';
 import { isValidElement, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { events, type MapState } from '../../../../shared/map-data';
 import { isStray, type PressAt } from '../../../allowGuard';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
@@ -118,6 +119,14 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
+// How high the buttons of a card are on the map at the width that it has now, and how much more may stand there next.
+function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
+  box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
+  const room = box.querySelector<HTMLElement>('.ov-room');
+  return [box.offsetHeight * m.Z, room ? Math.max(0, room.offsetHeight - (room.previousElementSibling as HTMLElement).offsetHeight) * m.Z : 0];
+}
+const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
+
 function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -125,7 +134,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const reach = useRef<HTMLDivElement>(null);
   const model = useRef<Model>(null);
   const colours = useRef<Palette>(null);
-  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, along: (): boolean => false });
+  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, along: (): boolean => false });
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
@@ -149,6 +158,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const step = useCallback((now: number) => {
     const [m, r, el] = [model.current!, run.current, canvas.current];
     r.frame = 0;
+    root.current?.removeAttribute('data-opens');
     if (!el || !m.VW || behind.current) return;
     m.side = m.VW - covered.current < 100 ? 0 : covered.current; // else the side has the whole window
     m.dt = r.last ? Math.min(0.05, (now - r.last) / 1000) : 1 / 60;
@@ -188,25 +198,25 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         continue;
       }
       const s = m.Z * m.k;
-      box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
+      const [high, more] = highOf(m, box);
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
       const inHand = m.hand.has(id);
       const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
       const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near * c.inside; // what he holds lies over it
-      const other = (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
-      const high = box.offsetHeight;
-      const room = box.querySelector<HTMLElement>('.ov-room'); // of what may stand there next
-      const more = room ? Math.max(0, room.offsetHeight - (room.previousElementSibling as HTMLElement).offsetHeight) : 0;
+      const other = isOther(c, box);
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
-      const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * s, covered.current);
+      const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * m.k, covered.current);
       close(box, id, shut);
       box.style.opacity = String(seen);
       // Its words go where a band begins, as those of the canvas; at the sides they stay while he moves the map.
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
-      const cut = !!c.shut || (isLoose(m) && !isClear(m, x0, by, x1, by + high * s, 0));
-      box.style.visibility = seen < 0.02 || other || cut ? 'hidden' : '';
-      if (!other) hasButtons(m, c, high * m.Z, more * m.Z);
+      const cut = !!c.shut || (isLoose(m) && !isClear(m, x0, by, x1, by + high * m.k, 0));
+      // It comes into sight once its card has grown round it: before, it would lie over the next one.
+      const waits = !box.dataset.stood && (!c[c.folded ? 'askF' : 'askH'] || (c.h! < c.t!.h && by + high * m.k > (c.y + c.h! / 2) * m.k + m.ty));
+      if (!waits) box.dataset.stood = 'true';
+      box.style.visibility = seen < 0.02 || other || cut || waits ? 'hidden' : '';
+      if (!other) hasButtons(m, c, high, more);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
@@ -236,6 +246,21 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const wake = useCallback(() => {
     if (!run.current.frame) run.current.frame = requestAnimationFrame(step);
   }, [step]);
+  // While it opens it is drawn before the window shows it: with the size of its window, and with all questions measured in their
+  // cards. So the first picture is the one it rests in.
+  const drawAtOnce = () => {
+    const [m, r] = [model.current!, run.current];
+    if (!m.VW || behind.current || (r.drawn && !(m.auto && opens(m)))) return;
+    const boxes = [...askers.current].flatMap(([id, box]) => m.chats.filter((c) => c.id === id && !m.byName).map((c) => [c, box] as const));
+    const measured = () => boxes.map(([c, box]) => !isOther(c, box) && hasButtons(m, c, ...highOf(m, box), !r.drawn));
+    for (let i = 0; i < 4 && measured().includes(true); i++);
+    if (boxes.some(([c, box]) => isOther(c, box)) && r.tries++ < 4) return drawAgain();
+    [r.drawn, r.tries] = [true, 0];
+    cancelAnimationFrame(r.frame);
+    step(performance.now());
+    r.last = 0; // the clock of the frames is another one
+    root.current!.setAttribute('data-opens', ''); // until the next frame: what comes with this picture does not fade in
+  };
 
   useLayoutEffect(() => {
     const css = getComputedStyle(root.current!);
@@ -249,6 +274,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const was = maps.get(project);
       if (was && !isLong(was.looked)) asLeft(m, was.m);
       maps.set(project, { m, looked });
+      sized(m, root.current!.clientWidth, root.current!.clientHeight);
+      run.current.shown = m.VW > 0;
     }
     const paintAll = () => {
       colours.current = coloursOf(root.current!);
@@ -266,7 +293,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       run.current.shown = true;
       resized(m);
       if (m.sel && covered.current) show(m, m.sel, covered.current);
-      drawAgain();
+      if (run.current.drawn) drawAgain();
+      else flushSync(drawAgain); // it got a size only now
       wake();
     });
     eye.observe(root.current!);
@@ -349,7 +377,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     m.top = { right, bottom };
     m.step = { right: 0, below: false };
     m.recount = true;
-    if (!m.alive || (m.auto && opens(m))) settle(m);
+    if (m.VW && (!m.alive || (m.auto && opens(m)))) settle(m);
     wake();
   });
 
@@ -636,6 +664,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
   if (m) buttonsOn(m, new Map(asking.map(([c, x]) => [c.id, (isValidElement(x) && x.key) || ''])));
+  useLayoutEffect(() => (m ? drawAtOnce() : undefined)); // the first render knows no chats yet
   return (
     <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
