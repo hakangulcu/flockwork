@@ -1,6 +1,6 @@
-// The question of a CLI whether its folder is trusted, as Claude Code 2.1.357, agy 1.6.1 and agy 1.6.3 draw it. The app may answer it
-// only when nothing about it is in doubt: every line below the title is one that is known here, and the paths are whole ones
-// that the app expects. All else is the user's.
+// The question of a CLI whether its folder is trusted, as Claude Code 2.1.357, agy 1.6.1 and agy 1.6.3 draw it. The app may
+// answer it only when nothing about it is in doubt: every line below the title is one that is known here, and the paths are
+// whole ones that the app expects. All else is the user's.
 
 export interface FolderTrust {
   repo: string[]; // the project's folder, under each of its names
@@ -17,9 +17,9 @@ export interface FolderAsked {
 const LEARN = 'Files here can run code without asking. Learn more';
 const SAYS = [LEARN, `${LEARN}: https://code.claude.com/docs/en/permissions`]; // the address where the terminal has no links
 const CONFIRM = /^enter to confirm \W esc to cancel$/i;
-// The row that agy 1.6.3 draws below its question: the mode, Orchestrator if that is on, the model, the effort. Only "auto" was
-// seen there; the other modes stand under agy's own names for them.
-const STATUS = /^(?:default|accept-edits|auto|plan) · (?:Orchestrator · )?(?:Gemini|Claude|GPT)(?:[ -][A-Z0-9][\w.]*){1,3} · (?:low|medium|high|xhigh)$/;
+// The row that agy 1.6.3 draws below its question: the mode, unless it is the one that asks, the agent, if one is set, the model
+// and the effort. For about half a second it names only the model of the user's settings: "Orchestrator (Neon)".
+const STATUS = /^(?:(?:default|accept-edits|auto|plan) · )?(?:(?:(?! · ).)+ · )?(?:Gemini|Claude|GPT)(?:[ -][A-Z0-9][\w.]*){1,3} · (?:low|medium|high|xhigh)$/;
 const KNOWN = [
   { title: 'Trust this folder?', says: SAYS, yes: 'Yes, I trust this folder', keys: CONFIRM },
   { title: 'Trust this repository?', from: 'Opened from', says: SAYS, yes: 'Yes, I trust this repository', keys: CONFIRM },
@@ -61,15 +61,22 @@ function twoPaths(rows: string[], from: string, bar: boolean): [string[], string
   });
 }
 
-// The question that these rows end in, in words that are known.
-export function folderAsked(rows: string[], { repo, cwd }: Pick<FolderTrust, 'repo' | 'cwd'>): FolderAsked | null {
+// The question that these rows end in, in words that are known. soon: it is, but for one row below it that may not be whole yet.
+export function folderAsked(rows: string[], folder: Pick<FolderTrust, 'repo' | 'cwd'>): FolderAsked | 'soon' | null {
   const lines = rows.map((r) => r.trim()).filter((r) => !RULE.test(r));
   const from = lines.findLastIndex((l) => KNOWN.some((k) => k.title === l));
   const known = KNOWN.find((k) => k.title === lines[from]);
   if (!known) return null;
   const rest = lines.slice(from + 1);
-  const status = lines.filter((l) => known.status?.test(l)).length;
-  if (status > 1 || (status && !known.status?.test(rest.pop() ?? ''))) return null; // one, and only as the last row
+  const { status } = known;
+  if (!status || known.keys.test(rest.at(-1) ?? '')) return lines.some((l) => status?.test(l)) ? null : read(known, rest, folder);
+  const below = rest.pop() ?? '';
+  if (lines.slice(0, -1).some((l) => status.test(l))) return null;
+  const asked = read(known, rest, folder);
+  return asked && !status.test(below) ? 'soon' : asked;
+}
+
+function read(known: (typeof KNOWN)[number], rest: string[], { repo, cwd }: Pick<FolderTrust, 'repo' | 'cwd'>): FolderAsked | null {
   if (!known.keys.test(rest.pop() ?? '')) return null;
   const options = rest.splice(-2);
   const names = options.map((o) => o.replace(POINTER, ''));
