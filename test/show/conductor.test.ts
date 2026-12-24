@@ -18,8 +18,8 @@ it('a chat that left out a step is reminded once, and what it then still leaves 
       const { chatId, text } = command;
       sent.push({ to: chatId, text });
       row(chatId, { type: 'user_text', text, from: 'user' });
-      // All of them do nothing of what they were told; only "Search lead" asks its coder, once it was reminded.
-      if (chatId === 'Search lead' && text.startsWith('You have not asked "Search coder"')) tell({ type: 'message', message: { id: 'm1', from: chatId, to: 'Search coder', kind: 'ask', text: 'Make it fast', replyTo: null, status: 'answered', reason: null, at: new Date().toISOString() } });
+      // All of them do nothing of what they were told; only "Search lead" asks its implementer, once it was reminded.
+      if (chatId === 'Search lead' && text.startsWith('You have not asked "Search implementer"')) tell({ type: 'message', message: { id: 'm1', from: chatId, to: 'Search implementer', kind: 'ask', text: 'Make it fast', replyTo: null, status: 'answered', reason: null, at: new Date().toISOString() } });
       row(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null });
     },
   };
@@ -31,9 +31,9 @@ it('a chat that left out a step is reminded once, and what it then still leaves 
   await conductor.run(new Map(CHATS.filter((c) => !c.terminal).map((c) => [c.name, c.name])));
 
   const lead = sent.filter((s) => s.to === 'Search lead').map((s) => s.text.slice(0, 36));
-  expect(lead).toEqual(['Searching orders takes seconds in a ', 'You have not started all your subage', 'You have not asked "Search coder" ye']);
+  expect(lead).toEqual(['Searching orders takes seconds in a ', 'You have not started all your subage', 'You have not asked "Search implement']);
   expect(new Set(sent.map((s) => `${s.to} ${s.text}`)).size).toBe(sent.length);
-  expect(conductor.asked('Search lead', 'Search coder')).toBe(true);
+  expect(conductor.asked('Search lead', 'Search implementer')).toBe(true);
   expect(STEPS.filter((s) => s.chat === 'Search lead' && !s.happened(conductor)).map((s) => s.what)).toEqual(['starts 3 subagents']);
   expect(lacks('merge', conductor)).toEqual(['"Partial refunds" was not merged', '"Faster order search" was not merged']);
   expect(conductor.scenes.events.filter((e) => e.what === 'reminder' && e.to === 'Search lead')).toHaveLength(2);

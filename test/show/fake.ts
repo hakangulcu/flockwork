@@ -59,7 +59,7 @@ interface Talk {
 }
 const phraseOf = (message: string): string => message.split('\n')[0]!;
 
-// forgets: "Coder" leaves out its question to the Code guide, as a small model may, until it is reminded.
+// forgets: "Refund implementer" leaves out its question to the Code guide, as a small model may, until it is reminded.
 export function fakeOrders(names: Names, forgets: boolean): Record<string, FakeOrder> {
   const orders: Record<string, FakeOrder> = {};
   const texts = ordersOf(names);
@@ -105,7 +105,7 @@ Search: finds orders by their words, and changes nothing.`,
     does: [...read('src/payments/refunds.js'), thinks(2)],
     says: 'refundOrder in src/payments/refunds.js pays back a whole order once, for 30 days after it was shipped. Items go back into stock through putBack only, and paidPerLine in src/orders/totals.js says what was paid for each line after the discount.',
   });
-  orders['Coder: reminder'] = { phrase: 'You have not asked "Code guide" yet.', does: [asksRefunds, thinks(1)], says: 'The Code guide confirms it: putBack is the only way back into stock, and paidPerLine has the share of the discount. The code follows both.' };
+  orders['Refund implementer: reminder'] = { phrase: 'You have not asked "Code guide" yet.', does: [asksRefunds, thinks(1)], says: 'The Code guide confirms it: putBack is the only way back into stock, and paidPerLine has the share of the discount. The code follows both.' };
   lead(
     'Lead',
     [
@@ -127,12 +127,12 @@ Search: finds orders by their words, and changes nothing.`,
         },
       },
       thinks(1),
-      open('Coder', 'Writes the code of partial refunds.', 'This task needs its coder', 'Opens the coder of partial refunds'),
-      ask('Coder', {
+      open('Refund implementer', 'Writes the code of partial refunds.', 'This task needs its implementer', 'Opens the implementer of partial refunds'),
+      ask('Refund implementer', {
         message: `Build partial refunds: a customer sends back some items of an order and gets back exactly what was paid for them.
 The user says about the shipping: "${OPTIONS[0]}". Ask "Code guide" how refunds and stock work today before you write. Add tests, run npm test and commit.`,
         summary: 'Asks for refunds of single items, with tests',
-        reason: 'It is the coder of this task',
+        reason: 'It is the implementer of this task',
         does: [thinks(1), ...(forgets ? [] : [asksRefunds]), ...read('src/payments/refunds.js', 'src/orders/totals.js'), ...writes('partial-refunds'), { run: 'npm test' }, commits('Pay back single items of an order')],
         says: 'Customers can now send back single items and get back what they paid for them, with their share of the discount. The shipping comes back with the last item; all tests pass and the work is committed.',
       }),
@@ -172,12 +172,12 @@ Facts: customers can send back single items of an order within 30 days. They get
         ],
       },
       thinks(1),
-      open('Search coder', 'Writes the code of the faster order search.', 'This task needs its coder', 'Opens the coder of the faster search'),
-      ask('Search coder', {
+      open('Search implementer', 'Writes the code of the faster order search.', 'This task needs its implementer', 'Opens the implementer of the faster search'),
+      ask('Search implementer', {
         message: `Make the order search fast. Today searchOrders builds the text of every order again for each search.
 An index of the words would be enough. Ask "Code guide" which functions change orders, because the index has to follow them. Run npm test and node bench/search.js, and commit.`,
         summary: 'Asks for a search with an index',
-        reason: 'It is the coder of this task',
+        reason: 'It is the implementer of this task',
         does: [
           thinks(1),
           ask('Code guide', {
@@ -213,11 +213,11 @@ An index of the words would be enough. Ask "Code guide" which functions change o
         ],
       },
       thinks(1),
-      ask('Page coder', {
+      ask('Page implementer', {
         message: `Let customers pick the items they send back on the order page, and show how much they will get.
 The page has no form yet, and its tests check its text. Ask "Code guide" what an order line looks like and in which unit prices are. Write it with tests, run npm test and commit.`,
         summary: 'Asks for a choice of items to send back',
-        reason: 'It is the coder of this task',
+        reason: 'It is the implementer of this task',
         does: [
           thinks(1),
           ask('Code guide', {
