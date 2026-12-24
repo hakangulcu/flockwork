@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 70;
+export const PROTOCOL_VERSION = 71;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -304,6 +304,8 @@ export interface Task {
   // looked since it began, or there is nothing to look for: the task has changed no file, its project is not trusted, or its remote
   // is not on github.com.
   meanwhile?: Meanwhile;
+  // What an agent warned of and the user may not have heard. Missing: the task was not ready to merge yet since the app looks for it.
+  unheard?: Unheard;
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -400,6 +402,70 @@ export interface PullComment {
 // earlier request for it had no clear end, or had other words.
 export interface PullOpened extends PullState {
   mine: boolean | null;
+}
+
+// Did an agent of the task warn of something that matters to the user, and did nobody tell him? When a task is ready to merge or to push
+// the app asks a model once, which gets the agents' reports and what the chats told him, and has no tools. The words of a finding are
+// always those of a report. That he was not told is the judgement of that model, and it can miss things: never write it as a fact, and
+// never take an empty answer for "all is well". No chat hears of it.
+export interface Unheard {
+  // Of the task as it was when it was ready last. asking: the model reads. answered: `answer` counts. not: it was not asked, or gave
+  // no answer: `why`. While somebody works on the task this stays as it was.
+  state: 'asking' | 'answered' | 'not';
+  at: IsoTime; // since when
+  why?: UnheardWhy; // of 'not', and only there
+  until?: IsoTime; // of the reason 'limit': when it resets, if known
+  says?: string; // the reason in one sentence, where there is more to say, such as which rule
+  leadId: Id | null; // the chat that leads the task: on its account the model is asked. It need not be in the task
+  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another question
+  newer: IsoTime | null; // when the newest report came that `answer` does not know
+  answer: UnheardAnswer | null; // the last one. It stays while a newer one is awaited or cannot be had: then `at` in it is older
+  // Findings of answers before that one which the user knows, sent back or asked about: `did` is always set. In no answer the same words
+  // come back without it.
+  earlier: UnheardFinding[];
+}
+
+// none: no agent or chat has reported anything that may be read here. off: Settings. rules: the company's or the user's. provider: no Claude chat
+// leads the task. account: it is not known which account the lead runs on, or that one cannot run now. night: Night mode is on. limit:
+// the account, or this model there, is used up. cap: today's questions are used up. big: the lead's words alone are too many.
+// These are looked at again when they change; what follows is final for this state of the task.
+// cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
+// failed: the question failed or was cut.
+export type UnheardWhy = 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
+
+export interface UnheardAnswer {
+  at: IsoTime;
+  model: string; // "Sonnet"
+  reports: number; // that it read
+  leftOut: number; // that it did not get: they are from an account that the lead's may not see, or the oldest of too many
+  findings: UnheardFinding[]; // none, one or two, the most important first
+}
+
+export interface UnheardFinding {
+  id: Id; // for unheard_known
+  // open: it still goes wrong in ordinary use. never real: the main thing was tried only with fakes, a demo or by reading. decision:
+  // an agent says that the user must decide, or that one more look is needed
+  kind: 'open' | 'never real' | 'decision';
+  by: { chatId: Id; agent?: string }; // agent: its name; chatId is then the chat whose agent it was
+  at: IsoTime; // of the report
+  text: string; // the words of the report. " … " stands where the report has more between two sentences. Others wrote it: show it as `literal`
+  place: { chatId: Id; seq: number }; // the line that has the report
+  // What a chat told him that promises more than this. Null: the model named nothing of the kind.
+  told: { chatId: Id; at: IsoTime; text: string; place: { chatId: Id; seq: number } } | null;
+  // What he did with it. back, asked: he sent a message that holds these words, to the implementer or to another chat.
+  did?: { what: 'known' | 'back' | 'asked'; at: IsoTime; chatId?: Id };
+  outside?: OutsideText; // who wrote it had text from outside then. A message that holds these words takes the mark along by itself
+}
+
+export const UNHEARD_MOST = [5, 10, 20, 50] as const;
+
+// The setting, and what is left of today.
+export interface UnheardSetting {
+  on: boolean;
+  most: (typeof UNHEARD_MOST)[number]; // questions a day, of all tasks
+  today: number; // asked since midnight
+  ways: { provider: Provider; model: string; effort: Effort }[]; // who is asked: "Sonnet"
+  fixed: string | null; // the company's rules switch it off, in a sentence; then `on` says what the user chose
 }
 
 // Open pull requests of others on GitHub, and commits that came into the base since the task's branch left it, that change the same
@@ -1372,6 +1438,7 @@ export interface AppState {
   progress?: TaskProgress[];
   sameWork?: SameWork[]; // missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
+  unheard?: UnheardSetting; // the switch for Task.unheard. Missing: an older engine
 }
 
 // While it is on the app's brakes ask nothing, and a task that a chat suggests starts by itself. Only the user turns it on, in the
@@ -1429,6 +1496,7 @@ export type EngineEvent =
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   | { type: 'policy'; policy: PolicyState | null }
+  | { type: 'unheard'; unheard: UnheardSetting } // when the user changes it, after a question, and after midnight
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.
@@ -1499,6 +1567,9 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: a message from him to the task's implementer about one pull request or the base, by its key,
   // in the words of tellParts (meanwhile-words.ts). words: what he adds, or ''. Refused when its `state` is another one by now.
   | { type: 'tell_meanwhile'; taskId: Id; chatId: Id; key: string; state: string; words: string }
+  // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id), or takes that back. That he sent
+  // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
+  | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
@@ -1535,6 +1606,8 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: no chat can, and neither can `flockwork`. on also lets go what a brake holds now, except where
   // they said no. off: all counts of the brakes begin at zero.
   | { type: 'set_night_mode'; on: boolean }
+  // Only the user gives it, in the window. on, most: what is missing stays as it is.
+  | { type: 'set_unheard'; on?: boolean; most?: UnheardSetting['most'] }
   | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith
   | { type: 'set_show_open_chats'; on: boolean } // off: the found chats leave, and none is looked for
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It

@@ -110,6 +110,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
     }
     case 'policy':
       return { ...state, app: { ...app, policy: action.policy } };
+    case 'unheard':
+      return { ...state, app: { ...app, unheard: action.unheard } };
     case 'limits':
       return { ...state, app: { ...app, limits: upsert(app.limits, action.limits, (a, b) => a.accountId === b.accountId) } };
     case 'project':
