@@ -1,13 +1,16 @@
 // While the small window shows, the whole one is still there behind it, and a page can be behind another one, and the side can be hidden. React runs the effects of both for real, on a page that is
 // only what these need of one.
 import { act, createElement, useState, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import type { AppState } from '../../shared/protocol';
+import type { AppState, Chat } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
 import { flat } from '../projects/columns';
 import { useColumns } from '../projects/useColumns';
+import { ChatSide } from '../side/ChatSide';
+import type { SideProps } from '../side/parts';
 import { keyOf, type Thing } from '../side/thing';
 import { useSide } from '../side/useSide';
 import { useLookedAt } from '../state/look-back';
@@ -192,4 +195,38 @@ it('what is gone while the side is hidden is not shown again, nor what he had co
   expect([side.thing, side.lost]).toEqual([null, true]);
   await act(async () => side.onShow());
   expect(side.shown).toBe(null);
+});
+
+it('when the side comes back the keys go into its terminal again, but never while the chat waits for him in any way: then beside it', async () => {
+  vi.stubGlobal('HTMLElement', class {});
+  vi.stubGlobal('ResizeObserver', class {});
+  const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }];
+  // The frame around the terminal, as the side draws it for a chat in this state, and in it what has the keys of a terminal.
+  const frameOf = (x: Partial<Chat>) => {
+    const c = { id: 'lead', name: 'lead', projectId: 'p', taskId: null, parentId: null, accountId: 'acc', cwd: '/x', runs: 'screen', state: 'working', quietSince: null, ...x } as Chat;
+    const model = new Model({ accounts, limits: [], projects: [], tasks: [], chats: [c], removedChats: [], messages: [], pairs: [], rules: [], ownScreen: { claude: true } } as unknown as AppState, {}, new Set(), START);
+    const html = renderToStaticMarkup(createElement(ChatSide, { s: { model, whole: true, room: [300, 900], width: 460, draft: null, tasks: {} } as unknown as SideProps, thing: { kind: 'chat', id: 'lead' }, c }));
+    return /<div class="s-term"[^>]*>/.exec(html)![0];
+  };
+  const elements = (frame: string) => {
+    const make = (name: string, fits: (sel: string) => boolean, up?: ReturnType<typeof Object>) => {
+      const el = { name, isConnected: true, checkVisibility: () => true, querySelectorAll: () => [term], querySelector: () => null, matches: () => false, focus: () => void Object.assign(document, { activeElement: el }), blur: () => void Object.assign(document, { activeElement: null }), closest: (sel: string): unknown => (sel.split(',').some(fits) ? el : (up?.closest(sel) ?? null)) };
+      return el;
+    };
+    const aside = make('side', (sel) => sel === '.c-side');
+    const term: ReturnType<typeof make> = make('beside', (sel) => sel === '.s-term' || (sel.startsWith('.s-term[') && frame.includes(` ${sel.slice(8, -1)}=`)), aside);
+    return make('terminal', () => false, term);
+  };
+  await opens('four');
+  const keysAfter = async (x: Partial<Chat>) => {
+    await act(async () => side.open(LEAD));
+    elements(frameOf(x)).focus(); // he was in the terminal
+    await act(async () => side.onHide());
+    expect(document.activeElement).toBe(null);
+    await act(async () => side.onShow());
+    return (document.activeElement as unknown as { name: string }).name;
+  };
+  expect(await keysAfter({})).toBe('terminal');
+  for (const x of [{ state: 'needs_permission' }, { state: 'asked_you' }, { needs: [{ id: 'n', what: 'Sign in', at: new Date(START).toISOString() }] }, { screenWaits: 'It asks first' }, { state: 'account_limit' }] as unknown as Partial<Chat>[])
+    expect([x, await keysAfter(x)]).toEqual([x, 'beside']);
 });
