@@ -1,11 +1,12 @@
 // A fake `gh` for tests: `gh api graphql` and `gh api repos/<repo>/pulls --method POST` for one repository of GitHub, from a file that
 // the test and every call share. The answers have the form of gh 2.107.0 and GitHub on 24 Dec 2026.
 // Usage: node fake-gh.mjs <github.json> <gh args...>
-// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid?, title?, body?, checks?, said?, files?, by?, draft? }], next, resetAt?, ways, calls, go? }
+// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid?, title?, body?, checks?, said?, files?, by?, draft?, baseOid?, renamed? }], next, resetAt?, ways, calls, go? }
 // origin: the bare repository that is on GitHub: where its branches are is read from it. from: the repository of the head branch.
 // state: MERGED or CLOSED; without it the pull request is open. oid: the last commit it had.
 // checks: the runs of its last commit, and said: its reviews and comments, in the form of GitHub's answer; without them there are none.
-// files: that it changes, by: who opened it (else somebody else), draft: it is one. The first in the list changed last.
+// files: that it changes, by: who opened it (else somebody else), draft: it is one, baseOid: where its base was at the last push
+// (else where it is now), renamed: those of the files that it renamed. The first in the list changed last.
 // resetAt: when GitHub counts anew.
 // ways: what goes wrong with each call from now on, one after the other; '' is nothing:
 //   'signed out'   gh has no login       'silent'  no answer ever comes        'taken'  the pull request is opened, and no answer comes
@@ -70,8 +71,8 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
   const open = hub.pulls.filter((p) => !p.state && p.repo === `${v.owner}/${v.name}`);
   const nodes = open.slice(0, 50).map((p, i) => ({
     ...{ number: p.number, title: p.title ?? 'Somebody else wrote this', createdAt: '2026-12-20T09:00:00Z', updatedAt: `2026-12-24T10:${59 - i}:00Z`, isDraft: !!p.draft, isCrossRepository: p.from !== p.repo },
-    ...{ author: { login: p.by ?? 'mira-k' }, headRefName: p.head, headRefOid: p.oid ?? branch(`refs/heads/${p.head}`), baseRefName: p.base, headRepository: { nameWithOwner: p.from } },
-    files: { totalCount: p.files?.length ?? 0, nodes: (p.files ?? []).slice(0, 100).map((path) => ({ path })) },
+    ...{ author: { login: p.by ?? 'mira-k' }, headRefName: p.head, headRefOid: p.oid ?? branch(`refs/heads/${p.head}`), baseRefName: p.base, baseRefOid: p.baseOid ?? branch(`refs/heads/${p.base}`), headRepository: { nameWithOwner: p.from } },
+    files: { totalCount: p.files?.length ?? 0, nodes: (p.files ?? []).slice(0, 100).map((path) => ({ path, changeType: p.renamed?.includes(path) ? 'RENAMED' : 'MODIFIED' })) },
   }));
   const bases = Object.keys(v).filter((k) => /^b\d+$/.test(k)).map((k) => [k, branch(v[k]) && { target: { oid: branch(v[k]) } }]);
   end({ data: { viewer: { login: hub.account }, repository: { nameWithOwner: hub.repo, ...Object.fromEntries(bases), pullRequests: { totalCount: open.length, nodes } }, rateLimit: { cost: 1, remaining: 4990, resetAt: hub.resetAt ?? null } } });
