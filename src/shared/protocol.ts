@@ -1042,14 +1042,16 @@ export interface HeardOf {
 
 export interface WhoHeard {
   text: string; // the words that were looked for, in one line
-  // Who said them in that line, and when. agent: its name; from is its chat. outside: the line came with text from outside this Mac, or
-  // its chat had read some.
+  // Who said them in that line, and when. agent: its name; from is its chat. 'app' also for what others wrote on GitHub and the user gave
+  // to the chat: those are not his words. outside: the line came with text from outside this Mac, or its chat had read some since the
+  // user's last order before it.
   said: { from: Id | 'user' | 'app'; agent?: string; at: IsoTime; outside?: OutsideText };
   chats: HeardChat[]; // first the one where they were said, then in the order they got it
   // What tells most in the whole sentence, also when he asked with a part. chats: how many have it since then, the one where it was said
-  // counted: as many as `chats` has with 'has' once he asks with it (HeardOf.part). While `whole` is false both can still grow. The
+  // counted: as many as `chats` has with 'has' and a `place` once he asks with it (HeardOf.part). waits: so many more get it with a
+  // message that still waits. While `whole` is false they can still grow. The
   // sentence itself is seldom passed on word for word.
-  parts: { text: string; chats: number }[];
+  parts: { text: string; chats: number; waits?: number }[];
   work: HeardWork[]; // finished work, first what holds the words
   corrected?: { text: string; at: IsoTime }; // the user's newest correction of this sentence, to any chat: what he wrote, without the line in front
   // chats: those with a line since then that were read, and how many lines that was. left: of all chats of the app, those that were not
@@ -1070,7 +1072,7 @@ export interface HeardChat {
   place?: HeardPlace; // where the words stand first, in the chat or an agent of its. Missing: 'may'
   way?: HeardWay; // by which message it came. Missing: the chat where they were said, or the app knows no way
   onlyAgents?: true; // so far only agents of the chat have them or may have them, and not the chat itself
-  waits?: true; // that message still waits: the chat reads it with its next turn
+  waits?: true; // that message still waits: the chat reads it with its next turn. Without a `place` nothing in its record has the words yet
   files?: string[]; // into which it put the words, the first ones
   agents?: HeardAgent[]; // first those that have them
   agentsMore?: number; // so many more are not in the list
@@ -1086,6 +1088,7 @@ export interface HeardPlace extends FoundPlace {
 export interface HeardWay {
   from: Id | 'user'; // a chat of the list, or the user
   messageId?: Id; // missing: what the user wrote outside the app
+  seq?: number; // the line of the chat where it came in. Missing: it still waits, or the app does not know the line
   kind: MessageKind;
   at: IsoTime;
   text: string; // the message in one line

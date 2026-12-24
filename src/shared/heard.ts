@@ -43,6 +43,7 @@ class Wanted {
   }
 }
 
+export const hasWords = (text: string, words: string): boolean => new Wanted(words).in(flat(text)) >= 0;
 export const canHear = (text: string): boolean => new Wanted(text).enough;
 export const sameWords = (a: string, b: string): boolean => new Wanted(a).words === new Wanted(b).words;
 
@@ -74,8 +75,14 @@ const PARTS: { of: RegExp; name?: true; closed?: true }[] = [
   { of: /(?<=[\p{L}\p{N},;:)] )(\p{Lu}[\p{L}\p{N}]+(?: \p{Lu}[\p{L}\p{N}]+)*)/gu, name: true },
 ];
 const MOST_PARTS = 8;
+const READ = 4_000; // letters that are looked through. One long word takes the expressions above very long: its end, and what the cut left there, is not read
+const LONG_WORD = /\S{200,}/g;
 export function tellingParts(sentence: string): { text: string; name?: true }[] {
-  const text = sentence.normalize('NFC').replace(/\s+/g, ' ');
+  const text = sentence
+    .slice(0, READ)
+    .normalize('NFC')
+    .replace(LONG_WORD, (w) => w.slice(0, 200).replace(/[\w.$/@-]+$/, ''))
+    .replace(/\s+/g, ' ');
   const whole = new Wanted(text).words;
   const found = new Map<string, { text: string; name?: true }>();
   const closed: [number, number][] = [];
@@ -107,6 +114,8 @@ interface Edge {
   kind: HeardWay['kind'];
   text: string; // in one line
   whole?: string; // when the words stand in it
+  begins?: string; // to find it where it came as the result of a call
+  seq?: number; // the line where it came in, if a line said so
   holds: boolean;
   messageId?: Id;
 }
@@ -160,8 +169,8 @@ export interface Origin {
 
 export class Hearing {
   private readonly wanted: Wanted;
-  // chats: that have it by their lines; letters: by a message that one sent or gets.
-  private readonly parts: { text: string; name?: true; wanted: Wanted; chats: Set<Id>; letters: Set<Id> }[];
+  // chats: that have it by their lines; letters: by a message that one sent or got; waits: by one that it did not get yet.
+  private readonly parts: { text: string; name?: true; wanted: Wanted; chats: Set<Id>; letters: Set<Id>; waits: Set<Id> }[];
   private readonly words: string; // that are looked for
   private readonly since: number;
   private readonly hits = new Map<Node, Hit>();
@@ -177,7 +186,7 @@ export class Hearing {
   constructor(private readonly origin: Origin) {
     this.words = origin.part ?? origin.text;
     this.wanted = new Wanted(this.words);
-    this.parts = tellingParts(origin.text).map((p) => ({ ...p, wanted: new Wanted(p.text), chats: new Set<Id>(), letters: new Set<Id>() }));
+    this.parts = tellingParts(origin.text).map((p) => ({ ...p, wanted: new Wanted(p.text), chats: new Set<Id>(), letters: new Set<Id>(), waits: new Set<Id>() }));
     this.since = ms(origin.at);
     const { said, chatId, seq } = origin;
     const node = nodeOf(said?.kind === 'message' ? said.to : said && said.from !== 'user' ? said.from : null) ?? chatId;
@@ -223,13 +232,13 @@ export class Hearing {
     if (s.kind === 'message') {
       // The letter itself has who sent it when. Before messages were named in the lines, only the line has it.
       if (from && !s.messageId) this.test(s.text, chatOf(from));
-      const by: Edge | undefined = from && to && !s.messageId ? { from, to, at, got: at, kind: 'tell', text: s.text, holds } : undefined;
+      const by: Edge | undefined = from && to && !s.messageId ? { from, to, at, got: at, kind: 'tell', text: s.text, holds, seq: s.seq } : undefined;
       if (by) this.inner.push({ ...by, text: oneLine(s.text, LINE) });
       if (line && to) this.hit(to, { at, line, ...(by ? { by } : {}) });
       return;
     }
     if (from && line) this.hit(from, { at, line });
-    if (to && line) this.hit(to, { at, line, ...(s.from === 'user' ? { by: { from: 'user', to, at, got: at, kind: 'user', text: s.text, holds, ...(s.messageId ? { messageId: s.messageId } : {}) } } : {}) });
+    if (to && line) this.hit(to, { at, line, ...(s.from === 'user' ? { by: { from: 'user', to, at, got: at, kind: 'user', text: s.text, holds, seq: s.seq, ...(s.messageId ? { messageId: s.messageId } : {}) } } : {}) });
     if (from && to) this.inner.push({ from, to, at, got: at, kind: s.kind === 'report' ? 'answer' : 'ask', text: '', holds });
     if (!from || !s.file) return;
     const edit = { node: from, file: s.file, at, seq: s.seq, holds, out: !holds && !!s.was && this.wanted.in(flat(s.was)) >= 0, line };
@@ -249,7 +258,7 @@ export class Hearing {
   *sent(messages: Iterable<Message>): Generator<undefined, void> {
     const letters: Edge[] = [];
     const corrections = new Map<Id, Message>();
-    const inParts = this.parts.map(() => new Set<Id>());
+    const inParts = this.parts.map(() => ({ letters: new Set<Id>(), waits: new Set<Id>() }));
     for (const m of messages) {
       yield;
       if (m.corrects !== undefined) corrections.set(m.id, m);
@@ -259,15 +268,17 @@ export class Hearing {
       const low = flat(whole);
       const holds = this.wanted.in(low) >= 0;
       this.parts.forEach((p, i) => {
-        if (p.wanted.in(low) >= 0) for (const id of [m.to, ...(m.from === 'user' || m.from === 'app' ? [] : [m.from])]) inParts[i]!.add(id);
+        if (p.wanted.in(low) < 0) return;
+        inParts[i]![m.status === 'queued' ? 'waits' : 'letters'].add(m.to);
+        if (m.from !== 'user' && m.from !== 'app') inParts[i]!.letters.add(m.from);
       });
       if ((m.from === 'user' || m.from === 'app') && !holds) continue; // both say nothing more of who heard it
       const at = ms(m.at);
-      letters.push({ from: m.from === 'app' ? 'user' : m.from, to: m.to, at, got: m.status === 'queued' ? Infinity : at, kind: m.kind, text: oneLine(m.summary || m.text, LINE), holds, messageId: m.id, ...(holds ? { whole } : {}) });
+      letters.push({ from: m.from === 'app' ? 'user' : m.from, to: m.to, at, got: m.status === 'queued' ? Infinity : at, kind: m.kind, text: oneLine(m.summary || m.text, LINE), holds, messageId: m.id, begins: m.text.trim().slice(0, 80), ...(holds ? { whole } : {}) });
     }
     this.letters = letters;
     this.corrections = corrections;
-    this.parts.forEach((p, i) => (p.letters = inParts[i]!));
+    this.parts.forEach((p, i) => Object.assign(p, inParts[i]));
   }
 
   // The chats in the order in which it can have come to them, as far as is known now.
@@ -280,6 +291,10 @@ export class Hearing {
   private sweep(hits: Map<Node, Hit>): { known: Map<Node, { at: number; by?: Edge }>; waits: Map<Node, Edge> } {
     const edges = [...this.inner, ...this.letters.map((e) => ({ ...e, got: e.got === Infinity ? e.got : (this.came.get(e.messageId!)?.at ?? e.got) }))].sort((a, b) => a.at - b.at);
     const waits = new Map<Node, Edge>();
+    const wait = (e: Edge) => {
+      const has = waits.get(e.to);
+      if (!has || (e.holds && !has.holds)) waits.set(e.to, e);
+    };
     const put = (node: Node, hit: Hit) => {
       const has = hits.get(node);
       // The line of a message and the message are one: together they say where it stands and by whom it came.
@@ -288,7 +303,7 @@ export class Hearing {
     };
     for (const e of edges) {
       if (!e.holds) continue;
-      if (e.got === Infinity) waits.set(e.to, waits.get(e.to) ?? e);
+      if (e.got === Infinity) wait(e);
       else if (e.messageId) put(e.to, { at: e.got, line: null, by: e });
       const sender = e.from !== 'user' ? hits.get(e.from) : undefined;
       if (e.from !== 'user' && !(sender && sender.at <= e.at + NEAR_MS)) put(e.from, { at: e.at, line: null });
@@ -300,7 +315,7 @@ export class Hearing {
       for (const e of edges) {
         const from = e.from === 'user' ? undefined : known.get(e.from);
         if (!from || from.at > e.at + (e.holds ? NEAR_MS : 0)) continue;
-        if (e.got === Infinity) waits.set(e.to, waits.get(e.to) ?? e);
+        if (e.got === Infinity) wait(e);
         else if (e.got < (known.get(e.to)?.at ?? Infinity)) {
           known.set(e.to, { at: e.got, by: e });
           again = true;
@@ -334,9 +349,11 @@ export class Hearing {
       yield;
       const own = known.get(chatId);
       const agents = this.agentsOf(chatId, nodes, known, hits);
-      const waiting = own ? undefined : waits.get(chatId);
       const [first] = nodes.flatMap((n) => (hits.has(n) ? [{ n, h: hits.get(n)! }] : [])).sort((a, b) => a.h.at - b.h.at);
-      const by = own ? (hits.get(chatId)?.by ?? own.by) : waiting;
+      // Of one that may have it, the message with the words that waits says more.
+      const inQueue = waits.get(chatId);
+      const waiting = own && (first || !inQueue?.holds) ? undefined : inQueue;
+      const by = waiting ?? hits.get(chatId)?.by ?? own?.by;
       // By its own agent is no way from another chat.
       const way = by && (by.from === 'user' || !by.from.includes('\n')) && by.from !== chatId ? by : undefined;
       const files = [...new Set((held.get(chatId) ?? []).map((e) => within(e.file, [around.folder(chatId)])))];
@@ -347,9 +364,9 @@ export class Hearing {
         chatId,
         ...(name !== undefined ? { name } : {}),
         heard: first || waiting?.holds ? 'has' : 'may',
-        at: iso(first ? first.h.at : Math.min(...times)),
+        at: iso(first ? first.h.at : waiting ? waiting.at : Math.min(...times)),
         ...(first ? { place: this.place(chatId, first.n, first.h, around) } : {}),
-        ...(way ? { way: { from: way.from, kind: way.kind, at: iso(way.at), text: oneLine(way.text, LINE), holds: way.holds, ...(way.messageId ? { messageId: way.messageId } : {}) } } : {}),
+        ...(way ? { way: { from: way.from, kind: way.kind, at: iso(way.at), text: oneLine(way.text, LINE), holds: way.holds, ...(way.messageId ? { messageId: way.messageId } : {}), ...this.cameIn(chatId, way, around) } } : {}),
         ...(own || waiting ? {} : { onlyAgents: true as const }),
         ...(waiting ? { waits: true as const } : {}),
         ...(files.length ? { files: files.slice(0, FILES) } : {}),
@@ -360,18 +377,30 @@ export class Hearing {
       });
     }
     const all = [...this.looked.values()].filter((n) => n > 0).length;
-    const inParts = this.parts.map((p) => ({ ...p, count: [...new Set([...p.chats, ...p.letters])].filter((id) => around.knows(id)).length }));
+    const inParts = this.parts.map((p) => {
+      const has = new Set([...p.chats, ...p.letters]);
+      const many = (ids: Iterable<Id>) => [...ids].filter((id) => around.knows(id)).length;
+      return { ...p, count: many(has), waiting: many([...p.waits].filter((id) => !has.has(id))) };
+    });
     return {
       text: oneLine(this.words, 2 * LINE),
       said: { from: origin.from, at: origin.at, ...(origin.agent ? { agent: origin.agent } : {}), ...(origin.outside ? { outside: origin.outside } : {}) },
       chats: [...chats.values()].sort((a, b) => Number(b.chatId === origin.chatId) - Number(a.chatId === origin.chatId) || a.at.localeCompare(b.at)),
       // A plain word that more than half of the chats use tells nothing.
-      parts: inParts.filter((p) => !(p.name && all > 3 && p.count * 2 > all)).map((p) => ({ text: p.text, chats: p.count })),
+      parts: inParts.filter((p) => !(p.name && all > 3 && p.count * 2 > all)).map((p) => ({ text: p.text, chats: p.count, ...(p.waiting ? { waits: p.waiting } : {}) })),
       work: yield* this.work(known, around),
       ...(newest ? { corrected: { text: correctedTo(newest.text), at: newest.at } } : {}),
       looked: { chats: all, lines: [...this.looked.values()].reduce((a, b) => a + b, 0), left },
       whole: left === 0,
     };
+  }
+
+  // The line where a message came in.
+  private cameIn(chatId: Id, way: Edge, around: Around): { seq?: number } {
+    const known = way.seq ?? (way.messageId ? this.came.get(way.messageId)?.seq : undefined);
+    if (known || way.got === Infinity || !way.begins) return known ? { seq: known } : {};
+    const line = around.line(chatId, iso(way.at - NEAR_MS), iso(way.at + 120 * NEAR_MS), (text) => text.includes(way.begins!));
+    return line?.text ? { seq: line.seq } : {};
   }
 
   private agentsOf(chatId: Id, nodes: Node[], known: Map<Node, { at: number }>, hits: Map<Node, Hit>): HeardAgent[] {

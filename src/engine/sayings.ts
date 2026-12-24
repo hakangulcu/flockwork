@@ -18,6 +18,9 @@ const AT = "json_extract(data, '$.at')";
 const AGENT = "json_extract(item, '$.type') = 'subagent'";
 const EVER = '';
 const HEAD = 400; // letters of a result
+// What tools gave back and thoughts are no sayings, and can be long. Of a result only its beginning is read: whose it is, and whether it
+// worked.
+const SHORT = `CASE WHEN item LIKE '{"type":"thinking"%' THEN NULL WHEN item LIKE '{"type":"tool_result"%' THEN substr(item, 1, ${HEAD}) ELSE item END`;
 const RESULT = /^\{"type":"tool_result","callId":("(?:[^"\\]|\\.)*"),"ok":(true|false)[,}]/;
 
 // Long work stops here in between: the engine serves the chats meanwhile.
@@ -35,8 +38,9 @@ export class SayingsIn {
   constructor(private readonly store: Store) {
     const { db } = store;
     this.sql = {
-      // What tools gave back and thoughts are no sayings, and can be long. Of a result only its beginning is read: whose it is, and whether it worked.
-      lines: db.prepare(`SELECT seq, at, CASE WHEN item LIKE '{"type":"thinking"%' THEN NULL WHEN item LIKE '{"type":"tool_result"%' THEN substr(item, 1, ${HEAD}) ELSE item END AS item FROM transcript WHERE chat_id = ? AND seq > ? AND at >= ? ORDER BY seq LIMIT ${PAGE}`),
+      lines: db.prepare(`SELECT seq, at, ${SHORT} AS item FROM transcript WHERE chat_id = ? AND seq > ? AND at >= ? ORDER BY seq LIMIT ${PAGE}`),
+      back: db.prepare(`SELECT seq, at, ${SHORT} AS item FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ${PAGE}`),
+      got: db.prepare(`SELECT data FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND ${AT} BETWEEN ? AND ? ORDER BY ${AT}`),
       line: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?'),
       between: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? AND item NOT LIKE '{\"type\":\"thinking\"%' ORDER BY seq LIMIT 400"),
       before: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 100'),
@@ -83,8 +87,10 @@ export class SayingsIn {
     return r ? this.event(chatId, r) : null;
   }
 
-  // A result without its text.
-  private result(chatId: Id, r: Row): TranscriptEvent | null {
+  // No thought, and a result without its text.
+  private short(chatId: Id, r: Row): TranscriptEvent | null {
+    if (r.item === null) return null;
+    if (!String(r.item).startsWith('{"type":"tool_result"')) return this.event(chatId, r);
     const [, callId, ok] = RESULT.exec(String(r.item)) ?? [];
     if (callId) return { chatId, seq: Number(r.seq), at: String(r.at), item: { type: 'tool_result', callId: JSON.parse(callId) as string, ok: ok === 'true', text: '' } };
     return this.line(chatId, Number(r.seq)); // written in another way
@@ -97,12 +103,23 @@ export class SayingsIn {
     for (const r of this.sql.lines.iterate(chatId, after, since) as Iterable<Row>) {
       lines++;
       to = Number(r.seq);
-      const e = r.item === null ? null : String(r.item).startsWith('{"type":"tool_result"') ? this.result(chatId, r) : this.event(chatId, r);
+      const e = this.short(chatId, r);
       if (e) events.push(e);
       chars += r.item === null ? 0 : String(r.item).length;
       if (chars > PAGE_CHARS) return { events, lines, to };
     }
     return { events, lines, to: lines < PAGE ? null : to };
+  }
+
+  // The same the other way: this line and those before it, the last one first. from: where the next page begins; 0: there is none.
+  back(chatId: Id, seq: number): { events: TranscriptEvent[]; from: number } {
+    const rows = this.sql.back.all(chatId, seq) as Row[];
+    return { events: rows.flatMap((r) => this.short(chatId, r) ?? []), from: rows.length < PAGE ? 0 : Number(rows.at(-1)!.seq) - 1 };
+  }
+
+  // The messages that a chat read, by when they were sent.
+  got(chatId: Id, from: IsoTime, to: IsoTime): Message[] {
+    return (this.sql.got.all(chatId, from, to) as Row[]).map((r) => JSON.parse(String(r.data)) as Message);
   }
 
   // Of any kind, also what a tool gave back.

@@ -1051,6 +1051,7 @@ export class Engine {
     this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].map((c) => c.id), log: (line) => this.log(line) });
     this.whoHeard = new WhoHeardIt({
       store: this.store,
+      ownServer: MCP_SERVER_NAME,
       chat: (id) => this.chats.get(id) ?? this.removed.get(id),
       onMap: (id) => this.chats.has(id),
       chats: () => [...this.removed.values(), ...this.chats.values()],
@@ -5414,7 +5415,7 @@ export class Engine {
     if (this.stricter.holds(chat, r.proc, i >= 0, this.atWork(r)) || i < 0) return;
     if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
-    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
+    if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !d.quiet && !slashName(d.text) && !r.failed.has(d.messageId));
     if (i < 0) i = command;
     const [next] = r.queue.splice(i, 1);
     this.startTurn(this.chat(chatId), r, next!);
@@ -8512,7 +8513,7 @@ export class Engine {
     this.atLimit.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!this.takesMore(chat.id, r) || !!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
+    const waits = !!r.proc && ((r.inTurn && (!this.takesMore(chat.id, r) || !!command || r.queue.some((q) => q.from === 'user' && !q.shell && !q.quiet && !slashName(q.text)))) || r.interrupting);
     const d = this.fromUser(chat, text, images, outside, corrects);
     if (!r.proc) {
       if (waited) r.queue.push(d); // after the cut turn and what else waited, in the order it came
@@ -8563,7 +8564,7 @@ export class Engine {
     const r = this.runtime(id);
     // As the messages of chats do it: not past the user's own words that still wait there, and never as the answer to a question.
     if (this.goesIn(id, r) && !r.queue.some((q) => q.from === 'user')) return { how: 'now' };
-    const rests = !this.atWork(r) && !r.starting && !r.interrupting && !this.heldByMerge(chat) && !this.waitsThere(chat) && r.queue.every((d) => d.restored);
+    const rests = !this.atWork(r) && !r.userQuestions.size && !r.starting && !r.interrupting && !this.heldByMerge(chat) && !this.waitsThere(chat) && r.queue.every((d) => d.restored);
     return { how: 'next', ...(rests ? { rests } : {}) };
   }
 
@@ -8571,7 +8572,7 @@ export class Engine {
   private async tellHeard({ of, text, to }: Extract<WindowCommand, { type: 'tell_heard' }>): Promise<HeardTold> {
     if (!text.trim()) throw new Error('Write what they should know.');
     if (!to.length) throw new Error('Choose the chats that should get it.');
-    const { byUser, outside } = this.whoHeard.whose(of);
+    const { byUser, outside } = await this.whoHeard.whose(of);
     const whole = correction(of.text, byUser, text);
     const chats: HeardTold['chats'] = [];
     for (const { chatId, start } of new Map(to.map((t) => [t.chatId, t])).values()) {
