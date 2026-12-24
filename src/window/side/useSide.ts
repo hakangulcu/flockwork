@@ -1,13 +1,15 @@
 // What is open at the right, in the App: the way there and back, its width, and what had the keys before. Each page keeps its own
-// (Home, All projects, each project's map), also over a restart.
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+// (Home, All projects, each project's map), also over a restart. Hidden, all of it stays as it is, only out of sight.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
 import { always, useSession } from '../state/session';
 import { clampSize, usePanelSize, type Limits } from '../state/sizes';
-import { focusBack } from '../focus';
+import { canHave, focusBack } from '../focus';
+import { shutMenus } from '../escape';
+import { NEXT } from '../state/pages';
 import { openedByHim } from '../state/opened';
 import { asked, back, begin, further, shownOf, still, type Path } from './path';
-import { isThere, type Thing } from './thing';
+import { isThere, keyOf, type Thing } from './thing';
 
 export const SIDE = 700; // 80 columns of a terminal, or a good line of text
 export const HEARD = 420; // who heard a sentence: a list and a field, so that the map keeps its room
@@ -27,25 +29,46 @@ function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
   return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) }, t));
 }
 
+// Shown again: the keys go to what had them, but never into a question that he may not have read: those go to its frame.
+function keysTo(had: HTMLElement): void {
+  const side = had.closest<HTMLElement>('.c-side,.side');
+  if (!side?.isConnected) return;
+  const asks = had.closest('.k-ask,.permit,.s-term[data-asks]');
+  if (!asks && canHave(had)) return had.focus({ preventScroll: true });
+  const to = [...side.querySelectorAll<HTMLElement>('.k-ask,.permit,.s-term')].find(canHave) ?? side.querySelector<HTMLElement>('h2');
+  if (!to) return;
+  to.tabIndex = -1;
+  to.focus({ preventScroll: true });
+}
+
 // toCard: the keys go to that thing on the page, when he had opened it without them.
 export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: string, window: number, toCard: (t: Thing) => void) {
   const [paths, setPaths] = useSession('side:paths', NOWHERE, always);
   const [size, onWidth] = usePanelSize('side');
   const [whole, setWhole] = useSession('side:whole', false, always);
+  const [away, setAway] = useSession('side:hidden', false, always);
+  const off = NEXT && away;
   const kept = paths[page] ?? NONE;
-  const path = useMemo(() => (app ? stillIn(app, kept, hidden) : kept), [app, hidden, kept]);
-  const shown = shownOf(path);
+  // Behind his back nothing takes the place of what was open: when that is gone, nothing is there to be shown.
+  const path = useMemo(() => {
+    const left = app ? stillIn(app, kept, hidden) : kept;
+    return off && shownOf(left) !== shownOf(kept) ? NONE : left;
+  }, [app, hidden, kept, off]);
+  const thing = shownOf(path);
   // Without what the engine no longer has. What is only hidden can come back with Undo, and chats in terminals are found late.
   const there = useMemo(() => (app && !app.readsOpenChats ? stillIn(app, kept) : kept), [app, kept]);
   const gone = shownOf(there) !== shownOf(kept);
+  const [lost, setLost] = useState<string | null>(null); // the page on which it went while it was hidden
   useEffect(() => {
     if (there === kept) return;
-    setPaths((all) => ({ ...all, [page]: there }));
-    if (!there.length) setWhole(false);
-  }, [there, kept, page, setPaths, setWhole]);
+    const left = off && gone ? NONE : there;
+    setPaths((all) => ({ ...all, [page]: left }));
+    if (off && gone) setLost(page);
+    if (!left.length) setWhole(false);
+  }, [there, kept, gone, off, page, setPaths, setWhole]);
   // Who heard a sentence stands beside the map, which is the answer: so do the chats that he opens from there.
   const heard = path.findLast((t): t is Extract<Thing, { kind: 'heard' }> => t.kind === 'heard') ?? null;
-  const all = whole && !!shown && !heard;
+  const all = whole && !!thing && !heard;
   const now = useRef({ path, page, whole: all });
   now.current = { path, page, whole: all };
   const card = useRef(toCard);
@@ -77,8 +100,9 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
       go(begin(now.current.path, t));
+      setAway(false);
     },
-    [go],
+    [go, setAway],
   );
   const onGo = useCallback(
     (t: Thing) => {
@@ -92,8 +116,9 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     (t: Thing, to: string) => {
       go([t], to);
       setWhole(false);
+      setAway(false);
     },
-    [go, setWhole],
+    [go, setWhole, setAway],
   );
   // He asks who heard a line of it, and the answer stands on another page: here the chat stays, at that line.
   const pin = useCallback((t: Extract<Thing, { kind: 'heard' }>) => go(back(asked(now.current.path, t))), [go]);
@@ -112,9 +137,36 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     else onShut();
   }, [setWhole, go, onShut]);
 
+  // Out of sight and back, without a word to anything in it. What is drawn stays drawn: a field, a scrolled list, the screen of a CLI.
+  const had = useRef<HTMLElement | null>(null); // what had the keys in it
+  const onHide = useCallback(() => {
+    shutMenus();
+    const at = document.activeElement as HTMLElement | null;
+    had.current = at?.closest('.c-side,.side') ? at : null;
+    setAway(true);
+    if (!had.current) return;
+    had.current.blur();
+    const was = shownOf(now.current.path);
+    focusBack(keys.current, () => was && card.current(was));
+  }, [setAway]);
+  const onShow = useCallback(() => setAway(false), [setAway]);
+  useLayoutEffect(() => {
+    if (off || !had.current) return;
+    keysTo(had.current);
+    had.current = null;
+  }, [off]);
+  // Only what he has seen is drawn while it is hidden: after a restart, or on another page, no CLI hears of it before he shows it.
+  const met = useRef<string | null>(null);
+  const key = thing && keyOf(thing);
+  if (!off) met.current = key;
+  else if (met.current !== key) met.current = null;
+  const drawn = off && !met.current ? null : thing;
+  const shown = off ? null : thing;
+
   const [heardSize, onHeardWidth] = usePanelSize('side:heard');
-  const slim = shown?.kind === 'heard';
+  const slim = thing?.kind === 'heard';
   const room = slim ? { min: Math.min(380, window), max: Math.max(Math.min(380, window), window - PAGE) } : sideRoom(window);
   const width = slim ? clampSize(heardSize, HEARD, room) : clampSize(size, SIDE, room);
-  return { shown, gone, far: path.at(-2) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onBack, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
+  // thing: also while it is hidden. shown: only what he sees. lost: it was hidden, and is gone.
+  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: path.at(-2) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onBack, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
 }

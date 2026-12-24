@@ -26,7 +26,7 @@ export function screenKeys(el: HTMLElement): () => void {
   };
 }
 
-const canHave = (el: HTMLElement) => el.isConnected && !el.closest('[inert]') && el.checkVisibility({ visibilityProperty: true });
+export const canHave = (el: HTMLElement) => el.isConnected && !el.closest('[inert]') && el.checkVisibility({ visibilityProperty: true });
 
 export const onNothing = (): boolean => !document.activeElement || document.activeElement === document.body;
 

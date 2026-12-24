@@ -1,4 +1,5 @@
 // What stands at the right of a page: one thing, near. It lies over the page's right edge, so that nothing of the page moves.
+// off: it is hidden, and stays drawn as it is (side.css).
 import type { KeyboardEvent } from 'react';
 import { TaskSide } from '../calm/task/TaskSide';
 import { AgentSide } from './AgentSide';
@@ -10,11 +11,14 @@ import type { SideProps } from './parts';
 import { keyOf, type Thing } from './thing';
 import './side.css';
 
-export function OpenSide({ thing, ...s }: SideProps & { thing: Thing | null }) {
+export function OpenSide({ thing, off, ...s }: SideProps & { thing: Thing | null; off: boolean }) {
   if (!thing) return null;
   return (
+    // Two: Settings makes the outer one inert as it lies over it, and takes that away again. The inner one is only ours.
     <div className="s-all" onKeyDown={leaveField}>
-      <Shown key={keyOf(thing)} s={s} thing={thing} />
+      <div className="s-all" inert={off} data-off={off || undefined}>
+        <Shown key={keyOf(thing)} s={s} thing={thing} />
+      </div>
     </div>
   );
 }

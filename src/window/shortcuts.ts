@@ -35,6 +35,9 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 // an open dialog too, since he comes back right after an answer.
 export const turnsWindow = (e: KeyLike): boolean => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && e.key.toLowerCase() === 'b';
 
+// ⇧⌘B: hides what is open at the right, and shows it again. Also from a text field and a CLI's own screen: both can be in it.
+export const turnsSide = (e: KeyLike): boolean => e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === 'b';
+
 // A key that is held down comes again and again. Enter would press the same button each time, or one that has the focus since,
 // and Escape would shut one thing after the other. Lines in a text, and a CLI on its own screen, do get them all.
 export function heldAgain(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'target'>): boolean {
