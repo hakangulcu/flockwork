@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { Id, MixState, MixTask, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
-import { gate, git, startHarness, type Harness } from './harness.js';
+import { gate, git, makeHostile, startHarness, type Harness } from './harness.js';
 
 const NO_LOOKS = { mergeLook: { firstMs: 1e8, waitingMs: 1e8, usualMs: 1e8 } };
 let h: Harness;
@@ -518,4 +518,27 @@ it('says that its folder is not whole when the app ended while it copied the fil
   await mix({ type: 'remove_mix', loses: (await mix({ type: 'remove_mix' })).loses });
   const whole = await move('A', true);
   expect([whole.problem, read(whole, '.env')]).toEqual([null, 'KEY=1\n']);
+});
+
+it('stays out of a repository of its own in the folder, and names it before it takes the folder away', async () => {
+  await begin({ 'cart.tsx': 'cart\n' });
+  git(h.repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', h.origin, 'vendor');
+  git(h.repo, 'commit', '-q', '-m', 'add vendor');
+  tasks.clear();
+  await task('Dark mode', { 'dark.css': 'dark\n' });
+  await task('Charts', { 'charts.ts': 'charts\n' });
+  const { folder } = await move('Dark mode', true);
+  const vendor = path.join(folder!, 'vendor');
+  git(folder!, 'clone', '-q', h.origin, 'vendor');
+  const evil = makeHostile(vendor);
+  write(vendor, { 'README.md': readFileSync(path.join(vendor, 'README.md'), 'utf8').replace(/^./, 'Z') }); // of the same size: git has to read it
+  expect([(await look()).changed, evil.ran()]).toEqual([[], []]);
+  git(h.repo, 'config', 'submodule.recurse', 'true');
+  write(folder!, { 'cart.tsx': 'other\n' });
+  expect([(await mix({ type: 'put_back_mix', files: ['cart.tsx'] })).changed, evil.ran()]).toEqual([[], []]);
+  expect([on(await move('Charts', true)), evil.ran()]).toEqual([['Dark mode', 'Charts'], []]);
+
+  const { loses } = await mix({ type: 'remove_mix' });
+  expect([loses, existsSync(path.join(vendor, 'README.md')), evil.ran()]).toEqual([[expect.stringMatching(/^vendor \(another repository: the app did not look in it\)$/)], true, []]);
+  expect(await mix({ type: 'remove_mix', loses })).toMatchObject({ folder: null });
 });

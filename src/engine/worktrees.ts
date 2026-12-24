@@ -457,7 +457,7 @@ export const makeMixFolder = (spec: { repoPath: string; projectName: string; com
       const r = await git(repo, ['worktree', 'add', '--quiet', '--detach', where, commit], { limitMs: GIT_LIMITS.write, signal });
       // It is whole before a hook of the repository runs, which can fail: then git's own mark that it is being made is gone.
       const own = r.ok || r.timedOut || signal?.aborted ? null : ownGitDir(where);
-      if (r.ok || (own && !existsSync(path.join(own, 'locked')) && !existsSync(path.join(own, 'index.lock')) && (await git(where, ['diff-index', '--quiet', commit])).ok)) return where;
+      if (r.ok || (own && !existsSync(path.join(own, 'locked')) && !existsSync(path.join(own, 'index.lock')) && (await git(where, ['diff-index', '--quiet', '--ignore-submodules=dirty', commit])).ok)) return where;
       await rm(where, { recursive: true, force: true, maxRetries: 3 });
       await git(repo, ['worktree', 'remove', '--force', '--force', where]); // only its entry is left
       throw new Error(`Making the folder ${r.timedOut ? r.err : `failed: ${r.err.split('\n').slice(-3).join(' ')}`}. Nothing was left behind.`);

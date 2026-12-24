@@ -14,6 +14,7 @@ import type { Id, IsoTime, MergeCommits, MergeState, MixDoing, MixState, MixTask
 import { baseOf, commitOf, foresee, hasLanded, holds, inTheWay, moveFolder, tail } from './merge.js';
 import { isMap, isText, listOf, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
+import { lookInto, onlyHere, outOfReach } from './within-reach.js';
 import { copyIntoWorktree, git, GIT_LIMITS, inside, listWorktrees, makeMixFolder, mixesIn, onDisk, ownGitDir, readCopies, real, runSetup, some, unsavedFiles, writtenSince, type SetupRun } from './worktrees.js';
 
 const KEPT = 'mixes'; // setting: by project, only of those that have a folder
@@ -342,7 +343,7 @@ export class Mixes {
       if (!changed.length) return;
       const stands = await instead(mix.folder.path, changed);
       if (stands.length) throw new Error(`Something else stands there in place of files of the repository, and would be lost: ${inFiles(stands)}. Move it away first.`);
-      const r = await git(mix.folder.path, ['restore', '--source=HEAD', '--staged', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], { limitMs: GIT_LIMITS.write, env: { GIT_LITERAL_PATHSPECS: '1' }, input: changed.join('\0') });
+      const r = await git(mix.folder.path, [...(await onlyHere(mix.folder.path)), 'restore', '--source=HEAD', '--staged', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], { limitMs: GIT_LIMITS.write, env: { GIT_LITERAL_PATHSPECS: '1' }, input: changed.join('\0') });
       if (!r.ok) throw new Error(`git did not put the files back:\n${tail(r.err)}`);
     });
   }
@@ -721,7 +722,8 @@ export class Mixes {
     const listedAt = Date.now();
     const files = await unsavedFiles(f.path, [], readCopies(f.path), GIT_LIMITS.write, project.repoPath);
     if (typeof files === 'string') throw new Error(`git could not read the folder at ${f.path}: ${files}`);
-    const loses = [...files.changed, ...files.hidden, ...files.ignored];
+    const others = (await outOfReach(f.path)).map((m) => `${m} (another repository: the app did not look in it)`);
+    const loses = [...files.changed, ...files.hidden, ...files.ignored, ...others];
     // A commit that somebody made there, and that no branch has.
     if (own.branch === null && own.head !== f.commit && !(await git(project.repoPath, ['for-each-ref', '--count=1', '--contains', own.head])).out) loses.unshift(`commit ${own.head.slice(0, 7)}`);
     const late = writtenSince(f.path, files.ignored, [], mix.listedAt); // git names an ignored folder once, whatever comes into it
@@ -802,7 +804,7 @@ async function instead(folder: string, files: readonly string[]): Promise<string
 
 // The files of the repository that are not as the commit has them.
 async function changedIn(folder: string): Promise<string[]> {
-  const r = await git(folder, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=no'], { limitMs: GIT_LIMITS.write });
+  const r = await (await lookInto(folder, { limitMs: GIT_LIMITS.write }))(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=no']);
   if (!r.ok) throw new Error(`git could not read the folder at ${folder}:\n${tail(r.err)}`);
   return r.raw.split('\0').filter(Boolean).map((l) => l.slice(3)).sort();
 }
