@@ -11,11 +11,11 @@ import { overChat } from '../map/next/over/Over';
 import type { OverActs } from '../map/next/over/state';
 import { clock, STILL_READING, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
-import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, openTalks, TONES, type Column, type Letter, type Looks, type Piece, type Rest, type TalkRow } from './columns';
+import { dayOf, firstOf, fitted, flat, headOf, notesOf, openTalks, TONES, type Column, type Letter, type Looks, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
+import { useColumns } from './useColumns';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
 
@@ -61,12 +61,11 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- what there is ---------- */
 
-  const was = useRef<Column[]>([]);
   const beat = Math.floor(model.now / 30_000);
   const count = countOf(model);
   const need = new Set(count.waits.map((c) => c.id));
-  // A new line of a transcript makes a new model, but nothing new here.
-  const all = useMemo(() => (was.current = same(columnsOf(model, ready, was.current), was.current)), [model.app, model.offline, ready, beat, [...need].join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [held, setHeld] = useState<Id | null>(null);
+  const all = useColumns(model, ready, !!held);
   const byId = new Map(all.map((c) => [c.id, c]));
   const [shown, hidden] = [projects.filter((p) => !kept.hidden.includes(p.id)), projects.filter((p) => kept.hidden.includes(p.id))].map((list) => list.flatMap((p) => byId.get(p.id) ?? [])) as [Column[], Column[]];
 
@@ -206,7 +205,6 @@ export function ProjectsPage(props: ProjectsPageProps) {
     const order = projects.map((p) => p.id);
     onOrder(moved(order, id, order.indexOf(on)));
   };
-  const [held, setHeld] = useState<Id | null>(null);
   const carry = useCarry(page, { hold: setHeld, over: place, fold: (id) => whole.has(id) && onKeep('fold', id), unfold: (id) => whole.has(id) || onKeep('open', id) });
 
   const onKeyDown = (e: React.KeyboardEvent) => {

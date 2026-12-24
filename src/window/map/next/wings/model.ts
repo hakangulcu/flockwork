@@ -339,6 +339,8 @@ export interface Model {
   farMore: number; // the others
   older: { id: Id; name: string }[];
   order: Id[]; // of his chats, from above
+  led: Map<Id, readonly Id[]>; // the same of those that a chat leads
+  left: ReadonlySet<Id>; // who stood here when he went to another project a short time ago: none of them becomes an older chat
   opened: number | null; // when its chats were first known
   mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
   laid: (Laid & { key: string; arranged: string }) | null; // where all stand now, and what that came from
@@ -424,7 +426,7 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null, stands: null, fills: true,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, hits: [], gone: [],
   };
 }

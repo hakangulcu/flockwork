@@ -1,8 +1,15 @@
-// While the small window shows, the whole one is still there behind it. React runs the effects of both for real, on a page that is
+// While the small window shows, the whole one is still there behind it, and a page can be behind another one. React runs the effects of both for real, on a page that is
 // only what these need of one.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import type { AppState } from '../../shared/protocol';
+import { makeDemo } from '../demo/data';
+import { withProjects } from '../demo/projects-day';
+import { Model } from '../model';
+import { flat } from '../projects/columns';
+import { useColumns } from '../projects/useColumns';
 import { useLookedAt } from '../state/look-back';
+import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useMerges } from '../state/merges';
 import { Behind } from './now';
 
@@ -58,4 +65,85 @@ it('the time in which only the small one stood there is no look: what came meanw
   await show(true);
   await show(false);
   expect(since).toBe(new Date(START + 60 * 60_000).toISOString());
+});
+
+it('a page opens anew when it comes back into sight after half an hour without a look, before a press there counts as one, and where it stands in front never while something waits on it', async () => {
+  const on = new Map<string, () => void>();
+  const events = { addEventListener: (type: string, f: () => void) => on.set(type, f), removeEventListener: (type: string) => on.delete(type) };
+  for (const [k, f] of Object.entries(events)) vi.stubGlobal(k, f);
+  Object.assign(document, events);
+  let anew = 0;
+  const at = (min: number) => vi.setSystemTime(START + min * 60_000);
+  at(0);
+  const looked = { at: Date.now() };
+  const Page = () => {
+    useLooks(looked, useInFront('shop'), () => void anew++);
+    return null;
+  };
+  const show = (front: string | null) => act(async () => root.render(createElement(InFront, { value: front }, createElement(Page))));
+  const turns = (visibilityState: string) => act(async () => (Object.assign(document, { visibilityState }), on.get('visibilitychange')!()));
+  await show('shop');
+  // Behind another page, another project, or what covers the window.
+  for (const [i, front] of ['home', 'other', null].entries()) {
+    at(100 * i + 10);
+    on.get('pointermove')!();
+    await show(front);
+    expect(on.has('pointermove')).toBe(false); // what he does there is no look at this one
+    at(100 * i + 39);
+    await show('shop');
+    expect(anew).toBe(i);
+    await show(front);
+    at(100 * i + 70);
+    await show('shop');
+    expect(anew).toBe(i + 1);
+    on.get('pointerdown')!();
+    await show('shop');
+    expect(anew).toBe(i + 1);
+  }
+  at(300);
+  on.get('wheel')!();
+  await turns('hidden');
+  at(329);
+  await turns('visible');
+  expect(anew).toBe(3);
+  await turns('hidden');
+  at(360);
+  await turns('visible');
+  expect(anew).toBe(4);
+  // It stands in front, and nobody touches anything.
+  const late = (min: number, busy = false) => (at(min), isLate(looked, busy));
+  expect([late(389), late(390)]).toEqual([false, true]);
+  on.get('keydown')!(); // he writes at the side
+  expect([late(419), late(421, true), late(450), late(451)]).toEqual([false, false, false, true]);
+});
+
+it('on All projects who finished keeps the row while he looks, and lies with the results after half an hour without a look; in front not while somebody asks', async () => {
+  const start = START + 1000 * 60_000;
+  vi.setSystemTime(start);
+  const [first] = withProjects(makeDemo(start), 'five', start).events;
+  let state = (first as { state: AppState }).state;
+  let rows: string[] = [];
+  const Page = () => {
+    const harbor = useColumns(new Model(state, {}, new Set(), Date.now()), new Map(), false).find((c) => c.id === 'harbor')!;
+    rows = flat(harbor.pieces).map((x) => x.name);
+    return null;
+  };
+  const at = (min: number, front: string | null = 'all') => (vi.setSystemTime(start + min * 60_000), act(async () => root.render(createElement(InFront, { value: front }, createElement(Page)))));
+  const ends = (name: string) => (state = { ...state, chats: state.chats.map((c) => (c.name === name ? { ...c, state: 'idle', agents: [], step: null, quietSince: null, lastTurnAt: new Date().toISOString() } : c)) });
+  const all = ['Offline sync', 'Sign-in flow', 'Crash on resume'];
+  await at(0);
+  ends('Crash on resume');
+  await at(29);
+  expect(rows).toEqual(all);
+  await at(31); // somebody asks in another project
+  expect(rows).toEqual(all);
+  await at(35, null);
+  await at(62); // it was covered, and comes back
+  expect(rows).toEqual(all.slice(0, 2));
+  state = { ...state, chats: state.chats.filter((c) => !['needs_permission', 'asked_you'].includes(c.state)) };
+  ends('Sign-in flow');
+  await at(90);
+  expect(rows).toEqual(all.slice(0, 2));
+  await at(93);
+  expect(rows).toEqual(all.slice(0, 1));
 });

@@ -419,7 +419,9 @@ function findOwn(m: Model, c: Chat, way: readonly Curve[]): number {
 // Whether this level or upright piece of its line lies on the trunk or on the line of another chat. One that only crosses it does not.
 function isShared(m: Model, c: Chat, s: Curve): boolean {
   if (!c.parent && m.roots.length > 3 && Math.abs(s[0] - s[6]) < 1 && Math.abs(s[0] - forkX(m)) < 2) return true;
-  const n = Math.ceil(Math.hypot(s[6] - s[0], s[7] - s[1]) / 3);
+  const long = Math.hypot(s[6] - s[0], s[7] - s[1]);
+  if (long < 1) return false; // nothing stands between its two bends: one point that touches another line is no piece
+  const n = Math.ceil(long / 3);
   for (const q of m.chats) {
     if (q === c || (!q.parent && !q.his) || q.vis <= 0.3) continue;
     const others = leadCurves(m, q).filter((o) => Math.min(o[0], o[6]) < Math.max(s[0], s[6]) + 3 && Math.max(o[0], o[6]) > Math.min(s[0], s[6]) - 3 && Math.min(o[1], o[7]) < Math.max(s[1], s[7]) + 3 && Math.max(o[1], o[7]) > Math.min(s[1], s[7]) - 3);
