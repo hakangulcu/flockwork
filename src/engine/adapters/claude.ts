@@ -59,7 +59,7 @@ import {
 } from './types.js';
 import { CLAUDE_STREAM_LINES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from './unreadable.js';
 
-export const TESTED_CLAUDE_VERSIONS = ['2.1.352', '2.1.353', '2.1.354', '2.1.357'];
+export const TESTED_CLAUDE_VERSIONS = ['2.1.352', '2.1.353', '2.1.354', '2.1.357', '2.1.358'];
 
 // How the app talks to a CLI without a screen.
 export const STREAM_ARGS = [
