@@ -23,6 +23,7 @@ export interface Saying {
   text: string;
   messageId?: Id; // the message that brought it
   tool?: string;
+  callId?: string; // of an edit: its result says whether it worked
   file?: string; // an edit of this file: `text` is what came in,
   was?: string; // and this went out
 }
@@ -128,7 +129,7 @@ export class ChatReader {
         const file = changedIn(item.name, item.input);
         if (!file && !changesFile(item.name)) return says('call', by, null, all(), { tool: item.name });
         const [now, was] = [(key: string) => !WENT_OUT.test(key) && !PLACES.test(key), (key: string) => WENT_OUT.test(key)].map((pick) => texts(input, pick).join('\n'));
-        return { kind: 'call', from: by, to: null, at, chatId, seq, text: now!, tool: item.name, ...(file ? { file } : {}), ...(was ? { was } : {}) };
+        return { kind: 'call', from: by, to: null, at, chatId, seq, text: now!, tool: item.name, callId: item.callId, ...(file ? { file } : {}), ...(was ? { was } : {}) };
       }
       default:
         return null;

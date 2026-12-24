@@ -756,6 +756,32 @@ it('a chat without a screen that waited for his trust when the app quit asks aga
   expect(h.turns.map((t) => [t.chat, t.prompt.match(/First|Second|<bash-stdout>printed/g)]).sort()).toEqual([['A', ['<bash-stdout>printed', 'First']], ['B', ['Second']]]);
 });
 
+it.each([false, true])('his trust starts what waited, but not his correction to a chat that he did not tick (after a restart: %s)', async (restart) => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  await open('A', id, 'Ollama', null, 'First');
+  await open('Quiet', id, 'Ollama');
+  await h.waitFor(() => count(['A', 'Quiet']) === 2, 'their question');
+  await h.cmd({ type: 'run_shell', chatId: h.chat('Quiet').id, command: 'echo printed' });
+  await h.waitFor(() => !h.chat('Quiet').shell, 'its command');
+  const to = ['A', 'Quiet'].map((n) => ({ chatId: h.chat(n).id }));
+  const told = await inWindow({ type: 'tell_heard', of: { chatId: h.chat('Quiet').id, seq: 1, text: 'echo printed' }, text: 'Another one', to });
+  expect(told).toEqual({ chats: to.map((t) => ({ ...t, did: 'next' })) });
+  if (restart) {
+    const { dataDir } = h;
+    await h.close(true);
+    own.h = await startHarness({ dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
+    await h.waitFor(() => count(['A', 'Quiet']) >= 1, 'the question again');
+  }
+  await h.trust(id);
+  await h.waitFor(() => h.chat('A').state === 'finished_unread' && h.chat('Quiet').runs, 'the turn of A');
+  await new Promise((r) => setTimeout(r, 300)); // for a turn that should not come
+  expect(h.turns.map((t) => [t.chat, t.prompt.match(/Another one|First/g)?.sort()])).toEqual([['A', ['Another one', 'First']]]);
+  await h.cmd({ type: 'send', chatId: h.chat('Quiet').id, text: 'Go on' });
+  await h.waitFor(() => h.turns.find((t) => t.chat === 'Quiet')?.result, 'its turn');
+  expect(h.turns.find((t) => t.chat === 'Quiet')!.prompt).toMatch(/Another one[^]*Go on$/);
+});
+
 it('when the chat that held the question had it on its screen, another one that still waits holds it after the start', async () => {
   await boot();
   await h.cmd({ type: 'set_own_screen', provider: 'gemini', on: false });
