@@ -16,6 +16,7 @@ import { openLog } from './log.js';
 import { appOf, oldApp, passOn, removeOldApp } from './old-app.js';
 import { followApp, installOrch, lookAtOrch, removeOrch } from './orch-command.js';
 import { addressOf } from './pages.js';
+import { placeOf } from './product.js';
 import { keepPlaces, type Places } from './places.js';
 import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
@@ -308,6 +309,14 @@ function main() {
     if (!fromWindow(e)) throw new Error('Unknown sender');
     const address = addressOf(which);
     if (win?.isVisible()) await shell.openExternal(address); // a test's window is hidden: no browser
+  });
+  ipcMain.handle(CHANNELS.openProduct, async (e, projectId: unknown, what: unknown) => {
+    if (!fromWindow(e)) throw new Error('Unknown sender');
+    if (connection?.mode !== 'engine') throw new Error('No product runs here.');
+    const place = await placeOf(connection, projectId, what);
+    if (!win?.isVisible()) return;
+    if (what === 'folder') shell.showItemInFolder(place); // shown in its place, not opened: a folder can have a name that makes macOS start it
+    else await shell.openExternal(place);
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
   // The app under its earlier name goes once nothing needs it: no command of ours starts it, and nothing runs from it.
