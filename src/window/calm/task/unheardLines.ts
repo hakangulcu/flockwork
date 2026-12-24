@@ -37,7 +37,10 @@ const WHY: Record<Exclude<UnheardWhy, 'before' | 'rules' | 'account' | 'limit' |
 // His own choice, or nothing that could be compared: only the fold says it, unless a finding of before still stands there.
 const QUIET: UnheardWhy[] = ['none', 'off', 'rules', 'provider'];
 
-function why(u: Unheard, model: Model): string {
+// Is it asked by itself once it can be? Only what is newer than the last question leads to another one, and nothing in a task that is over.
+const asksLater = (u: Unheard): boolean => !u.asked || [u.newer, u.toldSince].some((x) => x && x > u.asked!);
+
+function why(u: Unheard, model: Model, open: boolean): string {
   const setting = model.app.unheard;
   switch (u.why) {
     case undefined:
@@ -48,11 +51,13 @@ function why(u: Unheard, model: Model): string {
     case 'limit': {
       const lead = model.named(u.leadId);
       const account = lead ? model.accountOf(lead) : null;
+      const name = account?.name ?? 'its account';
+      // Its own question met the limit: that one is not asked again, and nobody knows any more which limit it was.
+      if (!open || !asksLater(u)) return `a limit of ${name} was used up`;
       const limits = account && model.limits(account.id);
       const all = !limits || [limits.fiveHour, limits.weekly].some((w) => (w?.usedPct ?? 0) >= 100);
-      const name = account?.name ?? 'its account';
-      const until = u.until ? ` until ${resetTime(u.until, model.now).replace(/^at /, '')}` : '';
-      return `${all ? name : `${setting?.ways.find((w) => w.provider === 'claude')?.model ?? 'its model'} on ${name}`} is used up${until}`;
+      const asked = setting?.ways.find((w) => w.provider === 'claude')?.model ?? 'its model';
+      return `${all ? name : `${asked} on ${name}`} is used up${u.until ? `, and the app asks after ${resetTime(u.until, model.now).replace(/^at /, '')}` : ''}`;
     }
     case 'rules':
     case 'account':
@@ -63,25 +68,24 @@ function why(u: Unheard, model: Model): string {
 }
 export const sentence = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? '' : '.'}`;
 // A reason in whole sentences stands behind a full stop, one in a few words behind a colon.
-const because = (u: Unheard, model: Model): string => (u.why === 'rules' || u.why === 'account' ? `. ${why(u, model)}` : `: ${why(u, model)}`);
+const because = (u: Unheard, model: Model, open: boolean): string => `${u.why === 'rules' || u.why === 'account' ? '.' : ':'} ${why(u, model, open)}`;
 
 /* ---------- beside the merge, and in the fold ---------- */
 
-// Below the findings, quiet; null: there is nothing to say here.
+// Below the findings, quiet; null: there is nothing to say here. It stands only in a task that is open.
 export function footLine(u: Unheard | undefined, model: Model): string | null {
   if (!u) return null;
   if (u.state === 'asking') return 'Comparing the reports with what you were told…';
   if (u.why === 'before') return `The reports were ${NOT} yet`;
-  const open = openOf(u).length > 0;
-  if (u.answer) return open || (u.newer && !QUIET.includes(u.why!)) ? later(u, model) : null;
-  return u.state !== 'not' || QUIET.includes(u.why!) ? null : `The reports were ${NOT}${because(u, model)}`;
+  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? later(u, model, true) : null;
+  return u.state !== 'not' || QUIET.includes(u.why!) ? null : `The reports were ${NOT}${because(u, model, true)}`;
 }
 // What came after the answer and was not compared; null: nothing did.
-function later(u: Unheard, model: Model): string | null {
+function later(u: Unheard, model: Model, open: boolean): string | null {
   const [report, told] = [u.newer && `he report of ${clock(u.newer, model.now)}`, u.toldSince && `hat ${leadName(u, model)} told you ${at(u.toldSince, model.now)}`];
   if (!report && !told) return null;
   const what = report && told ? `T${report} and w${told} were not compared` : report ? `T${report} was ${NOT}` : `W${told} was not compared`;
-  return `${what}${u.state === 'not' ? because(u, model) : ''}`;
+  return `${what}${u.state === 'not' ? because(u, model, open) : ''}`;
 }
 const leadName = (u: Unheard, model: Model): string => {
   const lead = model.named(u.leadId);
@@ -97,16 +101,16 @@ export function foldLine(u: Unheard | undefined, model: Model, open: boolean): s
   const { answer } = u;
   const found = answer && `${answer.findings.length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}`;
   if (u.state === 'asking') return found ? `${found}. Comparing them again now` : 'Comparing them now';
-  if (!found) return `No${because(u, model)}`;
-  const more = later(u, model);
+  if (!found) return `No${because(u, model, open)}`;
+  const more = later(u, model, open);
   return more || !answer!.findings.length ? `${found}. ${more ?? CAN_MISS}` : found;
 }
 
 // The last line of the section.
-export function underIt(u: Unheard, model: Model): string {
+export function underIt(u: Unheard, model: Model, open: boolean): string {
   const { answer } = u;
   if (!answer) return '';
-  const more = u.state === 'asking' ? 'It compares them again now.' : later(u, model);
+  const more = u.state === 'asking' ? 'It compares them again now.' : later(u, model, open);
   return `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}. ${CAN_MISS}.${more ? ` ${sentence(more)}` : ''}`;
 }
 

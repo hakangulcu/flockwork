@@ -150,7 +150,10 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     const was = shownOf(now.current.path);
     focusBack(keys.current, () => was && card.current(was));
   }, [setAway]);
-  const onShow = useCallback(() => setAway(false), [setAway]);
+  const onShow = useCallback(() => {
+    setAway(false);
+    pressed(shownOf(now.current.path));
+  }, [setAway]);
   useLayoutEffect(() => {
     if (off || !had.current) return;
     keysTo(had.current);

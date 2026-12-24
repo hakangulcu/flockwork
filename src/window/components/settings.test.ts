@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AppState, RuleSet } from '../../shared/protocol';
+import type { AppState, RuleSet, UnheardSetting } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { flipped, rebased } from '../ruleDraft';
@@ -58,6 +58,18 @@ it("the company's rules show as fixed, and a file that cannot be used says so", 
   expect(text).toContain('Ask it@acme.com. This file can be changed without an administrator');
   app.policy = { ...app.policy, problem: "the company's rules in /Library/policy.json cannot be used, so no new work starts: it is not valid JSON", lines: [] };
   expect(page(app, { place: '' }).replace(/<[^>]*>/g, '')).toContain("The company&#x27;s rules in /Library/policy.json cannot be used, so no new work starts: it is not valid JSON.");
+});
+
+it('says which model the app asks by itself and how often today, that it asks none while that is off, and gives no switch where a rule decides', () => {
+  const app = demo();
+  const line = (x: Partial<UnheardSetting>) => {
+    app.unheard = { on: true, most: 20, today: 6, ways: [{ provider: 'claude', model: 'Sonnet', effort: 'low' }], fixed: null, ...x };
+    const html = page(app, { place: '' }).split('data-setting="set_unheard"')[1]!.split('data-setting=')[0]!;
+    return [html.replace(/<div id="[^"]*" hidden="".*/s, '').replace(/<[^>]*>/g, ' '), html.includes('role="switch"'), html.includes('at most 20 a day')] as const;
+  };
+  expect(line({})).toEqual([expect.stringMatching(/Sonnet compares .* 6 of 20 today\./), true, true]);
+  expect(line({ on: false })).toEqual([expect.stringContaining('The app asks no model by itself.'), true, false]);
+  expect(line({ fixed: "the company's rules do not let the app ask a model by itself" })).toEqual([expect.stringContaining('The company&#x27;s rules do not let the app ask a model by itself.'), false, false]);
 });
 
 it('a project or a task with a value of its own is named at the line, and leads there', () => {

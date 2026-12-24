@@ -12,3 +12,6 @@
 .t-unheard .t-ways{margin-top:10px}.t-unheard .t-ways>*{color:var(--c-ink2);font:var(--c-small)}
 .t-unheard .t-ways .s-link{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-unheard .t-ways .s-link:hover{color:var(--c-ink);text-decoration-color:currentColor}
 .t-un-all{margin-left:auto}
+.t-unheard .t-ways .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none;font:var(--c-small)}.t-unheard .t-ways .cooling{opacity:1;cursor:inherit}
+/* what the agent wrote bold is bold in the section; in the line only its kind stands out */
+.t-un strong{font-weight:inherit}.t-un code{font:inherit}.t-pair strong{font-weight:600}.t-pair em,.t-un em{font-style:italic}

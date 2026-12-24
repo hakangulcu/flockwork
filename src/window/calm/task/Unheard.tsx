@@ -1,10 +1,12 @@
 // What an agent of the task warned of and the user may not have heard: a line or two in its end (End.tsx), beside Merge or Push, and
 // the section that they lead to, with the words whole and what he can do. Nothing here sends: words go into a field, and he sends them.
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { literal } from '../../../shared/literal';
 import type { Chat, Id, Task, UnheardFinding } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
+import { RequestButton } from '../../components/AllowButton';
 import type { Run } from '../../components/chat';
+import { parseInline, type Inline } from '../../markdown';
 import { clock, type Model } from '../../model';
 import { Named } from '../../side/parts';
 import type { Thing } from '../../side/thing';
@@ -18,6 +20,16 @@ import { askWords, backWords, footLine, KIND, knownOf, openOf, reportStep, rowsO
 import { backDraft, takerOf } from './words';
 import './unheard.css';
 
+// His words, as he wrote them, with what he wrote bold or as code shown so, as in a chat. A link, a heading or a picture stays the text
+// that it is, and nothing hides in it.
+const Words = ({ text }: { text: string }) => <>{parseInline(text, false).map(drawn)}</>;
+function drawn(x: Inline, key: number): ReactNode {
+  if (typeof x === 'string') return literal(x);
+  if (x.t === 'code') return <code key={key}>{literal(x.s)}</code>;
+  const Tag = x.t === 'b' ? 'strong' : x.t === 's' ? 's' : x.t === 'i' ? 'em' : 'span';
+  return <Tag key={key}>{x.c.map(drawn)}</Tag>;
+}
+
 export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(finding: string): void }) {
   const open = openOf(t.unheard);
   const says = footLine(t.unheard, model);
@@ -27,7 +39,7 @@ export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(fin
         <button key={f.id} className="t-tests t-un" data-one={open.length > 1 || undefined} title="See it whole, and what you were told" onClick={() => onGo(f.id)}>
           <Mark is="open" />
           <span>
-            <b>{KIND[f.kind]}:</b> “{literal(f.text)}”
+            <b>{KIND[f.kind]}:</b> “<Words text={f.text} />”
           </span>
         </button>
       ))}
@@ -82,10 +94,13 @@ export function Unheard({ model, t, coder, back, run, r, going, onBack, onGo }: 
         </button>
       )}
       {all && known.map(row)}
-      <p className="t-quiet t-when">{underIt(t.unheard!, model)}</p>
+      <p className="t-quiet t-when">{underIt(t.unheard!, model, t.status === 'open')}</p>
     </section>
   );
 }
+
+// A finding goes when he is told of it, and the next one comes into its place: a press that began on the one never counts for the other.
+const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
 
 function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: UnheardFinding; onKnow(on: boolean): void }) {
   const { by, told, did, place } = f;
@@ -103,6 +118,7 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
   const ask = takerOf(asked, asked ? model.infoOf(asked) : null).to;
   const step = r && reportStep(r.trail.steps, f);
   const there = model.chat(place.chatId);
+  const key = (what: string) => `${t.id}:${f.id}:${what}`;
   return (
     <div className="t-claim" data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
       <div className="c-row">
@@ -119,12 +135,18 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
               {who(by.chatId)}
               <span>wrote</span>
             </p>
-            <p className="literal">“{literal(f.text)}”</p>
+            <p className="literal">
+              “<Words text={f.text} />”
+            </p>
             <p className="t-quiet">
               {!told && !leadId ? <span>No chat</span> : who(told?.chatId ?? leadId)}
               <span>{told ? `told you, ${clock(told.at, model.now)}` : toldSince ? `told you more at ${clock(toldSince, model.now)}, and that was not compared` : 'told you nothing of it, as far as the app can see'}</span>
             </p>
-            {told && <p className="literal t-told">“{literal(told.text)}”</p>}
+            {told && (
+              <p className="literal t-told">
+                “<Words text={told.text} />”
+              </p>
+            )}
           </div>
           <div className="t-ways">
             {did ? (
@@ -132,35 +154,35 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
             ) : (
               <>
                 {back && (
-                  <button
-                    className="s-link"
+                  <Act
+                    of={key('back')}
                     title={`Puts it into the field below, to ${back.name}. You send it.`}
-                    onClick={() => {
+                    onPress={() => {
                       addToDraft(backDraft(t.id, back.id), backWords(f, back.id, name(by.chatId)));
                       onBack();
                     }}
                   >
                     {f.kind === 'decision' ? 'Decide…' : 'Send back…'}
-                  </button>
+                  </Act>
                 )}
                 {ask && (
-                  <button
-                    className="s-link"
+                  <Act
+                    of={key('ask')}
                     title={`Opens ${ask.name} with the question in its field. You send it.`}
-                    onClick={() => {
+                    onPress={() => {
                       addToDraft(composerOf(ask.id), askWords(f, ask.id, name(by.chatId), !!toldSince));
                       onGo({ kind: 'chat', id: ask.id, field: true });
                     }}
                   >
                     Ask {ask.name}…
-                  </button>
+                  </Act>
                 )}
               </>
             )}
             {(!did || did.what === 'known') && t.status === 'open' && (
-              <button className="s-link" onClick={() => onKnow(!did)}>
+              <Act of={key('know')} onPress={() => onKnow(!did)}>
                 {did ? 'Take that back' : 'I know'}
-              </button>
+              </Act>
             )}
             {(step || there) && (
               <button className="s-link t-un-all" onClick={() => (step ? r!.onStep(step) : onGo({ kind: 'chat', id: place.chatId, seq: place.seq }))}>
