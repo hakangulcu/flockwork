@@ -400,6 +400,16 @@ export function makeHostile(repo: string): { ran(): string[] } {
   return { ran: () => (existsSync(list) ? [...new Set(readFileSync(list, 'utf8').trim().split('\n'))] : []) };
 }
 
+// A folder that says itself that it is a worktree of this repository, with a git folder of its own that says so too.
+export function forge(folder: string, repo: string): string {
+  mkdirSync(path.join(folder, 'adm'), { recursive: true });
+  writeFileSync(path.join(folder, '.git'), 'gitdir: adm\n');
+  writeFileSync(path.join(folder, 'adm/gitdir'), '../.git\n');
+  writeFileSync(path.join(folder, 'adm/commondir'), `${path.relative(path.join(folder, 'adm'), path.join(repo, '.git'))}\n`);
+  writeFileSync(path.join(folder, 'adm/HEAD'), 'ref: refs/heads/main\n');
+  return folder;
+}
+
 // Commits a file in a fresh clone and pushes it to origin's main: the newest origin/main the repo has not fetched.
 export function pushFromElsewhere(origin: string, root: string, file: string): string {
   const other = mkdtempSync(path.join(root, 'other-'));

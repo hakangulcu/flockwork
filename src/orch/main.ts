@@ -1,4 +1,5 @@
 // The `flockwork` command: opens a chat in the running app and shows its CLI's screen in this terminal. It runs no CLI itself.
+// Without words it opens the app.
 import { execFile, execFileSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import net from 'node:net';
@@ -9,6 +10,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { IN_CHAT, ORCH_VERSION, SCREEN_LINE_MAX, dataDirOf, doorPath, lineReader, pathFits, type FromDoor, type ToDoor } from '../shared/orch.js';
 import { USAGE, readArgs, type Args } from './args.js';
 import { Keys } from './keys.js';
+import { openApp } from './open-app.js';
 import { Picture, type Size } from './picture.js';
 
 const DRAIN_MS = 100; // answers and mouse reports still on their way must not land in the user's shell
@@ -128,7 +130,7 @@ function run(args: Args, instead: boolean): void {
   let patience = instead ? within(COULD_MS) : undefined;
   socket.on('error', () => {}); // 'close' follows
   socket.on('close', () =>
-    end(connected ? 'Lost the connection to Flockwork. If the chat was open, it is in the app.' : `Flockwork is not open. Start it, or run \`${args.cli}\` as usual.`, false),
+    end(connected ? 'Lost the connection to Flockwork. If the chat was open, it is in the app.' : `Flockwork is not open. Run \`flockwork\` to open it, or run \`${args.cli}\` as usual.`, false),
   );
 
   const open = (about: string): void => {
@@ -208,11 +210,15 @@ function run(args: Args, instead: boolean): void {
 try {
   const words = process.argv.slice(2);
   const instead = words[0] === CHECKED;
-  const args = readArgs(instead ? words.slice(1) : words);
-  if (!args) say(USAGE, !instead);
+  const args = words.length ? readArgs(instead ? words.slice(1) : words) : null;
+  if (words.length && !args) say(USAGE, !instead);
   else if (process.env[IN_CHAT]) throw new Error('flockwork does not run inside a chat of the app. Open a terminal window of your own.');
   else if (!stdin.isTTY || !stdout.isTTY) throw new Error('flockwork needs a terminal window.');
-  else run(args, instead);
+  else if (args) run(args, instead);
+  else {
+    openApp(path.resolve(import.meta.dirname, '../..'), dataDirOf(process.env));
+    say('Opening Flockwork.', true);
+  }
 } catch (err) {
   say(err instanceof Error ? err.message : String(err), false);
   process.exitCode = 1;

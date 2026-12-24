@@ -14,7 +14,8 @@ import { folderAsked } from '../../src/engine/adapters/folder-question.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
-import { git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
+import { reaches } from '../../src/engine/trust.js';
+import { forge, git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
 const it = alone.concurrent; // they mostly wait for their CLIs
@@ -372,7 +373,7 @@ it('looking at the repository of a stranger, and adding it, starts none of the p
   }
   rmSync(path.join(repo, '.git/refs/remotes/origin/not-here')); // git lists no branches beside one that is broken
   await h.cmd({ type: 'list_repos' });
-  await expect(h.cmd({ type: 'create_project', name: 'X', repoPath: repo, baseBranch: 'other' })).rejects.toThrow('has no branch "other". Branches found: main, second.');
+  await expect(h.cmd({ type: 'create_project', name: 'X', repoPath: repo, baseBranch: 'other' })).rejects.toThrow('The branch "other" is not on this Mac, and the app asks the remote only once you trust the project. Add it on a branch that is here (main, second), and choose the other one in its settings after that.');
   const id = await project('X', repo);
   expect((await list({ projectId: id }, true)).branches).toEqual(['main', 'second']);
   expect(evil.ran()).toEqual([]);
@@ -484,6 +485,114 @@ it('a chat without a screen starts no CLI before he trusts its project: it asks 
   expect(everAsked('Later')).toBe(false);
 });
 
+const addModule = (repo: string, from: string) => {
+  git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', from, 'lib');
+  git(repo, 'commit', '--quiet', '-m', 'add lib');
+  return path.join(repo, 'lib');
+};
+const linked = (repo: string, at: string) => (git(repo, 'worktree', 'add', '--quiet', '--detach', at), at);
+const clone = (from: string, at: string, ...how: string[]) => (git(path.dirname(at), 'clone', '--quiet', ...how, from, at), at);
+const says = (folder: string, gitdir: string) => (mkdirSync(folder, { recursive: true }), writeFileSync(path.join(folder, '.git'), `gitdir: ${gitdir}\n`), folder);
+const below = (folder: string) => (mkdirSync(path.join(folder, 'src/deep'), { recursive: true }), path.join(folder, 'src/deep'));
+
+type Folders = (repo: string, dir: string, origin: string) => string | [project: string, folder: string];
+it.each<[string, boolean, Folders]>([
+  ['the project', true, (repo) => repo],
+  ['a folder in it', true, (repo) => below(repo)],
+  ['its git folder', true, (repo) => path.join(repo, '.git/hooks')],
+  ['a worktree of it elsewhere', true, (repo, dir) => below(linked(repo, path.join(dir, 'wt')))],
+  ['a worktree of it that lies in it', true, (repo) => below(linked(repo, path.join(repo, '.claude/worktrees/x')))],
+  ['a submodule', true, (repo, _, origin) => below(addModule(repo, origin))],
+  ['a submodule in a worktree', true, (repo, dir, origin) => {
+    addModule(repo, origin);
+    const wt = linked(repo, path.join(dir, 'wt'));
+    git(wt, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init');
+    return path.join(wt, 'lib');
+  }],
+  ['a worktree of a project that is a worktree itself', true, (repo, dir) => [linked(repo, path.join(dir, 'own')), linked(repo, path.join(dir, 'wt'))]],
+  ['the main folder of a project that is a worktree', true, (repo, dir) => [linked(repo, path.join(dir, 'own')), below(repo)]],
+  ['a worktree of a project that is a submodule', true, (repo, dir, origin) => { const lib = addModule(repo, origin); return [lib, linked(lib, path.join(dir, 'wt'))]; }],
+  ['a folder in a project without git', true, (_, dir) => [dir, below(path.join(dir, 'notes'))]],
+
+  ['another folder', false, (_, dir) => below(path.join(dir, 'other'))],
+  ['a clone in it', false, (repo, _, origin) => below(clone(origin, path.join(repo, 'vendor')))],
+  ['a clone in it whose git folder lies beside it', false, (repo, _, origin) => clone(origin, path.join(repo, 'vendor'), `--separate-git-dir=${path.join(repo, 'vendor.git')}`)],
+  ['a bare clone in it', false, (repo, _, origin) => clone(origin, path.join(repo, 'vendor.git'), '--bare')],
+  ['a clone in a worktree of it', false, (repo, dir, origin) => clone(origin, path.join(linked(repo, path.join(dir, 'wt')), 'vendor'))],
+  ['a clone in a project without git', false, (repo, dir) => [dir, repo]],
+  ['a folder that brings the git folder of a worktree itself', false, (repo, dir) => forge(path.join(dir, 'evil'), repo)],
+  ['the same in the project', false, (repo) => below(forge(path.join(repo, 'evil'), repo))],
+  ['a folder that names the git folder of a real worktree', false, (repo, dir) => (linked(repo, path.join(dir, 'wt')), says(path.join(dir, 'evil'), path.join(repo, '.git/worktrees/wt')))],
+  ['a folder elsewhere that names the git folder of a submodule', false, (repo, dir, origin) => (addModule(repo, origin), says(path.join(dir, 'evil'), path.join(repo, '.git/modules/lib')))],
+  ["a folder in it that names the project's git folder", false, (repo) => says(path.join(repo, 'evil'), path.join(repo, '.git'))],
+  ["a folder with a link to the project's git folder", false, (repo, dir) => (mkdirSync(path.join(dir, 'evil')), symlinkSync(path.join(repo, '.git'), path.join(dir, 'evil/.git')), path.join(dir, 'evil'))],
+])('how far his trust in a project reaches: %s: %s', async (_, want, folders) => {
+  const dir = realpathSync(tempDir());
+  const { repo, origin } = makeRepo(dir);
+  const made = folders(repo, dir, origin);
+  const [repoPath, folder] = typeof made === 'string' ? [repo, made] : made;
+  const of = { id: 'p', name: 'P', repoPath, baseBranch: 'main', setupCommand: null, copyFiles: [] };
+  expect(reaches({ ...of, trusted: { at: '', folder: repoPath } }, folder)).toBe(want);
+  expect(reaches(of, folder)).toBe(false);
+});
+
+it('in a trusted folder the repository of a stranger is still a stranger: git only reads there, and no chat without a screen starts', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  await h.trust(id);
+  const nested = clone(repo, path.join(repo, 'vendor'));
+  const forged = clone(repo, path.join(forge(path.join(home.dir, 'evil'), repo), 'app'));
+  const evil = [nested, forged].map((r) => makeHostile(r));
+  for (const repoPath of [nested, forged]) await h.cmd({ type: 'list_branches', from: { repoPath }, remote: true });
+  expect(evil.map((e) => e.ran())).toEqual([[], []]);
+
+  await open('A', id, 'Ollama');
+  await h.waitFor(() => h.chat('A').state === 'idle', 'its chat');
+  for (const cwd of [nested, path.dirname(forged)]) {
+    await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+    (h.engine as any).chats.get(h.chat('A').id).cwd = cwd;
+    await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
+    await h.waitFor(() => h.chat('A').state === 'crashed' || h.local.started.length > 1, 'why not');
+    expect(h.local.started).toHaveLength(1);
+    expect(h.events.findLast((e) => e.type === 'notify')).toMatchObject({ body: expect.stringMatching(/your trust in "X" does not reach .*Add it as a project of its own/) });
+  }
+});
+
+it('when the folder of a trusted project is another one now, a task and a chat ask again', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  await h.trust(id);
+  const swap = () => (renameSync(repo, path.join(mkdtempSync(path.join(home.dir, 'was-')), 'repo')), symlinkSync(makeRepo(mkdtempSync(path.join(home.dir, 'r-'))).repo, repo));
+  swap();
+  await expect(h.cmd({ type: 'create_task', projectId: id, name: 'x' })).rejects.toThrow(NOT_YET);
+  expect(theProject(id).trusted).toBeUndefined(); // so that the window asks
+
+  await h.trust(id);
+  await h.cmd({ type: 'create_task', projectId: id, name: 'x' });
+  rmSync(repo);
+  symlinkSync(makeRepo(mkdtempSync(path.join(home.dir, 'r-'))).repo, repo);
+  await open('A', id, 'Ollama', null, 'First');
+  await h.waitFor(() => h.chat('A').asksTrust, 'its question');
+  expect(theProject(id).trusted).toBeUndefined();
+});
+
+it('a chat without a screen that waited for his trust when the app quit asks again after the start, and goes on once he gives it', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  await open('A', id, 'Ollama', null, 'First');
+  await open('B', id, 'Ollama', null, 'Second');
+  await h.waitFor(() => count(['A', 'B']) === 2, 'their question');
+  const { dataDir } = h;
+  await h.close(true);
+  own.h = await startHarness({ dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
+  await new Promise((r) => setTimeout(r, 300));
+  expect(['A', 'B'].map((n) => [h.chat(n).state, h.chat(n).screenWaits, h.chat(n).asksTrust?.first])).toEqual([['starting', 'Trust the project X?', true], ['starting', null, false]]);
+  expect(h.local.started).toEqual([]);
+  await h.trust(id);
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'finished_unread'), 'their turns');
+  expect(h.turns.map((t) => [t.chat, /First|Second/.exec(t.prompt)?.[0]]).sort()).toEqual([['A', 'First'], ['B', 'Second']]);
+});
+
 it('his trust in a project is none in a folder outside of it: a chat without a screen does not start there, and says so', async () => {
   const { repo } = await untrusted();
   const id = await project('X', repo);
@@ -498,5 +607,5 @@ it('his trust in a project is none in a folder outside of it: a chat without a s
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').state === 'crashed', 'why not');
   expect(h.local.started).toHaveLength(1);
-  expect(h.events.findLast((e) => e.type === 'notify')).toMatchObject({ body: expect.stringContaining('is in no project that you trust') });
+  expect(h.events.findLast((e) => e.type === 'notify')).toMatchObject({ body: expect.stringContaining('your trust in "X" does not reach') });
 });

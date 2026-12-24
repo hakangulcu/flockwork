@@ -75,12 +75,17 @@ function fileText({ binary, folder, dataDir }: OrchPlace): string {
   return `#!/bin/sh
 ${MARKS[NAME]} The Settings of the Flockwork app make this file and remove it.
 ${appLine(binary)}
-cli=${quoted(path.join(folder, 'dist', 'orch', 'main.js'))}
-if [ ! -x "$app" ] || [ ! -f "$cli" ]; then
+folder=${quoted(folder)}
+cli=$folder/dist/orch/main.js
+if [ ! -f "$cli" ]; then
   echo "Flockwork is not where it was when you installed this command. Start the app from its new folder and press Install in its Settings again." >&2
   exit 1
+elif [ ! -x "$app" ]; then
+  printf 'Flockwork.app is not there. Run \`npm run open\` in %s to make it and open it.\\n' "$folder" >&2
+  exit 1
 fi
-[ -n "$ORCHESTRATOR_DATA_DIR" ] || ORCHESTRATOR_DATA_DIR=${quoted(dataDir)}
+# Without words it opens the app that installed it, on that app's data, whatever this terminal has set for another one.
+[ $# -gt 0 ] && [ -n "$ORCHESTRATOR_DATA_DIR" ] || ORCHESTRATOR_DATA_DIR=${quoted(dataDir)}
 export ORCHESTRATOR_DATA_DIR
 ${INSTEAD}ELECTRON_RUN_AS_NODE=1 exec "$app" "$cli" "$@"
 `;

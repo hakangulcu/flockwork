@@ -2,12 +2,13 @@
 // CLI starts that would not ask him itself. After it the app also answers for him what the CLIs of its chats ask for each new
 // pair of account and folder (adapters/start-screen.ts), in the project's folder and in the worktrees that the app makes of it.
 
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Chat, Project, Task } from '../shared/protocol.js';
 import type { FolderTrust } from './adapters/folder-question.js';
 import { TRUST } from './adapters/cli-screen.js';
 import type { AsksTrust, TrustLeft } from './adapters/start-screen.js';
+import { exact, lineOf, worktreeOf } from './linked.js';
 import { isLinked } from './open-in.js';
 import { GIT_FILE, readPlain } from './plain-file.js';
 import { shown } from './request-facts.js';
@@ -23,36 +24,46 @@ export function tooWide(folder: string, home: string): boolean {
 // what the user has there for all of them, so it needs no trust. In a folder that is away for now nothing can run.
 export const trusts = ({ found, tooWide: wide, trusted, repoPath }: Project): boolean => !found && (!!wide || (!!trusted && (trusted.folder === real(repoPath) || !existsSync(repoPath))));
 
-const exact = (p: string): string => realpathSync.native(p); // in the letters of the disk, as git writes a path
-
-// The git folder of the repository that `dir` is a linked worktree of, or null. Both have to say it: a folder can name any.
-function worktreeOf(dir: string): string | null {
-  try {
-    const line = (file: string) => readPlain(file, GIT_FILE).replace(/^gitdir:\s*/, '').trim();
-    const own = path.resolve(dir, line(path.join(dir, '.git')));
-    if (exact(dir) !== exact(path.dirname(path.resolve(own, line(path.join(own, 'gitdir')))))) return null;
-    return exact(path.resolve(own, line(path.join(own, 'commondir'))));
-  } catch {
-    return null; // no linked worktree
-  }
+// The git folder of the project's own repository. Null: it is in none, or in one that does not know this worktree.
+function gitOf(repo: string): string | null {
+  const own = path.join(repo, '.git');
+  if (!existsSync(own)) return null;
+  if (statSync(own).isDirectory()) return exact(own);
+  const apart = path.resolve(repo, lineOf(own)); // of a submodule, and of one that keeps it elsewhere
+  return existsSync(path.join(apart, 'commondir')) ? worktreeOf(repo) : exact(apart);
 }
 
-// Does his trust in this project reach this folder? It does in the project's own, in all worktrees of its repository, wherever they
-// are, and in what lies in one of them.
+// Where git would stop on its way up from a folder: at a repository, or at a git folder that lies there without one.
+const stopsGit = (dir: string): boolean => {
+  const has = (name: string) => existsSync(path.join(dir, name));
+  return has('.git') || (has('HEAD') && (has('objects') || has('commondir')));
+};
+
+// Does his trust in this project reach this folder? It does in the project's own and in all worktrees of its repository, wherever
+// they are, with what lies in them. Not in another repository there: that is a project of its own, but for a submodule, whose git
+// folder lies in that of the project.
 export function reaches(project: Project, folder: string): boolean {
   if (!trusts(project)) return false;
   try {
     const [at, repo] = [exact(folder), exact(project.repoPath)];
     if (at === repo) return true;
-    if (!project.tooWide && inside(at, repo)) return true;
-    const own = path.join(repo, '.git');
-    const git = statSync(own).isDirectory() ? exact(own) : worktreeOf(repo);
-    if (!git) return false;
-    if (project.tooWide) return worktreeOf(at) === git;
-    for (let dir = at; dir !== path.dirname(dir); dir = path.dirname(dir)) if (worktreeOf(dir) === git) return true;
-    return inside(at, git);
+    const git = gitOf(repo);
+    if (project.tooWide) return !!git && worktreeOf(at) === git;
+    if (git && inside(at, git)) return true;
+    for (let dir = at; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      if (dir === repo) return true;
+      if (!stopsGit(dir)) continue;
+      if (!git) return false;
+      const own = path.join(dir, '.git');
+      if (lstatSync(own).isDirectory()) return exact(own) === git; // the main folder of a project that is a worktree
+      if (worktreeOf(dir) === git) return true;
+      const module = exact(path.resolve(dir, lineOf(own)));
+      if (!/^(?:worktrees\/[^/]+\/)?modules\//.test(path.relative(git, module)) || existsSync(path.join(module, 'commondir'))) return false;
+      // What it lies in decides.
+    }
+    return false;
   } catch {
-    return false; // one of them is gone, or it is no repository
+    return false; // one of them is gone, or cannot be read
   }
 }
 

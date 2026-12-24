@@ -52,7 +52,7 @@ The agents that a chat starts show live, with what each one does and what came o
 ## What else it does
 
 - **Chats from your terminals** and from the Claude app show by themselves, read only: you answer them where they are open. **Continue here** goes on with one in the app. It then runs in **Auto**: it does not ask you before each command.
-- **`flockwork claude` or `flockwork agy`** opens a chat in your terminal and in the app at once. You install the `flockwork` command in **Settings > Chats**.
+- **`flockwork claude` or `flockwork agy`** opens a chat in your terminal and in the app at once; `flockwork` alone opens the app. You install the `flockwork` command in **Settings > Chats**.
 - **Chats ask each other**, also across projects and accounts, as far as your settings allow. A chat that knows the code can answer for several tasks. **Keep it separate from the other accounts** walls one off, for example your work account from your private one.
 - **Several accounts** of Claude and Gemini work side by side. You see what is left of each limit. You move a chat to another account by hand, or let the app do it when a limit is used up.
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.

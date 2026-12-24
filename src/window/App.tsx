@@ -38,7 +38,7 @@ import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
-import { askBefore, passedOn, type TrustAsk } from './trust';
+import { askBefore, inTurn, passedOn, type Asked, type TrustAsk } from './trust';
 import { TrustDialog } from './components/Trust';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
@@ -219,8 +219,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
-  const [trusting, setTrusting] = useState<{ ask: TrustAsk; said(yes: boolean): void } | null>(null); // a command waits for his trust in its project
-  const trusts = useRef<Promise<boolean> | null>(null);
+  const [trusting, setTrusting] = useState<Asked | null>(null); // a command waits for his trust in its project
+  const trusts = useMemo(() => inTurn(setTrusting), []);
 
   // Every command goes through here: errors show as a toast, a success text if given.
   const run = useCallback(
@@ -230,11 +230,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       const questions = body.type === 'answer_question' && c && latest.current!.infoOf(c).asks.find((q) => q.requestId === body.requestId)?.questions;
       try {
         if (ask) {
-          trusts.current ??= new Promise<boolean>((said) => setTrusting({ ask, said })).finally(() => {
-            trusts.current = null;
-            setTrusting(null);
-          });
-          if (!(await trusts.current)) throw new Error(`Nothing was done: ${ask.name} is not trusted.`);
+          if (!(await trusts(ask))) throw new Error(`Nothing was done: ${ask.name} is not trusted.`);
           await conn.send({ type: 'trust_project', projectId: ask.projectId, on: true });
         }
         const data = await conn.send(body);
@@ -246,7 +242,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         throw e;
       }
     },
-    [conn, say],
+    [conn, say, trusts],
   );
 
   useEffect(() => {
@@ -1903,7 +1899,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           }}
         />
       )}
-      {trusting && <TrustDialog ask={trusting.ask} onSaid={trusting.said} />}
+      {trusting && <TrustDialog key={trusting.ask.key} ask={trusting.ask} onSaid={trusting.said} />}
       {dialog === 'night' && <NightDialog model={model} onTurn={turnNight} onOpenChat={open} onClose={() => setDialog('')} />}
       {recordOf && model.project(recordOf) && <RecordDialog of={{ projectId: recordOf }} name={model.project(recordOf)!.name} run={run} onClose={() => setRecordOf(null)} />}
       {stoppingCover}

@@ -17,7 +17,7 @@ export const aboutOf = ({ place, branch, facts, tellsAll }: RequestAbout): ReadW
 // The user's home folder, as the main process tells it at the start. Only that one is ~: /Users/Shared is not in it.
 let home: string | undefined;
 export const tellHome = (folder?: string): void => void (home = folder);
-const shown = (folder: string): string => (home && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder);
+export const shown = (folder: string): string => (home && (folder === home || folder.startsWith(`${home}/`)) ? `~${folder.slice(home.length)}` : folder);
 
 // The engine says nothing about the app's own requests, and an older one about none. A folder that the request names shows all the same.
 type Of = Pick<Pending, 'tool' | 'input' | 'about'>;
