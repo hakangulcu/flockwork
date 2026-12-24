@@ -21,7 +21,7 @@ const two = (ago: Ago, t: Task): UnheardFinding[] => [
   finding(ago, t, 'open', OLDER),
 ];
 const answer = (ago: Ago, findings: UnheardFinding[], more: Partial<UnheardAnswer> = {}): UnheardAnswer => ({ at: ago(11), model: 'Sonnet', reports: 4, leftOut: 0, findings, ...more });
-const base = (t: Task) => ({ leadId: leadOf(t), asked: null, newer: null, answer: null, earlier: [] });
+const base = (t: Task) => ({ leadId: leadOf(t), asked: null, newer: null, toldSince: null, answer: null, earlier: [] });
 const answered = (ago: Ago, t: Task, findings: UnheardFinding[], more: Partial<UnheardAnswer> = {}): Unheard => ({ ...base(t), state: 'answered', at: ago(11), asked: ago(12), answer: answer(ago, findings, more) });
 const not = (why: Unheard['why'], more: Partial<Unheard> = {}) => (ago: Ago, t: Task): Unheard => ({ ...base(t), state: 'not', at: ago(11), why, ...more });
 
@@ -38,6 +38,8 @@ export const UNHEARD: Record<string, (ago: Ago, t: Task) => Unheard> = {
   asked: (ago, t) => answered(ago, t, two(ago, t).map((f) => ({ ...f, did: { what: 'asked', at: ago(5), chatId: leadOf(t) } }))),
   earlier: (ago, t) => ({ ...answered(ago, t, []), earlier: two(ago, t).map((f) => ({ ...f, did: { what: 'known', at: ago(5) } })) }),
   late: (ago, t) => ({ ...answered(ago, t, two(ago, t)), state: 'not', why: 'cap', at: ago(2), newer: ago(3) }),
+  since: (ago, t) => ({ ...answered(ago, t, two(ago, t).slice(1)), state: 'not', why: 'cap', at: ago(2), toldSince: ago(3) }),
+  before: not('before'),
   none: not('none'),
   off: not('off'),
   rules: not('rules', { says: "the company's rules do not let the app ask a model by itself" }),

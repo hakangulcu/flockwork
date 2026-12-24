@@ -379,9 +379,9 @@ export class UnheardLook {
     await this.ask(id);
   }
 
-  private kept(task: Task): Pick<Unheard, 'asked' | 'newer' | 'answer' | 'earlier'> {
-    const { asked = null, newer = null, answer = null, earlier = [] } = task.unheard ?? {};
-    return { asked, newer, answer, earlier };
+  private kept(task: Task): Pick<Unheard, 'asked' | 'newer' | 'toldSince' | 'answer' | 'earlier'> {
+    const { asked = null, newer = null, toldSince = null, answer = null, earlier = [] } = task.unheard ?? {};
+    return { asked, newer, toldSince, answer, earlier };
   }
 
   private whyNot(task: Task, lead: Lead, seen: Seen): Not | null {
@@ -514,7 +514,7 @@ export class UnheardLook {
       if (did) f.did = did;
     }
     this.put(task, {
-      ...{ state: 'answered', at, leadId: lead.chat.id, asked, newer: null },
+      ...{ state: 'answered', at, leadId: lead.chat.id, asked, newer: null, toldSince: null },
       answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings },
       earlier: acted.filter((x) => !findings.some((f) => sameQuote(x.text, f.text))).slice(0, EARLIER),
     });
@@ -531,6 +531,13 @@ export class UnheardLook {
   }
 
   /* ---------- what the user did with it ---------- */
+
+  opened(task: Task): void {
+    if (task.unheardOpened) return;
+    task.unheardOpened = true;
+    this.deps.save(task);
+    this.soon(task.id);
+  }
 
   know(task: Task, id: Id, on: boolean): void {
     const of = (f: UnheardFinding): UnheardFinding => {

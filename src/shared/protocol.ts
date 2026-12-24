@@ -306,6 +306,8 @@ export interface Task {
   meanwhile?: Meanwhile;
   // What an agent warned of and the user may not have heard. Missing: the task was not ready to merge yet since the app looks for it.
   unheard?: Unheard;
+  // The user opened it (unheard_open): a task from before the app looked for it is asked about like any other then. Only for the engine.
+  unheardOpened?: true;
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -419,19 +421,24 @@ export interface Unheard {
   leadId: Id | null; // the chat that leads the task: on its account the model is asked. It need not be in the task
   asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task only a report)
   newer: IsoTime | null; // when the newest report came that `answer` does not know
+  // When the lead last told the user something that `answer` does not know: "told you nothing" is not known any more then. Null also
+  // without an answer.
+  toldSince: IsoTime | null;
   answer: UnheardAnswer | null; // the last one. It stays while a newer one is awaited or cannot be had: then `at` in it is older
   // Findings of answers before that one which the user knows, sent back or asked about: `did` is always set. In no answer the same words
   // come back without it.
   earlier: UnheardFinding[];
 }
 
+// before: its last report and the lead's last words are from before this app looked for it at all, so nobody compared them, and that spends
+// nothing: "Not compared yet", never "nothing found". Something newer leads to a question, or that the user opens the task (unheard_open).
 // none: no agent or chat has reported anything that may be read here. off: Settings. rules: the company's or the user's. provider: no Claude chat
 // leads the task. account: it is not known which account the lead runs on, or that one cannot run now. night: Night mode is on. limit:
 // the account, or this model there, is used up. cap: today's questions are used up.
 // These are looked at again when they change, but for a limit that the question itself met; what follows is final for this state of the task.
 // big: the lead's words and the newest report are too many. cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
 // failed: the question failed or was cut.
-export type UnheardWhy = 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
+export type UnheardWhy = 'before' | 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
 
 export interface UnheardAnswer {
   at: IsoTime;
@@ -1664,6 +1671,9 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id), or takes that back. That he sent
   // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
   | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
+  // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window
+  // opens again by itself. It ends the reason 'before' and does nothing else: once is enough, and it asks no second time.
+  | { type: 'unheard_open'; taskId: Id }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree

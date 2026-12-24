@@ -9766,6 +9766,10 @@ export class Engine {
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.unheard.set(cmd);
         return null;
+      case 'unheard_open':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.unheard.opened(this.task(cmd.taskId));
+        return null;
       case 'unheard_known':
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.unheard.know(this.task(cmd.taskId), String(cmd.finding), cmd.on === true);

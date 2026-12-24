@@ -485,6 +485,13 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task: doneWith(t, (f) => (f.id !== body.finding ? f.did : body.on ? { what: 'known', at: new Date().toISOString() } : undefined)) });
         return null;
       }
+      case 'unheard_open': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId)!;
+        if (t.unheard?.why !== 'before') return null;
+        const { why: _, ...was } = t.unheard;
+        this.emit({ type: 'task', task: { ...t, unheard: { ...was, state: 'asking', at: new Date().toISOString() } } });
+        return null;
+      }
       case 'set_unheard':
         this.emit({ type: 'unheard', unheard: { ...this.app.unheard!, ...(body.on === undefined ? {} : { on: body.on }), ...(body.most ? { most: body.most } : {}) } });
         return null;
