@@ -1,0 +1,60 @@
+// What a task says of its open pull request, from what GitHub said of it. A tick only for what is certain now. Pure.
+import type { PullComment, PullLate, PullReview, PullSaid } from '../../../shared/protocol';
+import { literal } from '../../../shared/literal';
+import { cutTo, named } from '../../../shared/text';
+import { clock } from '../../model';
+import type { Is } from './words';
+
+export interface Line {
+  text: string;
+  is?: Is;
+}
+
+const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n} ${more}`);
+const who = (by: readonly string[]): string => named(by.map(literal));
+
+const WHEN = { last: '', before: ', before the last push', elsewhere: ', for a commit that is not here' };
+
+export function checksLine({ checks: c, is }: Pick<PullSaid, 'checks' | 'is'>): Line {
+  const line = (text: string, sign: Is): Line => ({ text: text + WHEN[is], is: sign === 'good' && is !== 'last' ? 'open' : sign });
+  const n = c.failed.length;
+  if (n && c.running) return line(`${many(n, 'check', 'checks')} failed on GitHub, ${c.running} still ${c.running === 1 ? 'runs' : 'run'}`, 'bad');
+  if (n) return line(c.count === 1 ? '1 check failed on GitHub' : `${n} of ${c.count} checks failed on GitHub`, 'bad');
+  if (!c.count) return { text: `GitHub has no checks for ${{ last: 'this commit', before: 'the commit before the last push', elsewhere: 'its last commit, which is not here' }[is]}` };
+  if (c.running) return line(`Checks run on GitHub: ${c.count - c.running} of ${c.count} are done`, 'open');
+  if (c.unread) return line(`None of the ${c.count} checks that the app read failed on GitHub, but there are more`, 'open');
+  if (c.passed === c.count) return line(c.count === 1 ? 'The check passed on GitHub' : `All ${c.count} checks passed on GitHub`, 'good');
+  if (c.skipped === c.count) return line(c.count === 1 ? 'The check was skipped on GitHub' : `All ${c.count} checks were skipped on GitHub`, 'open');
+  const rest = [
+    c.skipped && many(c.skipped, 'was skipped', 'were skipped'),
+    c.cancelled && many(c.cancelled, 'was cancelled', 'were cancelled'),
+    c.asks && many(c.asks, 'waits for somebody there', 'wait for somebody there'),
+    c.unclear && many(c.unclear, 'has no result', 'have no result'),
+  ].filter(Boolean);
+  return line([`${c.passed ? many(c.passed, 'check', 'checks') : 'No check'} passed on GitHub`, ...rest].join(', '), c.passed && c.passed + c.skipped === c.count ? 'good' : 'open');
+}
+
+export function reviewLines({ reviews, needsReview }: Pick<PullSaid, 'reviews' | 'needsReview'>): Line[] {
+  const of = (is: PullReview['is'], before: boolean) => reviews.filter((r) => r.is === is && r.before === before).map((r) => r.by);
+  const lines = [false, true].flatMap((before): Line[] => {
+    const [asks, approved] = [of('changes', before), of('approved', before)];
+    const when = before ? WHEN.before : '';
+    return [...(asks.length ? [{ text: `${who(asks)} asked for changes${when}` }] : []), ...(approved.length ? [{ text: `Approved by ${who(approved)}${when}`, is: before ? ('open' as const) : ('good' as const) }] : [])];
+  });
+  return lines.length || !needsReview ? lines : [{ text: 'It still needs a review' }];
+}
+
+export const commentsLine = ({ comments, more }: Pick<PullSaid, 'comments' | 'more'>): string => `${more ? 'At least ' : ''}${many(comments.length, 'open comment', 'open comments')}`;
+
+// The first words of a comment that say something: many begin with marks that only a machine reads. In the box all of it stands.
+export function gistOf(c: PullComment): string {
+  const words = cutTo(c.said[0]!.text, 2_000).replace(/<!--[^]*?(?:-->|$)/g, ' ').replace(/<[^>\n]*>/g, ' ').replace(/[*_#`|]+/g, '');
+  return literal(cutTo(words.split('\n').map((l) => l.trim()).find((l) => /[\p{L}\p{N}]/u.test(l)) ?? '…', 300));
+}
+
+export function whenLine(at: string | undefined, late: PullLate | null): string {
+  if (!late) return at ? `As GitHub said at ${clock(at)}.` : '';
+  const from = at ? ` This is from ${clock(at)}.` : '';
+  if (!late.limit) return `GitHub did not answer at ${clock(late.at)}.${from}`;
+  return `GitHub's limit for your account is used up${late.limit.until ? ` until ${clock(late.limit.until)}` : ''}.${from}`;
+}

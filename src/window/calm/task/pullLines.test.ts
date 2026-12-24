@@ -1,0 +1,42 @@
+import { expect, it } from 'vitest';
+import type { PullChecks, PullReview } from '../../../shared/protocol';
+import { clock } from '../../model';
+import { checksLine, gistOf, reviewLines, whenLine } from './pullLines';
+
+const none: PullChecks = { key: 'k', count: 0, passed: 0, skipped: 0, running: 0, cancelled: 0, asks: 0, unclear: 0, unread: 0, failed: [] };
+const failed = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `${i}`, name: `c${i}`, how: 'failed' as const }));
+const says = (x: Partial<PullChecks>, is: 'last' | 'before' | 'elsewhere' = 'last') => {
+  const line = checksLine({ checks: { ...none, ...x }, is });
+  return [line.is, line.text];
+};
+
+it('says that the checks passed only when all of them ran for what is pushed, and none is missing', () => {
+  expect(says({ count: 12, passed: 12 })).toEqual(['good', 'All 12 checks passed on GitHub']);
+  expect(says({ count: 12, passed: 9, skipped: 3 })).toEqual(['good', '9 checks passed on GitHub, 3 were skipped']);
+  expect(says({ count: 12, passed: 12 }, 'before')).toEqual(['open', 'All 12 checks passed on GitHub, before the last push']);
+  expect(says({ count: 12, passed: 11, cancelled: 1 })).toEqual(['open', '11 checks passed on GitHub, 1 was cancelled']);
+  expect(says({ count: 3, skipped: 3 })).toEqual(['open', 'All 3 checks were skipped on GitHub']);
+  expect(says({ count: 100, passed: 100, unread: 30 })).toEqual(['open', 'None of the 100 checks that the app read failed on GitHub, but there are more']);
+  expect(says({ count: 12, passed: 7, running: 5 })).toEqual(['open', 'Checks run on GitHub: 7 of 12 are done']);
+  expect(says({ count: 12, passed: 7, running: 4, failed: failed(1) })).toEqual(['bad', '1 check failed on GitHub, 4 still run']);
+  expect(says({ count: 12, passed: 10, failed: failed(2) })).toEqual(['bad', '2 of 12 checks failed on GitHub']);
+  expect(says({})).toEqual([undefined, 'GitHub has no checks for this commit']);
+});
+
+it('names who approved and who asked for changes, and claims nothing where nobody did', () => {
+  const by = (name: string, is: PullReview['is'], before = false): PullReview => ({ by: name, is, before });
+  expect(reviewLines({ reviews: [by('mira-k', 'changes'), by('jonas-w', 'approved'), by('ada', 'approved', true)], needsReview: true })).toEqual([
+    { text: 'mira-k asked for changes' },
+    { text: 'Approved by jonas-w', is: 'good' },
+    { text: 'Approved by ada, before the last push', is: 'open' },
+  ]);
+  expect(reviewLines({ reviews: [], needsReview: false })).toEqual([]);
+});
+
+it('shows the first words of a comment that say something, and from when an answer is', () => {
+  const gist = (text: string) => gistOf({ key: 'k', file: null, line: null, outdated: false, said: [{ by: 'bot', text }], more: 0 });
+  expect(gist('<!-- bot:v1\n-->\n\n<details>\n**Round** the last\u202e card')).toBe('Round the last⟨U+202E⟩ card');
+  expect(gist('<!-- all of it')).toBe('…');
+  const [at, then] = ['2026-12-24T10:00:00Z', '2026-12-24T10:20:00Z'];
+  expect(whenLine(at, { at: then })).toBe(`GitHub did not answer at ${clock(then)}. This is from ${clock(at)}.`);
+});
