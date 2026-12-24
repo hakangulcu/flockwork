@@ -1,6 +1,6 @@
 // Gemini chats on a screen: what can come between the app's keys, and who said what.
 import { expect, it as alone } from 'vitest';
-import { PNG, h, records, begin, ready, keys, send, prompts, times, answers, sleep, items, said, usersWords, until, answered, waitsFor, tell, beMaster } from './agy-screen.js';
+import { PNG, h, records, begin, ready, keys, send, prompts, times, answers, sleep, items, said, usersWords, until, answered, waitsFor, tell, beMaster, letAgentsEnd } from './agy-screen.js';
 
 const it = alone.concurrent; // they mostly wait for their CLIs
 
@@ -80,6 +80,66 @@ it('what the user types after the trust question is kept, and is no part of what
   await keys('\r');
   await answered('done: my words');
   expect(prompts()).toEqual(['my words']);
+});
+
+// The keys that agy got before the app typed into it.
+const early = () => records().flatMap((r) => (r.kind === 'keys' ? [r.data as string] : [])).join('').split('\x1b[200~')[0]!;
+// Presses a key that does nothing, until agy gets it.
+const keyboardBack = () =>
+  until('the keyboard', async () => {
+    await keys('\x03');
+    await sleep(100);
+    return early().includes('\x03');
+  });
+
+it('what the user types after the trust question waits for agy, however long that is silent', async () => {
+  await begin(['A'], { trust: true, trustLag: 'end' });
+  await waitsFor('Trust the project');
+  await keys('\r');
+  await keys('my ');
+  await sleep(3_600);
+  await keys('words');
+  await sleep(300);
+  expect(early()).toBe('\r');
+  letAgentsEnd();
+  await ready(1);
+  await keys('\r');
+  await answered('done: my words');
+  expect(prompts()).toEqual(['my words']);
+});
+
+it.each<[string, { trustDeaf?: true; trustLag?: string }]>([
+  ['the question stands there still after his Enter', { trustDeaf: true }],
+  ['agy neither starts nor asks', { trustLag: 'end' }],
+])('the user gets the keyboard back when %s, and what he typed waits for the line', async (_, cli) => {
+  await begin(['A'], { trust: true, ...cli });
+  await waitsFor('Trust the project');
+  await keys('\r');
+  await keys('my words');
+  if (!cli.trustDeaf) await waitsFor('It has not started yet');
+  await keyboardBack();
+  expect(early()).toMatch(/^\r\x03+$/);
+  if (cli.trustDeaf) await keys('\r');
+  letAgentsEnd();
+  await ready(1);
+  await keys('\r');
+  await answered('done: my words');
+  expect(prompts()).toEqual(['my words']);
+});
+
+it('what the user types after the trust question answers no other question that follows it', async () => {
+  await begin(['A'], { trust: true, trustNext: true });
+  await waitsFor('Trust the project');
+  await keys('\r');
+  await keys('blind\r');
+  await waitsFor('It has not started yet');
+  expect(answers()).toEqual([]);
+  await keys('\r');
+  await ready(1);
+  expect(answers()).toEqual(['\r']);
+  await send('hello');
+  await answered('done: hello');
+  expect(prompts()).toEqual(['hello']);
 });
 
 it.each([false, true])('what agy names while it starts is not saved as the user\'s choice, whatever key came before (the trust question: %s)', async (trust) => {
