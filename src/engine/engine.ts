@@ -689,7 +689,7 @@ export class Engine {
     };
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     closeToOthers(this.worktreesDir);
-    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => reaches(p, folder)));
+    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => reaches(p, folder, this.home)));
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
@@ -1259,6 +1259,7 @@ export class Engine {
       if (chat.shell) this.shellEnded(chat, { exitCode: null, ended: 'The app closed', text: '' });
       this.atLimit.load(chat);
     }
+    for (const id of this.projects.keys()) this.lineUpTrust(id); // the chat that held the question may be one that asks no more
     if (unreadable.size) this.tellUnreadable([...unreadable]);
     this.freeTeams(this.chats.values());
     this.policy.start(options.policyCheckMs);
@@ -1278,7 +1279,7 @@ export class Engine {
     for (const chat of this.chats.values()) {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
-      if (chat.asksTrust) for (const d of queue) d.restored = false; // his Trust sends it, as before the end
+      if (chat.asksTrust) for (const d of queue) d.restored = !!d.shell; // his Trust sends it, as before the end; what his command printed starts no turn
       if (queue.length) this.runtime(chat.id).queue = queue;
       const passed = queue.length ? this.store.messagesPassed(chat.id) : null;
       for (const d of queue) {
@@ -2810,7 +2811,7 @@ export class Engine {
   private async inTrusted<T>(project: Project, run: () => Promise<T>): Promise<T> {
     this.assertTrusted(project);
     const was = { ...project };
-    const over = gitWorksOnlyWhere((folder) => reaches(was, folder));
+    const over = gitWorksOnlyWhere((folder) => reaches(was, folder, this.home));
     return run().finally(over);
   }
 
@@ -2831,7 +2832,9 @@ export class Engine {
     if (!project || startsOnScreen(this.ownScreen, account.provider, chat, project)) return;
     this.dropOldTrust(project);
     if (!trusts(project)) throw new NotTrusted();
-    if (!reaches(project, chat.cwd)) throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
+    if (reaches(project, chat.cwd, this.home)) return;
+    if (real(chat.cwd) === real(project.repoPath)) throw new Error(`the folder of "${project.name}" lies in another repository, which your trust in the project does not reach. Add the folder of that repository as a project, and go on with the chat there.`);
+    throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
   }
 
   private asksFirst(chat: Chat, r: Runtime): void {

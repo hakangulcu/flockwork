@@ -1,6 +1,7 @@
 // The user trusts a project once: the engine answers the CLIs' question about its folder, on their own screens, and answers
 // nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do. And what the app
 // itself does before that: nothing of the repository runs, whatever its files name.
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -494,6 +495,21 @@ const linked = (repo: string, at: string) => (git(repo, 'worktree', 'add', '--qu
 const clone = (from: string, at: string, ...how: string[]) => (git(path.dirname(at), 'clone', '--quiet', ...how, from, at), at);
 const says = (folder: string, gitdir: string) => (mkdirSync(folder, { recursive: true }), writeFileSync(path.join(folder, '.git'), `gitdir: ${gitdir}\n`), folder);
 const below = (folder: string) => (mkdirSync(path.join(folder, 'src/deep'), { recursive: true }), path.join(folder, 'src/deep'));
+const bare = (at: string) => (mkdirSync(at, { recursive: true }), git(at, 'init', '--quiet', '--bare', '-b', 'main'), at); // a stranger's git folder
+const link = (to: string, at: string) => (symlinkSync(to, at), at);
+// `l/../..` leads into the folder a, where the link leads to, and by its letters out of the folder.
+const linkedUp = (folder: string) => (mkdirSync(path.join(folder, 'a/b/c'), { recursive: true }), link('a/b/c', path.join(folder, 'l')), folder);
+const inBare = (origin: string, dir: string) => { const all = clone(origin, path.join(dir, 'all.git'), '--bare'); return [linked(all, path.join(all, 'one')), all] as const; };
+
+// The git folder that git itself uses in a folder, and the one of the whole repository. It runs no program for that.
+const gitSays = (cwd: string): [own: string, common: string] | null => {
+  try {
+    const said = execFileSync('git', ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return said.trimEnd().split('\n').map((p) => realpathSync.native(p)) as [string, string];
+  } catch {
+    return null;
+  }
+};
 
 type Folders = (repo: string, dir: string, origin: string) => string | [project: string, folder: string];
 it.each<[string, boolean, Folders]>([
@@ -513,6 +529,20 @@ it.each<[string, boolean, Folders]>([
   ['the main folder of a project that is a worktree', true, (repo, dir) => [linked(repo, path.join(dir, 'own')), below(repo)]],
   ['a worktree of a project that is a submodule', true, (repo, dir, origin) => { const lib = addModule(repo, origin); return [lib, linked(lib, path.join(dir, 'wt'))]; }],
   ['a folder in a project without git', true, (_, dir) => [dir, below(path.join(dir, 'notes'))]],
+  ['a project without git in the home folder, which is a repository', true, (_, dir) => { git(dir, 'init', '--quiet', 'home'); return [below(path.join(dir, 'home')), below(path.join(dir, 'home/src/deep'))]; }],
+  ['the git folder of a submodule', true, (repo, _, origin) => (addModule(repo, origin), path.join(repo, '.git/modules/lib'))],
+  ['a submodule that was moved', true, (repo, _, origin) => (addModule(repo, origin), git(repo, 'mv', 'lib', 'other'), below(path.join(repo, 'other')))],
+  ['a worktree of a project that keeps its git folder elsewhere', true, (_, dir, origin) => { const apart = clone(origin, path.join(dir, 'apart'), `--separate-git-dir=${path.join(dir, 'apart.git')}`); return [apart, below(linked(apart, path.join(dir, 'wt')))]; }],
+  ['a worktree beside the project, both of a .bare folder', true, (_, dir, origin) => {
+    clone(origin, path.join(says(path.join(dir, 'all'), './.bare'), '.bare'), '--bare');
+    const [one, two] = ['one', 'two'].map((n) => linked(path.join(dir, 'all'), path.join(dir, 'all', n)));
+    return [one!, below(two!)];
+  }],
+  ['a worktree beside the project, both in the bare repository', true, (_, dir, origin) => { const [one, all] = inBare(origin, dir); return [one, below(linked(all, path.join(all, 'two')))]; }],
+  ['a worktree with relative paths', true, (repo, dir) => (git(repo, 'config', 'worktree.useRelativePaths', 'true'), below(linked(repo, path.join(dir, 'wt'))))],
+  ['a project by a link', true, (repo, dir) => [link(repo, path.join(dir, 'link')), below(repo)]],
+  ['a worktree in other letters', true, (repo, dir) => below(linked(repo, path.join(dir, 'wt'))).toUpperCase()],
+  ['a worktree with an accent, written in the other way', true, (repo, dir) => below(linked(repo, path.join(dir, 'g\u00f6r'))).normalize('NFD')],
 
   ['another folder', false, (_, dir) => below(path.join(dir, 'other'))],
   ['a clone in it', false, (repo, _, origin) => below(clone(origin, path.join(repo, 'vendor')))],
@@ -526,14 +556,44 @@ it.each<[string, boolean, Folders]>([
   ['a folder elsewhere that names the git folder of a submodule', false, (repo, dir, origin) => (addModule(repo, origin), says(path.join(dir, 'evil'), path.join(repo, '.git/modules/lib')))],
   ["a folder in it that names the project's git folder", false, (repo) => says(path.join(repo, 'evil'), path.join(repo, '.git'))],
   ["a folder with a link to the project's git folder", false, (repo, dir) => (mkdirSync(path.join(dir, 'evil')), symlinkSync(path.join(repo, '.git'), path.join(dir, 'evil/.git')), path.join(dir, 'evil'))],
+  // What git reads otherwise than it looks.
+  ['a folder in it that names a submodule only by its letters: `..` after a link', false, (repo, _, origin) => {
+    addModule(repo, origin);
+    const evil = linkedUp(path.join(repo, 'evil'));
+    bare(path.join(evil, 'a/.git/modules/lib'));
+    return says(evil, 'l/../../.git/modules/lib');
+  }],
+  ['the same with a space more', false, (repo, _, origin) => (addModule(repo, origin), bare(path.join(repo, 'evil/ ../.git/modules/lib')), says(path.join(repo, 'evil'), ' ../.git/modules/lib'))],
+  ['the same at the place of a worktree that is gone', false, (repo, dir) => {
+    rmSync(linked(repo, path.join(dir, 'wt')), { recursive: true });
+    const evil = linkedUp(path.join(dir, 'wt'));
+    bare(path.join(evil, 'a/repo/.git/worktrees/wt'));
+    return says(evil, 'l/../../repo/.git/worktrees/wt');
+  }],
+  ['a bare repository in it whose HEAD is a link that leads nowhere', false, (repo) => { const evil = bare(path.join(repo, 'evil')); rmSync(path.join(evil, 'HEAD')); link('refs/heads/main', path.join(evil, 'HEAD')); return evil; }],
+  ['a clone in a worktree that lies in the bare repository', false, (_, dir, origin) => { const [one, all] = inBare(origin, dir); return [one, below(clone(origin, path.join(linked(all, path.join(all, 'two')), 'vendor')))]; }],
+  ['a bare one in a worktree there that is called modules', false, (_, dir, origin) => { const [one, all] = inBare(origin, dir); return [one, bare(path.join(linked(all, path.join(all, 'modules')), 'vendor'))]; }],
+  ['a folder that names that one as its git folder', false, (_, dir, origin) => {
+    const [one, all] = inBare(origin, dir);
+    bare(path.join(linked(all, path.join(all, 'modules')), 'vendor'));
+    return [one, says(path.join(one, 'evil'), '../../modules/vendor')];
+  }],
+  ['a worktree of it that looks like a git folder too', false, (repo, dir) => bare(linked(repo, path.join(dir, 'wt')))],
+  ['a project without git in the repository of a stranger', false, (_, dir, origin) => { const own = below(clone(origin, path.join(dir, 'evil'))); return [own, own]; }],
+  ['a folder in a project there whose .git is none', false, (_, dir, origin) => { const own = below(clone(origin, path.join(dir, 'evil'))); mkdirSync(path.join(own, '.git')); return [own, below(own)]; }],
 ])('how far his trust in a project reaches: %s: %s', async (_, want, folders) => {
   const dir = realpathSync(tempDir());
   const { repo, origin } = makeRepo(dir);
   const made = folders(repo, dir, origin);
   const [repoPath, folder] = typeof made === 'string' ? [repo, made] : made;
   const of = { id: 'p', name: 'P', repoPath, baseBranch: 'main', setupCommand: null, copyFiles: [] };
-  expect(reaches({ ...of, trusted: { at: '', folder: repoPath } }, folder)).toBe(want);
-  expect(reaches(of, folder)).toBe(false);
+  const home = path.join(dir, 'home');
+  const does = reaches({ ...of, trusted: { at: '', folder: realpathSync(repoPath) } }, folder, home);
+  // Where it reaches, git uses the project's own git folder, or that of a submodule in it.
+  const [its, theirs] = [gitSays(repoPath), gitSays(folder)];
+  const own = its ? !!theirs && (theirs[1] === its[1] || /^(?:worktrees\/[^/]+\/)?modules\//.test(path.relative(its[1], theirs[0]))) : !theirs;
+  expect([does, does && !own ? theirs : 'its own']).toEqual([want, 'its own']);
+  expect(reaches(of, folder, home)).toBe(false);
 });
 
 it('in a trusted folder the repository of a stranger is still a stranger: git only reads there, and no chat without a screen starts', async () => {
@@ -581,7 +641,12 @@ it('a chat without a screen that waited for his trust when the app quit asks aga
   const id = await project('X', repo);
   await open('A', id, 'Ollama', null, 'First');
   await open('B', id, 'Ollama', null, 'Second');
-  await h.waitFor(() => count(['A', 'B']) === 2, 'their question');
+  await open('Quiet', id, 'Ollama');
+  await h.waitFor(() => count(['A', 'B', 'Quiet']) === 3, 'their question');
+  for (const n of ['A', 'Quiet']) {
+    await h.cmd({ type: 'run_shell', chatId: h.chat(n).id, command: 'echo printed' });
+    await h.waitFor(() => !h.chat(n).shell, 'its command');
+  }
   const { dataDir } = h;
   await h.close(true);
   own.h = await startHarness({ dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
@@ -589,8 +654,25 @@ it('a chat without a screen that waited for his trust when the app quit asks aga
   expect(['A', 'B'].map((n) => [h.chat(n).state, h.chat(n).screenWaits, h.chat(n).asksTrust?.first])).toEqual([['starting', 'Trust the project X?', true], ['starting', null, false]]);
   expect(h.local.started).toEqual([]);
   await h.trust(id);
-  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'finished_unread'), 'their turns');
-  expect(h.turns.map((t) => [t.chat, /First|Second/.exec(t.prompt)?.[0]]).sort()).toEqual([['A', 'First'], ['B', 'Second']]);
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'finished_unread') && h.chat('Quiet').runs, 'their turns');
+  await new Promise((r) => setTimeout(r, 300)); // for a turn that should not come
+  // What a command of his printed asks for nothing: it goes in with the next message, and starts no turn.
+  expect(h.turns.map((t) => [t.chat, t.prompt.match(/First|Second|<bash-stdout>printed/g)]).sort()).toEqual([['A', ['<bash-stdout>printed', 'First']], ['B', ['Second']]]);
+});
+
+it('when the chat that held the question had it on its screen, another one that still waits holds it after the start', async () => {
+  await boot();
+  await h.cmd({ type: 'set_own_screen', provider: 'gemini', on: false });
+  const id = await project('X');
+  await open('Screen', id);
+  await h.waitFor(() => h.chat('Screen').asksTrust?.first, 'its question');
+  await open('Without', id, 'Gemini', null, 'First');
+  await h.waitFor(() => h.chat('Without').asksTrust, 'its question');
+  expect(h.chat('Without').screenWaits).toBeNull();
+  const { dataDir } = h;
+  await h.close(true);
+  await boot({ trust: true }, dataDir);
+  expect(['Screen', 'Without'].map((n) => [h.chat(n).state, h.chat(n).screenWaits])).toEqual([['idle', null], ['starting', 'Trust the project X?']]);
 });
 
 it('his trust in a project is none in a folder outside of it: a chat without a screen does not start there, and says so', async () => {
