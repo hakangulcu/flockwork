@@ -17,6 +17,9 @@ export interface Counts {
 // word. The earlier Home lists it with the others.
 export const waitsForHim = (model: Model, c: Chat): boolean => model.needsYou(c) && !(NEXT && c.state === 'account_limit');
 
+// Its terminal may show a question: it needs him in any way, waits at its start, or nobody knows. No keys go into it by themselves.
+export const mayAsk = (model: Model, c: Chat): boolean => model.offline || !!c.asksTrust || !!c.screenWaits || model.needsYou(c);
+
 // project: of that one alone; else of all.
 export function countOf(model: Model, project?: Id): Counts {
   if (model.offline) return { waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }; // not known
