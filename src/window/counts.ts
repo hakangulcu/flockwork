@@ -1,6 +1,6 @@
 // How many need him, and how many chats and agents are at work. The one place that counts them: the tabs, the bottom line,
 // Home, All projects and the map all say these numbers.
-import type { Chat, Id, Task } from '../shared/protocol';
+import type { Chat, ChatAgent, Id, Task } from '../shared/protocol';
 import { isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
@@ -45,4 +45,15 @@ const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 export function atWorkWords({ chats, agents }: Pick<Counts, 'chats' | 'agents'>): string {
   const who = [chats && many(chats, 'chat'), agents && many(agents, 'agent')].filter(Boolean).join(' and ');
   return who && `${who} at work`;
+}
+
+// What became of these agents: "6 of 14 agents finished, 1 failed"; who still works only while none finished; nothing for none.
+export function agentWords(agents: readonly Pick<ChatAgent, 'state'>[]): string {
+  const of = (state: ChatAgent['state'], word: string) => ({ n: agents.filter((a) => a.state === state).length, word });
+  const [failed, stopped] = [of('failed', 'failed'), of('stopped', 'stopped')];
+  const first = [of('done', 'finished'), of('working', 'at work'), failed, stopped].find((x) => x.n);
+  if (!first) return '';
+  const all = many(agents.length, 'agent');
+  if (first.n === agents.length) return `${first.n > 1 && first.word !== 'at work' ? 'All ' : ''}${all} ${first.word}`;
+  return [`${first.n} of ${all} ${first.word}`, ...[failed, stopped].flatMap((x) => (x.n && x !== first ? [`${x.n} ${x.word}`] : []))].join(', ');
 }
