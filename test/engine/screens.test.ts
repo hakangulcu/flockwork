@@ -1065,6 +1065,11 @@ it('a late message of a chat is never the user\'s word, also after an Enter of t
 it('a reading chat starts subagents that only read, after one refusal that names the chats that know something', async () => {
   await begin(['A', 'B']);
   expect(starts().map((r) => r.args[r.args.indexOf('--disallowedTools') + 1])).toEqual(Array(2).fill('Edit,Write,NotebookEdit,Workflow'));
+  // What a chat is told stands in a file: any program can list the arguments.
+  for (const { args } of starts()) {
+    expect(args.join(' ')).not.toContain('You are "');
+    expect(readFileSync(args[args.indexOf('--append-system-prompt-file') + 1], 'utf8')).toMatch(/^You are "[AB]"/);
+  }
   const calls = () => records().filter((r) => r.kind === 'agent');
   const refusals = () => calls().flatMap((r) => r.refused ?? []);
   await send('AGENT one');

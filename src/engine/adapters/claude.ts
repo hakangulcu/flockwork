@@ -37,7 +37,7 @@ import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { ClaudeAppAccounts } from './claude-app-account.js';
 import { wholeJson } from '../../shared/text.js';
-import { claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, EDIT_TOOLS, epochToIso, findTranscript, hasTranscript, type Json, num, ownPids, QUESTION_TOOL, READER_SUBAGENT_HOOK, startsInMode, toolResult, toQuestions, usedBy, writeMcpConfig } from './claude-common.js';
+import { claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, EDIT_TOOLS, epochToIso, findTranscript, forStart, hasTranscript, type Json, num, ownPids, QUESTION_TOOL, READER_SUBAGENT_HOOK, startsInMode, toolResult, toQuestions, usedBy, writeInstructions, writeMcpConfig } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
@@ -108,7 +108,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
     const { spawn: spawnPty } = loadPty();
     const env: NodeJS.ProcessEnv = { ...claudeEnv(o.account, home), ...SCREEN_ENV, LANG: process.env.LANG || 'en_US.UTF-8' };
     const configRoot = configRootOf(o.account);
-    const dir = newDir();
+    const dir = forStart(newDir);
     const url = await hooks.url();
     let chat: ScreenChat | undefined;
     const { secret, remove } = hooks.add((call) => (chat ? chat.onHook(call) : call.reply()));
@@ -117,8 +117,10 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       removeDir(dir);
     };
     try {
-      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly, o.forbids?.auto);
-      const args = [...commandArgs, ...claudeArgs(o, sessionId, writeMcpConfig(o, dir)), '--settings', settings];
+      const statusLine = statusLineOf(o.cwd, configRoot);
+      const settings = forStart(() => writeSettings(dir, url, secret, statusLine, o.readOnly, o.forbids?.auto));
+      const files = forStart(() => [writeMcpConfig(o, dir), writeInstructions(o, dir)] as const);
+      const args = [...commandArgs, ...claudeArgs(o, sessionId, ...files), '--settings', settings];
       const startedAt = Date.now();
       const pty = spawnPty(command, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
       const key = `${configRoot}\n${o.cwd}`;
@@ -305,19 +307,26 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       const resumeSessionId = resumes ? wanted.resumeSessionId : null;
       const startOptions = { ...wanted, resumeSessionId, forkSession: !!resumeSessionId && !!wanted.forkSession };
       if (startOptions.screen) return startOnScreen(command, startOptions, sessionId, startOptions.screen);
-      const config = writeMcpConfig(startOptions, options.configDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-mcp-')));
-      const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, config)];
-      if (startOptions.readOnly) args.push('--settings', JSON.stringify({ hooks: { SubagentStart: [{ hooks: [READER_SUBAGENT_HOOK] }] } }));
-      const child = spawn(command, args, {
-        cwd: startOptions.cwd,
-        env: claudeEnv(startOptions.account, home),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        detached: true, // its own process group, so stop() also ends what the CLI started
-      });
+      const dir = forStart(newDir);
+      const cleanup = () => removeDir(dir);
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        const files = forStart(() => [writeMcpConfig(startOptions, dir), writeInstructions(startOptions, dir)] as const);
+        const args = [...commandArgs, ...STREAM_ARGS, ...claudeArgs(startOptions, sessionId, ...files)];
+        if (startOptions.readOnly) args.push('--settings', JSON.stringify({ hooks: { SubagentStart: [{ hooks: [READER_SUBAGENT_HOOK] }] } }));
+        child = spawn(command, args, {
+          cwd: startOptions.cwd,
+          env: claudeEnv(startOptions.account, home),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          detached: true, // its own process group, so stop() also ends what the CLI started
+        });
+      } catch (err) {
+        cleanup();
+        throw err;
+      }
       void watchGroup(child);
-      const removeConfig = () => rmSync(config, { force: true });
-      child.once('exit', removeConfig);
-      child.once('error', removeConfig);
+      child.once('exit', cleanup);
+      child.once('error', cleanup);
       await new Promise<void>((resolve, reject) => {
         child.once('spawn', resolve);
         child.once('error', reject);

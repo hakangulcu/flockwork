@@ -46,8 +46,28 @@ export function writeMcpConfig(options: StartOptions, dir: string): string {
   return file;
 }
 
-// What a chat's CLI is told on its command line, with a screen or without. No config file: it gets none of the app's tools.
-export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: string | null): string[] {
+// What the chat is told, as it is, in a file of its start's folder for the same reason: it names chats, tasks and what they
+// are for. Null when there is nothing to tell.
+export function writeInstructions(options: StartOptions, dir: string): string | null {
+  if (!options.instructions) return null;
+  const file = path.join(dir, 'instructions.md');
+  writeFileSync(file, options.instructions, { mode: 0o600, flag: 'wx' });
+  return file;
+}
+
+// Makes what a start needs on the disk. When that fails the chat does not start: nothing of it goes into the arguments instead.
+// The engine knows by the code (EMFILE) when it helps to try again.
+export function forStart<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err);
+    throw new Error(`the app could not write the files with this chat's instructions (${/^E[A-Z]+: [^,]+/.exec(text)?.[0] ?? text}).`, { cause: err });
+  }
+}
+
+// What stands on the command line of a chat's CLI, with a screen or without. No config file: it gets none of the app's tools.
+export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFile: string | null, instructionsFile: string | null): string[] {
   const args = [
     ...(options.model ? ['--model', options.model] : []),
     '--permission-mode', cliPermissionMode(options.permissionMode),
@@ -61,7 +81,7 @@ export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFi
   ];
   if (disallowed.length) args.push('--disallowedTools', disallowed.join(','));
   if (options.effort) args.push('--effort', options.effort);
-  if (options.instructions) args.push('--append-system-prompt', options.instructions);
+  if (instructionsFile) args.push('--append-system-prompt-file', instructionsFile);
   if (options.resumeSessionId) {
     args.push('--resume', options.resumeSessionId);
     if (options.forkSession) args.push('--fork-session');

@@ -156,7 +156,8 @@ function tell(cli: Cli, look: Look, found: Findings, version: string | null, ins
 const ask = (command: string, args: string[]): Promise<string> =>
   withEmptyDir((cwd) => new Promise((resolve) => execFile(command, args, { cwd, env: chatEnv(), timeout: 30_000 }, (_err, stdout, stderr) => resolve(`${stdout}\n${stderr}`)).stdin?.end()));
 
-const has = (help: string, word: string): boolean => new RegExp(`(?<![\\w-])${word}(?![\\w-])`).test(help);
+// claude names the form of a flag that takes a file only as --flag[-file].
+const has = (help: string, word: string): boolean => new RegExp(`(?<![\\w-])(?:${word}(?![\\w-])${word.endsWith('-file') ? `|${word.slice(0, -5)}\\[-file\\]` : ''})`).test(help);
 const listed = (help: string, command: string): boolean => new RegExp(`^ {2,}(?:[\\w-]+\\|)*${command}(?:\\||\\s|$)`, 'm').test(help);
 // What the help says of one flag: up to the next.
 const about = (help: string, flag: string): string => new RegExp(`^ {2,6}(?:-\\w, )?${flag}(?![\\w-])[^]*?(?=^ {2,6}-|(?![^]))`, 'm').exec(help)?.[0] ?? '';
