@@ -2884,9 +2884,10 @@ export class Engine {
   // (cliAsks). So the app asks first, with the question and at the places of the chats whose CLI asks, and setTrust starts the chat.
   private assertMayStart(chat: Chat, account: Account): void {
     const project = this.projects.get(chat.projectId);
+    if (!project) return;
+    this.dropOldTrust(project); // first: a CLI goes by the path, and would not see that another folder stands there
     const onScreen = startsOnScreen(this.ownScreen, account.provider, chat, project);
-    if (!project || (onScreen && cliAsks(account.provider, project))) return;
-    this.dropOldTrust(project);
+    if (onScreen && !project.otherFolder && cliAsks(account.provider, project)) return;
     if (!trusts(project)) throw new NotTrusted();
     if (onScreen || reaches(project, chat.cwd, this.home)) return;
     if (real(chat.cwd) === real(project.repoPath)) throw new Error(`the folder of "${project.name}" lies in another repository, which your trust in the project does not reach. Add the folder of that repository as a project, and go on with the chat there.`);

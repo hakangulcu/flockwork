@@ -22,7 +22,7 @@ import { abortMerge, mergeState, pushTask, seeRemote, unsureSubmodules } from '.
 import { readCopy } from '../../src/engine/overlap.js';
 import { lastChange } from '../../src/engine/tally.js';
 import { readCode } from '../../src/engine/handover-facts.js';
-import { gitWorksOnlyWhere, makeWorktree } from '../../src/engine/worktrees.js';
+import { finishWorktree, gitWorksOnlyWhere, makeWorktree } from '../../src/engine/worktrees.js';
 import { forge, git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
@@ -300,6 +300,37 @@ it('in a project folder without a git repository of its own the app asks before 
   await open('D', plain, 'Personal');
   await started('D');
   expect(everAsked('D')).toBe(false);
+});
+
+it('when another folder stands at a trusted path the app asks before any chat starts there, also one whose CLI asks nothing', async () => {
+  await boot({}); // CLIs that know the path
+  const [id, never] = [await project('X'), await project('Never')];
+  const { repoPath } = theProject(id);
+  await press(id);
+  // Away for a moment it is the same one.
+  renameSync(repoPath, `${repoPath}-away`);
+  await open('Early', id);
+  await h.waitFor(() => h.chat('Early').state === 'crashed', 'why not');
+  renameSync(`${repoPath}-away`, repoPath);
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('Early').id });
+  await started('Early');
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('Early').id });
+
+  const origin = git(repoPath, 'remote', 'get-url', 'origin');
+  rmSync(repoPath, { recursive: true });
+  clone(origin, repoPath);
+  const starts = () => records().filter((r) => r.kind === 'start').length;
+  const before = starts();
+  await open('A', id);
+  await open('B', id, 'Gemini');
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).asksTrust || h.chat(n).runs), 'the question');
+  expect([starts() - before, h.chat('A').screenWaits, theProject(id).otherFolder]).toEqual([0, 'Trust the project X?', true]);
+  await press(id);
+  await started('A', 'B');
+
+  await open('C', never); // he never said so in the app: his CLI has the word
+  await started('C');
+  expect(everAsked('C')).toBe(false);
 });
 
 it('a project that holds the home folder cannot be trusted, and its chats ask as before', async () => {
@@ -807,6 +838,8 @@ it('no look at a trusted project goes into an embedded repository, and what is n
     expect(await unsureSubmodules(t, (await mergeState(t)).at)).toContain('did not look for unsaved files in vendor');
     edit(path.join(w.path, 'lib'));
     expect(await told()).toEqual({ merge: ['lib'], same: ['lib'], handover: ['lib'], last: 'lib' });
+    const finish = await finishWorktree({ ...t, checkOnly: true });
+    expect(finish.blockers.flatMap((b) => b.items)).toEqual(expect.arrayContaining(['lib', 'lib/README.md', expect.stringMatching(/^vendor: .*the app did not look in it$/)]));
     git(path.join(w.path, 'lib'), 'checkout', '--quiet', '--', '.');
 
     // At another commit it is a change of the project itself.
