@@ -1,9 +1,10 @@
-// What the app noticed and nobody asked him about: a task that is busy without progress, two at the same files, agents that went
-// silent, what Night mode did, and what GitHub says of a pull request. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
+// What the app noticed and nobody asked him about: a task that is busy without progress, others or two tasks at the
+// same files, agents that went silent, what Night mode did, and what GitHub says of a pull request. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
 // goes once it is not true any more, or after he opened it. Pure.
 import { nameOf } from '../../shared/says';
 import { cutTo, named } from '../../shared/text';
 import type { Id, IsoTime } from '../../shared/protocol';
+import { newsOf } from '../calm/task/meanwhileLines';
 import type { Model } from '../model';
 import { whoOf } from '../night';
 import { pairOf } from '../sameWork';
@@ -82,6 +83,17 @@ function busy(model: Model): Noticed[] {
   });
 }
 
+// What others did at the files of a task: one line for each task, also while its implementer still works.
+function meanwhile(model: Model): Noticed[] {
+  if (model.offline) return [];
+  return model.tasks.flatMap((t) => {
+    const news = t.status === 'open' ? newsOf(t.meanwhile) : null;
+    if (!news) return [];
+    const text = (name: string) => `${news.text}: ${name}`;
+    return [{ key: `meanwhile ${t.id}`, of: news.of, text: text(cut(t.name)), whole: text(t.name), small: under(news.small, projectOf(model, t.projectId)), since: news.at, lasts: false, thing: { kind: 'task', id: t.id } }];
+  });
+}
+
 // Not of files that many tasks change: these say nothing about the work.
 function same(model: Model): Noticed[] {
   if (model.offline) return [];
@@ -116,7 +128,7 @@ export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] 
   }
   const isNew = (x: Noticed) => !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y)));
   const oldest = (of: Noticed[]) => of.sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
-  const kinds = [byNight(model), letGo(model), oldest(onGitHub(model)), oldest(busy(model)), oldest(same(model)), oldest(silent(model))].map((of) => of.filter(isNew));
+  const kinds = [byNight(model), letGo(model), oldest(onGitHub(model)), oldest(busy(model)), oldest(meanwhile(model)), oldest(same(model)), oldest(silent(model))].map((of) => of.filter(isNew));
   const shown = new Set([...kinds.flatMap((of) => of.slice(0, 1)), ...kinds.flatMap((of) => of.slice(1))].slice(0, NOTICED));
   const all = kinds.flat();
   return [...all.filter((x) => shown.has(x)), ...all.filter((x) => !shown.has(x))];

@@ -73,7 +73,7 @@ export const Time = ({ at, children }: { at: string | number; children?: ReactNo
 /* ---------- lines of a list ---------- */
 
 // 14:05 for today, "12 Dec" for what is older.
-const whenOf = (at: string | number) => (new Date(at).toDateString() === new Date().toDateString() ? clockOf(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+export const whenOf = (at: string | number) => (new Date(at).toDateString() === new Date().toDateString() ? clockOf(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
 
 // A line of a list with its time. more: what stands under it, quieter. plain: it holds more than words.
 export function Row({ at, by, more, plain, onOpen, children }: { at: string | number; by?: ReactNode; more?: ReactNode; plain?: boolean; onOpen?: () => void; children: ReactNode }) {

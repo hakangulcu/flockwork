@@ -1,6 +1,6 @@
 // What GitHub says of a task's open pull request, in its end (End.tsx): the checks, the reviews, the open comments, and from when
 // that is. A press leads to GitHub; the app itself approves, answers and resolves nothing there.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Id, PullComment, PullLate, PullSaid, Task } from '../../../shared/protocol';
 import { literal } from '../../../shared/literal';
 import { HOW, placeOf, wordsKey } from '../../../shared/pull-words';
@@ -23,7 +23,8 @@ const Says = ({ text, is }: Line) => (
   </div>
 );
 
-export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid | null; late: PullLate | null; why: string | null; run: Run }) {
+// others: what stands between what GitHub says and since when that is.
+export function OnGitHub({ t, said, late, why, others, run }: { t: Task; said: PullSaid | null; late: PullLate | null; why: string | null; others?: ReactNode; run: Run }) {
   const [allChecks, setAllChecks] = useState(false);
   const [open, setOpen] = useState(false);
   const failed = said?.checks.failed ?? [];
@@ -64,6 +65,7 @@ export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid 
           )}
         </>
       )}
+      {others}
       <p className="t-quiet">{whenLine(said?.at, late, why)}</p>
     </>
   );

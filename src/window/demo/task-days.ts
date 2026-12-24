@@ -1,10 +1,10 @@
 // Tasks to look at one by one (?task=work, waits, ready, conflict, finished, review, answers, passed, many or bare opens that one at the right): every
 // name and word here is made up.
-import type { Chat, EngineEvent, Id, MergeState, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
+import type { Chat, EngineEvent, Id, MergeState, Message, Project, SameWork, Task, TranscriptItem } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 import { answersPull, passedPull } from './pull-day';
-import { alone, noGh, silent, together } from './meanwhile-day';
+import { alone, clashed, early, MEANWHILE, noGh, silent, together } from './meanwhile-day';
 import { finishedStory, type Finished } from './trail';
 
 const MIN = 60_000;
@@ -45,10 +45,10 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
     merges[`td-${id}`] = x.merge ?? { step: 'ready' };
   };
   const busy = { state: 'working', step: { text: 'Running npm test -- limit', since: ago(1) } } as const;
-  make('work', 'Rate limits', { of: LIMIT, ended: -18, upTo: 0.01, coder: busy, merge: { step: 'blocked', blocker: { text: '"Backend engineer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } });
+  make('work', 'Rate limits', { of: LIMIT, ended: -18, upTo: 0.01, coder: busy, task: { meanwhile: early(ago) }, merge: { step: 'blocked', blocker: { text: '"Backend engineer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } });
   make('waits', 'Clean up old orders', { of: SPLIT, ended: -14, upTo: 0.01, coder: { state: 'needs_permission', accountId: 'acc-personal' }, more: [{ type: 'permission_request', requestId: 'td-p', tool: 'Bash', input: { command: 'psql "$SHOP_COPY" -f scripts/remove-orders-before-2019.sql' } }], merge: { step: 'empty' } });
   make('ready', 'Refunds over two cards', { of: SPLIT, ended: 12, task: { meanwhile: alone(ago) }, merge: { step: 'ready', behind: true } });
-  make('conflict', 'Kargo sayfası dört boyutta', { of: CARGO, ended: 34, merge: { step: 'conflict', behind: true, conflicts: ['src/pages/kargo.tsx', 'src/pages/adres-satırı.tsx'] } });
+  make('conflict', 'Kargo sayfası dört boyutta', { of: CARGO, ended: 34, task: { meanwhile: clashed(ago, 'src/pages/adres-satırı.tsx', 'src/pages/kargo.tsx') }, merge: { step: 'conflict', behind: true, conflicts: ['src/pages/kargo.tsx', 'src/pages/adres-satırı.tsx'] } });
   make('review', 'Short answers', { of: LIMIT, ended: 70, task: { meanwhile: noGh(ago) }, merge: { way: 'push', base: 'origin/main', step: 'pushed', link: 'https://github.com/demo/app/compare/main...task/review?expand=1' } });
   const pushed = (id: string) => ({ way: 'push', base: 'origin/main', step: 'pushed', link: `https://github.com/demo/app/compare/main...task/${id}?expand=1` }) as const;
   const answers = answersPull(ago(6));
@@ -58,7 +58,10 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
   make('finished', 'Price rounding', { of: { ...LIMIT, order: 'Round prices only once, at the end.', question: 'Half up, or half to even?', said: 'Half up', last: 'Prices are rounded once, half up, when the bill is written.' }, ended: 190, task: { status: 'done', worktreePath: null, codeWorktreePath: null, log: [{ at: ago(180), level: 'info', text: 'Removed the worktree; nothing in it was unsaved. The branch task/finished stays.' }] }, merge: { step: 'landed' } });
   make('many', 'Upgrade the payment library to version 5 and move every shop that still uses the old way to pay', { of: { ...SPLIT, order: `${SPLIT.order} `.repeat(9) }, ended: 20, more: [{ type: 'user_text', text: 'Now run the tests of every shop on its own.', from: 'user' } as TranscriptItem, ...Array.from({ length: 40 }, (_, i): TranscriptItem[] => [{ type: 'tool_call', callId: `m${i}`, name: 'Bash', input: { command: `npm test -- src/shops/shop-${i + 1}-with-a-rather-long-name.test.ts` }, subagentOf: null }, { type: 'tool_result', callId: `m${i}`, ok: i % 9 !== 4, text: i % 9 === 4 ? 'FAIL  expected 501 to equal 500' : '      Tests  9 passed (9)' }]).flat()], merge: { step: 'ready' } });
   make('bare', 'Gift cards', { merge: { step: 'empty' } });
-  const state = { ...snap.state, projects: [project('p-shop', 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const which = new URLSearchParams(globalThis.location?.search).get('meanwhile'); // here: another task alone
+  if (which) for (const t of tasks) if (t.status === 'open') t.meanwhile = MEANWHILE[which]?.(ago, t.coderChatId!);
+  const pair: SameWork = { id: 'tasks td-many td-ready', kind: 'tasks', sides: [{ chatId: 'td-ready-backend-engineer', taskId: 'td-ready' }, { chatId: 'td-many-backend-engineer', taskId: 'td-many' }], files: ['src/refunds/split.ts'], fileCount: 1, since: ago(25) };
+  const state = { ...snap.state, projects: [project('p-shop', 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app'), ...(which === 'here' || which === 'many' ? { sameWork: [pair] } : {}) };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, pulls };
 }
 

@@ -10,13 +10,13 @@ import { Button } from '../../components/parts';
 import { TaskTrust } from '../../components/Trust';
 import type { Model } from '../../model';
 import { OpenPull } from '../dialogs/OpenPull';
-import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
 import { taskAsk } from '../../trust';
 import { countOf, messageOf } from './comments';
 import { GivePull } from './GivePull';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
+import { Clashed, FootLineOf, useFootLines } from './Meanwhile';
 import { MergeButton } from './MergeButton';
 import { OnGitHub } from './OnGitHub';
 import { useComments } from './useComments';
@@ -35,6 +35,8 @@ export interface EndProps {
   pulling: Pulling;
   finishing: Finishing;
   summary: TrailSummary | null;
+  held?: boolean; // he points at the end
+  onOthers(key: string): void; // leads to what others did at the same files
   onStep(step: string): void;
   onChat(id: Id): void;
 }
@@ -106,8 +108,9 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
 );
 
 function Merge(p: EndProps & { onGive(): void }) {
-  const { model, t, coder, summary, merging, pulling, onStep, onChat, onGive } = p;
+  const { model, t, coder, summary, merging, pulling, finishing, onStep, onChat, onGive, onOthers } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
+  const lines = useFootLines(model, t, m, !!p.held);
   const trust = !m && taskAsk(model, model.project(t.projectId));
   if (trust) return <TaskTrust ask={trust} run={p.run} />;
   if (!m) return <Say name={error ? 'The app cannot say where its branch stands' : 'Reading its branch…'} text={error || undefined} />;
@@ -126,11 +129,16 @@ function Merge(p: EndProps & { onGive(): void }) {
       {label}
     </RequestButton>
   );
-  const same = sameWorkOf(model, t).map((x) => (
-    <p key={x.key} className="t-quiet" title={x.files || undefined}>
-      {x.text}
-    </p>
-  ));
+  // Not while Finish was refused, nor of what is merged already: what others do does not matter there.
+  const quiet = !!finishing.kept || !!pulling.pull?.merged;
+  const others = !quiet && <FootLineOf line={lines.others} onGo={onOthers} />;
+  const inBase = !quiet && <FootLineOf line={lines.base} onGo={onOthers} />;
+  const same = (
+    <>
+      {others}
+      {inBase}
+    </>
+  );
   const tests = summary && testsOf(summary);
   const claim = tests && (
     <button className="t-tests" data-is={tests.is} disabled={!tests.step} title={tests.step ? 'See the step' : undefined} onClick={() => tests.step && onStep(tests.step)}>
@@ -156,7 +164,7 @@ function Merge(p: EndProps & { onGive(): void }) {
         <Say
           waits
           name={m.unfinished ? `A merge of ${m.base} is not finished` : `It conflicts with ${m.base}`}
-          text={m.conflicts.length ? 'Both changed the same lines in:' : 'Its conflicts are resolved, but it is not committed.'}
+          text={m.conflicts.length ? <Clashed t={t} m={m} both="Both changed the same lines in:" onGo={onOthers} /> : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
           note={`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
           below={same}
@@ -171,7 +179,7 @@ function Merge(p: EndProps & { onGive(): void }) {
       );
     case 'landed':
       return (
-        <Say name={`It is in ${m.base}`} text="Finish stops its chats and removes its own copy of the code. The branch stays." below={same}>
+        <Say name={`It is in ${m.base}`} text="Finish stops its chats and removes its own copy of the code. The branch stays.">
           <FinishButton {...p} filled />
         </Say>
       );
@@ -200,10 +208,15 @@ function Merge(p: EndProps & { onGive(): void }) {
             <>
               <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
-              {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} run={p.run} /> : <p className="t-quiet">{says}</p>}
+              {!hub && (conflicts ? others : same)}
+              {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} others={conflicts ? others : same} run={p.run} /> : <p className="t-quiet">{says}</p>}
               {hub && words && <p className="t-quiet">{words}</p>}
               {gone && <p>{gone}</p>}
-              {conflicts && <p>It conflicts with {m.base} in:</p>}
+              {conflicts && (
+                <p>
+                  <Clashed t={t} m={m} before={`It conflicts with ${m.base}. `} both={`It conflicts with ${m.base} in:`} onGo={onOthers} />
+                </p>
+              )}
             </>
           }
           files={conflicts ? m.conflicts : []}
@@ -212,7 +225,7 @@ function Merge(p: EndProps & { onGive(): void }) {
             <>
               {page && !m.link && !pulling.pull && <CopyBranch name={m.branch} />}
               {page && !pulling.pull && pulling.why && <p className="t-quiet">{pulling.why}</p>}
-              {same}
+              {conflicts && inBase}
             </>
           }
         >
