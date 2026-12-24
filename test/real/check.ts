@@ -199,6 +199,14 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
         if (!got.any) add('missing', what, nameOf(m.to), m.at, call.order, `the map says "${m.status}", and the files of "${to}" do not have it`);
         if (got.turns > calls) add('doubled', what, nameOf(m.to), m.at, call.order, `"${to}" got it ${got.turns} times`);
       }
+      // The reply to a tell comes back too, as the app's message, if there was one.
+      for (const m of kept.filter((x) => x.kind === 'tell')) {
+        for (const x of window.messages.filter((a) => a.kind === 'answer' && a.replyTo === m.id)) {
+          known.add(x.id);
+          if (!said(m.to, x.text)) add('not in the files', `answer to ${what}`, nameOf(m.to), x.at, call.order, `the map says "${short(x.text)}", and its files have no such words`);
+          if (!reached(id, x.text).any) add('missing', `answer "${short(x.text)}"`, nameOf(id), x.at, call.order, `"${to}" gave it, and the files of "${nameOf(id)}" do not have it`);
+        }
+      }
       for (const m of kept.filter((x) => x.kind === 'ask')) {
         const answer = answered(m, call.order);
         if (answer && !given(id, call, answer.text)) add('missing', `answer "${short(answer.text)}"`, nameOf(id), answer.at, call.order, `"${to}" gave it, and the files of "${nameOf(id)}" do not have it`);

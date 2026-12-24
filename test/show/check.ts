@@ -35,7 +35,7 @@ const git = (cwd: string, ...args: string[]): string => execFileSync('git', args
 export function checkShow(show: Show, truth: Truth, seen: Seen, window: WindowView, facts: ShowFacts, fake: boolean): Checked {
   const { given, tasks, heads, ids } = facts;
   const quiet = new Set(fake ? show.chats.filter((c) => c.slot === 'local').map((c) => c.name) : []);
-  const faults = check(truth, seen, window, [], (chat) => ids.get(show.chats.find((c) => c.name === chat && !c.opened)?.under ?? '')).filter((f) => !quiet.has(f.chat));
+  const faults = check(truth, seen, window, [], (chat) => ids.get(show.chats.find((c) => c.name === chat && !c.opened)?.under ?? '')).filter((f) => !(fake && [...quiet, 'a chat that is not of this run'].some((name) => f.chat === name || f.proof.includes(`"${name}"`))));
   const add = (kind: Fault['kind'], what: string, chat: string, at: string, proof: string) => {
     if (!truth.stopped || !['missing', 'unanswered', 'wrong state'].includes(kind)) faults.push({ kind, what, chat, at, order: null, proof });
   };

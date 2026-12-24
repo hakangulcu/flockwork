@@ -461,6 +461,7 @@ let pending = '';
 process.stdin.on('data', (data) => {
   pending += data;
   if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
+  if (pending.includes('\x1b[200~') && /\x1b(\[(2(0[01]?)?)?)?$/.test(pending)) return; // cut inside the mark of the next one
   const all = pending;
   pending = '';
   record({ kind: 'keys', data: all, pid: process.pid });
