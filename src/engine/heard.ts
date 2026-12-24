@@ -14,6 +14,7 @@ const FIRST_MS = 250; // of reading before the first answer; what it counts from
 export interface HeardDeps {
   store: Store;
   chat(id: Id): Chat | undefined; // also one that was removed
+  onMap(id: Id): boolean; // false: it was removed, or has left
   chats(): Iterable<Chat>; // with those
   task(id: Id): Task | undefined;
   worktreesOf(task: Task): string[];
@@ -44,7 +45,7 @@ export class WhoHeardIt {
   // by: the window that asks.
   async ask(of: HeardOf, whole: boolean, by: object = this): Promise<WhoHeard> {
     const was = this.last.get(by);
-    const same = was && was.of.chatId === of.chatId && was.of.seq === of.seq && was.of.text === of.text;
+    const same = was && was.of.chatId === of.chatId && was.of.seq === of.seq && was.of.text === of.text && was.of.part === of.part;
     const run = same ? { ...was } : this.begin(of);
     this.last.set(by, run);
     const goesOn = () => this.last.get(by) === run;
@@ -69,18 +70,24 @@ export class WhoHeardIt {
   }
 
   private begin(of: HeardOf): Run {
-    if (!canHear(of.text)) throw new Error('Mark a little more: with so few letters it would be found everywhere.');
-    const { e, said, by, message } = this.lineOf(of);
+    if (!canHear(of.part ?? of.text)) throw new Error('Mark a little more: with so few letters it would be found everywhere.');
+    const line = this.lineOf(of);
+    const { e, said, by, message } = line;
+    const outside = this.outsideOf(line);
     const since = (said?.kind === 'message' && message?.at) || e.at; // it was sent before it came
-    return { of, since, hearing: new Hearing({ text: of.text, at: since, chatId: of.chatId, seq: of.seq, said, ...by }), read: new Map() };
+    return { of, since, hearing: new Hearing({ text: of.text, part: of.part, at: since, chatId: of.chatId, seq: of.seq, said, ...by, ...(outside ? { outside } : {}) }), read: new Map() };
   }
 
   // For a correction: did the user say it, and did it come with text from outside this Mac?
   whose(of: HeardOf): { byUser: boolean; outside?: OutsideText } {
-    const { by, message } = this.lineOf(of);
-    if (by.from === 'user') return { byUser: true, ...(message?.readOutside ? { outside: message.readOutside } : {}) };
-    const outside = message?.readOutside ?? message?.heardOutside ?? sinceTheUser(by.from === 'app' ? undefined : this.deps.chat(by.from));
-    return { byUser: false, ...(outside ? { outside: passedOn(outside) } : {}) };
+    const line = this.lineOf(of);
+    const byUser = line.by.from === 'user';
+    const outside = this.outsideOf(line);
+    return { byUser, ...(outside ? { outside: byUser ? outside : passedOn(outside) } : {}) };
+  }
+
+  private outsideOf({ by, message }: ReturnType<WhoHeardIt['lineOf']>): OutsideText | null | undefined {
+    return by.from === 'user' ? message?.readOutside : (message?.readOutside ?? message?.heardOutside ?? sinceTheUser(by.from === 'app' ? undefined : this.deps.chat(by.from)));
   }
 
   // Reads what is not read yet, also what came since the last answer. How many chats are left?
@@ -124,6 +131,7 @@ export class WhoHeardIt {
     const times = new Map<Id, ReturnType<typeof timesIn>>();
     return {
       knows: (id) => !!deps.chat(id),
+      goneName: (id) => (deps.onMap(id) ? undefined : deps.chat(id)?.name),
       tell: deps.tell,
       folder: (id) => deps.chat(id)?.cwd ?? '',
       taskAt: (id, at) => {

@@ -1037,17 +1037,24 @@ export interface HeardOf {
   chatId: Id;
   seq: number;
   text: string;
+  part?: string; // one of its WhoHeard.parts: the search goes by this alone. A correction still names and quotes `text`
 }
 
 export interface WhoHeard {
   text: string; // the words that were looked for, in one line
-  said: { from: Id | 'user' | 'app'; agent?: string; at: IsoTime }; // who said them in that line, and when. agent: its name; from is its chat
+  // Who said them in that line, and when. agent: its name; from is its chat. outside: the line came with text from outside this Mac, or
+  // its chat had read some.
+  said: { from: Id | 'user' | 'app'; agent?: string; at: IsoTime; outside?: OutsideText };
   chats: HeardChat[]; // first the one where they were said, then in the order they got it
-  // What tells most in the words, and in how many chats it stands since then: the user can ask with one of them. The sentence itself
-  // is seldom passed on word for word.
+  // What tells most in the whole sentence, also when he asked with a part. chats: how many have it since then, the one where it was said
+  // counted: as many as `chats` has with 'has' once he asks with it (HeardOf.part). While `whole` is false both can still grow. The
+  // sentence itself is seldom passed on word for word.
   parts: { text: string; chats: number }[];
   work: HeardWork[]; // finished work, first what holds the words
-  looked: { chats: number; lines: number; left: number }; // the chats with lines since then, and those lines. left: chats that were not read yet
+  corrected?: { text: string; at: IsoTime }; // the user's newest correction of this sentence, to any chat: what he wrote, without the line in front
+  // chats: those with a line since then that were read, and how many lines that was. left: of all chats of the app, those that were not
+  // read to their end yet, whether they have such a line or not. So the two do not add up to a number of chats.
+  looked: { chats: number; lines: number; left: number };
   whole: boolean; // false: `left` chats are still to be read, so there can be more: ask again with `whole`
 }
 
@@ -1057,6 +1064,7 @@ export type Heard = 'has' | 'may';
 
 export interface HeardChat {
   chatId: Id;
+  name?: string; // of a chat that is not on the map any more: the window may not know it
   heard: Heard; // the most that is known of the chat and its agents
   at: IsoTime; // since when
   place?: HeardPlace; // where the words stand first, in the chat or an agent of its. Missing: 'may'
@@ -1066,7 +1074,7 @@ export interface HeardChat {
   files?: string[]; // into which it put the words, the first ones
   agents?: HeardAgent[]; // first those that have them
   agentsMore?: number; // so many more are not in the list
-  told?: { at: IsoTime; read: boolean }; // the user's last correction of these words to it (tell_heard)
+  told?: { at: IsoTime; read: boolean }; // the user's last correction of this sentence to it (tell_heard)
   tell: HeardTell; // as it is now
 }
 
@@ -1099,7 +1107,14 @@ export interface HeardTell {
   how: 'now' | 'next' | 'not';
   rests?: true; // of 'next': the user can tick it, and then a turn starts for it at once
   why?: string;
+  code?: HeardCode; // wherever `why` is
 }
+
+// What `why` says, for words of the window's own. removed: the user removed it, or its project, or the app does not know it. left: it
+// was open outside the app, was closed there, and is off the map. shown: outside the app, which only shows it. elsewhere: it is a chat
+// of the app that is open outside now. task_done, task_ends: its task is finished, or is being finished. failed: only after the press,
+// something else, and only `why` says what.
+export type HeardCode = 'removed' | 'left' | 'shown' | 'elsewhere' | 'task_done' | 'task_ends' | 'failed';
 
 export interface HeardWork {
   taskId: Id;
@@ -1110,7 +1125,7 @@ export interface HeardWork {
 
 // What tell_heard did. before: the chat was told exactly this already, and got nothing new.
 export interface HeardTold {
-  chats: { chatId: Id; did: 'now' | 'next' | 'started' | 'before' | 'not'; why?: string }[];
+  chats: { chatId: Id; did: 'now' | 'next' | 'started' | 'before' | 'not'; why?: string; code?: HeardCode }[];
 }
 
 /* ---------- the trail: one order of the user and all that came of it ---------- */

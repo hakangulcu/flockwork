@@ -1052,6 +1052,7 @@ export class Engine {
     this.whoHeard = new WhoHeardIt({
       store: this.store,
       chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+      onMap: (id) => this.chats.has(id),
       chats: () => [...this.removed.values(), ...this.chats.values()],
       task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
       worktreesOf: (task) => this.worktreesOf(task),
@@ -8552,9 +8553,13 @@ export class Engine {
   // What a correction of the user would do with this chat now (tell_heard).
   private wayTo(id: Id): HeardTell {
     const chat = this.chats.get(id) ?? this.removed.get(id);
-    const gone = chat ? this.doneText(chat) : 'It is not in the app any more.';
-    if (!chat || gone) return { how: 'not', why: gone! };
-    if (chat.openElsewhere) return { how: 'next', why: 'It is open outside the app, where this does not reach it: it reads it with its next turn here.' };
+    if (!chat) return { how: 'not', why: 'It is not in the app any more.', code: 'removed' };
+    const gone = this.doneText(chat);
+    if (gone) {
+      const code = this.removed.has(id) ? (chat.leftAt && !chat.removedAt ? 'left' : 'removed') : chat.found ? 'shown' : this.tasks.get(chat.taskId!)?.status === 'done' ? 'task_done' : 'task_ends';
+      return { how: 'not', why: gone, code };
+    }
+    if (chat.openElsewhere) return { how: 'next', why: 'It is open outside the app, where this does not reach it: it reads it with its next turn here.', code: 'elsewhere' };
     const r = this.runtime(id);
     // As the messages of chats do it: not past the user's own words that still wait there, and never as the answer to a question.
     if (this.goesIn(id, r) && !r.queue.some((q) => q.from === 'user')) return { how: 'now' };
@@ -8573,7 +8578,7 @@ export class Engine {
       try {
         chats.push({ chatId, ...(await this.correct(chatId, whole, of.text, start === true, outside)) });
       } catch (err) {
-        chats.push({ chatId, did: 'not', why: err instanceof Error ? err.message : String(err) }); // the others get theirs
+        chats.push({ chatId, did: 'not', why: err instanceof Error ? err.message : String(err), code: 'failed' }); // the others get theirs
       }
     }
     return { chats };
@@ -8581,7 +8586,8 @@ export class Engine {
 
   private async correct(id: Id, text: string, corrects: string, start: boolean, outside?: OutsideText): Promise<Omit<HeardTold['chats'][number], 'chatId'>> {
     const now = this.wayTo(id);
-    if (now.how === 'not') return { did: 'not', why: now.why };
+    const why = now.why ? { why: now.why, code: now.code } : {};
+    if (now.how === 'not') return { did: 'not', ...why };
     const chat = this.chat(id);
     const r = this.runtime(id);
     const wakes = start && !!now.rests;
@@ -8607,7 +8613,7 @@ export class Engine {
       return { did: 'now' };
     }
     this.keep(chat, d);
-    return { did: 'next', ...(now.why ? { why: now.why } : {}) };
+    return { did: 'next', ...why };
   }
 
   // A note as the chat reads it. What the user wrote to a chat it manages is a quote there: the chat's own order stands right

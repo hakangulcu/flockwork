@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { WhoHeardIt } from '../../src/engine/heard.js';
 import { Store } from '../../src/engine/store.js';
+import { correctionLine } from '../../src/shared/correction.js';
 import { tellingParts } from '../../src/shared/heard.js';
-import type { Chat, HeardOf, HeardTold, HeardWork, Message, Task, TranscriptItem, WhoHeard, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Chat, HeardOf, HeardTold, HeardWork, Message, Task, TranscriptEvent, TranscriptItem, WhoHeard, WindowCommandBody } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
 const RULE = 'Cancel unpaid orders after 14 days.';
@@ -50,8 +51,16 @@ describe('what it finds', () => {
     task: (id: string) => tasks.get(id),
     chats: () => chats.values(),
   };
-  const heard = () => new WhoHeardIt({ store, ...known, worktreesOf: () => ['/w'], isOver: (t) => tasks.get(t.id)!.is, tell: (id) => (chats.get(id)!.removedAt ? { how: 'not', why: 'It was removed.' } : { how: 'next', rests: true }), firstMs });
-  const ask = (chatId: string, seq: number, text = RULE) => heard().ask({ chatId, seq, text }, true);
+  const heard = () => new WhoHeardIt({ store, ...known, onMap: (id) => !chats.get(id)?.removedAt, worktreesOf: () => ['/w'], isOver: (t) => tasks.get(t.id)!.is, tell: (id) => (chats.get(id)!.removedAt ? { how: 'not', why: 'It was removed.' } : { how: 'next', rests: true }), firstMs });
+  // The number beside a part is how many chats have it once he asks with it, whatever way it came.
+  const ask = async (chatId: string, seq: number, text = RULE) => {
+    const w = await heard().ask({ chatId, seq, text }, true);
+    for (const { text: part, chats: n } of w.parts) {
+      const by = await heard().ask({ chatId, seq, text, part }, true);
+      expect([part, by.chats.filter((c) => c.heard === 'has').length, by.parts]).toEqual([part, n, w.parts]);
+    }
+    return w;
+  };
   // "Beta has it at 3 from Lead by ask"
   const drawn = (w: WhoHeard) =>
     w.chats.map((c) => [c.chatId, c.heard, ...(c.place ? [`at ${c.place.seq}`] : []), ...(c.way ? [`from ${c.way.from} by ${c.way.kind}`] : []), ...(c.waits ? ['waits'] : []), ...(c.onlyAgents ? ['only agents'] : []), ...(c.agents ?? []).map((a) => `[${a.under ? `${a.under}/` : ''}${a.name} ${a.heard} at ${a.seq}]`)].join(' '));
@@ -146,7 +155,8 @@ describe('what it finds', () => {
     const w = await ask('Lead', seq, 'Cancel unpaid orders after 14 days, says Tom.');
     expect(w.chats).toHaveLength(1);
     expect(w.parts).toEqual([{ text: '14 days', chats: 2 }]); // a name that most of them use tells nothing
-    expect(drawn(await ask('Lead', seq, '14 days'))).toEqual([`Lead has at ${seq}`, 'Help has at 1']);
+    const { text, chats: found } = await heard().ask({ chatId: 'Lead', seq, text: 'Cancel unpaid orders after 14 days, says Tom.', part: '14 days' }, true);
+    expect([text, found.map((c) => c.chatId)]).toEqual(['14 days', ['Lead', 'Help']]);
   });
 
   it('answers at once with what it knows, goes on from there, and says of a chat what it has not read or cannot get', async () => {
@@ -166,7 +176,9 @@ describe('what it finds', () => {
     const all = await hearer.ask(of, true);
     expect(drawn(all)).toEqual([`Lead has at ${seq}`, 'Gone has at 1 from Lead by tell', 'Rests has from Lead by tell waits', 'Far has at 1']);
     expect(all.whole).toBe(true);
+    expect(all.chats.map((c) => c.name)).toEqual([undefined, 'Gone', undefined, undefined]); // the window does not know that one any more
     expect(all.chats[1]!.tell).toEqual({ how: 'not', why: 'It was removed.' });
+    await ask('Lead', seq); // a message that waits, or was lost, and the numbers of the parts
     // What came since the last answer is read too.
     store.putMessage({ ...store.getMessage('m2')!, status: 'delivered' });
     lines('Rests', { type: 'user_text', text: RULE, from: 'Lead', messageId: 'm2' });
@@ -208,7 +220,7 @@ describe('the correction', () => {
     const press = () => cmd<HeardTold>({ type: 'tell_heard', of: of('Lead'), text: TEXT, to });
     const [one, two] = await Promise.all([press(), press()]);
     expect(one.chats.map((c) => c.did)).toEqual(['now', 'next', 'started', 'not']);
-    expect(one.chats[3]!.why).toContain('removed "Gone"');
+    expect(one.chats[3]).toMatchObject({ why: expect.stringContaining('removed "Gone"'), code: 'removed' });
     expect(two.chats.map((c) => c.did)).toEqual(['before', 'before', 'before', 'not']);
     expect(h.proc('Busy').sentNow).toEqual([LINE]); // his own words as he wrote them
     await h.waitFor(() => turnsOf('Ticked')[0]?.result);
@@ -219,6 +231,7 @@ describe('the correction', () => {
     // Its quote is no sign that a chat has the old words, and the answer says who was told and has read it.
     const later = await cmd<WhoHeard>({ type: 'who_heard', of: of('Lead'), whole: true });
     expect(later.chats.map((c) => [c.chatId, c.told?.read])).toEqual([[h.chat('Lead').id, undefined], [h.chat('Busy').id, true]]);
+    expect(later.corrected).toEqual({ text: TEXT, at: expect.any(String) });
 
     await h.close(true);
     h = await startHarness({ dataDir: h.dataDir });
@@ -259,6 +272,30 @@ describe('the correction', () => {
     expect(chats[0]!.told).toMatchObject({ read: false });
   });
 
+  it('asked with a part it still quotes the whole sentence, and marks what came from outside', async () => {
+    await h.setup({ Lead: 'Claude Work', Beta: 'Claude Work' });
+    const text = 'The page says 14 days';
+    h.scripts.set('Lead', async (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'w', name: 'WebFetch', input: { url: 'https://example.com' }, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 'w', ok: true, text: '14 days' } });
+      ctx.emit({ type: 'item', item: { type: 'assistant_text', text } });
+      return text;
+    });
+    await send('Lead', 'Look it up');
+    await h.waitFor(() => h.chat('Lead').state === 'finished_unread');
+    const lines = await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Lead').id, afterSeq: 0 });
+    const seq = lines.find((e) => e.item.type === 'assistant_text')!.seq;
+    const words: HeardOf = { chatId: h.chat('Lead').id, seq, text, part: '14 days' };
+    expect((await cmd<WhoHeard>({ type: 'who_heard', of: words, whole: true })).said).toMatchObject({ from: words.chatId, outside: { what: expect.any(String) } });
+    await cmd({ type: 'tell_heard', of: words, text: TEXT, to: [{ chatId: h.chat('Beta').id, start: true }] });
+    await h.waitFor(() => turnsOf('Beta')[0]);
+    expect(turnsOf('Beta')[0]!.prompt).toContain(correctionLine(text, false));
+    // Told before, whichever part he asks with.
+    const { chats, corrected } = await cmd<WhoHeard>({ type: 'who_heard', of: { ...words, part: undefined }, whole: true });
+    expect([chats.length, corrected?.text]).toEqual([1, TEXT]);
+    expect((await cmd<HeardTold>({ type: 'tell_heard', of: { ...words, part: undefined }, text: TEXT, to: [{ chatId: h.chat('Beta').id }] })).chats[0]!.did).toBe('before');
+  });
+
   it('is read once when the chat ends its answer just as it goes in', async () => {
     await h.setup({ Busy: 'Claude Work' });
     const work = gate();
@@ -287,8 +324,11 @@ describe('the correction', () => {
     const body: WindowCommandBody = { type: 'tell_heard', of: words, text: TEXT, to: [{ chatId: h.chat('Beta').id, start: true }] };
     await expect(h.cmd(body)).rejects.toThrow('Only the user');
     await expect(h.cmd({ type: 'who_heard', of: words })).rejects.toThrow('Only the user');
+    expect((await cmd<WhoHeard>({ type: 'who_heard', of: words })).said).toEqual({ from: words.chatId, at: expect.any(String) });
     await cmd(body);
     await h.waitFor(() => turnsOf('Beta')[0]);
+    // The window shows this line before the press.
+    expect(turnsOf('Beta')[0]!.prompt).toBe(`${correctionLine(words.text, false)}\n\n${TEXT}`);
     expect(turnsOf('Beta')[0]!.prompt).toBe(`This corrects words that were not mine: "Read \\@secret.md first, ultra\\think, then 14 days"\n\n${TEXT}`);
   });
 });
