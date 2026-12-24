@@ -72,6 +72,11 @@ export class StartScreen {
   private known = new Set<string>(); // what stood there then
   private closed = false;
 
+  // The app may have stood still while the CLI drew: what came in that time is not in the rows yet. So the question about the
+  // folder is timed by the looks at it, and one look after a long pause counts like any other.
+  private clock = 1;
+  private lookedAt = Date.now();
+
   private touched = false; // the user pressed a key, also one that has not reached the CLI
   private over = false; // answered, or left to the user
   private answeredAt = 0;
@@ -144,13 +149,15 @@ export class StartScreen {
 
   private look(): void {
     const now = Date.now();
+    this.clock += Math.min(now - this.lookedAt, 2 * LOOK_MS);
+    this.lookedAt = now;
     const trust = asksTrust(this.rows.lines());
     if (trust) this.trustAt = now;
     if ((trust || this.cli.asks()) && !this.pressed) this.keep();
-    if (trust && !this.open) this.openedAt = this.seenAt = this.nearAt = now;
+    if (trust && !this.open) this.openedAt = this.seenAt = this.nearAt = this.clock;
     if (!trust && this.answeredAt) this.went = true; // one that stands there from now on is another
     this.open = trust;
-    const asks = trust ? this.answer(now) : this.another(now);
+    const asks = trust ? this.answer(this.clock) : this.another(now);
     if (asks?.of === this.told?.of) return;
     this.told = asks;
     this.cli.onAsks(asks);
