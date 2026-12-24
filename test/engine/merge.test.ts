@@ -486,7 +486,9 @@ describe('with a remote', () => {
     expect(await mergeState(t)).toMatchObject({ way: 'push', step: 'ready', base: 'origin/main', commits: 1, link: null });
     await push();
     expect(git(origin, 'for-each-ref', '--format=%(refname)').split('\n')).toEqual(['refs/heads/main', 'refs/heads/task/x']);
-    expect((await mergeState(t)).step).toBe('pushed');
+    const pushed = await mergeState(t);
+    expect(pushed.step).toBe('pushed');
+    expect(await mergeChanges(t, pushed.at)).toMatchObject({ commitCount: 1, files: [{ path: 'a.txt' }] }); // to be read before the pull request
     commit(t.worktreePath, 'a.txt', 'after the review\n');
     expect(await mergeState(t)).toMatchObject({ step: 'ready', commits: 1 });
     await push();
