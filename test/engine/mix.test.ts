@@ -1,9 +1,11 @@
 // The mix of a project (mix.ts) on real git repositories: what lies in its folder, what does not fit, and what is merged.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import type { Id, MixState, MixTask, Task, WindowCommandBody } from '../../src/shared/protocol.js';
+import { isPidAlive } from '../../src/engine/adapters/common.js';
+import type { Id, MixRun, MixState, MixTask, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
 
@@ -44,7 +46,7 @@ async function task(name: string, files: Files): Promise<void> {
   commit(dirOf(name), files);
 }
 // As the user in the window.
-type Mix = Extract<WindowCommandBody, { type: `${string}_mix` }> extends infer C ? (C extends unknown ? Omit<C, 'projectId'> : never) : never;
+type Mix = Extract<WindowCommandBody, { type: `${string}_mix` | 'set_mix_command' | 'get_mix_output' }> extends infer C ? (C extends unknown ? Omit<C, 'projectId'> : never) : never;
 const mix = (cmd: Mix) => h.engine.handleCommand({ id: randomUUID(), projectId, ...cmd } as never, { send: () => {} } as never) as Promise<MixState>;
 const move = (name: string, on: boolean) => mix({ type: 'switch_mix', taskId: tasks.get(name)!, on });
 const look = () => mix({ type: 'get_mix' });
@@ -278,4 +280,113 @@ it('is only for the user, in a project that he trusts, and no chat starts in its
   await h.trust(projectId, false);
   await expect(move('A', false)).rejects.toThrow('is not trusted yet');
   expect(h.engine.snapshot().mixes![0]).toMatchObject({ doing: null, folder });
+});
+
+/* ---------- the product runs there ---------- */
+
+// Writes its number and that of a child in a group of its own into `pids`, and then its address, with colours in it.
+const SERVER = `
+const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true });
+require('fs').writeFileSync('pids', process.pid + ' ' + child.pid);
+console.log('API_TOKEN=abcdef0123456789');
+console.log('  Local:   http://localhost:\x1b[1m41999\x1b[22m/shop?key=1');
+setTimeout(() => {}, 60000);
+`;
+const PRODUCT: Files = { 'server.cjs': SERVER, 'package.json': '{ "scripts": { "test": "x", "dev": "node server.cjs" } }', 'package-lock.json': '1', '.gitignore': 'pids\n' };
+const command = `'${process.execPath}' server.cjs`;
+const run = (): MixRun => h.engine.snapshot().mixes![0]!.run!;
+const answers = () => h.waitFor(() => run().is === 'running' && run().address, 'it says its address');
+const pids = (m: MixState) => read(m, 'pids')!.split(' ').map(Number);
+
+it('runs the product with the command that the user confirmed, says its address, and a switch does not end it', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('B', { 'b.txt': 'b\n', 'package.json': '{ "scripts": { "dev": "something else" } }' });
+  const m = await move('A', true);
+  expect(m.run).toMatchObject({ command: null, offer: { command: 'npm run dev', runs: 'node server.cjs', file: 'package.json' }, is: 'off' });
+  await expect(mix({ type: 'start_mix' })).rejects.toThrow('Say first how the product starts');
+  await expect(mix({ type: 'set_mix_command', command: 'npm start\nrm -rf x' })).rejects.toThrow('must be one line');
+  await expect(h.cmd({ type: 'set_mix_command', projectId, command })).rejects.toThrow('Only the user can do that');
+  await mix({ type: 'set_mix_command', command });
+
+  await mix({ type: 'start_mix' });
+  expect(await answers()).toBe('http://localhost:41999/shop');
+  const { text } = (await mix({ type: 'get_mix_output' })) as unknown as { text: string };
+  expect([text.includes('Local:'), text.includes('abcdef0123456789')]).toEqual([true, false]);
+  const first = pids(m);
+  const both = await move('B', true);
+  expect([both.run, read(both, 'b.txt'), first.map(isPidAlive)]).toMatchObject([{ command, offer: { runs: 'something else' }, is: 'running', behind: true }, 'b\n', [true, true]]);
+
+  await mix({ type: 'start_mix' }); // again
+  await answers();
+  const second = pids(m);
+  expect([first.map(isPidAlive), second.map(isPidAlive), run().behind]).toEqual([[false, false], [true, true], false]);
+  expect((await mix({ type: 'stop_mix' })).run).toMatchObject({ is: 'off', address: null });
+  expect(second.map(isPidAlive)).toEqual([false, false]);
+
+  await mix({ type: 'set_mix_command', command: `echo no database; exit 3` });
+  await mix({ type: 'start_mix' });
+  await h.waitFor(() => run().is === 'ended', 'it ended by itself');
+  expect(run()).toMatchObject({ code: 3, why: 'It ended with exit code 3', last: 'no database' });
+});
+
+it('ends for the setup command and starts again after it, but not after one that failed', async () => {
+  await begin(PRODUCT);
+  await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: '! test -f breaks', copyFiles: [] });
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('B', { 'package-lock.json': '2' });
+  await task('C', { 'breaks': '', 'package.json': '{}' });
+  const m = await move('A', true);
+  await mix({ type: 'set_mix_command', command });
+  await mix({ type: 'start_mix' });
+  await answers();
+  const first = pids(m);
+  await move('B', true);
+  await h.waitFor(() => run().is === 'running' && run().address && pids(m)[0] !== first[0], 'it started again');
+  expect([first.map(isPidAlive), run().behind, h.events.some((e) => e.type === 'mix' && e.mix.run!.is === 'waits' && e.mix.setup?.is === 'running')]).toEqual([[false, false], false, true]);
+  await move('C', true);
+  await h.waitFor(() => run().is === 'ended', 'it does not start');
+  expect(run().why).toBe('The setup command failed, so it was not started.');
+  expect(pids(m).map(isPidAlive)).toEqual([false, false]);
+});
+
+it('ends with the app and with its project, and the next engine ends what one that died left running', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const m = await move('A', true);
+  await mix({ type: 'set_mix_command', command });
+  await mix({ type: 'start_mix' });
+  await answers();
+  const died = pids(m);
+  const store = new Store(h.dataDir);
+  const kept = await h.waitFor(() => store.listProcesses()[0], 'its number is kept');
+  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  store.close();
+  const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')); // the data as a killed engine leaves it
+  copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
+  const left = new Store(copy);
+  left.dropProcess(kept.pid);
+  left.putProcess({ ...kept, engine: { pid: 99_999_999, startedAt: kept.engine.startedAt } });
+  left.close();
+  const next = await startHarness({ ...NO_LOOKS, dataDir: copy });
+  await h.waitFor(() => !died.some(isPidAlive), 'the next engine ends it');
+  expect(next.engine.snapshot().mixes![0]!.run).toMatchObject({ command, is: 'off' });
+  await next.close();
+
+  await h.waitFor(() => run().is === 'ended', 'this engine sees it');
+  await mix({ type: 'start_mix' });
+  await answers();
+  const withApp = pids(m);
+  await h.close(true);
+  expect(withApp.map(isPidAlive)).toEqual([false, false]);
+  h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
+  expect(run()).toMatchObject({ command, is: 'off' });
+  await mix({ type: 'start_mix' });
+  await answers();
+  const withProject = pids(m);
+  await h.cmd({ type: 'remove_project', projectId });
+  expect(withProject.map(isPidAlive)).toEqual([false, false]);
 });

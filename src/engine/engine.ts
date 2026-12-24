@@ -244,6 +244,7 @@ import {
 } from './worktrees.js';
 
 export const MCP_SERVER_NAME = 'orchestrator';
+const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
@@ -1033,6 +1034,8 @@ export class Engine {
         this.making.add(project.id);
         return this.inTrusted(project, () => this.endLook().then(run)).finally(() => this.making.delete(project.id));
       },
+      remember: (projectId, pid, runs) => void this.rememberPid(`${OF_MIX}${projectId}`, pid, runs),
+      forget: (pid) => this.forgetPid(pid),
       emit: (mix) => this.emit({ type: 'mix', mix }),
       log: (line) => this.log(line),
     });
@@ -1306,7 +1309,8 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    const left = this.store.listProcesses();
+    const [left, ofMixes] = [false, true].map((mix) => this.store.listProcesses().filter((p) => p.chatId.startsWith(OF_MIX) === mix)) as [ChatPid[], ChatPid[]];
+    for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
     this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
@@ -9751,6 +9755,10 @@ export class Engine {
       case 'update_mix':
       case 'put_back_mix':
       case 'merge_mix':
+      case 'set_mix_command':
+      case 'start_mix':
+      case 'stop_mix':
+      case 'get_mix_output':
       case 'remove_mix':
         // `flockwork` comes without a window, and a chat has its tools only.
         if (!from) throw new Error('Only the user can do that, in the window.');

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Id, IsoTime, MergeCommits, MergeState, MixDoing, MixState, MixTask, MixUnfit, Project, Task, WindowCommandBody } from '../shared/protocol.js';
 import { baseOf, commitOf, foresee, hasLanded, holds, moveFolder, tail, type TaskBranch } from './merge.js';
+import { MixRuns, offerOf } from './mix-run.js';
 import { isMap, isText, listOf, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { copyIntoWorktree, git, GIT_LIMITS, inside, listWorktrees, makeMixFolder, mixesIn, ownGitDir, readCopies, real, runSetup, some, unsavedFiles, type SetupRun } from './worktrees.js';
@@ -106,7 +107,7 @@ async function setupKey(repo: string, commit: string, command: string): Promise<
 
 /* ---------- in the engine ---------- */
 
-export type MixCommand = Extract<WindowCommandBody, { type: `${string}_mix` }>;
+export type MixCommand = Extract<WindowCommandBody, { type: `${string}_mix` | 'set_mix_command' | 'get_mix_output' }>;
 
 export interface MixDeps {
   store: Store;
@@ -123,6 +124,8 @@ export interface MixDeps {
   // Lets git work there; throws where the user does not trust the project. inRepo: while no look at the remotes goes on.
   trusted<T>(project: Project, run: () => Promise<T>): Promise<T>;
   inRepo<T>(project: Project, run: () => Promise<T>): Promise<T>;
+  remember(projectId: Id, pid: number | undefined, runs: () => boolean): void; // the number of the product, for an engine that comes after this one
+  forget(pid: number | undefined): void;
   emit(mix: MixState): void;
   log(line: string): void;
 }
@@ -142,7 +145,8 @@ interface Mix {
   next: Pick<Folder, 'base' | 'commit' | 'parts'> | null; // is being put in: after a crash the folder says whether it is
   order: Id[]; // of the tasks as they became ready
   tried: Record<Id, { commit: string; why: MixUnfit }>; // did not fit
-  setup: { run: SetupRun; key: string; over: Promise<void> } | null;
+  setup: { run: SetupRun; key: string; over: Promise<void>; ended: boolean } | null; // ended: by the app, for what comes next
+  offered: string; // the commit whose package.json was read last
   queue: Promise<unknown>;
   asked: Promise<MixState> | null; // a look that has not begun
   followed: string; // the base and parts that followBase tried last
@@ -163,8 +167,17 @@ const NOT_THERE = 'There is no mix yet: switch a task on first.';
 export class Mixes {
   private readonly mixes = new Map<Id, Mix>();
   private ended = false;
+  private readonly runs: MixRuns;
 
   constructor(private readonly deps: MixDeps) {
+    this.runs = new MixRuns({
+      store: deps.store,
+      now: () => deps.now(),
+      changed: (id) => this.mixes.has(id) && this.changed(this.of(id)),
+      started: (id, run) => deps.remember(id, run.pid, () => this.runs.is(id, run)),
+      ended: (run) => deps.forget(run.pid),
+      log: (line) => deps.log(line),
+    });
     for (const [projectId, v] of Object.entries(mapOf(saved(deps.store, KEPT), isMap))) {
       const f = v.folder;
       if (!isMap(f) || !isMap(v.state) || ![f.path, f.base, f.commit].every(isText)) continue;
@@ -174,6 +187,7 @@ export class Mixes {
       mix.order = listOf(v.order, isText);
       Object.assign(mix.state, v.state, { projectId, doing: null });
       if (mix.state.setup?.is === 'running') mix.state.setup = { ...mix.state.setup, is: 'failed', text: 'The app closed while it ran.' };
+      mix.state.run = this.runs.state(projectId);
     }
   }
 
@@ -188,8 +202,25 @@ export class Mixes {
     return inside(path.resolve(file), root) || inside(real(file), real(root));
   }
 
-  does(project: Project, cmd: MixCommand): Promise<MixState> {
+  // An engine that died left the product of this project running: nothing starts there before it is gone.
+  left(projectId: Id, gone: Promise<unknown>): void {
+    this.runs.left(projectId, gone);
+  }
+
+  does(project: Project, cmd: MixCommand): Promise<MixState | { text: string }> {
+    const mix = this.of(project.id);
     switch (cmd.type) {
+      case 'set_mix_command':
+        return this.deps.trusted(project, async () => {
+          this.runs.setCommand(project.id, cmd.command);
+          return mix.state;
+        });
+      case 'start_mix':
+        return this.start(project, mix);
+      case 'stop_mix':
+        return this.runs.stop(project.id, 'The user stopped it.').then(() => mix.state);
+      case 'get_mix_output':
+        return Promise.resolve({ text: this.runs.outputOf(project.id) });
       case 'get_mix':
         return this.get(project);
       case 'switch_mix':
@@ -268,7 +299,19 @@ export class Mixes {
       if (!changed.length) return;
       const r = await git(mix.folder.path, ['restore', '--source=HEAD', '--staged', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], { limitMs: GIT_LIMITS.write, env: { GIT_LITERAL_PATHSPECS: '1' }, input: changed.join('\0') });
       if (!r.ok) throw new Error(`git did not put the files back:\n${tail(r.err)}`);
+      this.runs.filesChanged(project.id);
     });
+  }
+
+  private start(project: Project, mix: Mix): Promise<MixState> {
+    return this.next(mix, () =>
+      this.deps.trusted(project, async () => {
+        if (!mix.folder || !existsSync(mix.folder.path)) throw new Error(NOT_THERE);
+        if (mix.setup) this.runs.waits(project.id);
+        else await this.runs.start(project, mix.folder.path);
+        return mix.state;
+      }),
+    );
   }
 
   // One after the other, as the user would press it on each task. commit: what he has seen in the folder; nothing else is merged.
@@ -314,6 +357,7 @@ export class Mixes {
       // Its trust ends now, so git is let in at once and not when the queue comes to it.
       await this.deps.inRepo(project, () =>
         this.next(mix, async () => {
+          await this.runs.stop(project.id, 'The project was removed from the app.');
           if (await this.takeAway(project, mix, [])) this.mixes.delete(project.id);
           else this.deps.log(`the folder of the mix of project ${project.id.slice(0, 8)} stays: files in it would be lost`);
           this.keep();
@@ -324,10 +368,10 @@ export class Mixes {
     }
   }
 
-  // The app closes: ends the setup commands, and waits for what git does.
+  // The app closes: ends the setup commands and the products, and waits for what git does.
   async shutdown(): Promise<void> {
     this.ended = true;
-    await Promise.all([...this.mixes.values()].flatMap((m) => [m.setup?.run.end('The app closed.'), m.queue]));
+    await Promise.all([this.runs.shutdown(), ...[...this.mixes.values()].flatMap((m) => [m.setup?.run.end('The app closed.'), m.queue])]);
   }
 
   /* ---------- one at a time in each mix ---------- */
@@ -336,7 +380,7 @@ export class Mixes {
     let mix = this.mixes.get(projectId);
     if (!mix) {
       const state: MixState = { projectId, at: null, way: 'merge', base: '', folder: null, commit: null, tasks: [], baseNewer: false, gone: [], changed: [], notes: [], problem: null, doing: null, setup: null, merged: null, loses: [] };
-      mix = { state, folder: null, next: null, order: [], tried: {}, setup: null, queue: Promise.resolve(), asked: null, followed: '' };
+      mix = { state, folder: null, next: null, order: [], tried: {}, setup: null, queue: Promise.resolve(), asked: null, followed: '', offered: '' };
       this.mixes.set(projectId, mix);
     }
     return mix;
@@ -361,6 +405,7 @@ export class Mixes {
           await run(mix);
         } finally {
           mix.state.doing = null;
+          if (!mix.setup) this.runs.failed(project.id); // the setup that it waits for was ended, and none came after it
           // The answer says what is there now, also after a command that failed.
           await this.look(project, mix).catch((err: unknown) => this.log('looking at a mix', err));
         }
@@ -380,6 +425,7 @@ export class Mixes {
   // Keeps and sends it, when something of it is another.
   private said = new Map<Id, string>();
   private changed(mix: Mix): void {
+    mix.state.run = this.runs.state(mix.state.projectId);
     const text = JSON.stringify(mix.state);
     if (this.ended) return; // the store closes too
     this.keep();
@@ -481,8 +527,19 @@ export class Mixes {
       problem,
       setup: project.setupCommand?.trim() || mix.setup ? mix.state.setup : null,
     });
+    await this.readOffer(project, mix, mix.folder?.commit ?? newest);
     this.changed(mix);
     return mix.state;
+  }
+
+  private async readOffer(project: Project, mix: Mix, commit: string): Promise<void> {
+    if (!commit || commit === mix.offered) return;
+    const [text, names] = await Promise.all([
+      git(project.repoPath, ['cat-file', 'blob', `${commit}:package.json`]),
+      git(project.repoPath, ['ls-tree', '--name-only', '-z', commit]),
+    ]);
+    mix.offered = commit;
+    this.runs.offers(project.id, text.ok ? offerOf(text.raw, names.raw.split('\0')) : null);
   }
 
   private stateOf({ task, part, state }: Ready, lies: Part | undefined, base: string, mix: Mix): MixTask {
@@ -562,24 +619,35 @@ export class Mixes {
       }
       Object.assign(f, now);
       mix.next = null;
+      this.runs.filesChanged(project.id);
     } else Object.assign(f, now);
     mix.tried = {};
-    if (command && key && !mix.setup && (key !== mix.folder!.setupKey || mix.state.setup?.is !== 'done')) this.startSetup(project, mix, command, key);
+    if (command && key && !mix.setup && (key !== mix.folder!.setupKey || mix.state.setup?.is !== 'done')) await this.startSetup(project, mix, command, key);
   }
 
-  private startSetup(project: Project, mix: Mix, command: string, key: string): void {
+  // The product ends before it, and starts again after it.
+  private async startSetup(project: Project, mix: Mix, command: string, key: string): Promise<void> {
     const folder = mix.folder!;
+    if (this.runs.runs(project.id)) {
+      await this.runs.stop(project.id, 'The setup command runs first.');
+      if (this.runs.state(project.id).command !== null) this.runs.waits(project.id);
+    }
+    if (this.ended) return;
     folder.setupKey = null;
     mix.state.setup = { command, is: 'running', at: this.deps.now(), text: '' };
     const run = runSetup(command, folder.path);
-    const setup = { run, key, over: Promise.resolve() };
+    const setup = { run, key, over: Promise.resolve(), ended: false };
     mix.setup = setup;
+    this.changed(mix);
     setup.over = Promise.all([run.done, run.gone]).then(
       ([{ ok, text }]) => {
         mix.setup = null;
         if (ok) folder.setupKey = key;
         mix.state.setup = { command, is: ok ? 'done' : 'failed', at: this.deps.now(), text };
         this.changed(mix);
+        if (setup.ended) return; // what comes next says how the product goes on
+        if (!ok) this.runs.failed(project.id);
+        else if (this.runs.state(project.id).is === 'waits') void this.runs.start(project, folder.path).catch((err: unknown) => this.log('starting the product of a mix', err));
         if (this.deps.project(project.id) && !this.ended) void this.get(project).catch((err: unknown) => this.log('looking at a mix', err)); // it may have changed files of the repository
       },
       (err: unknown) => this.log('the setup of a mix', err),
@@ -589,6 +657,7 @@ export class Mixes {
   private async endSetup(mix: Mix, why: string): Promise<void> {
     if (!mix.setup) return;
     const { run, over } = mix.setup;
+    mix.setup.ended = true;
     await run.end(`Stopped the setup command: ${why}`);
     await over;
   }
@@ -602,9 +671,24 @@ export class Mixes {
   private async takeAway(project: Project, mix: Mix, agreed: readonly string[]): Promise<boolean> {
     const f = mix.folder;
     if (!f) return true;
+    // Looked at twice: what runs there goes on when the folder stays, and may write until it has ended.
+    if (!(await this.losesOnly(project, mix, f, agreed))) return false;
+    await this.runs.stop(project.id, 'The mix was taken away.');
     await this.endSetup(mix, 'the mix was taken away.');
-    const problem = await this.problem(project, mix);
+    if (!(await this.losesOnly(project, mix, f, agreed))) return false;
     if (!mix.folder) return true; // it was gone already
+    const r = await git(project.repoPath, ['worktree', 'remove', '--force', f.path], { limitMs: GIT_LIMITS.write });
+    const still = !r.ok && (await listWorktrees(project.repoPath)).some((w) => w.path === real(f.path));
+    if (still) throw new Error(`git did not take the folder at ${f.path} away:\n${tail(r.err)}`);
+    this.forget(mix);
+    if (existsSync(f.path)) mix.state.notes = [`git let go of the folder, but files are still in ${f.path}: a program may have been writing there. Look at them, and delete the folder.`];
+    return true;
+  }
+
+  // Would no more be lost with the folder than the user agreed to?
+  private async losesOnly(project: Project, mix: Mix, f: Folder, agreed: readonly string[]): Promise<boolean> {
+    const problem = await this.problem(project, mix);
+    if (!mix.folder) return true;
     const own = (await listWorktrees(project.repoPath)).find((w) => w.path === real(f.path));
     if (!own || problem?.includes('index.lock')) throw new Error(problem ?? `git does not know the folder at ${f.path}.`);
     const files = await unsavedFiles(f.path, [], readCopies(f.path), GIT_LIMITS.write, project.repoPath);
@@ -612,16 +696,9 @@ export class Mixes {
     const loses = some([...files.changed, ...files.hidden, ...files.ignored]);
     // A commit that somebody made there, and that no branch has.
     if (own.branch === null && own.head !== f.commit && !(await git(project.repoPath, ['for-each-ref', '--count=1', '--contains', own.head])).out) loses.unshift(`commit ${own.head.slice(0, 7)}`);
-    if (loses.some((l) => !agreed.includes(l))) {
-      mix.state.loses = loses;
-      return false;
-    }
-    const r = await git(project.repoPath, ['worktree', 'remove', '--force', f.path], { limitMs: GIT_LIMITS.write });
-    const still = !r.ok && (await listWorktrees(project.repoPath)).some((w) => w.path === own.path);
-    if (still) throw new Error(`git did not take the folder at ${f.path} away:\n${tail(r.err)}`);
-    this.forget(mix);
-    if (existsSync(f.path)) mix.state.notes = [`git let go of the folder, but files are still in ${f.path}: a program may have been writing there. Look at them, and delete the folder.`];
-    return true;
+    if (loses.every((l) => agreed.includes(l))) return true;
+    mix.state.loses = loses;
+    return false;
   }
 
   /* ---------- merging ---------- */

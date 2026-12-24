@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 69;
+export const PROTOCOL_VERSION = 70;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -504,6 +504,7 @@ export interface MixState {
   setup: MixSetup | null; // null: the project has no setup command, or there is no folder
   merged: MixMerged | null; // how the last merge_mix ended. Gone with the next switch
   loses: string[]; // what remove_mix found that would be lost, and so took nothing away. Empty otherwise
+  run?: MixRun; // the product that runs there. Missing: an older engine
 }
 
 export type MixDoing = 'switch' | 'update' | 'put_back' | 'merge' | 'remove';
@@ -530,6 +531,28 @@ export interface MixUnfit {
   others: { taskId: Id; files: string[] }[]; // for tasks: the files with that one
   files: string[]; // all of them, the first ones
   text: string; // the same in one sentence
+}
+
+// The product, running once in the folder of the mix.
+export interface MixRun {
+  command: string | null; // that starts it, to the letter as the user confirmed it (set_mix_command). null: not yet
+  offer: MixOffer | null;
+  // waits: the setup command runs first. ended: by itself, or it could not start; off: not started, or the user stopped it
+  is: 'off' | 'waits' | 'running' | 'ended';
+  at: IsoTime | null; // since when; null while it is off
+  address: string | null; // while it runs: the first http://localhost:… or http://127.0.0.1:… that it wrote. Nobody tried it
+  behind: boolean; // while it runs: its files or its command changed since it was started
+  code: number | null; // ended: its exit code; null: a signal ended it, or it never began
+  why: string | null; // ended: in one sentence
+  last: string; // ended: its last lines, without secrets
+}
+
+// What a file of the repository offers. `runs` is text from outside: show it whole beside the command. Nothing of it runs before the
+// user confirmed the command, and when the file changes the confirmed command stays as it is.
+export interface MixOffer {
+  command: string; // "npm run dev"
+  runs: string; // what the file says that this does now
+  file: string; // "package.json"
 }
 
 export interface MixGone {
@@ -1405,8 +1428,8 @@ export type WindowCommandBody =
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
   | { type: 'ask_coder'; taskId: Id; job: CoderJob } // sends the coder the request as the user's message; starts a stopped one
-  // The mix of a project (MixState). Only the user gives these, in the window: no chat can, and neither can `flockwork`. Each replies
-  // with a MixState. get_mix asks git about every open task of the project: send it when the page opens, and when a task changes.
+  // The mix of a project (MixState). Only the user gives these, in the window: no chat can, and neither can `flockwork`. Each but
+  // get_mix_output replies with a MixState. get_mix asks git about every open task of the project: send it when the page opens, and when a task changes.
   | { type: 'get_mix'; projectId: Id }
   // Puts the last commit of the task into the folder, or takes its work out. All else in it stays at the commits it has. When it
   // does not fit nothing changes, and the switch is off again: MixTask.unfit.
@@ -1416,6 +1439,10 @@ export type WindowCommandBody =
   // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when
   // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge ends the one that goes now.
   | { type: 'merge_mix'; projectId: Id; commit: string }
+  | { type: 'set_mix_command'; projectId: Id; command: string | null } // one line. One that runs goes on with the command it was started with
+  | { type: 'start_mix'; projectId: Id } // or starts it again
+  | { type: 'stop_mix'; projectId: Id } // with all that it started
+  | { type: 'get_mix_output'; projectId: Id } // what it wrote, how it began and how it ended, without secrets. Reply data: { text }
   | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it
   | {
       type: 'open_chat';
