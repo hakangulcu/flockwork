@@ -117,6 +117,15 @@ describe('a card', () => {
     expect(html(cut, cut.chat('a')!, formsOf(cut, cut.chat('a')!, false)[0]!.h)).toContain('title="g0: Stopped');
   });
 
+  it('says that a command leaves the sandbox before the command, and keeps room for it however low the card is', () => {
+    const c = chat('a', { state: 'needs_permission', step: null });
+    const item = { type: 'permission_request' as const, requestId: 'r', tool: 'Bash', input: { command: 'npm test', dangerouslyDisableSandbox: true } };
+    const model = new Model({ ...demo, chats: [c], tasks: [], messages: [] }, { a: [{ chatId: 'a', seq: 1, at: ago(1), item }] }, new Set(), NOW);
+    expect(saysOf(model, c)).toBe('Wants to run outside the sandbox: npm test');
+    expect(wordsOf(model, c, false).text).toBe('Wants to run a command outside the sandbox');
+    expect(formsOf(model, c, false).at(-1)!.lines).toBe(2);
+  });
+
   it('keeps what the user has to do for it, however little room there is', () => {
     const model = modelOf([chat('a', { state: 'crashed', agents: [agent('x'), agent('y')] })]);
     expect(html(model, model.chat('a')!, formsOf(model, model.chat('a')!, false).at(-1)!.h)).toMatch(/Restart<.*Look</s);

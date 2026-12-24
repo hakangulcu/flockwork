@@ -44,6 +44,7 @@ export interface NeedCard {
   id: Id;
   kind: Kind;
   word: string; // which of them it is: "Wants to run a command"
+  head?: string; // the same over the whole request, which has its own line for what leaves the sandbox
   shape: Shape;
   name: string; // with its task: "Coder in Refund flow"
   where: string; // its project, its account, and where it is open
@@ -138,8 +139,8 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       if (!p) return { ...card, word: 'Wants your permission', text: 'Open it to see for what.' };
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);
-      const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
-      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { ...p, short: textIsAll(p.tool, p.input) && !saysMore(p, c.cwd) && said.length <= SHORT } };
+      const wants = (input?: unknown) => `Wants to ${file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool, input)}`;
+      return { ...card, word: wants(p.input), head: wants(), text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { ...p, short: textIsAll(p.tool, p.input) && !saysMore(p, c.cwd) && said.length <= SHORT } };
     }
     case 'question': {
       const ask = info.asks[0];

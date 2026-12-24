@@ -16,7 +16,7 @@ export function needsDetail(model: Model, c: Chat): {
   const p = info.open[0];
   if (p) {
     return {
-      headline: `Wants to ${wantsTo(p.tool)}`,
+      headline: `Wants to ${wantsTo(p.tool, p.input)}`,
       body: null,
       pending: { requestId: p.requestId, tool: p.tool, input: p.input, total: info.open.length },
       questions: [],

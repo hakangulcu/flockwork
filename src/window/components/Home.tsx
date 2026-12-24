@@ -345,7 +345,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
           <small>{[c.where, c.waits].filter(Boolean).join('. ')}</small>
         </button>
         <div className="hm-why">
-          <Word is={c.shape}>{c.word}</Word>
+          <Word is={c.shape}>{(wide && c.head) || c.word}</Word>
           {!wide && (
             <div className={p ? (OWN_REQUESTS.includes(p.tool) ? 'literal' : 'literal hm-code') : undefined} ref={text as (el: HTMLDivElement | null) => void}>
               {c.text}

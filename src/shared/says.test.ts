@@ -37,6 +37,8 @@ const CASES: [string, Chat, string | null][] = [
   ['a permission', chat({ state: 'needs_permission' }, [9, ORDER], [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }]), 'It wants to run: npm test'],
   ['a permission in a task', chat({ state: 'needs_permission', taskId: 't' }, [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }]), 'Coder wants to run: npm test'],
   ['a permission that no short text can stand for', chat({ state: 'needs_permission' }, [9, ORDER], [6, { type: 'permission_request', requestId: 'p', tool: 'run_command', input: { command: 'npm test', CommandLine: 'make' } }]), 'It wants to use run_command.'],
+  ['a permission to leave the sandbox: said before the command', chat({ state: 'needs_permission' }, [6, { type: 'permission_request', requestId: 'p', tool: 'run_command', input: { CommandLine: 'npm test', BypassSandbox: true } }]), 'It wants to run outside the sandbox: npm test'],
+  ['the same when no short text can stand for it', chat({ state: 'needs_permission' }, [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test', shell_as: 'root', dangerouslyDisableSandbox: true } }]), 'It wants to run a command outside the sandbox.'],
   ['a permission in a terminal', chat(there, [9, ORDER], [6, call('x')]), 'It wants to run: npm test'],
   ['what it said that it needs', chat({ needs: [{ id: 'n', what: 'Merge the branch `prices`', mergeOf: null, at: ago(5) }] }, [9, ORDER], [6, DONE]), 'Merge the branch prices'],
   ['no answer for long', chat({ state: 'working', quietSince: ago(12) }, [20, ORDER]), 'Silent for 12 min.'],

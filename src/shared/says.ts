@@ -5,7 +5,7 @@ import { span, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE, OTHER_SESSION } from './cuts.js';
 import { OWN_REQUESTS, type Chat, type ChatAgent, type ChatWords, type Id, type IsoTime, type Message, type TranscriptItem } from './protocol.js';
 import { ownWords, withoutNote } from './own-words.js';
-import { readRequest } from './request.js';
+import { leavesSandbox, readRequest } from './request.js';
 import { modelLimitLabel } from './models.js';
 import { askedAtEnd, orderOf, plain, sentenceOf, short } from './sentence.js';
 
@@ -232,7 +232,9 @@ function wants(tool: string, input: unknown): string {
   const { whole, text, command, file } = readRequest(tool, input);
   if (OWN_REQUESTS.includes(tool)) return whole ? text : 'It wants to go on.';
   if (tool === 'ExitPlanMode') return 'It has a plan and wants your yes.';
-  if (command !== null) return short(`It wants to run: ${command.replace(/\s+/g, ' ').trim()}`);
+  const outside = leavesSandbox(tool, input) ? ' outside the sandbox' : ''; // before the command: `short` cuts the end
+  if (command !== null) return short(`It wants to run${outside}: ${command.replace(/\s+/g, ' ').trim()}`);
+  if (outside) return `It wants to run a command${outside}.`;
   if (file !== null) return `It wants to change ${file.split('/').at(-1)}.`;
   const [, server, ...name] = tool.startsWith('mcp__') ? tool.split('__') : [];
   return server ? `It wants to use ${name.join('__').replace(/_/g, ' ')} of ${server.replace(/_/g, ' ')}.` : `It wants to use ${tool}.`;
