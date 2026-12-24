@@ -158,7 +158,7 @@ class ClaudeVoice {
 async function onScreen(cli, world) {
   const settings = JSON.parse(fs.readFileSync(cli.arg('--settings'), 'utf8'));
   const [[name, server]] = Object.entries(JSON.parse(fs.readFileSync(cli.arg('--mcp-config'), 'utf8')).mcpServers);
-  const chat = world.chat(/You are "(.*?)"/.exec(cli.arg('--append-system-prompt') ?? '')?.[1]);
+  const chat = world.chat(/You are "(.*?)"/.exec(fs.readFileSync(cli.arg('--append-system-prompt-file'), 'utf8'))?.[1]);
   if (!chat) return cli.exit(1);
   const resumed = cli.arg('--resume');
   const v = new ClaudeVoice(cli, resumed ?? cli.arg('--session-id'), { began: await startOf(cli.pid), hooks: settings.hooks, statusLine: settings.statusLine?.command, server: { name, ...server }, mode: cli.arg('--permission-mode') });

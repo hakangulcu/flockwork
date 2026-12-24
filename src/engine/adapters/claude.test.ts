@@ -297,7 +297,11 @@ describe('claude adapter', () => {
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
         expect(flag(args, '--allowedTools')).toBe('mcp__orch__*');
         expect(flag(args, '--permission-prompt-tool')).toBe('stdio');
-        expect(flag(args, '--append-system-prompt')).toBe('You are a chat in Orchestrator.');
+        // Nor what the chat is told, for the same reason.
+        expect(args.join(' ')).not.toContain('You are a chat');
+        const told = flag(args, '--append-system-prompt-file')!;
+        expect(fs.readFileSync(told, 'utf8')).toBe('You are a chat in Orchestrator.');
+        expect(fs.statSync(told).mode & 0o777).toBe(0o600);
       }
       expect(first.env.CLAUDE_CONFIG_DIR).toBe(path.join(home, '.claude-personal'));
       expect(second.env.CLAUDE_CONFIG_DIR).toBeNull();
@@ -308,7 +312,7 @@ describe('claude adapter', () => {
     }
   });
 
-  it("removes a chat's config file when its CLI ends or does not start, and what an earlier run left when the adapter is made", async () => {
+  it("removes a chat's files when its CLI ends or does not start, and what an earlier run left when the adapter is made", async () => {
     const configDir = path.join(tempDir(), 'mcp');
     fs.mkdirSync(configDir);
     fs.writeFileSync(path.join(configDir, 'left.json'), '{}');
@@ -323,6 +327,16 @@ describe('claude adapter', () => {
     await vi.waitFor(() => expect(fs.readdirSync(configDir)).toEqual([]));
     await expect(start({ cwd: path.join(home, 'gone') })).rejects.toThrow();
     expect(fs.readdirSync(configDir)).toEqual([]);
+  });
+
+  it('starts no CLI, with a screen or without, when the file with what the chat is told cannot be written', async () => {
+    const configDir = path.join(tempDir(), 'mcp');
+    const { start, records } = setup({}, tempDir(), { configDir });
+    fs.mkdirSync(configDir, { mode: 0o500 });
+    for (const screen of [null, { cols: 80, rows: 24 }]) {
+      await expect(start({ screen })).rejects.toThrow("the app could not write the files with this chat's instructions (permission denied).");
+    }
+    expect(records()).toEqual([]);
   });
 
   it('asks the user in manual mode and passes the answers back to the CLI', async () => {
@@ -1325,14 +1339,14 @@ describe('claude adapter', () => {
       mcp: MCP,
       saveImage: () => null,
     };
-    expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
-    expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
+    expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json', null)).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
+    expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json', null)).not.toContain('--fork-session');
   });
 
   it("refuses by itself what the company's rules forbid: a push, also of a coder, and Auto chosen on its screen", () => {
     const dir = tempDir();
     const o: StartOptions = { account: account('claude'), cwd: dir, model: 'sonnet', effort: null, permissionMode: 'manual', readOnly: false, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null };
-    const args = claudeArgs({ ...o, forbids: { push: true } }, SID, null);
+    const args = claudeArgs({ ...o, forbids: { push: true } }, SID, null, null);
     expect(args[args.indexOf('--disallowedTools') + 1]).toBe('Bash(git push:*),Bash(gh pr create:*)');
     const settings = JSON.parse(fs.readFileSync(writeSettings(dir, 'http://127.0.0.1:1', 'secret', null, false, true), 'utf8'));
     expect(settings).toMatchObject({ disableAutoMode: 'disable', permissions: { disableBypassPermissionsMode: 'disable' } });

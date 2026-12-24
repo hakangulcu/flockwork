@@ -273,9 +273,14 @@ describe('local model isolation and adapter', () => {
     chat.prompt('hi');
     await rec.waitFor((e) => e.type === 'turn_end');
     const startedRec = sc.records().find((r) => r.kind === 'start');
-    const promptIdx = startedRec.args.indexOf('--append-system-prompt');
-    expect(startedRec.args[promptIdx + 1]).toContain('SECRET_CODEWORD');
-    expect(startedRec.args[promptIdx + 1]).toContain('Truncated at 2,000 words');
+    // In a file that only the user can read, not in the arguments, which any program can list.
+    expect(startedRec.args.join(' ')).not.toMatch(/SECRET_CODEWORD|App instructions/);
+    const file = startedRec.args[startedRec.args.indexOf('--append-system-prompt-file') + 1];
+    const told = fs.readFileSync(file, 'utf8');
+    expect(told).toMatch(/^App instructions\.\n\nRepository instructions/);
+    expect(told).toContain('SECRET_CODEWORD');
+    expect(told).toContain('Truncated at 2,000 words');
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
 
   it('refuses plain http to hosts outside this Mac and the local network, and leaves existing ~/.claude-* untouched', () => {

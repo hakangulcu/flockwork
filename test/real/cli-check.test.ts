@@ -11,6 +11,7 @@ const SOURCE = path.resolve(import.meta.dirname, '../..');
 const CLAUDE_HELP = `Options:
   --allowedTools, --allowed-tools <tools...>
   --append-system-prompt <prompt>
+  --bare                  give context by --append-system-prompt[-file]
   --disallowedTools, --disallowed-tools <tools...>
   --effort <level>        (low, medium, high, xhigh, max)
   --fork-session          with --resume

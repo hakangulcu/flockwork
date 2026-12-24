@@ -23,7 +23,7 @@ import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
 import { GIT_FILE, readPlain } from '../plain-file.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
-import { claudeArgs, claudeConfigRoot, findTranscript, hasTranscript, type Json, num, ownPids, READER_SUBAGENT_HOOK } from './claude-common.js';
+import { claudeArgs, claudeConfigRoot, findTranscript, forStart, hasTranscript, type Json, num, ownPids, READER_SUBAGENT_HOOK, writeInstructions } from './claude-common.js';
 import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { expandHome, findCli, parseVersion, removeDir, runCommand } from './common.js';
 import { ENGINE_MARK, watchGroup } from './own-group.js';
@@ -561,15 +561,15 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
         forkSession: false,
       };
 
-      const dir = newDir();
+      const dir = forStart(newDir);
       const cleanup = () => removeDir(dir);
       try {
         const settingsFile = path.join(dir, 'settings.json');
-        writeFileSync(settingsFile, JSON.stringify(settingsObj), { mode: 0o600, flag: 'wx' });
+        forStart(() => writeFileSync(settingsFile, JSON.stringify(settingsObj), { mode: 0o600, flag: 'wx' }));
         const args = [
           ...commandArgs,
           ...STREAM_ARGS,
-          ...claudeArgs(startOptions, sessionId, null),
+          ...claudeArgs(startOptions, sessionId, null, forStart(() => writeInstructions(startOptions, dir))),
           ...(local.kind === 'ollama' ? ['--tools', OLLAMA_TOOLS] : []),
           '--setting-sources', 'user',
           '--settings', settingsFile,

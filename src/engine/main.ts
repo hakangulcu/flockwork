@@ -63,7 +63,7 @@ async function main(): Promise<void> {
 
   let adapters: Partial<Adapters> = {};
   try {
-    adapters = createAdapters({ claude: { configDir: path.join(dataDir, 'chat-configs') }, gemini: { configDir: path.join(dataDir, 'gemini-chats') } });
+    adapters = createAdapters({ claude: { configDir: path.join(dataDir, 'chat-configs') }, gemini: { configDir: path.join(dataDir, 'gemini-chats') }, local: { configDir: path.join(dataDir, 'local-chats') } });
   } catch (err) {
     log(`no providers: ${appError(err)}`);
   }
