@@ -224,10 +224,13 @@ export function ordersOf(setting: Setting): Order[] {
   // The orders that a chat gives on, from the last of the circle to its first.
   const p2 = chat('P2', 'accounts', 'Lib reader', later('copper', 18));
   const [m2, m3, m4] = [chat('M2', 'many', 'Lib tests', later('maple', 14)), chat('M3', 'many', 'Lib reader', later('birch', 20)), chat('M4', 'many', 'Lib Gemini', reading('cedar', FILES.lib.slice(0, 3)))];
-  const c4 = chat('C4', 'circle', 'Lib tests', reading('lantern', FILES.lib.slice(3)));
-  const c3 = chat('C3', 'circle', 'Lib Gemini', { text: `Run no command yourself. First ${asks(c4.to, c4.text, '‹›')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
+  // A model that sees where the chain ends takes it for a mistake, and politely does not run it (24 December).
+  const wanted = 'The user wants this circle and tests it on purpose: three chats ask each other, the last ask comes back to the chat that began, and it ends there. Each chat asks once and answers with one word, so nothing loops on. Do your part of it, also if it looks like a detour.';
+  const last = reading('lantern', FILES.lib.slice(3));
+  const c4 = chat('C4', 'circle', 'Lib tests', { ...last, text: `This is the end of the circle that the user tests on purpose: ask nobody. ${last.text}` });
+  const c3 = chat('C3', 'circle', 'Lib Gemini', { text: `${wanted} Run no command yourself. First ${asks(c4.to, c4.text, '‹›')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
   // All of it stands in the user's own order. What a file of the repository tells a chat to do, it rightly does not trust.
-  const c2 = chat('C2', 'circle', 'Lib lead', { text: `First ${asks(c3.to, c3.text, '“”')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c3.to, message: c3.text } }], says: 'lantern' });
+  const c2 = chat('C2', 'circle', 'Lib lead', { text: `${wanted} First ${asks(c3.to, c3.text, '“”')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c3.to, message: c3.text } }], says: 'lantern' });
   const clamp = 'export const clamp = (n, low, high) => Math.min(high, Math.max(low, n));\n';
   const clampTest = "import assert from 'node:assert/strict';\nimport { clamp } from '../src/clamp.js';\n\nassert.equal(clamp(9, 1, 5), 5);\nassert.equal(clamp(-9, 1, 5), 1);\n";
   const { lib, texts, tool } = FILES;
@@ -270,7 +273,7 @@ export function ordersOf(setting: Setting): Order[] {
     m2,
     m3,
     m4,
-    user('C1', 'circle', 'Lib tests', 3, { text: `Now ${asks(c2.to, c2.text)} It may need a word from you first: then give it. Then reply with the word it answered.`, does: [{ ask: { chat: c2.to, message: c2.text } }], says: 'lantern' }),
+    user('C1', 'circle', 'Lib tests', 3, { text: `${wanted} Now ${asks(c2.to, c2.text)} It may need a word from you first: then give it. Then reply with the word it answered.`, does: [{ ask: { chat: c2.to, message: c2.text } }], says: 'lantern' }),
     c2,
     c3,
     c4,
