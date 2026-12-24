@@ -12,6 +12,7 @@ import { DrawnRows } from './pty-screen.js';
 const LOOK_MS = 100;
 const GONE_MS = 1_000; // a CLI that is closed at a question ends within this after it took the question away
 const DRAWN_MS = 1_000; // a question is whole within this, and takes a key
+const ROW_MS = 5_000; // the row below a question is whole within this, also when many chats start at once
 const TAKES_MS = 5_000; // the CLI shows an arrow, or goes on after an Enter, within this
 
 // Both CLIs ask about the folder in words of their own, with a yes and a no below, each on a line of its own.
@@ -76,7 +77,8 @@ export class StartScreen {
   private answeredAt = 0;
   private went = false; // the question, after that
   private openedAt = 0; // when the question stood there first
-  private seenAt = 0; // and when it could be read last
+  private seenAt = 0; // when it could be read last
+  private nearAt = 0; // and when it last could be, but for the row below it
   private arrow: { from: number; to: number; at: number } | null = null; // pressed: the screen may not show it yet
 
   constructor(private readonly cli: StartCli) {
@@ -145,7 +147,7 @@ export class StartScreen {
     const trust = asksTrust(this.rows.lines());
     if (trust) this.trustAt = now;
     if ((trust || this.cli.asks()) && !this.pressed) this.keep();
-    if (trust && !this.open) this.openedAt = this.seenAt = now;
+    if (trust && !this.open) this.openedAt = this.seenAt = this.nearAt = now;
     if (!trust && this.answeredAt) this.went = true; // one that stands there from now on is another
     this.open = trust;
     const asks = trust ? this.answer(now) : this.another(now);
@@ -176,9 +178,11 @@ export class StartScreen {
     if (this.over) return this.told?.of === 'left' ? this.told : { of: 'screen' };
     const folder = this.cli.folder?.() ?? null;
     if (!folder) return { of: 'screen' };
-    const asked = folderAsked(this.rows.rows, folder);
+    const drawn = folderAsked(this.rows.rows, folder);
+    const asked = drawn === 'soon' ? null : drawn;
+    if (drawn) this.nearAt = now;
     if (asked) this.seenAt = now;
-    else if (now - this.seenAt < DRAWN_MS) return this.told;
+    else if (now - this.nearAt < DRAWN_MS && now - this.seenAt < ROW_MS) return this.told;
     if (!folder.given) {
       this.arrow = null;
       return { of: asked && !asked.other && !this.touched ? 'project' : 'screen' };

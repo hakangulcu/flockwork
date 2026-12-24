@@ -296,16 +296,20 @@ it('ends when he takes it back, when the project is removed, and when its folder
   expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(1);
 });
 
+const otherIn = (...of: Parameters<typeof folderAsked>) => {
+  const asked = folderAsked(...of);
+  return asked === 'soon' ? asked : asked?.other;
+};
 it('reads the question only as a whole: every path to its end, and one pointer', () => {
   const at = { repo: ['/Users/me/repos/lib'], cwd: ['/Users/me/work trees/lib/one-more'] };
   const claude = (repo: string[], cwd: string[], options = ['❯ No, exit', '  Yes, I trust this repository']) =>
     ['Trust this repository?', '', ...[...repo, 'Opened from', ...cwd].map((l) => `│ ${l}`), '', 'Files here can run code without asking. Learn', 'more', '', ...options, '', 'enter to confirm · esc to cancel'];
   const ok = { pointer: 0, yes: 1, other: null };
   expect(folderAsked(claude(at.repo, ['/Users/me/work', 'trees/lib/one', '-more']), at)).toEqual(ok);
-  expect(folderAsked(claude(at.repo, ['/Users/me/work trees/lib/one']), at)?.other).toBe('/Users/me/work trees/lib/one');
-  expect(folderAsked(claude(at.repo, ['/Users/me/work trees/lib/one-more', 'x']), at)?.other).toBeTruthy();
-  expect(folderAsked(claude(['/Users/me/repos/lib2'], at.cwd), at)?.other).toBe('/Users/me/repos/lib2');
-  expect(folderAsked(claude(at.cwd, at.repo), at)?.other).toBe(at.cwd[0]); // each in its own place
+  expect(otherIn(claude(at.repo, ['/Users/me/work trees/lib/one']), at)).toBe('/Users/me/work trees/lib/one');
+  expect(otherIn(claude(at.repo, ['/Users/me/work trees/lib/one-more', 'x']), at)).toBeTruthy();
+  expect(otherIn(claude(['/Users/me/repos/lib2'], at.cwd), at)).toBe('/Users/me/repos/lib2');
+  expect(otherIn(claude(at.cwd, at.repo), at)).toBe(at.cwd[0]); // each in its own place
   expect(folderAsked(claude(at.repo, at.cwd, ['❯ No, exit', '❯ Yes, I trust this repository']), at)).toBeNull();
   expect(folderAsked(claude(at.repo, at.cwd, ['  No, exit', '  Yes, I trust this repository']), at)).toBeNull();
   expect(folderAsked([...claude(at.repo, at.cwd), 'and one more thing'], at)).toBeNull();
@@ -320,7 +324,7 @@ it('knows the question as 2.1.357 draws it, at each width, and nothing that is o
   const folder = (at = lib, more = address) => [' Trust this folder?', ` ${at}`, ` ${runs}`, ` ${more}`, ...end('folder')];
   const own = { repo: [lib], cwd: [lib] };
   expect(folderAsked(folder(), own)).toEqual(ok);
-  expect(folderAsked(folder(`${lib}2`), own)?.other).toBe(`${lib}2`);
+  expect(otherIn(folder(`${lib}2`), own)).toBe(`${lib}2`);
   for (const more of ['Learn more: https://code.claude.com/docs/en/permission', `${address}/mcp`, 'Learn more: https://example.com', `${address} It starts hooks too.`]) expect(folderAsked(folder(lib, more), own), more).toBeNull();
 
   const run = '/Users/me/orchestrator-real-test-3';
@@ -329,17 +333,17 @@ it('knows the question as 2.1.357 draws it, at each width, and nothing that is o
   const small = { repo: [`${run}/repos/lib`], cwd: [`${run}/worktrees/small-library/one-more-function`] };
   expect(folderAsked(narrow(broken), small)).toEqual(ok);
   expect(folderAsked(narrow(broken, ''), small)).toBeNull(); // a path that breaks has the bar
-  expect(folderAsked(narrow([...broken, '-2']), small)?.other).toBe(`${small.cwd[0]}-2`);
-  expect(folderAsked(narrow(broken.slice(0, 3)), small)?.other).toBe('/Users/me/orchestrator-real-tes');
-  expect(folderAsked(narrow([broken[0]!, ...broken.slice(2)]), small)?.other).toBe(`${run}/repos/li`);
+  expect(otherIn(narrow([...broken, '-2']), small)).toBe(`${small.cwd[0]}-2`);
+  expect(otherIn(narrow(broken.slice(0, 3)), small)).toBe('/Users/me/orchestrator-real-tes');
+  expect(otherIn(narrow([broken[0]!, ...broken.slice(2)]), small)).toBe(`${run}/repos/li`);
 
   const tree = '/Users/me/run/worktrees/small-library/one-more-function';
   const wide = (repo: string, ...from: string[]) => [' Trust this repository?', ` ${repo}`, ...from.map((r) => ` ${r}`), ` ${runs} ${address}`, ...end('repository')];
   const at = { repo: [lib], cwd: [tree] };
   expect(folderAsked(wide(lib, `Opened from ${tree}`), at)).toEqual(ok);
-  expect(folderAsked(wide(lib, `Opened from ${tree}-2`), at)?.other).toBe(`${tree}-2`);
-  expect(folderAsked(wide(lib, `Opened from ${tree} and its hooks`), at)?.other).toBeTruthy();
-  expect(folderAsked(wide(tree, `Opened from ${lib}`), at)?.other).toBe(tree); // each in its own place
+  expect(otherIn(wide(lib, `Opened from ${tree}-2`), at)).toBe(`${tree}-2`);
+  expect(otherIn(wide(lib, `Opened from ${tree} and its hooks`), at)).toBeTruthy();
+  expect(otherIn(wide(tree, `Opened from ${lib}`), at)).toBe(tree); // each in its own place
   expect(folderAsked(wide(lib, `Opened by ${tree}`), at)).toBeNull();
   expect(folderAsked(wide(lib, tree), at)).toBeNull();
 
@@ -347,7 +351,49 @@ it('knows the question as 2.1.357 draws it, at each width, and nothing that is o
   const odd = { repo: ['/Users/me/Opened from /lib'], cwd: ['/Users/me/trees/Opened from here'] };
   expect(folderAsked(wide(odd.repo[0]!, `Opened from ${odd.cwd[0]}`), odd)).toEqual(ok);
   expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from here']), odd)).toEqual(ok);
-  expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from there']), odd)?.other).toBe('/Users/me/trees/Opened from there');
+  expect(otherIn(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from there']), odd)).toBe('/Users/me/trees/Opened from there');
+});
+
+it('knows agy\'s question with the status row of 1.6.3 below it and without, and with nothing else there', () => {
+  const at = { repo: ['/Users/me/lib'], cwd: ['/Users/me/worktrees/lib/one-more'] };
+  const row = (text: string) => text.padStart(110);
+  const status = row('auto · Orchestrator · Gemini Neon · xhigh');
+  const agy = (...below: string[]) =>
+    ['Accessing workspace:', '', at.cwd[0]!, '', 'Do you trust the contents of this project?', '', 'Antigravity CLI requires permission to read, edit, and execute files here.', '', '> Yes, I trust this folder', '  No, exit', '', '  ↑/↓ Navigate · enter Confirm', ...below];
+  const ok = { pointer: 0, yes: 0, other: null };
+  for (const below of ['', 'auto · Orchestrator · Gemini Neon · xhigh', 'Orchestrator · Gemini Neon · xhigh', 'plan · Claude Opus 5.5 · high', 'Gemini 3.8 Flash · low']) expect(folderAsked(agy(row(below)), at), below).toEqual(ok);
+  // One other row may be one that is not whole yet. It is no question that can be answered.
+  const others = ['Orchestrator (Neon)', 'plan · Orchestrator (Neon)', 'and one more thing', 'auto · Gemini Neon', 'auto · Gemini Neon · enormous', 'auto · Hooks of this folder run · xhigh', 'auto · Two · parts · Gemini Neon · xhigh', 'auto · Gemini Neon · xhigh · hooks run'];
+  for (const other of others) expect(folderAsked(agy(row(other)), at), other).toBe('soon');
+  expect(otherIn(agy(status), { ...at, cwd: at.repo })).toBe(at.cwd[0]);
+  expect(folderAsked(agy(status, status), at)).toBeNull();
+  expect(folderAsked(agy(status, 'and one more thing'), at)).toBeNull();
+  expect(folderAsked([status, ...agy()], at)).toBeNull();
+  expect(folderAsked([...agy().slice(0, -1), status, agy().at(-1)!], at)).toBeNull();
+  const claude = ['Trust this folder?', at.cwd[0]!, 'Files here can run code without asking. Learn more', '❯ No, exit', '  Yes, I trust this folder', 'enter to confirm · esc to cancel'];
+  expect(folderAsked(claude, at)).toEqual({ pointer: 0, yes: 1, other: null });
+  for (const below of [status, others[0]!]) expect(folderAsked([...claude, below], at)).toBeNull(); // only agy has it
+});
+
+it('waits for a status row of agy that is not whole yet, and presses nothing before it is', async () => {
+  await boot({ trust: true, statusMs: 3_000 });
+  const id = await project('Phone app');
+  await press(id);
+  await open('A', id, 'Gemini');
+  await started('A');
+  expect(everAsked('A')).toBe(false);
+  expect(records().map((r) => r.kind).filter((k) => ['status', 'keys', 'trusted'].includes(k)).slice(0, 3)).toEqual(['status', 'keys', 'trusted']);
+});
+
+it('leaves the question to the user when that row never gets whole', async () => {
+  await boot({ trust: true, statusMs: 60_000 });
+  const id = await project('Phone app');
+  await press(id);
+  await open('A', id, 'Gemini');
+  await asks('A');
+  expect(h.chat('A').screenWaits).toContain('It asks in words that the app does not know.');
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
 });
 
 /* ---------- before he said so ---------- */
