@@ -200,10 +200,13 @@ export function footOf(f: Facts, now: number): Foot {
     return c ? [[to(t.taskId), `: your ${c === 1 ? 'comment is' : `${c} comments are`} not sent.`]] : [];
   });
   const goes = 'Each branch goes to the remote';
-  const never = `${product} never started with ${n === 1 ? 'it' : `these ${n} together`}.`;
+  const these = n === 1 ? 'it' : `these ${n}`;
+  // A merge brings the other script into the base, and he may have looked only at the switches.
+  const other = mix.run?.confirm?.was ? `${literal(mix.run.command ?? '')} runs something else with ${these}.` : '';
+  const never = other || `${product} never started with ${these}${n === 1 ? '' : ' together'}.`;
   return foot(n === 1 ? `${cut(f.name(go[0]!.taskId), 40)} fits with ${mix.base}` : `These ${n} fit together with ${mix.base}`, {
     lines: [...(stop && stuck ? [why(stop.taskId, stop.why)] : []), ...failed, ...unsent].slice(0, 4),
-    quiet: push ? (mix.ran ? `Git found no conflict. ${goes}, and nothing is merged.` : `${goes}. ${never}`) : `Git found no conflict. ${mix.ran ? 'Whether it works is for you to see.' : never}`,
+    quiet: push ? (mix.ran && !other ? `Git found no conflict. ${goes}, and nothing is merged.` : `${goes}. ${never}`) : `Git found no conflict. ${mix.ran && !other ? 'Whether it works is for you to see.' : never}`,
     act: {
       does: 'merge',
       label: push ? (n === 1 ? 'Push its branch' : `Push ${n} branches`) : n === 1 ? `Merge into ${mix.base}` : `Merge ${n} into ${mix.base}`,

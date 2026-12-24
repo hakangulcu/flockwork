@@ -15,7 +15,7 @@ export const demoOutput = (product: string) => `> ${product}@1.4.0 dev
 2:12:41 PM [vite] (client) hmr update /src/product/Related.tsx
 2:14:02 PM [vite] (client) page reload src/search/Results.tsx`;
 const RIVALS = ['dark', 'cart']; // in the shop of switches-day.ts these two changed the same lines
-const OFF: MixRun = { command: 'npm run dev', offer: { command: 'npm run dev', runs: 'vite', unclear: false, file: 'package.json' }, confirm: null, is: 'off', at: null, address: null, behind: false, since: null, code: null, why: null, last: '' };
+export const OFF: MixRun = { command: 'npm run dev', offer: { command: 'npm run dev', runs: 'vite', unclear: false, file: 'package.json' }, confirm: null, is: 'off', at: null, address: null, behind: false, since: null, code: null, why: null, last: '' };
 const FILE = 'src/cart/Cart.tsx';
 
 export function demoMix(projectId: Id, all: readonly Task[], now: string): MixState {

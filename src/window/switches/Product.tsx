@@ -36,12 +36,12 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
   const [blind, setBlind] = useState(''); // the command that he gave and that the engine knows no script for
   const [out, setOut] = useState(false);
   const projectId = mix.projectId;
-  const button = (label: string, onPress: () => void, off = busy) => (
-    <RequestButton key={label} requestKey={`mix:${projectId}:${label}`} disabled={off} onPress={onPress}>
+  const button = (label: string, onPress: () => void, off: boolean, of = '') => (
+    <RequestButton key={label} requestKey={`mix:${projectId}:${label}:${of}`} disabled={off} onPress={onPress}>
       {label}
     </RequestButton>
   );
-  const start = (label: string) => button(label, () => void act({ type: 'start_mix', projectId }));
+  const start = (label: string) => button(label, () => void act({ type: 'start_mix', projectId }), busy, `${run.command}:${mix.commit}`); // it runs what lies there now
   const stop = button('Stop', () => void act({ type: 'stop_mix', projectId }), false); // also while a start is on its way
   const items: MenuItem[] = [
     { label: 'Change how it starts…', disabled: !run.command, onPick: () => setChanging(true) },
