@@ -220,15 +220,17 @@ function Merge(p: EndProps) {
 }
 
 // To the open pull request, to the dialog that opens one, or to GitHub's page that starts one: always the same button, so that the
-// keyboard stays on it when GitHub's answer comes. Until then the way to GitHub's page is there.
+// keyboard stays on it when GitHub's answer comes. Until then the way to GitHub's page is there. It is not the first thing to do
+// while he has comments that are not sent.
 function PullButton({ t, run, pulling: { pull, plan, waits, setAsking }, claim }: EndProps & { claim: string }) {
+  const comments = useComments(t.id).all.length;
   const is = pull ? 'open' : plan ? 'plan' : 'page';
   const go = () => {
     if (!pull && plan) setAsking({ ...plan, text: [plan.text, claim].filter(Boolean).join('\n\n') });
     else void run({ type: 'open_in', of: { taskId: t.id }, what: 'github' }).catch(() => {});
   };
   return (
-    <RequestButton requestKey={`${t.id}:pull:${is}`} kind={waits && !pull ? 'text' : 'filled'} title={pull ? `${pull.repo}#${pull.number}` : plan ? undefined : "GitHub's page where a pull request starts"} onPress={go}>
+    <RequestButton requestKey={`${t.id}:pull:${is}`} kind={comments || (waits && !pull) ? 'text' : 'filled'} title={pull ? `${pull.repo}#${pull.number}` : plan ? undefined : "GitHub's page where a pull request starts"} onPress={go}>
       {{ open: 'Open on GitHub', plan: 'Open pull request…', page: 'Compare on GitHub' }[is]}
     </RequestButton>
   );
@@ -297,7 +299,7 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
           if (!e.repeat) send();
         }}
       />
-      <Button type="submit" kind={along && (merging.m?.step === 'ready' || merging.m?.step === 'waits') ? 'filled' : 'text'} disabled={off} title={`To ${to.name}`}>
+      <Button type="submit" kind={along && ['ready', 'waits', 'pushed'].includes(merging.m?.step ?? '') ? 'filled' : 'text'} disabled={off} title={`To ${to.name}`}>
         <span className="t-to" data-along={along || undefined}>{sending ? 'Sending…' : `${along ? `Send ${countOf(along)}` : fresh || inBase ? 'Send' : 'Send back'} to ${to.name}`}</span>
       </Button>
     </form>

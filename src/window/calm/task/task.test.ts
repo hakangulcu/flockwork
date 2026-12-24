@@ -97,7 +97,7 @@ it('shows no button while another chat is at it, says who and what he can do, an
   const drawn = (m: Partial<MergeState>, reviewer: Partial<Chat> = {}, task: Partial<Task> = {}) => {
     merging.m = { ...base, ...m };
     const model = new Model({ ...state.app!, tasks: [t], chats: [{ ...a, ...reviewer }, b, c] }, {}, new Set(), now, state.answered);
-    const end = renderToStaticMarkup(createElement(End, { model, run, t: { ...t, ...task }, lead: b, merging, pulling: {}, finishing: {}, summary: null, onChat: () => {} } as unknown as EndProps));
+    const end = renderToStaticMarkup(createElement(End, { model, run, t: { ...t, ...task }, lead: b, merging, pulling: { mine: true, pull: { repo: 'me/app', number: 7 } }, finishing: {}, summary: null, onChat: () => {} } as unknown as EndProps));
     const box = renderToStaticMarkup(createElement(MergeBox, { model, t: { ...t, ...task }, coder: undefined, run, same: [], onChat: () => {} }));
     return [words(end), words(box), end] as const;
   };
@@ -138,6 +138,10 @@ it('shows no button while another chat is at it, says who and what he can do, an
   setDraft('task:comments:t', [{ ...commentOn(rows, picked(rows, 0, 0), { path: 'a.ts', from: null }, { head: 'h', base: 'b' }), id: '1', text: 'Why?' }]);
   expect(button(ready(), 'Merge into main')).toMatch(/^(?!.*(filled| disabled=))./);
   expect(button(ready(), 'Send 1 comment to Boss')).toMatch(/^(?=.*filled)(?!.* disabled=)/);
+  const pushed = drawn({ step: 'pushed', way: 'push', link: 'x' })[2];
+  expect(button(pushed, 'Open on GitHub')).toMatch(/^(?!.*(filled| disabled=))./);
+  expect(button(pushed, 'Send 1 comment to Boss')).toMatch(/^(?=.*filled)(?!.* disabled=)/);
   setDraft('task:comments:t', null);
+  expect(button(drawn({ step: 'pushed', way: 'push', link: 'x' })[2], 'Open on GitHub')).toContain('filled');
   expect(drawn({ step: 'landed' })[2]).toContain('More to change?');
 });
