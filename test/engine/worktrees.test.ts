@@ -283,6 +283,9 @@ describe('what Finish also finds', () => {
     git(t.path, ...allow, 'submodule', '--quiet', 'update', '--init');
     expect(await found()).toEqual([]);
 
+    writeFileSync(path.join(lib, 'half.txt'), 'work\n'); // not committed there
+    expect(await found()).toEqual(['lib', 'lib/half.txt']);
+    rmSync(path.join(lib, 'half.txt'));
     git(lib, 'checkout', '-q', '-B', 'main', 'origin/main');
     commit(lib, 'fix.txt');
     const made = git(lib, 'rev-parse', 'HEAD');

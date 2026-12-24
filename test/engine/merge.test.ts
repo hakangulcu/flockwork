@@ -266,6 +266,9 @@ describe('without a remote', () => {
     await start('x');
     git(t.worktreePath, ...allow, 'submodule', '--quiet', 'update', '--init');
     const inTask = path.join(t.worktreePath, 'lib');
+    write(inTask, 'half.txt', 'work\n'); // not committed there
+    expect((await mergeState(t)).blocker).toMatchObject({ text: 'the worktree has uncommitted changes', items: ['lib'] });
+    rmSync(path.join(inTask, 'half.txt'));
     commit(inTask, 'fix.txt');
     git(t.worktreePath, 'commit', '-q', '-am', 'bump lib');
     const made = at('HEAD', inTask);

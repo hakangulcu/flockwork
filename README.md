@@ -96,7 +96,7 @@ To update: `git pull && npm install && npm run open`. It builds the app, opens i
 
 All of it stays on your Mac. Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal.
 
-Before you press **Trust** for a project, nothing of its repository runs. **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
+Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
 
 ## Docs
 
