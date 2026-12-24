@@ -178,6 +178,7 @@ export function buildInstructions(i: InstructionsInput): string {
         ? `You answer for the code in this task: you write it yourself or through your own subagents, in the task's worktree${i.task.branch ? ` on branch ${i.task.branch}` : ''}. ` +
           'Any subagent you start works in this same worktree and on this same branch: it makes no new worktree and checks out no other branch. ' +
           'This wins over personal instructions (CLAUDE.md, AGENTS.md) that send coding to implementer agents in worktrees of their own or have them open pull requests. ' +
+          'In a folder below `_mixes` the user tries several tasks together: write nothing there. ' +
           LAST_CHECK
         : `${i.coder ? `"${i.coder.name}" answers for the code in this task.` : 'No chat answers for the code in this task yet.'} ` +
           'Your edit tools are off, in your subagents too: you read and report. Code changes go to the coder with ask, or to a new task with new_task. ' +

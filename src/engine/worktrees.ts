@@ -329,9 +329,11 @@ export async function repoKey(repoPath: string): Promise<string> {
 // in <root>/<project>/<task>. A taken branch or folder gets a numeric suffix. A missing base throws before
 // anything is made, and a failure after that takes back what this call made. One at a time per repository, whatever
 // projects are in it: a name found free stays free.
-export async function makeWorktree(spec: WorktreeSpec): Promise<MadeWorktree> {
-  const key = await repoKey(spec.repoPath);
-  const run = (making.get(key) ?? Promise.resolve()).then(() => makeNext(spec));
+export const makeWorktree = (spec: WorktreeSpec): Promise<MadeWorktree> => oneAtATime(spec.repoPath, () => makeNext(spec));
+
+async function oneAtATime<T>(repo: string, make: () => Promise<T>): Promise<T> {
+  const key = await repoKey(repo);
+  const run = (making.get(key) ?? Promise.resolve()).then(make);
   const settled = run.catch(() => {}).then(() => {
     if (making.get(key) === settled) making.delete(key);
   });
@@ -435,6 +437,33 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   }
   throw new Error(`No free branch name for ${prefix}${name}.`);
 }
+
+// Where the mixes lie (mix.ts), beside the folders of the projects: no project's folder has this name (slug.ts).
+export const mixesIn = (root: string): string => path.join(root, '_mixes');
+
+// Makes the folder of a project's mix at this commit, on no branch.
+export const makeMixFolder = (spec: { repoPath: string; projectName: string; commit: string; root: string; signal?: AbortSignal }): Promise<string> =>
+  oneAtATime(spec.repoPath, async () => {
+    const { repoPath: repo, commit, root, signal } = spec;
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    closeToOthers(root);
+    mkdirSync(mixesIn(root), { recursive: true });
+    const known = (await listWorktrees(repo)).map((w) => w.path);
+    for (let n = 1; n < 1000; n++) {
+      const where = path.join(mixesIn(root), slug(spec.projectName) + (n === 1 ? '' : `-${n}`));
+      if (existsSync(where) || known.includes(realParent(where))) continue;
+      signal?.throwIfAborted();
+      mkdirSync(where);
+      const r = await git(repo, ['worktree', 'add', '--quiet', '--detach', where, commit], { limitMs: GIT_LIMITS.write, signal });
+      // It is whole before a hook of the repository runs, which can fail: then git's own mark that it is being made is gone.
+      const own = r.ok || r.timedOut || signal?.aborted ? null : ownGitDir(where);
+      if (r.ok || (own && !existsSync(path.join(own, 'locked')) && !existsSync(path.join(own, 'index.lock')) && (await git(where, ['diff-index', '--quiet', commit])).ok)) return where;
+      await rm(where, { recursive: true, force: true, maxRetries: 3 });
+      await git(repo, ['worktree', 'remove', '--force', '--force', where]); // only its entry is left
+      throw new Error(`Making the folder ${r.timedOut ? r.err : `failed: ${r.err.split('\n').slice(-3).join(' ')}`}. Nothing was left behind.`);
+    }
+    throw new Error(`No free name for a folder in ${mixesIn(root)}.`);
+  });
 
 // Copies the project's files (paths relative to the repository) into a new worktree, and remembers a hash of
 // every file copied, so Finish knows an unchanged copy from work. Returns log lines.
@@ -898,7 +927,7 @@ export async function landed(repo: string, head: string, base: string, limitMs =
 }
 
 // Files in `entries` written since `since`, so after the user saw the list; caches do not count.
-function writtenSince(wt: string, entries: string[], skip: string[], since: number): string[] {
+export function writtenSince(wt: string, entries: string[], skip: string[], since: number): string[] {
   const found: string[] = [];
   const look = (p: string) => {
     const st: Stats | undefined = lstatSync(p, { throwIfNoEntry: false });
