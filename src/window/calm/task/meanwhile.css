@@ -1,0 +1,19 @@
+/* what others did meanwhile at the same files: the lines in the end, the section (Meanwhile.tsx), and the box that tells the
+   implementer (TellOf.tsx) */
+.t-mean[data-quiet]{color:var(--c-ink2);font:var(--c-small)}
+.t-tests.t-mean span{white-space:normal;text-wrap:pretty}
+.t-mean span,.c-side .t-mean-in{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+.t-tests.t-mean:hover span,.c-side .t-mean-in:hover{text-decoration-color:currentColor}
+.c-side .t-mean-in{display:inline;color:inherit;font:inherit;text-align:left}
+.t-meanwhile{scroll-margin-top:14px}
+.t-meanwhile .c-row b{font-weight:500;color:var(--c-ink)}.t-meanwhile .c-row p+p{margin-top:2px}
+.t-when{margin-top:8px}
+.t-shares ul{margin:0;padding:0;list-style:none}.t-shares>.t-hub{margin-bottom:8px}
+.t-shares li{padding:1px 0}.t-shares li>code{color:var(--c-ink2);overflow-wrap:anywhere}
+.t-shares li>code~span{margin-left:10px;color:var(--c-ink2);font:var(--c-small)}.t-shares li>[data-bad]{color:var(--c-ink)}
+.t-ways{display:flex;flex-wrap:wrap;gap:0 16px}
+/* its field stands in the foot, always in sight: a letter typed there scrolls nothing away */
+dialog.ui-dialog.t-tell{scroll-padding-bottom:0}
+.t-tell .t-said{max-height:none;margin-bottom:14px;overflow:visible}
+.t-tell textarea{display:block;width:100%;max-height:132px;margin-top:4px;padding:6px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:var(--c-words);resize:none;field-sizing:content}
+.t-tell textarea:focus{outline:0;border-color:var(--c-ink3)}.t-tell textarea::placeholder{color:var(--c-ink3)}
