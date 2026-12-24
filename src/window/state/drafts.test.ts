@@ -68,6 +68,17 @@ it('a draft stays until the engine has taken it, and what he writes meanwhile is
   expect([w.field('composer:a'), kept()]).toEqual(['', undefined]);
 });
 
+it('words that went out from a field that stayed go, but not what he has written there since', async () => {
+  const w = await open();
+  const sent = { 'pull:title': 'A title', 'pull:text': '' };
+  w.setDraft('pull:title', 'A title');
+  w.forgetSent(sent);
+  expect(w.field('pull:title')).toBe('');
+  w.setDraft('pull:title', 'A better title');
+  w.forgetSent(sent);
+  expect(w.field('pull:title')).toBe('A better title');
+});
+
 it('typing writes at most once a second, and the last words are written', async () => {
   const w = await open();
   for (let i = 1; i <= 50; i++) {

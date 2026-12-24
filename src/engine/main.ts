@@ -82,6 +82,7 @@ async function main(): Promise<void> {
     rescanAccounts: (hidden) => loadAccountEntries(dataDir, home, process.env.PATH ?? '', hidden),
     accountsFile: path.join(dataDir, 'accounts.json'),
     programs: process.platform === 'darwin' ? macPrograms(home) : undefined,
+    gh: { command: 'gh' },
     grokFile: path.join(dataDir, 'grok.json'),
     codexFile: path.join(dataDir, 'codex.json'),
   });

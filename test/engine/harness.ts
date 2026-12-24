@@ -474,6 +474,7 @@ export async function startHarness(
     loopMessages?: number;
     mergeLook?: EngineOptions['mergeLook'];
     programs?: EngineOptions['programs']; // without it nothing can be opened
+    gh?: EngineOptions['gh']; // a fake one: without it GitHub is never asked
     sameWorkMs?: number;
     log?: (line: string) => void;
     now?: () => number;
@@ -542,6 +543,7 @@ export async function startHarness(
     loopMessages: opts.loopMessages,
     mergeLook: opts.mergeLook,
     programs: opts.programs,
+    gh: opts.gh,
     sameWorkMs: opts.sameWorkMs,
     log: opts.log,
     now: opts.now,

@@ -9,6 +9,7 @@ Reference for running Flockwork, managing accounts and limits, checking where da
 - git, for tasks (each task has its own git branch and worktree).
 - Claude Code (`claude`), installed and signed in. Install it as Anthropic's "Set up Claude Code" page says, then run `claude` in a terminal and type `/login`. Tested with Claude Code `2.1.352` to `2.1.354`, `2.1.357` and `2.1.358`; other versions usually work, and Settings tells you when yours is not a tested one.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`. Tested with `agy` `1.6.0` to `1.6.4`.
+- Optional: GitHub's command line tool (`gh`), signed in with `gh auth login`, to open a task's pull request in the app. Tested with `gh` `2.107.0`.
 
 The app never installs or updates a CLI for you, never asks for, reads, stores or logs passwords, tokens or one-time codes, and never handles billing. **Sign in** and **Sign out** in Settings run your own `claude` or `agy` CLI directly in a terminal of its own.
 
@@ -91,6 +92,7 @@ On a fresh start the window lists the chats that are open on this Mac by folder,
 - **Your own CLIs, no telemetry.** Each chat is your own CLI (`claude` or `agy`), running as you, talking directly to its provider with your own account. Flockwork sends nothing anywhere else and collects no telemetry.
 - **MCP tools on `127.0.0.1`.** Each chat, except those on a local model, receives the app's tools (`list_chats`, `ask`, `ask_many`, `tell`, `interrupt`, `open_chat`, `new_task`, `need_user`) from the local engine as an MCP server on `127.0.0.1`.
 - **Git remote polling.** For open tasks with unmerged work in projects that you trust, the app asks the project's remote, using your own `git`, where the base branch stands and fetches it when it moves: every 5 minutes, every minute while a chat waits for a merge, and less often when the remote does not answer. It uses git only, never GitHub's API, and never prompts for a password.
+- **GitHub.** While a task with a branch on GitHub is open at the right, the app asks GitHub through your own `gh` whether that branch has a pull request: when you open the task, after a push and when you come back to the window, at most once a minute for the same commit, and again when you press **Open pull request**. It sends a title and a text only with that press. `gh` keeps the login: the app never asks it for the token.
 - **Your own CLI setup stays active.** Chats load your setup just like terminal chats: your `CLAUDE.md` files, agents, skills, hooks and MCP servers, and `agy`'s own settings. Claude chats on a screen add hooks and a status line via `--settings` for that process only, reporting to the engine on `127.0.0.1`; your own hooks and status line keep running. Gemini chats on a screen load the app's tools and rules as an `agy` plugin and per-process settings in a temporary chat folder.
 
 ## What it leaves behind, and how to remove it

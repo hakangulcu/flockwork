@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 66;
+export const PROTOCOL_VERSION = 67;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -293,6 +293,40 @@ export interface Task {
   // The chats that are still at its work while its coder rests (MergeState.waitsFor): it is not ready to merge. Not kept on
   // disk. Missing: none.
   waitsFor?: Id[];
+  // The pull request of its branch when GitHub last answered: the open one, or the one that brought all of it into the base. Null
+  // or missing: none, or not asked yet.
+  pull?: PullRequest | null;
+}
+
+// On github.com. repo: "owner/name", where it is open.
+export interface PullRequest {
+  repo: string;
+  number: number;
+  merged?: string; // the commit of the branch that it brought into the base
+}
+
+// What the app would open for a pushed branch. All of it but the words goes back with open_pull: only what he saw is opened.
+export interface PullPlan {
+  repo: string; // "owner/name"
+  branch: string;
+  base: string;
+  head: string; // the branch's commit on the remote
+  account: string; // the GitHub account that `gh` is signed in with
+  public: boolean; // everybody can read it
+}
+
+// The pull request of a task's pushed branch, as GitHub says it.
+export interface PullState {
+  pull: PullRequest | null; // as Task.pull; when GitHub did not answer, the one that it named last
+  sure: boolean; // GitHub answered, in the last minute
+  plan: (PullPlan & { title: string; text: string }) | null; // there is none and the app can open one, with these words to begin with
+  why: string | null; // why the app cannot, where the user can do something about it
+}
+
+// What open_pull ends with. mine: true: it was opened with these words. False: it was open before, and nothing was sent. Null: an
+// earlier request for it had no clear end, or had other words.
+export interface PullOpened extends PullState {
+  mine: boolean | null;
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -365,7 +399,7 @@ export interface MergeChanges {
 }
 
 // Where the user can open the folder of a task or a chat, or a task's changed file: what the engine found on this Mac.
-export type OpenIn = 'editor' | 'finder' | 'terminal' | 'github'; // github: the page of the pushed branch
+export type OpenIn = 'editor' | 'finder' | 'terminal' | 'github'; // github: the page of the branch's pull request, else of the pushed branch
 export interface OpenWith {
   editors: { id: string; name: string }[];
   terminals: { id: string; name: string }[];
@@ -1216,7 +1250,12 @@ export type WindowCommandBody =
   // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
   // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
   | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number } }
-  | { type: 'get_link'; taskId: Id } // the page of its pushed branch, as MergeState.link, also of a done task. Reply data: string or null
+  | { type: 'get_link'; taskId: Id } // the page that open_in 'github' opens, also of a done task. Reply data: string or null
+  // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
+  | { type: 'get_pull'; taskId: Id }
+  // Only the user gives it, in the window. Refused when something is not as the plan says any more. One that is open or merged
+  // already is the answer, and no second one is opened. Reply data: PullOpened.
+  | { type: 'open_pull'; taskId: Id; plan: PullPlan; title: string; text: string }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree

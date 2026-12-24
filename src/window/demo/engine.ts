@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { heard } from '../../shared/says';
@@ -132,6 +132,12 @@ export class DemoEngine implements Connection {
           ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/agent/prompt.ts'] }
           : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : this.data.ready?.includes(t.id) === false ? 'empty' : 'ready', behind: !t.merged };
     return this.merges.get(taskId) ?? { ...first, ...this.data.merges?.[taskId] };
+  }
+  private pull(taskId: Id): PullState {
+    const t = this.app.tasks.find((k) => k.id === taskId)!;
+    const m = this.merge(taskId);
+    const words = { title: t.name, text: demoChanges(m.branch).commits.toReversed().map((c) => `- ${c}`).join('\n') };
+    return { pull: t.pull ?? null, sure: true, plan: t.pull || !m.link ? null : { repo: 'demo/app', branch: m.branch, base: t.baseBranch, head: m.at.head, account: 'demo', public: true, ...words }, why: null };
   }
   private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {
     const next = { ...this.merge(taskId), ...patch };
@@ -449,8 +455,20 @@ export class DemoEngine implements Connection {
         return demoDiff(this.merge(body.taskId).branch, body.path);
       case 'open_in':
         throw new Error('This is the demo: nothing opens from here.');
-      case 'get_link':
-        return this.app.tasks.find((t) => t.id === body.taskId)?.branch ? this.merge(body.taskId).link : null;
+      case 'get_link': {
+        const t = this.app.tasks.find((t) => t.id === body.taskId);
+        return t?.pull ? `https://github.com/${t.pull.repo}/pull/${t.pull.number}` : t?.branch ? this.merge(body.taskId).link : null;
+      }
+      case 'get_pull':
+        return this.pull(body.taskId);
+      case 'open_pull': {
+        const m = this.merge(body.taskId);
+        const t = this.app.tasks.find((k) => k.id === body.taskId)!;
+        const pull = t.pull ?? { repo: body.plan.repo, number: 128 };
+        this.emit({ type: 'task', task: { ...t, pull } });
+        this.merged(body.taskId, m, `Opened pull request #${pull.number}.`);
+        return { ...this.pull(body.taskId), mine: true };
+      }
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);
