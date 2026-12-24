@@ -36,10 +36,10 @@ export class SayingsIn {
       // What tools gave back and thoughts are no sayings, and can be long.
       lines: db.prepare(`SELECT seq, at, CASE WHEN item LIKE '{"type":"tool_result"%' OR item LIKE '{"type":"thinking"%' THEN NULL ELSE item END AS item FROM transcript WHERE chat_id = ? AND seq > ? AND at >= ? ORDER BY seq LIMIT ${PAGE}`),
       line: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?'),
-      between: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND at >= ? AND at <= ? AND item NOT LIKE '{\"type\":\"thinking\"%' ORDER BY seq LIMIT 400"),
+      between: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? AND item NOT LIKE '{\"type\":\"thinking\"%' ORDER BY seq LIMIT 400"),
       before: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 100'),
       answers: db.prepare("SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND json_extract(data, '$.kind') = 'answer'"),
-      last: db.prepare('SELECT seq FROM transcript WHERE chat_id = ? AND at <= ? ORDER BY seq DESC LIMIT 1'),
+      time: db.prepare('SELECT seq, at FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1'),
       result: db.prepare(`SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq BETWEEN ? AND ? AND item LIKE '{"type":"tool_result"%'`),
       sent: db.prepare(`SELECT data FROM messages WHERE ${FROM} = ? AND ${AT} >= ? ORDER BY ${AT}, seq`),
       agentOf: db.prepare(`SELECT json_extract(item, '$.agentId') AS id FROM transcript WHERE chat_id = ? AND ${AGENT} AND json_extract(item, '$.callId') = ? AND json_extract(item, '$.agentId') IS NOT NULL LIMIT 1`),
@@ -98,7 +98,8 @@ export class SayingsIn {
 
   // Of any kind, also what a tool gave back.
   *between(chatId: Id, from: IsoTime, to: IsoTime): Generator<TranscriptEvent> {
-    for (const r of this.sql.between.all(chatId, from, to) as Row[]) {
+    for (const r of this.sql.between.iterate(chatId, this.lastUpTo(chatId, from)) as Iterable<Row>) {
+      if (String(r.at) > to) return;
       const e = this.event(chatId, r);
       if (e) yield e;
     }
@@ -108,9 +109,15 @@ export class SayingsIn {
     return Number((this.sql.answers.get(chatId) as Row).n);
   }
 
-  // The last line up to that time; 0: none.
+  // The last line up to that time; 0: none. The lines stand in the order of their times, so few of them are looked at.
   lastUpTo(chatId: Id, at: IsoTime): number {
-    return Number((this.sql.last.get(chatId, at) as Row | undefined)?.seq ?? 0);
+    let [low, high] = [0, this.store.lastSeq(chatId)];
+    while (low < high) {
+      const r = this.sql.time.get(chatId, Math.ceil((low + high) / 2)) as Row | undefined;
+      if (r && String(r.at) > at) high = Number(r.seq) - 1;
+      else low = Math.ceil((low + high) / 2);
+    }
+    return Number((this.sql.time.get(chatId, low) as Row | undefined)?.seq ?? 0);
   }
 
   // The messages of a chat, 'user' or 'app' since then, oldest first.
