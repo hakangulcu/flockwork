@@ -1,0 +1,14 @@
+{
+  "name": "starporch",
+  "version": "2.1.0",
+  "private": true,
+  "description": "A star map: what stands in the sky above you tonight.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "test": "node --test",
+    "night": "node sim/night.js"
+  }
+}
