@@ -253,6 +253,7 @@ export interface Effective {
   effort: Effort | null;
   localFirst: boolean;
   askOutside: boolean;
+  switches: boolean;
   maxChatAgeMinutes: number | null;
   handover: LimitHandoverRule | null;
 }
@@ -263,7 +264,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     projectId ? rules.find((r) => r.scope.level === 'project' && r.scope.projectId === projectId) : undefined,
     taskId ? rules.find((r) => r.scope.level === 'task' && r.scope.taskId === taskId) : undefined,
   ];
-  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, askOutside: false, maxChatAgeMinutes: null, handover: null };
+  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, askOutside: false, switches: true, maxChatAgeMinutes: null, handover: null };
   for (const r of chain) {
     if (!r) continue;
     const level = r.scope.level;
@@ -274,6 +275,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     out.effort = r.defaults.effort ?? out.effort;
     if (r.localFirst != null) out.localFirst = r.localFirst;
     if (r.askOutside != null) out.askOutside = r.askOutside;
+    if (r.switches != null) out.switches = r.switches;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
     if (r.handover != null) out.handover = r.handover;
   }

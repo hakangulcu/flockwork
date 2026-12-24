@@ -37,11 +37,11 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 
 ![All projects: Mosstrail, Suppershelf, Starporch and Joglark side by side, 15 chats and 66 agents at work; in Joglark a chat waits for an answer](docs/flock-projects.png)
 
-**Home** collects what needs you from all projects: questions, permissions, suggested tasks, crashes, and chats that went silent. You answer right there. Beside it stand the results since you last looked, and what the app noticed by itself: a task that is busy without progress, two tasks that changed the same file.
+**Home** collects what needs you from all projects: questions, permissions, suggested tasks, crashes, and chats that went silent. You answer right there. Beside it stand the results since you last looked, and what the app noticed by itself: a task that is busy without progress, two tasks that changed the same file, or a pull request of somebody else at the files of a task.
 
 ![Home: the chat Running coach asks what the plan should do after a missed run, with three answers to choose from; beside it three new results and what is at work, each with how many of its agents finished](docs/flock-home.png)
 
-**A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app. The task then shows its checks, reviews and comments, and you choose which of the failed checks and comments the implementer gets.
+**A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app. The task then shows its checks, reviews and comments, and you choose which of the failed checks and comments the implementer gets. While its implementer still works it already says who else changes the same files on GitHub, and whether that would conflict.
 
 ![The task Add dark mode, open over Home: what you asked, who works on it, the tests that passed, and Merge into main](docs/look-task.png)
 

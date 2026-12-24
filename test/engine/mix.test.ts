@@ -1,12 +1,13 @@
 // The mix of a project (mix.ts) on real git repositories: what lies in its folder, what does not fit, and what is merged.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
-import type { Id, MixRun, MixState, MixTask, Task, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Id, MixRun, MixState, MixTask, RuleScope, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
+import { emptyRuleSet } from '../../src/engine/rules.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
 
 const NO_LOOKS = { mergeLook: { firstMs: 1e8, waitingMs: 1e8, usualMs: 1e8 } };
@@ -48,11 +49,26 @@ async function task(name: string, files: Files): Promise<void> {
 // As the user in the window.
 type Mix = Extract<WindowCommandBody, { type: `${string}_mix` | 'set_mix_command' | 'get_mix_output' }> extends infer C ? (C extends unknown ? Omit<C, 'projectId'> : never) : never;
 const mix = (cmd: Mix) => h.engine.handleCommand({ id: randomUUID(), projectId, ...cmd } as never, { send: () => {} } as never) as Promise<MixState>;
-const move = (name: string, on: boolean) => mix({ type: 'switch_mix', taskId: tasks.get(name)!, on });
+const move = (name: string, on: boolean) => moveAll([name], on);
+const moveAll = (names: string[], on: boolean) => mix({ type: 'switch_mix', taskIds: names.map((n) => tasks.get(n)!), on });
 const look = () => mix({ type: 'get_mix' });
 const its = (m: MixState, name: string): MixTask => m.tasks.find((t) => t.taskId === tasks.get(name))!;
 const on = (m: MixState) => [...tasks.keys()].filter((n) => its(m, n)?.on);
 const read = (m: MixState, file: string) => (existsSync(path.join(m.folder!, file)) ? readFileSync(path.join(m.folder!, file), 'utf8') : null);
+const setupIs = (is: string) => h.waitFor(() => h.engine.snapshot().mixes![0]!.setup?.is === is, `the setup is ${is}`);
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const hook = (name: string, text: string) => {
+  write(h.repo, { [`.git/hooks/${name}`]: `#!/bin/sh\n${text}\n` });
+  chmodSync(path.join(h.repo, '.git/hooks', name), 0o755);
+};
+// What the store says now is all that an engine leaves that is killed now.
+const kept = (put?: string): string => {
+  const store = new Store(h.dataDir);
+  if (put) store.putSetting('mixes', put);
+  const text = store.setting('mixes')!;
+  store.close();
+  return text;
+};
 // All that must stay as it is: branches, and every file of the user's checkout and of the tasks' folders.
 const others = () => [
   git(h.repo, 'for-each-ref'),
@@ -113,7 +129,7 @@ it('says what does not fit: the base, another task, or three only together; the 
 
   const b = await move('B', true);
   expect([on(b), b.commit, read(b, 'cart.tsx')]).toEqual([['A'], a, 'a\n']);
-  expect(its(b, 'B').unfit).toEqual({ with: 'tasks', others: [{ taskId: tasks.get('A'), files: ['cart.tsx'] }], files: ['cart.tsx'], text: 'It conflicts with "A" in cart.tsx.' });
+  expect(its(b, 'B').unfit).toEqual({ with: 'tasks', others: [{ taskId: tasks.get('A'), files: ['cart.tsx'] }], files: ['cart.tsx'], text: 'It conflicts with "A" in cart.tsx.', by: 'on' });
 
   await move('Move', true);
   await move('Rewrite', true);
@@ -128,7 +144,7 @@ it('says what does not fit: the base, another task, or three only together; the 
   commit(h.repo, { 'cart.tsx': 'base\n' });
   expect(await look()).toMatchObject({ baseNewer: true, commit: fits.commit });
   const update = await mix({ type: 'update_mix' });
-  expect([update.commit, on(update), its(update, 'A').unfit]).toEqual([fits.commit, ['A', 'Move', 'Fix'], { with: 'base', others: [], files: ['cart.tsx'], text: 'It conflicts with main in cart.tsx.' }]);
+  expect([update.commit, on(update), its(update, 'A').unfit]).toEqual([fits.commit, ['A', 'Move', 'Fix'], { with: 'base', others: [], files: ['cart.tsx'], text: 'It conflicts with main in cart.tsx.', by: 'update' }]);
   await move('A', false);
   expect(read(await mix({ type: 'update_mix' }), 'cart.tsx')).toBe('base\n');
 });
@@ -144,7 +160,7 @@ it('writes over nothing that something changed in the folder, names it, and puts
   expect((await look()).changed).toEqual(['next-env.d.ts']);
 
   const env = await move('Env', true);
-  expect([on(env), its(env, 'Env').unfit, read(env, 'next-env.d.ts')]).toEqual([['Cart'], { with: 'files', others: [], files: ['next-env.d.ts'], text: expect.any(String) }, 'of the product\n']);
+  expect([on(env), its(env, 'Env').unfit, read(env, 'next-env.d.ts')]).toEqual([['Cart'], { with: 'files', others: [], files: ['next-env.d.ts'], text: expect.any(String), by: 'on' }, 'of the product\n']);
   const cache = await move('Cache', true);
   expect([on(cache), its(cache, 'Cache').unfit?.files, read(cache, 'cache.db')]).toEqual([['Cart'], ['cache.db'], 'of the product\n']);
 
@@ -209,7 +225,9 @@ it('merges what is on in its order up to the first that somebody is still at, an
   expect([existsSync(path.join(h.repo, 'A.txt')), existsSync(path.join(h.repo, 'B.txt')), on(part), part.baseNewer]).toEqual([true, false, ['B', 'C'], false]);
   holds.open();
   await h.waitFor(() => h.chat('Reviewer').state === 'finished_unread', 'the reviewer is done');
+  const n = h.events.length;
   const rest = await mix({ type: 'merge_mix', commit: part.commit! });
+  expect(h.events.slice(n).find((e) => e.type === 'mix' && e.mix.doing === 'merge')).toMatchObject({ mix: { merged: null } }); // not how the last one ended
   expect(rest).toMatchObject({ tasks: [], baseNewer: false, gone: [], commit: at('main'), merged: { done: [tasks.get('B'), tasks.get('C')], stopped: null } });
   expect([git(h.repo, 'rev-parse', 'main^{tree}'), git(rest.folder!, 'rev-parse', 'HEAD^{tree}'), git(rest.folder!, 'status', '--porcelain')]).toEqual([files, files, '']);
   expect(taskOf('C').merged?.head).toBe(at('task/c'));
@@ -251,6 +269,7 @@ it('is as it was after a restart, says what a closed task left in it, and goes w
   await h.cmd({ type: 'finish_task', taskId: tasks.get('B')!, anyway: true });
   const closed = await h.waitFor(() => h.engine.snapshot().mixes![0]!.gone.length && h.engine.snapshot().mixes![0]!, 'it hears of the closed task');
   expect(closed).toMatchObject({ commit: was.commit, tasks: [{ taskId: tasks.get('A'), on: true }], gone: [{ taskId: tasks.get('B'), name: 'B' }] });
+  await expect(mix({ type: 'merge_mix', commit: was.commit! })).rejects.toThrow('The work of "B", which has left the list, still lies in the folder');
   const without = await mix({ type: 'update_mix' });
   expect([without.gone, read(without, 'a.txt'), read(without, 'b.txt')]).toEqual([[], 'a\n', null]);
 
@@ -269,7 +288,7 @@ it('is only for the user, in a project that he trusts, and no chat starts in its
   await begin();
   tasks.clear();
   await task('A', { 'a.txt': 'a\n' });
-  await expect(h.cmd({ type: 'switch_mix', projectId, taskId: tasks.get('A')!, on: true })).rejects.toThrow('Only the user can do that');
+  await expect(h.cmd({ type: 'switch_mix', projectId, taskIds: [tasks.get('A')!], on: true })).rejects.toThrow('Only the user can do that');
   const { folder } = await move('A', true);
   const account = h.account('Claude Work').id;
   h.claude.existing.push({ accountId: account, sessionId: 's1', cwd: folder!, title: 'in the mix', model: null, lastUsedAt: new Date().toISOString(), openElsewhere: false });
@@ -280,6 +299,208 @@ it('is only for the user, in a project that he trusts, and no chat starts in its
   await h.trust(projectId, false);
   await expect(move('A', false)).rejects.toThrow('is not trusted yet');
   expect(h.engine.snapshot().mixes![0]).toMatchObject({ doing: null, folder });
+});
+
+/* ---------- nothing is lost, merged or left out without a word ---------- */
+
+it('puts nothing back where a folder stands in place of a file, or a file in place of a folder: it names what is there', async () => {
+  await begin({ data: 'file\n', 'uploads/.gitkeep': '\n', '.gitignore': '*.ign\n' });
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const m = await move('A', true);
+  rmSync(path.join(m.folder!, 'data'));
+  write(m.folder!, { 'data/photo.png': 'of the user\n', 'data/x.ign': 'ignored\n' });
+  const { changed } = await look();
+  await expect(mix({ type: 'put_back_mix', files: changed })).rejects.toThrow('data/photo.png, data/x.ign');
+  expect([read(m, 'data/photo.png'), read(m, 'data/x.ign')]).toEqual(['of the user\n', 'ignored\n']);
+  rmSync(path.join(m.folder!, 'data'), { recursive: true });
+  rmSync(path.join(m.folder!, 'uploads'), { recursive: true });
+  write(m.folder!, { uploads: 'a file now\n' });
+  await expect(mix({ type: 'put_back_mix', files: (await look()).changed })).rejects.toThrow('uploads');
+  expect(read(m, 'uploads')).toBe('a file now\n');
+});
+
+it('stops merging when the base went on between two merges', async () => {
+  await begin({ 'a.txt': '1\n' });
+  tasks.clear();
+  await task('A', { 'a.txt': '2\n' });
+  await task('B', { 'b.txt': 'b\n' });
+  await move('A', true);
+  const both = await move('B', true);
+  hook('post-merge', '[ -e unseen.txt ] && exit 0; echo unseen > unseen.txt; git add unseen.txt; git commit -q -m unseen');
+  const { merged } = await mix({ type: 'merge_mix', commit: both.commit! });
+  expect(merged).toMatchObject({ done: [tasks.get('A')], stopped: { taskId: tasks.get('B'), why: expect.stringContaining('main went on meanwhile') } });
+  expect(existsSync(path.join(h.repo, 'b.txt'))).toBe(false);
+});
+
+it('names every file, and takes away or puts back only what it named, as it was then', async () => {
+  const many = (prefix: string, text: string) => Object.fromEntries(Array.from({ length: 22 }, (_, i) => [`${prefix}${String(i).padStart(2, '0')}`, text]));
+  await begin({ ...many('f', '0\n'), '.gitignore': 'uploads/\n' });
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const m = await move('A', true);
+  write(m.folder!, { ...many('f', 'mine\n'), f21: '0\n' });
+  const { changed } = await look();
+  expect(changed).toHaveLength(21);
+  write(m.folder!, { f20: '0\n', f21: 'never named\n' });
+  await expect(mix({ type: 'put_back_mix', files: changed })).rejects.toThrow('Other files have changed');
+  await mix({ type: 'put_back_mix', files: (await look()).changed });
+
+  write(m.folder!, { ...many('u', 'mine\n'), 'uploads/old.png': 'old\n' });
+  const { loses } = await mix({ type: 'remove_mix' });
+  expect(loses).toHaveLength(23);
+  await pause(20);
+  write(m.folder!, { 'uploads/new.png': 'never named\n' });
+  const kept = await mix({ type: 'remove_mix', loses });
+  expect([kept.folder, kept.loses.includes('uploads/new.png'), read(m, 'uploads/new.png')]).toEqual([m.folder, true, 'never named\n']);
+  expect((await mix({ type: 'remove_mix', loses: kept.loses })).folder).toBeNull();
+});
+
+const LOCKS: Files = { 'package-lock.json': '1\n', '.gitignore': 'setups\n' };
+const setupCommand = (command: string) => h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: command, copyFiles: [] });
+
+it('says that the setup did not run when the app ended while the files changed, and starts none while it closes', async () => {
+  await begin(LOCKS);
+  await setupCommand('cat package-lock.json >> setups');
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('Lock', { 'package-lock.json': '2\n' });
+  const m = await move('A', true);
+  await setupIs('done');
+  hook('post-checkout', 'while [ ! -e "$(git rev-parse --git-common-dir)/go" ]; do sleep 0.05; done');
+  const moving = move('Lock', true).catch(() => {});
+  await h.waitFor(() => read(m, 'package-lock.json') === '2\n', 'the files are in');
+  const killed = kept();
+  const closing = h.close(true);
+  await pause(300);
+  write(h.repo, { '.git/go': '' });
+  await Promise.all([closing, moving]);
+  await pause(300);
+  expect(read(m, 'setups')).toBe('1\n');
+
+  kept(killed);
+  h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
+  const after = await look();
+  expect([on(after), after.problem, after.setup?.is]).toEqual([['A', 'Lock'], null, 'failed']);
+  await mix({ type: 'update_mix' });
+  await setupIs('done');
+  expect(read(m, 'setups')).toBe('1\n2\n');
+});
+
+it('finds its folder as it left it when it was killed while the folder followed the base', async () => {
+  await begin({ 'a.txt': '1\n' });
+  tasks.clear();
+  await task('A', { 'a.txt': '2\n' });
+  const m = await move('A', true);
+  git(h.repo, 'merge', '-q', '--no-ff', '--no-edit', 'task/a'); // by hand
+  hook('reference-transaction', 'd=$(git rev-parse --git-common-dir); [ "$1" = committed ] && grep -q " HEAD$" || exit 0; touch "$d/moved"; while [ ! -e "$d/go" ]; do sleep 0.05; done');
+  const looking = look();
+  await h.waitFor(() => existsSync(path.join(h.repo, '.git/moved')), 'HEAD follows');
+  const killed = kept();
+  write(h.repo, { '.git/go': '' });
+  await looking;
+  await h.close(true);
+  kept(killed);
+  h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
+  expect(await look()).toMatchObject({ problem: null, commit: git(m.folder!, 'rev-parse', 'HEAD') });
+});
+
+it('goes by where git is, not by what a hook of the repository says after it', async () => {
+  await begin(LOCKS);
+  await setupCommand('cat package-lock.json >> setups');
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('Lock', { 'package-lock.json': '2\n' });
+  hook('post-checkout', 'exit 1');
+  const m = await move('A', true);
+  await setupIs('done');
+  await move('Lock', true);
+  await h.waitFor(() => read(m, 'setups') === '1\n2\n', 'the setup ran for both');
+});
+
+it('names the task that it does not fit with, not one that only fits together with that one', async () => {
+  await begin({ 'l.txt': 'old\n', 'other.txt': 'o\n' });
+  tasks.clear();
+  await task('X', { 'l.txt': 'new\n' });
+  await task('W', { 'other.txt': 'w\n' });
+  await task('P', { 'other.txt': 'p\n' });
+  commit(h.repo, { 'l.txt': 'main\n' });
+  git(dirOf('W'), 'merge', '-q', '--no-edit', 'main');
+  commit(dirOf('W'), { 'l.txt': 'new\n' });
+  await move('W', true);
+  expect(on(await move('X', true))).toEqual(['X', 'W']);
+  expect(its(await move('P', true), 'P').unfit).toMatchObject({ with: 'tasks', others: [{ taskId: tasks.get('W') }], text: 'It conflicts with "W" in other.txt.' });
+});
+
+it('asks git again only when a branch moved since the last look', async () => {
+  await begin({ 'a.txt': '1\n' });
+  tasks.clear();
+  await task('A', { 'a.txt': '2\n' });
+  await h.cmd({ type: 'open_chat', projectId, taskId: tasks.get('A')!, parentId: null, coder: true, name: 'Coder', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+  await h.waitFor(() => h.chat('Coder')?.state === 'idle', 'started');
+  const turn = async () => {
+    const n = h.turns.length;
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'go' });
+    await h.waitFor(() => h.turns.length > n && h.chat('Coder').state === 'finished_unread', 'the turn is over');
+  };
+  await turn();
+  await move('A', true);
+  commit(h.repo, { 'b.txt': 'base\n' });
+  expect((await look()).baseNewer).toBe(true);
+  const looks = new Set<string | null>();
+  const was = h.engine.snapshot().mixes![0]!.at;
+  const seen = () => h.events.flatMap((e) => (e.type === 'mix' && e.mix.at! > was! ? [e.mix] : [])).forEach((m) => looks.add(m.at));
+  await turn();
+  await pause(1000);
+  await turn();
+  await pause(1000);
+  commit(dirOf('A'), { 'a.txt': '3\n' });
+  await turn();
+  await h.waitFor(() => its(h.engine.snapshot().mixes![0]!, 'A').newer === 'commits', 'it hears of the commit');
+  seen();
+  expect(looks.size).toBe(1);
+});
+
+it('lets a setup run on when a switch is refused for a file that is in the way', async () => {
+  await begin(LOCKS);
+  await setupCommand('echo begin >> setups; while [ ! -e go ]; do sleep 0.05; done; echo end >> setups');
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('Lock', { 'package-lock.json': '2\n', 'x.txt': 'x\n' });
+  const m = await move('A', true);
+  write(m.folder!, { 'x.txt': 'of the product\n' });
+  await h.waitFor(() => read(m, 'setups') === 'begin\n', 'the setup began');
+  expect(its(await move('Lock', true), 'Lock').unfit).toMatchObject({ with: 'files', files: ['x.txt'] });
+  write(m.folder!, { go: '' });
+  await setupIs('done');
+  expect(read(m, 'setups')).toBe('begin\nend\n');
+});
+
+it('switches several at once: those that fit go in and the setup runs once, and one that needs another goes out with it', async () => {
+  await begin({ ...LOCKS, 'cart.tsx': 'cart\n', 'l.txt': 'old\n' });
+  await setupCommand('cat package-lock.json >> setups');
+  tasks.clear();
+  await task('W', { 'l.txt': 'new\n', 'package-lock.json': '2\n' });
+  await task('A', { 'cart.tsx': 'a\n' });
+  await task('B', { 'cart.tsx': 'b\n' });
+  await task('X', { 'x.txt': 'x\n' });
+  const all = await moveAll(['X', 'B', 'A', 'W'], true);
+  expect(on(all)).toEqual(['W', 'A', 'X']);
+  expect(its(all, 'B').unfit).toMatchObject({ with: 'tasks', others: [{ taskId: tasks.get('A') }], by: 'on' });
+  await setupIs('done');
+  expect(read(all, 'setups')).toBe('2\n');
+
+  // X takes over what W did, on a base that went on: with W it fits, without it no more.
+  commit(h.repo, { 'l.txt': 'main\n' });
+  git(dirOf('W'), 'merge', '-q', '--no-edit', '-X', 'ours', 'main');
+  commit(dirOf('X'), { 'l.txt': 'new\n' });
+  const updated = await mix({ type: 'update_mix' });
+  expect([on(updated), updated.baseAt! > all.baseAt!, updated.baseNewer]).toEqual([['W', 'A', 'X'], true, false]);
+  const kept = await move('W', false);
+  expect([on(kept), its(kept, 'W').unfit, kept.baseAt]).toMatchObject([['W', 'A', 'X'], { by: 'off', others: [{ taskId: tasks.get('X') }], text: expect.stringContaining('Without it "X" does not fit any more') }, updated.baseAt]);
+  expect(on(await moveAll(['W', 'A'], false))).toEqual(['W', 'X']);
+  const none = await moveAll(['W', 'X'], false);
+  expect([on(none), read(none, 'l.txt'), read(none, 'x.txt')]).toEqual([[], 'main\n', null]);
 });
 
 /* ---------- the product runs there ---------- */
@@ -350,6 +571,16 @@ it('ends for the setup command and starts again after it, but not after one that
   await h.waitFor(() => run().is === 'ended', 'it does not start');
   expect(run().why).toBe('The setup command failed, so it was not started.');
   expect(pids(m).map(isPidAlive)).toEqual([false, false]);
+
+  // Start runs the setup again first, and brings in nothing newer.
+  commit(dirOf('A'), { 'a.txt': 'newer\n' });
+  rmSync(path.join(m.folder!, 'breaks'));
+  const n = h.events.length;
+  await mix({ type: 'start_mix' });
+  await answers();
+  expect(h.events.slice(n).some((e) => e.type === 'mix' && e.mix.run!.is === 'waits' && e.mix.setup?.is === 'running')).toBe(true);
+  const now = await look();
+  expect([now.setup?.is, read(now, 'a.txt'), its(now, 'A').newer]).toEqual(['done', 'a\n', 'commits']);
 });
 
 it('ends with the app and with its project, and the next engine ends what one that died left running', async () => {
@@ -362,14 +593,14 @@ it('ends with the app and with its project, and the next engine ends what one th
   await answers();
   const died = pids(m);
   const store = new Store(h.dataDir);
-  const kept = await h.waitFor(() => store.listProcesses()[0], 'its number is kept');
+  const its = await h.waitFor(() => store.listProcesses()[0], 'its number is kept');
   store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   store.close();
   const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')); // the data as a killed engine leaves it
   copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
   const left = new Store(copy);
-  left.dropProcess(kept.pid);
-  left.putProcess({ ...kept, engine: { pid: 99_999_999, startedAt: kept.engine.startedAt } });
+  left.dropProcess(its.pid);
+  left.putProcess({ ...its, engine: { pid: 99_999_999, startedAt: its.engine.startedAt } });
   left.close();
   const next = await startHarness({ ...NO_LOOKS, dataDir: copy });
   await h.waitFor(() => !died.some(isPidAlive), 'the next engine ends it');
@@ -389,4 +620,129 @@ it('ends with the app and with its project, and the next engine ends what one th
   const withProject = pids(m);
   await h.cmd({ type: 'remove_project', projectId });
   expect(withProject.map(isPidAlive)).toEqual([false, false]);
+});
+
+it('says how the files are others than those that the product was started with, and which it has run with', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('B', { 'b.txt': 'b\n' });
+  await task('Merged', { 'm.txt': 'm\n' });
+  await moveAll(['A', 'Merged'], true);
+  await mix({ type: 'set_mix_command', command });
+  await mix({ type: 'start_mix' });
+  await answers();
+  const now = (m: MixState) => [m.run!.since, m.run!.behind, m.ran];
+  const [a, b] = [tasks.get('A')!, tasks.get('B')!];
+  expect(now(await look())).toEqual([null, false, true]);
+  expect(now(await move('B', true))).toEqual([{ in: [b], out: [], newer: [], base: false }, true, false]);
+  expect(now(await move('B', false))).toEqual([null, false, true]);
+
+  git(h.repo, 'merge', '-q', '--no-ff', '--no-edit', 'task/merged'); // by hand: the folder follows, no file is another
+  expect(now(await look())).toEqual([null, false, true]);
+  expect(now(await move('A', false))).toEqual([{ in: [], out: [a], newer: [], base: false }, true, false]);
+  commit(h.repo, { 'base.txt': 'base\n' });
+  commit(dirOf('A'), { 'a.txt': 'newer\n' });
+  expect(now(await move('A', true))).toEqual([{ in: [], out: [], newer: [a], base: true }, true, false]);
+
+  // Without an address it has run once it did not end for a while; one that ends at once has not.
+  await mix({ type: 'set_mix_command', command: 'exit 0' });
+  await mix({ type: 'start_mix' });
+  await h.waitFor(() => run().is === 'ended', 'it ended');
+  expect((await look()).ran).toBe(false);
+  await mix({ type: 'set_mix_command', command: 'sleep 60' });
+  expect((await mix({ type: 'start_mix' })).ran).toBe(false);
+  await h.waitFor(() => h.engine.snapshot().mixes![0]!.ran, 'it runs for a while');
+  await h.close(true);
+  h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
+  expect((await look()).ran).toBe(true);
+});
+
+it('starts nothing that package.json says and the user has not seen, also not after a setup; without a folder it starts the base', async () => {
+  const [node, dev] = [`'${process.execPath}'`, `'${process.execPath}' server.cjs`];
+  const scripts = (all: Record<string, string>) => JSON.stringify({ scripts: all });
+  await begin({ ...PRODUCT, 'package.json': scripts({ dev }) });
+  await setupCommand('true');
+  tasks.clear();
+  await task('B', { 'package-lock.json': '2', 'package.json': scripts({ dev: `npm run build && ${dev}`, build: `${node} -e 0`, predev: 'true', other: 'x' }) });
+  expect((await mix({ type: 'set_mix_command', command: 'npm run dev' })).run).toMatchObject({ is: 'off', confirm: { file: 'package.json', was: '', runs: dev } });
+  await expect(mix({ type: 'start_mix' })).rejects.toThrow('package.json says something else for this command than you confirmed');
+  await expect(mix({ type: 'start_mix', runs: 'vite' })).rejects.toThrow('something else by now');
+  const m = await mix({ type: 'start_mix', runs: dev });
+  expect([m.folder === null, on(m), m.run!.confirm]).toEqual([false, [], null]);
+  await answers();
+
+  const all = ['predev: true', `dev: npm run build && ${dev}`, `build: ${node} -e 0`].join('\n');
+  await move('B', true);
+  await h.waitFor(() => run().is === 'off' && h.engine.snapshot().mixes![0]!.setup?.is === 'done', 'the setup is over');
+  expect(run().confirm).toEqual({ file: 'package.json', was: dev, runs: all });
+  await expect(mix({ type: 'start_mix' })).rejects.toThrow('Look at it first');
+  await mix({ type: 'start_mix', runs: all });
+  await answers();
+  expect(run().confirm).toBeNull();
+});
+
+/* ---------- the setting ---------- */
+
+const turn = (scope: RuleScope, switches: boolean | null) => h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet(scope), switches } });
+
+it('turned off it asks git nothing, takes a clean folder away with the product in it, and is off for one project alone', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const m = await move('A', true);
+  await mix({ type: 'set_mix_command', command });
+  await mix({ type: 'start_mix' });
+  await answers();
+  const left = pids(m);
+  rmSync(path.join(m.folder!, 'pids'));
+  await turn({ level: 'project', projectId }, false);
+  await h.waitFor(() => h.events.some((e) => e.type === 'mix_off' && e.projectId === projectId), 'nothing is left');
+  expect([h.engine.snapshot().mixes, existsSync(m.folder!), left.map(isPidAlive)]).toEqual([[], false, [false, false]]);
+
+  const trace = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  process.env.GIT_TRACE2_EVENT = trace;
+  try {
+    for (const cmd of [{ type: 'get_mix' }, { type: 'start_mix' }, { type: 'update_mix' }] as const) await expect(mix(cmd)).rejects.toThrow('Switches is off for this project: turn it on in Settings first.');
+  } finally {
+    delete process.env.GIT_TRACE2_EVENT;
+  }
+  expect(readdirSync(trace)).toEqual([]);
+
+  // Off for all but on for this one, and the other way round.
+  await turn({ level: 'app' }, false);
+  await turn({ level: 'project', projectId }, true);
+  expect((await look()).run!.command).toBe(command);
+  await turn({ level: 'app' }, true);
+  await turn({ level: 'project', projectId }, null);
+  expect(on(await move('A', true))).toEqual(['A']);
+});
+
+it('turned off while files would be lost it leaves the folder, says where and what, and is as it was when it is on again', async () => {
+  await begin({ 'a.txt': '1\n' });
+  tasks.clear();
+  await task('A', { 'a.txt': '2\n' });
+  const m = await move('A', true);
+  write(m.folder!, { 'upload.png': 'of the user\n' });
+  await turn({ level: 'app' }, false);
+  const off = await h.waitFor(() => h.engine.snapshot().mixes!.find((x) => x.off), 'it says what is left');
+  expect(off).toMatchObject({ off: true, folder: m.folder, loses: ['upload.png'] });
+  await expect(look()).rejects.toThrow('Switches is off');
+  await h.close(true);
+  h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
+  expect(h.engine.snapshot().mixes).toMatchObject([{ off: true, loses: ['upload.png'] }]);
+  await turn({ level: 'app' }, null);
+  const again = await look();
+  expect([again.off, on(again), again.commit, read(again, 'upload.png')]).toEqual([undefined, ['A'], m.commit, 'of the user\n']);
+
+  // Not as the app left it: it stays, whatever is in it. The user takes it away himself, with what he saw.
+  rmSync(path.join(m.folder!, 'upload.png'));
+  git(m.folder!, 'commit', '-q', '--allow-empty', '-m', 'by hand');
+  await turn({ level: 'app' }, false);
+  const other = await h.waitFor(() => h.engine.snapshot().mixes!.find((x) => x.off), 'it stays');
+  expect([other.folder, other.problem]).toEqual([m.folder, expect.stringContaining('Another commit')]);
+  const { loses } = await mix({ type: 'remove_mix' });
+  expect([loses, h.engine.snapshot().mixes]).toMatchObject([[`commit ${git(m.folder!, 'rev-parse', '--short=7', 'HEAD')}`], [{ off: true, loses }]]);
+  await mix({ type: 'remove_mix', loses });
+  expect([existsSync(m.folder!), h.engine.snapshot().mixes]).toEqual([false, []]);
 });

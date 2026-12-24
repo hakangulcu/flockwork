@@ -205,6 +205,63 @@ it('a folder the CLI asks about first: the app says so, answers nothing and send
   expect(h.events.slice(from).some((e) => e.type === 'chat' && e.chat.id === h.chat('A').id && e.chat.step)).toBe(true); // its steps are back
 });
 
+const got = (all = records()) => all.flatMap((r) => (r.kind === 'keys' ? [r.data as string] : [])).join('');
+// The keys that Claude got before its line was there.
+const early = () => got(records().slice(0, records().findIndex((r) => r.kind === 'ready') >>> 0));
+const YES = '\x1b[B\r';
+const trustAsked = () => h.waitFor(() => h.chat('A').screenWaits?.includes('Trust the project'), 'the question');
+const line = async (there: string) => {
+  await h.waitFor(() => records().some((r) => r.kind === 'ready'), 'its line');
+  await h.waitFor(() => got().includes(there), 'the words');
+};
+
+it('what the user types after his answer about the folder waits until Claude has its line', async () => {
+  await begin(['A'], { trust: true, slowStart: 4_000 });
+  await trustAsked();
+  await keys(YES);
+  await keys('my ');
+  await new Promise((r) => setTimeout(r, 3_300));
+  await keys('words');
+  await line('my words');
+  expect(early()).toBe(YES);
+  await keys('\r');
+  await answered('done: my words');
+  expect(prompts()).toEqual(['my words']);
+});
+
+it('what the user types after his answer about the folder reaches Claude once, also when that tells the app nothing', async () => {
+  await begin(['A'], { trust: true, noHooks: true });
+  await trustAsked();
+  await keys(YES);
+  await keys('my words');
+  await line('my words');
+  await new Promise((r) => setTimeout(r, 2_500));
+  expect(got()).toBe(`${YES}my words`);
+});
+
+it.each<[string, Record<string, unknown>]>([
+  ['the question stands there still after his Enter', { trust: { deaf: true } }],
+  ['Claude neither starts nor asks', { trust: true, slowStart: 11_000 }],
+  ['another question follows', { trust: { asksMore: true } }],
+])('the user gets the keyboard back when %s, and what he typed waits for the line', async (what, cli) => {
+  await begin(['A'], cli);
+  await trustAsked();
+  await keys(YES);
+  await keys(what.startsWith('another') ? 'my words\r' : 'my words'); // that Enter can be for the question, so it sends nothing
+  if (cli.trust === true || what.startsWith('another')) await h.waitFor(() => h.chat('A').screenWaits?.startsWith('It has not started yet'), 'that nothing starts');
+  else await new Promise((r) => setTimeout(r, 4_000));
+  await keys('\x03'); // does nothing there
+  await h.waitFor(() => early().includes('\x03'), 'the keyboard');
+  expect(early()).toBe(`${YES}\x03`);
+  await keys('\r');
+  await line('my words');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(prompts()).toEqual([]);
+  await keys('\r');
+  await answered('done: my words');
+  expect(prompts()).toEqual(['my words']);
+});
+
 it('what a new account is asked before the start is told at once and once for all four, the app presses nothing, and then the message goes out', async () => {
   await begin(['A'], { menus: ['notes', 'chrome', 'mcp', 'compact'], slowStart: 2_500 });
   const menus = () => records().filter((r) => r.kind === 'menu');

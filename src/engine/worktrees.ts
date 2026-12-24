@@ -454,7 +454,9 @@ export const makeMixFolder = (spec: { repoPath: string; projectName: string; com
       signal?.throwIfAborted();
       mkdirSync(where);
       const r = await git(repo, ['worktree', 'add', '--quiet', '--detach', where, commit], { limitMs: GIT_LIMITS.write, signal });
-      if (r.ok) return where;
+      // It is whole before a hook of the repository runs, which can fail: then git's own mark that it is being made is gone.
+      const own = r.ok || r.timedOut || signal?.aborted ? null : ownGitDir(where);
+      if (r.ok || (own && !existsSync(path.join(own, 'locked')) && !existsSync(path.join(own, 'index.lock')) && (await git(where, ['diff-index', '--quiet', commit])).ok)) return where;
       await rm(where, { recursive: true, force: true, maxRetries: 3 });
       await git(repo, ['worktree', 'remove', '--force', '--force', where]); // only its entry is left
       throw new Error(`Making the folder ${r.timedOut ? r.err : `failed: ${r.err.split('\n').slice(-3).join(' ')}`}. Nothing was left behind.`);
@@ -924,7 +926,7 @@ export async function landed(repo: string, head: string, base: string, limitMs =
 }
 
 // Files in `entries` written since `since`, so after the user saw the list; caches do not count.
-function writtenSince(wt: string, entries: string[], skip: string[], since: number): string[] {
+export function writtenSince(wt: string, entries: string[], skip: string[], since: number): string[] {
   const found: string[] = [];
   const look = (p: string) => {
     const st: Stats | undefined = lstatSync(p, { throwIfNoEntry: false });

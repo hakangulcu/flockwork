@@ -155,8 +155,8 @@ export function answerOf(p: any, repo: string, at: IsoTime, errors: readonly any
 
 /* ---------- asking ---------- */
 
-const NO_GH = "gh, GitHub's command line tool, is not installed, so the app cannot ask GitHub.";
-const SIGN_IN = 'gh is not signed in, so the app cannot ask GitHub: run `gh auth login` in a terminal.';
+export const NO_GH = "gh, GitHub's command line tool, is not installed, so the app cannot ask GitHub.";
+export const SIGN_IN = 'gh is not signed in, so the app cannot ask GitHub: run `gh auth login` in a terminal.';
 const AGAIN_MS = 60_000; // the same repository is not asked about again before that
 
 export interface Heard {

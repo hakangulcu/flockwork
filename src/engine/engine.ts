@@ -58,6 +58,7 @@ import {
   type ImageRef,
   type LimitWindow,
   type LiveText,
+  type Meanwhile,
   type Message,
   type MessagePart,
   type ModelLimit,
@@ -177,7 +178,7 @@ import { Night } from './night.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
-import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
+import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { fileIn } from '../shared/request.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
@@ -213,6 +214,7 @@ import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { Mixes } from './mix.js';
+import { MeanwhileWatch } from './meanwhile.js';
 import { folderTrust, leftLog, reaches, tooWide, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -665,6 +667,7 @@ export class Engine {
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
   private readonly mixes: Mixes;
+  private readonly meanwhile: MeanwhileWatch | null;
   private readonly search: ChatSearcher;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
@@ -1024,7 +1027,6 @@ export class Engine {
       now: () => this.iso(),
       project: (id) => this.projects.get(id),
       tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch),
-      branchOf: (task) => this.branchOf(task),
       busy: (task) => this.coderBusy(task) ?? (this.setups.has(task.id) ? 'its setup command still runs' : null),
       chatName: (id) => plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'),
       look: (task) => this.lookAtMerge(task),
@@ -1036,7 +1038,9 @@ export class Engine {
       },
       remember: (projectId, pid, runs) => void this.rememberPid(`${OF_MIX}${projectId}`, pid, runs),
       forget: (pid) => this.forgetPid(pid),
+      on: (id) => this.rulesFor(id, null).switches,
       emit: (mix) => this.emit({ type: 'mix', mix }),
+      gone: (projectId) => this.emit({ type: 'mix_off', projectId }),
       log: (line) => this.log(line),
     });
     this.sameWork = new SameWorkWatch(
@@ -1115,6 +1119,32 @@ export class Engine {
     this.quietTimer = setInterval(() => this.checkQuiet(), this.quietCheckMs);
     this.quietTimer.unref();
     this.mergeLook = options.mergeLook ?? MERGE_LOOK;
+    this.meanwhile =
+      this.gh &&
+      new MeanwhileWatch(
+        {
+          store: this.store,
+          gh: this.gh,
+          now: () => this.now(),
+          tasks: () => this.tasks.values(),
+          chat: (id) => this.chats.get(id),
+          trusted: (id) => [this.projects.get(id)].find((p) => p && trusts(p)) ?? null,
+          freshBase: async (task) => {
+            await this.lookAtBaseNow(task);
+            await this.looking?.done;
+          },
+          put: (task, found) => {
+            if (this.closing || this.tasks.get(task.id) !== task) return;
+            if (found) task.meanwhile = found;
+            else delete task.meanwhile;
+            this.emit({ type: 'task', task: { ...task } });
+          },
+          log: (line) => this.log(line),
+        },
+        this.mergeLook.usualMs,
+        this.mergeLook.waitingMs,
+      );
+    if (this.meanwhile) this.onEvent((event) => this.meanwhile!.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -1311,6 +1341,8 @@ export class Engine {
     }
     const [left, ofMixes] = [false, true].map((mix) => this.store.listProcesses().filter((p) => p.chatId.startsWith(OF_MIX) === mix)) as [ChatPid[], ChatPid[]];
     for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
+    // One that was turned off while its folder was on its way out when the last engine ended.
+    for (const p of this.projects.values()) if (!this.rulesFor(p.id, null).switches) void this.mixes.turned(p).catch((err: unknown) => this.log(`turning Switches off failed: ${appError(err)}`));
     this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
@@ -2402,7 +2434,7 @@ export class Engine {
     this.called.shutdown();
     this.finder.shutdown();
     this.links.shutdown();
-    const looked = this.sameWork.shutdown();
+    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown()]);
     this.lostEnds.shutdown();
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
@@ -2556,7 +2588,7 @@ export class Engine {
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
     const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
-    const { waitsFor: _now, pullNews: _said, ...kept } = task;
+    const { waitsFor: _now, pullNews: _said, meanwhile: _others, ...kept } = task;
     this.store.putTask(kept);
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
     if (left) this.saveMap(project);
@@ -4157,7 +4189,7 @@ export class Engine {
   // what still waits in the CLI.
   private tellsRead(r: Runtime, waits: readonly string[] = []): void {
     const there = new Set(waits.map((t) => t.trim()));
-    const read = r.sentNow.filter((d) => !there.has(d.text.trim()));
+    const read = r.sentNow.filter((d) => !there.has(forCli(d).trim()));
     r.sentNow = r.sentNow.filter((d) => !read.includes(d));
     for (const d of read) this.setMessageStatus(d.messageId, 'delivered');
   }
@@ -4476,7 +4508,7 @@ export class Engine {
       } else if (this.goesIn(asker, ar)) {
         for (const a of mine) this.goesOn(asker, a);
         this.transcript(asker, { type: 'user_text', text: `[From the app] ${text}`, from: chat.id });
-        ar.proc!.sendNow(`[From the app] ${text}`);
+        ar.proc!.sendNow(forCli({ text: `[From the app] ${text}`, from: chat.id }));
       } else {
         this.deliver(who, { text: `[From the app] ${text}`, from: chat.id, waiter: null, messageId: null, about: mine });
       }
@@ -4579,7 +4611,7 @@ export class Engine {
       // The next turn waits until the CLI has said what it had not read; if it does not say, it gets all of it again:
       // rather twice than never.
       const left = await Promise.race([unread, new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_000).unref())]);
-      const resend = left ? r.sentNow.filter((d) => left.includes(d.text)) : r.sentNow;
+      const resend = left ? r.sentNow.filter((d) => left.includes(forCli(d))) : r.sentNow;
       r.sentNow = r.sentNow.filter((d) => !resend.includes(d));
       this.tellsRead(r);
       again(resend);
@@ -5488,7 +5520,7 @@ export class Engine {
     chat.failedCommand = null;
     chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
-    let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
+    let text = (typed ? restored : [...restored, d]).map(forCli).join('\n\n');
     const images = (typed ? restored : all).flatMap((q) => q.images?.data ?? []);
     r.turnWaiters = [d, ...restored, ...also].flatMap((q) => q.waiter ?? []);
     r.given = all.flatMap((q) => q.messageId ?? []);
@@ -5532,7 +5564,7 @@ export class Engine {
       r.sendingBrief = true;
       front = `${NOTE_BEGINS}${brief}${front && `\n\n${front}`}`;
     }
-    if (front) text = [front, ...(text || images.length ? [NOTES_END] : []), ...(text ? [text] : [])].join('\n\n');
+    if (front) text = [forCli({ text: front, from: 'app' }), ...(text || images.length ? [NOTES_END] : []), ...(text ? [text] : [])].join('\n\n');
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     for (const id of r.given) this.hasRead(this.store.getMessage(id));
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
@@ -6750,7 +6782,7 @@ export class Engine {
         this.transcript(caller.id, { type: 'user_text', text, from: d.from, ...withId(d.messageId) });
         r.sentNow.push(d);
         if (d.messageId) r.heard.add(d.messageId);
-        r.proc!.sendNow(text);
+        r.proc!.sendNow(forCli(d));
       } else this.deliver(caller, d);
       return note;
     });
@@ -6814,10 +6846,10 @@ export class Engine {
     if (!live.length) {
       tr.resumes = rec.resumes;
       this.transcript(target.id, { type: 'user_text', text: d.text, from: caller.id, ...withId(d.messageId) });
-      tr.proc!.sendNow(
-        `${d.text}\n\n[From the app] This question came in the middle of your turn. If you can answer it shortly, do it now with ${how} and go on with your work. ` +
-          `${later} The reply you end this turn with does not go to "${caller.name}".`,
-      );
+      const more =
+        `[From the app] This question came in the middle of your turn. If you can answer it shortly, do it now with ${how} and go on with your work. ` +
+        `${later} The reply you end this turn with does not go to "${caller.name}".`;
+      tr.proc!.sendNow(forCli({ ...d, text: `${d.text}\n\n${more}` }));
       return;
     }
     const names = [...new Set(live.map((a) => `"${this.chats.get(a.to)?.name ?? a.to}"`))].join(' and ');
@@ -6990,7 +7022,7 @@ export class Engine {
     tr.userSpokeLast = false;
     tr.sentNow.push(d);
     if (d.messageId) tr.heard.add(d.messageId);
-    tr.proc!.sendNow(d.text);
+    tr.proc!.sendNow(forCli(d));
     return true;
   }
 
@@ -7798,7 +7830,8 @@ export class Engine {
     if (what === 'github') {
       const said = task?.pull && this.pullAnswers?.of(task.pull).answer;
       const page = part !== undefined && task?.pull ? ([...(said?.checks.failed ?? []), ...(said?.comments ?? [])].find((x) => x.key === part)?.page ?? `${pullPage(task.pull)}/checks`) : null;
-      await this.opener.page(page ?? (task && (await this.linkOf(task))));
+      const other = part !== undefined && task ? this.meanwhile?.page(task, part) : null;
+      await this.opener.page(other ?? page ?? (task && (await this.linkOf(task))));
       return null;
     }
     if (chat && !task) {
@@ -7906,18 +7939,42 @@ export class Engine {
     };
   }
 
-  // The user's press in the window: a message from him, with what others wrote marked in it.
-  private async givePull(task: Task, { chatId, checks, comments }: Extract<WindowCommand, { type: 'give_pull' }>): Promise<null> {
+  // The implementer that the user gives something of others, as the window showed it.
+  private coderToTell(task: Task, chatId: Id): Chat {
     this.assertNotFinishing(task);
     this.branchOf(task);
     this.assertTrusted(this.project(task.projectId));
     const coder = this.chat(chatId);
     if (task.coderChatId !== chatId) throw new Error(`"${coder.name}" does not write the code of this task any more. Look at it again.`);
+    return coder;
+  }
+
+  private assertAsksNothing(coder: Chat): void {
+    const r = this.runtime(coder.id);
+    if (r.userQuestions.size || r.permissionRequests.size) throw new Error(`"${coder.name}" asks you something first.`);
+  }
+
+  private async lookMeanwhile(task: Task): Promise<Meanwhile | null> {
+    await this.meanwhile?.look(task.id);
+    return task.meanwhile ?? null;
+  }
+
+  // The user's press in the window, as givePull.
+  private async tellMeanwhile(task: Task, { chatId, key, state, words }: Extract<WindowCommand, { type: 'tell_meanwhile' }>): Promise<null> {
+    const coder = this.coderToTell(task, chatId);
+    this.assertAsksNothing(coder);
+    if (!this.meanwhile) throw new Error('This engine asks GitHub nothing.');
+    await this.meanwhile.tell(task, chatId, key, state, words, (text, outside) => this.userSend(coder, text, [], outside));
+    return null;
+  }
+
+  // The user's press in the window: a message from him, with what others wrote marked in it.
+  private async givePull(task: Task, { chatId, checks, comments }: Extract<WindowCommand, { type: 'give_pull' }>): Promise<null> {
+    const coder = this.coderToTell(task, chatId);
     const answer = task.pull && this.pullAnswers?.of(task.pull).answer;
     const text = answer && this.isOf(task, answer) ? given(task.pull!, answer, checks, comments) : null;
     if (!text) throw new Error('Nothing was sent: it changed on GitHub after the app showed it. Look at it again.');
-    const r = this.runtime(chatId);
-    if (r.userQuestions.size || r.permissionRequests.size) throw new Error(`"${coder.name}" asks you something first.`);
+    this.assertAsksNothing(coder);
     await this.userSend(coder, text, [], OF_GITHUB);
     if (comments.length && this.tasks.has(task.id)) {
       task.pullGiven = { ...task.pullGiven, ...Object.fromEntries(comments.map((key) => [wordsKey(key), this.iso()])) };
@@ -8126,7 +8183,10 @@ export class Engine {
     const stop = new AbortController();
     const done = this.lookAtBases(stop.signal)
       .catch((err: unknown) => void (stop.signal.aborted || this.log(`looking for merges failed: ${appError(err)}`)))
-      .finally(() => (this.looking = null));
+      .finally(() => {
+        this.looking = null;
+        this.meanwhile?.turn(); // after it, so that both do not fetch the base at once
+      });
     this.looking = { stop, done };
   }
 
@@ -8493,7 +8553,7 @@ export class Engine {
       r.queue = r.queue.filter((q) => !q.shell);
       for (const q of [...ran, d]) {
         r.sentNow.push(q);
-        r.proc.sendNow(q.text, q.images?.data);
+        r.proc.sendNow(forCli(q), q.images?.data);
       }
       this.endWaits(r);
     } else {
@@ -8563,7 +8623,7 @@ export class Engine {
   // What waited in a CLI runs there by itself once the turn before it was interrupted: the next turn, which it has already.
   private runsOn(chat: Chat, r: Runtime, texts: string[]): void {
     if (!this.mayGoOn(chat, r, null)) return;
-    const has = r.queue.filter((d) => texts.includes(d.text));
+    const has = r.queue.filter((d) => texts.includes(forCli(d)));
     r.queue = r.queue.filter((d) => !has.includes(d));
     for (const { messageId } of has) if (messageId) r.shown.add(messageId);
     this.startTurn(chat, r, has.pop() ?? { text: '', from: chat.id, waiter: null, messageId: null }, true, has);
@@ -9414,8 +9474,9 @@ export class Engine {
       if (!this.takesMore(c.id, r) || !r.proc) return false;
       const now = `[Note from the app] ${text}`;
       this.transcript(c.id, { type: 'user_text', text: now, from: 'app', messageId: m.id });
-      r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
-      r.proc.sendNow(now);
+      const d: Delivery = { text: now, from: to.id, waiter: null, messageId: m.id };
+      r.sentNow.push(d);
+      r.proc.sendNow(forCli(d));
       return true;
     };
     // A child mid-turn learns now, so its report goes to the heir and not to the old master.
@@ -9763,6 +9824,11 @@ export class Engine {
         // `flockwork` comes without a window, and a chat has its tools only.
         if (!from) throw new Error('Only the user can do that, in the window.');
         return this.mixes.does(this.ownProject(cmd.projectId), cmd);
+      case 'get_meanwhile':
+        return this.lookMeanwhile(this.task(cmd.taskId));
+      case 'tell_meanwhile':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.tellMeanwhile(this.task(cmd.taskId), cmd);
       case 'merge_task':
         return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':
@@ -10151,6 +10217,7 @@ export class Engine {
           mayPublish: cmd.rules.mayPublish ?? null,
           localFirst: typeof cmd.rules.localFirst === 'boolean' ? cmd.rules.localFirst : null,
           askOutside: typeof cmd.rules.askOutside === 'boolean' ? cmd.rules.askOutside : null,
+          switches: cmd.rules.scope.level === 'task' ? null : cmd.rules.switches === undefined ? (prev?.switches ?? null) : cmd.rules.switches, // an older window does not know it
           handover,
         };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
@@ -10161,9 +10228,11 @@ export class Engine {
         const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
         const inScope = (c: Chat) => scope.level === 'app' || (scope.level === 'project' ? c.projectId === scope.projectId : c.taskId === scope.taskId);
         const before = [...this.chats.values()].filter(inScope).map((chat) => ({ chat, most: effortFor(chat) }));
+        const on = new Map([...this.projects.values()].map((p) => [p, this.rulesFor(p.id, null).switches]));
         this.rules.set(key, rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
+        for (const [p, was] of on) if (this.rulesFor(p.id, null).switches !== was) void this.mixes.turned(p).catch((err: unknown) => this.log(`turning Switches ${was ? 'off' : 'on'} failed: ${appError(err)}`));
         // What waits for the user only because of this rule goes out when it is off.
         for (const x of this.runtimes.values()) for (const [id, p] of [...x.pairs]) if (p.tool === OUTSIDE_WORK && !this.asksOutside(p.from, this.chats.get(p.to))) this.answerPair(x, id, true, false);
         for (const { chat, most: was } of before) {

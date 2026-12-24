@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 70;
+export const PROTOCOL_VERSION = 71;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -300,6 +300,10 @@ export interface Task {
   pullNews?: PullNews;
   // When the user gave the implementer a comment of it, by the words of it (wordsKey in pull-words.ts).
   pullGiven?: Record<string, IsoTime>;
+  // What others did meanwhile at the files that it has changed. Not kept on disk, and only of an open task. Missing: the app has not
+  // looked since it began, or there is nothing to look for: the task has changed no file, its project is not trusted, or its remote
+  // is not on github.com.
+  meanwhile?: Meanwhile;
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -398,6 +402,82 @@ export interface PullOpened extends PullState {
   mine: boolean | null;
 }
 
+// Open pull requests of others on GitHub, and commits that came into the base since the task's branch left it, that change the same
+// files as the task. It is only shown: no chat hears of it by itself. Lock files and generated files never count. Titles, names,
+// branches, paths and first lines in it were written by others.
+export interface Meanwhile {
+  repo: string; // "owner/name" on github.com
+  at: IsoTime | null; // when GitHub gave the answer that `pulls` are from; null: none came yet, so it is not known whether there are any
+  late: PullLate | null; // GitHub was asked after that and did not answer; `pulls` are those of before
+  why: string | null; // why the app cannot ask there, only where the user can do something about it
+  // Without those of open tasks of this app (SameWork tells of these). First the ones that conflict, last the ones that are `usual`,
+  // else the one that changed last on GitHub first; the first 20.
+  pulls: MeanwhilePull[];
+  pullCount: number; // of all that were found
+  more: boolean; // there are open pull requests, or files in them, that the app did not read: "at least"
+  base: MeanwhileBase | null; // null: none in the base as it was fetched last
+}
+
+// What a pull request and the base have in common.
+export interface MeanwhileAt {
+  key: string; // for tell_meanwhile, and of a pull request also for open_in
+  state: string; // another one when something changed that the implementer would be told; goes back with tell_meanwhile
+  files: MeanwhileFile[]; // that both changed: those that conflict first, then by name; the first 50
+  fileCount: number;
+  uncommitted: number; // of these files, how many have changes in the task that are not committed yet: `conflict` does not count these changes
+  // What a merge of the two would do in these files, as they are committed. yes: at least one of them conflicts. no: none does.
+  // unknown: the app cannot tell, or not yet. Never take that for "no".
+  conflict: 'yes' | 'no' | 'unknown';
+  usual?: true; // all of them are files that many have changed, and none is known to conflict: it says little, and is no news
+  // For a line on Home. The same words in `of` are the same news, also after a restart: there is one more only when both have changed
+  // another file, when it conflicts for the first time, or when another commit came into the base. A push elsewhere or a comment is
+  // none. at: when the app saw the newest of them. Null: it is none.
+  news: { of: string[]; at: IsoTime } | null;
+  // When the user told an implementer of it last. same: nothing changed since that it would be told. Missing: never.
+  told?: { at: IsoTime; chatId: Id; same: boolean };
+}
+
+export interface MeanwhileFile {
+  path: string; // from the repository's root
+  conflict?: true; // both changed the same lines
+  uncommitted?: true; // the task has changes in it that are not committed yet
+}
+
+export interface MeanwhilePull extends MeanwhileAt {
+  number: number;
+  title: string;
+  by: string; // its author's name on GitHub
+  mine: boolean; // the account that `gh` is signed in as opened it
+  taskId?: Id; // it is the one of a task of this app that is not open any more; then it is no news
+  draft: boolean;
+  branch: string;
+  fork: boolean; // the branch is in a fork
+  into: string; // the branch that it is to be merged into; it can be another one than the task's base
+  commit: string; // its last one
+  since: IsoTime; // when it was opened
+  // The last change of any kind on GitHub, also a comment or a label: not when the last commit came. `pulls` are in this order, and it
+  // changes neither `state` nor `news`.
+  changed: IsoTime;
+  more?: true; // it has more files than the app read: "at least"
+}
+
+export interface MeanwhileBase extends MeanwhileAt {
+  branch: string; // "main"
+  commits: MeanwhileCommit[]; // that changed these files, without merges, the newest first; the first 10
+  commitCount: number;
+  more?: true; // there are more than the app read: "at least"
+}
+
+export interface MeanwhileCommit {
+  key: string; // for open_in
+  id: string;
+  text: string; // its first line
+  by: string; // its author's name in git
+  at: IsoTime; // when it was made as it is now, which can be before it came into the base
+  pull: number | null; // that it came with, as the messages in git say it; null: they do not
+  taskId?: Id; // it came from this task of the app
+}
+
 // One thing that keeps a task's worktree, and so the task open.
 export interface FinishBlocker {
   text: string; // "the worktree has uncommitted changes (2 files)"
@@ -489,25 +569,32 @@ export interface MergeFile {
 // a switch, in the window. No branch and no folder of a task is touched for it, and no chat works there.
 export interface MixState {
   projectId: Id;
+  // Switches was turned off here, but its folder is still there: `folder` says where, and `loses` what would have been lost with it.
+  // All else is as it was then. Missing: it is on
+  off?: true;
   at: IsoTime | null; // when git was asked about all of it. null: not yet
   way: 'merge' | 'push'; // what merge_mix does with each task, as MergeState.way
   base: string; // "main", or "origin/main" with a remote, as last fetched
   folder: string | null; // null: there is none, as nothing was switched on yet or it was taken away
   commit: string | null; // what lies in the folder: merge_mix sends it back. Another one whenever its files are others
+  baseAt: IsoTime | null; // since when the folder has the base that lies in it. null: there is no folder
   tasks: MixTask[]; // that have something committed which the base does not have, in the order in which they are joined and merged
   baseNewer: boolean; // the base has commits that are not in the folder. Nothing changes there before update_mix
   gone: MixGone[]; // tasks that were closed or went on without this work, which still lies in the folder until the next change of it
-  changed: string[]; // files of the repository that something there has changed, such as the product that runs; the first ones
+  changed: string[]; // files of the repository that something there has changed, such as the product that runs; all of them
   notes: string[]; // what did not go as the project's settings say when the folder was made: a file that was not copied
   problem: string | null; // why no switch moves now, and what to do: the folder is not as the app left it
   doing: MixDoing | null; // the app is at it now: no other command of it goes
   setup: MixSetup | null; // null: the project has no setup command, or there is no folder
-  merged: MixMerged | null; // how the last merge_mix ended. Gone with the next switch
-  loses: string[]; // what remove_mix found that would be lost, and so took nothing away. Empty otherwise
+  merged: MixMerged | null; // how the last merge_mix ended. Gone with the next switch, update or merge_mix
+  loses: string[]; // what remove_mix found that would be lost, and so took nothing away, all of it. Empty otherwise
+  // The product was once started with exactly these files, as git has them, and named its address or ran for 10 seconds. That says
+  // nothing of whether it works. The last 50 starts are remembered, as long as the folder is there
+  ran: boolean;
   run?: MixRun; // the product that runs there. Missing: an older engine
 }
 
-export type MixDoing = 'switch' | 'update' | 'put_back' | 'merge' | 'remove';
+export type MixDoing = 'switch' | 'update' | 'put_back' | 'merge' | 'remove' | 'start';
 
 export interface MixTask {
   taskId: Id;
@@ -531,28 +618,50 @@ export interface MixUnfit {
   others: { taskId: Id; files: string[] }[]; // for tasks: the files with that one
   files: string[]; // all of them, the first ones
   text: string; // the same in one sentence
+  // Which press it answers. on: it would not go in, also when nobody pressed yet and git foresees it. off: without it another one
+  // would not fit, so it stayed. update: with its newest commits it would not fit, so nothing changed
+  by: 'on' | 'off' | 'update';
 }
 
-// The product, running once in the folder of the mix.
+// The product, running once in the folder.
 export interface MixRun {
-  command: string | null; // that starts it, to the letter as the user confirmed it (set_mix_command). null: not yet
+  command: string | null; // that starts it, to the letter as the user gave it (set_mix_command). null: not yet
   offer: MixOffer | null;
+  // Not null: package.json in the folder, so with the tasks that are on, says something else for the command than the user confirmed.
+  // Nothing starts before he confirmed `runs` (start_mix), also not by itself after a setup
+  confirm: MixConfirm | null;
   // waits: the setup command runs first. ended: by itself, or it could not start; off: not started, or the user stopped it
   is: 'off' | 'waits' | 'running' | 'ended';
   at: IsoTime | null; // since when; null while it is off
   address: string | null; // while it runs: the first http://localhost:… or http://127.0.0.1:… that it wrote. Nobody tried it
-  behind: boolean; // while it runs: its files or its command changed since it was started
+  behind: boolean; // while it runs: `since` is not null, or the command is another one than it was started with
+  since: MixSince | null; // null: it does not run, or the files are those of its start
   code: number | null; // ended: its exit code; null: a signal ended it, or it never began
   why: string | null; // ended: in one sentence
   last: string; // ended: its last lines, without secrets
 }
 
-// What a file of the repository offers. `runs` is text from outside: show it whole beside the command. Nothing of it runs before the
-// user confirmed the command, and when the file changes the confirmed command stays as it is.
+// How the files in the folder are others than at the start of the product. A task that was merged meanwhile is in none of these.
+export interface MixSince {
+  in: Id[]; // tasks whose work came in
+  out: Id[]; // tasks whose work is not there any more
+  newer: Id[]; // tasks that are there with another commit
+  base: boolean; // the base brought other files
+}
+
+// What a script of package.json is. `runs` is text from outside: show it whole beside the command. It has the script that the command
+// names; when others go before or after it, or are called by it, all of them, a line for each, "build: tsc". Signs that cannot be
+// seen are spelled out.
 export interface MixOffer {
   command: string; // "npm run dev"
-  runs: string; // what the file says that this does now
+  runs: string;
   file: string; // "package.json"
+}
+
+export interface MixConfirm {
+  file: string; // "package.json"
+  was: string; // what it said when he confirmed it. '': he has not seen it yet, or it said nothing
+  runs: string; // what it says now. '': the script is not there any more
 }
 
 export interface MixGone {
@@ -1203,6 +1312,9 @@ export interface RuleSet {
   // The user is asked before a chat that has read text from outside gives another one work: where either of the two is. null/missing
   // = not set here, nowhere = off
   askOutside?: boolean | null;
+  // Switches (MixState): for all projects, or for one. A task has no say in it. null/missing = not set here, nowhere = on. Off: no git
+  // works for it, no MixState is sent but one with `off`, and only remove_mix goes, for the folder of that one. Missing in set_rules: it stays as it is
+  switches?: boolean | null;
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
   handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
@@ -1357,6 +1469,7 @@ export type EngineEvent =
   | { type: 'open_with'; openWith: OpenWith }
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'mix'; mix: MixState } // whenever something of it changes; no chat can read it
+  | { type: 'mix_off'; projectId: Id } // Switches was turned off there and nothing of it is left: its MixState is gone
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   | { type: 'policy'; policy: PolicyState | null }
@@ -1413,7 +1526,7 @@ export type WindowCommandBody =
   | { type: 'get_merge_diff'; taskId: Id; at: MergeCommits; path: string }
   // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
   // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
-  // part: a check or a comment of its pull request, by its key; only with 'github'.
+  // part: only with 'github': a check or a comment of its pull request, or a pull request or a commit of Task.meanwhile, by its key.
   | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number }; part?: string }
   | { type: 'get_link'; taskId: Id } // the page that open_in 'github' opens, also of a done task. Reply data: string or null
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
@@ -1424,6 +1537,12 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: a message from him to the task's implementer with what he chose, by the keys of PullSaid.
   // Refused when that is not what GitHub says any more. checks: PullChecks.key, all that failed.
   | { type: 'give_pull'; taskId: Id; chatId: Id; checks: string | null; comments: string[] }
+  // The window sends it when the user opens the task or comes back to it: what is older than a minute is looked at anew. What is
+  // found comes with the task too. Reply data: Meanwhile, or null where Task.meanwhile is missing.
+  | { type: 'get_meanwhile'; taskId: Id }
+  // Only the user gives it, in the window: a message from him to the task's implementer about one pull request or the base, by its key,
+  // in the words of tellParts (meanwhile-words.ts). words: what he adds, or ''. Refused when its `state` is another one by now.
+  | { type: 'tell_meanwhile'; taskId: Id; chatId: Id; key: string; state: string; words: string }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
@@ -1431,19 +1550,22 @@ export type WindowCommandBody =
   // The mix of a project (MixState). Only the user gives these, in the window: no chat can, and neither can `flockwork`. Each but
   // get_mix_output replies with a MixState. get_mix asks git about every open task of the project: send it when the page opens, and when a task changes.
   | { type: 'get_mix'; projectId: Id }
-  // Puts the last commit of the task into the folder, or takes its work out. All else in it stays at the commits it has. When it
-  // does not fit nothing changes, and the switch is off again: MixTask.unfit.
-  | { type: 'switch_mix'; projectId: Id; taskId: Id; on: boolean }
+  // Puts the last commits of these tasks into the folder, or takes their work out: the files are written once. All else in it stays
+  // at the commits it has. One that does not fit to those before it in the list stays as it was: MixTask.unfit.
+  | { type: 'switch_mix'; projectId: Id; taskIds: Id[]; on: boolean }
   | { type: 'update_mix'; projectId: Id } // the newest base that is here and the newest commits of all that is on; also runs a setup again that failed
-  | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now
+  | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now, or when other files stand in their place
+  // One line. runs: what he saw beside it (MixOffer.runs). One that runs goes on with the command that it was started with.
+  | { type: 'set_mix_command'; projectId: Id; command: string | null; runs?: string }
+  // Starts it, or starts it again. Without a folder it makes one with the base alone; after a setup that failed it runs that first.
+  // runs: MixRun.confirm.runs as he saw it, which he confirms with it. Refused when it is another one by now.
+  | { type: 'start_mix'; projectId: Id; runs?: string }
+  | { type: 'stop_mix'; projectId: Id } // with all that it started
+  | { type: 'get_mix_output'; projectId: Id } // what it wrote, how it began and how it ended, without secrets. Reply data: { text }
   // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when
   // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge ends the one that goes now.
   | { type: 'merge_mix'; projectId: Id; commit: string }
-  | { type: 'set_mix_command'; projectId: Id; command: string | null } // one line. One that runs goes on with the command it was started with
-  | { type: 'start_mix'; projectId: Id } // or starts it again
-  | { type: 'stop_mix'; projectId: Id } // with all that it started
-  | { type: 'get_mix_output'; projectId: Id } // what it wrote, how it began and how it ended, without secrets. Reply data: { text }
-  | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it
+  | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it. What was written into an ignored folder since then is named first
   | {
       type: 'open_chat';
       projectId: Id;

@@ -17,7 +17,7 @@ import { OpenWithLines } from './OpenWithLines';
 import { OrchLines } from './OrchRow';
 import { FoundLines, ProjectLines, TrustLine, useProjectDraft } from './ProjectLines';
 import { RecordDialog } from './Record';
-import { AllowedAccounts, AllowedProviders, AskOutside, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
+import { AllowedAccounts, AllowedProviders, AskOutside, Instructions, LimitLines, MayPublish, StartsOn, Switches, UsedAgain, type RuleProps } from './RuleLines';
 import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide';
 import { PolicyLines } from './PolicyLines';
 import { AccountIcon, Area, Button, IconButton, MessageBar } from './parts';
@@ -437,7 +437,12 @@ function Main(props: SettingsProps) {
               Add project
             </Button>
           ),
-          body: <Projects model={model} onGo={onGo} />,
+          body: (
+            <>
+              <Switches {...p} />
+              <Projects model={model} onGo={onGo} />
+            </>
+          ),
         },
         { id: 'look', name: NAMES.look, body: <LookLines /> },
       ]}
@@ -454,7 +459,7 @@ function InstructionsOf(p: RuleProps) {
 
 const ownChoices = (model: Model, scope: RuleScope): boolean => {
   const r = model.app.rules.find((x) => JSON.stringify(x.scope) === JSON.stringify(scope));
-  return !!r && !!(r.allowedAccounts || r.allowedProviders || r.defaults.accountId || r.defaults.model || r.defaults.effort || r.mayPublish != null || r.localFirst != null || r.askOutside != null || r.maxChatAgeMinutes || r.handover || r.text.trim());
+  return !!r && !!(r.allowedAccounts || r.allowedProviders || r.defaults.accountId || r.defaults.model || r.defaults.effort || r.mayPublish != null || r.localFirst != null || r.askOutside != null || r.switches != null || r.maxChatAgeMinutes || r.handover || r.text.trim());
 };
 
 function Projects({ model, onGo }: { model: Model; onGo(place: string): void }) {
@@ -617,6 +622,7 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
         project.found
           ? { id: 'found', name: 'An open folder', body: <FoundLines p={project} run={run} onRemove={() => props.onRemoveProject(id)} /> }
           : { id: 'new', name: 'New tasks', body: <ProjectLines p={project} draft={draft} run={run} /> },
+        ...(project.found ? [] : [{ id: 'switches', name: 'Switches', body: <Switches {...p} /> }]),
         ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} run={run} /> }]),
         ...ruleCards(p),
         ...(tasks.length ? [{ id: 'tasks', name: 'Tasks', body: <Tasks model={model} projectId={id} onGo={onGo} /> }] : []),
