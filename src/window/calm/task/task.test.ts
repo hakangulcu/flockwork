@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { Chat, MergeState, Task, TrailStep, TrailSummary } from '../../../shared/protocol';
-import { cameOf, leadOf, takerOf, testsOf, wayOf } from './words';
+import { cameOf, claimOf, leadOf, takerOf, testsOf, wayOf } from './words';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MergeBox } from '../../components/MergeBox';
@@ -21,6 +21,8 @@ const says = (checks: Check[], more: Partial<TrailSummary> = {}) => testsOf({ ..
 
 it('says beside the merge that the tests passed only when all of them did and nothing speaks against it', () => {
   expect(says([check()])).toEqual({ text: 'Tests passed', is: 'good', step: 's' });
+  // For a pull request, which others read: no folder of this Mac, and nothing without the tick.
+  expect([check({ folder: '/Users/demo/code/shop' }), check({ folder: 'web' }), check({ end: 'unknown' })].map((c) => claimOf(says([c])))).toEqual(['Tests passed.', 'Tests passed in web.', '']);
   expect(says([check({ after: { files: 1, commands: 0 } })])).toMatchObject({ text: 'Tests passed, but 1 file changed after it', is: 'open' });
   expect(says([check()], { partial: true })).toMatchObject({ text: 'Tests passed, but not all of the work was read', is: 'open' });
   expect(says([check({ name: 'src/a.test.ts' })])).toMatchObject({ text: 'src/a.test.ts passed, but no run of all tests was seen', is: 'open' });
@@ -71,7 +73,7 @@ it('offers the push of a task whose base is gone on the remote, and says so', ()
   const m: MergeState = { way: 'push', branch: 'task/b', base: 'origin/task/a', at: { head: 'h', base: '' }, step: 'ready', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   merging.m = m;
   const run = async () => {};
-  const end = { model: { app: { tasks: [t], chats: [] }, project() {} }, run, t, merging, finishing: {}, summary: null } as unknown as EndProps;
+  const end = { model: { app: { tasks: [t], chats: [] }, project() {} }, run, t, merging, pulling: {}, finishing: {}, summary: null } as unknown as EndProps;
   for (const box of [createElement(End, end), createElement(MergeBox, { model: end.model, t, coder: undefined, run, same: [], onChat: () => {} })]) {
     const html = renderToStaticMarkup(box);
     expect(html).toContain('task/a is gone on origin; it may have been merged.');
@@ -93,7 +95,7 @@ it('shows no button while another chat is at it, says who and what he can do, an
   const drawn = (m: Partial<MergeState>, reviewer: Partial<Chat> = {}, task: Partial<Task> = {}) => {
     merging.m = { ...base, ...m };
     const model = new Model({ ...state.app!, tasks: [t], chats: [{ ...a, ...reviewer }, b, c] }, {}, new Set(), now, state.answered);
-    const end = renderToStaticMarkup(createElement(End, { model, run, t: { ...t, ...task }, lead: b, merging, finishing: {}, summary: null, onChat: () => {} } as unknown as EndProps));
+    const end = renderToStaticMarkup(createElement(End, { model, run, t: { ...t, ...task }, lead: b, merging, pulling: {}, finishing: {}, summary: null, onChat: () => {} } as unknown as EndProps));
     const box = renderToStaticMarkup(createElement(MergeBox, { model, t: { ...t, ...task }, coder: undefined, run, same: [], onChat: () => {} }));
     return [words(end), words(box), end] as const;
   };

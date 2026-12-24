@@ -30,6 +30,9 @@ export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string 
   return part ? { text: `${of(part).words}, but no run of all tests was seen`, is: 'open', step: part.step } : { text: noTest(s), is: 'open' };
 }
 
+// The same for others to read, when there is a tick beside it: without a folder of this Mac.
+export const claimOf = (tests: ReturnType<typeof testsOf> | null): string => (tests?.is === 'good' ? `${tests.text.replace(/ in [~/].*$/, '')}.` : '');
+
 const but = ({ words, after }: CheckRow) => (after ? `${words}, but ${after[0]!.toLowerCase()}${after.slice(1)}` : words);
 
 // What came out: the answer of the lead, and that of the one who wrote the code. Home shows the same (taskSays).
