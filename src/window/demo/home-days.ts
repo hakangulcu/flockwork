@@ -91,7 +91,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     const since = ago(9.5 * HOUR);
     const auto = (id: Id, name: string, over: Partial<Chat> = {}, lines: Line[] = []) => chat(id, name, { permissionMode: 'auto', ...over }, lines);
     quiet();
-    auto('n-code', 'Coder', doing('Running npm test'), [you(11 * HOUR, 'Mend the price table, and go on until all of it is right.'), says(3, 'The third column is right now.')]);
+    auto('n-code', 'Implementer', doing('Running npm test'), [you(11 * HOUR, 'Mend the price table, and go on until all of it is right.'), says(3, 'The third column is right now.')]);
     auto('n-review', 'Reviewer', { accountId: 'acc-gemini', permissionMode: 'manual' }, [from(8 * HOUR, 'n-code', 'Please check the table.'), says(6, 'The third column is still not what the table names.'), end(6)]);
     auto('n-round', 'Price rounding', { accountId: 'acc-personal', permissionMode: 'manual', ...doing('Reading round.js') }, [from(7 * HOUR, 'n-code', 'How do we round?'), says(40, 'To the even cent. I look where the others do.')]);
     if (day === 'slept') return { ...make(9.4 * HOUR, [], { night: { since, asks: 0, let: [] } }) };
@@ -116,15 +116,15 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
 
   // Everybody works and nobody asks, but the app noticed four things. The fifth, a file that every task changes, stays off Home.
   if (day === 'noticed') {
-    chat('n-search', 'Search coder', { taskId: 't-search', isCoder: true, ...doing('Running npm test') }, [you(96, 'Make the order search faster.'), says(41, 'The index stands. One test is still red, I run it again.')]);
-    chat('n-refund', 'Refund coder', { taskId: 't-refund', isCoder: true, accountId: 'acc-personal', ...doing('Editing price.js') }, [you(80, 'Build the refund flow.'), says(4, 'A refund of a part of an order works. The rounding is next.')]);
+    chat('n-search', 'Search implementer', { taskId: 't-search', isCoder: true, ...doing('Running npm test') }, [you(96, 'Make the order search faster.'), says(41, 'The index stands. One test is still red, I run it again.')]);
+    chat('n-refund', 'Refund implementer', { taskId: 't-refund', isCoder: true, accountId: 'acc-personal', ...doing('Editing price.js') }, [you(80, 'Build the refund flow.'), says(4, 'A refund of a part of an order works. The rounding is next.')]);
     chat('n-vat', 'Prices with VAT', { accountId: 'acc-gemini', ...doing('Editing refunds.js') }, [you(30, 'Show all prices with VAT.'), says(6, 'The product page shows them. I am at the refunds now.')]);
     const dead = PARTS.slice(0, 5).map((p, i) => agent(`d${i}`, `Dead code in ${p}`, { kind: 'explore', step: 'Reading files', ...(i < 3 ? { lastAt: ago(17 - i * 4) } : {}) }));
     chat('n-dead', 'Find code that nobody uses', { projectId: 'p-recipes', ...doing('5 agents at work'), agents: dead }, [you(51, 'Find the code that nobody uses.'), says(48, 'Five agents look, one for each part.')]);
     quiet();
     const [search, refund] = [{ chatId: 'n-search', taskId: 't-search' }, { chatId: 'n-refund', taskId: 't-refund' }];
     return make(57, [task('t-search', 'Faster order search', 'n-search'), task('t-refund', 'Refund flow', 'n-refund')], {
-      progress: [{ taskId: 't-search', last: { at: ago(42), kind: 'file', text: 'search.js' }, stalled: { since: ago(42), why: 'Search coder ran the same command 14 times with the same result: npm test' } }],
+      progress: [{ taskId: 't-search', last: { at: ago(42), kind: 'file', text: 'search.js' }, stalled: { since: ago(42), why: 'Search implementer ran the same command 14 times with the same result: npm test' } }],
       sameWork: [
         { id: 'tasks t-refund t-search', kind: 'tasks', sides: [refund, search], files: ['src/price.js'], fileCount: 1, since: ago(25) },
         { id: 'main n-vat t-refund', kind: 'main', sides: [{ chatId: 'n-vat', taskId: null }, refund], files: ['src/mail.js', 'src/refunds.js'], fileCount: 2, since: ago(12) },
@@ -161,10 +161,10 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     const asks = (id: Id, min: number, tool: string, question: string, more: string[]): [Partial<Chat>, Line] => [{ state: 'needs_permission', openRequests: [{ requestId: id, question }] }, [min, { type: 'permission_request', requestId: id, tool, input: { question, more } }]];
     const long = 'Go through all the delivery prices of the last three years and say which of them never changed';
     const [agents, more] = asks('pair-agents-1', 3, MORE_AGENTS, 'Research is about to start its 100th agent in this turn. Let it go on?', ['99 started in 12 min, 31 still at work.', 'If it goes on, you are asked again after 100 more.']);
-    const [ring, last] = asks('pair-go-on-1', 2, RING_GO_ON, 'Coder, Reviewer and Price rounding have written each other 50 messages without a word from you. Let them go on?', ['The last one, 14:20, Reviewer to Coder: Please check the table again.', 'If they go on, you are asked again after 50 more.']);
+    const [ring, last] = asks('pair-go-on-1', 2, RING_GO_ON, 'Implementer, Reviewer and Price rounding have written each other 50 messages without a word from you. Let them go on?', ['The last one, 14:20, Reviewer to Implementer: Please check the table again.', 'If they go on, you are asked again after 50 more.']);
     const [two, long1] = asks('pair-go-on-2', 1, RING_GO_ON, `${long.slice(0, 39)}…, ${long.slice(0, 39)}…, Reviewer and 2 more have written each other 50 messages without a word from you. Let them go on?`, [`The last one, 14:31, ${long.slice(0, 39)}… to Reviewer: ${'I read all of them again and the third column is still not the one that the table names. '.repeat(2).slice(0, 99)}…`, 'If they go on, you are asked again after 50 more.']);
     chat('b-research', 'Research', agents, [you(40, 'Read all the open source shops there are, and say how they round.'), says(4, 'Forty of them are read.'), more]);
-    chat('b-coder', 'Coder', { accountId: 'acc-gemini', ...ring }, [you(55, 'Mend the price table.'), says(3, 'The table is changed again.'), last]);
+    chat('b-coder', 'Implementer', { accountId: 'acc-gemini', ...ring }, [you(55, 'Mend the price table.'), says(3, 'The table is changed again.'), last]);
     chat('b-long', long, { accountId: 'acc-personal', ...two }, [you(50, `${long}.`), says(2, 'Most of them did.'), long1]);
     return make(57);
   }
@@ -185,8 +185,8 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
 
   const waits: Line = [6, { type: 'question', requestId: 'q-returns', questions: [{ question: 'What shall I do with the 214 returns that have no country?', header: 'Returns', multiSelect: false, options: [{ label: 'Fill in the country of the order they belong to', description: 'The report is then complete' }, { label: 'Leave them out, and say so under the report', description: '' }] }] }];
   chat('h-returns', 'Find the 214 missing returns', { accountId: 'acc-personal', state: 'asked_you' }, [you(29, 'Find out why the returns report is short, but do not change anything yet.'), says(6.5, 'I found them. All 214 came in through the old return form, which did not ask for a country.'), waits]);
-  chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The coder writes the page, then I read it.')]);
-  chat('h-pdf-code', 'Invoice coder', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed' } }]]);
+  chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The implementer writes the page, then I read it.')]);
+  chat('h-pdf-code', 'Invoice implementer', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed' } }]]);
   chat('h-units', 'Metric and imperial', { projectId: 'p-recipes', found: 'terminal', closedAt: null, state: 'working', step: { text: WAITS_FOR_USER, since: ago(19) } }, [you(40, 'Show both kinds of units.'), says(20, 'Both kinds work.'), [19, { type: 'tool_call', callId: 'ask1', name: 'AskUserQuestion', subagentOf: null, input: { questions: [{ question: 'Which one is the default for a new user?', header: 'Units', multiSelect: false, options: [{ label: 'Metric', description: '' }, { label: 'What the phone is set to', description: '' }] }] } } as TranscriptItem]]);
   chat('h-ends', 'Rename the price columns', { accountId: 'acc-personal', state: 'finished_unread', unread: true }, [you(60, 'Rename the price columns.'), says(26, 'The three columns have their new names, and all 88 tests pass. Shall I also rename them in the export, which two customers read by the old names?'), end(26)]);
   chat('h-ends-tr', 'Kargo ücretleri', { accountId: 'acc-gemini', state: 'idle', lookedAt: ago(30) }, [you(55, 'Kargo ücretlerini yeni listeye geçir.'), says(41, 'Yeni liste hazır, eskisi yanında duruyor. Eskisini silmek için onayını bekliyorum.'), end(41)]);

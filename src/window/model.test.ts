@@ -369,7 +369,7 @@ describe('the window', () => {
     const m = new Model(withoutProject(under.app!, coder.projectId), {});
     expect([...m.projects.map((p) => p.id), ...m.tasks.map((t) => t.projectId), ...m.chats.map((c) => c.projectId)]).not.toContain(coder.projectId);
     expect(m.chat(elsewhere.id)!.parentId).toBeNull();
-    expect(m.named('c-tcode')?.name).toBe('Coder');
+    expect(m.named('c-tcode')?.name).toBe('Implementer');
   });
 
   it('the history lists the closed found chats by project, the one shown on top, and none the user removed or is removing', () => {
@@ -423,7 +423,7 @@ describe('the window', () => {
     for (const m of [new Model(under.app!, {}, new Set(['c-tcode']), NOW), new Model(removed.app!, {}, new Set(), NOW)]) {
       expect(m.chats.map((c) => c.id)).not.toContain('c-tcode');
       expect(m.chat('c-tcode')).toBeUndefined();
-      expect(m.named('c-tcode')?.name).toBe('Coder');
+      expect(m.named('c-tcode')?.name).toBe('Implementer');
     }
     expect(new Model(under.app!, {}, new Set(['c-tcode']), NOW).kids('c-tlead').map((c) => c.id)).toContain('c-traces');
     // Brought back, it is an ordinary chat again.

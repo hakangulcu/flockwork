@@ -126,7 +126,7 @@ export function refundStory(lead: Chat, now: number): Story {
     [27, end(48_000, 2_100)],
   );
   send('rf-tests-answer', TESTER, LEAD, 'answer', 'Three cases had no test: two cards, a part of the second card, and a cent that does not divide. I wrote them. All three fail now, as they should.', 27, { replyTo: 'rf-tests' });
-  lines(LEAD, [26.9, back('l5', 'Three cases had no test.')], [26.5, { type: 'note', text: 'Moved from Claude Personal to Claude Work (Claude Personal hit its limit). Session copied. Now on Opus 5.5, high.' }], [26.2, call('l6', 'mcp__orchestrator__ask', { chat: 'Coder', message: askFix, summary: 'Split a refund over all charges.' })]);
+  lines(LEAD, [26.9, back('l5', 'Three cases had no test.')], [26.5, { type: 'note', text: 'Moved from Claude Personal to Claude Work (Claude Personal hit its limit). Session copied. Now on Opus 5.5, high.' }], [26.2, call('l6', 'mcp__orchestrator__ask', { chat: 'Implementer', message: askFix, summary: 'Split a refund over all charges.' })]);
   send('rf-fix', LEAD, CODER, 'ask', askFix, 26.1, { summary: 'Split a refund over all charges.', status: 'delivered', reason: 'It writes the code of this task.' });
   lines(
     CODER,

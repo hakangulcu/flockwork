@@ -27,6 +27,7 @@ interface Who {
   found?: 'terminal' | 'command';
   rest?: number; // minutes since its last turn
 }
+const writes = (x: Who): boolean => x.n === 'Implementer' || x.n.endsWith(' engineer'); // the code of its task
 interface Work {
   t: string | null; // a task, or null: outside every task
   g?: string; // the user put it into this group
@@ -35,24 +36,24 @@ interface Work {
 }
 
 const SHOP: Work[] = [
-  { t: 'Checkout errors', who: [{ n: 'Lead', a: 'g', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Running npm run test:browser', quiet: 14 }, { n: 'Log reader', a: 'g', by: 'Lead', said: 'Found two causes', rest: 9 }] },
-  { t: 'Search filters', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', runs: 'npm run index:rebuild -- --all-shops' }, { n: 'Tester', a: 'g', by: 'Lead', waits: 'Coder' }] },
-  { t: 'Refund flow', g: 'Payments', who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Reviewer', a: 'g', by: 'Lead', does: 'Reading refunds.ts' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Running the refund tests', agents: 3 }] },
-  { t: 'Price rounding', g: 'Payments', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Editing round.ts' }, { n: 'Tester', a: 'p', by: 'Lead', said: '18 cases pass', rest: 6 }] },
+  { t: 'Checkout errors', who: [{ n: 'Lead', a: 'g', waits: 'Web engineer' }, { n: 'Web engineer', a: 'w', by: 'Lead', does: 'Running npm run test:browser', quiet: 14 }, { n: 'Log reader', a: 'g', by: 'Lead', said: 'Found two causes', rest: 9 }] },
+  { t: 'Search filters', who: [{ n: 'Lead', a: 'w', waits: 'Implementer' }, { n: 'Implementer', a: 'w', by: 'Lead', runs: 'npm run index:rebuild -- --all-shops' }, { n: 'Tester', a: 'g', by: 'Lead', waits: 'Implementer' }] },
+  { t: 'Refund flow', g: 'Payments', who: [{ n: 'Lead', a: 'p', waits: 'Payments engineer' }, { n: 'Reviewer', a: 'g', by: 'Lead', does: 'Reading refunds.ts' }, { n: 'Payments engineer', a: 'w', by: 'Lead', does: 'Running the refund tests', agents: 3 }] },
+  { t: 'Price rounding', g: 'Payments', who: [{ n: 'Lead', a: 'w', waits: 'Implementer' }, { n: 'Implementer', a: 'g', by: 'Lead', does: 'Editing round.ts' }, { n: 'Tester', a: 'p', by: 'Lead', said: '18 cases pass', rest: 6 }] },
   {
     t: 'Move orders to Postgres',
     g: 'Storage',
     who: [
-      { n: 'Lead', a: 'w', waits: 'Coder' },
+      { n: 'Lead', a: 'w', waits: 'Database engineer' },
       { n: 'Table checker', a: 'w', by: 'Lead', does: 'Comparing the tables', agents: 38, failed: 2 },
       { n: 'Planner', a: 'g', by: 'Lead', does: 'Reading orders.sql' },
       { n: 'Schema reader', a: 'g', by: 'Lead', said: 'Found 3 unused columns', rest: 12 },
-      { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing schema.ts' },
-      { n: 'Reviewer', a: 'g', by: 'Coder', does: 'Reading schema.ts' },
-      { n: 'Tester', a: 'p', by: 'Coder', does: 'Running npm test' },
+      { n: 'Database engineer', a: 'w', by: 'Lead', does: 'Editing schema.ts' },
+      { n: 'Reviewer', a: 'g', by: 'Database engineer', does: 'Reading schema.ts' },
+      { n: 'Tester', a: 'p', by: 'Database engineer', does: 'Running npm test' },
     ],
   },
-  { t: 'Rate limits', g: 'Storage', who: [{ n: 'Lead', a: 'w', said: 'Ready for you to merge', rest: 95 }, { n: 'Coder', a: 'g', by: 'Lead', said: 'All tests pass', rest: 97 }] },
+  { t: 'Rate limits', g: 'Storage', who: [{ n: 'Lead', a: 'w', said: 'Ready for you to merge', rest: 95 }, { n: 'Implementer', a: 'g', by: 'Lead', said: 'All tests pass', rest: 97 }] },
   {
     t: null,
     who: [
@@ -66,19 +67,19 @@ const SHOP: Work[] = [
 ];
 // Arranged by hand.
 const PHONE: Work[] = [
-  { t: 'Push alerts', at: [0, 0], who: [{ n: 'Lead', a: 'p', asks: 'Keep the old token table for one more release?' }, { n: 'Coder', a: 'w', by: 'Lead', waits: 'Lead' }] },
-  { t: 'Offline mode', at: [22, 0], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing sync.ts', agents: 4 }, { n: 'Tester', a: 'g', by: 'Lead', said: 'Two cases fail offline', broke: 'npm test -- offline', rest: 8 }] },
-  { t: 'New sign-in', g: 'Version 5', at: [57, 3.5], who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing session.ts' }, { n: 'Designer', a: 'g', by: 'Lead', does: 'Reading the sketches' }] },
-  { t: 'Upgrade the payment library to version 5', g: 'Version 5', at: [57, 29], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Running npm test' }] },
-  { t: 'Dark theme', who: [{ n: 'Coder', a: 'w', said: 'All screens done', rest: 200 }] },
+  { t: 'Push alerts', at: [0, 0], who: [{ n: 'Lead', a: 'p', asks: 'Keep the old token table for one more release?' }, { n: 'Implementer', a: 'w', by: 'Lead', waits: 'Lead' }] },
+  { t: 'Offline mode', at: [22, 0], who: [{ n: 'Lead', a: 'w', waits: 'Sync engineer' }, { n: 'Sync engineer', a: 'w', by: 'Lead', does: 'Editing sync.ts', agents: 4 }, { n: 'Tester', a: 'g', by: 'Lead', said: 'Two cases fail offline', broke: 'npm test -- offline', rest: 8 }] },
+  { t: 'New sign-in', g: 'Version 5', at: [57, 3.5], who: [{ n: 'Lead', a: 'p', waits: 'Mobile engineer' }, { n: 'Mobile engineer', a: 'w', by: 'Lead', does: 'Editing session.ts' }, { n: 'Designer', a: 'g', by: 'Lead', does: 'Reading the sketches' }] },
+  { t: 'Upgrade the payment library to version 5', g: 'Version 5', at: [57, 29], who: [{ n: 'Lead', a: 'w', waits: 'Implementer' }, { n: 'Implementer', a: 'g', by: 'Lead', does: 'Running npm test' }] },
+  { t: 'Dark theme', who: [{ n: 'UI engineer', a: 'w', said: 'All screens done', rest: 200 }] },
   { t: null, at: [0, 28], who: [{ n: 'Update the icons', a: 'p', found: 'terminal', does: 'Editing icons.ts' }, { n: 'Design notes', a: 'p', rest: 140 }] },
 ];
 const DATA: Work[] = [
-  { t: 'Nightly import', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'p', by: 'Lead', crashed: 'The CLI ended with code 1.' }] },
-  { t: 'Late events', who: [{ n: 'Lead', a: 'g', asks: 'How long do we wait for late events?' }, { n: 'Coder', a: 'w', by: 'Lead', waits: 'Lead' }] },
-  { t: 'Access rules', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing roles.sql', agents: 3 }, { n: 'Tester', a: 'p', by: 'Lead', does: 'Running pytest' }] },
-  { t: 'Cost report', who: [{ n: 'Coder', a: 'g', said: 'The report is in reports/cost.md', broke: 'npm run lint', rest: 180 }] },
-  { t: 'Schema checks', who: [{ n: 'Lead', a: 'w', rest: 300 }, { n: 'Coder', a: 'g', by: 'Lead', rest: 310 }] },
+  { t: 'Nightly import', who: [{ n: 'Lead', a: 'w', waits: 'Data engineer' }, { n: 'Data engineer', a: 'p', by: 'Lead', crashed: 'The CLI ended with code 1.' }] },
+  { t: 'Late events', who: [{ n: 'Lead', a: 'g', asks: 'How long do we wait for late events?' }, { n: 'Implementer', a: 'w', by: 'Lead', waits: 'Lead' }] },
+  { t: 'Access rules', who: [{ n: 'Lead', a: 'w', waits: 'Security engineer' }, { n: 'Security engineer', a: 'w', by: 'Lead', does: 'Editing roles.sql', agents: 3 }, { n: 'Tester', a: 'p', by: 'Lead', does: 'Running pytest' }] },
+  { t: 'Cost report', who: [{ n: 'Implementer', a: 'g', said: 'The report is in reports/cost.md', broke: 'npm run lint', rest: 180 }] },
+  { t: 'Schema checks', who: [{ n: 'Lead', a: 'w', rest: 300 }, { n: 'Implementer', a: 'g', by: 'Lead', rest: 310 }] },
   { t: null, who: [{ n: 'Compare two queues', a: 'p', found: 'terminal', does: 'Reading queue.ts' }, { n: 'Query helper', a: 'w', does: 'Reading schema.sql' }, { n: 'On-call log', a: 'g', rest: 400 }] },
 ];
 const DAY = [
@@ -94,13 +95,13 @@ const FEW: typeof DAY = [
 ];
 // from, to, minutes ago, the question, and what it is about
 const TALK: [string, string, number, string][] = [
-  ['Refund flow/Coder', 'Price rounding/Coder', 2, 'How do you round: per line or per order?'],
-  ['Move orders to Postgres/Coder', 'Price rounding/Coder', 6, 'Which type holds a rounded price?'],
-  ['Checkout errors/Log reader', 'Checkout errors/Coder', 9, 'Does the first error come from the cart?'],
+  ['Refund flow/Payments engineer', 'Price rounding/Implementer', 2, 'How do you round: per line or per order?'],
+  ['Move orders to Postgres/Database engineer', 'Price rounding/Implementer', 6, 'Which type holds a rounded price?'],
+  ['Checkout errors/Log reader', 'Checkout errors/Web engineer', 9, 'Does the first error come from the cart?'],
   ['Why is the build slow', 'Check the plan', 3, 'Which step of this plan is the slowest?'],
-  ['New sign-in/Coder', 'Access rules/Coder', 4, 'Which roles may start a session?'],
-  ['Offline mode/Coder', 'New sign-in/Coder', 5, 'How long is a session good without a network?'],
-  ['Rate limits/Coder', 'Move orders to Postgres/Lead', 100, 'Do the limits move to Postgres as well?'],
+  ['New sign-in/Mobile engineer', 'Access rules/Security engineer', 4, 'Which roles may start a session?'],
+  ['Offline mode/Sync engineer', 'New sign-in/Mobile engineer', 5, 'How long is a session good without a network?'],
+  ['Rate limits/Implementer', 'Move orders to Postgres/Lead', 100, 'Do the limits move to Postgres as well?'],
 ];
 const JOBS = ['Find every caller', 'List the refund rules', 'Write cases for two refunds', 'Compare order_items of 2023', 'Compare refunds of 2024', 'Compare payments', 'Count the rows per month', 'Compare the currencies', 'Check the indexes', 'Read the failing log'];
 
@@ -145,7 +146,7 @@ export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few
         projectId: project.id,
         taskId: tid,
         parentId: x.by ? ids.get(x.by)! : null,
-        isCoder: x.n === 'Coder',
+        isCoder: writes(x),
         model: x.a === 'g' ? 'gemini-4-neon' : n % 3 ? 'opus-5.5' : 'sonnet-5.5',
         effort: 'high',
         permissionMode: 'auto',
@@ -177,7 +178,7 @@ export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few
       if (x.crashed) say(id, { type: 'error', text: x.crashed });
       if (x.said) say(id, { type: 'user_text', text: 'Go on.', from: 'user' }, { type: 'assistant_text', text: x.said }, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null });
     }
-    if (w.t) tasks.push({ id: tid!, projectId: project.id, name: w.t + suffix, status: 'open', baseBranch: 'main', worktreePath: where, branch: `task/${slug}`, codeBranch: `task/${slug}`, codeWorktreePath: where, coderChatId: ids.get('Coder') ?? null, suggestedBy: null, reason: null, log: [], createdAt: ago(400) });
+    if (w.t) tasks.push({ id: tid!, projectId: project.id, name: w.t + suffix, status: 'open', baseBranch: 'main', worktreePath: where, branch: `task/${slug}`, codeBranch: `task/${slug}`, codeWorktreePath: where, coderChatId: ids.get(w.who.find(writes)?.n ?? '') ?? null, suggestedBy: null, reason: null, log: [], createdAt: ago(400) });
   };
   for (let round = 0; !round || chats.length < least; round++) for (const [i, p] of day.entries()) for (const w of p.works) if (!round || chats.length < least) add(projects[i]!, w, round);
   for (const [i, { works }] of day.entries()) {
@@ -196,7 +197,7 @@ export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few
   });
 
   // What happened in one that is ready.
-  const [lead, coder] = ['Rate limits/Lead', 'Rate limits/Coder'].map((x) => chats.find((c) => c.id === byPath.get(x)));
+  const [lead, coder] = ['Rate limits/Lead', 'Rate limits/Implementer'].map((x) => chats.find((c) => c.id === byPath.get(x)));
   if (lead && coder) {
     const story = finishedStory({ order: 'Let one shop send at most so many requests a minute, and say so in the docs.', question: 'How many requests a minute may one shop send?', said: '300', files: ['src/api/limit.ts', 'test/limit.test.ts', 'docs/api.md'], tests: 'npm test -- limit', last: 'All tests pass' }, lead, coder, now, 95);
     messages.push(...story.messages);

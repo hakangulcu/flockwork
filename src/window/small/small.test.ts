@@ -107,7 +107,7 @@ describe('who stands where', () => {
   it('the tooltip says all of it, and whose chat it is when both makers work on a task', () => {
     const { s, ready } = day('usual');
     const now = shows(s, ready);
-    expect(now.rows.done[0]!.title).toBe('Parcel rates\nWeight limits per country\nCoder: Claude Work\nAlso here: Reviewer, Gemini\nFinished 14:45');
+    expect(now.rows.done[0]!.title).toBe('Parcel rates\nWeight limits per country\nImplementer: Claude Work\nAlso here: Reviewer, Gemini\nFinished 14:45');
     expect(now.rows.waits[0]!.title).toBe('Phone app\nMove orders to the new API\nGemini\nnpm run migrate -- --only orders --dry-run');
     expect(now.rows.done[0]!.label).toBe('Parcel rates, Weight limits per country, Claude, finished, new, ready to merge');
   });

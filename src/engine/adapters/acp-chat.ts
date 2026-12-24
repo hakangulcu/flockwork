@@ -581,11 +581,12 @@ export class AcpChat implements ChatProcess {
     const appTool = this.mcpOf(params.toolCall)?.server === this.options.mcp.name;
     const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
-      const text =
+      // The user reads "implementer"; the chat knows that one as the coder, and its own implementers are subagents.
+      const text = (who: string) =>
         `Refused ${this.toolName(params.toolCall)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
-        `(${this.program.name} calls this one "${kind ?? 'unknown'}"). The task's coder changes the code.`;
-      this.item({ type: 'error', text });
-      this.sayRefusal(text);
+        `(${this.program.name} calls this one "${kind ?? 'unknown'}"). The task's ${who} changes the code.`;
+      this.item({ type: 'error', text: text('implementer') });
+      this.sayRefusal(text('coder'));
       return this.choose(params.options, false);
     }
     if (this.permissionMode === 'auto' || appTool || this.program.unasked?.(this.permissionMode, { ...params.toolCall, kind: (kind ?? null) as acp.ToolKind | null })) return this.choose(params.options, true);

@@ -4586,7 +4586,7 @@ export class Engine {
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
-    if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its coder again in a moment.');
+    if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its implementer again in a moment.');
     if (opts.why === 'user') {
       if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
       if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
@@ -4629,7 +4629,7 @@ export class Engine {
       if (this.chats.get(chat.id) !== chat) throw new Error(`"${chat.name}" is no longer in the app.`);
       const doneAfter = this.doneText(chat);
       if (doneAfter) throw new Error(doneAfter);
-      if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its coder again in a moment.');
+      if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its implementer again in a moment.');
       if (!wasStopped && chat.state === 'stopped') throw new Error(`"${chat.name}" was stopped while moving.`);
       const freshTo = this.accounts.get(toAccount.id);
       if (!freshTo) throw new Error(`No account ${toAccount.id}`);
@@ -8105,7 +8105,7 @@ export class Engine {
     const { branch, worktreePath } = this.branchOf(task);
     const { way, base, unfinished } = await this.lookAtMerge(task);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
-    if (!coder) throw new Error(`No chat writes the code of "${task.name}". Open a coder chat in it first.`);
+    if (!coder) throw new Error(`No chat writes the code of "${task.name}". Open an implementer in it first.`);
     const busy = this.coderBusy(task);
     if (busy) throw new Error(`${busy}: ask it when it is done.`);
     const here = `on branch ${branch} in ${worktreePath}`;
@@ -8226,7 +8226,7 @@ export class Engine {
     }
     const done = this.doneText(chat);
     if (done) throw new Error(done);
-    if (this.heldByMerge(chat)) throw new Error('The task is being merged: write to its coder again in a moment.');
+    if (this.heldByMerge(chat)) throw new Error('The task is being merged: write to its implementer again in a moment.');
     const refused = commandRefusal(text, this.runtime(chat.id).refusedCommands);
     if (refused) throw new Error(refused);
     if (!text.trim() && !pasted.length) throw new Error('Write a message or add an image.');
@@ -10083,7 +10083,7 @@ export class Engine {
     if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
     if (item.coder) {
       if (!task) throw new Error('Only a chat inside a task can answer for the code.');
-      if (task.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
+      if (task.coderChatId) throw new Error(`Task "${task.name}" already has an implementer.`);
     }
     const existing = listed.find((e) => e.accountId === account.id && e.sessionId === item.sessionId);
     if (!existing) throw new Error(`No chat ${item.sessionId} on ${account.name}`);
@@ -10110,7 +10110,7 @@ export class Engine {
     // Again after the wait: a second import of the same session may have made its chat meanwhile.
     const taken = this.importHolder(account.id, item.sessionId);
     if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
-    if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
+    if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has an implementer.`);
 
     const target = prepareImportTarget(account, existing, stays ? null : task, !!item.forkOpen, this.home);
     const { policy } = this.rulesFor(project.id, taskId, ...places);

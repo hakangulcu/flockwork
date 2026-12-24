@@ -440,7 +440,7 @@ function Where({ s, t, coder }: { s: SideProps; t: Task; coder: Chat | undefined
           <dd>{t.branch ? `${t.branch}, from ${t.baseBranch}` : 'none'}</dd>
           <dt>Worktree</dt>
           <dd>{t.worktreePath ? shortPath(t.worktreePath) : t.status === 'done' ? 'removed' : 'none'}</dd>
-          <dt>Coder</dt>
+          <dt>Implementer</dt>
           <dd>{coder ? coder.name : 'nobody yet'}</dd>
           {use && (
             <>

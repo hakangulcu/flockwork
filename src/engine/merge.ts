@@ -308,7 +308,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     state.conflicts = some(names((await git(own.path, ['diff', '--name-only', '--diff-filter=U', '-z'])).raw));
     return { ...state, step: 'conflict', unfinished: true };
   }
-  if (doing) return blocked(`a ${doing} is not finished in the worktree`, [], `Finish it in ${own.path}, or ask the coder to.`);
+  if (doing) return blocked(`a ${doing} is not finished in the worktree`, [], `Finish it in ${own.path}, or ask the implementer to.`);
   if (own.branch !== t.branch) return blocked(`the worktree is on ${own.branch ?? 'no branch'}, not on ${t.branch}`, [], `The work has to be committed on ${t.branch}.`, 'commit');
   const code = t.codeWorktreePath ? all.find((w) => w.path === real(t.codeWorktreePath!)) : undefined;
   if (code && code !== own && !(await holds(repo, head, code.head))) {
@@ -345,7 +345,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     return blocked(`${t.branch} on ${remote} has commits that are not here`, [], 'They have to be merged into the task first.', 'pull');
   }
   if (state.conflicts.length) return { ...state, step: 'conflict' };
-  if (merged?.error) return blocked(`git could not merge it with ${base}: ${tail(merged.error)}`, [], `That needs git 2.38 or newer. The coder can merge ${base} into the task instead.`, 'merge');
+  if (merged?.error) return blocked(`git could not merge it with ${base}: ${tail(merged.error)}`, [], `That needs git 2.38 or newer. The implementer can merge ${base} into the task instead.`, 'merge');
   if (checkout) {
     const list = await changes(repo, ['diff-tree', '-r', at.base, merged?.tree ?? head], GIT_LIMITS.write);
     const { way } = await compare(checkout.path, at.base, list, GIT_LIMITS.write);

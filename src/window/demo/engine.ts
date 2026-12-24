@@ -462,7 +462,7 @@ export class DemoEngine implements Connection {
         return this.merged(body.taskId, { step: 'conflict', unfinished: false }, 'Cancelled the merge that waited in the worktree.');
       case 'ask_coder':
         // The demo's coder is done at once.
-        return this.merged(body.taskId, { step: 'ready', conflicts: [], unfinished: false, blocker: null, behind: false }, 'The coder did what you asked.');
+        return this.merged(body.taskId, { step: 'ready', conflicts: [], unfinished: false, blocker: null, behind: false }, 'The implementer did what you asked.');
       case 'start_suggested_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         if (!t) throw new Error('No such task.');

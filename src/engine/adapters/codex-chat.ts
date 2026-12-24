@@ -622,7 +622,7 @@ export class CodexChat implements ChatProcess {
       case 'item/fileChange/requestApproval': {
         if (this.options.readOnly) {
           this.client.reply(id, decision(false));
-          return this.item({ type: 'error', text: "Refused a change of files: this chat reads only. The task's coder changes the code." });
+          return this.item({ type: 'error', text: "Refused a change of files: this chat reads only. The task's implementer changes the code." });
         }
         const files = toolCalls(this.changes.get(p.itemId) ?? {}, this.options.cwd).map((c) => c.input.file_path as string);
         const input = { file_path: files[0] ?? str(p.grantRoot), ...(files.length > 1 ? { files } : {}), ...(p.reason ? { description: p.reason } : {}), ...agent };

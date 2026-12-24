@@ -23,11 +23,11 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
   const make = (id: (typeof TASK_DAYS)[number], name: string, x: { of?: Finished; ended?: number; upTo?: number; coder?: Partial<Chat>; more?: TranscriptItem[]; task?: Partial<Task>; merge?: Partial<MergeState> }) => {
     const cwd = `/Users/demo/.orchestrator/worktrees/${id}`;
     const chat = (who: string, accountId: Id, more: Partial<Chat>): Chat => ({
-      ...base, id: `td-${id}-${who.toLowerCase()}`, name: who, accountId, projectId: 'p-shop', taskId: `td-${id}`, parentId: null, isCoder: false, cwd, sessionId: `demo-${id}-${who}`, model: snap.state.accounts.find((a) => a.id === accountId)!.models[0]!.id,
+      ...base, id: `td-${id}-${who.toLowerCase().replace(' ', '-')}`, name: who, accountId, projectId: 'p-shop', taskId: `td-${id}`, parentId: null, isCoder: false, cwd, sessionId: `demo-${id}-${who}`, model: snap.state.accounts.find((a) => a.id === accountId)!.models[0]!.id,
       state: 'idle', waitingFor: null, step: null, agents: undefined, unread: false, openRequests: undefined, needs: undefined, limitResetsAt: null, quietSince: null, words: undefined, found: null, closedAt: null, openElsewhere: false, createdAt: ago(240), lastTurnAt: ago(x.ended ?? 1), ...more,
     });
     const lead = chat('Lead', 'acc-work', {});
-    const coder = chat('Coder', 'acc-gemini', { parentId: lead.id, isCoder: true, ...x.coder });
+    const coder = chat('Backend engineer', 'acc-gemini', { parentId: lead.id, isCoder: true, ...x.coder });
     const story = x.of ? finishedStory(x.of, lead, coder, now, x.ended ?? 1) : { messages: [], events: [] };
     const cut = now - (x.upTo ?? 0) * MIN;
     const told = story.events.filter((e) => e.type === 'transcript' && Date.parse(e.event.at) <= cut);
@@ -43,7 +43,7 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
     merges[`td-${id}`] = x.merge ?? { step: 'ready' };
   };
   const busy = { state: 'working', step: { text: 'Running npm test -- limit', since: ago(1) } } as const;
-  make('work', 'Rate limits', { of: LIMIT, ended: -18, upTo: 0.01, coder: busy, merge: { step: 'blocked', blocker: { text: 'the coder is still at work', items: [], fix: 'It can be merged once the coder is done.', ask: null } } });
+  make('work', 'Rate limits', { of: LIMIT, ended: -18, upTo: 0.01, coder: busy, merge: { step: 'blocked', blocker: { text: '"Backend engineer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } });
   make('waits', 'Clean up old orders', { of: SPLIT, ended: -14, upTo: 0.01, coder: { state: 'needs_permission', accountId: 'acc-personal' }, more: [{ type: 'permission_request', requestId: 'td-p', tool: 'Bash', input: { command: 'psql "$SHOP_COPY" -f scripts/remove-orders-before-2019.sql' } }], merge: { step: 'empty' } });
   make('ready', 'Refunds over two cards', { of: SPLIT, ended: 12, merge: { step: 'ready', behind: true } });
   make('conflict', 'Kargo sayfası dört boyutta', { of: CARGO, ended: 34, merge: { step: 'conflict', behind: true, conflicts: ['src/pages/kargo.tsx', 'src/pages/adres-satırı.tsx'] } });

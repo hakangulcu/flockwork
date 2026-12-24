@@ -240,7 +240,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
                 )}
                 <dt>Worktree</dt>
                 <dd>{t.worktreePath ? shortPath(t.worktreePath) : t.status === 'done' ? 'removed' : 'none'}</dd>
-                <dt>Coder</dt>
+                <dt>Implementer</dt>
                 <dd>{coder ? coder.name : 'nobody yet'}</dd>
               </dl>
             </details>
