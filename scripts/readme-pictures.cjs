@@ -24,6 +24,7 @@ const PICTURES = [
   { file: 'look-agents.png', day: 'projects=agents', steps: [tab(3)], see: '85 agents' },
   { file: 'look-projects.png', day: '', steps: [tab(2)], see: 'Update quickstart' },
   { file: 'look-task.png', day: '', steps: [{ key: 'k', mod: ['meta'] }, type('dark mode'), { key: 'Enter' }], see: 'Add dark mode' },
+  { file: 'look-small.png', day: 'small=usual', size: [320, 700], steps: [], see: 'Parcel rates' },
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
