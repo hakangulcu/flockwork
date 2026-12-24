@@ -259,7 +259,8 @@ function scriptsOf(packageJson: string | null): Map<string, string> {
 }
 
 // "npm run dev", "pnpm dev", "npm start": the name of the script. npm itself knows only these few without "run".
-const CALL = String.raw`(?:(?:npm|pnpm|yarn|bun)\s+(?:run|run-script)\s+|(?:pnpm|yarn|bun)\s+|npm\s+(?=(?:start|stop|restart|test)(?![\w:.-])))([\w:.@/-]+)`;
+const FLAGS = String.raw`\s+(?:--?[\w=.-]+\s+)*`; // one with a value behind a space is no such call: it can name another folder
+const CALL = String.raw`(?:(?:npm|pnpm|yarn|bun)${FLAGS}(?:run|run-script)${FLAGS}|(?:pnpm|yarn|bun)${FLAGS}|npm${FLAGS}(?=(?:start|stop|restart|test)(?![\w:.-])))([\w:.@/][\w:.@/-]*)`;
 
 // What the command runs, whole: the script that it names, with those that go before and after it and those that they call. More
 // than one stand in a line each, with their names. '' when package.json has nothing to say about this command.

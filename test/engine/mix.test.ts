@@ -664,7 +664,7 @@ it('starts nothing that package.json says and the user has not seen, also not af
   await begin({ ...PRODUCT, 'package.json': scripts({ dev }) });
   await setupCommand('true');
   tasks.clear();
-  await task('B', { 'package-lock.json': '2', 'package.json': scripts({ dev: `npm run build && ${dev}`, build: `${node} -e 0`, predev: 'true', other: 'x' }) });
+  await task('B', { 'package-lock.json': '2', 'package.json': scripts({ dev: `npm run -s build && ${dev}`, build: `${node} -e 0`, predev: 'true', other: 'x' }) });
   expect((await mix({ type: 'set_mix_command', command: 'npm run dev' })).run).toMatchObject({ is: 'off', confirm: { file: 'package.json', was: '', runs: dev } });
   await expect(mix({ type: 'start_mix' })).rejects.toThrow('package.json says something else for this command than you confirmed');
   await expect(mix({ type: 'start_mix', runs: 'vite' })).rejects.toThrow('something else by now');
@@ -672,7 +672,7 @@ it('starts nothing that package.json says and the user has not seen, also not af
   expect([m.folder === null, on(m), m.run!.confirm]).toEqual([false, [], null]);
   await answers();
 
-  const all = ['predev: true', `dev: npm run build && ${dev}`, `build: ${node} -e 0`].join('\n');
+  const all = ['predev: true', `dev: npm run -s build && ${dev}`, `build: ${node} -e 0`].join('\n');
   await move('B', true);
   await h.waitFor(() => run().is === 'off' && h.engine.snapshot().mixes![0]!.setup?.is === 'done', 'the setup is over');
   expect(run().confirm).toEqual({ file: 'package.json', was: dev, runs: all });
