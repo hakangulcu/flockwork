@@ -31,6 +31,8 @@ export interface PanelProps {
   onClose(): void;
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
+  onRemoveAll(chatIds: Id[]): void;
+  onUndo?(): void; // what was removed last comes back
   onAnswered(chatId: Id, requestId: string): void;
   goOn: GoOn;
   onImport(): void;
@@ -62,7 +64,7 @@ export function SidePanel(props: PanelProps) {
   else if (panel === 'message' && sel?.startsWith('m#') && model.exchange(sel.slice(2)))
     body = <ExchangePanel model={model} e={model.exchange(sel.slice(2))!} onOpenChat={props.onOpenChat} close={<Close onClose={props.onClose} />} />;
   else if (panel === 'history')
-    body = <History model={model} view={props.view} busy={props.goOn.busy} onContinue={props.goOn.onContinue} onRemove={props.onRemove} onImport={props.onImport} close={<Close onClose={props.onClose} />} />;
+    body = <History model={model} view={props.view} busy={props.goOn.busy} onContinue={props.goOn.onContinue} onRemove={props.onRemove} onRemoveAll={props.onRemoveAll} onUndo={props.onUndo} onImport={props.onImport} close={<Close onClose={props.onClose} />} />;
   // What opens has the keys, at its name, and what opened it has them again afterwards. A chat gives them to its text field itself.
   const box = useRef<HTMLElement>(null);
   const from = useRef<Element | null>(null);

@@ -203,7 +203,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## History
 
-**History** in the sidebar lists the chats of the last 14 days that were open on this Mac and are closed now, by project, the last one first, also those that left the map. The ones that commands of a chat started are folded into one line under that chat's name. Search them, press **Continue here** to go on with one, or **Remove** to take it out of the app. Older chats, and several at once into a task, are in **Import**.
+**History** in the sidebar lists the chats of the last 14 days that were open on this Mac and are closed now, by project, the last one first, also those that left the map. The ones that commands of a chat started are folded into one line under that chat's name. Search them, press **Continue here** to go on with one, or **Remove** to take it out of the app. **Remove all** at the head of a project takes out all that are listed there, or with a search only those that it finds. It asks first, and one **Undo** brings all of them back. Their sessions stay on this Mac. Older chats, and several at once into a task, are in **Import**.
 
 ## Importing outside chats
 

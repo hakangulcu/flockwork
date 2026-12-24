@@ -56,7 +56,8 @@ import { takeLive } from './state/live';
 import { openedByHim } from './state/opened';
 import { takeScreen } from './state/screens';
 import { together } from './state/together';
-import { commandOf, forgetLeaving, keepLeaving, leaving, stillThere, type Leaving } from './state/leaving';
+import { commandOf, forgetLeaving, inHistory, keepLeaving, leaving, removeEach, stillThere, type Leaving, type LeavingChats } from './state/leaving';
+import { chatsText } from './taskFold';
 import { turns, type Turns } from './state/turns';
 import { useSeen } from './state/seen';
 import { useArrival } from './state/arrival';
@@ -341,6 +342,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     [app, client.transcripts, client.past, client.answered, hidden, tick, offline, seen],
   );
   latest.current = model;
+  const stateNow = useRef(client.app); // as the engine said it last, with what is on its way out
+  stateNow.current = client.app;
   // Not connected, the small window still says who needed him and who was at work.
   const before = useMemo(
     () => (small && offline && app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, false, seen, client.past) : model),
@@ -1015,16 +1018,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     return close;
   };
 
-  // Hides a chat, a project or a suggested task at once and sends its command when the undo time is over, so Undo has nothing to
+  // Hides chats, a project or a suggested task at once and sends its command when the undo time is over, so Undo has nothing to
   // restore. If the command fails, it shows again (and run() says why). Hovering or focusing the toast pauses the timer.
-  const hideThen = (id: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
+  const hideThen = (ids: readonly Id[], text: string, commit: () => Promise<unknown>, undone: () => void) => {
     const show = () =>
       setHidden((h) => {
         const n = new Set(h);
-        n.delete(id);
+        for (const id of ids) n.delete(id);
         return n;
       });
-    setHidden((h) => new Set([...h, id]));
+    setHidden((h) => new Set([...h, ...ids]));
     const toastOf = ++toastId.current;
     const close = () => setUndos((all) => all.filter((t) => t.id !== toastOf));
     let remaining = TOAST_MS;
@@ -1072,10 +1075,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       forgetLeaving(l.id);
     };
     hideThen(
-      l.id,
+      l.type === 'remove_chats' ? l.ids : [l.id],
       text,
       () =>
-        run(commandOf(l)).then(over, (e: unknown) => {
+        (l.type === 'remove_chats' ? removeSeveral(l) : run(commandOf(l))).then(over, (e: unknown) => {
           if (connected.current) over(); // the engine refused it
           else underway.current.delete(l.id); // it never heard of it
           throw e;
@@ -1086,12 +1089,27 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       },
     );
   };
+  // One line for all that failed, and not one for each.
+  const removeSeveral = (l: LeavingChats) =>
+    removeEach(l, () => stateNow.current!, (chatId) => run({ type: 'remove_chat', chatId }, false), () => !connected.current).then(
+      (refused) => refused && say(`${refused} of ${chatsText(l.ids.length)} could not be removed.`),
+      (e: unknown) => {
+        say(e instanceof Error ? e.message : String(e));
+        throw e;
+      },
+    );
+  const leaveSeveral = (l: LeavingChats) => leave(l, `${chatsText(l.ids.length)} removed from History. ${l.ids.length === 1 ? 'Its session stays' : 'Their sessions stay'} on this Mac.`, () => {});
+  const removeAll = (ids: Id[]) => leaveSeveral({ type: 'remove_chats', id: `chats:${ids[0]}`, ids });
   const there = !!client.app;
   useEffect(() => {
     if (demo !== null || status !== 'open' || !client.app) return;
     for (const l of leaving()) {
       if (underway.current.has(l.id)) continue;
-      if (stillThere(client.app, l)) leave(l, `${l.name} ${l.type === 'dismiss_task' ? 'dismissed' : 'removed'}`, () => {});
+      if (l.type === 'remove_chats') {
+        const ids = l.ids.filter((id) => inHistory(client.app!, id));
+        if (ids.length) leaveSeveral({ ...l, ids });
+        else forgetLeaving(l.id);
+      } else if (stillThere(client.app, l)) leave(l, `${l.name} ${l.type === 'dismiss_task' ? 'dismissed' : 'removed'}`, () => {});
       else forgetLeaving(l.id);
     }
   }, [status, there, demo]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1160,7 +1178,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (!c || !to || !boss) return;
     setSel(toId);
     hideThen(
-      chatId,
+      [chatId],
       `${c.name} stops in a moment, then you can tell ${boss.name} to use ${to.name}`,
       () =>
         run({ type: 'stop_chat', chatId: c.id }).then(() => {
@@ -1762,6 +1780,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onClose={shutAll}
             onMerge={merge}
             onRemove={remove}
+            onRemoveAll={removeAll}
+            onUndo={removed?.undo}
             goOn={goOn}
             onImport={() => setDialog('existing')}
             conn={conn}
