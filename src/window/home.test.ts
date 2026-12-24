@@ -132,12 +132,12 @@ it('has a line for each chat that needs the user, with its reason in words; Stop
   const { lines } = drawn(heavy.state, heavy.since);
   expect(lines).toHaveLength(needYou(modelOf(heavy.state)).length);
   const line = (name: string) => lines.find((l) => l.text.startsWith(name));
-  expect(line('Coder in Search filters')).toMatchObject({ text: expect.stringContaining('Wants to run a command npm run index:rebuild') });
-  expect(line('Coder in Push alerts')).toMatchObject({ text: expect.stringContaining('Asks a question Keep the old token table for one more release?'), buttons: ['Answer'] });
+  expect(line('Implementer in Search filters')).toMatchObject({ text: expect.stringContaining('Wants to run a command npm run index:rebuild') });
+  expect(line('Implementer in Push alerts')).toMatchObject({ text: expect.stringContaining('Asks a question Keep the old token table for one more release?'), buttons: ['Answer'] });
   expect(line('Plan the week')).toMatchObject({ text: expect.stringContaining('Waits in the Claude app') });
-  expect(line('Coder in Schema checks')).toMatchObject({ text: expect.stringContaining('Failed The CLI ended with code 1.') });
-  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Silent Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
-  expect(line('Coder in Schema checks')!.buttons).toEqual(['Look', 'Restart*']); // what was "Look" is still that when a stuck chat crashes
+  expect(line('Implementer in Schema checks')).toMatchObject({ text: expect.stringContaining('Failed The CLI ended with code 1.') });
+  expect(line('Implementer in Checkout errors')).toMatchObject({ text: expect.stringContaining('Silent Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
+  expect(line('Implementer in Schema checks')!.buttons).toEqual(['Look', 'Restart*']); // what was "Look" is still that when a stuck chat crashes
   // What does something takes no press at once: another line or another button may just have come there.
   expect([...new Set(lines.flatMap((l) => l.waits))].sort()).toEqual(['Restart', 'Stop']);
 });

@@ -333,11 +333,11 @@ describe('Night mode', () => {
 
     const rows = words(night.s).noticed;
     expect(rows.map((x) => [x.text, x.small, x.thing.kind])).toEqual([
-      ['Night mode started “Say the zone on the parcel label”', 'Suggested by Coder · web-shop', 'task'],
-      ['Night mode started “Fix parcel price at weight boundaries”', 'Suggested by Coder · web-shop', 'task'],
-      ['Coder started 230 agents in one turn', 'Night mode let it go on · web-shop', 'chat'],
-      ['Coder, Reviewer and Price rounding wrote each other 180 messages', 'Night mode let them go on · web-shop', 'chat'],
-      ['Coder and Reviewer wrote each other 140 messages', 'Night mode let them go on · web-shop', 'talk'],
+      ['Night mode started “Say the zone on the parcel label”', 'Suggested by Implementer · web-shop', 'task'],
+      ['Night mode started “Fix parcel price at weight boundaries”', 'Suggested by Implementer · web-shop', 'task'],
+      ['Implementer started 230 agents in one turn', 'Night mode let it go on · web-shop', 'chat'],
+      ['Implementer, Reviewer and Price rounding wrote each other 180 messages', 'Night mode let them go on · web-shop', 'chat'],
+      ['Implementer and Reviewer wrote each other 140 messages', 'Night mode let them go on · web-shop', 'talk'],
     ]);
     const opened = rows.map(openedAs);
     const after = with_(night.s, { night: { ...of, since: null }, tasks: night.s.app!.tasks.map((t) => (t.id === 't-n1' ? { ...t, status: 'done' as const } : t)) });
