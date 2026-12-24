@@ -84,7 +84,7 @@
 .t-one{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}.t-one:hover{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-one b,.t-give b{font-weight:500}
 .t-give{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 12px;padding:12px 0;border-top:1px solid var(--c-line)}.ui-dialog>header+.t-give{border-top:0;padding-top:0}.t-give>input{align-self:start;width:14px;height:14px;margin:3px 0 0;accent-color:var(--fill)}
 .t-said{max-height:126px;margin-top:4px;padding-left:12px;border-left:1px solid var(--c-edge);overflow:hidden}.t-said[data-whole]{max-height:260px;overflow:auto}.t-said[data-cut]>div{mask-image:linear-gradient(#000 82px,transparent 122px)}
-.t-give .s-link.t-quiet{color:var(--c-ink2);font:var(--c-small)}.t-give p>.s-link{vertical-align:top}
+.t-give .s-link.t-quiet{color:var(--c-ink2);font:var(--c-small)}.t-give p>.s-link{vertical-align:baseline}
 .ui-dialog:has(>.t-goes){scroll-padding-bottom:170px}.t-goes{position:sticky;bottom:-22px;margin-bottom:-22px;padding:14px 0 22px;border-top:1px solid var(--c-line);background:var(--c-card)}
 
 /* his comments on the lines of the change (ChangeLines.tsx, Note.tsx). A line that has one, or that he marks, says so by its shade
