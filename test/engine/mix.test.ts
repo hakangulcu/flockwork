@@ -497,3 +497,25 @@ it('switches several at once: those that fit go in and the setup runs once, and 
   const none = await moveAll(['W', 'X'], false);
   expect([on(none), read(none, 'l.txt'), read(none, 'x.txt')]).toEqual([[], 'main\n', null]);
 });
+
+it('says that its folder is not whole when the app ended while it copied the files of the project', async () => {
+  await begin({ '.gitignore': '.env\nconf/\n' });
+  write(h.repo, { ...Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`conf/${i}`, `${i}\n`])), '.env': 'KEY=1\n' });
+  await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: null, copyFiles: ['conf', '.env'] });
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const mixes = path.join(path.dirname(path.dirname(dirOf('A'))), '_mixes');
+  const moving = move('A', true).catch(() => {});
+  const folder = path.join(mixes, await h.waitFor(() => existsSync(mixes) && readdirSync(mixes).find((f) => existsSync(path.join(mixes, f, 'conf'))), 'it copies'));
+  await h.close(true);
+  await moving;
+  expect(existsSync(path.join(folder, '.env'))).toBe(false);
+
+  h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
+  const cut = await look();
+  expect([cut.folder, cut.problem]).toEqual([folder, 'The app ended while it made the folder. Take it away and switch the tasks on again.']);
+  await expect(mix({ type: 'update_mix' })).rejects.toThrow('The app ended while it made the folder');
+  await mix({ type: 'remove_mix', loses: (await mix({ type: 'remove_mix' })).loses });
+  const whole = await move('A', true);
+  expect([whole.problem, read(whole, '.env')]).toEqual([null, 'KEY=1\n']);
+});
