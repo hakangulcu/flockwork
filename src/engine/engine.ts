@@ -6461,14 +6461,19 @@ export class Engine {
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: cut(plainName(chat.card.knows)), jobs: this.lastJobs(chat, caller) }))
       .filter((o) => o.knows || o.jobs.length)
-      .map((o) => ({ ...o, has: words([o.chat.name, o.chat.card.knows, o.chat.card.sendMe, ...o.jobs.map((j) => j.line)].join('\n')) }));
+      .map((o) => {
+        const card = [o.chat.name, o.chat.card.knows, o.chat.card.sendMe].join('\n');
+        const has = words([card, ...o.jobs.map((j) => j.line)].join('\n'));
+        // Orders sound alike in every project, so what one of another project was asked says nothing about this job: its card does.
+        return { ...o, has, about: o.chat.projectId === caller.projectId ? has : words(card) };
+      });
     // What the job is about: the fewer chats have a word, the more it says, and the title says it better than a long prompt,
     // of which one word alone says nothing.
     const [inTitle, inPrompt] = [jobWords(title), jobWords(prompt)];
     const weight = new Map([...inTitle, ...inPrompt].map((w) => [w, ((inTitle.has(w) ? 3 : 0) + (inPrompt.has(w) ? 0.5 : 0)) / all.filter((o) => o.has.has(w)).length]));
     const score = (has: Set<string>) => [...has].reduce((sum, w) => sum + (weight.get(w) ?? 0), 0);
     const latest = all
-      .map((o) => ({ ...o, fits: score(o.has) }))
+      .map((o) => ({ ...o, fits: score(o.about) }))
       .sort((a, b) => Number(b.chat.projectId === caller.projectId) - Number(a.chat.projectId === caller.projectId) || (b.chat.lastTurnAt ?? '').localeCompare(a.chat.lastTurnAt ?? ''));
     const best = Math.max(0, ...latest.map((o) => o.fits));
     // Nobody fits: no nudge. Nor does the next best stand in for one that is a coder, busy or nearly full.
