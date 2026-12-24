@@ -105,7 +105,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   useEffect(() => {
     if (!screen) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 't' || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || document.querySelector('dialog[open]')) return;
+      if (e.key.toLowerCase() !== 't' || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || document.querySelector('dialog[open]') || box.current?.closest('[inert]')) return;
       e.preventDefault();
       e.stopPropagation();
       flip.current();
@@ -141,7 +141,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
-          <div className="s-term" tabIndex={-1} hidden={!own && !both} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
+          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-asks={asks || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
             <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !asks}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>

@@ -9,6 +9,8 @@
 .c-side[data-whole]{width:100%;border-left:0;box-shadow:none;animation:none}
 @keyframes c-slide{from{transform:translateX(40px);opacity:0}}
 .s-all{display:contents}
+/* hidden: far outside at the size that it has, so that a terminal keeps its columns and draws nothing meanwhile */
+.s-all[data-off]>.c-side{right:30000px;visibility:hidden;animation:none}
 .c-side .split.left{left:-4px}
 
 /* its head */
