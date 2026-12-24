@@ -10,6 +10,7 @@ import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
 import { IconButton } from '../components/parts';
 import { AsksTrust } from '../components/Trust';
+import { mayAsk } from '../counts';
 import { ago } from '../model';
 import { writesTo } from '../state/drafts';
 import { openedByHim, wantsTerminal } from '../state/opened';
@@ -141,7 +142,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} words={thing.words} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
-          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-asks={asks || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
+          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-waits={asks || mayAsk(model, c) || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
             <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !asks}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>

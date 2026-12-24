@@ -3,6 +3,7 @@
 import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
 import { OPEN_TERMINAL, alertsOf, nowOf } from '../chatNow';
+import { mayAsk } from '../counts';
 import { Model, isWorking } from '../model';
 import { sameWorkOf } from '../sameWork';
 import type { Connection } from '../state/client';
@@ -72,7 +73,7 @@ export function ChatView(props: ChatViewProps) {
     }
   };
   return (
-    <section className={full ? 'cp cv' : 'cp'} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
+    <section className={full ? 'cp cv' : 'cp'} data-waits={mayAsk(model, c) || undefined} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
       <ChatMenu model={model} c={c} run={run} onMerge={props.onMerge} onRemove={props.onRemove} onUnfoldTask={props.onUnfoldTask} />
       <PanelHead
         name={c.name}

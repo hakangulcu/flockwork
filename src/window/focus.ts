@@ -30,12 +30,21 @@ export const canHave = (el: HTMLElement) => el.isConnected && !el.closest('[iner
 
 export const onNothing = (): boolean => !document.activeElement || document.activeElement === document.body;
 
+// Gives the keys back to what had them. The one place that decides it: never into a terminal whose chat waits for him, since it may show
+// a question by now that he has not read, and his next Enter would answer it. Then they stand beside it, on what is marked data-waits
+// (mayAsk in counts.ts).
+export function keysInto(to: HTMLElement): void {
+  const waits = to.closest('.xterm') && to.closest<HTMLElement>('[data-waits]');
+  if (waits) waits.tabIndex = -1;
+  (waits || to).focus({ preventScroll: true });
+}
+
 // Back to where the keys were, unless something else has them by now. other: where they go when nothing had them, as after a press on
 // the map, or when that is gone.
 export function focusBack(to: Element | null | undefined, other?: () => void): void {
   setTimeout(() => {
-    if (!onNothing()) return;
-    if (to instanceof HTMLElement && to !== document.body && canHave(to)) to.focus({ preventScroll: true });
+    if (!onNothing() && document.activeElement !== to) return; // to: a dialog that shuts gives them back by itself, also into a terminal
+    if (to instanceof HTMLElement && to !== document.body && canHave(to)) keysInto(to);
     else other?.();
   });
 }
