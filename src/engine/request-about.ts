@@ -6,7 +6,7 @@ import path from 'node:path';
 import { NO_PLACE, type Chat, type Message, type Project, type RequestAbout, type Task, type TranscriptEvent } from '../shared/protocol.js';
 import { commandIn, folderIn } from '../shared/request.js';
 import type { RequestCall } from './adapters/types.js';
-import { worktreeOf } from './linked.js';
+import { GIT_LINE, namedIn, worktreeOf } from './linked.js';
 import { GIT_FILE, isNotPlain, readPlain } from './plain-file.js';
 import { PRIVATE_FOLDERS } from './repos.js';
 import { folderAfter, requestFacts, shown, type Disk, type Ground } from './request-facts.js';
@@ -255,11 +255,13 @@ class Looks implements Disk {
     const kind = this.kind(dotGit);
     if (kind) {
       try {
-        const own = kind === 'folder' ? dotGit : path.resolve(dir, readPlain(dotGit, GIT_FILE).replace(/^gitdir:\s*/, '').trim());
-        const branch = /^ref:\s*refs\/heads\/(.+)$/.exec(readPlain(path.join(own, 'HEAD'), GIT_FILE).trim())?.[1] ?? null;
-        const common = kind === 'folder' ? own : path.resolve(own, readPlain(path.join(own, 'commondir'), GIT_FILE).trim());
+        const own = kind === 'folder' ? dotGit : namedIn(readPlain(dotGit, GIT_FILE), dir, GIT_LINE);
+        const branch = /^ref:\s*refs\/heads\/(.+)$/.exec(readPlain(`${own}/HEAD`, GIT_FILE).trim())?.[1] ?? null;
+        if (kind === 'folder') return { root: dir, main: dir, branch };
+        readPlain(`${own}/commondir`, GIT_FILE);
         // One that the repository does not know only says that it is of it.
-        return { root: dir, main: kind === 'folder' || worktreeOf(dir) ? realOr(path.dirname(common)) : dir, branch };
+        const git = worktreeOf(dir);
+        return { root: dir, main: git ? path.dirname(git) : dir, branch };
       } catch (err) {
         // A repository that nobody can read: what is in it is not known, and nothing above it counts.
         if (isNotPlain(err)) return { root: dir, main: dir, branch: null };
