@@ -1275,6 +1275,13 @@ export class Engine {
       top.parentId = null;
     }
     this.chatsComeBack(stored);
+    // The app ended while a chat went on here (takeOver): its project is the user's too, else he could not answer for it.
+    for (const { found, removedAt, projectId } of stored) {
+      const project = this.projects.get(projectId);
+      if (found || removedAt || !project?.found) continue;
+      project.found = false;
+      this.store.putProject(project);
+    }
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
     const cutByEnd: Chat[] = [];
     for (const chat of stored) {
