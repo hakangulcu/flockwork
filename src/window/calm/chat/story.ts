@@ -2,6 +2,7 @@
 // did: letters, agents, steps. An order that is over folds to its last answer; the present one stands whole. Pure: made from
 // the rows of rows.ts and steps.ts.
 import { toolArgs } from '../../../shared/describe';
+import { heldBack } from '../../../shared/held';
 import { callKind } from '../../../shared/trail';
 import type { Chat, ChatAgent, Id, ImageRef, TranscriptEvent } from '../../../shared/protocol';
 import type { Row, ToolCall } from '../../rows';
@@ -13,7 +14,7 @@ export interface Did {
   kind: 'did';
   key: string;
   at?: string;
-  what: 'to' | 'from' | 'called' | 'opened' | 'back' | 'failed' | 'stopped' | 'asked';
+  what: 'to' | 'from' | 'called' | 'opened' | 'back' | 'failed' | 'stopped' | 'asked' | 'held'; // held: an agent, by the app
   tried?: 'to' | 'opened' | 'called'; // failed: what the machine wanted to do; missing: the agent itself did not finish
   names: string[]; // of the chats or agents; empty: the app
   text: string; // what was written or came out, whole: the line shows how it begins
@@ -113,7 +114,9 @@ export function storyOf(of: StoryOf): StoryRow[] {
       if (t.subagent || callKind(t.name, t.input) === 'agent') {
         const a = byCall.get(t.callId);
         const name = a?.name || t.subagent?.description || str(...['description', 'Description', 'name'].map((k) => toolArgs(t.input)[k])) || 'An agent';
-        did({ ...base, ...(t.status === 'failed' && !t.subagent ? { what: 'failed' as const, tried: 'called' as const } : { what: 'called' as const }), names: [name], text: '', agents: a ? [a.id] : [] });
+        const held = t.status === 'held' && heldBack({ ok: false, text: t.result ?? '' });
+        if (held) did({ ...base, what: 'held', names: [name], text: held, agents: [] });
+        else did({ ...base, ...(t.status === 'failed' && !t.subagent ? { what: 'failed' as const, tried: 'called' as const } : { what: 'called' as const }), names: [name], text: '', agents: a ? [a.id] : [] });
         continue;
       }
     }

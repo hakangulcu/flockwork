@@ -228,7 +228,7 @@ function StepsLine({ row, run, open, onOpen }: { row: Steps & { at?: string }; r
   );
 }
 
-const SIGNS = { to: '→', from: '←', called: '●', opened: '●', back: '✓', failed: '×', stopped: '–', asked: '?' } as const;
+const SIGNS = { to: '→', from: '←', called: '●', opened: '●', back: '✓', failed: '×', stopped: '–', asked: '?', held: '·' } as const;
 // "Look at refunds: every place that reads a date" is "Look at refunds" where many stand together.
 const cut = (name: string, most = 48) => {
   if (name.length <= most) return name;
@@ -253,6 +253,8 @@ function headOf({ what, names, tried }: Did): [string, string] {
       return n > 1 ? [`${n} agents finished`, some(names)] : [cut(names[0]!), ''];
     case 'failed':
       return tried ? [`${{ to: 'Not sent to', opened: 'Could not open', called: 'Could not start' }[tried]} ${list(names)}`, ''] : [cut(names[0]!), 'failed'];
+    case 'held':
+      return ['Held back once', `${cut(names[0]!)}:`];
     default:
       return ['It asked you', ''];
   }

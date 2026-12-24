@@ -4,8 +4,10 @@
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
 import { cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
+import { heldBack } from '../shared/held';
 import { commandIn, fileIn } from '../shared/request';
 import { isAnswer } from '../shared/result';
+import { callKind } from '../shared/trail';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
 import type { Said } from './state/live';
@@ -17,7 +19,7 @@ export interface ToolCall {
   input: unknown;
   at: string;
   endAt: string | null;
-  status: 'running' | 'ok' | 'failed' | 'stopped'; // stopped: its turn ended (or was cut) before a result came
+  status: 'running' | 'ok' | 'failed' | 'stopped' | 'held'; // stopped: its turn ended (or was cut) before a result came. held: the app held it back once (shared/held.ts)
   result: string | null;
   images: ImageRef[];
   diffs: FileDiff[];
@@ -196,7 +198,7 @@ const callOf = ({ chatId, seq, at }: TranscriptEvent, { callId, name, input, sub
   children: [],
 });
 const ends = (tool: ToolCall, at: string, item: Extract<TranscriptItem, { type: 'tool_result' }>) =>
-  void Object.assign(tool, { status: item.ok ? 'ok' : 'failed', endAt: at, result: item.text, images: item.images ?? [], diffs: item.diffs ?? [] });
+  void Object.assign(tool, { status: item.ok ? 'ok' : callKind(tool.name, tool.input) === 'agent' && heldBack(item) ? 'held' : 'failed', endAt: at, result: item.text, images: item.images ?? [], diffs: item.diffs ?? [] });
 const agentIs = (tool: ToolCall, item: Extract<TranscriptItem, { type: 'subagent' }>) =>
   void (tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' || item.status === 'failed' });
 

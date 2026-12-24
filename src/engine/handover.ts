@@ -7,6 +7,7 @@ import type { Account, AccountLimits, Chat, Effort, Id, LimitWindow, ModelInfo, 
 import { claudeFamily, claudeModelKey, modelLimitLabel } from '../shared/models.js';
 import type { TurnCut } from '../shared/cuts.js';
 import { toolArgs } from '../shared/describe.js';
+import { heldBack } from '../shared/held.js';
 import { changedIn, ranIn } from '../shared/request.js';
 import { EFFORTS, nearest, slashName } from './adapters/common.js';
 import { clean, type CodeFacts, type CommandFact, fileState, givesWork, type LastTurn, type Orders, withoutKeys, type WorkFacts, workOf } from './handover-facts.js';
@@ -360,7 +361,7 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
       const files = item.diffs?.map((d) => d.path).join(', ');
       const detail = files ? `edited ${files}` : trim(oneLine(clean(startOf(item.text))), 240);
       if (!detail && item.ok) return null;
-      return `[Result ${item.ok ? 'ok' : 'error'}${detail ? `: ${detail}` : ''}]`;
+      return `[Result ${item.ok ? 'ok' : heldBack(item) ? 'held back once' : 'error'}${detail ? `: ${detail}` : ''}]`;
     }
     case 'question': {
       const qs = item.questions.map((q) => q.question).filter(Boolean).join(' / ');

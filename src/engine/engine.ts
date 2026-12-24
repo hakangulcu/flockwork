@@ -82,6 +82,7 @@ import { EndedAgents } from './ended-agents.js';
 import { LastCommand } from './last-command.js';
 import { Stricter } from './stricter.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
+import { heldFor } from '../shared/held.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
   ASK_PROGRESS_MS,
@@ -6492,7 +6493,7 @@ export class Engine {
       return `- "${this.refFor(caller, chat)}": ${[knows, asked && `lately asked: ${asked}`, this.isCold(chat) && `It is cold${reads}`].filter(Boolean).join('. ')}`;
     });
     return (
-      `[From the app] Not started yet. "${this.refFor(caller, others[0]!.chat)}" seems to know this already, ask it first:\n${lines.join('\n')}\n` +
+      `${heldFor(this.refFor(caller, others[0]!.chat))}${lines.join('\n')}\n` +
       `It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes${small}, make the same call again: it goes through now.`
     );
   }

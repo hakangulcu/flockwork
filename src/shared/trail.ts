@@ -14,6 +14,7 @@ import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
+import { heldBack } from './held.js';
 import { changedIn, changesFile, folderIn, goesOn, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
@@ -245,6 +246,7 @@ interface Agent {
   kind: string;
   result: { ok: boolean; at: IsoTime } | null;
   steps: number;
+  held: string | null; // the app held it back once: it is none, and nothing failed
   begun: boolean; // its start is among the lines: one that only ends here worked for an earlier order
 }
 
@@ -1392,7 +1394,7 @@ class Builder {
     const agentOf = (callId: string, e: TranscriptEvent): Agent => {
       let a = byCall.get(callId);
       if (!a) {
-        a = { ids: [callId], id: `a:${e.chatId}:${e.seq}`, by: null, seq: e.seq, last: e.seq, at: e.at, endAt: null, status: null, input: {}, name: '', kind: '', result: null, steps: 0, begun: false };
+        a = { ids: [callId], id: `a:${e.chatId}:${e.seq}`, by: null, seq: e.seq, last: e.seq, at: e.at, endAt: null, status: null, input: {}, name: '', kind: '', result: null, steps: 0, held: null, begun: false };
         byCall.set(callId, a);
         agents.push(a);
       }
@@ -1425,13 +1427,15 @@ class Builder {
         const a = byCall.get(item.callId);
         if (a) {
           a.result = { ok: item.ok, at: e.at };
+          a.held = heldBack(item);
           a.last = Math.max(a.last, e.seq);
         }
       }
     }
     // An agent of an agent that an earlier order started belongs to that order.
     const ours = (a: Agent, n = 0): boolean => a.begun && (a.by === null || (n < 50 && byCall.has(a.by) && ours(byCall.get(a.by)!, n + 1)));
-    const mine = agents.filter((a) => ours(a));
+    const mine = agents.filter((a) => ours(a) && !a.held);
+    for (const a of agents) if (a.held && ours(a)) this.leaf({ seq: a.seq, at: a.at, owner: step.id, callId: a.ids[0]! }, 'note', `Held back once: ${String(a.input.description ?? 'a subagent')}. ${a.held}.`, { by: 'app' });
     for (const [i, a] of mine.entries()) {
       if (++this.parts > MAX_PARTS) {
         this.notes.add('This order is very large: some of its agents are left out.');
