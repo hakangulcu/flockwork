@@ -4,7 +4,7 @@ import type { Id, TrailSummary } from '../../../shared/protocol';
 import { Named, type SideProps } from '../../side/parts';
 import { shortPath } from '../../model';
 import { decisionText, inFolder, took, when } from '../../trail';
-import { clockOf } from '../parts';
+import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import { More, type Read } from './Proof';
 import { wayOf, type Is, type WayLine } from './words';
@@ -80,7 +80,7 @@ function Trouble({ s, r, p, is }: { s: SideProps; r: Read; p: Problem; is: Is })
   return (
     <button className="c-row" onClick={() => r.onStep(p.step)}>
       <time className="c-time" title={when(p.at)}>
-        {clockOf(p.at)}
+        {whenOf(p.at)}
       </time>
       <div className="t-line">
         <Mark is={is} />
@@ -150,7 +150,7 @@ function Line({ s, r, l, answer }: { s: SideProps; r: Read; l: WayLine; answer?:
     <li data-is={l.is}>
       <button onClick={() => r.onStep(x.id)}>
         <time className="c-time" title={when(x.at)}>
-          {clockOf(x.at)}
+          {whenOf(x.at)}
         </time>
         <span className="t-dot" />
         <div>

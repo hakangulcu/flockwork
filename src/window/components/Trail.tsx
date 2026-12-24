@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type Chat, type EngineEvent, type Id, NOT_FOUND, type Task, type Trail, type TrailDetail, type TrailOf, type TrailStep } from '../../shared/protocol';
 import { appWords, gist, readIncoming } from '../exchanges';
+import { keysInto } from '../focus';
 import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
 import { buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
@@ -123,7 +124,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
     for (const x of beneath) x.setAttribute('inert', '');
     return () => {
       for (const x of beneath) x.removeAttribute('inert');
-      before?.focus({ preventScroll: true });
+      if (before) keysInto(before);
     };
   }, []);
   const loaded = !!trail;
