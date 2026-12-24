@@ -15,7 +15,7 @@ import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
 import { heldBack } from './held.js';
-import { changedIn, changesFile, folderIn, goesOn, isShell, ranIn } from './request.js';
+import { changedIn, changesFile, folderIn, goesOn, isShell, leavesSandbox, ranIn } from './request.js';
 import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
@@ -115,6 +115,8 @@ const mayHaveCommitted = (command: string): boolean => COMMITS_FIRST.test(comman
 
 // What a call wants, in one line: a command as it is.
 const wants = (name: string, input: unknown): string => ranIn(name, input) || describeTool(name, input);
+// The same of a request, or of a call that was refused: before the command, so that a cut end cannot hide it.
+const asksFor = (name: string, input: unknown): string => `${leavesSandbox(name, input) ? 'outside the sandbox: ' : ''}${wants(name, input)}`;
 
 // What a tool call is for a trail: a change, a command, or one of the many that only read and are counted.
 export function callKind(name: string, input: unknown): CallKind {
@@ -1577,8 +1579,8 @@ class Builder {
         if (refused && c) c.told = true;
         const waits = !refused && !known && live && !closed && !c?.end;
         const night = closed?.type === 'permission_closed' && closed.by === 'night'; // no word of the user
-        if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(wants(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
-        this.leaf({ ...at(e), owner: c?.owner ?? step.id }, 'permission', wants(item.tool, item.input), {
+        if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(asksFor(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
+        this.leaf({ ...at(e), owner: c?.owner ?? step.id }, 'permission', asksFor(item.tool, item.input), {
           tags: refused ? ['decision', 'problem'] : ['decision'],
           state: refused ? 'failed' : known || night ? 'done' : waits ? 'waiting' : 'stopped',
           rows: { chatId, ranges: [[e.seq, e.seq], ...(c ? [[c.seq, c.last] as [number, number]] : [])], ...(c ? { calls: [c.callId] } : {}) },
@@ -1614,8 +1616,8 @@ class Builder {
       if (c.kind === 'quiet' || c.told) continue;
       const chatId = this.steps.get(c.owner!)!.chatId;
       if (c.end?.refused) {
-        this.facts.decide({ kind: 'refused', text: line(wants(c.name, c.input)), chatId, at: c.at, step: stepId(chatId, c.seq) });
-        this.leaf(c, 'refused', wants(c.name, c.input), { by: 'user', state: 'failed', tags: ['decision', 'problem'], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
+        this.facts.decide({ kind: 'refused', text: line(asksFor(c.name, c.input)), chatId, at: c.at, step: stepId(chatId, c.seq) });
+        this.leaf(c, 'refused', asksFor(c.name, c.input), { by: 'user', state: 'failed', tags: ['decision', 'problem'], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
         continue;
       }
       const alike = isReading(c.kind) ? 'reads' : c.kind === 'file' ? `f ${editedFile(c.name, c.input, c.end?.diffs)}` : c.kind === 'tool' ? `t ${c.name}` : `c ${ranIn(c.name, c.input)}`;
