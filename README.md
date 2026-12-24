@@ -41,7 +41,7 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 
 ![Home: the chat Running coach asks what the plan should do after a missed run, with three answers to choose from; beside it three new results and what is at work, each with how many of its agents finished](docs/flock-home.png)
 
-**A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app.
+**A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app. The task then shows its checks, reviews and comments, and you choose which of the failed checks and comments the implementer gets.
 
 ![The task Add dark mode, open over Home: what you asked, who works on it, the tests that passed, and Merge into main](docs/look-task.png)
 
