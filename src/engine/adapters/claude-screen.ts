@@ -365,6 +365,21 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
     if (keys.includes('\x1b[Z')) this.mayPlan = this.modeKey = true; // Shift+Tab: the next hook tells the mode
+    if (!this.ready && this.start.trust && keys.endsWith('\r')) this.answersTrust();
+  }
+
+  protected override folderAnswered(): void {
+    super.folderAnswered();
+    this.answersTrust();
+  }
+
+  // Claude has its line, or a question of its own from after its start: that gets none of what the user typed for the line.
+  private typeEarly(): void {
+    if (!this.trustAnswer && !this.early) return;
+    this.trustAnswer = null;
+    this.held = this.early + (this.held ?? '');
+    this.early = '';
+    this.releaseKeys();
   }
 
   protected blocked(): string | null {
@@ -409,7 +424,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   // With the user's keys: the next tool, which could ask for a permission.
   protected override releaseKeys(): void {
-    super.releaseKeys();
+    if (!this.trustAnswer) super.releaseKeys(); // else typeEarly does it
     for (const call of [...this.tools.keys()]) this.letGo(call);
   }
 
@@ -730,10 +745,15 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.takesKeys) return;
     this.takesKeys = true;
     if (!this.ready) this.started();
+    this.typeEarly();
     this.pump();
   }
 
   protected onAsks(asks: StartAsks | null): void {
+    if (this.trustAnswer && asks?.of === 'cli') {
+      this.held = this.held!.replace(/(?:\r|\x1b[[O][A-D])+$/, ''); // these may be for this question, which stood there a moment before
+      this.handBack();
+    } else if (this.trustAnswer?.late && asks) this.handBack(); // it stands there again
     if (asks?.of !== 'cli') this.setWaits(asks && TRUST, asks ?? undefined);
     else if (!this.answersAccount()) this.setWaits(ASKS_FIRST);
   }
@@ -745,7 +765,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private notStarted(): void {
     if (this.ready) return;
     // It has a status once it is past its questions.
-    if (!this.start.askedWithin(START_MS) && !this.answersAccount()) this.setWaits(this.status() === 'idle' ? NO_HOOKS : ASKS_FIRST);
+    if (!this.start.askedWithin(START_MS) && !this.answersAccount()) {
+      const idle = this.status() === 'idle';
+      this.setWaits(idle ? NO_HOOKS : ASKS_FIRST);
+      if (idle) this.typeEarly();
+      else if (this.trustAnswer) this.handBack();
+    }
     this.after(2_000, () => this.notStarted());
   }
 
@@ -1188,6 +1213,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // Twice a second: what no hook tells.
   private look(): void {
     this.closeAnswered();
+    if (this.ready && this.trustAnswer && this.asks()) this.typeEarly();
     this.giveBack();
     if (!this.turnOpen || this.interrupting) return;
     this.readTranscript();

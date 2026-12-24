@@ -183,7 +183,7 @@ export async function seeRemote(t: OnRemote, gone: boolean): Promise<boolean> {
   return (await commitOf(t.repoPath, tracking)) !== was;
 }
 const fetchBranch = (t: OnRemote, remote: string, env: NodeJS.ProcessEnv, limitMs = GIT_LIMITS.fetch, signal?: AbortSignal) =>
-  git(t.repoPath, ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${t.branch}:refs/remotes/${remote}/${t.branch}`], { limitMs, signal, env });
+  git(t.repoPath, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote, `+refs/heads/${t.branch}:refs/remotes/${remote}/${t.branch}`], { limitMs, signal, env });
 
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
 const landedBefore = new Map<string, boolean>();

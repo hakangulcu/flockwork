@@ -1,7 +1,7 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first, as 2.1.357 does: "No, exit" is chosen, arrows move, Enter confirms; in a worktree it names the repository too) or { path?: another folder that it names, says?: other words, asksMore?: true (another question after it), stuck?: true (no arrow moves its pointer) }, menus?: names of MENUS (what 2.1.357 asks a new account before it starts, one after the other; each is recorded as it is drawn), slowStart?: ms (then its MCP servers take so long, under a spinner and its empty line), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
+// Scenario: { record, trust?: true (asks first, as 2.1.357 does: "No, exit" is chosen, arrows move, Enter confirms; in a worktree it names the repository too) or { path?: another folder that it names, says?: other words, asksMore?: true (another question after it), stuck?: true (no arrow moves its pointer), deaf?: true (it takes no Enter before the second one) }, menus?: names of MENUS (what 2.1.357 asks a new account before it starts, one after the other; each is recorded as it is drawn), slowStart?: ms (then its MCP servers take so long, under a spinner and its empty line), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
 // losesEnter?: true (the first one after a paste) or 'turn' (the first one during a turn), keepsLate?: true (it keeps a message that comes during a turn to
 // itself, and fires its hook only after the turn, as 2.1.357 does with one that comes just as a turn begins), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, running?: tasks that outlive every turn, asksAccount?: { option?: other words for
@@ -752,7 +752,7 @@ async function screen() {
   const trusted = new Promise((resolve) => (begin = resolve));
   const trust = scenario.orders && scenario.trust ? trustedIn(path.join(root, 'fake-trusted.json'), process.cwd()) : null;
   if (trust ? !trust.yes : scenario.trust) {
-    const { path: named = process.cwd(), says, asksMore, stuck } = scenario.trust;
+    const { path: named = process.cwd(), says, asksMore, stuck, deaf } = scenario.trust;
     const git = fs.statSync('.git', { throwIfNoEntry: false })?.isFile() ? /^gitdir: (.*)\/\.git\/worktrees\//.exec(fs.readFileSync('.git', 'utf8'))?.[1] : null;
     const what = git ? 'repository' : 'folder';
     const cols = process.stdout.columns;
@@ -764,7 +764,7 @@ async function screen() {
     const whole = parts.join(' ').length <= cols - 2 ? [parts.join(' ')] : parts.flatMap((p) => brokenAt(cols - 2, p));
     const option = (text, on) => ` ${on ? '❯' : ' '} ${text}`;
     const lines = (at) => ['─'.repeat(cols), ` \x1b[1mTrust this ${what}?\x1b[22m`, '', ...about.map((l) => ` ${l}`), '', ...whole.map((l) => ` ${l}`), '', option('No, exit', at === 0), option(`Yes, I trust this ${what}`, at === 1), '', ' enter to confirm · esc to cancel'];
-    void chooseTrust(0, 1, lines, (d) => (dialog = d), stuck).then(async (at) => {
+    void chooseTrust(0, 1, lines, (d) => (dialog = deaf ? (k) => (k === '\r' ? (dialog = d) : d(k)) : d), stuck).then(async (at) => {
       if (at === 0) process.exit(1);
       trust?.keep();
       record({ kind: 'trusted', cwd: process.cwd() });

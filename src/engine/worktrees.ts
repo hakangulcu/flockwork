@@ -355,7 +355,7 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   if (remote) {
     // The remote branch is named in full: a clone of one branch would not keep another one it fetches.
     const tracking = `refs/remotes/${remote}/${base}`;
-    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`], { limitMs: limits.fetch, signal });
+    const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`], { limitMs: limits.fetch, signal });
     if (!fetched.ok) {
       const why = fetched.err.split('\n').filter(Boolean).at(-1) ?? 'unknown error';
       if (await hasRef(repo, tracking)) {
@@ -1023,7 +1023,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
 
   const remote = await remoteOf(repo, spec.baseBranch);
   if (remote && !spec.fetched) {
-    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', remote, ...refs], { limitMs: limits.fetch, signal });
+    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote, ...refs], { limitMs: limits.fetch, signal });
     const f = await fetch();
     if (!f.ok) warnings.push(`Could not fetch ${remote} (${f.err.split('\n').at(-1)}); checked against what was last fetched.`);
     else if (!(await git(repo, ['config', '--get-all', `remote.${remote}.fetch`])).out.includes('refs/heads/*')) {
