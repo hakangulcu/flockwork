@@ -309,6 +309,7 @@ export interface Focus {
   what: string;
   ids: Id[];
   talk: [Id, Id] | null; // the newest talk, if it has room too
+  along?: [x0: number, y0: number, x1: number, y1: number] | null; // where those at work stand that came along, from the middle of the first one; null: nobody had room
 }
 // The view by names, beside what the map remembers for the size of reading.
 export const NAMES = 0.5; // px of the screen for one of the map there

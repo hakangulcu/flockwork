@@ -3385,3 +3385,48 @@ it('near the limit of what can be read a map opens in one way only, whether the 
   expect(bad).toEqual([]);
   expect(Math.min(all.cut, all.whole)).toBeGreaterThan(3);
 });
+
+/* ---------- a map that is cut takes in who works ---------- */
+
+// 25 chats, all with a last sentence. asks: who asks him, work: who is at work; the others rest.
+const some = (asks: readonly number[], work: readonly number[]): Day => {
+  const day = crowd(25, Object.fromEntries(asks.map((i) => [`n${i}`, 30])));
+  const chats = day.app.chats.map((c, i): MapChat => ({ ...c, agents: [], ...(asks.includes(i) ? {} : { state: work.includes(i) ? 'working' : 'idle', step: null }) }));
+  const says = chats.map((c) => [c.id, [{ chatId: c.id, seq: 0, at: new Date(NOW - 50 * 60_000).toISOString(), item: { type: 'assistant_text' as const, text: 'Both cases are covered.' } }, ...(day.transcripts[c.id] ?? [])]]);
+  return { ...day, transcripts: Object.fromEntries(says), app: { ...day.app, chats, messages: [] } };
+};
+it('a map that is cut opens with as many of those at work as have room beside who asks, the nearest first; who asks stands whole with the room for his buttons, and no letter is smaller', () => {
+  const r = random(41);
+  const n = { came: 0, stayed: 0 };
+  for (let i = 0; i < 60; i++) {
+    const any = () => Math.floor(r() * 25);
+    const [asks, work] = [any(), [any(), any(), any(), any()]];
+    const [w, h] = i % 2 ? [1440, 900] : [1720, 980];
+    const m = crowded(some([asks], work), w!, h!);
+    const c = m.byId.get(`n${asks}`) as Chat;
+    expect([i, m.cut, isWhole(m, c), m.k]).toEqual([i, true, true, crowded(some([asks], []), w!, h!).k]);
+    const there = [c, ...(c.parent ? [c.parent] : [])];
+    const long = (lo: (q: Chat) => number, hi: (q: Chat) => number) => (Math.max(...there.map(hi)) - Math.min(...there.map(lo))) * m.k;
+    const far = (q: Chat) => Math.hypot(q.x - c.x, q.y - c.y);
+    for (const q of m.chats.filter((x) => x.works && !there.includes(x)).sort((a, b) => far(a) - far(b))) {
+      there.push(q);
+      const has = long((x) => x.x - half(m), (x) => x.x + half(m)) < w! - 48 && long((x) => x.y - x.h! / 2, (x) => x.y + x.h! / 2) < h! - m.top.bottom - 110;
+      if (has) expect([i, q.id, isWhole(m, q)]).toEqual([i, q.id, true]);
+      else there.pop();
+      n[has ? 'came' : 'stayed']++;
+    }
+  }
+  expect(Math.min(n.came, n.stayed), JSON.stringify(n)).toBeGreaterThan(20);
+});
+
+it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut and opened on %s stands still when others begin to work or end', (_, asks) => {
+  const m = crowded(some(asks, [10]), 1440, 900);
+  const was = view(m);
+  expect([m.cut, isWhole(m, m.byId.get('n10') as Chat)]).toEqual([true, true]);
+  for (const [i, work] of [[10, 14, 18], [9, 11, 13], [], [2, 22]].entries()) {
+    const day = some(asks, work);
+    sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW + (i + 1) * 5000);
+    rest(m);
+    expect([work, view(m)]).toEqual([work, was]);
+  }
+});
