@@ -40,7 +40,7 @@ export interface SwitchesPageProps {
 export function SwitchesPage(props: SwitchesPageProps) {
   const { model, run, projectId } = props;
   const project = model.project(projectId);
-  const ask = taskAsk(model, project);
+  const ask = taskAsk(model, project, 'its tasks');
   const mix = model.app.mixes?.find((m) => m.projectId === projectId && !m.off) ?? null;
   const asked = useAsked(props, !ask);
   if (!project) return null;

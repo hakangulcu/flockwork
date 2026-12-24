@@ -36,20 +36,21 @@ export function withSwitchesDay(data: DemoData, day: string, now = Date.now()): 
   const snap = data.events[0];
   if (snap?.type !== 'snapshot') return data;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const project = (id: Id, name: string): Project => ({ ...(day === 'trust' ? {} : { trusted: { at: ago(3000), folder: `/Users/demo/code/${name}` } }), id, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: 'npm ci', copyFiles: [] });
+  const project = (id: Id, name: string): Project => ({ id, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: 'npm ci', copyFiles: [] });
   const base = snap.state.chats[0]!;
   const [events, messages, chats, tasks]: [EngineEvent[], Message[], Chat[], Task[]] = [[], [], [], []];
   const merges: Record<Id, Partial<MergeState>> = {};
   const push = day === 'push' || day === 'pushed';
   const then = day === 'stopped' || day === 'done' ? DAYS[day]! : null; // it goes when the page opens, and ends so
-  [...TASKS, ...MORE].forEach(({ id, name, asked }, i) => {
+  (day === 'twelve' ? [...TASKS, ...MORE] : TASKS).forEach(({ id, name, asked }, i) => {
     const cwd = `/Users/demo/.orchestrator/worktrees/web-shop/${id}`;
     const chat = (who: string, accountId: Id, more: Partial<Chat>): Chat => ({
       ...base, id: `sw-${id}-${who.toLowerCase().replace(' ', '-')}`, name: who, accountId, projectId: PROJECT, taskId: id, parentId: null, isCoder: false, cwd, sessionId: `demo-${id}-${who}`, model: snap.state.accounts.find((a) => a.id === accountId)!.models[0]!.id,
       state: 'idle', waitingFor: null, step: null, agents: undefined, unread: false, openRequests: undefined, needs: undefined, limitResetsAt: null, quietSince: null, words: undefined, found: null, closedAt: null, openElsewhere: false, createdAt: ago(300), lastTurnAt: ago(20 + i * 9), ...more,
     });
-    const lead = chat('Lead', 'acc-work', {});
+    const lead = chat('Lead', 'acc-work', day === 'trust' && !i ? { state: 'starting', asksTrust: { since: ago(20), first: true } } : {});
     const busy = id === 'limits';
+    const looked = id === 'refunds'; // by a reviewer
     const coder = chat('Implementer', i % 2 ? 'acc-gemini' : 'acc-personal', { parentId: lead.id, isCoder: true, ...(busy ? { state: 'working' as const, step: { text: 'Running npm test', since: ago(1) } } : {}) });
     const of: Finished = { order: asked, question: 'Is there a drawing of it?', said: 'No, keep it like the rest of the shop', files: ['src/cart/Cart.tsx', `test/${id}.test.ts`, 'docs/shop.md'], tests: `npm test -- ${id}`, last: 'It is done, and every test passes. I looked at it at two widths, not on a phone.' };
     const story = finishedStory(of, lead, coder, now, 20 + i * 9);
@@ -58,7 +59,7 @@ export function withSwitchesDay(data: DemoData, day: string, now = Date.now()): 
     messages.push(...story.messages);
     events.push(...story.events);
     tasks.push({ id, projectId: PROJECT, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: cwd, coderChatId: coder.id, suggestedBy: null, reason: null, log: [], createdAt: ago(300) });
-    merges[id] = busy ? { step: 'blocked', blocker: { text: '"Implementer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } : push ? { way: 'push', base: 'origin/main', step: 'ready' } : { step: 'ready' };
+    merges[id] = looked ? { step: 'blocked', blocker: { text: '"Reviewer" is still at it', items: [], fix: 'It can be merged once it is done.', ask: null } } : busy ? { step: 'blocked', blocker: { text: '"Implementer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } : push ? { way: 'push', base: 'origin/main', step: 'ready' } : { step: 'ready' };
   });
   const state = { ...snap.state, projects: [project(PROJECT, 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], mixes: DAYS[day] ? [then ? DAYS.merging! : DAYS[day]!] : [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, ...(then ? { stream: { everyMs: 2000, next: (app, n) => ({ type: 'mix', mix: n ? app.mixes![0]! : then }) } } : {}) };

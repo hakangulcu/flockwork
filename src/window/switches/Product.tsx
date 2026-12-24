@@ -210,7 +210,7 @@ function How({ run, product, projectId, busy, act, onBlind, onDone, onCancel, mo
           e.currentTarget.blur();
         }}
       />
-      <div className="mx-from">
+      <div className="mx-say mx-from">
         {offered ? (
           <div className="mx-reads mx-quiet" ref={reading.box} onScroll={reading.look} tabIndex={0} role="region" aria-label="What it stands for">
             {offered.runs && (
