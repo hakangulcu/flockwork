@@ -56,12 +56,13 @@ export function writeInstructions(options: StartOptions, dir: string): string | 
 }
 
 // Makes what a start needs on the disk. When that fails the chat does not start: nothing of it goes into the arguments instead.
+// The engine knows by the code (EMFILE) when it helps to try again.
 export function forStart<T>(write: () => T): T {
   try {
     return write();
   } catch (err) {
     const text = err instanceof Error ? err.message : String(err);
-    throw new Error(`the app could not write the files with this chat's instructions (${/^E[A-Z]+: ([^,]+)/.exec(text)?.[1] ?? text}).`, { cause: err });
+    throw new Error(`the app could not write the files with this chat's instructions (${/^E[A-Z]+: [^,]+/.exec(text)?.[0] ?? text}).`, { cause: err });
   }
 }
 

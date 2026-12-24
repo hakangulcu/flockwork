@@ -334,7 +334,7 @@ describe('claude adapter', () => {
     const { start, records } = setup({}, tempDir(), { configDir });
     fs.mkdirSync(configDir, { mode: 0o500 });
     for (const screen of [null, { cols: 80, rows: 24 }]) {
-      await expect(start({ screen })).rejects.toThrow("the app could not write the files with this chat's instructions (permission denied).");
+      await expect(start({ screen })).rejects.toThrow("the app could not write the files with this chat's instructions (EACCES: permission denied).");
     }
     expect(records()).toEqual([]);
   });
