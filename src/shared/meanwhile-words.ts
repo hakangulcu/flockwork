@@ -20,7 +20,7 @@ export function tellParts(m: Meanwhile, key: string): TellParts | null {
   const left = x.fileCount - x.files.length;
   const files = [
     `Files that you have changed too (${count(x.fileCount, pull?.more, 'file')}):`,
-    ...x.files.map((f) => `- ${othersName(f.path)}${f.conflict ? ' (conflicts)' : ''}${f.uncommitted ? ' (your changes in it are not committed yet)' : ''}`),
+    ...x.files.map((f) => `- ${othersName(f.path)}${f.conflict ? ' (conflicts)' : ''}`),
     ...(left > 0 ? [`- and ${left} more`] : []),
     x.conflict === 'yes' ? 'A merge with what you have committed would conflict.' : x.conflict === 'no' ? 'A merge with what you have committed would not conflict in them.' : 'It is not known whether a merge with your work would conflict.',
   ];

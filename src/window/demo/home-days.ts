@@ -3,6 +3,7 @@
 import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
+import { together } from './meanwhile-day';
 import type { DemoData } from './data';
 
 export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
@@ -123,7 +124,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     chat('n-dead', 'Find code that nobody uses', { projectId: 'p-recipes', ...doing('5 agents at work'), agents: dead }, [you(51, 'Find the code that nobody uses.'), says(48, 'Five agents look, one for each part.')]);
     quiet();
     const [search, refund] = [{ chatId: 'n-search', taskId: 't-search' }, { chatId: 'n-refund', taskId: 't-refund' }];
-    return make(57, [task('t-search', 'Faster order search', 'n-search'), task('t-refund', 'Refund flow', 'n-refund')], {
+    return make(57, [task('t-search', 'Faster order search', 'n-search'), { ...task('t-refund', 'Refund flow', 'n-refund'), meanwhile: together(ago, 'n-refund') }], {
       progress: [{ taskId: 't-search', last: { at: ago(42), kind: 'file', text: 'search.js' }, stalled: { since: ago(42), why: 'Search implementer ran the same command 14 times with the same result: npm test' } }],
       sameWork: [
         { id: 'tasks t-refund t-search', kind: 'tasks', sides: [refund, search], files: ['src/price.js'], fileCount: 1, since: ago(25) },

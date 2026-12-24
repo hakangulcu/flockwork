@@ -4,6 +4,7 @@ import type { Chat, EngineEvent, Id, MergeState, Message, Project, Task, Transcr
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 import { answersPull, passedPull } from './pull-day';
+import { alone, noGh, silent, together } from './meanwhile-day';
 import { finishedStory, type Finished } from './trail';
 
 const MIN = 60_000;
@@ -46,14 +47,14 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
   const busy = { state: 'working', step: { text: 'Running npm test -- limit', since: ago(1) } } as const;
   make('work', 'Rate limits', { of: LIMIT, ended: -18, upTo: 0.01, coder: busy, merge: { step: 'blocked', blocker: { text: '"Backend engineer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } });
   make('waits', 'Clean up old orders', { of: SPLIT, ended: -14, upTo: 0.01, coder: { state: 'needs_permission', accountId: 'acc-personal' }, more: [{ type: 'permission_request', requestId: 'td-p', tool: 'Bash', input: { command: 'psql "$SHOP_COPY" -f scripts/remove-orders-before-2019.sql' } }], merge: { step: 'empty' } });
-  make('ready', 'Refunds over two cards', { of: SPLIT, ended: 12, merge: { step: 'ready', behind: true } });
+  make('ready', 'Refunds over two cards', { of: SPLIT, ended: 12, task: { meanwhile: alone(ago) }, merge: { step: 'ready', behind: true } });
   make('conflict', 'Kargo sayfası dört boyutta', { of: CARGO, ended: 34, merge: { step: 'conflict', behind: true, conflicts: ['src/pages/kargo.tsx', 'src/pages/adres-satırı.tsx'] } });
-  make('review', 'Short answers', { of: LIMIT, ended: 70, merge: { way: 'push', base: 'origin/main', step: 'pushed', link: 'https://github.com/demo/app/compare/main...task/review?expand=1' } });
+  make('review', 'Short answers', { of: LIMIT, ended: 70, task: { meanwhile: noGh(ago) }, merge: { way: 'push', base: 'origin/main', step: 'pushed', link: 'https://github.com/demo/app/compare/main...task/review?expand=1' } });
   const pushed = (id: string) => ({ way: 'push', base: 'origin/main', step: 'pushed', link: `https://github.com/demo/app/compare/main...task/${id}?expand=1` }) as const;
   const answers = answersPull(ago(6));
   const pulls = { 'td-answers': answers.said, 'td-passed': passedPull(ago(3)) };
-  make('answers', 'Refunds in two parts', { of: SPLIT, ended: 45, task: { pull: { repo: 'demo/app', number: 212 }, pullNews: answers.news }, merge: pushed('answers') });
-  make('passed', 'Limits for each shop', { of: LIMIT, ended: 50, task: { pull: { repo: 'demo/app', number: 208 } }, merge: pushed('passed') });
+  make('answers', 'Refunds in two parts', { of: SPLIT, ended: 45, task: { pull: { repo: 'demo/app', number: 212 }, pullNews: answers.news, meanwhile: together(ago, 'td-answers-backend-engineer') }, merge: pushed('answers') });
+  make('passed', 'Limits for each shop', { of: LIMIT, ended: 50, task: { pull: { repo: 'demo/app', number: 208 }, meanwhile: silent(ago) }, merge: pushed('passed') });
   make('finished', 'Price rounding', { of: { ...LIMIT, order: 'Round prices only once, at the end.', question: 'Half up, or half to even?', said: 'Half up', last: 'Prices are rounded once, half up, when the bill is written.' }, ended: 190, task: { status: 'done', worktreePath: null, codeWorktreePath: null, log: [{ at: ago(180), level: 'info', text: 'Removed the worktree; nothing in it was unsaved. The branch task/finished stays.' }] }, merge: { step: 'landed' } });
   make('many', 'Upgrade the payment library to version 5 and move every shop that still uses the old way to pay', { of: { ...SPLIT, order: `${SPLIT.order} `.repeat(9) }, ended: 20, more: [{ type: 'user_text', text: 'Now run the tests of every shop on its own.', from: 'user' } as TranscriptItem, ...Array.from({ length: 40 }, (_, i): TranscriptItem[] => [{ type: 'tool_call', callId: `m${i}`, name: 'Bash', input: { command: `npm test -- src/shops/shop-${i + 1}-with-a-rather-long-name.test.ts` }, subagentOf: null }, { type: 'tool_result', callId: `m${i}`, ok: i % 9 !== 4, text: i % 9 === 4 ? 'FAIL  expected 501 to equal 500' : '      Tests  9 passed (9)' }]).flat()], merge: { step: 'ready' } });
   make('bare', 'Gift cards', { merge: { step: 'empty' } });

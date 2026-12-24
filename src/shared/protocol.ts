@@ -419,7 +419,7 @@ export interface Meanwhile {
 }
 
 // What a pull request and the base have in common.
-interface MeanwhileAt {
+export interface MeanwhileAt {
   key: string; // for tell_meanwhile, and of a pull request also for open_in
   state: string; // another one when something changed that the implementer would be told; goes back with tell_meanwhile
   files: MeanwhileFile[]; // that both changed: those that conflict first, then by name; the first 50
@@ -429,8 +429,9 @@ interface MeanwhileAt {
   // unknown: the app cannot tell, or not yet. Never take that for "no".
   conflict: 'yes' | 'no' | 'unknown';
   usual?: true; // all of them are files that many have changed, and none is known to conflict: it says little, and is no news
-  // For a line on Home. The same words in `of` are the same news, also after a restart: there is one more only when it conflicts for
-  // the first time, or another commit came into the base. at: when the app saw the newest of them. Null: it is none.
+  // For a line on Home. The same words in `of` are the same news, also after a restart: there is one more only when both have changed
+  // another file, when it conflicts for the first time, or when another commit came into the base. A push elsewhere or a comment is
+  // none. at: when the app saw the newest of them. Null: it is none.
   news: { of: string[]; at: IsoTime } | null;
   // When the user told an implementer of it last. same: nothing changed since that it would be told. Missing: never.
   told?: { at: IsoTime; chatId: Id; same: boolean };
@@ -454,6 +455,9 @@ export interface MeanwhilePull extends MeanwhileAt {
   into: string; // the branch that it is to be merged into; it can be another one than the task's base
   commit: string; // its last one
   since: IsoTime; // when it was opened
+  // The last change of any kind on GitHub, also a comment or a label: not when the last commit came. `pulls` are in this order, and it
+  // changes neither `state` nor `news`.
+  changed: IsoTime;
   more?: true; // it has more files than the app read: "at least"
 }
 
