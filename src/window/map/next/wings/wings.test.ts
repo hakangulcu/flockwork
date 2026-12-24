@@ -21,7 +21,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { AGAIN, buttonsOn, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
+import { AGAIN, asLeft, buttonsOn, clock, isBusy, isPast, joinedTo, latest, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -1504,6 +1504,57 @@ it('the order of his chats and who stands above whom are settled when the map op
   expect(m.roots.map((c) => c.id)).toEqual(open(other, 1440, 900).roots.map((c) => c.id));
 });
 
+// How many minutes ago something went on in each, 0: it is at work. Each was made after the one before.
+function used(rested: Record<string, number>, leads: Record<string, string> = {}): Day {
+  const day = with1(Object.keys(rested), leads);
+  const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const chats = day.app.chats.map((c, i): MapChat => ({ ...c, agents: [], createdAt: ago(1000 - i), ...(rested[c.id] ? { state: 'idle', step: null, lastTurnAt: ago(rested[c.id]!) } : { state: 'working', lastTurnAt: null }) }));
+  return { ...day, app: { ...day.app, chats } };
+}
+const column = (m: Model, all: readonly Chat[] = m.roots) => [...all].sort((a, b) => a.Y - b.Y).map((c) => c.id).join(' ');
+
+it('the later something went on in a chat, the nearer to the middle it stands; one that leads others counts as the most active of them', () => {
+  const m = open(used({ a: 200, b: 0, c: 90, d: 2, e: 0, f: 300, f1: 0 }, { f1: 'f' }), 1440, 900);
+  expect([column(m), m.mid!.id]).toEqual(['c e f b d a', 'f']);
+  // Of those that one chat leads more than six are put in order, up to six stand as they were made.
+  const led = (n: number) => {
+    const kids = [100, 0, 80, 3, 60, 0, 20].slice(0, n).map((min, i) => [`k${i}`, min] as const);
+    const one = open(used({ l: 5, ...Object.fromEntries(kids) }, Object.fromEntries(kids.map(([id]) => [id, 'l']))), 1440, 900);
+    return column(one, one.roots[0]!.kids);
+  };
+  expect([led(7), led(6)]).toEqual(['k0 k4 k3 k1 k5 k6 k2', 'k0 k1 k2 k3 k4 k5']);
+});
+
+it('while the map is open nobody changes places, whatever begins or ends, and it comes back so from another project; opened anew it stands in the order of then', () => {
+  const led = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`k${i}`, 'a']));
+  const rest = (kids: number) => Object.fromEntries(Object.keys(led).map((id) => [id, kids]));
+  const m = open(used({ a: 200, b: 0, c: 350, d: 2, ...rest(200) }, led), 1440, 900);
+  const [was, kids] = [column(m), column(m, (m.byId.get('a') as Chat).kids)];
+  const day = used({ a: 230, b: 30, c: 380, d: 32, ...rest(230), k5: 0, e: 0, k9: 0 }, { ...led, k9: 'a' });
+  const now = { app: day.app, transcripts: day.transcripts, project: 'shop' };
+  expect(isPast(m, { ...now, app: used({ a: 230, b: 0, c: 350, d: 32, ...rest(230) }, led).app }, NOW)).toBe(false);
+  sync(m, now, NOW);
+  settle(m);
+  const places = (q: Model) => JSON.stringify(q.chats.map((c) => [c.id, Math.round(c.X - q.him.X), Math.round(c.Y - q.him.Y)]));
+  expect([column(m).replace(/ ?e ?/, ''), column(m, (m.byId.get('a') as Chat).kids)]).toEqual([was, `${kids} k9`]);
+  expect(isPast(m, now, NOW)).toBe(true);
+  const back = newModel(values, measure, NOW);
+  back.top = m.top;
+  asLeft(back, m);
+  sync(back, now, NOW);
+  sized(back, 1440, 900);
+  settle(back);
+  expect([places(back), back.older]).toEqual([places(m), []]);
+  const anew = open(day, 1440, 900);
+  expect([column(anew), anew.older.map((c) => c.id), isPast(anew, now, NOW)]).toEqual(['b a e d', ['c'], false]);
+});
+
+it('work is older after six hours of rest, on a full map sooner, but never within its last hour', () => {
+  const older = (rested: number, atWork: number) => open(used({ x: rested, ...Object.fromEntries(Array.from({ length: atWork }, (_, i) => [`w${i}`, 0])) }), 1440, 900).older.length;
+  expect([older(350, 1), older(370, 1), older(370, 0)]).toEqual([0, 1, 0]);
+  expect([older(50, 12), older(70, 12), older(70, 7)]).toEqual([0, 1, 0]);
+});
+
 it('Tidy up keeps the zoom, and the chat in the middle of the window stays there', () => {
   let day = dayOf('stress', NOW);
   for (let i = 0; i < 3; i++) day = newChat(day, null);
@@ -1685,6 +1736,7 @@ it.each([9, 25, 60].flatMap((n) => [[1440, 900], [2324, 1189], [1440, 520]].map(
   const last = `n${n - 2}`;
   // Of another project: x1 talks with two chats here, x2 with one.
   const m = crowded(beyond(crowd(n, { n2: 2, [last]: 30, n5: 7 }), ['x1', 'n6', 4], ['x1', `n${n - 1}`, 5], ['x2', 'n0', 6]), w, h);
+  expect([isBusy(m), isBusy(open(crowd(n, {}), w, h))]).toEqual([true, false]); // it does not open anew under his eyes
   const { words, covered } = drawn(m);
   expect([covered, words.filter((a) => a.size < 12).map((a) => a.s)]).toEqual([[], []]);
   expect(isWhole(m, m.byId.get(last) as Chat)).toBe(true);
@@ -1815,9 +1867,9 @@ it('a map that stands after he answered has no empty ground at one side while ch
   expect([Math.min(above, below) < -100, Math.max(above, below) < 1], `${above} ${below}`).toEqual([true, true]);
 });
 
-it('a chat that suggested a task stays on the map after three hours, for as long as the task waits', () => {
+it('a chat that suggested a task stays on the map after six hours, for as long as the task waits', () => {
   const day = crowd(3, {});
-  const lastTurnAt = new Date(NOW - 3.5 * 3_600_000).toISOString();
+  const lastTurnAt = new Date(NOW - 6.5 * 3_600_000).toISOString();
   const app = { ...day.app, chats: day.app.chats.map((c): MapChat => ({ ...c, parentId: null, agents: [], createdAt: lastTurnAt, lastTurnAt, ...(c.id === 'n0' ? {} : { state: 'idle', step: null }) })) };
   const here = (by: string | null) => {
     const m = newModel(values, measure, NOW);
