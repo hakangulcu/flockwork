@@ -284,12 +284,14 @@ function scriptsOf(packageJson: string | null): Map<string, string> | null {
 }
 
 /* A small part of what a shell understands, and of what npm, pnpm, yarn and bun do: plain words, quoted ones without a $, and commands
-   one after the other. All else that names one of the four is unclear. Each pattern reads a text once, however it is written. */
+   one after the other. A line that names one of the four with anything else in it is unclear. Each pattern reads a text once, however it is written. */
 
 const PART = /[ \t]*(?:(&&|\|\||[;|&\n])|((?:[\w./:@=,+%~^-]|"[^"$`\\]*"|'[^']*')+))/y;
 const NAMED = /\b(?:npm|pnpm|yarn|bun|run-s|run-p)\b/i;
-const MOVES = new Set(['cd', 'pushd', 'popd', 'export', 'set', 'unset', 'alias', 'source', '.', 'eval', 'exec', 'hash', 'setopt', 'shopt', 'trap']); // after it npm may be another one, or elsewhere
-const ELSE = /^(?:(?:npm|pnpm|yarn|bun|xdg|prefix)\w*|path|home)=/i; // variables that say where npm works, or which one it is
+// What can stand beside a call: programs that leave the shell where it is, and variables that npm does not go by. Few, on purpose:
+// with anything else in the line npm may be another one, or work elsewhere.
+const BESIDE = new Set(['echo', 'true', 'sleep', 'node', 'tsc', 'vite', 'next', 'rm', 'mkdir', 'cp', 'rimraf']);
+const HARMLESS = /^(?:NODE_ENV|PORT|HOST|BROWSER|CI|DEBUG|FORCE_COLOR|NO_COLOR|VITE_\w+|NEXT_PUBLIC_\w+)=/;
 const QUIET = new Set(['-s', '--silent', '--if-present']);
 const ELSEWHERE = /^(?:-[wCF]|--(?:workspaces?|include-workspace-root|prefix|dir|cwd|filter|filter-prod|recursive)|-r|-T|--top-level)(?:=|$)/;
 const DEEPEST = 50; // scripts that call one another
@@ -315,25 +317,18 @@ function commandsOf(given: string): string[][] | null {
   return all;
 }
 
-// The scripts that a line calls. unclear: it names one of the four in a way that is not understood here.
+// The scripts that a line calls. unclear: it names one of the four, and not all that stands in it is known here.
 function callsOf(line: string): { calls: Call[]; unclear: boolean } {
   const no = { calls: [], unclear: true };
-  if (!NAMED.test(line)) return { calls: [], unclear: false };
-  const commands = commandsOf(line);
-  if (!commands) return no;
+  if (!NAMED.test(line) && !NAMED.test(line.replace(/["'\\]/g, ''))) return { calls: [], unclear: false };
   const calls: Call[] = [];
-  let moved = false;
-  for (const all of commands) {
-    const first = all.findIndex((w) => !/^\w+=/.test(w));
-    const words = first < 0 ? [] : all.slice(first);
-    if (all.slice(0, first < 0 ? all.length : first).some((w) => ELSE.test(w))) moved = true;
-    const [by = '', ...rest] = words;
-    if (MOVES.has(by)) moved = true;
-    else if (/^(?:npm|pnpm|yarn|bun)$/.test(by)) {
-      const script = scriptIn(by, rest);
-      if (!script || moved) return no;
-      calls.push({ by, script });
-    } else if (words.some((w) => NAMED.test(w))) return no;
+  for (const all of commandsOf(line) ?? [['']]) {
+    const first = all.findIndex((w) => !HARMLESS.test(w));
+    if (first < 0) continue; // nothing, or variables alone
+    const [by = '', ...rest] = all.slice(first);
+    const script = /^(?:npm|pnpm|yarn|bun)$/.test(by) ? scriptIn(by, rest) : null;
+    if (script) calls.push({ by, script });
+    else if (!BESIDE.has(by) || rest.some((w) => NAMED.test(w))) return no;
   }
   return { calls, unclear: false };
 }

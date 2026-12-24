@@ -586,7 +586,7 @@ export class Mixes {
             this.log('taking the Switches folder away', err);
           });
       }
-      await halted;
+      await Promise.all([halted, mix.queue]); // without his trust git is not let in, but what it was at goes on
       if (this.ended || this.mixes.get(id) !== mix) return;
       if (!this.deps.on(id)) return this.staysOff(mix, problem);
     }

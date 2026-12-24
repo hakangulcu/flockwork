@@ -686,7 +686,7 @@ it('says how the files are others than those that the product was started with, 
 });
 
 it('starts nothing that package.json says and the user has not seen, also not after a setup; without a folder it starts the base', async () => {
-  const [node, dev] = [`'${process.execPath}'`, `'${process.execPath}' server.cjs`];
+  const [node, dev] = ['node', 'node server.cjs'];
   const scripts = (all: Record<string, string>) => JSON.stringify({ scripts: all });
   await begin({ ...PRODUCT, 'package.json': scripts({ dev }) });
   await setupCommand('true');
@@ -850,4 +850,21 @@ it('shows a folder that stayed when its project comes back while it is off', asy
   await turn({ level: 'app' }, false);
   await h.cmd({ type: 'create_project', name: 'demo', repoPath: h.repo, baseBranch: 'main' });
   expect(await h.waitFor(() => h.engine.snapshot().mixes![0], 'it shows')).toMatchObject({ off: true, folder: m.folder });
+});
+
+it('knows the folder that git was still making when he took his trust back and turned it off', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await mix({ type: 'set_mix_command', command });
+  hook('post-checkout', 'd=$(git rev-parse --git-common-dir); touch "$d/makes"; while [ ! -e "$d/go" ]; do sleep 0.05; done');
+  const starting = mix({ type: 'start_mix' }).catch(() => {});
+  await h.waitFor(() => existsSync(path.join(h.repo, '.git/makes')), 'git makes the folder');
+  await h.trust(projectId, false);
+  await turn({ level: 'app' }, false);
+  await pause(200);
+  expect(h.events.some((e) => e.type === 'mix_off')).toBe(false);
+  write(h.repo, { '.git/go': '' });
+  await starting;
+  const off = await h.waitFor(() => h.engine.snapshot().mixes!.find((x) => x.off), 'it says what is left');
+  expect([existsSync(off.folder!), off.problem, off.run!.is]).toEqual([true, expect.stringContaining('is not trusted yet'), 'off']);
 });

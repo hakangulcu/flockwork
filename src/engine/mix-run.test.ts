@@ -28,6 +28,16 @@ it('says that it cannot tell, and shows no script of another folder', () => {
   expect(runsOf('npm run dev', '{')).toEqual({ runs: '', unclear: true });
 });
 
+it('takes a line for clear only when it knows each command in it, also inside a script', () => {
+  const of = said({ dev: 'vite', bundle: 'vite build', all: 'tsc && npm run bundle', inner: 'exec npm run bundle' });
+  const moves = ['cd web', 'chdir web', 'builtin cd web', 'command cd web', 'noglob cd web', 'set -e', 'typeset -x npm_config_workspace=web', 'npm_config_workspace=web', 'FOO=1'];
+  for (const c of ['exec npm run dev', 'eval "npm run dev"', `trap 'npm run dev' EXIT`, 'cd web && exec npm run dev', 'n""pm install', 'some-tool && npm run dev', ...moves.map((m) => `${m}; npm run dev`)]) expect([c, of(c)]).toEqual([c, '?']);
+  expect(of('npm run inner')).toBe('exec npm run bundle?');
+  expect([of('n""pm run dev'), of('make'), of('docker compose up')]).toEqual(['vite', '', '']);
+  expect([of('tsc && npm run bundle'), of('NODE_ENV=production PORT=1 npm run dev; echo done')]).toEqual(['vite build', 'vite']);
+  expect(of('npm run all')).toBe('all: tsc && npm run bundle\nbundle: vite build');
+});
+
 it('reads the text of a branch in a time that does not grow with its flags', () => {
   const at = Date.now();
   for (const dev of [`npm ${'--aa '.repeat(26)}!`, `npm run ${'"'.repeat(20_001)}`, `${'a='.repeat(20_000)}npm`, `${'npm; '.repeat(50_000)}`, `npm ${' '.repeat(200_000)}!`]) said({ dev })('npm run dev');
