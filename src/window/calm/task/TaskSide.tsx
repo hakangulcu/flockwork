@@ -30,7 +30,9 @@ import { Mark } from './Mark';
 import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
-import { useMerge, type Merging } from './useMerge';
+import { Loose } from './Note';
+import { useComments } from './useComments';
+import { hasMerge, useMerge, type Merging } from './useMerge';
 import { usePull } from './usePull';
 import { cameOf, leadOf, type Is } from './words';
 import './task.css';
@@ -351,16 +353,33 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
   );
 }
 
-// What git says the merge brings, once there is something to merge; before that and after it, what was edited.
-function Changed({ s, t, r, merging: { m, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
-  const [all, setAll] = useState(false);
-  if (t.status === 'open' && (m?.step === 'ready' || m?.step === 'waits') && m.at.base)
+// What git says the merge brings, with his comments on its lines, once there is something to merge and after the push; before that
+// and after the merge, what was edited.
+function Changed({ s, t, r, merging: { m, error, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
+  const comments = useComments(t.id);
+  if (t.status === 'open' && m && ['ready', 'waits', 'pushed'].includes(m.step) && m.at.base)
     return (
       <Part title="Changed">
-        <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} />
+        <Changes t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} comments={comments} />
       </Part>
     );
-  if (!r) return null;
+  const known = !!m || !!error || !hasMerge(t); // a moment later they can stand at their lines
+  return (
+    <>
+      {known && comments.all.length > 0 && (
+        <Part title="Your comments, not sent yet">
+          {comments.all.map((c) => (
+            <Loose key={c.id} c={c} file writing={comments.writing?.id === c.id} acts={comments.acts} />
+          ))}
+        </Part>
+      )}
+      {r && <Edited s={s} t={t} r={r} />}
+    </>
+  );
+}
+
+function Edited({ s, t, r }: { s: SideProps; t: Task; r: Read }) {
+  const [all, setAll] = useState(false);
   const { files, changed: sum } = r.trail.summary;
   const at = (step: string) => r.trail.steps.find((x) => x.id === step)?.at ?? t.createdAt;
   const folder = (step: string) => s.model.named(step.slice(2, step.lastIndexOf(':')))?.cwd; // a step's id names its chat

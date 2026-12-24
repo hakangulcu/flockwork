@@ -13,11 +13,13 @@ import { OpenPull } from '../dialogs/OpenPull';
 import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
 import { taskAsk } from '../../trust';
+import { countOf, messageOf } from './comments';
 import { GivePull } from './GivePull';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import { OnGitHub } from './OnGitHub';
+import { useComments } from './useComments';
 import type { Finishing } from './useFinish';
 import { baseGone, hasMerge, type Merging } from './useMerge';
 import type { Pulling } from './usePull';
@@ -183,10 +185,11 @@ function Merge(p: EndProps & { onGive(): void }) {
       const { said, late } = pulling;
       const hub = page && !!(said || late); // what GitHub says takes the place of what the app says of the push
       const gives = hub && !!said && (said.checks.failed.length > 0 || said.comments.length > 0) && !!coder && !!takerOf(coder, model.infoOf(coder)).to;
+      const words = pulling.mine ? '' : pulling.mine === false ? 'The pull request was open already, so yours was not sent. ' : 'The pull request may not have the last title and text that you wrote here. ';
       const says = page
         ? pulling.pull?.merged
           ? `The app looks for it in ${t.baseBranch} on the remote. When it is found there, you can finish the task.`
-          : `All of it is on the remote. ${pulling.other ? 'The pull request was open already, so yours was not sent. ' : ''}Its chats stay for changes; push again after them.`
+          : `All of it is on the remote. ${words}Its chats stay for changes; push again after them.`
         : push
           ? `${m.commits ? `${commits} to push` : 'Its branch is not on the remote yet'}. Only this branch is pushed, never by force.${pulling.pull && !pulling.pull.merged ? ` It adds to pull request #${pulling.pull.number}.` : ''}`
           : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
@@ -198,7 +201,7 @@ function Merge(p: EndProps & { onGive(): void }) {
               <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
               {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} run={p.run} /> : <p className="t-quiet">{says}</p>}
-              {hub && pulling.other && <p className="t-quiet">It was open already, so yours was not sent.</p>}
+              {hub && words && <p className="t-quiet">{words}</p>}
               {gone && <p>{gone}</p>}
               {conflicts && <p>It conflicts with {m.base} in:</p>}
             </>
@@ -231,15 +234,17 @@ function Merge(p: EndProps & { onGive(): void }) {
 }
 
 // To the open pull request, to the dialog that opens one, or to GitHub's page that starts one: always the same button, so that the
-// keyboard stays on it when GitHub's answer comes. Until then the way to GitHub's page is there.
+// keyboard stays on it when GitHub's answer comes. Until then the way to GitHub's page is there. It is not the first thing to do
+// while he has comments that are not sent.
 function PullButton({ t, run, pulling: { pull, plan, waits, setAsking }, claim }: EndProps & { claim: string }) {
+  const comments = useComments(t.id).all.length;
   const is = pull ? 'open' : plan ? 'plan' : 'page';
   const go = () => {
     if (!pull && plan) setAsking({ ...plan, text: [plan.text, claim].filter(Boolean).join('\n\n') });
     else void run({ type: 'open_in', of: { taskId: t.id }, what: 'github' }).catch(() => {});
   };
   return (
-    <RequestButton requestKey={`${t.id}:pull:${is}`} kind={waits && !pull ? 'text' : 'filled'} title={pull ? `${pull.repo}#${pull.number}` : plan ? undefined : "GitHub's page where a pull request starts"} onPress={go}>
+    <RequestButton requestKey={`${t.id}:pull:${is}`} kind={comments || (waits && !pull) ? 'text' : 'filled'} title={pull ? `${pull.repo}#${pull.number}` : plan ? undefined : "GitHub's page where a pull request starts"} onPress={go}>
       {{ open: 'Open on GitHub', plan: 'Open pull request…', page: 'Compare on GitHub' }[is]}
     </RequestButton>
   );
@@ -257,7 +262,7 @@ function CopyBranch({ name }: { name: string }) {
   );
 }
 
-// One sentence, and the one who wrote the code goes on.
+// One sentence, or his comments on the lines, or both: and the one who wrote the code goes on.
 function SendBack(p: EndProps) {
   const { model, coder, lead } = p;
   const c = coder ?? lead;
@@ -270,16 +275,22 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
   const draft = `task:back:${t.id}:${to.id}`;
   const [text, setText] = useDraft(draft, '');
   const [sending, setSending] = useState(false);
+  const { all: comments, acts } = useComments(t.id);
+  const along = comments.length;
   const name = to.name.length > 24 ? 'its chat' : to.name;
   const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
   const inBase = !!t.merged || merging.m?.step === 'landed'; // the task stays open for more
-  const off = !text.trim() || sending || model.offline;
+  const off = (!text.trim() && !along) || sending || model.offline;
   const send = () => {
     if (off) return;
     setSending(true);
     const sent = sendDraft(draft); // the field is empty at once: what he types meanwhile stays, and what was sent does not come back
-    run({ type: 'send', chatId: to.id, text: text.trim() }, `Sent to ${to.name}`)
-      .then(sent.taken, sent.refused) // refused, as run says: the words come back
+    const went = along ? acts.send(comments) : null;
+    run({ type: 'send', chatId: to.id, text: messageOf(text.trim(), comments) }, `Sent to ${to.name}`)
+      .then(
+        () => (sent.taken(), went?.taken()),
+        () => (sent.refused(), went?.refused()), // as run says: the words come back
+      )
       .finally(() => setSending(false));
   };
   return (
@@ -293,8 +304,8 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
       <textarea
         rows={1}
         value={text}
-        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}`}
-        placeholder={fresh ? `Tell ${name} what to do` : inBase ? `More to change? Tell ${name} what` : `Not right yet? Tell ${name} what to change`}
+        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}${along ? `; ${countOf(along)} ${along === 1 ? 'goes' : 'go'} along` : ''}`}
+        placeholder={along ? `${countOf(along)} ${along === 1 ? 'goes' : 'go'} along. Add a sentence?` : fresh ? `Tell ${name} what to do` : inBase ? `More to change? Tell ${name} what` : `Not right yet? Tell ${name} what to change`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -302,8 +313,8 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
           if (!e.repeat) send();
         }}
       />
-      <Button type="submit" disabled={off} title={`To ${to.name}`}>
-        <span className="t-to">{sending ? 'Sending…' : `${fresh || inBase ? 'Send' : 'Send back'} to ${to.name}`}</span>
+      <Button type="submit" kind={along && ['ready', 'waits', 'pushed'].includes(merging.m?.step ?? '') ? 'filled' : 'text'} disabled={off} title={`To ${to.name}`}>
+        <span className="t-to" data-along={along || undefined}>{sending ? 'Sending…' : `${along ? `Send ${countOf(along)}` : fresh || inBase ? 'Send' : 'Send back'} to ${to.name}`}</span>
       </Button>
     </form>
   );

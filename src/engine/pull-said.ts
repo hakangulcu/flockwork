@@ -168,8 +168,9 @@ const NOTHING: Heard = { answer: null, late: null, why: null };
 const nameIn = (p: Pick<PullRequest, 'repo' | 'number'>): string => `${p.repo}#${p.number}`;
 
 export class PullAnswers {
-  private readonly heard = new Map<string, Heard>();
-  private readonly asked = new Map<string, { at: number; numbers: readonly number[]; done: Promise<void> }>(); // by repository
+  private readonly heard = new Map<string, Heard & { nr: number }>(); // nr: of the question that this is the answer to
+  private nr = 0;
+  private readonly asked = new Map<string, { at: number; numbers: readonly number[]; done: Promise<boolean> }>(); // by repository
 
   constructor(
     private readonly gh: Gh,
@@ -180,8 +181,8 @@ export class PullAnswers {
     return this.heard.get(nameIn(pull)) ?? NOTHING;
   }
 
-  // After a push of the user, or a pull request that he opened: what was said before is of an older commit.
-  again(repo: string): void {
+  // After a push: what GitHub said before is old, as for Pulls.
+  forget(repo: string): void {
     this.asked.delete(repo);
   }
 
@@ -195,29 +196,37 @@ export class PullAnswers {
     const at = this.now();
     const entry = { at, numbers, done: this.ask(repo, numbers, new Date(at).toISOString()) };
     this.asked.set(repo, entry);
-    await entry.done;
+    // Without `gh`, or without its login, the answer can be another one the next moment.
+    if (!(await entry.done) && this.asked.get(repo) === entry) this.asked.delete(repo);
     return true;
   }
 
-  private async ask(repo: string, numbers: readonly number[], at: IsoTime): Promise<void> {
+  // False: GitHub did not hear it.
+  private async ask(repo: string, numbers: readonly number[], at: IsoTime): Promise<boolean> {
     const [owner, name] = repo.split('/');
+    const nr = ++this.nr;
+    let sent = true;
     for (let i = 0; i < numbers.length; i += AT_ONCE) {
       const some = numbers.slice(i, i + AT_ONCE);
       const said = await this.gh.graphql(question(some), { owner, name });
+      sent &&= said.sent;
       // One that GitHub does not know makes `gh` end with an error, and the others are in the answer all the same.
       const data = said.body?.data?.repository;
       const errors: any[] = Array.isArray(said.body?.errors) ? said.body.errors : [];
       const missing = new Set(errors.filter((e: any) => e?.type === 'NOT_FOUND').map((e: any) => e?.path?.[1] ?? 'repository'));
       const unseen = missing.has('repository'); // this account does not see the repository: Pulls says so
-      const why = !this.gh.found ? NO_GH : said.signedOut ? SIGN_IN : null;
+      const why = !this.gh.found ? NO_GH : !said.limit && (!said.sent || said.status === 401) ? SIGN_IN : null;
       for (const n of some) {
         const key = nameIn({ repo, number: n });
         const p = data?.[`p${n}`];
-        if (p) this.heard.set(key, { answer: answerOf(p, repo, at, errors), late: null, why: null });
-        else if (unseen || missing.has(`p${n}`)) this.heard.set(key, NOTHING);
-        else this.heard.set(key, { answer: this.heard.get(key)?.answer ?? null, late: { at, ...(said.limit ? { limit: said.limit } : {}) }, why });
+        const was = this.heard.get(key);
+        if (was && was.nr > nr) continue; // GitHub was asked again meanwhile: this answer is older than that one
+        if (p) this.heard.set(key, { nr, answer: answerOf(p, repo, at, errors), late: null, why: null });
+        else if (unseen || missing.has(`p${n}`)) this.heard.set(key, { nr, ...NOTHING });
+        else this.heard.set(key, { nr, answer: was?.answer ?? null, late: { at, ...(said.limit ? { limit: said.limit } : {}) }, why });
       }
     }
+    return sent;
   }
 }
 

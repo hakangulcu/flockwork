@@ -81,6 +81,12 @@ export function forgetDrafts(prefix: string, keep: readonly string[] = []): void
   for (const key of new Set(all)) if (key.startsWith(prefix) && !keep.includes(key)) setDraft(key, null);
 }
 
+// These words went out from a field that stayed as it was: their drafts go, unless he has written something else there since.
+export function forgetSent(sent: Readonly<Record<string, string>>): void {
+  const all = Object.keys(sent);
+  if (all.every((key) => [null, undefined, sent[key]].includes(valueOf(key) as string))) for (const key of all) setDraft(key, null);
+}
+
 export function useDraft<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void] {
   const subscribe = useCallback(
     (f: () => void) => {

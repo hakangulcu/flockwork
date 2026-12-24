@@ -1,14 +1,17 @@
 // A fake `gh` for tests: `gh api graphql` and `gh api repos/<repo>/pulls --method POST` for one repository of GitHub, from a file that
 // the test and every call share. The answers have the form of gh 2.107.0 and GitHub on 24 Dec 2026.
 // Usage: node fake-gh.mjs <github.json> <gh args...>
-// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid?, checks?, said? }], next, resetAt?, ways, calls }
+// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid?, title?, body?, checks?, said? }], next, resetAt?, ways, calls, go? }
 // origin: the bare repository that is on GitHub: where its branches are is read from it. from: the repository of the head branch.
 // state: MERGED or CLOSED; without it the pull request is open. oid: the last commit it had.
 // checks: the runs of its last commit, and said: its reviews and comments, in the form of GitHub's answer; without them there are none.
 // resetAt: when GitHub counts anew.
 // ways: what goes wrong with each call from now on, one after the other; '' is nothing:
 //   'signed out'   gh has no login       'silent'  no answer ever comes        'taken'  the pull request is opened, and no answer comes
-//   'refused'      GitHub does not take it     'limit'  GitHub's limit for the account is used up
+//   'refused'      GitHub does not take it                  'broke'   it is opened, and GitHub answers 502
+//   'cut'          it is opened, and the connection ends    'expired' GitHub does not know the login any more
+//   'late'         what was true at the start is said only once `go` stands in the file
+//   'limit'        GitHub's limit for the account is used up
 // calls: every call, with its arguments, the text it read, its folder and what of its environment could make it ask.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,9 +24,17 @@ const save = () => fs.writeFileSync(file, JSON.stringify(hub, null, 1));
 hub.calls.push({ args, input, cwd: process.cwd(), prompts: process.env.GH_PROMPT_DISABLED !== '1' || !!process.stdin.isTTY });
 const end = (body, said = '', code = said ? 1 : 0) => {
   save();
-  if (body) process.stdout.write(JSON.stringify(body));
-  if (said) process.stderr.write(said);
-  process.exitCode = code;
+  const say = () => {
+    if (body) process.stdout.write(JSON.stringify(body));
+    if (said) process.stderr.write(said);
+    process.exitCode = code;
+  };
+  if (way !== 'late') return say();
+  const timer = setInterval(() => {
+    if (!JSON.parse(fs.readFileSync(file, 'utf8') || '{}').go) return;
+    clearInterval(timer);
+    say();
+  }, 20);
 };
 const never = () => {
   save();
@@ -39,6 +50,7 @@ const branch = (ref) => {
 
 if (way === 'signed out') end(null, 'To get started with GitHub CLI, please run:  gh auth login\n', 4);
 else if (way === 'silent') never();
+else if (way === 'expired') end({ message: 'Bad credentials', status: '401' }, 'gh: Bad credentials (HTTP 401)\nTry authenticating with:  gh auth login\n');
 else if (way === 'limit') end({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit already exceeded for user ID 1.' }] }, 'gh: API rate limit already exceeded for user ID 1.\n');
 else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
   const none = { totalCount: 0, nodes: [] };
@@ -58,7 +70,7 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
     const message = `Could not resolve to a Repository with the name '${v.owner}/${v.name}'.`;
     end({ data: { viewer: { login: hub.account }, repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message }] }, `gh: ${message}\n`);
   } else {
-    const node = (p) => ({ number: p.number, state: p.state ?? 'OPEN', baseRefName: p.base, headRefOid: p.oid ?? branch(v.head), headRepository: { nameWithOwner: p.from }, repository: { nameWithOwner: p.repo } });
+    const node = (p) => ({ number: p.number, state: p.state ?? 'OPEN', baseRefName: p.base, headRefOid: p.oid ?? branch(v.head), title: p.title ?? 'Somebody else wrote this', body: p.body ?? '', headRepository: { nameWithOwner: p.from }, repository: { nameWithOwner: p.repo } });
     const oid = branch(v.head);
     const named = hub.pulls.filter((p) => p.head === v.branch && (input.query.match(/states:\[?([A-Z,]+)/)[1].split(',')).includes(p.state ?? 'OPEN'));
     end({
@@ -76,13 +88,15 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
   }
 } else if (args[1] === `repos/${hub.repo}/pulls`) {
   const refuse = (message) => end({ message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message }], status: '422' }, 'gh: Validation Failed (HTTP 422)\n');
-  const { head, base } = input;
+  const { head, base, title, body } = input;
   if (way === 'refused') refuse(`No commits between ${base} and ${head}`);
   else if (hub.pulls.some((p) => !p.state && p.repo === hub.repo && p.from === hub.repo && p.head === head && p.base === base)) refuse(`A pull request already exists for ${hub.repo.split('/')[0]}:${head}.`);
   else {
     const number = hub.next++;
-    hub.pulls.push({ number, repo: hub.repo, from: hub.repo, head, base });
+    hub.pulls.push({ number, repo: hub.repo, from: hub.repo, head, base, title, body });
     if (way === 'taken') never();
+    else if (way === 'broke') end(null, 'gh: HTTP 502\n');
+    else if (way === 'cut') end(null, `Post "https://api.github.com/repos/${hub.repo}/pulls": unexpected EOF\n`);
     else end({ number, html_url: `https://github.com/${hub.repo}/pull/${number}` });
   }
 } else end({ message: 'Not Found', status: '404' }, 'gh: Not Found (HTTP 404)\n');

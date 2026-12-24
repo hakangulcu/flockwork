@@ -86,3 +86,22 @@
 .t-said{max-height:126px;margin-top:4px;padding-left:12px;border-left:1px solid var(--c-edge);overflow:hidden}.t-said[data-whole]{max-height:260px;overflow:auto}.t-said[data-cut]>div{mask-image:linear-gradient(#000 82px,transparent 122px)}
 .t-give .s-link.t-quiet{color:var(--c-ink2);font:var(--c-small)}.t-give p>.s-link{vertical-align:top}
 .ui-dialog:has(>.t-goes){scroll-padding-bottom:170px}.t-goes{position:sticky;bottom:-22px;margin-bottom:-22px;padding:14px 0 22px;border-top:1px solid var(--c-line);background:var(--c-card)}
+
+/* his comments on the lines of the change (ChangeLines.tsx, Note.tsx). A line that has one, or that he marks, says so by its shade
+   and its edge: a colour would say something else */
+.c-side .mf strong{font:var(--c-small);font-weight:500;color:var(--c-ink)}
+.t-change .t-hint{padding:8px 12px;color:var(--c-ink2);font:var(--c-small)}
+.t-change .dl{container-type:inline-size;display:grid;grid-template-columns:max-content}.t-change .dl>div{min-width:100cqi}
+.t-change [data-i]>:is(i,span){cursor:pointer}
+.t-change .dl:not([data-drags]) [data-i]:hover,.t-change [data-i].on{background-image:linear-gradient(var(--c-pick),var(--c-pick))}
+.t-change .noted{box-shadow:inset 2px 0 var(--c-ink3)}
+.t-note{position:sticky;left:0;width:100cqi;padding:10px 16px 8px 96px;background:var(--c-card);border-block:1px solid var(--c-line);box-shadow:inset 2px 0 var(--c-ink3);color:var(--c-ink);font:var(--c-words)}
+@container (max-width:480px){.t-note{padding-left:16px}}
+.t-note textarea,.t-noted{display:block;width:100%;max-width:640px;margin:0;padding:6px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:var(--c-words);white-space:pre-wrap;overflow-wrap:anywhere}
+.t-note textarea{min-height:35px;resize:none;field-sizing:content}.t-note textarea:focus{outline:0;border-color:var(--c-ink3)}.t-note textarea::placeholder{color:var(--c-ink3)}
+.t-noted{padding-left:0;border-color:transparent}.t-note>.t-quiet{margin-bottom:4px}
+.t-to[data-along]{max-width:300px}
+.t-acts{display:flex;gap:16px;margin-top:4px;color:var(--c-ink2);font:var(--c-small)}.t-acts button:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
+.t-loose{margin:0 0 14px}.t-loose>code{color:var(--c-ink);overflow-wrap:anywhere}.t-loose>pre{margin:4px 0 0;padding:8px 12px;border-radius:8px;background:var(--well);font:12.5px/20px var(--mono);overflow-x:auto}
+.t-change>.t-loose{margin:0;padding:12px;border-bottom:1px solid var(--c-line)}.t-change>.t-loose>pre{background:var(--c-card)}
+.t-loose>.t-note{position:static;width:auto;padding:4px 0;background:none;border:0;box-shadow:none}

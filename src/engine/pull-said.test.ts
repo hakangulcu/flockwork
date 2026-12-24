@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { answerOf, given } from './pull-said.js';
+import type { Gh, Said } from './github.js';
+import { PullAnswers, answerOf, given } from './pull-said.js';
 
 const AT = '2026-12-24T19:00:00Z';
 let clock = 0;
@@ -114,4 +115,19 @@ it('keeps only the addresses of pages of this repository on GitHub', () => {
   const urls = ['https://github.com/me/app/runs/1', 'https://evil.example/me/app/', 'https://github.com/other/app/runs/1', 'https://github.com@evil.example/me/app/', 'http://github.com/me/app/1', 'https://github.com/me/app/../../other', 'file:///me/app/', 'javascript:alert(1)'];
   const { failed } = read(urls.map((url, i) => run(`c${i}`, 'FAILURE', { url }))).checks;
   expect(failed.map((c) => c.page)).toEqual(urls.map((url, i) => (i ? 'https://github.com/me/app/pull/7/checks' : url)));
+});
+
+it('lets no answer from before a push take the place of a newer one', async () => {
+  const waiting: ((said: Partial<Said>) => void)[] = [];
+  const gh = { found: 'gh', graphql: () => new Promise((r) => waiting.push(r as never)) } as unknown as Gh;
+  const answers = new PullAnswers(gh, () => 0);
+  const says = (oid: string) => ({ ok: true, sent: true, words: '', body: { data: { repository: { p7: pull([], { commits: { nodes: [{ commit: { oid, statusCheckRollup: null } }] } }) } } } });
+  const looks = [answers.look('me/app', [7])];
+  answers.forget('me/app');
+  looks.push(answers.look('me/app', [7]));
+  waiting[1]!(says('new'));
+  await looks[1];
+  waiting[0]!(says('old'));
+  await looks[0];
+  expect(answers.of({ repo: 'me/app', number: 7 }).answer?.commit).toBe('new');
 });

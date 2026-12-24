@@ -306,7 +306,7 @@ export interface Task {
 export interface PullRequest {
   repo: string;
   number: number;
-  merged?: true;
+  merged?: string; // the commit of the branch that it brought into the base
 }
 
 // What the app would open for a pushed branch. All of it but the words goes back with open_pull: only what he saw is opened.
@@ -390,6 +390,12 @@ export interface PullComment {
   outdated: boolean; // the line is one of an older version
   said: { by: string; text: string }[];
   more: number; // answers that the app did not read
+}
+
+// What open_pull ends with. mine: true: it was opened with these words. False: it was open before, and nothing was sent. Null: an
+// earlier request for it had no clear end, or had other words.
+export interface PullOpened extends PullState {
+  mine: boolean | null;
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -1318,7 +1324,7 @@ export type WindowCommandBody =
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
   | { type: 'get_pull'; taskId: Id }
   // Only the user gives it, in the window. Refused when something is not as the plan says any more. One that is open or merged
-  // already is the answer, and no second one is opened. Reply data: PullState, and `mine`: it was opened with these words.
+  // already is the answer, and no second one is opened. Reply data: PullOpened.
   | { type: 'open_pull'; taskId: Id; plan: PullPlan; title: string; text: string }
   // Only the user gives it, in the window: a message from him to the task's implementer with what he chose, by the keys of PullSaid.
   // Refused when that is not what GitHub says any more. checks: PullChecks.key, all that failed.

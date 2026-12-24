@@ -2,14 +2,16 @@
 // says which commits it was pressed for, and the engine refuses it when they are not the newest any more.
 import type { MergeState, Task } from '../../../shared/protocol';
 import { RequestButton } from '../../components/AllowButton';
+import { useComments } from './useComments';
 import type { Merging } from './useMerge';
 
-// quiet: its tests failed, so it is not the first thing to do.
+// quiet: its tests failed, so it is not the first thing to do. Nor is it while he has comments that are not sent.
 export function MergeButton({ t, m, quiet, merging: { doing, act } }: { t: Task; m: MergeState; quiet?: boolean; merging: Merging }) {
+  const comments = useComments(t.id).all.length;
   if (t.waitsFor?.length) return null; // the engine said so since it was asked about the branch
   const push = m.way === 'push';
   return (
-    <RequestButton requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={quiet ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+    <RequestButton requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={quiet || comments ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
       {push ? 'Push branch' : `Merge into ${m.base}`}
     </RequestButton>
   );
