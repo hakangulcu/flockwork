@@ -2435,8 +2435,10 @@ it('what a chat has alone of its line begins where it leaves the trunk, also whe
   const r = random(33);
   const bad: string[] = [];
   let [bends, longer] = [0, 0];
-  for (let n = 0; n < 240; n++) {
+  // In the last one a line goes so little down that nothing stands between two of its bends.
+  for (let n = 0; n <= 403; n++) {
     const { m } = invented(r, n);
+    if (n >= 240 && n < 403) continue;
     drawn(m);
     const trace = (way: readonly Curve[]) => way.flatMap((s) => {
       const steps = Math.ceil(Math.hypot(s[6] - s[0], s[7] - s[1]) / 2) + 1;
