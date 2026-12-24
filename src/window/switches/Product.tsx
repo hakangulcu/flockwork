@@ -4,7 +4,7 @@ import type { MixConfirm, MixRun, MixState, WindowCommandBody } from '../../shar
 import type { ProductPlace } from '../../main/bridge';
 import { isRead } from '../allowGuard';
 import { RequestButton } from '../components/AllowButton';
-import { Button, MenuButton, type MenuItem } from '../components/parts';
+import { Button, IconButton, Menu, type MenuItem } from '../components/parts';
 import { useCut } from '../components/useCut';
 import { useRead } from '../components/WholeRequest';
 import { literal } from '../literal';
@@ -50,7 +50,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
     { label: 'Take the folder away…', disabled: !mix.folder, onPick: onAway },
     ...(mix.notes.length ? (['line', { label: 'Not all of the settings went', title: mix.notes.map(literal).join('\n'), disabled: true, onPick: () => {} }] as const) : []),
   ];
-  const more = <MenuButton key="more" label="More" icon="more" items={items} />;
+  const more = <More key="more" items={items} />;
   const command = <code>{literal(run.command ?? '')}</code>;
   const put = mix.changed.length > 0 && (
     <p className="mx-quiet mx-put">
@@ -113,6 +113,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
     );
   else {
     const since = sinceOf(run, mix, name);
+    const other = run.behind && !run.since; // it was started with another command, and the app does not say which
     body = (
       <>
         <Say
@@ -135,15 +136,16 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
           acts={<>{start('Start again')}{stop}{more}</>}
         >
           <p className="mx-quiet mx-cmd" data-under={!!since || undefined}>
-            {command}
-            {run.at && <> since {asOf(run.at, now)}</>} ·{' '}
+            {!other && command}
+            {run.at && ` ${other ? 'Since' : 'since'} ${asOf(run.at, now)}`} ·{' '}
             <button type="button" className="s-link" aria-expanded={out} onClick={() => setOut(!out)}>
               {out ? 'Hide output' : 'Output'}
             </button>
           </p>
           {!run.address && <p className="mx-quiet">It has not named an address yet.</p>}
           {since && <p className="mx-since">{since}</p>}
-          {since && <p className="mx-quiet">{run.since ? 'It may show the change already. Start again makes sure.' : 'Start again takes the new one.'}</p>}
+          {since && <p className="mx-quiet">{run.since ? 'It may show the change already. Start again makes sure.' : <>Start again takes {command}.</>}</p>}
+          {other && blind === run.command && <p className="mx-quiet">{notShown(run.command)}</p>}
         </Say>
         {put}
         {out && <Output conn={conn} projectId={projectId} />}
@@ -154,6 +156,31 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
     <section className="mx-run" aria-label={product}>
       {body}
     </section>
+  );
+}
+
+// Its block scrolls when it is long, and would cut a menu that hangs in it: this one lies over the window.
+function More({ items }: { items: readonly MenuItem[] }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const was = useRef(false); // a press beside the menu shuts it, also one on its own button
+  return (
+    <>
+      <IconButton
+        type="button"
+        icon="more"
+        label="More"
+        aria-haspopup="menu"
+        aria-expanded={!!at}
+        onPointerDown={() => void (was.current = !!at)}
+        onClick={(e) => {
+          const { left, top, bottom } = e.currentTarget.getBoundingClientRect();
+          const high = 12 + items.length * 32;
+          setAt(was.current ? null : { x: left, y: bottom + high > innerHeight ? top - high : bottom + 4 });
+          was.current = false;
+        }}
+      />
+      {at && <Menu label="More" at={at} items={items} onClose={() => setAt(null)} />}
+    </>
   );
 }
 

@@ -67,7 +67,7 @@ ul+.mx-h{margin-top:26px}
 .mx-spoken{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .mx-rest{margin-top:8px}
 .mx-reads{max-height:140px;overflow:auto;overflow-wrap:anywhere}.mx-reads code{white-space:pre-wrap;color:var(--c-ink)}.mx-reads code[data-block]{display:block;margin:4px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control)}
-.mx-files{max-height:min(320px,40vh);overflow:auto;overflow-wrap:anywhere}
+.mx-files{margin:0 0 12px;padding:0;list-style:none;max-height:min(320px,40vh);overflow:auto;overflow-wrap:anywhere}
 .mx button:disabled{transition:opacity .15s .6s} /* the app is at it: for a moment nothing goes pale */
 /* a low window: how what runs differs from what is on takes the place of its command */
 @media (max-height:640px){.mx:not([data-wide]) .mx-cmd[data-under]{display:none}}

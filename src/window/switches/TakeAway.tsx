@@ -21,7 +21,7 @@ export function TakeAway({ mix, product, send, onClose }: { mix: MixState; produ
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false));
   };
-  const anew = 'No task and no branch is touched. The next switch makes the folder anew.';
+  const anew = `No task and no branch is touched.${mix.off ? '' : ' The next switch makes the folder anew.'}`;
   return (
     <Dialog ref={ref} className="mx-away" title={loses.length ? 'This would be lost' : 'Take the folder away?'} onClose={onClose}>
       {mix.problem && (

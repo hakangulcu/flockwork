@@ -61,7 +61,7 @@ export function withSwitchesDay(data: DemoData, day: string, now = Date.now()): 
     tasks.push({ id, projectId: PROJECT, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: cwd, coderChatId: coder.id, suggestedBy: null, reason: null, log: [], createdAt: ago(300) });
     merges[id] = looked ? { step: 'blocked', blocker: { text: '"Reviewer" is still at it', items: [], fix: 'It can be merged once it is done.', ask: null } } : busy ? { step: 'blocked', blocker: { text: '"Implementer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } : push ? { way: 'push', base: 'origin/main', step: 'ready' } : { step: 'ready' };
   });
-  const state = { ...snap.state, projects: [project(PROJECT, 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], mixes: DAYS[day] ? [then ? DAYS.merging! : DAYS[day]!] : [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const state = { ...snap.state, projects: [project(PROJECT, 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], mixes: DAYS[day] ? [then ? DAYS.merging! : DAYS[day]!] : [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app').map((r) => (day === 'stays' ? { ...r, switches: false } : r)) };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, ...(then ? { stream: { everyMs: 2000, next: (app, n) => ({ type: 'mix', mix: n ? app.mixes![0]! : then }) } } : {}) };
 }
 
@@ -122,6 +122,7 @@ const DAYS: Record<string, MixState> = {
   one: { ...usual, tasks: [task('dark', true)] },
   twelve: { ...usual, tasks: [...usual.tasks.slice(0, 6), ...MORE.map((t, i) => task(t.id, i % 2 === 0)), ...usual.tasks.slice(6)] },
   problem: { ...usual, problem: 'Another commit (1a2b3c4) is checked out in the folder. Keep what you need of it on a branch (`git branch <name> 1a2b3c4`), then take the folder away and switch the tasks on again.' },
+  stays: { ...usual, off: true, run: { ...RUNS, is: 'off', at: null, address: null }, loses: ['uploads/a.png', 'data/shop.sqlite'] }, // see Settings
   loses: { ...usual, loses: ['uploads/a.png', 'data/shop.sqlite'] },
   
 };

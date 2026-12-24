@@ -43,6 +43,8 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 
 **A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app. The task then shows its checks, reviews and comments, and you choose which of the failed checks and comments the implementer gets. While its implementer still works it already says who else changes the same files on GitHub, and whether that would conflict.
 
+**Switches** put the ready tasks of a project together in one running product before anything is merged: each task has a switch, you look at the product in your browser, and one press merges what is on ([how it works](docs/chats-and-tasks.md#tasks-and-git)).
+
 ![The task Add dark mode, open over Home: what you asked, who works on it, the tests that passed, and Merge into main](docs/look-task.png)
 
 **The small window** (`⌘B`) is a narrow list beside your editor, in front of the other windows if you like: who needs you, what is finished, who is at work.
