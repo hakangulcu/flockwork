@@ -141,8 +141,8 @@ const QUESTION = `query($owner:String!,$name:String!,$branch:String!,$head:Strin
   }
 }`;
 
-export const NO_GH = "The app can open pull requests itself once gh, GitHub's command line tool, is installed.";
-export const SIGN_IN = 'The app can open pull requests itself once gh is signed in: run `gh auth login` in a terminal.';
+const NO_GH = "The app can open pull requests itself once gh, GitHub's command line tool, is installed.";
+const SIGN_IN = 'The app can open pull requests itself once gh is signed in: run `gh auth login` in a terminal.';
 
 export class Pulls {
   private readonly asked = new Map<Id, { of: string; at: number; answer: Promise<Seen | Unknown> }>(); // by task

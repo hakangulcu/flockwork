@@ -31,6 +31,7 @@ import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
 import { useMerge, type Merging } from './useMerge';
+import { usePull } from './usePull';
 import { cameOf, leadOf, type Is } from './words';
 import './task.css';
 
@@ -131,6 +132,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const old = !!read && (!!error || model.offline); // it may have gone on since: nothing in it is certain now
   const trail = useMemo(() => (read && old ? { ...read, summary: { ...read.summary, partial: true as const } } : read), [read, old]);
   const merging = useMerge(t, coder, run, !taskAsk(model, model.project(t.projectId)));
+  const pulling = usePull(t, merging.m, run);
   const openTrail = useOpenTrail();
   const onStep = (step?: string) => openTrail(of, step || undefined);
   const r: Read | null = trail && { conn, run, of, trail, onStep };
@@ -186,7 +188,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         </div>
       </Body>
       <div className="t-foot">
-        <End {...{ model, run, t, coder, lead, merging, finishing, onStep }} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );

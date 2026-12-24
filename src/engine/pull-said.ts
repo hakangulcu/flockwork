@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { IsoTime, PullCheck, PullChecks, PullComment, PullLate, PullRequest, PullReview } from '../shared/protocol.js';
 import { literal } from '../shared/literal.js';
 import { GIVE_MAX, HOW, giveWords, lettersOf, placeOf } from '../shared/pull-words.js';
-import { NO_GH, SIGN_IN, type Gh, pullPage } from './github.js';
+import { type Gh, pullPage } from './github.js';
 import { quoteMarkers } from './letters.js';
 
 /* ---------- the question ---------- */
@@ -151,6 +151,8 @@ export function answerOf(p: any, repo: string, at: IsoTime): Answer {
 
 /* ---------- asking ---------- */
 
+const NO_GH = "gh, GitHub's command line tool, is not installed, so the app cannot ask GitHub.";
+const SIGN_IN = 'gh is not signed in, so the app cannot ask GitHub: run `gh auth login` in a terminal.';
 const AGAIN_MS = 60_000; // the same repository is not asked about again before that
 const LIMIT_MS = 15 * 60_000; // nor sooner than this when GitHub's limit is used up and it is not known until when
 

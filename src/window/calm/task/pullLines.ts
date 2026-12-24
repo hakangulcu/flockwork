@@ -44,7 +44,8 @@ export function reviewLines({ reviews, needsReview }: Pick<PullSaid, 'reviews' |
   return lines.length || !needsReview ? lines : [{ text: 'It still needs a review' }];
 }
 
-export const commentsLine = ({ comments, more }: Pick<PullSaid, 'comments' | 'more'>): string => `${more ? 'At least ' : ''}${many(comments.length, 'open comment', 'open comments')}`;
+export const commentsLine = ({ comments, more }: Pick<PullSaid, 'comments' | 'more'>): string =>
+  comments.length ? `${more ? 'At least ' : ''}${many(comments.length, 'open comment', 'open comments')}` : 'No open comment among the newest ones, which the app read';
 
 // The first words of a comment that say something: many begin with marks that only a machine reads. In the box all of it stands.
 export function gistOf(c: PullComment): string {
@@ -52,9 +53,11 @@ export function gistOf(c: PullComment): string {
   return literal(cutTo(words.split('\n').map((l) => l.trim()).find((l) => /[\p{L}\p{N}]/u.test(l)) ?? '…', 300));
 }
 
-export function whenLine(at: string | undefined, late: PullLate | null): string {
+// why: what he can do so that GitHub is asked again.
+export function whenLine(at: string | undefined, late: PullLate | null, why: string | null = null): string {
   if (!late) return at ? `As GitHub said at ${clock(at)}.` : '';
   const from = at ? ` This is from ${clock(at)}.` : '';
+  if (why) return why + from;
   if (!late.limit) return `GitHub did not answer at ${clock(late.at)}.${from}`;
   return `GitHub's limit for your account is used up${late.limit.until ? ` until ${clock(late.limit.until)}` : ''}.${from}`;
 }

@@ -14,7 +14,7 @@ import {
   type ExistingChat,
   type FileDiff,
   type Id,
-  type MergeState,
+  type MergeState, PullSaid,
   type Message,
   type MessageKind,
   type ModelInfo,
@@ -49,6 +49,7 @@ export interface DemoData {
   existing: Record<Id, ExistingChat[]>; // what list_existing_chats returns, per account
   lookedAt?: string; // when its user last looked
   ready?: Id[]; // the only tasks with work to merge; missing: every one has some
+  pulls?: Record<Id, PullSaid>; // what GitHub says of the pull requests of tasks (pull-day.ts)
   merges?: Record<Id, Partial<MergeState>>; // where the branches of tasks stand, when a day says so (task-days.ts)
 }
 

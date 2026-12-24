@@ -9,15 +9,19 @@ import { ASK } from '../../components/MergeBox';
 import { Button } from '../../components/parts';
 import { TaskTrust } from '../../components/Trust';
 import type { Model } from '../../model';
+import { OpenPull } from '../dialogs/OpenPull';
 import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
 import { taskAsk } from '../../trust';
+import { GivePull } from './GivePull';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
+import { OnGitHub } from './OnGitHub';
 import type { Finishing } from './useFinish';
 import { baseGone, hasMerge, type Merging } from './useMerge';
-import { stillAt, takerOf, testsOf } from './words';
+import type { Pulling } from './usePull';
+import { claimOf, stillAt, takerOf, testsOf } from './words';
 
 export interface EndProps {
   model: Model;
@@ -26,6 +30,7 @@ export interface EndProps {
   coder: Chat | undefined; // who writes the code
   lead: Chat | undefined; // takes it back when nobody writes the code
   merging: Merging;
+  pulling: Pulling;
   finishing: Finishing;
   summary: TrailSummary | null;
   onStep(step: string): void;
@@ -33,6 +38,18 @@ export interface EndProps {
 }
 
 export function End(p: EndProps) {
+  const { t, coder, pulling } = p;
+  const [giving, setGiving] = useState(false);
+  return (
+    <>
+      <Where {...p} onGive={() => setGiving(true)} />
+      {giving && pulling.said && coder && <GivePull t={t} to={coder} said={pulling.said} run={p.run} onClose={() => setGiving(false)} />}
+      {pulling.asking && <OpenPull taskId={t.id} first={pulling.asking} onOpen={pulling.open} onClose={() => pulling.setAsking(null)} />}
+    </>
+  );
+}
+
+function Where(p: EndProps & { onGive(): void }) {
   const { t, finishing: f } = p;
   if (t.status === 'done') return <Done {...p} />;
   if (f.asking && !f.kept) return <AskFinish {...p} />;
@@ -86,8 +103,8 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
   </Button>
 );
 
-function Merge(p: EndProps) {
-  const { model, t, coder, summary, merging, onStep, onChat } = p;
+function Merge(p: EndProps & { onGive(): void }) {
+  const { model, t, coder, summary, merging, pulling, onStep, onChat, onGive } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
   const trust = !m && taskAsk(model, model.project(t.projectId));
   if (trust) return <TaskTrust ask={trust} run={p.run} />;
@@ -163,19 +180,25 @@ function Merge(p: EndProps) {
       const conflicts = push && m.conflicts.length > 0;
       const page = push && m.step === 'pushed';
       const gone = baseGone(t, m);
+      const { said, late } = pulling;
+      const hub = page && !!(said || late); // what GitHub says takes the place of what the app says of the push
+      const gives = hub && !!said && (said.checks.failed.length > 0 || said.comments.length > 0) && !!coder && !!takerOf(coder, model.infoOf(coder)).to;
       const says = page
-        ? 'All of it is on the remote. Its chats stay for changes; push again after them.'
+        ? pulling.pull?.merged
+          ? `The app looks for it in ${t.baseBranch} on the remote. When it is found there, you can finish the task.`
+          : `All of it is on the remote. ${pulling.other ? 'The pull request was open already, so yours was not sent. ' : ''}Its chats stay for changes; push again after them.`
         : push
-          ? `${m.commits ? `${commits} to push` : 'Its branch is not on the remote yet'}. Only this branch is pushed, never by force.`
+          ? `${m.commits ? `${commits} to push` : 'Its branch is not on the remote yet'}. Only this branch is pushed, never by force.${pulling.pull && !pulling.pull.merged ? ` It adds to pull request #${pulling.pull.number}.` : ''}`
           : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
       return (
         <Say
-          name={page ? 'Pushed, in review' : waits ? stillAt(m.waitsFor.length) : `Ready to ${m.way}`}
+          name={page ? (pulling.pull ? `${said?.draft ? 'Draft pull request' : 'Pull request'} #${pulling.pull.number}${pulling.pull.merged ? ' was merged' : pulling.sure ? ' is open' : ''}` : 'Pushed') : waits ? stillAt(m.waitsFor.length) : `Ready to ${m.way}`}
           text={
             <>
               <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
-              <p className="t-quiet">{says}</p>
+              {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} run={p.run} /> : <p className="t-quiet">{says}</p>}
+              {hub && pulling.other && <p className="t-quiet">It was open already, so yours was not sent.</p>}
               {gone && <p>{gone}</p>}
               {conflicts && <p>It conflicts with {m.base} in:</p>}
             </>
@@ -184,18 +207,20 @@ function Merge(p: EndProps) {
           note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
           below={
             <>
-              {page && !m.link && <CopyBranch name={m.branch} />}
+              {page && !m.link && !pulling.pull && <CopyBranch name={m.branch} />}
+              {page && !pulling.pull && pulling.why && <p className="t-quiet">{pulling.why}</p>}
               {same}
             </>
           }
         >
           {conflicts && !waits && ask('merge', undefined, true)}
           {page && <FinishButton {...p} />}
-          {page && m.link && (
-            <Button kind="filled" title={m.link} onClick={() => void p.run({ type: 'open_in', of: { taskId: t.id }, what: 'github' }).catch(() => {})}>
-              Open the pull request
+          {gives && (
+            <Button title="Shows all of it first" onClick={onGive}>
+              <span className="t-to">Give to {coder.name}…</span>
             </Button>
           )}
+          {page && (m.link || pulling.pull) && <PullButton {...p} claim={claimOf(tests)} />}
           {!page && !waits && (
             <MergeButton key={m.way} t={t} m={m} quiet={tests?.is === 'bad'} merging={merging} />
           )}
@@ -203,6 +228,21 @@ function Merge(p: EndProps) {
       );
     }
   }
+}
+
+// To the open pull request, to the dialog that opens one, or to GitHub's page that starts one: always the same button, so that the
+// keyboard stays on it when GitHub's answer comes. Until then the way to GitHub's page is there.
+function PullButton({ t, run, pulling: { pull, plan, waits, setAsking }, claim }: EndProps & { claim: string }) {
+  const is = pull ? 'open' : plan ? 'plan' : 'page';
+  const go = () => {
+    if (!pull && plan) setAsking({ ...plan, text: [plan.text, claim].filter(Boolean).join('\n\n') });
+    else void run({ type: 'open_in', of: { taskId: t.id }, what: 'github' }).catch(() => {});
+  };
+  return (
+    <RequestButton requestKey={`${t.id}:pull:${is}`} kind={waits && !pull ? 'text' : 'filled'} title={pull ? `${pull.repo}#${pull.number}` : plan ? undefined : "GitHub's page where a pull request starts"} onPress={go}>
+      {{ open: 'Open on GitHub', plan: 'Open pull request…', page: 'Compare on GitHub' }[is]}
+    </RequestButton>
+  );
 }
 
 function CopyBranch({ name }: { name: string }) {

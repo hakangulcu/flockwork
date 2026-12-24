@@ -23,7 +23,7 @@ const Says = ({ text, is }: Line) => (
   </div>
 );
 
-export function OnGitHub({ t, said, late, run }: { t: Task; said: PullSaid | null; late: PullLate | null; run: Run }) {
+export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid | null; late: PullLate | null; why: string | null; run: Run }) {
   const [allChecks, setAllChecks] = useState(false);
   const [open, setOpen] = useState(false);
   const failed = said?.checks.failed ?? [];
@@ -46,7 +46,7 @@ export function OnGitHub({ t, said, late, run }: { t: Task; said: PullSaid | nul
         </ul>
       )}
       {said && reviewLines(said).map((l) => <Says key={l.text} {...l} />)}
-      {said && comments.length > 0 && (
+      {said && (comments.length > 0 || said.more) && (
         <>
           {comments.length <= OPEN ? (
             <Says text={commentsLine(said)} />
@@ -55,7 +55,7 @@ export function OnGitHub({ t, said, late, run }: { t: Task; said: PullSaid | nul
               <span className="s-link">{commentsLine(said)}</span>
             </button>
           )}
-          {shown && (
+          {shown && comments.length > 0 && (
             <ul className="t-hub">
               {comments.map((c) => (
                 <Comment key={c.key} c={c} given={t.pullGiven?.[c.key]} onOpen={toGitHub(run, t.id, c.key)} />
@@ -64,7 +64,7 @@ export function OnGitHub({ t, said, late, run }: { t: Task; said: PullSaid | nul
           )}
         </>
       )}
-      <p className="t-quiet">{whenLine(said?.at, late)}</p>
+      <p className="t-quiet">{whenLine(said?.at, late, why)}</p>
     </>
   );
 }
