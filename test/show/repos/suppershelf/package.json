@@ -1,0 +1,14 @@
+{
+  "name": "suppershelf",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Says what you can cook with what is at home.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "test": "node --test",
+    "cook": "node sim/cook.js"
+  }
+}

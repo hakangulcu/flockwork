@@ -1,8 +1,8 @@
 // What the show run does: the projects, the tasks, the chats with their cards and orders, the scenes that must be seen, and the
 // steps that a small model may skip, each with the one message that reminds it. fake.ts has what the fake CLIs do for them.
-import type { Slot as RealSlot } from '../real/plan.js';
+import { fakeOrders } from './fake.js';
+import type { Facts, Names, PlannedChat, Show, Slot, Step } from './show.js';
 
-export type Slot = RealSlot | 'local'; // claude1: Claude Work, claude2: Claude Personal, limited: the made-up account, always at its limit
 export type RepoKey = 'shop-api' | 'web-shop' | 'help-centre';
 export type TaskKey = 'partial-refunds' | 'faster-search' | 'order-page-returns' | 'help-page';
 
@@ -13,18 +13,6 @@ export const TASKS: Record<TaskKey, { repo: RepoKey; name: string }> = {
   'order-page-returns': { repo: 'web-shop', name: 'Returns on the order page' },
   'help-page': { repo: 'help-centre', name: 'Help page for returns' },
 };
-
-export interface PlannedChat {
-  name: string;
-  slot: Slot;
-  repo: RepoKey;
-  task?: TaskKey;
-  coder?: true;
-  under?: string; // its master
-  opened?: true; // by that one, not by the script
-  terminal?: true; // the user's own `claude`, outside the app
-  card?: { knows: string; sendMe: string };
-}
 
 export const CHATS: PlannedChat[] = [
   {
@@ -47,14 +35,8 @@ export const CHATS: PlannedChat[] = [
   { name: 'Nightly import', slot: 'claude1', repo: 'shop-api', terminal: true },
 ];
 export const chatOf = (name: string): PlannedChat => CHATS.find((c) => c.name === name)!;
-export const providerOf = (slot: Slot): 'claude' | 'gemini' | 'local' => (slot === 'gemini' || slot === 'local' ? slot : 'claude');
 
 /* ---------- the words that a real chat gets ---------- */
-
-export interface Names {
-  accounts: Record<Slot, string>; // as the app calls them
-  models: Record<'claude' | 'gemini', { id: string; effort: string | null }>;
-}
 
 export const RULES = `The chat "Code guide" in Shop API has read all of that code. Ask it before you read Shop API code yourself, also from another project, and start no subagents for what it knows.
 The summary of an ask is one short plain sentence that the user reads on the map, such as "Asks how cancelled orders go back into stock".
@@ -135,28 +117,6 @@ export const SCENES = {
 } as const;
 export type SceneId = keyof typeof SCENES;
 export const MERGED: TaskKey[] = ['partial-refunds', 'faster-search'];
-
-// What the conductor has seen so far. Chats go by their name in the plan.
-export interface Facts {
-  opened(chat: string): boolean;
-  asked(from: string, to: string): boolean;
-  answered(from: string, to: string): boolean;
-  agents(chat: string): number; // that it started itself
-  question(): 'none' | 'asked' | 'answered' | 'went on';
-  moved(chat: string): boolean; // at a limit
-  committed(task: TaskKey): boolean;
-  merged(task: TaskKey): boolean;
-}
-
-export interface Step {
-  id: string;
-  scene: SceneId;
-  chat: string; // whose step it is
-  what: string;
-  reminder: string;
-  needs?: string; // the step without which this one cannot happen
-  happened(f: Facts): boolean;
-}
 
 const agents = (chat: string, scene: SceneId, n: number, names: string): Step => ({
   id: `${chat}: subagents`,
@@ -259,3 +219,30 @@ const pairs = (from: Slot, to: Slot): [string, string][] => CHATS.filter((c) => 
 
 // Why a scene was not seen. Empty: it was.
 export const lacks = (id: SceneId, f: Facts): string[] => NEEDS[id].flatMap(([why, seen]) => (seen(f) ? [] : [why]));
+
+export const SHOP: Show = {
+  projects: PROJECTS,
+  tasks: TASKS,
+  chats: CHATS,
+  rules: RULES,
+  first: { chat: 'Code guide', agents: GUIDE_AGENTS.length },
+  question: { chat: 'Lead', option: OPTIONS[0]!, like: /everything|only when/i },
+  scenes: SCENES,
+  sceneOf: (a, b): SceneId => {
+    if (!b) return a.terminal ? 'outside' : a.name === 'Code guide' ? 'guide' : a.name === 'Small jobs' ? 'local' : a.name === 'Page coder' ? 'limit' : 'teams';
+    if (b.name === 'Code guide') return 'guide';
+    if (b.slot === 'local') return 'local';
+    if (b.slot === 'limited') return 'limit';
+    if ((a.slot === 'gemini') !== (b.slot === 'gemini')) return 'vendors';
+    return a.slot === b.slot ? 'teams' : 'accounts';
+  },
+  steps: STEPS,
+  lacks: (id, f) => lacks(id as SceneId, f),
+  merged: MERGED,
+  most: { turns: 140, points: 10 },
+  cost: 'Cost       about 40 turns and 20 subagents on the cheapest models',
+  time: { real: 'about 5 minutes after the trust questions', fake: 'about 3 minutes' },
+  ordersOf,
+  fakes: (names, forgets) => fakeOrders(names, forgets),
+  notes: ['You can now send back single items of an order within 30 days and get back what you paid for them. The shipping is paid back when you send back everything.'],
+};

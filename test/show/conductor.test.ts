@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { Chat, EngineEvent, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Seen } from '../real/app.js';
 import { Conductor, type ConductorDeps } from './conductor.js';
-import { CHATS, lacks, STEPS } from './plan.js';
+import { CHATS, lacks, SHOP, STEPS } from './plan.js';
 
 it('a chat that left out a step is reminded once, and what it then still leaves out is named', async () => {
   const seen = new Seen();
@@ -26,7 +26,7 @@ it('a chat that left out a step is reminded once, and what it then still leaves 
   for (const c of CHATS.filter((c) => !c.terminal)) seen.chats.set(c.name, { id: c.name, name: c.name, state: 'idle', parentId: c.under ?? null, openReason: c.opened ? 'asked' : null, model: { gemini: 'helium', local: 'qwen' }[c.slot as string] ?? 'haiku', createdAt: '2026-12-23T00:00:00.000Z' } as Chat);
   const accounts = Object.fromEntries(['claude1', 'claude2', 'gemini', 'limited', 'local'].map((id) => [id, { id, name: id, configDir: null }]));
   const models = { claude: { id: 'haiku', effort: null }, gemini: { id: 'helium', effort: null }, local: { id: 'qwen', effort: null } };
-  const deps = { app: { url: '' }, link, seen, accounts, models, repos: {}, env: {}, brake: { over: () => null, take: () => {} }, processes: { look: () => [] }, times: { tick: 2, rest: 5, tail: 0 }, say: () => {} };
+  const deps = { show: SHOP, app: { url: '' }, link, seen, accounts, models, repos: {}, env: {}, brake: { over: () => null, take: () => {} }, processes: { look: () => [] }, times: { tick: 2, rest: 5, tail: 0 }, say: () => {} };
   const conductor = new Conductor(deps as unknown as ConductorDeps);
   await conductor.run(new Map(CHATS.filter((c) => !c.terminal).map((c) => [c.name, c.name])));
 

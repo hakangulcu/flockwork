@@ -1,6 +1,7 @@
 // Runs the show: opens the chats, gives the orders, and then does what a user at the window would do. It follows no order of its
 // own: it watches what the window hears, writes down what happened (scenes.ts), and reminds a chat once of each step that it left out.
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { loadPty } from '../../src/engine/adapters/pty-screen.js';
@@ -11,8 +12,9 @@ import { BrakeHit, type Brake } from '../real/brake.js';
 import type { Processes } from '../real/processes.js';
 import type { Repo } from '../real/repos.js';
 import { messageOf, stopChats } from '../real/runner.js';
-import { CHATS, chatOf, GUIDE_AGENTS, MERGED, OPTIONS, ordersOf, PROJECTS, providerOf, RULES, STEPS, TASKS, type Facts, type PlannedChat, type RepoKey, type SceneId, type Slot, type Step, type TaskKey } from './plan.js';
+import type { Given } from './check.js';
 import { Scenes, type SceneEvent } from './scenes.js';
+import { chatIn, providerOf, type Facts, type PlannedChat, type Show, type Slot, type Step } from './show.js';
 
 const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const run = promisify(execFile);
@@ -21,9 +23,9 @@ const RESTS: Chat['state'][] = ['idle', 'finished_unread'];
 const ENDED: Chat['state'][] = ['stopped', 'crashed'];
 const TIMES = {
   tick: 250,
-  ahead: 20_000, // so long the others wait at the most until "Code guide" has its subagents
+  ahead: 20_000, // so long the others wait at the most until the first chat has its subagents
   rest: 3_000, // so long a chat has done nothing before it counts as done with its turn
-  question: 12_000, // the question of "Lead" stays open so long, so that it can be seen
+  question: 12_000, // the question to the user stays open so long, so that it can be seen; with a peak, also until that is over
   terminal: 75_000, // the chat in the terminal starts now at the latest
   closes: 15_000, // from its answer until the user closes it
   tail: 20_000, // the window stays open after the last event
@@ -35,14 +37,16 @@ const line = (text: string): string => {
 };
 
 export interface ConductorDeps {
+  show: Show;
+  dir: string; // of the run
   app: TestApp;
   link: WindowLink;
   seen: Seen;
   brake: Brake;
   processes: Processes;
-  accounts: Record<Slot, Account>;
+  accounts: Partial<Record<Slot, Account>>; // those that the show uses
   models: Record<'claude' | 'gemini' | 'local', { id: string; effort: 'low' | null }>;
-  repos: Record<RepoKey, Repo>;
+  repos: Record<string, Repo>;
   env: NodeJS.ProcessEnv; // of a terminal of the user's
   times?: Partial<typeof TIMES>;
   stopMs?: number;
@@ -55,16 +59,19 @@ export class Conductor implements Facts {
   halted: string | null = null; // the brake, or the user
   readonly reminded = new Set<string>(); // the ids of steps
   readonly refused = new Map<Id, string>(); // chats that nobody planned so, and why each was stopped
-  readonly notMerged = new Map<TaskKey, string>();
+  readonly notMerged = new Map<string, string>();
   readonly notes: string[] = []; // what else went another way than planned
   readonly notStopped: string[] = [];
   readonly forced: string[] = []; // what only a signal ended
-  readonly tasks = new Map<TaskKey, Task>();
-  private readonly ids = new Map<string, Id>(); // of the chats, by name
-  private readonly heads = new Map<TaskKey, string>(); // where each branch began
-  private readonly clean = new Set<TaskKey>(); // the tasks whose work is committed, all of it
-  private readonly done = new Set<TaskKey>(); // merged
-  private readonly tried = new Set<TaskKey>(); // to merge
+  readonly tasks = new Map<string, Task>();
+  readonly given: Given[] = []; // what the script wrote to the chats
+  haltedAt: string | null = null;
+  readonly ids = new Map<string, Id>(); // of the chats, by name
+  readonly heads = new Map<string, string>(); // where each branch began
+  private readonly clean = new Set<string>(); // the tasks whose work is committed, all of it
+  private readonly counts = new Map<string, number>(); // of commits
+  private readonly done = new Set<string>(); // merged
+  private readonly tried = new Set<string>(); // to merge
   private readonly spoken = new Map<string, number>(); // when the script last wrote to a chat
   private readonly restsSince = new Map<string, number>();
   private readonly told = new Set<string>();
@@ -78,6 +85,7 @@ export class Conductor implements Facts {
   private opening = 0;
   private started = 0; // when the orders went out
   private engineGone = false;
+  private readonly peak = { most: 0, at: 0, since: null as number | null, over: false }; // at: when the count last grew
   private readonly times: typeof TIMES;
 
   constructor(private readonly deps: ConductorDeps) {
@@ -120,6 +128,7 @@ export class Conductor implements Facts {
   halt(why: string): Promise<void> {
     if (!this.halted) {
       this.halted = why;
+      this.haltedAt = new Date().toISOString();
       this.deps.say(`\n${why}. All chats are being stopped.`);
       this.closeTerminal();
       this.stopping = stopChats(this.deps, () => this.opening, () => this.engineGone).then(({ notStopped, forced }) => {
@@ -143,7 +152,7 @@ export class Conductor implements Facts {
   /* ---------- the beginning ---------- */
 
   private async openChats(): Promise<void> {
-    const { link, repos, accounts, models, say } = this.deps;
+    const { show, link, repos, models, say } = this.deps;
     const rules: RuleSet = {
       scope: { level: 'app' },
       allowedAccounts: null,
@@ -151,21 +160,21 @@ export class Conductor implements Facts {
       defaults: { accountId: null, model: models.claude.id, effort: models.claude.effort },
       mayPublish: false,
       maxChatAgeMinutes: null,
-      handover: { mode: 'order', accounts: [accounts.claude2.id] },
-      text: RULES,
+      handover: { mode: 'order', accounts: [this.account('claude2').id] },
+      text: show.rules,
     };
     await link.send({ type: 'set_rules', rules });
-    const projects = {} as Record<RepoKey, Project>;
-    for (const key of Object.keys(PROJECTS) as RepoKey[]) projects[key] = await link.send<Project>({ type: 'create_project', name: PROJECTS[key], repoPath: repos[key].path, baseBranch: 'main' });
-    for (const repo of new Set(Object.values(TASKS).map((t) => t.repo))) await trustOf(link, this.deps.seen, projects[repo], accounts.claude1.id, models.claude, () => this.halted, () => say(`Press Trust for "${projects[repo].name}" in the window at ${this.deps.app.url}: its tasks need it.`));
-    for (const [key, { repo, name }] of Object.entries(TASKS) as [TaskKey, (typeof TASKS)[TaskKey]][]) {
-      const task = await link.send<Task>({ type: 'create_task', projectId: projects[repo].id, name });
+    const projects: Record<string, Project> = {};
+    for (const [key, name] of Object.entries(show.projects)) projects[key] = await link.send<Project>({ type: 'create_project', name, repoPath: repos[key]!.path, baseBranch: 'main' });
+    for (const repo of new Set(Object.values(show.tasks).map((t) => t.repo))) await trustOf(link, this.deps.seen, projects[repo]!, this.account('claude1').id, models.claude, () => this.halted, () => say(`Press Trust for "${projects[repo]!.name}" in the window at ${this.deps.app.url}: its tasks need it.`));
+    for (const [key, { repo, name }] of Object.entries(show.tasks)) {
+      const task = await link.send<Task>({ type: 'create_task', projectId: projects[repo]!.id, name });
       this.tasks.set(key, task);
       this.heads.set(key, (await run('git', ['rev-parse', 'HEAD'], { cwd: task.worktreePath! })).stdout.trim());
     }
-    const shared = CHATS.filter((c) => c.card);
+    const shared = show.chats.filter((c) => c.card);
     await this.withCards(shared, projects);
-    const own = CHATS.filter((c) => !c.opened && !c.terminal && c.slot !== 'local'); // that one starts with the orders
+    const own = show.chats.filter((c) => !c.opened && !c.terminal && c.slot !== 'local'); // that one starts with the orders
     for (const group of [own.filter((c) => !c.under), own.filter((c) => c.under)]) {
       await Promise.all(
         group.map(async (c) => {
@@ -174,7 +183,7 @@ export class Conductor implements Facts {
           const opened = c.card
             ? link.send({ type: 'restart_chat', chatId: this.ids.get(c.name)! })
             : link
-                .send<Chat>({ type: 'open_chat', projectId: projects[c.repo].id, taskId: c.task ? this.tasks.get(c.task)!.id : null, parentId: c.under ? this.ids.get(c.under)! : null, name: c.name, accountId: accounts[c.slot].id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) })
+                .send<Chat>({ type: 'open_chat', projectId: projects[c.repo]!.id, taskId: c.task ? this.tasks.get(c.task)!.id : null, parentId: c.under ? this.ids.get(c.under)! : null, name: c.name, accountId: this.account(c.slot).id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) })
                 .then((chat) => void this.ids.set(c.name, chat.id));
           await opened.finally(() => this.opening--);
         }),
@@ -193,28 +202,28 @@ export class Conductor implements Facts {
 
   // Only a chat can give another one its card, when it opens it: a user at the window cannot. So these are put into the app's
   // data while its engine is off, as they would stand there.
-  private async withCards(shared: PlannedChat[], projects: Record<RepoKey, Project>): Promise<void> {
-    const { app, link, accounts, models } = this.deps;
+  private async withCards(shared: PlannedChat[], projects: Record<string, Project>): Promise<void> {
+    const { app, link, models } = this.deps;
     link.close();
     await app.stopEngine();
     const store = new Store(app.dataDir);
     try {
       for (const c of shared) {
-        const [account, provider] = [accounts[c.slot], providerOf(c.slot)];
+        const [account, provider] = [this.account(c.slot), providerOf(c.slot)];
         const id = `show-${c.name.toLowerCase().replaceAll(' ', '-')}`;
         const createdAt = new Date().toISOString();
         const chat: Chat = {
           id,
           name: c.name,
           accountId: account.id,
-          projectId: projects[c.repo].id,
+          projectId: projects[c.repo]!.id,
           taskId: null,
           parentId: null,
           isCoder: false,
           model: models[provider].id,
           effort: models[provider].effort,
           permissionMode: provider === 'local' ? 'manual' : 'auto', // the app has no Auto for a local model
-          cwd: projects[c.repo].repoPath,
+          cwd: projects[c.repo]!.repoPath,
           sessionId: null,
           state: provider === 'local' ? 'stopped' : 'idle', // until giveOrders starts it
           waitingFor: null,
@@ -246,29 +255,41 @@ export class Conductor implements Facts {
     await this.deps.afterRestart?.();
   }
 
-  // "Code guide" goes a few seconds ahead: once another chat has a job or a card, the app answers the first call of a subagent with
-  // that chat's name (Engine.nudge), and one of the five would start later than the others.
+  // The first chat, "Code guide", goes a few seconds ahead: once another chat has a job or a card, the app answers the first call of
+  // a subagent with that chat's name (Engine.nudge), and one of its own would start later than the others.
   private async giveOrders(): Promise<void> {
     this.started = Date.now();
     this.scenes.lastAt = Date.now();
-    const first = 'Code guide';
+    const { show } = this.deps;
+    const first = show.first.chat;
     const give = (name: string) => this.give(name, name, this.orders[name]!.turns, this.orders[name]!.text);
     give(first);
-    for (const until = Date.now() + this.times.ahead; Date.now() < until && !this.halted && this.agents(first) < GUIDE_AGENTS.length; ) await nap(this.times.tick);
+    for (const until = Date.now() + this.times.ahead; Date.now() < until && !this.halted && this.agents(first) < show.first.agents; ) await nap(this.times.tick);
     if (this.halted) return;
-    const small = this.ids.get('Small jobs');
-    if (small && this.chat('Small jobs')?.state === 'stopped') await this.deps.link.send({ type: 'restart_chat', chatId: small });
-    for (const c of CHATS) if (this.orders[c.name] && !c.terminal && c.name !== first) give(c.name);
+    for (const { name } of show.chats.filter((c) => c.slot === 'local')) if (this.chat(name)?.state === 'stopped') await this.deps.link.send({ type: 'restart_chat', chatId: this.ids.get(name)! });
+    for (const c of show.chats) if (this.orders[c.name] && !c.terminal && c.name !== first) this.later.push({ at: Date.now() + (c.after ?? 0) * 1000, give: () => give(c.name) });
+    this.giveLater();
+    this.ordered = Date.now();
   }
-  private get orders(): ReturnType<typeof ordersOf> {
-    const { accounts, models } = this.deps;
-    return ordersOf({ accounts: Object.fromEntries(Object.entries(accounts).map(([slot, a]) => [slot, a.name])) as Record<Slot, string>, models });
+  private readonly later: { at: number; give(): void }[] = []; // the orders whose time has not come
+  private ordered = 0; // when the first of them went out
+  private giveLater(): void {
+    while (this.later.some((o) => o.at <= Date.now())) this.later.splice(this.later.findIndex((o) => o.at <= Date.now()), 1)[0]!.give();
+  }
+  private get orders(): ReturnType<Show['ordersOf']> {
+    const { show, accounts, models } = this.deps;
+    return show.ordersOf({ accounts: Object.fromEntries(Object.entries(accounts).map(([slot, a]) => [slot, a.name])), models });
+  }
+  private account(slot: Slot): Account {
+    return this.deps.accounts[slot]!;
   }
 
   private give(id: string, to: string, turns: number, text: string): void {
     this.deps.brake.take({ id, turns });
     this.spoken.set(to, Date.now());
-    this.deps.link.send({ type: 'send', chatId: this.ids.get(to)!, text }).catch((err: unknown) => {
+    const chatId = this.ids.get(to)!;
+    this.given.push({ chat: to, chatId, text, at: new Date().toISOString() });
+    this.deps.link.send({ type: 'send', chatId, text }).catch((err: unknown) => {
       if (this.halted) return;
       this.notes.push(`"${to}" did not get its message: ${messageOf(err)}`);
       this.deps.say(`  ${this.notes.at(-1)}`);
@@ -292,47 +313,49 @@ export class Conductor implements Facts {
   }
 
   opened = (name: string): boolean => !!this.chat(name);
-  asked = (from: string, to: string): boolean => this.asksOf(from, to).length > 0;
+  asked = (from: string, to: string, times = 1): boolean => this.asksOf(from, to).length >= times;
   answered = (from: string, to: string): boolean => this.asksOf(from, to).some((m) => m.status === 'answered' || [...this.deps.seen.messages.values()].some((x) => x.kind === 'answer' && x.replyTo === m.id));
   agents = (name: string): number => [...(this.deps.seen.agents.get(this.ids.get(name) ?? '')?.values() ?? [])].filter((a) => !a.last.parentId).length;
   question = (): ReturnType<Facts['question']> => {
-    const rows = this.rows('Lead');
+    const rows = this.rows(this.deps.show.question.chat);
     if (!rows.some(({ item }) => item.type === 'question')) return 'none';
     const at = rows.findIndex(({ item }) => item.type === 'question_answered');
     if (at < 0) return 'asked';
     return rows.slice(at + 1).some(({ item }) => item.type === 'tool_call' || item.type === 'assistant_text') ? 'went on' : 'answered';
   };
   moved = (name: string): boolean => this.chat(name)?.moved?.why === 'limit';
-  committed = (task: TaskKey): boolean => this.clean.has(task);
-  merged = (task: TaskKey): boolean => this.done.has(task);
+  committed = (task: string): boolean => this.clean.has(task);
+  commits = (task: string): number => this.counts.get(task) ?? 0;
+  merged = (task: string): boolean => this.done.has(task);
+  most = (): number => this.peak.most;
 
   // With every word of the engine, so that each event has its time.
   private look(): void {
     if (!this.started && !this.ids.size) return;
     this.meet();
     this.nameWaiting();
-    const { seen } = this.deps;
+    const { seen, show } = this.deps;
     for (const c of seen.chats.values()) {
       const name = this.nameOf(c.id);
       const project = this.projectOf(c);
-      const add = (key: string, scene: SceneId, what: SceneEvent['what'], from: string, to: string, text: string, at?: string) => this.scenes.add(`${what} ${c.id} ${key}`, { scene, project, what, from, to, text }, at);
-      const plan = chatOf(name);
+      const add = (key: string, scene: string, what: SceneEvent['what'], from: string, to: string, text: string, at?: string) => this.scenes.add(`${what} ${c.id} ${key}`, { scene, project, what, from, to, text }, at);
+      const plan = chatIn(show, name);
+      const scene = plan ? show.sceneOf(plan) : 'teams';
       if (c.found) {
         if (this.ids.get(name) !== c.id) continue;
-        add('', 'outside', 'outside chat found', YOU, name, c.name);
-        if (c.closedAt) add('', 'outside', 'outside chat closed', YOU, name, '', c.closedAt);
-      } else add('', name === 'Code guide' ? 'guide' : name === 'Small jobs' ? 'local' : name === 'Page coder' ? 'limit' : 'teams', 'chat opened', c.parentId && c.openReason ? this.nameOf(c.parentId) : YOU, name, this.accountOf(c.accountId), c.createdAt);
-      if (c.state === 'account_limit') add('', 'limit', 'limit hit', name, '', this.accountOf(c.accountId));
+        add('', scene, 'outside chat found', YOU, name, c.name);
+        if (c.closedAt) add('', scene, 'outside chat closed', YOU, name, '', c.closedAt);
+      } else add('', scene, 'chat opened', c.parentId && c.openReason ? this.nameOf(c.parentId) : YOU, name, this.accountOf(c.accountId), c.createdAt);
+      if (c.state === 'account_limit') add('', scene, 'limit hit', name, '', this.accountOf(c.accountId));
       if (c.moved?.why === 'limit') {
-        add('', 'limit', 'limit hit', name, '', this.accountOf(c.moved.fromAccountId), c.moved.at);
-        add('', 'limit', 'moved to account', name, this.accountOf(c.accountId), `from ${this.accountOf(c.moved.fromAccountId)}`, c.moved.at);
+        add('', scene, 'limit hit', name, '', this.accountOf(c.moved.fromAccountId), c.moved.at);
+        add('', scene, 'moved to account', name, this.accountOf(c.accountId), `from ${this.accountOf(c.moved.fromAccountId)}`, c.moved.at);
       }
-      const scene: SceneId = plan?.terminal ? 'outside' : name === 'Code guide' ? 'guide' : 'teams';
       for (const { last } of seen.agents.get(c.id)?.values() ?? []) {
         add(last.id, scene, 'subagent started', name, '', last.name, last.startedAt);
         if (last.endedAt) add(last.id, scene, 'subagent ended', name, '', last.name, last.endedAt);
       }
-      if (name === 'Lead') {
+      if (name === show.question.chat) {
         for (const { at, item } of this.rows(name)) {
           if (item.type === 'question') add(item.requestId, 'question', 'question asked', name, YOU, item.questions.map((q) => q.question).join(' '), at);
           if (item.type === 'question_answered') add(item.requestId, 'question', 'question answered', YOU, name, item.text, at);
@@ -349,18 +372,14 @@ export class Conductor implements Facts {
     }
   }
 
-  private sceneOf(from: Id, to: Id): SceneId {
-    const [a, b] = [chatOf(this.nameOf(from)), chatOf(this.nameOf(to))];
-    if (!a || !b) return 'teams';
-    if (b.name === 'Code guide') return 'guide';
-    if (b.slot === 'local') return 'local';
-    if (b.slot === 'limited') return 'limit';
-    if (providerOf(a.slot) !== providerOf(b.slot)) return 'vendors';
-    return a.slot === b.slot ? 'teams' : 'accounts';
+  private sceneOf(from: Id, to: Id): string {
+    const { show } = this.deps;
+    const [a, b] = [chatIn(show, this.nameOf(from)), chatIn(show, this.nameOf(to))];
+    return a && b ? show.sceneOf(a, b) : 'teams';
   }
   private projectOf(c: Chat): string {
-    const plan = chatOf(this.nameOf(c.id));
-    return plan ? PROJECTS[plan.repo] : '';
+    const plan = chatIn(this.deps.show, this.nameOf(c.id));
+    return plan ? this.deps.show.projects[plan.repo]! : '';
   }
   private accountOf(id: Id): string {
     return Object.values(this.deps.accounts).find((a) => a.id === id)?.name ?? 'another account';
@@ -369,12 +388,13 @@ export class Conductor implements Facts {
   // A chat of the plan that a chat opened gets its place in it. Any other, and one on another model, is stopped before it spends
   // more, and again until it rests.
   private meet(): void {
-    const { seen, link, models, repos, say } = this.deps;
+    const { show, seen, link, models, repos, say } = this.deps;
+    const outside = show.chats.find((c) => c.terminal);
     for (const c of seen.chats.values()) {
       const known = [...this.ids.values()].includes(c.id);
       if (c.found) {
         if (known) continue;
-        if (c.found === 'terminal' && this.terminal && c.cwd === repos['shop-api'].path && !this.ids.has('Nightly import')) this.ids.set('Nightly import', c.id);
+        if (c.found === 'terminal' && this.terminal && outside && c.cwd === repos[outside.repo]!.path && !this.ids.has(outside.name)) this.ids.set(outside.name, c.id);
         else if (!this.refused.has(c.id)) {
           this.refused.set(c.id, 'it runs outside the app, and nobody had asked for it');
           say(`  "${c.name}" is not planned: ${this.refused.get(c.id)}. The script cannot stop it.`);
@@ -382,10 +402,10 @@ export class Conductor implements Facts {
         continue;
       }
       if (!known && !c.openReason) continue; // the script opened it, and the answer is on its way
-      const plan = CHATS.find((p) => p.opened && p.name === c.name && this.ids.get(p.under!) === c.parentId);
+      const plan = show.chats.find((p) => p.opened && p.name === c.name && this.ids.get(p.under!) === c.parentId);
       if (!known && plan && !this.ids.has(plan.name)) this.ids.set(plan.name, c.id);
       const mine = [...this.ids].find(([, id]) => id === c.id)?.[0];
-      const model = mine ? models[providerOf(chatOf(mine).slot)].id : null;
+      const model = mine ? models[providerOf(chatIn(show, mine)!.slot)].id : null;
       if (!this.refused.has(c.id)) {
         const why = !mine ? 'a chat opened it, and nobody had asked for it' : c.model !== model ? `it runs on the model ${c.model}, and ${model} was planned` : null;
         if (!why) continue;
@@ -407,7 +427,7 @@ export class Conductor implements Facts {
   // The script presses no Trust and allows nothing: it says what waits for the user.
   private waiting(): string[] {
     const own = new Set(this.ids.values());
-    const planned = (c: Chat) => c.id === this.ids.get('Lead') && this.question() !== 'went on'; // answer() does that
+    const planned = (c: Chat) => c.id === this.ids.get(this.deps.show.question.chat) && this.question() !== 'went on'; // answer() does that
     return [...this.deps.seen.chats.values()].filter((c) => own.has(c.id) && !c.found && !planned(c) && (c.screenWaits || c.state === 'needs_permission' || c.state === 'asked_you')).map((c) => `"${c.name}": ${c.screenWaits ?? 'it asks you something'}`);
   }
   private nameWaiting(): void {
@@ -423,51 +443,83 @@ export class Conductor implements Facts {
   private tick(): void {
     const why = this.deps.brake.over();
     if (why) return void this.halt(`The brake: ${why}`);
+    this.giveLater();
     this.look();
+    this.watchPeak();
     this.answer();
     this.openTerminal();
     this.lookAtGit();
     this.remind();
-    for (const task of MERGED) this.merge(task);
+    if (this.isEvening) for (const task of this.deps.show.merged) this.merge(task);
   }
 
-  // The first question of "Lead" has its answer in the plan. Any other is for the user.
+  // While the subagents of the peak work, their commands wait for the evening (sim/clock.js in the repositories).
+  private get isEvening(): boolean {
+    return !this.deps.show.peak || this.peak.over;
+  }
+  private watchPeak(): void {
+    const { show, seen, dir, say } = this.deps;
+    const { peak } = this;
+    if (!show.peak || peak.over || !this.ordered) return;
+    const { repo, agents, seconds, still, latest } = show.peak;
+    const now = Date.now();
+    const ours = [...this.ids].filter(([name]) => chatIn(show, name)?.repo === repo).flatMap(([, id]) => seen.chats.get(id)?.agents ?? []);
+    const n = ours.filter((a) => a.state === 'working').length;
+    if (n > peak.most) Object.assign(peak, { most: n, at: now });
+    const event = (what: SceneEvent['what'], text: string) => this.scenes.add(what, { scene: 'peak', project: show.projects[repo]!, what, from: YOU, to: '', text });
+    if (n < agents) peak.since = null;
+    else if (!peak.since) {
+      peak.since = now;
+      if (event('peak begins', `${n} subagents at work`)) say(`  ${n} subagents are at work in ${show.projects[repo]}.`);
+    }
+    const quiet = !this.later.length && peak.most > 0 && now - peak.at > still * 1000; // some chat did not start its own
+    if (!(peak.since && now - peak.since > seconds * 1000) && !quiet && now - this.ordered < latest * 1000) return;
+    peak.over = true;
+    fs.writeFileSync(path.join(dir, 'evening'), '');
+    event('evening', `${peak.most} subagents at the most`);
+    say(`  Evening: ${peak.most} subagents worked at the same time at the most, ${n} now.`);
+  }
+
+  // The first question of the chat that the plan names has its answer there. Any other is for the user.
   private answer(): void {
-    if (this.answering) return;
-    const row = this.rows('Lead').find(({ item }) => item.type === 'question');
+    const { chat, option, like } = this.deps.show.question;
+    if (this.answering || !this.isEvening) return;
+    const row = this.rows(chat).find(({ item }) => item.type === 'question');
     if (row?.item.type !== 'question' || Date.now() - Date.parse(row.at) < this.times.question) return;
     this.answering = true;
     const { requestId, questions } = row.item;
-    const pick = (q: (typeof questions)[number]) => (q.options.find((o) => o.label === OPTIONS[0]) ?? q.options.find((o) => /everything|only when/i.test(o.label)) ?? q.options[0])?.label ?? OPTIONS[0]!;
+    const pick = (q: (typeof questions)[number]) => (q.options.find((o) => o.label === option) ?? q.options.find((o) => like.test(o.label)) ?? q.options[0])?.label ?? option;
     this.deps.link
-      .send({ type: 'answer_question', chatId: this.ids.get('Lead')!, requestId, answers: Object.fromEntries(questions.map((q) => [q.question, pick(q)])) })
-      .then(() => this.deps.say(`  You answered "Lead": ${questions.map(pick).join(', ')}.`))
-      .catch((err: unknown) => void this.notes.push(`The question of "Lead" could not be answered: ${messageOf(err)}`));
+      .send({ type: 'answer_question', chatId: this.ids.get(chat)!, requestId, answers: Object.fromEntries(questions.map((q) => [q.question, pick(q)])) })
+      .then(() => this.deps.say(`  You answered "${chat}": ${questions.map(pick).join(', ')}.`))
+      .catch((err: unknown) => void this.notes.push(`The question of "${chat}" could not be answered: ${messageOf(err)}`));
   }
 
   private openTerminal(): void {
-    const { brake, link, accounts, models, repos, env, say } = this.deps;
+    const { show, brake, link, models, repos, env, say } = this.deps;
+    const plan = show.chats.find((c) => c.terminal);
+    if (!plan) return;
+    const { name } = plan;
     if (this.terminalState === 'open') {
-      const c = this.chat('Nightly import');
-      const busy = !c || !RESTS.includes(c.state) || this.agentsWork(c) || !this.rows('Nightly import').some(({ item }) => item.type === 'assistant_text');
-      if (this.restedFor('Nightly import', busy) > this.times.closes) this.closeTerminal('/exit');
+      const c = this.chat(name);
+      const busy = !c || !RESTS.includes(c.state) || this.agentsWork(c) || !this.rows(name).some(({ item }) => item.type === 'assistant_text');
+      if (this.restedFor(name, busy) > this.times.closes) this.closeTerminal('/exit');
       return;
     }
-    const guide = this.isReady('Code guide');
+    const guide = this.isReady(show.first.chat);
     if (this.terminalState !== 'waits' || !(guide || Date.now() - this.started > this.times.terminal)) return;
     this.terminalState = 'open';
-    const name = 'Nightly import';
     const { text, turns } = this.orders[name]!;
     brake.take({ id: name, turns });
     const { claude } = models;
     // It only reads, and nobody sits at this terminal: a command could ask for a yes that nobody gives.
     const args = ['--name', name, '--model', claude.id, ...(claude.effort ? ['--effort', claude.effort] : []), '--disallowedTools', 'Bash,Edit,Write', '--', text];
-    const { configDir } = accounts.claude1;
+    const { configDir } = this.account(plan.slot);
     void link
       .send({ type: 'set_show_open_chats', on: true })
       .then(() => {
         if (this.halted) return;
-        const pty = loadPty().spawn('claude', args, { cwd: repos['shop-api'].path, cols: 120, rows: 36, env: { ...env, TERM: 'xterm-256color', ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) } as Record<string, string> });
+        const pty = loadPty().spawn('claude', args, { cwd: repos[plan.repo]!.path, cols: 120, rows: 36, env: { ...env, TERM: 'xterm-256color', ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}) } as Record<string, string> });
         this.terminal = pty;
         pty.onData(() => {}); // else it stops writing
         pty.onExit(() => {
@@ -505,12 +557,14 @@ export class Conductor implements Facts {
     this.looking = true;
     const all = [...this.tasks].map(async ([key, task]) => {
       const cwd = task.worktreePath!;
-      const coder = CHATS.find((c) => c.task === key && c.coder)!;
+      const coder = this.deps.show.chats.find((c) => c.task === key && c.coder);
+      if (!coder) return; // nobody writes in this task
       const commits = (await run('git', ['log', '--reverse', '--first-parent', '--format=%H%x09%cI%x09%s', `${this.heads.get(key)}..HEAD`], { cwd })).stdout.split('\n').filter(Boolean);
       for (const c of commits) {
         const [hash, at, subject] = c.split('\t') as [string, string, string];
-        this.scenes.add(`commit ${hash}`, { scene: 'merge', project: PROJECTS[coder.repo], what: 'commit', from: coder.name, to: task.branch ?? '', text: subject }, new Date(at).toISOString());
+        this.scenes.add(`commit ${hash}`, { scene: 'merge', project: this.deps.show.projects[coder.repo]!, what: 'commit', from: coder.name, to: task.branch ?? '', text: subject }, new Date(at).toISOString());
       }
+      this.counts.set(key, commits.length);
       const open = (await run('git', ['status', '--porcelain'], { cwd })).stdout.trim();
       if (commits.length && !open) this.clean.add(key);
       else this.clean.delete(key);
@@ -548,17 +602,18 @@ export class Conductor implements Facts {
 
   // The first step of a chat that it left out, and was not reminded of.
   private skipped(name: string): Step | undefined {
-    const without = (s: Step) => !!s.needs && !STEPS.find((x) => x.id === s.needs)!.happened(this);
-    return STEPS.find((s) => s.chat === name && !s.happened(this) && !this.reminded.has(s.id) && !without(s));
+    const without = (s: Step) => !!s.needs && !this.deps.show.steps.find((x) => x.id === s.needs)!.happened(this);
+    return this.deps.show.steps.find((s) => s.chat === name && !s.happened(this) && !this.reminded.has(s.id) && !without(s));
   }
 
   private remind(): void {
-    for (const { name, terminal } of CHATS) {
+    const { show } = this.deps;
+    for (const { name, terminal, repo } of show.chats) {
       if (terminal || !this.isReady(name)) continue; // no message goes into a terminal
       const step = this.skipped(name);
       if (!step) continue;
       this.reminded.add(step.id);
-      this.scenes.add(`reminder ${step.id}`, { scene: step.scene, project: PROJECTS[chatOf(name).repo], what: 'reminder', from: YOU, to: name, text: step.reminder });
+      this.scenes.add(`reminder ${step.id}`, { scene: step.scene, project: show.projects[repo]!, what: 'reminder', from: YOU, to: name, text: step.reminder });
       this.deps.say(`  "${name}" left out a step (${step.what}): it is reminded once.`);
       this.give(`reminder ${step.id}`, name, 1, step.reminder);
     }
@@ -572,8 +627,8 @@ export class Conductor implements Facts {
   }
 
   // Lead and coder are done: the user would look at it now, and press "Merge into main".
-  private merge(key: TaskKey): void {
-    const own = CHATS.filter((c) => c.task === key);
+  private merge(key: string): void {
+    const own = this.deps.show.chats.filter((c) => c.task === key);
     if (this.tried.has(key) || !own.every((c) => this.isDone(c.name))) return;
     this.tried.add(key);
     this.mergesOpen++;
@@ -582,14 +637,14 @@ export class Conductor implements Facts {
       .catch((err: unknown) => void this.notMerged.set(key, messageOf(err)))
       .finally(() => {
         this.mergesOpen--;
-        if (this.notMerged.has(key)) this.deps.say(`  "${TASKS[key].name}" is not merged: ${this.notMerged.get(key)}.`);
+        if (this.notMerged.has(key)) this.deps.say(`  "${this.deps.show.tasks[key]!.name}" is not merged: ${this.notMerged.get(key)}.`);
       });
   }
 
-  private async testAndMerge(key: TaskKey): Promise<void> {
-    const { link, env, say } = this.deps;
+  private async testAndMerge(key: string): Promise<void> {
+    const { show, link, env, say } = this.deps;
     const task = this.tasks.get(key)!;
-    const base = { scene: 'merge' as const, project: PROJECTS[TASKS[key].repo], from: YOU };
+    const base = { scene: 'merge' as const, project: show.projects[show.tasks[key]!.repo]!, from: YOU };
     if (!this.committed(key)) return void this.notMerged.set(key, 'its work was not committed');
     try {
       await run('npm', ['test'], { cwd: task.worktreePath!, env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
@@ -609,10 +664,12 @@ export class Conductor implements Facts {
   }
 
   private isOver(): boolean {
-    return CHATS.every((c) => (c.terminal ? this.terminalState === 'closed' && !this.stillOpen() : this.isDone(c.name))) && MERGED.every((key) => this.tried.has(key)) && !this.mergesOpen;
+    const { chats, merged } = this.deps.show;
+    if (this.later.length || !this.isEvening || this.mergesOpen) return false;
+    return chats.every((c) => (c.terminal ? this.terminalState === 'closed' && !this.stillOpen(c.name) : this.isDone(c.name))) && merged.every((key) => this.tried.has(key));
   }
-  private stillOpen(): boolean {
-    const c = this.chat('Nightly import');
+  private stillOpen(name: string): boolean {
+    const c = this.chat(name);
     return !!c && !c.closedAt;
   }
 }

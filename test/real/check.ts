@@ -40,7 +40,8 @@ const short = (text: string): string => (squash(text).length > 90 ? `${squash(te
 // How the app puts a question into a turn that goes on. Left there, it comes again as a turn of its own.
 const IN_TURN = 'This question came in the middle of your turn';
 
-export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]): Fault[] {
+// masterOf: whom the script itself put above a chat; a call of open_chat in the files says it of all others.
+export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[], masterOf = (chat: string): Id | undefined => sent.find((x) => x.order.to === CHATS.find((c) => c.name === chat)?.master)?.chatId): Fault[] {
   const faults: Fault[] = [];
   // What the app had no time to show before a stop is no fault of its own. What it shows twice or in a wrong place is.
   const cutOff = truth.stopped ? Date.parse(truth.stopped) - JUST_BEFORE_MS : Infinity;
@@ -99,9 +100,9 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       }
       if (!chat || !now) continue;
       const caller = callerOf(s);
-      const master = CHATS.find((c) => !chat.found && c.name === chat.name)?.master;
+      const master = chat.found ? undefined : masterOf(chat.name);
       const opener = opens.find((o) => o.id === id)?.by;
-      const parent = caller ? chatOf(caller) : opener ? opener : master ? sent.find((x) => x.order.to === master)?.chatId : null;
+      const parent = caller ? chatOf(caller) : (opener ?? master ?? null);
       if (chat.parentId !== (parent ?? null)) {
         add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, ${caller || opener ? 'the files' : 'the plan'} under ${parent ? `"${nameOf(parent)}"${caller ? ', whose command started it' : ''}` : 'nobody'}. ${proof}`);
       }
@@ -197,6 +198,14 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
         const got = reached(m.to, text);
         if (!got.any) add('missing', what, nameOf(m.to), m.at, call.order, `the map says "${m.status}", and the files of "${to}" do not have it`);
         if (got.turns > calls) add('doubled', what, nameOf(m.to), m.at, call.order, `"${to}" got it ${got.turns} times`);
+      }
+      // The reply to a tell comes back too, as the app's message, if there was one.
+      for (const m of kept.filter((x) => x.kind === 'tell')) {
+        for (const x of window.messages.filter((a) => a.kind === 'answer' && a.replyTo === m.id)) {
+          known.add(x.id);
+          if (!said(m.to, x.text)) add('not in the files', `answer to ${what}`, nameOf(m.to), x.at, call.order, `the map says "${short(x.text)}", and its files have no such words`);
+          if (!reached(id, x.text).any) add('missing', `answer "${short(x.text)}"`, nameOf(id), x.at, call.order, `"${to}" gave it, and the files of "${nameOf(id)}" do not have it`);
+        }
       }
       for (const m of kept.filter((x) => x.kind === 'ask')) {
         const answer = answered(m, call.order);
