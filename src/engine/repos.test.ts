@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { git, makeRepo } from '../../test/engine/harness.js';
+import { forge, git, makeRepo } from '../../test/engine/harness.js';
 import { findRepos, gitPlace, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
 import { encodeClaudeFolder, removeStagedFork } from './adapters/claude-common.js';
@@ -164,6 +164,9 @@ describe('outside chat annotation and card', () => {
 
     expect(await gitPlace(repo, home)).toEqual({ repoPath: repo, worktreePath: repo, branch: 'main' });
     expect(await gitPlace(wt, home)).toEqual({ repoPath: repo, worktreePath: wt, branch: 'task/fix-auth' });
+
+    // A folder that brings the git folder of a worktree itself is none of this repository.
+    expect(await gitPlace(forge(path.join(home, 'forged'), repo), home)).toBeNull();
 
     const annotated = await annotateExistingChats(
       [

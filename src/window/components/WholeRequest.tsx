@@ -90,6 +90,6 @@ export function WholeRequest({ reading, className, first, tool, input, about }: 
   );
 }
 
-export function AllowRead({ reading: { read, look }, tool, requestKey, small, onAllow }: { reading: Reading; tool: string; requestKey: string; small?: boolean; onAllow(): void }) {
-  return <AllowButton small={small} says={answersTo(tool).yes} requestKey={`${requestKey} ${read?.turn ?? 0}`} disabled={!isRead(read)} onAllow={() => look() && onAllow()} />;
+export function AllowRead({ reading: { read, look }, tool, input, requestKey, small, onAllow }: { reading: Reading; tool: string; input: unknown; requestKey: string; small?: boolean; onAllow(): void }) {
+  return <AllowButton input={input} small={small} says={answersTo(tool).yes} requestKey={`${requestKey} ${read?.turn ?? 0}`} disabled={!isRead(read)} onAllow={() => look() && onAllow()} />;
 }

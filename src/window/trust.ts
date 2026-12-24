@@ -3,7 +3,8 @@
 // draws it.
 import type { AppState, Chat, Id, Project, WindowCommandBody } from '../shared/protocol';
 import { literal } from './literal';
-import { shortPath, type Model } from './model';
+import type { Model } from './model';
+import { shown } from './requestAbout';
 
 export interface TrustAsk {
   projectId: Id;
@@ -40,10 +41,30 @@ function askOf(project: Project, n: number, those: string): TrustAsk {
     name,
     key: `trust:${project.id}:${project.repoPath}`,
     question: `Trust the project ${name}?`,
-    folder: literal(shortPath(project.repoPath)),
+    folder: literal(shown(project.repoPath)),
     does: 'If you do, files in this folder can run code without asking you.',
     holds: `One answer for ${those} and all later ones of this project.`,
     done: `You trust ${name}.${n ? ` ${n === 1 ? '1 chat starts' : `${n} chats start`} now.` : ''}`,
+  };
+}
+
+// One question at a time, one for each project: who asks again for that one meanwhile gets the same answer. show: the one that
+// stands there now, or none.
+export interface Asked {
+  ask: TrustAsk;
+  said(yes: boolean): void;
+}
+export function inTurn(show: (now: Asked | null) => void): (ask: TrustAsk) => Promise<boolean> {
+  const open = new Map<Id, Asked & { answer: Promise<boolean> }>();
+  const next = () => show([...open.values()][0] ?? null);
+  return (ask) => {
+    const there = open.get(ask.projectId);
+    if (there) return there.answer;
+    let given!: (yes: boolean) => void;
+    const answer = new Promise<boolean>((r) => (given = r));
+    open.set(ask.projectId, { ask, answer, said: (yes) => (open.delete(ask.projectId), next(), given(yes)) });
+    if (open.size === 1) next();
+    return answer;
   };
 }
 

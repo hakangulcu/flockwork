@@ -70,7 +70,7 @@ it('one chat of a project asks for his trust in all of it, with the folder whole
   day.app.projects = day.app.projects.map((p) => ({ ...p, name: 'Shop', repoPath: '/Users/demo/code/a folder/shop' }));
   day.app.chats = day.app.chats.map((c) => (c.id === 's' ? asks('s', true) : c.id === 'u' ? asks('u', false) : c));
   const html = (id: string, folded = false) => renderToStaticMarkup(createElement(Fragment, null, overChat(actsOf(day).acts, id, folded)));
-  for (const text of ['Trust the project Shop?', '~/code/a folder/shop', 'files in this folder can run code without asking you', 'for the 2 chats that wait and all later ones']) expect(html('s')).toContain(text);
+  for (const text of ['Trust the project Shop?', '/Users/demo/code/a folder/shop', 'files in this folder can run code without asking you', 'for the 2 chats that wait and all later ones']) expect(html('s')).toContain(text);
   const buttons = () => [...html('s').matchAll(/<button[^>]*>([^<]*)/g)].map((m) => m[1]);
   expect(buttons()).toEqual(['See what it asks']);
   sight.whole = true;

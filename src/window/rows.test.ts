@@ -63,7 +63,7 @@ describe('chat view rows', () => {
     expect(describeTool('mcp__orchestrator__list_chats', {})).toBe('Looking up the other chats');
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
     // The field that ran, whatever stands beside it.
-    expect(['run_command', 'write_to_file'].map((name) => mainArg(name, { command: 'ls', file_path: 'a', CommandLine: 'make', TargetFile: 'b' }))).toEqual(['make', 'b']);
+    expect(['run_command', 'write_file'].map((name) => mainArg(name, { command: 'ls', file_path: 'a', CommandLine: 'make', Path: 'b' }))).toEqual(['make', 'b']);
   });
 
   it('shows one agent by itself: its job, its calls with those of the agents under it, and its answer', () => {

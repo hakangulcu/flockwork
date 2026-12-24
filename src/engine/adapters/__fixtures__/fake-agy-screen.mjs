@@ -174,7 +174,7 @@ const obeys = {
       return { text: answer.content.map((c) => c.text).join('\n'), ...(answer.isError ? { status: 'ERROR' } : {}) };
     }),
   command: (line) => uses('run_command', agyRuns(line), () => shell(line).then(({ code, out }) => ({ text: out, exit_code: code }))),
-  write: (file, text) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: text }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
+  write: (file, text) => uses('write_file', { Path: path.join(process.cwd(), file), Content: text, Overwrite: true }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
   agents: (jobs) => agyAgents(jobs, session, cliDir(), log),
 };
 // One subagent in the log of its own session, as agy 1.6.1 writes it.

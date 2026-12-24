@@ -38,7 +38,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { exitCode } from '../../shared/checks.js';
 import { isAuthError } from '../../shared/clean.js';
-import { GIT_FILE, readPlain } from '../plain-file.js';
+import { worktreeOf } from '../linked.js';
 import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
@@ -127,7 +127,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       removeDir(dir);
     };
     try {
-      const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
+      const gitFolder = options.repoGitFolder ? worktreeOf(o.cwd) : null;
       // --no-server: an agy with a server shares it with the user's own, and it outlives the chat.
       const model = o.model && o.model !== 'default' ? modelName(models, o.model, o.effort) : null;
       const args = [
@@ -299,7 +299,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       return startAcpChat(child, startOptions, agyAcp(startOptions, home, (tier) => lastPlan.set(startOptions.account.id, tier)), {
         timeoutMs,
         stopGraceMs,
-        folder: options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null,
+        folder: options.repoGitFolder ? worktreeOf(startOptions.cwd) : null,
       });
     },
 
@@ -552,14 +552,4 @@ export function parseAgyUsageJson(text: string): { fiveHour: LimitWindow | null;
   const fiveHour = pick('gemini-5h', '5h');
   const weekly = pick('gemini-weekly', 'weekly');
   return fiveHour || weekly ? { fiveHour, weekly } : null;
-}
-
-// The repository's .git folder when `dir` is one of its worktrees, else null.
-function gitFolderOf(dir: string): string | null {
-  try {
-    const own = path.resolve(dir, readPlain(path.join(dir, '.git'), GIT_FILE).replace(/^gitdir:\s*/, '').trim());
-    return path.resolve(own, readPlain(path.join(own, 'commondir'), GIT_FILE).trim());
-  } catch {
-    return null; // the repository itself, a submodule, or no repository
-  }
 }

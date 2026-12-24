@@ -77,9 +77,11 @@ export function gitWorksOnlyWhere(trusted: (folder: string) => boolean): () => v
 const READS = ['--version', 'check-ref-format', 'rev-parse', 'symbolic-ref', 'for-each-ref', 'remote', 'config --get', 'worktree list'].map((r) => r.split(' '));
 const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
 
+const mayWork = (folder: string): boolean => !guarded || [...trusting].some((t) => t(folder));
+
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
 export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
-  const trusted = !guarded || [...trusting].some((t) => t(cwd));
+  const trusted = mayWork(cwd);
   if (!trusted && !READS.some((r) => r.every((word, i) => args[i] === word))) {
     unanswered++;
     return Promise.resolve({ ok: false, out: '', raw: '', err: 'its project is not trusted yet', timedOut: false });
@@ -237,7 +239,7 @@ export async function baseBranchProblem(repo: string, base: string): Promise<str
   if (names.has(base)) return null;
   // Picked from the remote's own list: a task's start fetches it.
   const remote = await remoteOf(repo);
-  if (remote && (await remoteBranches(repo, remote)).includes(base)) return null;
+  if (remote && mayWork(repo) && (await remoteBranches(repo, remote)).includes(base)) return null;
   if (!names.size) return `${repo} has no branch "${base}". It has no branches yet: make a first commit.`;
   // The likely ones first: the usual bases, then names close to the one given, then the rest by name.
   const want = base.toLowerCase();
@@ -249,7 +251,9 @@ export async function baseBranchProblem(repo: string, base: string): Promise<str
   };
   const list = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const more = list.length - SHOWN_BRANCHES;
-  return `${repo} has no branch "${base}". Branches found: ${list.slice(0, SHOWN_BRANCHES).join(', ')}${more > 0 ? `, and ${more} more` : ''}.`;
+  const here = `${list.slice(0, SHOWN_BRANCHES).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+  if (remote && !mayWork(repo)) return `The branch "${base}" is not on this Mac, and the app asks the remote only once you trust the project. Add it on a branch that is here (${here}), and choose the other one in its settings after that.`;
+  return `${repo} has no branch "${base}". Branches found: ${here}.`;
 }
 
 export const USUAL_BASES = ['main', 'master', 'staging', 'develop', 'dev'];

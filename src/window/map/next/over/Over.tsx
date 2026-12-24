@@ -14,6 +14,7 @@ import { useCut } from '../../../components/useCut';
 import { AllowRead, WholeRequest, fits, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
 import { startsNow } from '../../../../shared/map-data';
+import { isTold } from '../../../../shared/request';
 import { nameIn } from '../../../../shared/says';
 import { LET_GO_ON, letGoOn } from '../../../night';
 import { clean } from '../wings/text';
@@ -77,7 +78,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   const about = { place, facts };
   const reading = useRead(pending && { ...pending, about });
   const [question, unread] = useCut<HTMLParagraphElement>(text);
-  const all = pending ? fits(reading) : !ask || !unread; // whether all that he answers can be read here
+  const all = pending ? fits(reading) || !isTold(pending.input) : !ask || !unread; // whether all that he answers can be read here
   const [answer, setAnswer] = useState<string | null>(null);
   useEffect(() => {
     if (answer === null) return;
@@ -114,7 +115,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
         <div className="ov-acts" data-answers={(ask && all) || undefined}>
           {(all || !cut.length ? presses : cut).map((p) =>
             p.is === 'allow' ? (
-              <AllowRead key={p.label} reading={reading} tool={pending!.tool} requestKey={key} onAllow={() => says(p.label, p.go)} />
+              <AllowRead key={p.label} reading={reading} tool={pending!.tool} input={pending!.input} requestKey={key} onAllow={() => says(p.label, p.go)} />
             ) : (
               <RequestButton key={p.label} requestKey={`${key}:${p.label}`} kind={p.filled && 'filled'} title={p.title} onPress={p.is === 'other' && (pending || ask) ? () => says(p.label, p.go) : p.go}>
                 {p.label}
