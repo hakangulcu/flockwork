@@ -23,7 +23,7 @@ const WAIT_MS = 1_000; // changes that come together are read together
 const AGAIN_MS = 60_000; // how often what stands there is looked at again: the user may have reverted or merged it by hand
 const SENT_FILES = 50;
 const NOTE_LINES = 5;
-const MANY = 3; // a file that more copies have changed is one that every task touches: it says nothing about the work
+export const MANY = 3; // a file that more copies have changed is one that every task touches: it says nothing about the work
 const KEPT = 'same-work'; // setting: who changed what, and who heard of what
 
 const LOCK = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|bun\.lockb|go\.sum|Package\.resolved|gradle\.lockfile|packages\.lock\.json|[^/]+\.lock)$/i;
@@ -130,13 +130,16 @@ export function sameWork(copies: readonly Copy[], together: readonly Together[],
 
 /* ---------- what git says of one copy ---------- */
 
-interface Read {
+export interface Read {
   commits: Map<string, { ids: string[]; first: IsoTime }>;
   dirty: Set<string>;
 }
 
+// A commit's own time, in seconds: whoever made it wrote it, so it can be any number. None is later than now.
+export const timeOf = (seconds: string): IsoTime => new Date(Math.min(Math.max(0, Number(seconds) || 0) * 1000, Date.now())).toISOString();
+
 // Null: git could not say. Reads only.
-async function readCopy(dir: string, base: string | null, landed: string | null, signal: AbortSignal): Promise<Read | null> {
+export async function readCopy(dir: string, base: string | null, landed: string | null, signal: AbortSignal): Promise<Read | null> {
   const names = (raw: string) => new Set(raw.split('\0').filter(Boolean));
   const status = await git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], { signal });
   if (!status.ok) return null;
@@ -152,7 +155,7 @@ async function readCopy(dir: string, base: string | null, landed: string | null,
   for (const commit of log.raw.split('\x01').slice(1)) {
     const [head, ...files] = commit.split('\0');
     const [id, at] = head!.trim().split(' ');
-    const first = new Date(Number(at) * 1000).toISOString();
+    const first = timeOf(at!);
     for (const name of files) {
       const file = name.replace(/^\n/, '');
       if (!file) continue;
@@ -213,7 +216,7 @@ const isWrote = (v: unknown): v is [string, Id, IsoTime] => isTexts(v) && v.leng
 const isOpen = (v: unknown): v is Open[Id] => isMap(v) && isText(v.note) && isTexts(v.about);
 
 const AT_WORK: readonly Chat['state'][] = ['starting', 'working', 'needs_permission', 'asked_you', 'waiting_for_chat'];
-const atWork = (c: ChatNews | undefined) => !!c && AT_WORK.includes(c.state);
+export const atWork = (c: ChatNews | undefined) => !!c && AT_WORK.includes(c.state);
 // Every other chat has its edit tools off.
 const mayWrite = (c: ChatNews) => c.isCoder || !!c.found || c.openElsewhere;
 

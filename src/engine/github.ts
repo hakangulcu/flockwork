@@ -33,7 +33,7 @@ export function githubRepo(remoteUrl: string): Repo | null {
   return m && { owner: m[1]!, name: m[2]! };
 }
 
-const PLAIN = /^(?!\.+$)[\w.-]+$/; // what an owner and a repository can be called: it goes into the path of a question
+export const PLAIN = /^(?!\.+$)[\w.-]+$/; // what an owner and a repository can be called: it goes into the path of a question
 
 export const pullPage = ({ repo, number }: PullRequest): string => `https://github.com/${repo}/pull/${number}`;
 
