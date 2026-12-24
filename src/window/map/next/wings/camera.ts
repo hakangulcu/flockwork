@@ -370,6 +370,10 @@ export function hasButtons(m: Model, c: Chat, high: number, more = 0, fresh = fa
 // One step. Says true while it moves.
 export function look(m: Model): boolean {
   m.swift = Math.max(0, m.swift - m.dt);
+  if (m.returns) {
+    m.moving = true;
+    if ((m.returns.in -= m.dt) <= 0) [m.returns] = [null, Object.assign(m, m.returns.to)];
+  }
   if (!m.held && (m.rowsOf !== m.unfolded || (m.recount && m.auto))) recountRows(m);
   if (m.loose > 0) {
     // A row went, or all is shown in another way: what was in sight before does not hold the map.
@@ -417,7 +421,7 @@ export function byHand(m: Model): void {
   if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = m.fills = false;
-  m.aim = m.back = m.answered = null;
+  m.aim = m.back = m.answered = m.returns = null;
   m.still = 0;
 }
 // It is moved for him, not by him: it ends at the edge as it did before.
@@ -510,10 +514,12 @@ function anewOf(m: Model): void {
   m.auto = false;
   allOf(m);
 }
-const LOOKS = ['auto', 'chosen', 'byName', 'back', 'k', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills'] as const satisfies readonly (keyof Before)[];
+const LOOKS = ['auto', 'chosen', 'byName', 'back', 'k', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills', 'laid', 'rooms', 'stood'] as const satisfies readonly (keyof Before)[];
 // The answer came: so he looked at the map before it.
 export function light(m: Model, heard: OnMap): void {
-  m.before ??= { ...(Object.fromEntries(LOOKS.map((x) => [x, m[x]])) as unknown as Before), lettering: null };
+  const [k, tx, ty] = (m.returns && m.aim) ?? [m.k, m.tx, m.ty]; // on his way back from the last one
+  m.before ??= { ...(Object.fromEntries(LOOKS.map((x) => [x, m[x]])) as unknown as Before), ...m.returns?.to, k, tx, ty, step: { ...(m.returns?.to ?? m).step }, kept: new Map(m.chats.map((c) => [c.id, c.kept])), lettering: null };
+  m.returns = null;
   m.heard = heard;
   anewOf(m);
 }
@@ -522,14 +528,17 @@ export function unlight(m: Model): void {
   const was = m.before;
   [m.heard, m.points, m.before] = [null, null, null];
   if (!was) return;
-  const { k, tx, ty, KF, lettering: _, ...look } = was;
-  for (const c of m.chats) c.kept = 0;
+  const { k, tx, ty, KF, auto, seen, step, kept, lettering: _, ...look } = was;
+  const { laid, rooms, stood } = look;
+  for (const c of m.chats) c.kept = kept.get(c.id) ?? 0;
   setScale(m, KF);
-  Object.assign(m, look);
+  Object.assign(m, look, { auto: false, aim: [k, tx, ty] });
   [m.shows, m.answered, m.low] = [null, null, 0];
-  m.aim = m.auto ? null : [k, tx, ty];
   [m.still, m.swift, m.moving] = [0, 0.9, true];
+  // How far the map reaches, and who had to make room, is measured again when all stand in their places.
+  m.returns = { in: RETURNS, to: { auto, seen, step, laid, rooms, stood } };
 }
+const RETURNS = 1.6; // seconds
 
 // The map only moves for the side when what was pressed would lie under it. It may move itself while it unfolds, or be off its
 // way in a window of another size: so look() asks until it stands. covered: px at the right.

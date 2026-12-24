@@ -44,8 +44,8 @@ export function asWritten(record: string, seen: string): string {
 
 // marked: what he marked in this line; else the sentence that he points at, or all of the line.
 export const askedWith = (record: string, { marked, sentence }: { marked?: string; sentence?: string }): string => {
-  if (marked?.trim()) return asWritten(record, marked);
-  return withoutStop(sentence?.trim() ? asWritten(record, sentence) : record);
+  const seen = marked?.trim() || sentence?.trim();
+  return withoutStop(seen ? asWritten(record, seen) : record);
 };
 
 /* ---------- the answer ---------- */

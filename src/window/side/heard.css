@@ -2,7 +2,7 @@
 .h-side{--c-side-pad:28px}
 .c-side.h-side>header h2{font:600 18px/25px var(--c-font);letter-spacing:0;-webkit-line-clamp:3;outline:0}
 .h-part{color:var(--c-ink3)}.h-part b{font-weight:600;color:var(--c-ink)}
-.h-parts{gap:22px;overflow-x:auto;scrollbar-width:none}.h-parts button{white-space:nowrap}.h-parts i{margin-left:3px;font-style:normal;font-weight:400;color:var(--c-ink3)}
+.h-parts{gap:22px;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}.h-parts button{flex:none;white-space:nowrap}.h-parts i{margin-left:3px;font-style:normal;font-weight:400;color:var(--c-ink3)}
 .c-side.h-side .c-side-body{padding-top:0;padding-bottom:20px}
 .h-sum{margin-top:16px;font-weight:500;color:var(--c-ink)}.h-sum .s-link{color:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
 .h-side .t-h{height:20px;margin:18px 0 2px}.h-side .t-h>h3{font-weight:600}

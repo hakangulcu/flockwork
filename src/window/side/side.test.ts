@@ -9,7 +9,7 @@ import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
-import { back, begin, further, shownOf, still } from './path';
+import { asked, back, begin, further, shownOf, still } from './path';
 import { projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 
@@ -36,6 +36,15 @@ test('a press on the page begins the way anew, one inside goes further, and Esc 
   // What is gone meanwhile is no step of the way.
   expect(still(path, (t) => t !== TALK)).toEqual([A, B]);
   expect(back(back(back(path)))).toEqual([]);
+});
+
+test('who heard a sentence stays behind what he opens on its map, and Esc leads back to the chat at that line', () => {
+  const heard = { kind: 'heard', of: { chatId: 'a', seq: 4, text: 'x' } } as const;
+  let path = begin(asked([TALK, A], heard), B);
+  path = begin(path, { kind: 'chat', id: 'c' });
+  const way = [];
+  for (; path.length; path = back(path)) way.push(shownOf(path));
+  expect(way).toEqual([{ kind: 'chat', id: 'c' }, heard, { ...A, seq: 4 }, TALK]);
 });
 
 test('the words under a name say whom it leads, how its agents stand and with whom it writes, and lead there', () => {

@@ -103,7 +103,9 @@ function markSentence(row: HTMLElement, x: number, y: number): string {
   const at = document.caretPositionFromPoint(x, y);
   const node = at?.offsetNode;
   if (!node || node.nodeType !== Node.TEXT_NODE || !row.contains(node)) return '';
-  const block = node.parentElement!.closest('p, li, td, th, h1, h2, h3, h4, h5, h6, .h, blockquote, pre, span') ?? row;
+  // The paragraph, the cell or the line that it stands in: never two of them.
+  let block = node.parentElement!;
+  while (block !== row && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement!;
   const { text, all, range } = textIn(block);
   const here = all.find((t) => t.node === node);
   if (!here) return '';

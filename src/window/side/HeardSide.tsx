@@ -308,7 +308,7 @@ function Agents({ h, s }: { h: HeardChat; s: SideProps }) {
       <button type="button" className="s-link" disabled={!s.model.chat(h.chatId)} onClick={go}>
         {one ? `its agent ${literal(list[0]!.name)}` : `${more ? 'at least ' : ''}${n} of its agents`}
       </button>
-      {` ${h.heard === 'may' ? 'may have' : one ? 'has' : 'have'} it${h.onlyAgents ? '' : ' too'}`}
+      {` ${h.heard === 'may' ? 'may have' : one ? 'has' : 'have'} it${h.onlyAgents || h.place?.agent ? '' : ' too'}`}
     </p>
   );
 }

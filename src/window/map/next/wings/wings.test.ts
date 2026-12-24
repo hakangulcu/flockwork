@@ -3,14 +3,15 @@ import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
-import type { Message, Project, Task } from '../../../../shared/protocol';
+import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
+import { onMapOf, type OnMap } from '../../../heard';
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
@@ -3483,4 +3484,42 @@ it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut a
     rest(m);
     expect([work, view(m)]).toEqual([work, was]);
   }
+});
+
+/* ---------- who heard a sentence ---------- */
+
+const heardBy = (m: Model, of: readonly Id[], keeps: readonly Id[] = []): OnMap => {
+  const chats = of.map((chatId, i): HeardChat => ({ chatId, heard: 'has', at: new Date(NOW).toISOString(), tell: { how: 'now' }, ...(i && { way: { from: of[0]!, kind: 'tell', at: new Date(NOW).toISOString(), text: '', holds: true } }) }));
+  return { ...onMapOf(chats, null, of[0]!), ...(keeps.length && { keeps: new Set(keeps) }) };
+};
+
+it.each(['swarm', 'many', 'led', 'stress'] as Case[])('%s: when the light of who heard a sentence goes, the map is where it was, as large, and in the same view', (which) => {
+  for (const moves of [() => {}, (m: Model) => (zoomTo(m, m.k * 1.5), rest(m), pan(m, 90, -60)), (m: Model) => byHand(m)]) {
+    const m = open(dayOf(which, NOW), 1440, 900);
+    rest(m);
+    moves(m);
+    rest(m);
+    drawn(m);
+    const now = () => [m.k, m.tx, m.ty, m.him.x, m.him.y, ...m.chats.flatMap((c) => [c.x, c.y])].map((v) => Math.round(v * 10) / 10);
+    const [was, words] = [now(), drawn(m).words.map((w) => w.s).sort()];
+    m.room = 420;
+    light(m, heardBy(m, m.chats.slice(0, 5).map((c) => c.id)));
+    rest(m);
+    drawn(m);
+    zoomTo(m, m.k * 1.7);
+    rest(m);
+    pan(m, -140, 80);
+    rest(m);
+    unlight(m);
+    rest(m);
+    expect(now()).toEqual(was);
+    expect(drawn(m).words.map((w) => w.s).sort()).toEqual(words);
+  }
+});
+
+it('an older chat that has the sentence stands on the map as long as the answer is lit', () => {
+  const day = used({ x: 400, y: 400, w: 0 });
+  const m = open(day, 1440, 900);
+  const here = (guests?: ReadonlySet<Id>) => (sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop', guests }, NOW), m.chats.map((c) => c.id).sort());
+  expect([here(), here(new Set(['x'])), here(new Set(['x'])), here()]).toEqual([['w'], ['w', 'x'], ['w', 'x'], ['w']]);
 });

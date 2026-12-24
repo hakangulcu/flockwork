@@ -95,7 +95,7 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
     chat('old-code', 'Implementer', 'personal', '10:36', { taskId: 't-old', isCoder: true });
   }
   messages.push({ id: 'h-order', from: 'user', to: 'exp-lead', kind: 'user', text: RULE, replyTo: null, status: 'delivered', reason: null, at: at(which === 'none' ? '11:38' : '09:10') });
-  if (which === 'agents' || which === 'none') say('exp-lead', 'exp-code', '09:14', 'Build the job as it stands in the ticket.', 'ask');
+  if (which === 'agents' || which === 'none') say('exp-lead', 'exp-code', '09:04', 'Build the job as it stands in the ticket.', 'ask');
   else say('exp-lead', 'exp-code', '09:14', 'Build the job that cancels unpaid orders after 14 days. The number stands in orders.expiry, nowhere else.', 'ask', 'Build the job that cancels unpaid orders');
   if (which === 'agents') {
     calls('exp-code', '09:16', 'ag-mig', 'Write the migration', 'Write the migration that the ticket asks for.');

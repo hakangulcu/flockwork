@@ -39,7 +39,10 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
   // Who heard words of a letter: asked with the line of the chat where it came in.
   const { read } = useContext(LoadLines);
   const [asks, setAsks] = useState<{ id: string; is: 'looks' | 'none' } | null>(null);
-  const askable = (m: Message | undefined) => !!m && m.status !== 'queued' && m.status !== 'failed' && !!model.named(m.to);
+  const textOf = (id: string) => {
+    const m = letters.find((x) => x.id === id);
+    return m && m.status !== 'queued' && m.status !== 'failed' && model.named(m.to) ? [m.summary, m.text].filter(Boolean).join('\n') : null;
+  };
   const ask = (id: string, text: string) => {
     const m = letters.find((x) => x.id === id)!;
     setAsks({ id, is: 'looks' });
@@ -67,7 +70,7 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
       }
       about={<Words words={[{ key: 'n', text: says }, ...(up ? [{ key: 'up', text: `both work for ${nameOf(up)}`, ...(model.chat(up.id) && { to: { kind: 'chat' as const, id: up.id } }) }] : [])]} onGo={s.onGo} />}
     >
-      <AskWho textOf={(id) => (askable(letters.find((m) => m.id === id)) ? letters.find((m) => m.id === id)!.text : null)} onAsk={ask}>
+      <AskWho textOf={textOf} onAsk={ask}>
         <Body thing={thing}>
           {letters.slice(0, shown).map((m, i) => {
             const day = dayOf(m.at, model.now);

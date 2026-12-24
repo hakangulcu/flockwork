@@ -630,14 +630,19 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const said = m.heard?.words.get(c.id);
     if (said) {
       const [wx, wy] = [px(x), px(y + (lines.length * 17 + 12) * z)];
+      const size = Math.max(12, 12 * z);
+      const long = (s: string, of = said.strong ? 600 : 400) => widthAt(m, s, size, of);
+      const waits = word && word[1] !== 'vendor' ? word[0] : '';
+      // Both words beside each other: where that is too long, the time goes.
+      const [GAP, room] = [10, 2 * H * k - 24 * z];
+      const says = waits && long(said.text) + GAP + long(waits, 600) > room ? said.short : said.text;
       g.fillStyle = said.strong ? C.ink : C.ink2;
-      g.font = font(Math.max(12, 12 * z), said.strong ? 600 : 400);
-      g.fillText(said.text, wx, wy);
+      g.font = font(size, said.strong ? 600 : 400);
+      g.fillText(says, wx, wy);
+      g.font = font(size, 600);
       if (word && word[1] !== 'vendor') {
-        const long = g.measureText(`${said.text}  `).width;
         g.fillStyle = C[word[1]];
-        g.font = font(Math.max(12, 12 * z), 600);
-        g.fillText(word[0], wx + long + 4, wy);
+        g.fillText(word[0], wx + long(says) + GAP, wy);
       }
       return;
     }
