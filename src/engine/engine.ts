@@ -213,6 +213,7 @@ import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
 import { folderTrust, leftLog, reaches, tooWide, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
@@ -230,6 +231,7 @@ import {
   inside,
   listWorktrees,
   makeWorktree,
+  mixesIn,
   nestedWorktrees,
   real,
   refreshBase,
@@ -663,6 +665,7 @@ export class Engine {
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
+  private readonly mixes: Mixes;
   private readonly meanwhile: MeanwhileWatch | null;
   private readonly search: ChatSearcher;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
@@ -1016,6 +1019,25 @@ export class Engine {
         quietMs: this.quietMs,
       },
     );
+    this.mixes = new Mixes({
+      store: this.store,
+      worktrees: this.worktreesDir,
+      signal: this.quitting.signal,
+      now: () => this.iso(),
+      project: (id) => this.projects.get(id),
+      tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch),
+      busy: (task) => this.coderBusy(task) ?? (this.setups.has(task.id) ? 'its setup command still runs' : null),
+      chatName: (id) => plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'),
+      look: (task) => this.lookAtMerge(task),
+      land: (task, at, way) => (way === 'merge' ? this.mergeBranch(task, at) : this.pushBranch(task, at)),
+      trusted: (project, run) => this.inTrusted(project, run),
+      inRepo: (project, run) => {
+        this.making.add(project.id);
+        return this.inTrusted(project, () => this.endLook().then(run)).finally(() => this.making.delete(project.id));
+      },
+      emit: (mix) => this.emit({ type: 'mix', mix }),
+      log: (line) => this.log(line),
+    });
     this.sameWork = new SameWorkWatch(
       {
         store: this.store,
@@ -2380,6 +2402,7 @@ export class Engine {
       setup: this.setupState(),
       ...this.tally.state(),
       sameWork: this.sameWork.list,
+      mixes: this.mixes.states(),
       policy: this.policy.state(),
     };
   }
@@ -2875,6 +2898,7 @@ export class Engine {
   // Without a screen no CLI asks whether its folder is trusted: it reads what is there, and runs it. So the app asks first, with
   // the question and at the places of the chats on a screen, and setTrust starts the chat.
   private assertMayStart(chat: Chat, account: Account): void {
+    this.assertNoMix(chat.cwd);
     const project = this.projects.get(chat.projectId);
     if (!project || startsOnScreen(this.ownScreen, account.provider, chat, project)) return;
     this.dropOldTrust(project);
@@ -2882,6 +2906,10 @@ export class Engine {
     if (reaches(project, chat.cwd, this.home)) return;
     if (real(chat.cwd) === real(project.repoPath)) throw new Error(`the folder of "${project.name}" lies in another repository, which your trust in the project does not reach. Add the folder of that repository as a project, and go on with the chat there.`);
     throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
+  }
+
+  private assertNoMix(cwd: string): void {
+    if (this.mixes.holds(cwd)) throw new Error(`No chat works in the folder where the tasks of a project lie together: ${cwd}. Open it in a task, or in the project.`);
   }
 
   private asksFirst(chat: Chat, r: Runtime): void {
@@ -3280,6 +3308,7 @@ export class Engine {
         trusted: [...this.projects.values()].some((p) => p.id === chat.projectId && trusts(p)),
         ...runs,
         readOnly: !chat.isCoder,
+        ...(chat.isCoder ? { noEdits: [mixesIn(this.worktreesDir)] } : {}),
         ...(this.policy.on ? { forbids } : {}),
         ...(account.provider === 'codex' ? { closed: this.codex.closed({ projects: this.projects.values(), tasks: this.tasks.values(), accounts: this.accounts.values() }) } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
@@ -7471,6 +7500,7 @@ export class Engine {
     for (const l of this.landing.values()) l.stop.abort(closed);
     await Promise.all([
       ...[...this.setups.values()].map((s) => s.end(`Stopped the setup command "${s.command}": the app closed.`)),
+      this.within(this.mixes.shutdown()),
       this.within(Promise.all(this.worktreeQueues.values())),
       this.within(Promise.all([...this.landing.values()].map((l) => l.done))),
       this.within(Promise.all(this.readings.running())),
@@ -7622,7 +7652,7 @@ export class Engine {
           if (this.knownNested.has(taskId)) this.knownNested.set(taskId, await nestedWorktrees(project.repoPath, task.worktreePath));
           return;
         }
-        const found = await findCode(project.repoPath, task.worktreePath, edited, task.codeWorktreePath, this.knownNested.get(taskId) ?? null);
+        const found = await findCode(project.repoPath, task.worktreePath, edited.filter((f) => !this.mixes.holds(f)), task.codeWorktreePath, this.knownNested.get(taskId) ?? null);
         if (!found) return;
         this.knownNested.set(taskId, found.nested);
         if (found.branch === task.codeBranch && found.path === task.codeWorktreePath) return;
@@ -7634,6 +7664,7 @@ export class Engine {
       .catch((err: unknown) => this.log(`checking the code branch of task ${short(taskId)} failed: ${appError(err)}`));
     this.codeChecks.set(taskId, next);
     void next.finally(() => {
+      if (edited) this.mixes.glance(this.tasks.get(taskId)?.projectId ?? '');
       if (this.codeChecks.get(taskId) === next) this.codeChecks.delete(taskId);
     });
     return next;
@@ -7692,6 +7723,7 @@ export class Engine {
         }
       });
       for (const c of this.chats.values()) if (c.taskId === task.id) this.outside.stopWatching(c.id);
+      this.mixes.glance(task.projectId);
       return { task: { ...task }, removed: !!out?.removed, text, blockers: [], ignored: [], checkedAt: out?.checkedAt ?? this.iso() };
     } finally {
       this.checking.delete(task.id);
@@ -8201,6 +8233,7 @@ export class Engine {
         if (!fails && this.pullAnswers) for (const pull of new Set(open.flatMap((t) => t.pull?.repo ?? []))) void this.askPulls(pull, this.mergeLook.usualMs - this.mergeLook.waitingMs / 2).catch((err: unknown) => this.log(`asking GitHub failed: ${appError(err)}`)); // nothing waits for it
       }
       this.looks.set(key, { at: this.now(), fails });
+      for (const id of new Set(tasks.map((t) => t.projectId))) this.mixes.glance(id);
     }
   }
 
@@ -8263,6 +8296,7 @@ export class Engine {
     const text = failure?.message ?? said;
     if (text) this.taskLog(task, failure ? 'warning' : 'info', text);
     this.saveTask(task); // also when nothing was logged: the window then looks again
+    this.mixes.glance(task.projectId);
     if (task.coderChatId && this.chats.has(task.coderChatId)) {
       const coder = this.chats.get(task.coderChatId)!;
       if (!this.atLimit.mergeOver(coder, this.runtime(coder.id))) this.drain(coder.id); // what it got meanwhile
@@ -8651,6 +8685,7 @@ export class Engine {
   // For a folder that is gone and was in a task's worktree (<worktrees>/<project>/<name of its branch>): the repository of the
   // task's project; null: that is not known any more. Undefined for any other folder.
   private goneWorktree(cwd: string): string | null | undefined {
+    if (this.mixes.holds(cwd)) return null; // a chat that is open in a mix has no place on a map
     const root = [this.worktreesDir, realPath(this.worktreesDir)].find((dir) => cwd.startsWith(dir + path.sep));
     if (!root || existsSync(cwd)) return undefined;
     const [folder, name] = path.relative(root, cwd).split(path.sep);
@@ -9142,6 +9177,7 @@ export class Engine {
     if (finishing) throw new Error(`Task "${finishing.name}" is finishing: remove the project when that is done.`);
     const landing = tasks.find((t) => this.landing.has(t.id));
     if (landing) this.assertNotFinishing(landing); // throws
+    const mix = this.mixes.leave(project);
     delete project.trusted; // added again, he is asked again
     project.removedAt = this.iso(); // saved first: whatever happens next, nothing in it starts again
     this.store.putProject(project);
@@ -9159,7 +9195,7 @@ export class Engine {
       this.removed.set(c.id, c);
     }
     for (const c of chats) this.dropAsks(c.id);
-    const stopped: Promise<unknown>[] = chats.map((c) => this.stopChat(c, this.goneText(c)));
+    const stopped: Promise<unknown>[] = [mix, ...chats.map((c) => this.stopChat(c, this.goneText(c)))];
     for (const t of tasks) {
       const setup = this.setups.get(t.id);
       if (setup) stopped.push(setup.end(`Stopped the setup command "${setup.command}": the project was removed from the app.`));
@@ -9767,6 +9803,15 @@ export class Engine {
       case 'give_pull':
         if (!from) throw new Error('Only the user can do that, in the window.');
         return this.givePull(this.task(cmd.taskId), cmd);
+      case 'get_mix':
+      case 'switch_mix':
+      case 'update_mix':
+      case 'put_back_mix':
+      case 'merge_mix':
+      case 'remove_mix':
+        // `flockwork` comes without a window, and a chat has its tools only.
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.mixes.does(this.ownProject(cmd.projectId), cmd);
       case 'get_meanwhile':
         return this.lookMeanwhile(this.task(cmd.taskId));
       case 'tell_meanwhile':
@@ -10352,6 +10397,7 @@ export class Engine {
 
     const targetCwd = (stays ? null : task?.worktreePath) ?? existing.cwd;
     if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
+    this.assertNoMix(targetCwd);
     // A chat of a folder with rules of its own does not leave them by going on in another project.
     const was = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
     const places = [existing.cwd, targetCwd, ...this.cameFrom({ id: was?.id ?? '', sessionId: existing.sessionId })];
