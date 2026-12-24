@@ -1039,6 +1039,7 @@ export class Engine {
       remember: (projectId, pid, runs) => void this.rememberPid(`${OF_MIX}${projectId}`, pid, runs),
       forget: (pid) => this.forgetPid(pid),
       on: (id) => this.rulesFor(id, null).switches,
+      trusts: (project) => trusts(project),
       emit: (mix) => this.emit({ type: 'mix', mix }),
       gone: (projectId) => this.emit({ type: 'mix_off', projectId }),
       log: (line) => this.log(line),
@@ -1342,7 +1343,7 @@ export class Engine {
     const [left, ofMixes] = [false, true].map((mix) => this.store.listProcesses().filter((p) => p.chatId.startsWith(OF_MIX) === mix)) as [ChatPid[], ChatPid[]];
     for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
     // One that was turned off while its folder was on its way out when the last engine ended.
-    for (const p of this.projects.values()) if (!this.rulesFor(p.id, null).switches) void this.mixes.turned(p).catch((err: unknown) => this.log(`turning Switches off failed: ${appError(err)}`));
+    for (const p of this.projects.values()) this.switchesOff(p);
     this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
@@ -2831,6 +2832,7 @@ export class Engine {
     else delete project.trusted;
     this.store.putProject(project);
     this.log(`project ${short(project.id)} is ${on ? 'trusted: the user said so' : 'trusted no more'}`);
+    if (!on) void this.mixes.halt(project.id, 'The project is not trusted any more.').catch((err: unknown) => this.log(`ending what runs in the Switches folder failed: ${appError(err)}`));
     this.emit({ type: 'project', project: { ...project } });
     for (const chat of this.chats.values()) {
       const r = this.runtimes.get(chat.id);
@@ -2914,6 +2916,11 @@ export class Engine {
     if (reaches(project, chat.cwd, this.home)) return;
     if (real(chat.cwd) === real(project.repoPath)) throw new Error(`the folder of "${project.name}" lies in another repository, which your trust in the project does not reach. Add the folder of that repository as a project, and go on with the chat there.`);
     throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
+  }
+
+  // Where the user turned Switches off, what is left of it goes, or is shown.
+  private switchesOff(project: Project): void {
+    if (!this.rulesFor(project.id, null).switches) void this.mixes.turned(project).catch((err: unknown) => this.log(`turning Switches off failed: ${appError(err)}`));
   }
 
   private assertNoMix(cwd: string): void {
@@ -9244,6 +9251,7 @@ export class Engine {
     this.emit({ type: 'snapshot', state: this.snapshot() });
     for (const c of chats) this.words.catchUp(c);
     for (const c of chats) if (c.openElsewhere) this.outside.watch(c, { catchUp: true });
+    this.switchesOff(project); // its folder may have stayed
     return project;
   }
 

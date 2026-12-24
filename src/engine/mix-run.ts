@@ -1,12 +1,13 @@
 // The product, running once in the folder of a project's mix (mix.ts), with a command that the user gave.
 // - Only the user gives the command, in the window. What package.json says that it runs is text from outside: he sees it whole, and
-//   when it is another one than he confirmed nothing starts before he confirmed that too.
+//   when it is another one than he confirmed nothing starts before he confirmed that too. Where the app cannot tell, it says so.
 // - It runs as the setup command does, through the user's shell and in a process group of its own, and ends with all that it started.
 // - A switch changes the files under it and does not end it. Only a setup does: it ends first and starts again afterwards.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { literal } from '../shared/literal.js';
 import type { Id, IsoTime, MixRun } from '../shared/protocol.js';
 import { clean } from './handover-facts.js';
 import { isMap, isText, mapOf, saved } from './saved.js';
@@ -46,7 +47,8 @@ interface Running {
 
 interface Its {
   state: Omit<MixRun, 'behind'>;
-  confirmed: string; // what package.json said that the command runs, as the user saw it. '': nothing
+  confirmed: Runs; // what package.json said that the command runs, as the user saw it
+  stops: number; // how often somebody ended it: a start that began before the last time does not go on
   now: Running | null;
   output: ShellOutput | null; // of the one that ran last
   gone: Promise<unknown>; // what an engine that died left running
@@ -61,7 +63,7 @@ export class MixRuns {
       if (!isText(v.command)) continue;
       const its = this.of(projectId);
       its.state.command = v.command;
-      its.confirmed = isText(v.runs) ? v.runs : '';
+      its.confirmed = { runs: isText(v.runs) ? v.runs : '', unclear: v.unclear === true };
     }
   }
 
@@ -87,22 +89,22 @@ export class MixRuns {
     its.state.confirm = this.toConfirm(its, packageJson);
   }
 
-  // runs: what he saw beside the command, if he saw something there.
-  setCommand(projectId: Id, given: string | null, runs = ''): void {
+  // seen: what he saw beside the command, if he saw something there.
+  setCommand(projectId: Id, given: string | null, seen: Partial<Runs>): void {
     const its = this.of(projectId);
     its.state.command = given === null ? null : commandOf(given);
-    its.confirmed = runs;
+    its.confirmed = { ...NOTHING, ...seen };
     this.keep();
   }
 
-  // Throws when it cannot start now: no command, or it would run something that the user has not seen. runs: what he saw just now.
-  assertMayStart(projectId: Id, packageJson: string | null, runs?: string): void {
+  // Throws when it cannot start now: no command, or it would run something that the user has not seen. saw: what he saw just now.
+  assertMayStart(projectId: Id, packageJson: string | null, saw?: Runs): void {
     const its = this.of(projectId);
     const { command } = its.state;
     if (command === null) throw new Error('Say first how the product starts.');
-    const seen = runs === undefined || runs === runsOf(command, packageJson);
-    if (runs !== undefined && seen) {
-      its.confirmed = runs;
+    const seen = !saw || covers(saw, runsOf(command, packageJson));
+    if (saw && seen) {
+      its.confirmed = saw;
       this.keep();
     }
     its.state.confirm = this.toConfirm(its, packageJson);
@@ -110,17 +112,23 @@ export class MixRuns {
     if (its.state.confirm) throw new Error(`${FILE} says something else for this command than you confirmed. Look at it first.`);
   }
 
-  // The setup goes first: it starts when that is done.
-  waits(projectId: Id): void {
-    this.set(projectId, { ...REST, is: 'waits', at: this.deps.now() });
+  // Take it before a start, and give it back with it: one that was stopped meanwhile does not go on.
+  turn(projectId: Id): number {
+    return this.of(projectId).stops;
   }
 
-  // Starts it, or starts it again.
-  async start(projectId: Id, folder: string, files: StartedWith): Promise<void> {
+  // The setup goes first: it starts when that is done.
+  waits(projectId: Id, turn: number): void {
+    if (this.of(projectId).stops === turn) this.set(projectId, { ...REST, is: 'waits', at: this.deps.now() });
+  }
+
+  // Starts it, or starts it again. may: asked last of all, right before it runs.
+  async start(projectId: Id, folder: string, files: StartedWith, turn: number, may: () => boolean): Promise<void> {
     const its = this.of(projectId);
     this.assertMayStart(projectId, readPackage(folder).text);
-    if (its.now) await this.stop(projectId, 'It is started again.');
+    await this.end(its, 'It is started again.');
     await its.gone;
+    if (its.stops !== turn || !may()) return this.set(projectId, { ...REST, is: 'off' });
     this.assertMayStart(projectId, readPackage(folder).text); // once more: that took a while
     if (this.closing) throw new Error('The app is closing.');
     const command = its.state.command!;
@@ -157,14 +165,22 @@ export class MixRuns {
     this.deps.started(projectId, run);
   }
 
-  // Ends it with all that it started. Resolves when nothing of it is left.
+  // Ends it with all that it started, and what is on its way to start. Resolves when nothing of it is left.
   async stop(projectId: Id, why: string): Promise<void> {
     const its = this.of(projectId);
-    if (its.now) {
-      const { run, over } = its.now;
-      await run.end(why);
-      await over;
-    } else if (its.state.is === 'waits') this.set(projectId, { ...REST, is: 'off' });
+    its.stops++;
+    await this.end(its, why);
+    if (its.state.is === 'waits') this.set(projectId, { ...REST, is: 'off' });
+  }
+
+  // For what comes next: the setup.
+  makeRoom(projectId: Id, why: string): Promise<void> {
+    return this.end(this.of(projectId), why);
+  }
+
+  private async end({ now }: Its, why: string): Promise<void> {
+    await now?.run.end(why);
+    await now?.over;
   }
 
   is(projectId: Id, run: ShellRun): boolean {
@@ -193,18 +209,18 @@ export class MixRuns {
 
   private toConfirm(its: Its, packageJson: string | null): MixRun['confirm'] {
     if (its.state.command === null) return null;
-    const runs = runsOf(its.state.command, packageJson);
-    return runs === its.confirmed ? null : { file: FILE, was: its.confirmed, runs };
+    const now = runsOf(its.state.command, packageJson);
+    return covers(its.confirmed, now) ? null : { file: FILE, was: its.confirmed.runs, ...now };
   }
 
   private keep(): void {
-    const all = [...this.all].flatMap(([id, { state, confirmed }]) => (state.command === null ? [] : [[id, { command: state.command, runs: confirmed }] as const]));
+    const all = [...this.all].flatMap(([id, { state, confirmed }]) => (state.command === null ? [] : [[id, { command: state.command, ...confirmed }] as const]));
     this.deps.store.putSetting(KEPT, JSON.stringify(Object.fromEntries(all)));
   }
 
   private of(projectId: Id): Its {
     let its = this.all.get(projectId);
-    if (!its) this.all.set(projectId, (its = { state: { command: null, offer: null, confirm: null, is: 'off', ...REST }, confirmed: '', now: null, output: null, gone: Promise.resolve() }));
+    if (!its) this.all.set(projectId, (its = { state: { command: null, offer: null, confirm: null, is: 'off', ...REST }, confirmed: NOTHING, stops: 0, now: null, output: null, gone: Promise.resolve() }));
     return its;
   }
 
@@ -217,25 +233,33 @@ export class MixRuns {
 
 const REST = { at: null, address: null, since: null, code: null, why: null, last: '' };
 
-const UNSEEN = /[\p{C}\p{Zl}\p{Zp}]/u;
-
 // What the user confirmed, to the letter: he must have seen all of it.
 function commandOf(given: string): string {
   const command = String(given).trim();
   if (!command) throw new Error('Write the command that starts the product.');
   if (command.length > MOST) throw new Error(`The command is too long: at most ${MOST} characters.`);
-  if (UNSEEN.test(command)) throw new Error('The command must be one line, without signs that cannot be seen.');
+  if (oneLine(command) !== command) throw new Error('The command must be one line, without signs that cannot be seen.');
   return command;
 }
 
 // The first address on this Mac that the product wrote, without what stands behind a ? in it, as that can be a key. A number that
 // is not at its end yet can still grow.
 export function addressIn(output: string): string | null {
-  const m = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/[\w.~%/-]*)?(?=[^\w.~%/:-])/.exec(stripVTControlCharacters(output));
+  const m = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/[\w.~%/-]{0,200})?(?=[^\w.~%/:-])/.exec(stripVTControlCharacters(output));
   return m ? m[0].replace(/[.:]+$/, '') : null;
 }
 
 /* ---------- what package.json says ---------- */
+
+// What a command runs, as package.json has it.
+export interface Runs {
+  runs: string; // the scripts. '': nothing of package.json
+  unclear: boolean; // it runs more than that, or something else: the app cannot tell what
+}
+const NOTHING: Runs = { runs: '', unclear: false };
+
+// Did he who saw this see what runs now?
+const covers = (saw: Runs, now: Runs): boolean => saw.runs === now.runs && (saw.unclear || !now.unclear);
 
 // Of a folder on disk: what runs there reads it there too.
 export function readPackage(folder: string): { text: string | null; files: string[] } {
@@ -249,46 +273,126 @@ export function readPackage(folder: string): { text: string | null; files: strin
   }
 }
 
-function scriptsOf(packageJson: string | null): Map<string, string> {
+// null: there is none that can be read. Then npm takes the one of a folder above, or none.
+function scriptsOf(packageJson: string | null): Map<string, string> | null {
   try {
-    const all = (JSON.parse(packageJson ?? 'null') as { scripts?: unknown } | null)?.scripts;
-    return new Map(Object.entries(isMap(all) ? all : {}).filter((e): e is [string, string] => isText(e[1])));
+    const all = JSON.parse((packageJson ?? '').replace(/^\uFEFF/, '')) as unknown;
+    return isMap(all) ? new Map(Object.entries(isMap(all.scripts) ? all.scripts : {}).filter((e): e is [string, string] => isText(e[1]))) : null;
   } catch {
-    return new Map();
+    return null;
   }
 }
 
-// "npm run dev", "pnpm dev", "npm start": the name of the script. npm itself knows only these few without "run".
-const FLAGS = String.raw`\s+(?:--?[\w=.-]+\s+)*`; // one with a value behind a space is no such call: it can name another folder
-const CALL = String.raw`(?:(?:npm|pnpm|yarn|bun)${FLAGS}(?:run|run-script)${FLAGS}|(?:pnpm|yarn|bun)${FLAGS}|npm${FLAGS}(?=(?:start|stop|restart|test)(?![\w:.-])))([\w:.@/][\w:.@/-]*)`;
+/* A small part of what a shell understands, and of what npm, pnpm, yarn and bun do: plain words, quoted ones without a $, and commands
+   one after the other. All else that names one of the four is unclear. Each pattern reads a text once, however it is written. */
 
-// What the command runs, whole: the script that it names, with those that go before and after it and those that they call. More
-// than one stand in a line each, with their names. '' when package.json has nothing to say about this command.
-export function runsOf(command: string, packageJson: string | null): string {
-  const first = new RegExp(String.raw`^(?:\w+=\S*\s+)*${CALL}(?=\s|$)`).exec(command)?.[1];
+const PART = /[ \t]*(?:(&&|\|\||[;|&\n])|((?:[\w./:@=,+%~^-]|"[^"$`\\]*"|'[^']*')+))/y;
+const NAMED = /\b(?:npm|pnpm|yarn|bun|run-s|run-p)\b/i;
+const MOVES = new Set(['cd', 'pushd', 'popd', 'export', 'set', 'unset', 'alias', 'source', '.', 'eval', 'exec', 'hash', 'setopt', 'shopt', 'trap']); // after it npm may be another one, or elsewhere
+const ELSE = /^(?:(?:npm|pnpm|yarn|bun|xdg|prefix)\w*|path|home)=/i; // variables that say where npm works, or which one it is
+const QUIET = new Set(['-s', '--silent', '--if-present']);
+const ELSEWHERE = /^(?:-[wCF]|--(?:workspaces?|include-workspace-root|prefix|dir|cwd|filter|filter-prod|recursive)|-r|-T|--top-level)(?:=|$)/;
+const DEEPEST = 50; // scripts that call one another
+const PLAIN = new Set(['dev', 'start', 'serve', 'preview', 'watch', 'build']); // no command of pnpm or yarn has such a name, so `pnpm dev` is the script
+const NPM_OWN = new Set(['start', 'stop', 'test', 'restart']); // npm runs these scripts without "run"
+
+interface Call {
+  by: string;
+  script: string;
+}
+
+// The simple commands of a line, as words; null when it has more than those.
+function commandsOf(given: string): string[][] | null {
+  const line = given.trimEnd(); // a line break at the end starts nothing
+  const all: string[][] = [[]];
+  PART.lastIndex = 0;
+  while (PART.lastIndex < line.length) {
+    const m = PART.exec(line);
+    if (!m) return null;
+    if (m[1]) all.push([]);
+    else all.at(-1)!.push(m[2]!.replace(/"([^"]*)"|'([^']*)'/g, (_, a?: string, b?: string) => a ?? b ?? ''));
+  }
+  return all;
+}
+
+// The scripts that a line calls. unclear: it names one of the four in a way that is not understood here.
+function callsOf(line: string): { calls: Call[]; unclear: boolean } {
+  const no = { calls: [], unclear: true };
+  if (!NAMED.test(line)) return { calls: [], unclear: false };
+  const commands = commandsOf(line);
+  if (!commands) return no;
+  const calls: Call[] = [];
+  let moved = false;
+  for (const all of commands) {
+    const first = all.findIndex((w) => !/^\w+=/.test(w));
+    const words = first < 0 ? [] : all.slice(first);
+    if (all.slice(0, first < 0 ? all.length : first).some((w) => ELSE.test(w))) moved = true;
+    const [by = '', ...rest] = words;
+    if (MOVES.has(by)) moved = true;
+    else if (/^(?:npm|pnpm|yarn|bun)$/.test(by)) {
+      const script = scriptIn(by, rest);
+      if (!script || moved) return no;
+      calls.push({ by, script });
+    } else if (words.some((w) => NAMED.test(w))) return no;
+  }
+  return { calls, unclear: false };
+}
+
+function scriptIn(by: string, given: string[]): string | null {
+  const end = given.indexOf('--');
+  const words = end < 0 ? given : given.slice(0, end); // what stands behind it goes to the script
+  if (words.some((w) => ELSEWHERE.test(w))) return null;
+  const quiet = (w: string) => QUIET.has(w);
+  const at = words.findIndex((w) => !quiet(w));
+  if (at < 0) return null;
+  const run = words[at] === 'run' || words[at] === 'run-script' || (by === 'npm' && ['rum', 'urn'].includes(words[at]!));
+  const from = run ? words.findIndex((w, i) => i > at && !quiet(w)) : at;
+  const name = words[from];
+  if (!name || name.startsWith('-')) return null;
+  if (by === 'npm' && words.slice(from + 1).some((w) => w.startsWith('-') && !quiet(w))) return null; // npm takes a flag there for its own
+  if (run) return name;
+  return (by === 'npm' ? NPM_OWN : PLAIN).has(name) && !(by === 'bun' && name === 'build') ? name : null;
+}
+
+const oneLine = (text: string) => literal(text).replace(/[\n\t]/g, (c) => (c === '\n' ? '⟨U+000A⟩' : '⟨U+0009⟩'));
+
+// What the command runs, whole: the scripts that it calls, with those that go before and after them and those that they call. More
+// than one stand in a line each, with their names.
+export function runsOf(command: string, packageJson: string | null): Runs {
+  const top = callsOf(command);
+  if (top.unclear) return { runs: '', unclear: true };
+  if (!top.calls.length) return NOTHING;
   const scripts = scriptsOf(packageJson);
-  if (!first || !scripts.has(first)) return '';
+  if (!scripts) return { runs: '', unclear: true };
   const found = new Set<string>();
-  const add = (name: string): void => {
-    for (const n of [`pre${name}`, name, `post${name}`]) {
-      const text = scripts.get(n);
-      if (text === undefined || found.has(n)) continue;
-      found.add(n);
-      for (const m of text.matchAll(new RegExp(String.raw`(?<![\w-])${CALL}`, 'g'))) add(m[1]!);
+  let unclear = false;
+  const add = ({ by, script }: Call, deep = 0): void => {
+    if (deep > DEEPEST) return void (unclear = true);
+    // `npm run` ends with an error then; the others, and `npm start`, run something else of that name.
+    if (!scripts.has(script)) return void (unclear ||= by !== 'npm' || NPM_OWN.has(script));
+    for (const name of [`pre${script}`, script, `post${script}`]) {
+      const text = scripts.get(name);
+      if (text === undefined) continue;
+      if (name !== script && (by === 'pnpm' || by === 'yarn')) unclear = true; // that depends on their version and settings
+      if (found.has(name)) continue;
+      found.add(name);
+      const its = callsOf(text);
+      unclear ||= its.unclear;
+      for (const c of its.calls) add(c, deep + 1);
     }
   };
-  add(first);
-  const shown = (name: string) => scripts.get(name)!.replace(new RegExp(UNSEEN, 'gu'), (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
-  return found.size === 1 ? shown(first) : [...found].map((n) => `${n}: ${shown(n)}`).join('\n');
+  for (const c of top.calls) add(c);
+  const names = [...found];
+  return { runs: names.length === 1 ? oneLine(scripts.get(names[0]!)!) : names.map((n) => `${oneLine(n)}: ${oneLine(scripts.get(n)!)}`).join('\n'), unclear };
 }
 
 const OFFERED = ['dev', 'start', 'serve'];
 
 function offerOf(packageJson: string | null, files: readonly string[]): MixRun['offer'] {
   const scripts = scriptsOf(packageJson);
-  const name = OFFERED.find((s) => scripts.get(s)?.trim());
+  const name = OFFERED.find((s) => scripts?.get(s)?.trim());
   if (!name) return null;
   const by = files.includes('pnpm-lock.yaml') ? 'pnpm' : files.includes('yarn.lock') ? 'yarn' : files.some((f) => /^bun\.lockb?$/.test(f)) ? 'bun' : 'npm';
   const command = `${by} run ${name}`;
-  return { command, runs: runsOf(command, packageJson), file: FILE };
+  return { command, ...runsOf(command, packageJson), file: FILE };
 }

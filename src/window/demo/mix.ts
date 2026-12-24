@@ -5,7 +5,7 @@ import type { Id, MixRun, MixState, MixTask, Task, WindowCommandBody } from '../
 export type MixCommand = Extract<WindowCommandBody, { type: `${string}_mix` | 'set_mix_command' }>;
 
 export const DEMO_OUTPUT = '> web-app@1.4.0 dev\n> vite\n\n  VITE v7.1.0  ready in 412 ms\n\n  Local:   http://localhost:5173/\n  Network: use --host to expose';
-const OFF: MixRun = { command: 'npm run dev', offer: { command: 'npm run dev', runs: 'vite', file: 'package.json' }, confirm: null, is: 'off', at: null, address: null, behind: false, since: null, code: null, why: null, last: '' };
+const OFF: MixRun = { command: 'npm run dev', offer: { command: 'npm run dev', runs: 'vite', unclear: false, file: 'package.json' }, confirm: null, is: 'off', at: null, address: null, behind: false, since: null, code: null, why: null, last: '' };
 const FILE = 'src/cart/Cart.tsx';
 
 export function demoMix(projectId: Id, all: readonly Task[], now: string): MixState {

@@ -667,6 +667,11 @@ it('says how the files are others than those that the product was started with, 
   commit(dirOf('A'), { 'a.txt': 'newer\n' });
   expect(now(await move('A', true))).toEqual([{ in: [], out: [], newer: [a], base: true }, true, false]);
 
+  // B comes in, and is merged by hand: it is in the base then, and no task that came in.
+  expect(now(await move('B', true))[0]).toEqual({ in: [b], out: [], newer: [a], base: true });
+  git(h.repo, 'merge', '-q', '--no-ff', '--no-edit', 'task/b');
+  expect(now(await look())[0]).toEqual({ in: [], out: [], newer: [a], base: true });
+
   // Without an address it has run once it did not end for a while; one that ends at once has not.
   await mix({ type: 'set_mix_command', command: 'exit 0' });
   await mix({ type: 'start_mix' });
@@ -687,7 +692,7 @@ it('starts nothing that package.json says and the user has not seen, also not af
   await setupCommand('true');
   tasks.clear();
   await task('B', { 'package-lock.json': '2', 'package.json': scripts({ dev: `npm run -s build && ${dev}`, build: `${node} -e 0`, predev: 'true', other: 'x' }) });
-  expect((await mix({ type: 'set_mix_command', command: 'npm run dev' })).run).toMatchObject({ is: 'off', confirm: { file: 'package.json', was: '', runs: dev } });
+  expect((await mix({ type: 'set_mix_command', command: 'npm run dev' })).run).toMatchObject({ is: 'off', confirm: { file: 'package.json', was: '', runs: dev, unclear: false } });
   await expect(mix({ type: 'start_mix' })).rejects.toThrow('package.json says something else for this command than you confirmed');
   await expect(mix({ type: 'start_mix', runs: 'vite' })).rejects.toThrow('something else by now');
   const m = await mix({ type: 'start_mix', runs: dev });
@@ -697,11 +702,19 @@ it('starts nothing that package.json says and the user has not seen, also not af
   const all = ['predev: true', `dev: npm run -s build && ${dev}`, `build: ${node} -e 0`].join('\n');
   await move('B', true);
   await h.waitFor(() => run().is === 'off' && h.engine.snapshot().mixes![0]!.setup?.is === 'done', 'the setup is over');
-  expect(run().confirm).toEqual({ file: 'package.json', was: dev, runs: all });
+  expect(run().confirm).toEqual({ file: 'package.json', was: dev, runs: all, unclear: false });
   await expect(mix({ type: 'start_mix' })).rejects.toThrow('Look at it first');
   await mix({ type: 'start_mix', runs: all });
   await answers();
   expect(run().confirm).toBeNull();
+
+  // What the app cannot read he confirms once for this command.
+  const { confirm } = (await mix({ type: 'set_mix_command', command: 'npm run dev -w web' })).run!;
+  expect(confirm).toEqual({ file: 'package.json', was: '', runs: '', unclear: true });
+  await expect(mix({ type: 'start_mix', runs: '' })).rejects.toThrow('something else by now');
+  await mix({ type: 'start_mix', runs: '', unclear: true });
+  await move('B', false);
+  expect((await look()).run!.confirm).toBeNull();
 });
 
 /* ---------- the setting ---------- */
@@ -767,4 +780,74 @@ it('turned off while files would be lost it leaves the folder, says where and wh
   expect([loses, h.engine.snapshot().mixes]).toMatchObject([[`commit ${git(m.folder!, 'rev-parse', '--short=7', 'HEAD')}`], [{ off: true, loses }]]);
   await mix({ type: 'remove_mix', loses });
   expect([existsSync(m.folder!), h.engine.snapshot().mixes]).toEqual([false, []]);
+});
+
+it('ends the product when the user takes his trust back, and says in words why the folder stays when it is turned off then', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const m = await move('A', true);
+  await mix({ type: 'set_mix_command', command });
+  await mix({ type: 'start_mix' });
+  await answers();
+  const ran = pids(m);
+  await h.trust(projectId, false);
+  await h.waitFor(() => run().is === 'off', 'it ended');
+  expect(ran.map(isPidAlive)).toEqual([false, false]);
+  await turn({ level: 'app' }, false);
+  const off = await h.waitFor(() => h.engine.snapshot().mixes!.find((x) => x.off), 'it stays');
+  expect(off).toMatchObject({ folder: m.folder, problem: expect.stringMatching(/^The project ".*" is not trusted yet, so git may not work in it\.$/) });
+});
+
+it('starts nothing after it was turned off, or its project removed, while the folder was made', async () => {
+  await begin(PRODUCT);
+  tasks.clear();
+  await mix({ type: 'set_mix_command', command });
+  hook('post-checkout', 'd=$(git rev-parse --git-common-dir); touch "$d/makes"; while [ ! -e "$d/go" ]; do sleep 0.05; done');
+  const mixes = () => git(h.repo, 'worktree', 'list').includes('_mixes');
+  for (const stops of [() => turn({ level: 'app' }, false), () => h.cmd({ type: 'remove_project', projectId })]) {
+    for (const f of ['go', 'makes']) rmSync(path.join(h.repo, '.git', f), { force: true });
+    await turn({ level: 'app' }, null);
+    const n = h.events.length;
+    const starting = mix({ type: 'start_mix' }).catch(() => {});
+    await h.waitFor(() => existsSync(path.join(h.repo, '.git/makes')), 'git makes the folder');
+    const stopping = stops();
+    await pause(100);
+    write(h.repo, { '.git/go': '' });
+    await Promise.all([starting, stopping]);
+    await h.waitFor(() => !mixes(), 'the folder is gone');
+    expect(h.events.slice(n).some((e) => e.type === 'mix' && ['running', 'waits'].includes(e.mix.run!.is))).toBe(false);
+  }
+});
+
+it('starts nothing after Stop, also when a start or a setup was on its way', async () => {
+  const slow = SERVER.replace("console.log('API", "process.on('SIGTERM', () => setTimeout(() => process.exit(), 700));\nconsole.log('API");
+  await begin({ ...PRODUCT, 'server.cjs': slow });
+  await setupCommand('true');
+  tasks.clear();
+  await task('Lock', { 'package-lock.json': '2' });
+  await mix({ type: 'set_mix_command', command });
+  for (const goes of [() => mix({ type: 'start_mix' }), () => move('Lock', true)]) {
+    await mix({ type: 'start_mix' });
+    await answers();
+    const went = goes();
+    await pause(400); // the product is on its way out
+    expect((await mix({ type: 'stop_mix' })).run!.is).toBe('off');
+    await went;
+    await h.waitFor(() => h.engine.snapshot().mixes![0]!.setup?.is === 'done', 'the setup is over');
+    await pause(300);
+    expect(run().is).toBe('off');
+  }
+});
+
+it('shows a folder that stayed when its project comes back while it is off', async () => {
+  await begin();
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  const m = await move('A', true);
+  write(m.folder!, { 'upload.png': 'of the user\n' });
+  await h.cmd({ type: 'remove_project', projectId });
+  await turn({ level: 'app' }, false);
+  await h.cmd({ type: 'create_project', name: 'demo', repoPath: h.repo, baseBranch: 'main' });
+  expect(await h.waitFor(() => h.engine.snapshot().mixes![0], 'it shows')).toMatchObject({ off: true, folder: m.folder });
 });

@@ -651,17 +651,20 @@ export interface MixSince {
 
 // What a script of package.json is. `runs` is text from outside: show it whole beside the command. It has the script that the command
 // names; when others go before or after it, or are called by it, all of them, a line for each, "build: tsc". Signs that cannot be
-// seen are spelled out.
+// seen are spelled out, a line break in a script too. `unclear`: the app cannot tell what the command runs. It runs more than `runs`
+// says, or, with '', something that the app does not know: say so beside it.
 export interface MixOffer {
   command: string; // "npm run dev"
   runs: string;
+  unclear: boolean;
   file: string; // "package.json"
 }
 
 export interface MixConfirm {
   file: string; // "package.json"
   was: string; // what it said when he confirmed it. '': he has not seen it yet, or it said nothing
-  runs: string; // what it says now. '': the script is not there any more
+  runs: string; // what it says now. '': the script is not there any more, or `unclear`
+  unclear: boolean; // as in MixOffer. He confirms that once for a command
 }
 
 export interface MixGone {
@@ -1313,7 +1316,7 @@ export interface RuleSet {
   // = not set here, nowhere = off
   askOutside?: boolean | null;
   // Switches (MixState): for all projects, or for one. A task has no say in it. null/missing = not set here, nowhere = on. Off: no git
-  // works for it, no MixState is sent but one with `off`, and only remove_mix goes, for the folder of that one. Missing in set_rules: it stays as it is
+  // works for it, no MixState is sent but one with `off`, and only stop_mix and remove_mix go, for that one. Missing in set_rules: it stays as it is
   switches?: boolean | null;
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
   handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
@@ -1555,11 +1558,11 @@ export type WindowCommandBody =
   | { type: 'switch_mix'; projectId: Id; taskIds: Id[]; on: boolean }
   | { type: 'update_mix'; projectId: Id } // the newest base that is here and the newest commits of all that is on; also runs a setup again that failed
   | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now, or when other files stand in their place
-  // One line. runs: what he saw beside it (MixOffer.runs). One that runs goes on with the command that it was started with.
-  | { type: 'set_mix_command'; projectId: Id; command: string | null; runs?: string }
+  // One line. runs, unclear: what he saw beside it (MixOffer). One that runs goes on with the command that it was started with.
+  | { type: 'set_mix_command'; projectId: Id; command: string | null; runs?: string; unclear?: boolean }
   // Starts it, or starts it again. Without a folder it makes one with the base alone; after a setup that failed it runs that first.
-  // runs: MixRun.confirm.runs as he saw it, which he confirms with it. Refused when it is another one by now.
-  | { type: 'start_mix'; projectId: Id; runs?: string }
+  // runs, unclear: MixRun.confirm as he saw it, which he confirms with it. Refused when it is another one by now.
+  | { type: 'start_mix'; projectId: Id; runs?: string; unclear?: boolean }
   | { type: 'stop_mix'; projectId: Id } // with all that it started
   | { type: 'get_mix_output'; projectId: Id } // what it wrote, how it began and how it ended, without secrets. Reply data: { text }
   // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when

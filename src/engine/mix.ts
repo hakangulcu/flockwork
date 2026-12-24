@@ -12,7 +12,7 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Id, IsoTime, MergeCommits, MergeState, MixDoing, MixRun, MixState, MixTask, MixUnfit, Project, Task, WindowCommandBody } from '../shared/protocol.js';
 import { baseOf, commitOf, foresee, hasLanded, holds, inTheWay, moveFolder, tail } from './merge.js';
-import { MixRuns, readPackage, type StartedWith } from './mix-run.js';
+import { MixRuns, readPackage, type Runs, type StartedWith } from './mix-run.js';
 import { isMap, isText, listOf, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { copyIntoWorktree, git, GIT_LIMITS, inside, listWorktrees, makeMixFolder, mixesIn, onDisk, ownGitDir, readCopies, real, runSetup, some, unsavedFiles, writtenSince, type SetupRun } from './worktrees.js';
@@ -53,6 +53,7 @@ export async function join(repo: string, base: string, parts: readonly Part[], s
   return { commit };
 }
 
+const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err)); // for the user; appError is for the log
 const quoted = (p: Pick<Part, 'name'>) => `"${p.name}"`;
 const list = (words: readonly string[]) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`);
 const inFiles = (files: readonly string[]) => some([...files]).join(', ');
@@ -129,6 +130,7 @@ export interface MixDeps {
   chatName(id: Id): string;
   look(task: Task): Promise<MergeState>;
   land(task: Task, at: MergeCommits, way: MergeState['way']): Promise<MergeState>; // what the user's press on Merge or Push does
+  trusts(project: Project): boolean; // the user, now
   // Lets git work there; throws where the user does not trust the project. inRepo: while no look at the remotes goes on.
   trusted<T>(project: Project, run: () => Promise<T>): Promise<T>;
   inRepo<T>(project: Project, run: () => Promise<T>): Promise<T>;
@@ -244,21 +246,21 @@ export class Mixes {
   }
 
   does(project: Project, cmd: MixCommand): Promise<MixState | { text: string }> {
-    const off = !this.deps.on(project.id);
-    if (off && !(cmd.type === 'remove_mix' && this.mixes.get(project.id)?.folder)) return Promise.reject(new Error('Switches is off for this project: turn it on in Settings first.'));
+    const left = this.mixes.get(project.id);
+    if (!this.deps.on(project.id) && !(left && (cmd.type === 'stop_mix' || (cmd.type === 'remove_mix' && left.folder)))) return Promise.reject(new Error('Switches is off for this project: turn it on in Settings first.'));
     const mix = this.of(project.id);
     switch (cmd.type) {
       case 'set_mix_command':
         return this.next(mix, () =>
           this.deps.trusted(project, async () => {
-            this.runs.setCommand(project.id, cmd.command, cmd.runs);
+            this.runs.setCommand(project.id, cmd.command, { runs: cmd.runs ?? '', unclear: cmd.unclear === true });
             await this.readScripts(project, mix);
             this.changed(mix);
             return mix.state;
           }),
         );
       case 'start_mix':
-        return this.start(project, cmd.runs);
+        return this.start(project, cmd.runs === undefined ? undefined : { runs: cmd.runs, unclear: cmd.unclear === true });
       case 'stop_mix':
         return this.runs.stop(project.id, 'The user stopped it.').then(() => mix.state);
       case 'get_mix_output':
@@ -385,11 +387,21 @@ export class Mixes {
 
   /* ---------- the product that runs there ---------- */
 
-  // runs: what he saw that the command runs, if that is another than he confirmed.
-  private start(project: Project, runs?: string): Promise<MixState> {
+  // Something of the repository may run there now.
+  private may = (project: Project): boolean => !this.ended && !!this.deps.project(project.id) && this.deps.on(project.id) && this.deps.trusts(project);
+
+  // Ends what runs there, without git. What was on its way to start does not.
+  async halt(projectId: Id, why: string): Promise<void> {
+    const mix = this.mixes.get(projectId);
+    if (mix) await Promise.all([this.runs.stop(projectId, why), this.endSetup(mix, why)]);
+  }
+
+  // saw: what he saw that the command runs, if that is another than he confirmed.
+  private start(project: Project, saw?: Runs): Promise<MixState> {
+    const turn = this.runs.turn(project.id);
     return this.command(project, 'start', async (mix) => {
       this.assertNoProblem(await this.problem(project, mix));
-      this.runs.assertMayStart(project.id, await this.readScripts(project, mix), runs);
+      this.runs.assertMayStart(project.id, await this.readScripts(project, mix), saw);
       if (!mix.folder) {
         const base = await this.newestBase(project, mix);
         await this.put(project, mix, { base, commit: base, parts: [] });
@@ -400,8 +412,8 @@ export class Mixes {
         const key = await setupKey(project.repoPath, f.commit, command);
         if (key !== f.setupKey || mix.state.setup?.is !== 'done') await this.startSetup(project, mix, command, key);
       }
-      if (mix.setup) this.runs.waits(project.id);
-      else await this.runs.start(project.id, f.path, await this.liesNow(project, f));
+      if (mix.setup) this.runs.waits(project.id, turn);
+      else await this.runs.start(project.id, f.path, await this.liesNow(project, f), turn, () => this.may(project));
     });
   }
 
@@ -409,12 +421,13 @@ export class Mixes {
   private goesOn(project: Project, mix: Mix): void {
     const waits = () => this.runs.state(project.id).is === 'waits';
     if (!waits()) return;
+    const turn = this.runs.turn(project.id);
     void this.next(mix, () =>
       this.deps.trusted(project, async () => {
-        if (waits() && !mix.setup && mix.folder) await this.runs.start(project.id, mix.folder.path, await this.liesNow(project, mix.folder));
+        if (waits() && !mix.setup && mix.folder) await this.runs.start(project.id, mix.folder.path, await this.liesNow(project, mix.folder), turn, () => this.may(project));
       }),
     ).catch((err: unknown) => {
-      this.runs.notAfterSetup(project.id, `It was not started: ${appError(err)}`);
+      this.runs.notAfterSetup(project.id, `It was not started: ${reason(err)}`);
       this.log('starting the product in the Switches folder', err);
     });
   }
@@ -532,25 +545,26 @@ export class Mixes {
   // The project leaves the app: its mix goes too, unless something would be lost with it. Then it waits for the project to come back.
   async leave(project: Project): Promise<void> {
     const mix = this.mixes.get(project.id);
-    if (!mix?.folder) return void this.mixes.delete(project.id);
+    if (!mix) return;
+    const halted = this.halt(project.id, 'The project was removed from the app.');
     try {
-      // Its trust ends now, so git is let in at once and not when the queue comes to it.
+      // Its trust ends now, so git is let in at once and not when the queue comes to it. A folder can be on its way there.
       await this.deps.inRepo(project, () =>
         this.next(mix, async () => {
-          if (await this.clear(project, mix, 'The project was removed from the app.')) this.mixes.delete(project.id);
+          await halted;
+          if (await this.clear(project, mix)) this.mixes.delete(project.id);
           else this.deps.log(`the Switches folder of project ${project.id.slice(0, 8)} stays: files in it would be lost`);
           this.keep();
         }),
       );
     } catch (err) {
       this.log('taking the Switches folder away with its project', err);
+      await halted;
     }
   }
 
-  // Its folder goes, if nothing is lost with it. What runs there ends in any case.
-  private async clear(project: Project, mix: Mix, why: string): Promise<boolean> {
-    await this.runs.stop(project.id, why);
-    await this.endSetup(mix, why);
+  // Its folder goes, if nothing is lost with it.
+  private async clear(project: Project, mix: Mix): Promise<boolean> {
     mix.state.problem = await this.problem(project, mix);
     return !mix.state.problem && this.takeAway(project, mix, []); // not as the app left it: more could be lost than it can say
   }
@@ -562,14 +576,17 @@ export class Mixes {
     if (!mix) return;
     if (!this.deps.on(id)) {
       let problem: string | null = null;
-      if (mix.folder && !mix.state.off) {
+      const halted = this.halt(id, 'Switches was turned off.');
+      if (!mix.state.off) {
+        // Also when there is no folder: one can be on its way.
         await this.deps
-          .inRepo(project, () => this.next(mix, async () => void (this.deps.on(id) || (await this.clear(project, mix, 'Switches was turned off.')))))
+          .inRepo(project, () => this.next(mix, async () => void (await halted, this.deps.on(id) || !mix.folder || (await this.clear(project, mix)))))
           .catch((err: unknown) => {
-            problem = appError(err);
+            problem = reason(err);
             this.log('taking the Switches folder away', err);
           });
-      } else await mix.queue;
+      }
+      await halted;
       if (this.ended || this.mixes.get(id) !== mix) return;
       if (!this.deps.on(id)) return this.staysOff(mix, problem);
     }
@@ -806,6 +823,7 @@ export class Mixes {
     this.keep();
     if ((await git(f.path, ['update-ref', '--no-deref', '-m', 'mix: the base went on', 'HEAD', joined.commit, f.commit])).ok) Object.assign(f, mix.next);
     mix.next = null;
+    this.runs.filesAre(project.id, await this.since(project, f)); // one that was merged is no task that came in any more
   }
 
   /* ---------- the folder ---------- */
@@ -869,10 +887,11 @@ export class Mixes {
   // The product ends before it, and starts again after it.
   private async startSetup(project: Project, mix: Mix, command: string, key: string): Promise<void> {
     if (this.runs.startedWith(project.id)) {
-      await this.runs.stop(project.id, 'The setup command runs first.');
-      this.runs.waits(project.id);
+      const turn = this.runs.turn(project.id);
+      await this.runs.makeRoom(project.id, 'The setup command runs first.');
+      this.runs.waits(project.id, turn);
     }
-    if (this.ended) return;
+    if (!this.may(project)) return;
     const folder = mix.folder!;
     folder.setupKey = null;
     mix.state.setup = { command, is: 'running', at: this.deps.now(), text: '' };
@@ -966,7 +985,7 @@ export class Mixes {
       if (way === 'push' ? after.step === 'pushed' : await holds(project.repoPath, `refs/heads/${task.baseBranch}`, part.commit)) return null;
       return why(after) ?? `It was not ${WENT[way]}: the log of the task says why.`;
     } catch (err) {
-      return err instanceof Error ? err.message : String(err);
+      return reason(err);
     }
   }
 }
