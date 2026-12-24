@@ -95,6 +95,34 @@ if (args[0] === 'auth') {
     }
   }
 }
+// One question without a chat. scenario.alone: { answer, unknown?, fails?, waits? }. Without one of the switches it answers as the real CLI
+// could: with a tool, a hook, a server or the user's own words in it, and with a session kept.
+if (scenario.alone) {
+  let stdin = '';
+  for await (const chunk of process.stdin.setEncoding('utf8')) stdin += chunk;
+  const { answer, unknown, fails, waits } = scenario.alone;
+  record({ kind: 'alone', stdin, cwd: process.cwd(), files: fs.readdirSync('.') });
+  if (args.includes(unknown)) {
+    process.stderr.write(`error: unknown option '${unknown}'\n`);
+    process.exit(1);
+  }
+  if (waits) await new Promise(() => setInterval(() => {}, 1_000));
+  const after = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const around = [
+    after('--tools') !== '' && 'ran a tool',
+    !args.includes('--safe-mode') && 'a hook, a plugin and CLAUDE.md had a word',
+    !args.includes('--strict-mcp-config') && 'the servers of the user are there',
+    args.includes('--mcp-config') && 'a server is there',
+    !args.includes('--disable-slash-commands') && 'the skills of the user are there',
+    !args.includes('--no-chrome') && 'the browser of the user is there',
+    !args.includes('--no-session-persistence') && 'a session was kept',
+    !after('--system-prompt') && 'the CLI told its model who it is',
+  ].filter(Boolean);
+  const usage = { input_tokens: 2, cache_creation_input_tokens: 8298, cache_read_input_tokens: 0, output_tokens: 500 };
+  const result = fails ?? (around.length ? around.join(', ') : answer);
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: !!fails, num_turns: 1, result, total_cost_usd: 0.04, usage }));
+  process.exit(fails ? 1 : 0);
+}
 if (args.includes('--output-format') && args[args.indexOf('--output-format') + 1] === 'json') {
   let stdin = '';
   process.stdin.setEncoding('utf8');
