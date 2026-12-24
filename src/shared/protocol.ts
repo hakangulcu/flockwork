@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 67;
+export const PROTOCOL_VERSION = 68;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -296,6 +296,10 @@ export interface Task {
   // The pull request of its branch when GitHub last answered: the open one, or the one that brought all of it into the base. Null
   // or missing: none, or not asked yet.
   pull?: PullRequest | null;
+  // What GitHub said last of that pull request while it is open, in short. Not kept on disk. Missing: it has not said anything yet.
+  pullNews?: PullNews;
+  // When the user gave the implementer a comment of it, by the words of it (wordsKey in pull-words.ts).
+  pullGiven?: Record<string, IsoTime>;
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -321,6 +325,71 @@ export interface PullState {
   sure: boolean; // GitHub answered, in the last minute
   plan: (PullPlan & { title: string; text: string }) | null; // there is none and the app can open one, with these words to begin with
   why: string | null; // why the app cannot, where the user can do something about it
+  said: PullSaid | null; // of an open one: what GitHub said of it last
+  late: PullLate | null; // it did not answer after that
+}
+
+export interface PullNews {
+  at: IsoTime; // when GitHub said it
+  // What the user may want to hear of, only while the task's branch is at the commit that GitHub speaks of. of: what it is about.
+  failed: { of: string; count: number; at: IsoTime } | null; // checks
+  asks: { of: string; by: string[]; at: IsoTime } | null; // who asked for changes
+}
+
+export interface PullLate {
+  at: IsoTime; // when it was asked in vain
+  limit?: { until: IsoTime | null }; // GitHub's own limit for the account is used up; null: it is not known for how long
+}
+
+// What GitHub says of an open pull request. The names, authors and texts in it were written by others, on GitHub.
+export interface PullSaid {
+  at: IsoTime;
+  draft: boolean;
+  commit: string; // that the checks are of
+  // Where that commit is, beside the one that was pushed last: the same, before it, or one that is not here.
+  is: 'last' | 'before' | 'elsewhere';
+  checks: PullChecks;
+  reviews: PullReview[]; // the last word of each one who may write there
+  needsReview: boolean; // GitHub waits for a review
+  comments: PullComment[]; // first the ones on lines that nobody resolved, then those on all of it, the newest first
+  more: boolean; // there are more than the app read
+  hidden: ('reviews' | 'comments')[]; // GitHub did not show them, or not all: it is not known that there are none
+}
+
+export interface PullChecks {
+  key: string; // another one when others failed
+  count: number; // the newest run of each; 0: there are none
+  passed: number;
+  skipped: number; // or neutral
+  running: number;
+  cancelled: number;
+  asks: number; // wait for somebody on GitHub
+  unclear: number; // ended without a result
+  unread: number; // more than the app read; with a count of 0, GitHub did not show them
+  failed: PullCheck[];
+}
+export interface PullCheck {
+  key: string;
+  name: string;
+  page: string; // its address on GitHub, or the one of all checks
+  how: 'failed' | 'late' | 'not started'; // late: it ran out of time
+}
+
+export interface PullReview {
+  by: string;
+  is: 'approved' | 'changes';
+  before: boolean; // given for an older commit
+}
+
+// A comment with the answers below it.
+export interface PullComment {
+  key: string; // another one when a word of it or its place changes
+  page: string; // its address on GitHub
+  file: string | null; // null: on the whole pull request
+  line: number | null;
+  outdated: boolean; // the line is one of an older version
+  said: { by: string; text: string }[];
+  more: number; // answers that the app did not read
 }
 
 // What open_pull ends with. mine: true: it was opened with these words. False: it was open before, and nothing was sent. Null: an
@@ -1249,13 +1318,17 @@ export type WindowCommandBody =
   | { type: 'get_merge_diff'; taskId: Id; at: MergeCommits; path: string }
   // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
   // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
-  | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number } }
+  // part: a check or a comment of its pull request, by its key; only with 'github'.
+  | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number }; part?: string }
   | { type: 'get_link'; taskId: Id } // the page that open_in 'github' opens, also of a done task. Reply data: string or null
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
   | { type: 'get_pull'; taskId: Id }
   // Only the user gives it, in the window. Refused when something is not as the plan says any more. One that is open or merged
   // already is the answer, and no second one is opened. Reply data: PullOpened.
   | { type: 'open_pull'; taskId: Id; plan: PullPlan; title: string; text: string }
+  // Only the user gives it, in the window: a message from him to the task's implementer with what he chose, by the keys of PullSaid.
+  // Refused when that is not what GitHub says any more. checks: PullChecks.key, all that failed.
+  | { type: 'give_pull'; taskId: Id; chatId: Id; checks: string | null; comments: string[] }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree

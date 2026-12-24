@@ -1,5 +1,5 @@
 // What the app noticed and nobody asked him about: a task that is busy without progress, two at the same files, agents that went
-// silent, and what Night mode did. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
+// silent, what Night mode did, and what GitHub says of a pull request. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
 // goes once it is not true any more, or after he opened it. Pure.
 import { nameOf } from '../../shared/says';
 import { cutTo, named } from '../../shared/text';
@@ -62,6 +62,19 @@ function letGo(model: Model): Noticed[] {
     });
 }
 
+// A failed check first: he hears of who asked for changes when he opens the task.
+function onGitHub(model: Model): Noticed[] {
+  if (model.offline) return [];
+  return model.tasks.flatMap((t) => {
+    const { failed, asks } = t.pullNews ?? {};
+    const news = failed ?? asks;
+    if (!news || !t.pull || t.status !== 'open' || t.merged) return [];
+    const says = failed ? `${failed.count === 1 ? '1 check' : `${failed.count} checks`} failed` : `${named(asks!.by)} asked for changes`;
+    const text = (name: string) => `${says}: ${name}`;
+    return [{ key: `pull ${t.id}`, of: [failed?.of, asks?.of].flatMap((x) => x ?? []), text: text(cut(t.name)), whole: text(t.name), small: under(`Pull request #${t.pull.number}`, projectOf(model, t.projectId)), since: news.at, lasts: false, thing: { kind: 'task', id: t.id } }];
+  });
+}
+
 function busy(model: Model): Noticed[] {
   return stalledOf(model).map(({ task, since, why }) => {
     const text = (name: string) => `${name} is busy without progress`;
@@ -93,7 +106,7 @@ function silent(model: Model): Noticed[] {
 // What is kept of a line that he opened.
 export const openedAs = (x: Pick<Noticed, 'key' | 'of'>): string => ['noticed', x.key, ...x.of].join('\n');
 
-// First the lines that show, then the rest, each in the order of the kinds: what Night mode did, what uses up a limit now, what costs him at the
+// First the lines that show, then the rest, each in the order of the kinds: what Night mode did, what waits on GitHub, what uses up a limit now, what costs him at the
 // merge, what often ends by itself. The oldest of each kind has a place before the second one of another.
 export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] {
   const seen = new Map<string, Set<string>[]>();
@@ -103,7 +116,7 @@ export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] 
   }
   const isNew = (x: Noticed) => !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y)));
   const oldest = (of: Noticed[]) => of.sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
-  const kinds = [byNight(model), letGo(model), oldest(busy(model)), oldest(same(model)), oldest(silent(model))].map((of) => of.filter(isNew));
+  const kinds = [byNight(model), letGo(model), oldest(onGitHub(model)), oldest(busy(model)), oldest(same(model)), oldest(silent(model))].map((of) => of.filter(isNew));
   const shown = new Set([...kinds.flatMap((of) => of.slice(0, 1)), ...kinds.flatMap((of) => of.slice(1))].slice(0, NOTICED));
   const all = kinds.flat();
   return [...all.filter((x) => shown.has(x)), ...all.filter((x) => !shown.has(x))];

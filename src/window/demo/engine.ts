@@ -3,6 +3,7 @@
 import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
+import { wordsKey } from '../../shared/pull-words';
 import { heard } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { Findings, lineOf, wordsOf } from '../../shared/search';
@@ -137,7 +138,7 @@ export class DemoEngine implements Connection {
     const t = this.app.tasks.find((k) => k.id === taskId)!;
     const m = this.merge(taskId);
     const words = { title: t.name, text: demoChanges(m.branch).commits.toReversed().map((c) => `- ${c}`).join('\n') };
-    return { pull: t.pull ?? null, sure: true, plan: t.pull || !m.link ? null : { repo: 'demo/app', branch: m.branch, base: t.baseBranch, head: m.at.head, account: 'demo', public: true, ...words }, why: null };
+    return { pull: t.pull ?? null, sure: true, plan: t.pull || !m.link ? null : { repo: 'demo/app', branch: m.branch, base: t.baseBranch, head: m.at.head, account: 'demo', public: true, ...words }, why: null, said: (t.pull && this.data.pulls?.[taskId]) ?? null, late: null };
   }
   private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {
     const next = { ...this.merge(taskId), ...patch };
@@ -461,6 +462,9 @@ export class DemoEngine implements Connection {
       }
       case 'get_pull':
         return this.pull(body.taskId);
+      case 'give_pull':
+        this.emit({ type: 'task', task: { ...this.app.tasks.find((k) => k.id === body.taskId)!, pullGiven: Object.fromEntries(body.comments.map((key) => [wordsKey(key), new Date().toISOString()])) } });
+        return null;
       case 'open_pull': {
         const m = this.merge(body.taskId);
         const t = this.app.tasks.find((k) => k.id === body.taskId)!;

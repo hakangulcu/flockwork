@@ -470,6 +470,22 @@ describe('what the app noticed', () => {
     expect([cut!.text, cut!.whole]).toEqual([`${'n'.repeat(40)}… and ${'n'.repeat(40)}… both changed price.js`, `${long} and ${long} both changed price.js`]);
   });
 
+  it('names a pull request whose checks failed or where somebody asked for changes, and not again once he opened that task', () => {
+    const [t, ...rest] = s.app!.tasks.filter((x) => x.status === 'open');
+    const failed = { of: 'c1 a', count: 2, at: ago(9) };
+    const asks = { of: 'R1', by: ['mira-k'], at: ago(8) };
+    const lines = (pullNews: object | undefined, opened: string[] = []) =>
+      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, ...pullNews } } : {}) }, ...rest] } }), opened);
+    const [line, ...more] = lines({ failed, asks });
+    expect(more).toEqual([]);
+    expect([line!.text, line!.small.split(' · ')[0], line!.thing, line!.since]).toEqual(['2 checks failed: Short answers', 'Pull request #212', { kind: 'task', id: t!.id }, failed.at]);
+    expect(lines({ asks }).map((x) => x.text)).toEqual(['mira-k asked for changes: Short answers']);
+    expect([lines({}), lines(undefined)]).toEqual([[], []]);
+    const opened = [openedAs(line!)];
+    expect(lines({ asks }, opened)).toEqual([]);
+    expect(lines({ failed: { ...failed, of: 'c2 a' } }, opened)).toHaveLength(1); // of a newer commit
+  });
+
   it('goes by itself once it is not true any more, and says nothing of what is not known', () => {
     const kinds = (x: ClientState, offline = false) => noticed(x, [], offline).map((n) => n.key.split(' ')[0]);
     expect(kinds(s)).toEqual(['busy', 'same', 'silent', 'same']);

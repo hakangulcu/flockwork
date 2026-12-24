@@ -328,7 +328,7 @@ function Said({ model, m, fold }: { model: Model; m: Message; fold: number }) {
       <Long key={m.id} id={'m:' + m.id} height={fold}>
         {m.from === 'user' ? <div className="txt">{m.text}</div> : <Markdown text={m.text} />}
       </Long>
-      {m.readOutside && <p className="note">{outsideSaid(m.readOutside)}</p>}
+      {m.readOutside && <p className="note">{m.from === 'user' ? `With text from outside in it: ${m.readOutside.what}.` : outsideSaid(m.readOutside)}</p>}
     </section>
   );
 }

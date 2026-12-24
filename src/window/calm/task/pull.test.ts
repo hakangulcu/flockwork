@@ -18,7 +18,7 @@ afterAll(async () => {
 });
 
 const plan = { repo: 'me/app', branch: 'task/a', base: 'main', head: 'h1', account: 'me', public: true, title: 'T', text: '' };
-const none: PullState = { pull: null, sure: true, plan, why: null };
+const none: PullState = { pull: null, sure: true, plan, why: null, said: null, late: null };
 let says: { get_pull: () => PullState | Promise<PullState>; open_pull: () => PullState };
 let now: Pulling;
 const run = async ({ type }: { type: string }) => says[type as keyof typeof says]();
