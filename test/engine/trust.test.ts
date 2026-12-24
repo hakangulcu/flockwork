@@ -18,11 +18,11 @@ import { StartScreen } from '../../src/engine/adapters/start-screen.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
 import { reaches } from '../../src/engine/trust.js';
-import { abortMerge, mergeState, pushTask, seeRemote, unsureSubmodules } from '../../src/engine/merge.js';
+import { abortMerge, foresee, mergeState, pushTask, seeRemote, unsureSubmodules } from '../../src/engine/merge.js';
 import { readCopy } from '../../src/engine/overlap.js';
 import { lastChange } from '../../src/engine/tally.js';
 import { readCode } from '../../src/engine/handover-facts.js';
-import { finishWorktree, gitWorksOnlyWhere, makeWorktree } from '../../src/engine/worktrees.js';
+import { finishWorktree, gitWorksOnlyWhere, landed, makeWorktree } from '../../src/engine/worktrees.js';
 import { forge, git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
@@ -859,6 +859,41 @@ it('no look at a trusted project goes into an embedded repository, and what is n
     expect((await mergeState(t)).conflicts).toEqual(['README.md']);
     await abortMerge(w.path);
     expect([(await mergeState(t)).unfinished, evil.ran()]).toEqual([false, []]);
+  } finally {
+    over();
+  }
+});
+
+it('to see how two commits go together git asks no remote of an embedded repository, and still brings what a partial clone of the project lacks', async () => {
+  const dir = realpathSync(tempDir());
+  const { repo, origin } = makeRepo(dir);
+  const partial = path.join(dir, 'partial');
+  const of = (repoPath: string) => ({ id: 'p', name: 'P', repoPath, baseBranch: 'main', setupCommand: null, copyFiles: [], trusted: { at: '', folder: repoPath } });
+  const over = gitWorksOnlyWhere((folder) => [repo, partial].some((r) => existsSync(r) && reaches(of(r), folder, path.join(dir, 'home'))));
+  try {
+    const text = (first: string, last: string) => [first, ...'abcdefgh', last, ''].join('\n');
+    const on = (branch: string, vendor: string | null, file: string) => {
+      git(repo, 'checkout', '--quiet', '-B', branch, 'main');
+      writeFileSync(path.join(repo, 'long.txt'), file);
+      git(repo, 'add', 'long.txt');
+      if (vendor) git(repo, 'update-index', '--add', '--cacheinfo', `160000,${vendor.repeat(40)},vendor`);
+      git(repo, 'commit', '--quiet', '-m', branch);
+    };
+    on('main', null, text('1', '9'));
+    on('ours', null, text('one', '9'));
+    on('theirs', null, text('1', 'nine'));
+    git(repo, 'push', '--quiet', 'origin', 'ours', 'theirs');
+    for (const key of ['uploadpack.allowFilter', 'uploadpack.allowAnySHA1InWant']) git(origin, 'config', key, 'true');
+    clone(`file://${origin}`, partial, '--filter=blob:none', '--no-checkout');
+    const [mine, its] = ['ours', 'theirs'].map((b) => git(repo, 'rev-parse', b)) as [string, string];
+    expect(await foresee(partial, mine, its, 30_000)).toMatchObject({ tree: expect.any(String), conflicts: [], error: '' });
+
+    on('main', '1', text('1', '9'));
+    on('ours', '2', text('one', '9'));
+    on('theirs', '3', text('1', 'nine'));
+    const evil = makeHostile(clone(origin, path.join(repo, 'vendor')));
+    expect([(await foresee(repo, 'ours', 'theirs', 30_000)).conflicts, evil.ran()]).toEqual([['vendor'], []]);
+    expect([await landed(repo, 'theirs', 'ours'), evil.ran()]).toEqual([false, []]);
   } finally {
     over();
   }

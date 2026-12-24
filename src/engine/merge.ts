@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
-import { onlyHere, outOfReach } from './within-reach.js';
+import { mergesWith, onlyHere, outOfReach } from './within-reach.js';
 import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 import { hasSubmoduleCommit, onlyCopy } from './submodules.js';
 import { githubRepo, type CommitWords, type Pushed } from './github.js';
@@ -43,7 +43,7 @@ export const holds = async (repo: string, ref: string, commit: string) => (await
 // git could not say (one before 2.38 cannot).
 export async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
   // The attributes (merge=union and the like) of `ours`, as in a merge on it, whatever is checked out in `repo`.
-  const env = { ...where, GIT_ATTR_SOURCE: ours };
+  const env = { ...(await mergesWith(repo, ours, { limitMs, signal })), ...where, GIT_ATTR_SOURCE: ours };
   const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs], { limitMs, signal, env });
   const [tree, ...conflicts] = names(r.raw);
   if (!tree || !/^[0-9a-f]{40,}$/.test(tree)) return { tree: null, conflicts: [], error: r.err || 'it did not say why' };

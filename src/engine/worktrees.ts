@@ -15,7 +15,7 @@ import { gitFolderAt } from './linked.js';
 import { readPlain } from './plain-file.js';
 import { runShell, type ShellRun } from './shell.js';
 import { submoduleWork } from './submodules.js';
-import { lookInto, onlyHere } from './within-reach.js';
+import { lookInto, mergesWith, onlyHere } from './within-reach.js';
 import { killTree } from './adapters/common.js';
 
 // How long a git command may take. write: whatever fills, checks or empties a worktree, with the hooks and filters (LFS) it runs.
@@ -77,7 +77,7 @@ export function gitWorksOnlyWhere(trusted: (folder: string) => boolean): () => v
   return () => void trusting.delete(trusted);
 }
 const READS = ['--version', 'check-ref-format', 'rev-parse', 'symbolic-ref', 'for-each-ref', 'remote', 'config --get', 'worktree list'].map((r) => r.split(' '));
-const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
+export const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
 
 export const mayWork = (folder: string): boolean => !guarded || [...trusting].some((t) => t(folder));
 
@@ -910,6 +910,7 @@ export async function landed(repo: string, head: string, base: string, limitMs =
   const drivers = (await git(repo, ['config', '-z', '--name-only', '--get-regexp', '^merge\\..*\\.driver$'])).out.split('\0').filter(Boolean);
   const merge = [...drivers.flatMap((d) => ['-c', `${d}=false`]), 'merge-tree', '--write-tree', '--no-messages'];
   const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', fork, head], { limitMs, signal })).raw.split('\0').filter(Boolean);
+  const env = await mergesWith(repo, head, { limitMs, signal });
   const commits = ['log', '--first-parent', '--no-show-signature', '--format=%H %T'];
   const now = await git(repo, [...commits, '-n1', '--end-of-options', base]);
   // The commits of the base since then that touched the same files; the newest 200 are enough to look at.
@@ -919,7 +920,7 @@ export async function landed(repo: string, head: string, base: string, limitMs =
     const [commit, tree] = line.split(' ');
     if (!commit || !tree) continue;
     signal?.throwIfAborted();
-    const merged = await git(repo, [...merge, commit, head], { limitMs, signal });
+    const merged = await git(repo, [...merge, commit, head], { limitMs, signal, env });
     if (merged.ok && merged.out === tree) return true;
   }
   signal?.throwIfAborted();

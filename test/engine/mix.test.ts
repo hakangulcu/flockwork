@@ -530,12 +530,19 @@ it('stays out of a repository of its own in the folder, and names it before it t
   const { folder } = await move('Dark mode', true);
   const vendor = path.join(folder!, 'vendor');
   git(folder!, 'clone', '-q', h.origin, 'vendor');
+  git(vendor, 'commit', '-q', '--allow-empty', '-m', 'its own');
+  const [its1, its0] = ['HEAD', 'HEAD^'].map((c) => git(vendor, 'rev-parse', c));
+  const lies = (its: string) => write(vendor, { '.git/HEAD': `${its}\n` });
+  lies(its0!);
   const evil = makeHostile(vendor);
   write(vendor, { 'README.md': readFileSync(path.join(vendor, 'README.md'), 'utf8').replace(/^./, 'Z') }); // of the same size: git has to read it
   expect([(await look()).changed, evil.ran()]).toEqual([[], []]);
   git(h.repo, 'config', 'submodule.recurse', 'true');
   write(folder!, { 'cart.tsx': 'other\n' });
-  expect([(await mix({ type: 'put_back_mix', files: ['cart.tsx'] })).changed, evil.ran()]).toEqual([[], []]);
+  lies(its1!); // that is a change of the project's own files, and stays with the user
+  expect((await look()).changed).toEqual(['cart.tsx', 'vendor']);
+  expect([(await mix({ type: 'put_back_mix', files: ['cart.tsx', 'vendor'] })).changed, evil.ran()]).toEqual([['vendor'], []]);
+  lies(its0!);
   expect([on(await move('Charts', true)), evil.ran()]).toEqual([['Dark mode', 'Charts'], []]);
 
   const { loses } = await mix({ type: 'remove_mix' });
