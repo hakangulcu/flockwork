@@ -12,6 +12,7 @@ import { isStray, type PressAt } from '../../../allowGuard';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
+import { isLate, isLong, useInFront, useLooks, type Looked } from '../../../state/looks';
 import { BUNCH, carry, type Arranged, type Held } from '../hands/places';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
@@ -26,7 +27,7 @@ import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { recountRows } from './rows';
 import { font, forget } from './text';
-import { buttonsOn, calls, failedOnes, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -69,9 +70,17 @@ const BEAT = 15_000; // ages go on by themselves
 const WHEEL = 0.01;
 const placesOf = (m: Model): string => JSON.stringify([...m.places]);
 
-// Another project is another map.
+// Another project is another map, and so is the same one when it opens anew: nothing of the old one is left in it. Within half an
+// hour a project comes back in the order in which he left it.
+type Maps = Map<Id, { m: Model; looked: Looked }>;
 export const Wings = memo(function Wings(props: WingsProps) {
-  return <OneMap key={props.project} {...props} />;
+  const maps = useRef<Maps>(new Map());
+  const [turn, setTurn] = useState(0);
+  const onAnew = useCallback((project: Id) => {
+    maps.current.delete(project);
+    setTurn((n) => n + 1);
+  }, []);
+  return <OneMap key={`${turn} ${props.project}`} {...props} maps={maps.current} onAnew={onAnew} />;
 });
 
 // A task has no place of its own: its lead is lit, with all it is joined to.
@@ -109,7 +118,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -132,6 +141,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const behind = useRef(isBehind);
   behind.current = isBehind;
   const wasBehind = useRef(isBehind);
+  const shows = useInFront(project);
+  const [looked] = useState<Looked>(() => ({ at: Date.now() }));
 
   /* ---------- the picture ---------- */
 
@@ -233,7 +244,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       g.font = f;
       return g.measureText(s).width;
     };
-    model.current ??= newModel(valuesOf((n) => css.getPropertyValue(n)), measure, Date.now());
+    if (!model.current) {
+      const m = (model.current = newModel(valuesOf((n) => css.getPropertyValue(n)), measure, Date.now()));
+      const was = maps.get(project);
+      if (was && !isLong(was.looked)) asLeft(m, was.m);
+      maps.set(project, { m, looked });
+    }
     const paintAll = () => {
       colours.current = coloursOf(root.current!);
       wake();
@@ -265,7 +281,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       cancelAnimationFrame(run.current.frame);
       run.current.frame = 0;
     };
-  }, [wake]);
+  }, [wake]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- who is there, and what just happened ---------- */
 
@@ -287,12 +303,25 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     wake();
   }, [here, offline, keeps, arranged, wake]);
   useLayoutEffect(take, [take]);
+  // It opens anew only when something would stand elsewhere then: else zoom and place stay too.
+  const anew = () => {
+    if (!offline && isPast(model.current!, { ...here, offline, keeps, arranged }, Date.now())) onAnew(project);
+  };
+  // Out of sight nothing moves under him, so there it does not matter whether somebody asks.
+  useLooks(looked, shows, () => {
+    const m = model.current!;
+    if (!m.held && !m.naming) anew();
+  });
+  const beat = useRef(() => {});
+  beat.current = () => {
+    if (document.hidden || behind.current) return;
+    take();
+    if (shows && isLate(looked, isBusy(model.current!))) anew();
+  };
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (!document.hidden && !behind.current) take();
-    }, BEAT);
+    const timer = setInterval(() => beat.current(), BEAT);
     return () => clearInterval(timer);
-  }, [take]);
+  }, []);
   useLayoutEffect(() => {
     if (wasBehind.current && !isBehind) take();
     wasBehind.current = isBehind;

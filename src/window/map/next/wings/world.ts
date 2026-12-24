@@ -1,9 +1,9 @@
 // Who is on the map: from the state of the app to chats, agents and talks. Whoever was there stays the same object and keeps his
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { IN_CLAUDE_APP, STILL_READING } from '../../../model';
-import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
+import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
-import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, one, wide } from './model';
+import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
@@ -27,8 +27,10 @@ const FEW = 9; // up to so many agents stand on one side
 const MANY = 12; // from here on a chat has many: one line for each, and a list of what came out
 const MARKS = 90; // of those that ended: more are only counted
 const BRIEF = 20; // letters of a name
-const RECENT = 3 * 60 * MIN; // work where nothing went on for longer is older
-const WORKS = 8; // pieces of work at rest that still stand there
+const RECENT = 6 * 60 * MIN; // work where nothing went on for longer is older
+const FRESH = 60 * MIN; // and never one where something went on since then
+const WORKS = 8; // pieces of work: with so many on the map one at rest is older too
+const FEW_LED = 6; // up to so many that a chat leads stand in the order of their start: so one reads how the work went
 export const AGAIN = 'It is open again. Write to it to go on.'; // the words of Home after Restart
 const NOISE = /^(Runs a command|Wait on|[A-Z][a-z]+[A-Z]\w+|Reads \S+\.(png|jpg))$/;
 
@@ -186,10 +188,11 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   // Work of long ago is older. Who stands there already stays.
   const all = works(app, project);
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
-  const older = new Set(rests.filter((w, i) => i >= WORKS - busy || (busy + i > 0 && now - Date.parse(w.lastAt) > RECENT)));
+  const rested = (w: Work) => now - Date.parse(w.lastAt);
+  const older = new Set(rests.filter((w, i) => busy + i > 0 && rested(w) > FRESH && (rested(w) > RECENT || busy + i >= WORKS)));
   const here = all.filter((w) => !older.has(w));
   m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '' })));
 
@@ -315,24 +318,45 @@ export function buttonsOn(m: Model, now: ReadonlyMap<Id, string>): void {
   }
 }
 
-// His chats: who leads most stands in the middle (4 for each chat, 1 for each agent). Around it, by turns below and above, two who
-// lead others, two who lead nobody, and so on, each by the time of its start. Settled by the first state that knows them
-// and kept while the map is open and one of them is left; who is new comes outermost, on the side with fewer.
-function inOrder(m: Model): void {
+// For how many minutes nothing went on in a piece of work, with all whom that chat leads. -1: one of them is at work or asks him.
+function restedIn(m: Model, c: Chat): number {
+  const its = tree(c);
+  if (its.some((q) => q.works || q.asks !== null)) return -1;
+  return Math.max(0, Math.round((m.now - Math.max(...its.flatMap((q) => [q.last, ...q.agents.map((a) => a.end ?? 0)]))) / MIN));
+}
+// The later something went on in it, the nearer to the middle it stands. Those at work or asking are equal: who leads most of them
+// stands in the middle (4 for each chat, 1 for each agent), around it, by turns below and above, two who lead others, two who lead
+// nobody, and so on, each by the time of its start. Around them those at rest, the latest first.
+function byUse(m: Model, all: readonly Chat[]): Chat[] {
   const leads = (c: Chat) => c.kids.length * 4 + c.agents.length + c.past.length;
+  const rested = new Map(all.map((c) => [c, restedIn(m, c)]));
+  const born = [...all].sort((a, b) => a.born - b.born);
+  const now = born.filter((c) => rested.get(c)! < 0);
+  const most = now.reduce<Chat | null>((a, b) => (leads(b) > (a ? leads(a) : 0) ? b : a), null);
+  const row = now.length < 3 || !most ? now : [most];
+  const put = (c: Chat) => (row.length % 2 ? row.push(c) : row.unshift(c));
+  if (row !== now) {
+    const [some, none] = [true, false].map((x) => now.filter((c) => c !== most && c.kids.length > 0 === x)) as [Chat[], Chat[]];
+    for (let n = 0; some.length || none.length; n++) for (const c of (n % 2 ? none : some).splice(0, 2)) put(c);
+  }
+  born.filter((c) => rested.get(c)! >= 0).sort((a, b) => rested.get(a)! - rested.get(b)! || leads(b) - leads(a)).forEach(put);
+  return row;
+}
+
+// His chats, and those that each chat leads. Settled by the first state that knows them and kept while the map is open and one of
+// them is left; who is new comes outermost, on the side with fewer, and among those that a chat leads last.
+function inOrder(m: Model): void {
+  for (const c of m.chats) {
+    const was = m.led.get(c.id) ?? (c.kids.length > FEW_LED ? byUse(m, c.kids) : c.kids).map((k) => k.id);
+    const ids = [...was, ...c.kids.map((k) => k.id).filter((id) => !was.includes(id))];
+    m.led.set(c.id, ids);
+    c.kids.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  }
   const born = [...m.roots].sort((a, b) => a.born - b.born);
   const all = new Map(m.roots.map((c) => [c.id, c]));
   if (!m.mid || !m.order.some((id) => all.has(id))) {
-    const most = born.reduce<Chat | null>((a, b) => (leads(b) > (a ? leads(a) : 0) ? b : a), null);
-    m.roots = born;
-    if (born.length < 3 || !most) m.mid = born.length ? { id: born[(born.length - 1) >> 1]!.id, y: 0 } : null;
-    else {
-      const [some, none] = [true, false].map((x) => born.filter((c) => c !== most && c.kids.length > 0 === x)) as [Chat[], Chat[]];
-      const row = [most];
-      for (let n = 0; some.length || none.length; n++) for (const c of (n % 2 ? none : some).splice(0, 2)) row.length % 2 ? row.push(c) : row.unshift(c);
-      m.roots = row;
-      m.mid = { id: most.id, y: 0 };
-    }
+    m.roots = byUse(m, born);
+    m.mid = born.length ? { id: m.roots[(born.length - 1) >> 1]!.id, y: 0 } : null;
   } else {
     // Did the one in the middle go, then the next one above it in the column holds its place, else one below, until it comes back.
     if (m.mid.instead && all.has(m.mid.instead.id)) m.mid = m.mid.instead;
@@ -354,6 +378,20 @@ function inOrder(m: Model): void {
   }
   m.order = m.roots.map((c) => c.id);
 }
+
+// He went to another project and comes back: all stand in the order in which he left them.
+export function asLeft(m: Model, was: Model): void {
+  [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id))];
+}
+// Whether a map that opens now would show other chats, or the same ones in another order.
+export function isPast(m: Model, input: Input, at: number): boolean {
+  const now = newModel(m.v, m.measure, at);
+  sync(now, input, at);
+  const rows = (all: readonly Chat[]): unknown[] => all.map((c) => [c.id, rows(c.kids)]);
+  return JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
+}
+// Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group.
+export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || m.chats.some((c) => c.asks !== null);
 
 const OPENS = 1500; // ms in which it is still opening: what comes later has no movement
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.

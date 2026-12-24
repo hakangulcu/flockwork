@@ -37,6 +37,7 @@ import { countOf } from './counts';
 import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
+import { InFront } from './state/looks';
 import { preview } from './markdown';
 import { askBefore, inTurn, passedOn, type Asked, type TrustAsk } from './trust';
 import { TrustDialog } from './components/Trust';
@@ -1254,7 +1255,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     <>
       <Behind value={small}>
         <div className="whole" inert={small} data-held={held || undefined} style={small || held ? wholeSize.current : undefined} ref={wholeBox}>
-          {is}
+          <InFront value={small || settings || trailOf || fullChat ? null : page === 'home' ? 'home' : shown}>{is}</InFront>
         </div>
       </Behind>
       {front}
