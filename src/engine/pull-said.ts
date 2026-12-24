@@ -11,7 +11,7 @@ import { quoteMarkers } from './letters.js';
 /* ---------- the question ---------- */
 
 const PART = `fragment P on PullRequest{
-  number state isDraft headRefName headRepository{nameWithOwner} reviewDecision
+  number state isDraft headRefName reviewDecision
   latestOpinionatedReviews(first:20,writersOnly:true){nodes{id state author{login} submittedAt commit{oid}}}
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount nodes{__typename
     ... on CheckRun{name status conclusion detailsUrl startedAt completedAt checkSuite{app{name} workflowRun{event workflow{name}}}}
@@ -29,7 +29,6 @@ const AT_ONCE = 20; // pull requests in one question: its answer stays small eno
 export interface Answer {
   at: IsoTime;
   open: boolean;
-  repo: string; // of its branch
   branch: string;
   draft: boolean;
   commit: string;
@@ -133,7 +132,6 @@ export function answerOf(p: any, repo: string, at: IsoTime): Answer {
   return {
     at,
     open: p.state === 'OPEN',
-    repo: text(p.headRepository?.nameWithOwner),
     branch: text(p.headRefName),
     draft: !!p.isDraft,
     commit: text(last?.oid),

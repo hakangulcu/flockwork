@@ -287,8 +287,10 @@ it('asks once for all tasks of a repository, with the look at the remote and not
 
 it('keeps the last answer with its time when GitHub does not answer, and waits when its limit is used up', async () => {
   const w = await reviewed();
-  w.change({ resetAt: '2100-01-01T00:00:00Z' });
-  const { said } = await w.pull();
+  // This time the repository is a fork, and the pull request is open in the one that it came from.
+  w.change({ resetAt: '2100-01-01T00:00:00Z', pulls: [{ ...w.pr, repo: 'up/app' }] });
+  const { said, pull } = await w.pull();
+  expect([pull, said?.comments.length]).toEqual([{ repo: 'up/app', number: 4 }, 1]);
   w.later(61_000);
   w.change({ ways: ['silent'] });
   const late = await w.pull();

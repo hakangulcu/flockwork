@@ -48,7 +48,7 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
     if (!p) errors.push({ type: 'NOT_FOUND', path: ['repository', name], message: `Could not resolve to a PullRequest with the number of ${number}.` });
     const commit = { oid: p?.oid ?? branch(`refs/heads/${p?.head}`), statusCheckRollup: p?.checks ? { contexts: { totalCount: p.checks.length, nodes: p.checks } } : null };
     repository[name] = p
-      ? { number: p.number, state: p.state ?? 'OPEN', isDraft: false, headRefName: p.head, headRepository: { nameWithOwner: p.from }, reviewDecision: null, latestOpinionatedReviews: none, commits: { nodes: [{ commit }] }, reviewThreads: none, reviews: none, comments: none, ...p.said }
+      ? { number: p.number, state: p.state ?? 'OPEN', isDraft: false, headRefName: p.head, reviewDecision: null, latestOpinionatedReviews: none, commits: { nodes: [{ commit }] }, reviewThreads: none, reviews: none, comments: none, ...p.said }
       : null;
   }
   end({ data: { repository, rateLimit: { remaining: 4990, resetAt: hub.resetAt ?? null } }, ...(errors.length ? { errors } : {}) }, errors.map((e) => `gh: ${e.message}\n`).join(''));

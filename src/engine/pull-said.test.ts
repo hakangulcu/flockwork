@@ -11,7 +11,7 @@ const run = (name: string, conclusion: string | null, x: { workflow?: string; ev
 });
 const status = (context: string, state: string, targetUrl: string | null = null) => ({ __typename: 'StatusContext', context, state, targetUrl, createdAt: time() });
 const pull = (checks: unknown[] | null, x: object = {}) => ({
-  number: 7, state: 'OPEN', isDraft: false, headRefName: 'task/a', headRepository: { nameWithOwner: 'me/app' }, reviewDecision: null,
+  number: 7, state: 'OPEN', isDraft: false, headRefName: 'task/a', reviewDecision: null,
   commits: { nodes: [{ commit: { oid: 'c1', statusCheckRollup: checks && { contexts: { totalCount: checks.length, nodes: checks } } } }] }, ...x,
 });
 const read = (checks: unknown[] | null, x?: object) => answerOf(pull(checks, x), 'me/app', AT);

@@ -7834,8 +7834,9 @@ export class Engine {
     return { pull, sure: !late, plan: null, why, said: { at: answer.at, draft, commit, is, checks, reviews: reviews.map(({ by, is, before }) => ({ by, is, before })), needsReview, comments, more }, late };
   }
 
-  private isOf(task: Task, { open, branch, repo }: Answer): boolean {
-    return open && branch === task.branch && repo.toLowerCase() === task.pull?.repo.toLowerCase();
+  // Pulls found it by the branch and its repository. The branch can get another name on GitHub since.
+  private isOf(task: Task, { open, branch }: Answer): boolean {
+    return open && branch === task.branch;
   }
 
   // One question for all open tasks with a pull request in this repository, and the window hears what is new.
