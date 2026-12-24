@@ -158,7 +158,7 @@ interface Ready {
 
 const isPart = (v: unknown): v is Part => isMap(v) && [v.taskId, v.name, v.branch, v.commit].every(isText);
 
-const NOT_THERE = 'There is no mix yet: switch a task on first.';
+const NOT_THERE = 'There is no folder yet: switch a task on first.';
 
 export class Mixes {
   private readonly mixes = new Map<Id, Mix>();
@@ -281,6 +281,8 @@ export class Mixes {
       const ready = await this.ready(project, mix);
       const parts = mix.folder.parts.filter((p) => ready.some((r) => r.part.taskId === p.taskId));
       if (!parts.length) throw new Error('No task is on.');
+      const [gone] = await this.goneFrom(project, mix, ready);
+      if (gone) throw new Error(`The work of ${quoted(gone)}, which is closed, still lies in the folder, so nothing was merged. Update first, and look at it again.`);
       const { way, base } = mix.state;
       const { baseRef } = await baseOf(project);
       let at = await this.newestBase(project, mix);
@@ -350,7 +352,7 @@ export class Mixes {
 
   private command(project: Project, doing: MixDoing, run: (mix: Mix) => Promise<void>): Promise<MixState> {
     const mix = this.of(project.id);
-    if (mix.state.doing) return Promise.reject(new Error('The app is still at work on this mix. Try again in a moment.'));
+    if (mix.state.doing) return Promise.reject(new Error('The app is still at work on the folder. Try again in a moment.'));
     mix.state = { ...mix.state, doing };
     return this.next(mix, () =>
       this.deps.inRepo(project, async () => {
@@ -449,7 +451,7 @@ export class Mixes {
     mix.next = null;
     if (own.branch === null && own.head === f.commit) return null;
     const is = own.branch ? `The branch ${own.branch}` : `Another commit (${own.head.slice(0, 7)})`;
-    return `${is} is checked out in the folder. Keep what you need of it${own.branch ? '' : ` on a branch (\`git branch <name> ${own.head.slice(0, 7)}\`)`}, then take the mix away and switch the tasks on again.`;
+    return `${is} is checked out in the folder. Keep what you need of it${own.branch ? '' : ` on a branch (\`git branch <name> ${own.head.slice(0, 7)}\`)`}, then take the folder away and switch the tasks on again.`;
   }
 
   private assertAsLeft(mix: Mix, problem: string | null): void {
@@ -467,8 +469,7 @@ export class Mixes {
     if (!newest) problem ??= `There is no branch ${base} here. Bring it back first.`;
     const lies = mix.folder?.parts ?? [];
     const tasks = ready.map((r) => this.stateOf(r, lies.find((p) => p.taskId === r.part.taskId), base, mix));
-    const gone: Part[] = [];
-    for (const p of lies) if (!ready.some((r) => r.part.taskId === p.taskId) && newest && !(await hasLanded(project.repoPath, { head: p.commit, base: newest }))) gone.push(p);
+    const gone = await this.goneFrom(project, mix, ready);
     if (mix.folder && !problem && !gone.length && newest !== mix.folder.base) await this.followBase(project, mix, newest, ready);
     Object.assign(mix.state, {
       at: this.deps.now(),
@@ -483,6 +484,14 @@ export class Mixes {
     });
     this.changed(mix);
     return mix.state;
+  }
+
+  // What lies in the folder of tasks that left the list, and is not in the base either.
+  private async goneFrom(project: Project, mix: Mix, ready: readonly Ready[]): Promise<Part[]> {
+    const base = await commitOf(project.repoPath, (await baseOf(project)).baseRef);
+    const gone: Part[] = [];
+    for (const p of mix.folder?.parts ?? []) if (!ready.some((r) => r.part.taskId === p.taskId) && base && !(await hasLanded(project.repoPath, { head: p.commit, base }))) gone.push(p);
+    return gone;
   }
 
   private stateOf({ task, part, state }: Ready, lies: Part | undefined, base: string, mix: Mix): MixTask {
@@ -602,7 +611,7 @@ export class Mixes {
   private async takeAway(project: Project, mix: Mix, agreed: readonly string[]): Promise<boolean> {
     const f = mix.folder;
     if (!f) return true;
-    await this.endSetup(mix, 'the mix was taken away.');
+    await this.endSetup(mix, 'the folder was taken away.');
     const problem = await this.problem(project, mix);
     if (!mix.folder) return true; // it was gone already
     const own = (await listWorktrees(project.repoPath)).find((w) => w.path === real(f.path));

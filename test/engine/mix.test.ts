@@ -249,6 +249,7 @@ it('is as it was after a restart, says what a closed task left in it, and goes w
   await h.cmd({ type: 'finish_task', taskId: tasks.get('B')!, anyway: true });
   const closed = await h.waitFor(() => h.engine.snapshot().mixes![0]!.gone.length && h.engine.snapshot().mixes![0]!, 'it hears of the closed task');
   expect(closed).toMatchObject({ commit: was.commit, tasks: [{ taskId: tasks.get('A'), on: true }], gone: [{ taskId: tasks.get('B'), name: 'B' }] });
+  await expect(mix({ type: 'merge_mix', commit: was.commit! })).rejects.toThrow('The work of "B", which is closed, still lies in the folder');
   const without = await mix({ type: 'update_mix' });
   expect([without.gone, read(without, 'a.txt'), read(without, 'b.txt')]).toEqual([[], 'a\n', null]);
 
