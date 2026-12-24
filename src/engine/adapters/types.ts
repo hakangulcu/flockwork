@@ -93,6 +93,8 @@ export interface StartOptions {
   // Every chat but a task's coder reads only: its edit tools are off (plan rule 1), in its subagents too. Shell commands
   // stay allowed.
   readOnly: boolean;
+  // Folders of the user's in which its edit tools change nothing (mix.ts). Only Claude's CLI refuses it by itself.
+  noEdits?: string[];
   // What the company's rules forbid, for the CLI to refuse by itself: git push, or Auto chosen on its own screen.
   forbids?: { push?: true; auto?: true };
   // Codex: folders that this chat may not read, as its sandbox lets it read the whole disk otherwise (codex-gate.ts).

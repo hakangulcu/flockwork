@@ -78,6 +78,7 @@ export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFi
   const disallowed = [
     ...(options.readOnly ? READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit') : []),
     ...(options.forbids?.push ? ['Bash(git push:*)', 'Bash(gh pr create:*)'] : []),
+    ...(options.noEdits ?? []).map((folder) => `Edit(/${folder}/**)`), // two slashes in front: from the root of the disk
   ];
   if (disallowed.length) args.push('--disallowedTools', disallowed.join(','));
   if (options.effort) args.push('--effort', options.effort);
