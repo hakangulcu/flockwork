@@ -40,6 +40,15 @@ const Count = ({ n }: { n: number }) => (
   </span>
 );
 
+// lost: it was hidden, and is gone.
+export type SideIs = 'shown' | 'hidden' | 'none' | 'lost';
+const SIDE_SAYS: Record<SideIs, string> = {
+  shown: 'Hide the side (⇧⌘B)',
+  hidden: 'Show the side again (⇧⌘B)',
+  none: 'Nothing is open at the right',
+  lost: 'What was open at the right is not there any more',
+};
+
 export function TopBar(props: {
   at: string | null; // 'home', 'all' or a project's id; null: a page that belongs to none of them, such as Settings
   projects: readonly ProjectTab[];
@@ -61,6 +70,8 @@ export function TopBar(props: {
   onNight(): void;
   onSettings(): void;
   onSmall?(e: React.MouseEvent): void; // only in the app: a browser keeps its own size
+  side?: SideIs; // what the page has at its right
+  onSide?(): void;
 }) {
   const { at, projects } = props;
   const list = useRef<HTMLDivElement>(null);
@@ -238,6 +249,10 @@ export function TopBar(props: {
         </Button>
         {props.onSmall && <IconButton icon="small" label="Small window" title="Small window (⌘B)" onClick={props.onSmall} />}
         <MenuButton icon="more" label="More" title="Find, Import chats, History, Night mode, Settings" items={more} />
+        {props.side && (
+          // The press leaves the keys where they are: a field at the side has them again when it is back.
+          <IconButton icon="side" label={props.side === 'shown' ? 'Hide the side' : 'Show the side'} title={SIDE_SAYS[props.side]} aria-keyshortcuts="Meta+Shift+B" disabled={props.side === 'none' || props.side === 'lost'} onMouseDown={(e) => e.preventDefault()} onClick={props.onSide} />
+        )}
       </div>
       {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={projectItems(props, menu.id)} />}
     </header>

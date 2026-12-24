@@ -46,7 +46,7 @@ import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { shutMenus } from './escape';
 import { focusBack as keysBack, keepFocus } from './focus';
-import { heldAgain, matchShortcut, turnsWindow, type Shortcut } from './shortcuts';
+import { heldAgain, matchShortcut, turnsSide, turnsWindow, type Shortcut } from './shortcuts';
 import { SmallWait, SmallWindow } from './small/SmallWindow';
 import { Behind, isSmall } from './small/now';
 import { guardPresses, pressedAway, windowCame, type By } from './small/press';
@@ -186,7 +186,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width, (t) => page === 'map' && view !== 'all' && nextMap.current?.focus(t));
-  const openChat = NEXT ? (side.shown?.kind === 'chat' ? side.shown.id : null) : panel === 'chat' ? sel : null;
+  const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // A chat opens on the tab the user chose last, at first on its CLI's screen.
   const [chosenTab, setChosenTab] = useSession<Tab>('chat:tab', 'terminal');
   const [withoutAgents, setWithoutAgents] = useState<Id | null>(null);
@@ -194,7 +194,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [taking, setTaking] = useState(false);
   // Whose agents show, whatever tab is chosen, and which of them; null: all.
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
-  const looking = settings || small || !arrived ? null : openChat; // not while Settings lie over it, nor behind the small window
+  const looking = settings || small || !arrived || side.off ? null : openChat; // not while Settings lie over it or it is hidden, nor behind the small window
   openChatRef.current = looking;
   const shownChat = useRef(openChat); // also while Settings lie over it
   shownChat.current = openChat;
@@ -470,8 +470,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   const lost = !!app && !app.readsOpenChats && ((panel === 'chat' && !app.chats.some((c) => c.id === sel)) || (panel === 'task' && !app.tasks.some((t) => 't:' + t.id === sel && t.status !== 'dismissed')));
   useArrival(client.app, { page, view, cameFrom, whole: side.whole }, {
-    opens: (NEXT && !!side.shown) || (panel !== '' && !(panel === 'chat' && !app?.chats.some((c) => c.id === sel)) && !lost),
-    gone: (NEXT && side.gone) || lost,
+    opens: (NEXT && !!side.thing) || (panel !== '' && !(panel === 'chat' && !app?.chats.some((c) => c.id === sel)) && !lost),
+    gone: (NEXT && side.gone && !side.off) || lost, // hidden, it is no place where he was
     onHome: () => {
       side.clear('home');
       setPage('home');
@@ -585,6 +585,23 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     keysWere.current = null;
     setArrived(true); // drawn anew before anything counts as looked at
   }, [small]);
+  // The side out of sight, and back as it was. What lies over it (Settings, a trail) goes first: he wants to see it.
+  const opensAtRight = !!side.thing || panel === 'history';
+  const inSight = opensAtRight && !side.off && !settings && !trailOf;
+  const sideIs = !NEXT ? undefined : inSight ? 'shown' : opensAtRight ? 'hidden' : side.lost ? 'lost' : 'none';
+  const turnSide = () => (inSight ? side.onHide() : opensAtRight && leaveSettings(() => (setTrail(null), side.onShow()), 'show what is open'));
+  const sideTurns = useRef(turnSide);
+  sideTurns.current = turnSide;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!NEXT || !turnsSide(e) || document.documentElement.hasAttribute('data-small')) return;
+      e.preventDefault();
+      e.stopPropagation(); // also from the CLI whose screen has the keys
+      if (!e.repeat && !document.querySelector('dialog[open]')) sideTurns.current();
+    };
+    addEventListener('keydown', key, true);
+    return () => removeEventListener('keydown', key, true);
+  }, []);
   const turn = useRef(() => {});
   turn.current = () => (small ? toWhole() : toSmall());
   useEffect(() => {
@@ -886,7 +903,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       if (e.key === 'Escape') {
         if (small || dialog || paletteOpen || document.querySelector('dialog[open]')) return;
         const tree = treeOfAgents.current?.here === here ? treeOfAgents.current : null;
-        const shuts = whatShuts({ settings: !!settings, trail: !!trailOf, tree: !!tree, panel, sel, full: !!fullChat, fromHome: page === 'map' && !!cameFrom });
+        const shuts = whatShuts({ settings: !!settings, trail: !!trailOf, tree: !!tree, panel: side.off ? '' : panel, sel, full: !!fullChat, fromHome: page === 'map' && !!cameFrom });
         if (shuts === 'settings') backInSettings();
         else if (shuts === 'trail') closeTrail();
         else if (NEXT && side.shown) {
@@ -1131,7 +1148,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const remove = (chatId: Id) => {
     const c = model?.named(chatId); // also one of the history that left the map
     if (!c) return;
-    const was = openChat === chatId ? { full } : null; // its panel or full view closes with it, and comes back on Undo
+    const was = openChat === chatId && !side.off ? { full } : null; // its panel or full view closes with it, and comes back on Undo
     if (was || sel === chatId) shutAll();
     leave(
       { type: 'remove_chat', id: chatId, name: c.name },
@@ -1334,7 +1351,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const onMap = NEXT && side.shown && projectOf(model, side.shown);
+  const onMap = NEXT && side.thing && projectOf(model, side.thing);
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -1350,6 +1367,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       : 'Chats need Claude Code (claude) or the Antigravity CLI (agy), installed and signed in. Settings says how.';
   const openHistory = () => {
     leaveSettings(() => {
+      side.onShow();
       setSel(null);
       setPanel('history');
     }, 'open History');
@@ -1560,7 +1578,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             opened={page === 'map' ? side.shown : null}
             sideWidth={side.covers}
             onOpen={openThing}
-            onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
+            onBlank={() => (side.shown ? side.onShut() : panel && !side.off && shutAll())}
             onBeyond={(id) => toItsMap({ kind: 'chat', id })}
             onMessages={() => showLog(true)}
             acts={{ ...chatActs, ...taskActs }}
@@ -1635,6 +1653,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNight={night}
         onSettings={() => openSettings()}
         onSmall={bridge && ((e) => toSmall(e.detail ? 'pointer' : 'key'))}
+        side={sideIs}
+        onSide={turnSide}
       />
       <div className="body" ref={bodyRef}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)}>
@@ -1772,6 +1792,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           <SidePanel
             model={model}
             panel={fullChat ? '' : panel}
+            off={side.off}
             sel={sel}
             view={shown}
             width={sideWidth}
@@ -1803,7 +1824,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           {NEXT && (
             <OpenSide
               {...side}
-              thing={side.shown}
+              thing={side.drawn}
               model={model}
               conn={conn}
               tasks={{
