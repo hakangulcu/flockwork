@@ -27,6 +27,8 @@ import { Said, Card } from '../parts';
 import { taskAsk } from '../../trust';
 import { End } from './End';
 import { Mark } from './Mark';
+import { Meanwhile, useMeanwhile, type Going } from './Meanwhile';
+import { lookedLine } from './meanwhileLines';
 import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
@@ -133,7 +135,11 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const { trail: read, error } = useTrail(conn, of, { inIt });
   const old = !!read && (!!error || model.offline); // it may have gone on since: nothing in it is certain now
   const trail = useMemo(() => (read && old ? { ...read, summary: { ...read.summary, partial: true as const } } : read), [read, old]);
-  const merging = useMerge(t, coder, run, !taskAsk(model, model.project(t.projectId)));
+  const trusted = !taskAsk(model, model.project(t.projectId));
+  const merging = useMerge(t, coder, run, trusted);
+  useMeanwhile(t, run, trusted);
+  const [going, setGoing] = useState<Going | null>(null);
+  const [atEnd, setAtEnd] = useState(false);
   const pulling = usePull(t, merging.m, run);
   const openTrail = useOpenTrail();
   const onStep = (step?: string) => openTrail(of, step || undefined);
@@ -169,6 +175,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             {came}
             {r && !empty && <Checked r={r} s={s} />}
             {r && !empty && <Wrong r={r} s={s} />}
+            <Meanwhile {...{ model, t, coder, run, going }} m={merging.m} onGo={s.onGo} />
             {!empty && <Changed s={s} t={t} r={r} merging={merging} />}
           </div>
           <div>
@@ -189,8 +196,8 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
           </div>
         </div>
       </Body>
-      <div className="t-foot">
-        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+      <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
+        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );
@@ -463,6 +470,12 @@ function Where({ s, t, coder }: { s: SideProps; t: Task; coder: Chat | undefined
           <dd>{t.worktreePath ? shortPath(t.worktreePath) : t.status === 'done' ? 'removed' : 'none'}</dd>
           <dt>Implementer</dt>
           <dd>{coder ? coder.name : 'nobody yet'}</dd>
+          {t.meanwhile && (
+            <>
+              <dt>Open pull requests</dt>
+              <dd>{lookedLine(t.meanwhile)}</dd>
+            </>
+          )}
           {use && (
             <>
               <dt>Used</dt>
