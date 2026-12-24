@@ -181,7 +181,7 @@ function Merge(p: EndProps) {
       const says = page
         ? pulling.pull?.merged
           ? `The app looks for it in ${t.baseBranch} on the remote. When it is found there, you can finish the task.`
-          : `All of it is on the remote. ${pulling.mine ? '' : pulling.mine === false ? 'The pull request was open already, so yours was not sent. ' : 'Its title and text on GitHub may not be the last ones you wrote here. '}Its chats stay for changes; push again after them.`
+          : `All of it is on the remote. ${pulling.mine ? '' : pulling.mine === false ? 'The pull request was open already, so yours was not sent. ' : 'The pull request may not have the last title and text that you wrote here. '}Its chats stay for changes; push again after them.`
         : push
           ? `${m.commits ? `${commits} to push` : 'Its branch is not on the remote yet'}. Only this branch is pushed, never by force.${pulling.pull && !pulling.pull.merged ? ` It adds to pull request #${pulling.pull.number}.` : ''}`
           : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
