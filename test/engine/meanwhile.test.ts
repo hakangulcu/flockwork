@@ -36,6 +36,8 @@ interface Pull {
   by?: string;
   draft?: boolean;
   state?: string;
+  baseOid?: string;
+  renamed?: string[];
 }
 
 // A project whose files a.txt to d.txt have twelve lines each, a task in it, and a folder where the others work.
@@ -82,6 +84,7 @@ async function world(opts: { mergeLook?: { firstMs: number; waitingMs: number; u
     commit(files, `Work of ${number}`);
     push(`pr-${number}`);
     git(others, 'checkout', '--quiet', 'main');
+    git(others, 'fetch', '--quiet');
     return { number, repo: REPO, from: REPO, head: `pr-${number}`, base: 'main', files: Object.keys(files), ...x };
   };
   const asked = () => hub().calls.filter((c) => c.input.query?.includes('UPDATED_AT')).length;
@@ -93,6 +96,7 @@ async function world(opts: { mergeLook?: { firstMs: number; waitingMs: number; u
     h.engine.handleCommand({ id: randomUUID(), type: 'tell_meanwhile', taskId: t.id, chatId: h.chat('Coder').id, key: x.key, state: x.state, words }, from as never);
   return { projectId, others, commit, push, task, hub, change, pull, asked, look, again, later, coder, tell, start, opened };
 }
+const loose = () => git(h.repo, 'count-objects');
 const says = (p: MeanwhilePull) => [p.number, p.conflict, p.files.map((f) => `${f.path}${f.conflict ? '!' : ''}${f.uncommitted ? '?' : ''}`).join(' ')];
 
 it('names the open pull requests that change the same files and which would conflict, and leaves no trace in the repository', async () => {
@@ -232,7 +236,12 @@ it('tells the implementer of one with a press: the words that he saw, marked as 
   expect(turn.prompt).toMatch(/\n\[End of GitHub (\w+)\]$/);
   expect(turn.prompt).toContain(`\n${about}\n`);
   expect(during).toEqual({ what: 'a pull request on GitHub' });
-  expect(h.turns).toHaveLength(1);
+  const sent = () => h.engine.snapshot().messages.filter((x) => x.kind === 'user').length;
+  await w.tell(t, p!, 'Ask Mira first.'); // the end of a double press, after the first was sent
+  expect(sent()).toBe(1);
+  w.later(30_000);
+  await w.tell(t, p!, 'Ask Mira first.'); // he means it again
+  expect(sent()).toBe(2);
 
   await h.close(true);
   await w.start();
@@ -312,4 +321,81 @@ it('keeps the last answer when GitHub does not answer, and says what the user ca
   w.change({ ways: ['silent', 'limit'] });
   expect(await w.again(t)).toMatchObject({ at: when, late: { at: expect.any(String) }, why: null, pulls });
   expect(await w.again(t)).toMatchObject({ at: when, late: { limit: { until: null } }, why: null, pulls });
+});
+
+it('runs no merge driver of the user for the work of strangers, does not know what it would make of a file, and leaves no objects behind', async () => {
+  const w = await world();
+  const ran = path.join(w.others, '../ran');
+  git(h.repo, 'config', 'merge.its=own.driver', `touch '${ran}'; cp %B %A`);
+  w.commit({ '.gitattributes': 'a.txt merge=its=own\n' }, 'Attributes');
+  w.push();
+  const t = await w.task('Mine', { 'a.txt': at(2, 'mine'), 'b.txt': at(2, 'mine') });
+  w.commit({ 'a.txt': at(2, 'on main') }, 'Same line');
+  w.push();
+  w.change({ pulls: [w.pull(4, { 'a.txt': at(2, 'x') }, {}, 'origin/main~1'), w.pull(5, { 'a.txt': at(2, 'x'), 'b.txt': at(2, 'x') }, {}, 'origin/main~1')] });
+  const m = (await w.look(t))!;
+  expect(m.pulls.map(says)).toEqual([[5, 'yes', 'b.txt! a.txt'], [4, 'unknown', 'a.txt']]);
+  expect(m.base).toMatchObject({ conflict: 'unknown', files: [{ path: 'a.txt' }] });
+  expect(existsSync(ran)).toBe(false);
+  git(t.worktreePath!, 'commit', '--quiet', '--allow-empty', '-m', 'Next'); // the same merges, with another commit
+  const before = loose();
+  await w.again(t);
+  expect(loose()).toBe(before);
+});
+
+it('knows the pull request of an open task also after the repository got another name on GitHub', async () => {
+  const w = await world();
+  git(h.repo, 'config', 'remote.origin.pushurl', 'git@github.com:me/old-name.git');
+  const t = await w.task('Mine', { 'a.txt': at(2, 'mine') });
+  const own = { repo: 'me/old-name', head: t.branch!, oid: git(t.worktreePath!, 'rev-parse', 'HEAD') };
+  w.change({ pulls: [w.pull(3, { 'a.txt': at(5, 'x') }, own), w.pull(4, { 'a.txt': at(11, 'x') }, { repo: 'me/old-name' })] });
+  expect(await w.look(t)).toMatchObject({ repo: REPO, pulls: [{ number: 4 }], pullCount: 1 });
+});
+
+it('does not blame a pull request for what conflicts in the branch below it', async () => {
+  const w = await world();
+  const t = await w.task('Mine', { 'a.txt': at(2, 'mine'), 'b.txt': at(2, 'mine') });
+  const below = at(2, 'below');
+  w.change({
+    pulls: [
+      w.pull(4, { 'a.txt': below }),
+      w.pull(5, { 'a.txt': below.replace('line 11', 'far away') }, { base: 'pr-4' }, 'origin/pr-4'),
+      w.pull(6, { 'b.txt': at(2, 'its own') }, { base: 'pr-4' }, 'origin/pr-4'),
+      w.pull(7, { 'b.txt': at(2, 'its own') }, { base: 'pr-4', baseOid: 'e'.repeat(40) }, 'origin/pr-4'), // where that branch is, is not known here
+    ],
+  });
+  expect((await w.look(t))!.pulls.map((p) => [p.number, p.conflict])).toEqual([[4, 'yes'], [6, 'yes'], [5, 'unknown'], [7, 'unknown']]);
+});
+
+it('is no news when others close, and leaves out a pull request that the task has taken in', async () => {
+  const w = await world();
+  const t = await w.task('Mine', { 'a.txt': at(2, 'mine'), 'c.txt': at(2, 'mine') });
+  const four = w.pull(4, { 'a.txt': at(11, 'x'), 'c.txt': at(11, 'x') });
+  const all = [four, ...[21, 22, 23].map((n) => w.pull(n, { 'c.txt': at(11, `${n}`) }))];
+  w.change({ pulls: all });
+  const { news } = (await w.look(t))!.pulls[0]!;
+  expect(news!.of).toEqual(['pull 4', 'pull 4: a.txt', 'pull 4: c.txt']);
+  w.change({ pulls: all.slice(0, 2) });
+  expect((await w.again(t)).pulls.find((p) => p.number === 4)!.news).toEqual(news);
+  git(t.worktreePath!, 'fetch', '--quiet', 'origin', 'pr-4');
+  git(t.worktreePath!, 'merge', '--quiet', '--no-edit', 'FETCH_HEAD');
+  expect((await w.again(t)).pulls.map((p) => p.number)).toEqual([21]);
+});
+
+it('takes in odd words, dates and names of others without harm', async () => {
+  const w = await world();
+  const t = await w.task('Mine', { 'a.txt': at(2, 'mine') });
+  w.commit({ 'a.txt': at(11, 'x') }, `${Array.from({ length: 5_000 }, (_, i) => `wrapped ${i}`).join('\n')} (#12)`, 'N'.repeat(5_000));
+  const raw = git(w.others, 'cat-file', 'commit', 'HEAD').replace(/^(committer .*> )\d+/m, '$199999999999999');
+  const file = path.join(w.others, '../commit');
+  writeFileSync(file, `${raw}\n`);
+  git(w.others, 'reset', '--quiet', '--hard', git(w.others, 'hash-object', '-t', 'commit', '-w', file));
+  w.push();
+  // It renamed a file, and GitHub does not say from what: so nobody can say that it has nothing in common.
+  w.change({ pulls: [w.pull(4, { 'new.txt': TEXT }, { renamed: ['new.txt'] }), w.pull(5, { 'a.txt': at(5, 'x') }, { title: 'T'.repeat(5_000) })] });
+  const m = (await w.look(t))!;
+  expect(m.base!.commits[0]).toMatchObject({ pull: 12, at: expect.any(String) });
+  expect(Date.parse(m.base!.commits[0]!.at)).toBeLessThanOrEqual(Date.now());
+  expect(m).toMatchObject({ pullCount: 1, more: true });
+  expect(JSON.stringify(m).length).toBeLessThan(3_000);
 });

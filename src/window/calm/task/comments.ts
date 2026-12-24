@@ -1,5 +1,6 @@
 // What he writes on lines of a task's change, until he sends all of it in one message: which lines a comment is on, where they
 // stand once the change went on, and the message itself. Pure.
+import { chatsWords } from '../../../shared/others';
 import type { FileDiff, MergeCommits, MergeFile } from '../../../shared/protocol';
 
 export type Side = 'old' | 'new';
@@ -143,7 +144,8 @@ const inOrder = (a: Comment, b: Comment) => a.path.localeCompare(b.path) || a.li
 const short = (commit: string) => commit.slice(0, 10);
 
 // All that goes to the one who writes the code, in one message: his sentence, then each comment with its place, its code and his
-// words. Every line of code has a ">" in front, so that nothing in a file can pass for what he says.
+// words. Every line of code has a ">" in front, so that nothing in a file can pass for what he says,
+// and is marked like the words of others (others.ts).
 export function messageOf(sentence: string, comments: readonly Comment[]): string {
   if (!comments.length) return sentence;
   const heads = comments.map((c) => c.at.head);
@@ -154,8 +156,8 @@ export function messageOf(sentence: string, comments: readonly Comment[]): strin
     const { lines, more } = quoteOf(c.code);
     const file = c.side === 'old' && c.was ? `${c.was} (now ${c.path})` : c.path;
     return [
-      `${i + 1}. ${file}, ${linesOf(c)}${c.at.head === head ? '' : ` (written at commit ${short(c.at.head)})`}`,
-      [...lines, ...(more ? [`[… ${more} more lines]`] : [])].map((l) => `> ${l}`.trimEnd()).join('\n'),
+      `${i + 1}. ${chatsWords(file)}, ${linesOf(c)}${c.at.head === head ? '' : ` (written at commit ${short(c.at.head)})`}`,
+      [...lines, ...(more ? [`[… ${more} more lines]`] : [])].map((l) => `> ${chatsWords(l)}`.trimEnd()).join('\n'),
       c.text.trim(),
     ].join('\n\n');
   });

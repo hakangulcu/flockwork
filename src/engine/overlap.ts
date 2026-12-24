@@ -135,6 +135,9 @@ export interface Read {
   dirty: Set<string>;
 }
 
+// A commit's own time, in seconds: whoever made it wrote it, so it can be any number. None is later than now.
+export const timeOf = (seconds: string): IsoTime => new Date(Math.min(Math.max(0, Number(seconds) || 0) * 1000, Date.now())).toISOString();
+
 // Null: git could not say. Reads only.
 export async function readCopy(dir: string, base: string | null, landed: string | null, signal: AbortSignal): Promise<Read | null> {
   const names = (raw: string) => new Set(raw.split('\0').filter(Boolean));
@@ -152,7 +155,7 @@ export async function readCopy(dir: string, base: string | null, landed: string 
   for (const commit of log.raw.split('\x01').slice(1)) {
     const [head, ...files] = commit.split('\0');
     const [id, at] = head!.trim().split(' ');
-    const first = new Date(Number(at) * 1000).toISOString();
+    const first = timeOf(at!);
     for (const name of files) {
       const file = name.replace(/^\n/, '');
       if (!file) continue;

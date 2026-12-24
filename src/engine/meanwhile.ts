@@ -10,15 +10,18 @@
 //   repository. Where it cannot be had the answer is "unknown", never "no".
 // - Titles, names, branches, paths and first lines were written by others. They reach no shell, no path and no address.
 import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Chat, EngineEvent, Id, IsoTime, Meanwhile, MeanwhileAt, MeanwhileBase, MeanwhileCommit, MeanwhilePull, OutsideText, Project, PullLate, Task } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { TELL_MAX, tellParts } from '../shared/meanwhile-words.js';
+import { cutTo } from '../shared/text.js';
 import { callKind, editedFile } from '../shared/trail.js';
 import { type Gh, githubRepo, PLAIN, pullPage, type Repo } from './github.js';
 import { quoteMarkers } from './letters.js';
 import { baseOf, foresee, holds } from './merge.js';
-import { atWork, MANY, readCopy, saysNothing } from './overlap.js';
+import { atWork, MANY, readCopy, saysNothing, timeOf } from './overlap.js';
 import { NO_GH, OF_GITHUB, SIGN_IN } from './pull-said.js';
 import { isMap, isText, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
@@ -27,6 +30,7 @@ import { git, inside, quietSsh } from './worktrees.js';
 const SOON_MS = 1_000; // edits that come together are compared together
 const AGAIN_MS = 60_000; // when the user opens a task: not again before that
 const MAX_MS = 60 * 60_000; // after failures, and for a commit that could not be had
+const ASK_MS = 20_000; // GitHub took up to 6 seconds for a repository with many
 const PULLS = 50; // read in one question, each with its first 100 files
 const BASES = 10;
 const FETCHES = 5; // in one look
@@ -40,14 +44,17 @@ const SEEN = 1_000; // news remembered for a task
 const KEPT = 'meanwhile'; // setting: what was news and what was told, by task
 const OF_BASE = { what: 'commits of others on the base branch' };
 const ID = /^[0-9a-f]{40,64}$/;
+const PRESS_MS = 10_000; // the same press within this time after it was sent is a double click
+const LINE = 300; // letters of a title, a name, a branch, a path or a first line that others chose
 const HERE = { GIT_NO_LAZY_FETCH: '1' }; // a commit or file that is not here is not fetched for a look at it
 
 /* ---------- GitHub's answer ---------- */
 
 export interface OpenPull extends Pick<MeanwhilePull, 'number' | 'title' | 'by' | 'mine' | 'draft' | 'branch' | 'fork' | 'into' | 'commit' | 'since' | 'changed'> {
   from: string; // the repository of its branch; '' when it is gone
+  onto: string; // where the branch that it is to be merged into was at its last push
   files: ReadonlySet<string>;
-  more: boolean; // it has more files than these
+  more: boolean; // it changes more files than these: not all were read, or it renamed one and GitHub does not say from what
 }
 export interface OpenPulls {
   repo: string; // "owner/name", as GitHub writes it now
@@ -63,7 +70,7 @@ const question = (bases: number): string => {
   repository(owner:$owner,name:$name){
     nameWithOwner${each((i) => ` b${i}:ref(qualifiedName:$b${i}){target{oid}}`)}
     pullRequests(states:OPEN,first:${PULLS},orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{
-      number title createdAt updatedAt isDraft isCrossRepository author{login} headRefName headRefOid baseRefName headRepository{nameWithOwner} files(first:100){totalCount nodes{path}}
+      number title createdAt updatedAt isDraft isCrossRepository author{login} headRefName headRefOid baseRefName baseRefOid headRepository{nameWithOwner} files(first:100){totalCount nodes{path changeType}}
     }}
   }
   rateLimit{cost remaining resetAt}
@@ -71,6 +78,7 @@ const question = (bases: number): string => {
 };
 
 const text = (x: unknown): string => (typeof x === 'string' ? x : '');
+const cut = (x: string): string => (x.length > LINE ? `${cutTo(x, LINE)}…` : x);
 
 // Null: it is no whole answer.
 function openPulls(data: any, bases: readonly string[]): OpenPulls | null {
@@ -80,12 +88,13 @@ function openPulls(data: any, bases: readonly string[]): OpenPulls | null {
   const pulls = all.nodes
     .filter((p: any) => Number.isSafeInteger(p?.number) && ID.test(text(p.headRefOid)))
     .map((p: any): OpenPull => {
-      const files: string[] = (Array.isArray(p.files?.nodes) ? p.files.nodes : []).map((f: any) => text(f?.path)).filter(Boolean);
+      const nodes: any[] = Array.isArray(p.files?.nodes) ? p.files.nodes : [];
+      const files = nodes.map((f) => text(f?.path)).filter(Boolean);
       const by = text(p.author?.login);
       return {
-        ...{ number: p.number, title: text(p.title), by: by || 'ghost', mine: by === me, draft: !!p.isDraft, branch: text(p.headRefName), fork: !!p.isCrossRepository, into: text(p.baseRefName) },
-        ...{ commit: p.headRefOid, since: text(p.createdAt), changed: text(p.updatedAt), from: text(p.headRepository?.nameWithOwner) },
-        ...{ files: new Set(files), more: !p.files || (Number(p.files.totalCount) || 0) > files.length },
+        ...{ number: p.number, title: cut(text(p.title)), by: by || 'ghost', mine: by === me, draft: !!p.isDraft, branch: text(p.headRefName), fork: !!p.isCrossRepository, into: text(p.baseRefName) },
+        ...{ commit: p.headRefOid, onto: ID.test(text(p.baseRefOid)) ? p.baseRefOid : '', since: text(p.createdAt), changed: text(p.updatedAt), from: text(p.headRepository?.nameWithOwner) },
+        ...{ files: new Set(files), more: !p.files || (Number(p.files.totalCount) || 0) > files.length || nodes.some((f) => f?.changeType === 'RENAMED') },
       };
     });
   return { repo, pulls, more: (Number(all.totalCount) || 0) > pulls.length, bases: new Map(bases.flatMap((b, i) => (ID.test(text(r[`b${i}`]?.target?.oid)) ? [[b, r[`b${i}`].target.oid as string] as const] : []))) };
@@ -108,7 +117,7 @@ function sharedOf(files: ReadonlyMap<string, Mine>, both: readonly string[], con
     files: [...both]
       .sort((a, b) => Number(is(b)) - Number(is(a)) || (a < b ? -1 : 1))
       .slice(0, SENT_FILES)
-      .map((path) => ({ path, ...(is(path) ? { conflict: true as const } : {}), ...(files.get(path)!.open ? { uncommitted: true as const } : {}) })),
+      .map((path) => ({ path: cut(path), ...(is(path) ? { conflict: true as const } : {}), ...(files.get(path)!.open ? { uncommitted: true as const } : {}) })),
     fileCount: both.length,
     uncommitted: both.filter((f) => files.get(f)!.open).length,
     conflict,
@@ -116,7 +125,8 @@ function sharedOf(files: ReadonlyMap<string, Mine>, both: readonly string[], con
   };
 }
 
-const newsFiles = (both: readonly string[], usual: (file: string) => boolean): string[] => both.filter((f) => !usual(f)).sort().slice(0, NEWS_FILES);
+// All of them, also those that many change: which these are goes up and down with the work of others.
+const newsFiles = (both: readonly string[]): string[] => [...both].sort().slice(0, NEWS_FILES).map(cut);
 
 // The pull request that a commit's first line names, as GitHub writes it, and the branch that a merge names: of a pull request
 // with its owner before it.
@@ -177,7 +187,12 @@ interface Fetches {
   left: number;
   may: Map<string, boolean>; // by folder
 }
-type Merges = ReadonlyMap<string, readonly string[]>;
+// What a merge leaves in conflict. unsure: files of a merge driver that the user has set up, which is not run here.
+interface Clash {
+  files: readonly string[];
+  unsure: readonly string[];
+}
+type Merges = ReadonlyMap<string, Clash>;
 interface Told {
   at: IsoTime;
   chatId: Id;
@@ -192,11 +207,11 @@ const isTold = (v: unknown): v is Told => isMap(v) && isText(v.at) && isText(v.c
 export class MeanwhileWatch {
   private readonly heard = new Map<string, Heard>(); // by repository on GitHub
   private readonly repos = new Map<string, { at: number; repo: Repo | null; remote: string; baseRef: string }>(); // by folder and base
-  private merges = new Map<string, readonly string[]>(); // what conflicts between two commits, for those of the last look
+  private merges = new Map<string, Clash>(); // what conflicts between two commits, for those of the last look
   private readonly missed = new Map<string, number>(); // commits that could not be had, and when that was
   private readonly moved = new Set<string>(); // bases that were fetched because GitHub named this commit
   private readonly brought = new Map<string, CameWith>(); // by commit of a base
-  private readonly telling = new Map<string, Promise<void>>();
+  private readonly telling = new Map<string, { run: Promise<void>; sent: number | null }>(); // each press, until it can be meant again
   private readonly kept: Record<Id, Kept>;
   private keptText: string;
   private readonly stop = new AbortController();
@@ -348,10 +363,18 @@ export class MeanwhileWatch {
 
   private async compare(g: Group, h: Heard, { opened, only }: Look, before: Merges): Promise<void> {
     for (const id of h.sides.keys()) if (!g.places.some((p) => p.task.id === id)) h.sides.delete(id);
-    const read = async (p: Place) => {
-      const side = await this.read(p);
-      if (side) h.sides.set(p.task.id, side);
+    // What goes wrong with one task keeps nothing from the others.
+    const each = async (p: Place, what: () => Promise<void>) => {
+      await what().catch((err: unknown) => {
+        this.stop.signal.throwIfAborted();
+        this.deps.log(`looking for work of others at task ${p.task.id.slice(0, 8)} failed: ${appError(err)}`);
+      });
     };
+    const read = (p: Place) =>
+      each(p, async () => {
+        const side = await this.read(p);
+        if (side) h.sides.set(p.task.id, side);
+      });
     const places = g.places.filter((p) => !only || only.has(p.task.id)).sort((a, b) => Number(b.task.id === opened) - Number(a.task.id === opened));
     for (const p of places) await read(p);
     const changed = (p: Place) => !!h.sides.get(p.task.id)?.files.size;
@@ -371,19 +394,20 @@ export class MeanwhileWatch {
     for (const files of [...pulls.map((p) => p.files), ...[...h.sides.values()].map((s) => s.files.keys())]) for (const f of files) counts.set(f, (counts.get(f) ?? 0) + 1);
     const usual = (file: string) => (counts.get(file) ?? 0) > MANY;
     const fetches: Fetches = { left: FETCHES, may: new Map() };
-    for (const p of all) {
+    const say = async (p: Place) => {
       const s = h.sides.get(p.task.id);
-      if (!s) continue; // git could not say
+      if (!s) return; // git could not say
       const inBase = await this.newInBase(s);
       this.watched.set(p.task.id, { theirs: h.asked === -Infinity ? null : new Set([...pulls.flatMap((x) => [...x.files]), ...(inBase?.files ?? [])]), mine: s.files });
       if (!s.files.size) {
         if (p.task.meanwhile) this.deps.put(p.task, undefined); // it has changed nothing, or nothing any more
-        continue;
+        return;
       }
       const found = inBase && (await this.found(g, h, s, inBase, pulls, usual, fetches, before));
       this.stop.signal.throwIfAborted();
       if (found) this.publish(s.task, found);
-    }
+    };
+    for (const p of all) await each(p, () => say(p));
   }
 
   // Null: git could not say.
@@ -399,7 +423,7 @@ export class MeanwhileWatch {
   private async ask(g: Group, h: Heard, bases: readonly string[]): Promise<void> {
     h.asked = this.deps.now();
     const at = new Date(h.asked).toISOString();
-    const said = await this.deps.gh.graphql(question(bases.length), { owner: g.owner, name: g.name, ...Object.fromEntries(bases.map((b, i) => [`b${i}`, `refs/heads/${b}`])) });
+    const said = await this.deps.gh.graphql(question(bases.length), { owner: g.owner, name: g.name, ...Object.fromEntries(bases.map((b, i) => [`b${i}`, `refs/heads/${b}`])) }, this.deps.gh.options.lookMs ?? ASK_MS);
     this.stop.signal.throwIfAborted();
     const answer = openPulls(said.body?.data, bases);
     if (answer) return void Object.assign(h, { answer, at, late: null, why: null, fails: 0 });
@@ -434,7 +458,8 @@ export class MeanwhileWatch {
 
   // The task of this app that a pull request or a merge is of.
   private taskOf(g: Group, number: number | null, from: string, branch: string | null, open: boolean): Task | undefined {
-    const here = (repo: string) => repo.toLowerCase() === g.key;
+    const names = [g.key, this.heard.get(g.key)?.answer?.repo.toLowerCase()]; // a remote can still have the name from before a rename
+    const here = (repo: string) => names.includes(repo.toLowerCase());
     const isIts = (t: Task) => (number !== null && t.pull?.number === number && here(t.pull.repo)) || (!!branch && here(from) && [t.branch, t.codeBranch].includes(branch) && g.places.some((p) => p.task.projectId === t.projectId));
     return [...this.deps.tasks()].find((t) => (t.status === 'open') === open && isIts(t));
   }
@@ -453,19 +478,18 @@ export class MeanwhileWatch {
   }
 
   private async found(g: Group, h: Heard, s: Side, { tip, behind, files }: { tip: string; behind: boolean; files: readonly string[] }, others: readonly OpenPull[], usual: (file: string) => boolean, fetches: Fetches, before: Merges): Promise<Meanwhile> {
-    const withBase = behind ? await this.conflicts(s.repoPath, tip, s.head, before) : [];
-    const base = behind ? await this.inBase(g, s, tip, files, withBase, usual) : null;
+    const base = behind ? await this.inBase(g, s, tip, files, await this.conflicts(s.repoPath, tip, s.head, before), usual) : null;
     const pulls: MeanwhilePull[] = [];
     for (const p of others) {
       const both = [...s.files.keys()].filter((f) => p.files.has(f));
-      if (!both.length) continue;
+      if (!both.length || ((await this.commit(s.repoPath, p.commit)) && (await holds(s.repoPath, s.head, p.commit)))) continue; // or the task has it already
       // Before a commit there is nothing to merge, so nothing is fetched.
       const all = both.some((f) => s.files.get(f)!.committed) && (await this.fetched(s, p.commit, fetches)) ? await this.conflicts(s.repoPath, s.head, p.commit, before) : null;
-      const conflicts = all && (await this.ofPull(s, p, tip, both, all, withBase));
-      const { files: _files, from, more, ...about } = p;
+      const conflicts = all && (await this.ofPull(s, p, tip, both, all, before));
+      const { files: _files, from, onto: _onto, more, ...about } = p;
       const task = this.taskOf(g, p.number, from, p.branch, false);
       const key = `pull ${p.number}`;
-      pulls.push({ ...about, ...this.at(s.task, key, task ? null : [key], newsFiles(both, usual), sharedOf(s.files, both, conflicts, usual)), ...(task ? { taskId: task.id } : {}), ...(more ? { more } : {}) });
+      pulls.push({ ...about, ...this.at(s.task, key, task ? null : [key], newsFiles(both), sharedOf(s.files, both, conflicts, usual)), ...(task ? { taskId: task.id } : {}), ...(more ? { more } : {}) });
     }
     const rank = (p: MeanwhilePull) => (p.conflict === 'yes' ? 0 : p.usual ? 2 : 1);
     const found: Meanwhile = {
@@ -485,7 +509,7 @@ export class MeanwhileWatch {
   // What the window says beside the files. news: what makes it one, besides the common files; null: it is none.
   private at(task: Task, key: string, news: readonly string[] | null, files: readonly string[], shared: Shared): MeanwhileAt {
     const kept = (this.kept[task.id] ??= { seen: {}, told: {} });
-    // Each common file is one, but for those that many change. What was news once stays in it, also when it is over for a while.
+    // Each common file is one. What was news once stays in it, also when it is over for a while.
     const [file, conflicts] = [`${key}: `, `${key} conflicts`];
     const now = news && !shared.usual ? [...news, ...files.map((f) => file + f), ...(shared.conflict === 'yes' ? [conflicts] : [])] : [];
     for (const x of now) kept.seen[x] ??= new Date(this.deps.now()).toISOString();
@@ -494,28 +518,57 @@ export class MeanwhileWatch {
     return { key, state: '', ...shared, news: of.length ? { of, at: of.map((x) => kept.seen[x]!).sort().at(-1)! } : null, ...(told ? { told: { at: told.at, chatId: told.chatId, same: false } } : {}) };
   }
 
-  // The files that a merge of these two commits leaves in conflict; null: git cannot tell.
-  private async conflicts(repo: string, ours: string, theirs: string, before: Merges): Promise<readonly string[] | null> {
+  // What a merge of these two commits leaves in conflict; null: git cannot tell. It writes nothing to the repository and starts no
+  // program that the user has set up: these files are of strangers, and he pressed nothing.
+  private async conflicts(repo: string, ours: string, theirs: string, before: Merges): Promise<Clash | null> {
     const key = `${ours} ${theirs}`;
     const known = this.merges.get(key) ?? before.get(key);
-    const said = known ? null : await foresee(repo, ours, theirs, FETCH_MS, this.stop.signal, HERE);
-    this.stop.signal.throwIfAborted();
-    const found = known ?? (said!.error ? null : said!.conflicts);
-    if (found) this.merges.set(key, found);
-    return found;
+    if (known) this.merges.set(key, known);
+    if (known) return known;
+    const set = await git(repo, ['config', '-z', '--name-only', '--get-regexp', '^merge\\..*\\.driver$'], this.reads);
+    const drivers = set.raw.split('\0').filter(Boolean);
+    const usual = (await git(repo, ['config', '--get', 'merge.default'], this.reads)).out;
+    if (usual && drivers.includes(`merge.${usual}.driver`)) return null; // it is for every file
+    // By the environment, as a name can hold what `-c` would cut it at. `false`: its files stay in conflict.
+    const own = [...drivers.map((d) => [d, 'false']), ['merge.renormalize', 'false']];
+    const first = Number(process.env.GIT_CONFIG_COUNT) || 0;
+    const config = Object.fromEntries(own.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${first + i}`, k!], [`GIT_CONFIG_VALUE_${first + i}`, v!]]));
+    const objects = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-objects-'));
+    try {
+      const all = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'objects'], this.reads)).out);
+      const env = { ...HERE, ...config, GIT_CONFIG_COUNT: String(first + own.length), GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(all) }; // quoted: it may hold a colon
+      const said = await foresee(repo, ours, theirs, FETCH_MS, this.stop.signal, env);
+      this.stop.signal.throwIfAborted();
+      if (said.error) return null;
+      let unsure: string[] = [];
+      if (drivers.length && said.conflicts.length) {
+        const read = await git(repo, ['check-attr', '-z', '--stdin', 'merge'], { signal: this.stop.signal, env: { ...env, GIT_ATTR_SOURCE: ours }, input: said.conflicts.map((f) => `${f}\0`).join('') });
+        this.stop.signal.throwIfAborted();
+        if (!read.ok) return null;
+        const parts = read.raw.split('\0'); // file, "merge", its value
+        unsure = said.conflicts.filter((_, i) => drivers.includes(`merge.${parts[3 * i + 2]}.driver`));
+      }
+      const found = { files: said.conflicts.filter((f) => !unsure.includes(f)), unsure };
+      this.merges.set(key, found);
+      return found;
+    } finally {
+      rmSync(objects, { recursive: true, force: true });
+    }
   }
 
-  // Which conflicts with a pull request are its own: its branch can have commits of the base that the task does not have, and these
-  // can conflict too. Null: that cannot be told.
-  private async ofPull(s: Side, p: OpenPull, tip: string, both: readonly string[], all: readonly string[], withBase: readonly string[] | null): Promise<ReadonlySet<string> | null> {
-    if (!all.length) return new Set();
-    const fork = (await git(s.repoPath, ['merge-base', '--end-of-options', p.commit, tip], this.reads)).out;
-    const old = !!fork && (await holds(s.repoPath, s.head, fork)); // it has nothing of the base that the task has not
-    if (!old && !withBase) return null;
-    const own = old ? all : all.filter((f) => !withBase!.includes(f));
+  // Which conflicts with a pull request are its own: its branch can have commits of the branch below it that the task does not have,
+  // and these can conflict too. Null: that cannot be told.
+  private async ofPull(s: Side, p: OpenPull, tip: string, both: readonly string[], all: Clash, before: Merges): Promise<ReadonlySet<string> | null> {
+    if (!all.files.length && !all.unsure.length) return new Set();
+    const below = p.into === s.task.baseBranch ? tip : p.onto && (await this.commit(s.repoPath, p.onto));
+    const fork = below && (await git(s.repoPath, ['merge-base', '--end-of-options', p.commit, below], this.reads)).out;
+    if (!fork) return null;
+    const without = (await holds(s.repoPath, s.head, fork)) ? { files: [], unsure: [] } : await this.conflicts(s.repoPath, s.head, fork, before);
+    if (!without) return null;
+    const own = all.files.filter((f) => !without.files.includes(f) && !without.unsure.includes(f));
     if (own.some((f) => both.includes(f))) return new Set(own);
     // One in another file can be in a file that one of them renamed.
-    const unclear = own.some((f) => !saysNothing(f) && (s.files.has(f) || p.files.has(f))) || all.some((f) => both.includes(f));
+    const unclear = own.some((f) => !saysNothing(f) && (s.files.has(f) || p.files.has(f))) || [...all.files, ...all.unsure].some((f) => both.includes(f));
     return unclear ? null : new Set();
   }
 
@@ -543,27 +596,33 @@ export class MeanwhileWatch {
   }
 
   // The commits of the base that the task does not have and that changed its files. What was taken back there since does not count.
-  private async inBase(g: Group, s: Side, tip: string, files: readonly string[], conflicts: readonly string[] | null, usual: (file: string) => boolean): Promise<MeanwhileBase | null> {
+  private async inBase(g: Group, s: Side, tip: string, files: readonly string[], clash: Clash | null, usual: (file: string) => boolean): Promise<MeanwhileBase | null> {
     const { repoPath: repo, head } = s;
     const both = files.filter((f) => s.files.has(f));
     if (!both.length) return null;
-    const log = await git(repo, ['--literal-pathspecs', 'log', '-z', '--no-merges', '--no-renames', '--no-show-signature', '--format=%H%x00%an%x00%ct%x00%s', `-n${COMMITS + 1}`, tip, `^${head}`, '--', ...both.slice(0, 1_000)], this.reads);
-    const fields = log.raw.split('\0');
+    const log = await git(repo, ['--literal-pathspecs', 'log', '--no-merges', '--no-renames', '--no-show-signature', '--format=%H', `-n${COMMITS + 1}`, tip, `^${head}`, '--', ...both.slice(0, 1_000)], this.reads);
+    const ids = log.out.split('\n').filter(Boolean);
+    if (!log.ok || !ids.length) return null;
+    // A first line has no limit in git: only those that are sent are read.
+    const words = await git(repo, ['log', '-z', '--no-walk=unsorted', '--no-show-signature', '--format=%H%x00%an%x00%ct%x00%s', ...ids.slice(0, SENT_COMMITS), '--'], this.reads);
+    const fields = words.raw.split('\0');
     const commits: { id: string; by: string; at: IsoTime; text: string }[] = [];
-    for (let i = 0; i + 3 < fields.length; i += 4) commits.push({ id: fields[i]!, by: fields[i + 1]!, at: new Date(Number(fields[i + 2]) * 1000).toISOString(), text: fields[i + 3]! });
-    if (!log.ok || !commits.length) return null;
+    for (let i = 0; i + 3 < fields.length; i += 4) commits.push({ id: fields[i]!, by: cut(fields[i + 1]!), at: timeOf(fields[i + 2]!), text: fields[i + 3]! });
     const shown: MeanwhileCommit[] = [];
-    for (const c of commits.slice(0, SENT_COMMITS)) {
+    const repoNow = this.heard.get(g.key)?.answer?.repo ?? '';
+    for (const c of commits) {
       const { pull, branch } = await this.broughtBy(repo, c.id, c.text, tip);
       const [owner, named] = pull !== null && branch ? [branch.split('/')[0]!, branch.slice(branch.indexOf('/') + 1)] : [g.owner, branch];
-      const task = [false, true].map((open) => this.taskOf(g, pull, `${owner}/${g.name}`, named, open)).find(Boolean);
-      shown.push({ key: `commit ${c.id}`, ...c, pull, ...(task ? { taskId: task.id } : {}) });
+      const from = [g.owner, repoNow.split('/')[0]!].some((o) => o.toLowerCase() === owner.toLowerCase()) ? g.key : '';
+      const task = [false, true].map((open) => this.taskOf(g, pull, from, named, open)).find(Boolean);
+      shown.push({ key: `commit ${c.id}`, ...c, text: cut(c.text), pull, ...(task ? { taskId: task.id } : {}) });
     }
     // Only one in another file: that can be a file that one of them renamed.
-    const unclear = !conflicts || (conflicts.some((f) => !saysNothing(f)) && !conflicts.some((f) => both.includes(f)));
+    const has = (list: readonly string[]) => list.some((f) => both.includes(f));
+    const unclear = !clash || (!has(clash.files) && (has(clash.unsure) || [...clash.files, ...clash.unsure].some((f) => !saysNothing(f))));
     const news = shown.filter((c) => c.taskId !== s.task.id).map((c) => c.key);
-    const at = this.at(s.task, 'base', news.length ? news : null, newsFiles(both, usual), sharedOf(s.files, both, unclear ? null : new Set(conflicts), usual));
-    return { ...at, branch: s.task.baseBranch, commits: shown, commitCount: Math.min(commits.length, COMMITS), ...(commits.length > COMMITS ? { more: true } : {}) };
+    const at = this.at(s.task, 'base', news.length ? news : null, newsFiles(both), sharedOf(s.files, both, unclear ? null : new Set(clash.files), usual));
+    return { ...at, branch: s.task.baseBranch, commits: shown, commitCount: Math.min(ids.length, COMMITS), ...(ids.length > COMMITS ? { more: true } : {}) };
   }
 
   // What the message of a commit says, or of the merge that brought it onto the base.
@@ -572,11 +631,10 @@ export class MeanwhileWatch {
     if (own.pull !== null) return own;
     const known = this.brought.get(commit);
     if (known) return known;
-    const after = await git(repo, ['log', '-z', '--first-parent', '--ancestry-path', '--no-show-signature', '--format=%P%x00%s', `${commit}..${tip}`], this.reads);
-    const [parents = '', subject = ''] = after.raw.replace(/\0$/, '').split('\0').slice(-2);
-    const [first, second] = parents.split(' ');
+    const after = await git(repo, ['rev-list', '--first-parent', '--ancestry-path', '--parents', `${commit}..${tip}`], this.reads);
+    const [by, first, second] = after.out.split('\n').at(-1)!.split(' ');
     const merged = !!second && !(await holds(repo, first!, commit)); // else it was there before that merge
-    const found = merged ? cameWith(subject) : own;
+    const found = merged ? cameWith((await git(repo, ['log', '-1', '--no-show-signature', '--format=%s', by!, '--'], this.reads)).out) : own;
     if (after.ok) this.brought.set(commit, found);
     return found;
   }
@@ -608,14 +666,16 @@ export class MeanwhileWatch {
     return commit ? `https://github.com/${m!.repo}/commit/${commit.id}` : null;
   }
 
-  // The user's press. A second one of the same while it runs is the same.
+  // The user's press. A second one of the same while it runs, or a moment after, is the same.
   tell(task: Task, chatId: Id, key: string, state: string, words: string, send: (text: string, outside: OutsideText) => Promise<void>): Promise<void> {
     const press = JSON.stringify([task.id, chatId, key, state, words]);
-    const runs = this.telling.get(press);
-    if (runs) return runs;
-    const run = this.telled(task, chatId, key, state, words, send).finally(() => this.telling.delete(press));
-    this.telling.set(press, run);
-    return run;
+    for (const [k, x] of this.telling) if (x.sent !== null && this.deps.now() - x.sent >= PRESS_MS) this.telling.delete(k);
+    const was = this.telling.get(press);
+    if (was) return was.run;
+    const entry = { run: this.telled(task, chatId, key, state, words, send), sent: null as number | null };
+    this.telling.set(press, entry);
+    entry.run.then(() => (entry.sent = this.deps.now()), () => this.telling.delete(press));
+    return entry.run;
   }
 
   private async telled(task: Task, chatId: Id, key: string, state: string, words: string, send: (text: string, outside: OutsideText) => Promise<void>): Promise<void> {

@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { abortMerge, compareLink, mergeChanges, mergeDiff, mergedWork, type MergeOptions, mergeState, mergeTask, pushTask, type TaskBranch, unsureSubmodules } from '../../src/engine/merge.js';
-import { makeWorktree } from '../../src/engine/worktrees.js';
+import { abortMerge, compareLink, mergeChanges, mergeDiff, mergedWork, type MergeOptions, mergeState, mergeTask, pushTask, seeRemote, type TaskBranch, unsureSubmodules } from '../../src/engine/merge.js';
+import { finishWorktree, makeWorktree } from '../../src/engine/worktrees.js';
 import type { ChatAgent, Id, MergeState, Task, Trail, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, git, makeRepo, pushFromElsewhere, startHarness, type Harness } from './harness.js';
 
@@ -478,6 +478,21 @@ describe('what the user sees before the click', () => {
 });
 
 describe('with a remote', () => {
+  it('a fetch of the app writes no FETCH_HEAD, which a `git pull` of the user may be about to read', async () => {
+    await start('x', true);
+    commit(t.worktreePath, 'a.txt');
+    await push();
+    const heads = () => [repo, t.worktreePath].filter((dir) => existsSync(git(dir, 'rev-parse', '--path-format=absolute', '--git-path', 'FETCH_HEAD')));
+    expect(heads(), 'a new task').toEqual([]);
+    await seeRemote(t, false);
+    expect(heads(), 'a look at its branch').toEqual([]);
+    const finish = () => finishWorktree({ repoPath: repo, worktreePath: t.worktreePath, baseBranch: 'main', codeWorktreePath: null, branch: t.branch, checkOnly: true });
+    expect(await finish()).toMatchObject({ blockers: [], warnings: [] });
+    git(repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main'); // a clone of one branch
+    expect(await finish()).toMatchObject({ blockers: [], warnings: [] });
+    expect(heads(), 'Finish').toEqual([]);
+  });
+
   it('pushes the task branch only, again after review fixes, and never over commits of others', async () => {
     await start('x', true);
     git(repo, 'branch', 'private');
