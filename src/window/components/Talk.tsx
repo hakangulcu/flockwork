@@ -124,7 +124,7 @@ export function Talk({ model, c, run, place: from, mem, writes, onOpenChat }: { 
 export const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.kind === 'tool' ? s.tool.key : s.key}`);
 export const opened = (row: Steps) => namesOf(row).some(isUnfolded);
 
-const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'] } as const;
+const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'], held: ['new', 'Held back once by the app'] } as const;
 const Status = ({ status }: { status: ToolCall['status'] }) => <Sign says is={SIGN[status][0]} title={SIGN[status][1]} />;
 
 export function StepsRow({ row, run, open, onOpen }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void }) {

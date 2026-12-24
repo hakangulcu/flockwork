@@ -429,6 +429,15 @@ it('says of an agent that somebody stopped that it was stopped, and calls it no 
   expect(agent.ms).not.toBeNull();
 });
 
+it('notes a subagent that the app held back once, which is no agent and no failure', async () => {
+  chat('Lead');
+  const hint = 'PreToolUse:Agent hook error: [From the app] Not started yet. "Desk" seems to know this already, ask it first:\n- "Desk": the lamp\nIt has the context.';
+  const order = lines('Lead', user('One'), call('a1', 'Agent', { description: 'Hunt', prompt: 'Go' }), back('a1', hint, false), says('Done'), end);
+  const t = await read({ chatId: 'Lead', seq: order });
+  expect(t.steps.slice(1).map((s) => [s.kind, s.state, s.text, s.tags ?? []])).toEqual([['note', 'done', 'Held back once: Hunt. "Desk" may know it already.', []]]);
+  expect(t.summary!.problems).toEqual([]);
+});
+
 it('knows from an older line without an id, and from the news of an ask or tell that failed, what it was about', async () => {
   for (const id of ['Lead', 'B']) chat(id);
   lines('Lead', user('One'));
