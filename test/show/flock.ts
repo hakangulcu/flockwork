@@ -561,9 +561,9 @@ When an answer comes after your last word, say in one short sentence what is new
   merged: MERGED,
   peak: PEAK,
   most: { turns: 160, points: 12 },
-  // Worked out from the real test: docs/show-run.md says how.
-  cost: 'Cost       about 40 turns and 90 subagents on the cheapest models: by the numbers of the real test 2 to 4 points of a 5-hour limit\n           for each Claude account, and 4 to 6 for Gemini. This is worked out, not measured',
-  time: { real: 'not measured yet: probably 5 to 7 minutes after the trust questions', fake: 'about 4 minutes' },
+  // Measured in one run: docs/show-run.md.
+  cost: 'Cost       about 45 turns and 90 subagents on the cheapest models. One run on 24 December took 8.8 and 6.9 million tokens of the\n           two Claude accounts and 2 million of Gemini, most of them read again from the cache; no weekly limit went up',
+  time: { real: 'about 3 minutes after the trust questions, in the one run so far', fake: 'about 2 minutes' },
   ordersOf: (names) => ordersIn(SCRIPT, names),
   files: (names, repo) => plansIn(SCRIPT, names, TASKS, repo),
   fakes: (names, forgets) => fakesIn(SCRIPT, names, forgets ? 'Rain reviewer' : undefined),

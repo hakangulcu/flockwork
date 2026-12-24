@@ -40,6 +40,16 @@ const short = (text: string): string => (squash(text).length > 90 ? `${squash(te
 // How the app puts a question into a turn that goes on. Left there, it comes again as a turn of its own.
 const IN_TURN = 'This question came in the middle of your turn';
 
+// Is this an answer that the chat gave: all that it said from some text on to the end of a turn? A question that the app put into
+// the turn begins no new one, and who asked first gets what was said before it and after it.
+export function saidIn(s: FileSession, text: string): boolean {
+  const begins = [...s.prompts.filter((p) => !holds(p.text, IN_TURN)), ...s.wakes].map((p) => p.at).sort();
+  return ['', ...begins].some((from, i) => {
+    const words = s.words.filter((w) => w.at >= from && (i === begins.length || w.at < begins[i]!)).map((w) => w.text);
+    return words.some((_, n) => squash(words.slice(n).join(' ')) === squash(text));
+  });
+}
+
 // masterOf: whom the script itself put above a chat; a call of open_chat in the files says it of all others.
 export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[], masterOf = (chat: string): Id | undefined => sent.find((x) => x.order.to === CHATS.find((c) => c.name === chat)?.master)?.chatId): Fault[] {
   const faults: Fault[] = [];
@@ -171,7 +181,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
   // Did an answer come back: as what a call returned, or as a message of the app's?
   const given = (id: Id, call: Call, text: string): boolean =>
     sessionsOf(id).some((s) => s.calls.some((c) => c.at >= call.at && holds(c.result, text)) || s.prompts.some((p) => p.text.includes('[Answer to your ask') && holds(p.text, text)));
-  const said = (id: Id, text: string): boolean => sessionsOf(id).some((s) => s.words.some((w) => holds(w.text, text)) || s.calls.some((c) => messagesIn(c).some((m) => squash(m.text) === squash(text))));
+  const said = (id: Id, text: string): boolean => sessionsOf(id).some((s) => saidIn(s, text) || s.calls.some((c) => messagesIn(c).some((m) => squash(m.text) === squash(text))));
   const answered = (m: Message, order: string | null) => {
     const what = `ask "${short(m.text)}"`;
     const answers = window.messages.filter((x) => x.kind === 'answer' && x.replyTo === m.id);
