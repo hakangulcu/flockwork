@@ -1,7 +1,7 @@
 // What an agent warned of and the user may not have heard, in the demo's tasks (?task=ready has two, review none, answers one that he sent
 // back, conflict waits for the next day). Every word here is made up.
 import type { Id, IsoTime, Task, Unheard, UnheardAnswer, UnheardFinding, UnheardSetting } from '../../shared/protocol';
-import { holdsQuote } from '../../shared/quote';
+import { sentQuote } from '../../shared/quote';
 
 type Ago = (min: number) => IsoTime;
 export const UNHEARD_SETTING: UnheardSetting = { on: true, most: 20, today: 6, ways: [{ provider: 'claude', model: 'Sonnet', effort: 'low' }], fixed: null };
@@ -66,4 +66,4 @@ export function doneWith(t: Task, did: (f: UnheardFinding) => UnheardFinding['di
   return { ...t, unheard: { ...u, answer: { ...u.answer, findings: u.answer.findings.map((f) => ({ ...f, did: did(f) })) } } };
 }
 export const sentWith = (t: Task, chatId: Id, text: string, at: IsoTime): Task =>
-  doneWith(t, (f) => (holdsQuote(text, f.text) ? { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } : f.did));
+  doneWith(t, (f) => (sentQuote(text, f.text) ? { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } : f.did));

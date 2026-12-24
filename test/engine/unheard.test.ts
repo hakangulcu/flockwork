@@ -5,6 +5,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
 import { findingsIn, type HeardReport, materialOf, type ToldWords, wordsIn } from '../../src/engine/unheard.js';
+import { chatsWords } from '../../src/shared/others.js';
 import type { Account, Id, Task, TranscriptItem, Unheard, WindowCommandBody } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -419,7 +420,8 @@ describe('in the engine', () => {
   it('knows that an agent had text from outside when it reported, whatever the user wrote since, and marks a message with its words', async () => {
     await team();
     const tool = (callId: string, name: string, input: object, subagentOf: string | null = null) => ({ type: 'item', item: { type: 'tool_call', callId, name, input, subagentOf } }) as const;
-    const BOTH = [WARNS, 'The rates on that page can be wrong.', 'Nobody tried it with yen.'];
+    // One with a colour code in it, which the window writes out in the quote (chatsWords).
+    const BOTH = [WARNS, 'The rates on that page can be \x1b[31mwrong\x1b[0m.', 'Nobody tried it with yen.'];
     gives = () => ({ text: answer(says(BOTH[2]), says(BOTH[1])), usage });
     // A clean agent warns; another one reads a page, and hands its report over after the user wrote something else.
     h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
@@ -442,17 +444,18 @@ describe('in the engine', () => {
     }
     await h.waitFor(() => questions.length > 0 && unheard()!.state === 'answered', 'the answer');
     expect(unheard()!.answer!.findings.map((f) => [f.text, f.outside])).toEqual([[BOTH[2], undefined], [BOTH[1], { what: expect.stringContaining('web') }]]);
-    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Agents wrote: “${BOTH[2]}” and “${BOTH[1]}”` });
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Agents wrote: “${BOTH[2]}” and “${chatsWords(BOTH[1]!)}”` });
     await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.to === h.chat('Coder').id && m.readOutside), 'the mark');
+    expect(unheard()!.answer!.findings.map((f) => f.did?.what)).toEqual(['back', 'back']);
     // Also when an answer without the finding came before he sent it.
     const [clean, marked] = unheard()!.answer!.findings;
     for (const f of [clean!, marked!]) delete f.did;
     gives = () => ({ text: answer(), usage });
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'And now?' });
     await h.waitFor(() => unheard()!.answer!.findings.length === 0, 'an answer without them');
-    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Once more: “${BOTH[1]}”` });
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Once more: “${chatsWords(BOTH[1]!)}”` });
     await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.text.startsWith('Once more') && m.readOutside), 'the mark again');
-    expect(JSON.stringify(h.engine.snapshot().tasks)).not.toContain(BOTH[1]); // the window does not get those
+    expect(JSON.stringify(h.engine.snapshot().tasks)).not.toContain('The rates on that page'); // the window does not get those
   });
 
   it('says that the lead told him something since the answer, also when nothing may be asked', async () => {

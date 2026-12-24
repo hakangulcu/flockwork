@@ -26,7 +26,7 @@ import {
 } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { chatsWords } from '../shared/others.js';
-import { flat, holdsQuote, sameQuote } from '../shared/quote.js';
+import { flat, holdsQuote, sameQuote, sentQuote } from '../shared/quote.js';
 import { cutTo, whole } from '../shared/text.js';
 import type { LoneAnswer, LoneQuestion, LoneUsage } from './adapters/types.js';
 import { sinceTheUser } from './provenance.js';
@@ -623,7 +623,7 @@ export class UnheardLook {
   // Do the words of findings stand in this text of the user's? He can have them in a field since an answer before the last one. outside:
   // one of them had some.
   quoted(text: string): { outside?: OutsideText } | null {
-    const all = [...this.deps.tasks()].flatMap(({ id, unheard: u }) => (u?.answer ? [...u.answer.findings, ...u.earlier, ...this.gone(id)] : [])).filter((f) => holdsQuote(text, f.text));
+    const all = [...this.deps.tasks()].flatMap(({ id, unheard: u }) => (u?.answer ? [...u.answer.findings, ...u.earlier, ...this.gone(id)] : [])).filter((f) => sentQuote(text, f.text));
     const outside = all.find((f) => f.outside)?.outside;
     return all.length ? (outside ? { outside } : {}) : null;
   }
@@ -633,7 +633,7 @@ export class UnheardLook {
     for (const t of this.deps.tasks()) {
       const { answer } = t.unheard ?? {};
       if (!answer?.findings.length || at < answer.at) continue;
-      this.change(t, (f) => (holdsQuote(text, f.text) && !(f.did && f.did.at >= at) ? { ...f, did: { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } } : f));
+      this.change(t, (f) => (sentQuote(text, f.text) && !(f.did && f.did.at >= at) ? { ...f, did: { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } } : f));
     }
   }
 

@@ -63,7 +63,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     Object.assign(state.current, { turn: { by: waits || by ? 'him' : null, at: Date.now() }, keys: to === 'terminal' });
     keysTo.current = to;
     draw((n) => n + 1);
-    if (led) s.onGo({ kind: 'chat', id: c.id });
+    if (led || field) s.onGo({ kind: 'chat', id: c.id });
   };
 
   // To answer there: what he chose for the next chat stays, and the side goes back after it.
@@ -73,7 +73,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     Object.assign(state.current, { turn: { by: 'app', at: Date.now() }, keys: true });
     keysTo.current = 'terminal';
     draw((n) => n + 1);
-    if (led) s.onGo({ kind: 'chat', id: c.id });
+    if (led || field) s.onGo({ kind: 'chat', id: c.id });
   };
   useEffect(() => {
     const again = () => {
