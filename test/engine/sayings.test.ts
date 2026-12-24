@@ -76,6 +76,16 @@ it('has every report of every agent, whole and with its place, and what the user
   expect((await reportsChanged(store, known, 'T', news.mark)).changed).toBe(true);
 });
 
+it('counts from the first work that a chat of the task gave with a tell, too', async () => {
+  lines('Lead', says('I plan it.'));
+  sends('n', 'Other', 'Lead', 'tell', 'News of another task');
+  sends('t', 'Lead', 'Gem', 'tell', 'Review it, please');
+  sends('r', 'Gem', 'Lead', 'answer', 'Two faults: A and B');
+  lines('Lead', says('Gem found two faults.'));
+  const { since, reports, told } = await reportsOf(store, known, 'T');
+  expect([since, reports.map((r) => r.text), told.map((t) => t.text)]).toEqual([store.getMessage('t')!.at, ['Two faults: A and B'], ['Gem found two faults.']]);
+});
+
 it('gives what a chat said and got, from a moment on', async () => {
   lines('Gem', says('Before'));
   const from = tick();

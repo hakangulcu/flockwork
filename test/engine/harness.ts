@@ -261,6 +261,7 @@ export class FakeAdapter implements Adapter {
   // Accounts, by name, whose probe throws (the CLI failed in a way the adapter did not expect).
   probeFails = new Set<string>();
   readLimits?: Adapter['readLimits'];
+  askAlone?: Adapter['askAlone'];
   // Optional hooks for auth tests.
   onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
   onSignOut?: (account: Account) => Promise<void>;
@@ -476,6 +477,7 @@ export async function startHarness(
     programs?: EngineOptions['programs']; // without it nothing can be opened
     gh?: EngineOptions['gh']; // a fake one: without it GitHub is never asked
     sameWorkMs?: number;
+    unheardMs?: number;
     log?: (line: string) => void;
     now?: () => number;
     allowedOrigins?: string[];
@@ -545,6 +547,7 @@ export async function startHarness(
     programs: opts.programs,
     gh: opts.gh,
     sameWorkMs: opts.sameWorkMs,
+    unheardMs: opts.unheardMs,
     log: opts.log,
     now: opts.now,
     // Who is not in the given list has ended, also when the process that stands in for it runs on.

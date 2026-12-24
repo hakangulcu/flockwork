@@ -58,6 +58,7 @@ interface CompanyRules {
   moveToOtherAccount: boolean;
   moveToOtherVendor: boolean;
   keepRecord: boolean;
+  compareReports: boolean;
 }
 
 // The rules for one place. problem: the file cannot be used, so no new work starts.
@@ -69,7 +70,7 @@ export interface PlacedPolicy {
 
 type Json = Record<string, unknown>;
 const PLACED = ['vendors', 'accounts', 'models', 'permissionModes', 'askNothing', 'push'];
-const EVERYWHERE = ['version', 'note', 'acrossAccounts', 'moveToOtherAccount', 'moveToOtherVendor', 'keepRecord', 'folders'];
+const EVERYWHERE = ['version', 'note', 'acrossAccounts', 'moveToOtherAccount', 'moveToOtherVendor', 'keepRecord', 'compareReports', 'folders'];
 const MATCHES = ['vendor', 'emailDomain', 'organisation', 'plan', 'server', 'name'];
 
 // A word that is not known must not pass in silence: the administrator would think that it holds.
@@ -150,6 +151,7 @@ export function parsePolicy(text: string, home: string): CompanyRules {
     moveToOtherAccount: yesNo(o, 'moveToOtherAccount', true),
     moveToOtherVendor: yesNo(o, 'moveToOtherVendor', true),
     keepRecord: yesNo(o, 'keepRecord', false),
+    compareReports: yesNo(o, 'compareReports', true),
   };
 }
 
@@ -342,6 +344,11 @@ export class Policy {
 
   get keepRecord(): boolean {
     return this.rules ? this.rules.keepRecord : !!this.problem;
+  }
+
+  // Why the app may not ask a model by itself whether an agent's warning reached the user (unheard.ts); null: it may.
+  get noComparing(): string | null {
+    return this.problem ?? (this.rules?.compareReports === false ? noted(`${RULES} do not let the app ask a model by itself`, this.note) : null);
   }
 
   // Does it differ from what was there before?
@@ -607,6 +614,7 @@ export class Policy {
         ...no(rules?.acrossAccounts, 'Chats may write to chats on another account'),
         ...no(rules?.moveToOtherAccount, 'Work may move to another account'),
         ...no(rules?.moveToOtherVendor, 'Work may move to another vendor'),
+        ...no(rules?.compareReports, 'The app asks a model by itself what the reports of a task say'),
         ...(rules?.keepRecord ? [{ words: 'The app keeps its record of every chat', value: 'yes' }] : []),
       ],
     };

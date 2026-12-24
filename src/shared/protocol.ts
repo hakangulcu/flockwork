@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 71;
+export const PROTOCOL_VERSION = 73;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -306,6 +306,8 @@ export interface Task {
   meanwhile?: Meanwhile;
   // What an agent warned of and the user may not have heard. Missing: the task was not ready to merge yet since the app looks for it.
   unheard?: Unheard;
+  // The user opened it (unheard_open): a task from before the app looked for it is asked about like any other then. Only for the engine.
+  unheardOpened?: true;
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -417,21 +419,26 @@ export interface Unheard {
   until?: IsoTime; // of the reason 'limit': when it resets, if known
   says?: string; // the reason in one sentence, where there is more to say, such as which rule
   leadId: Id | null; // the chat that leads the task: on its account the model is asked. It need not be in the task
-  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another question
+  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task only a report)
   newer: IsoTime | null; // when the newest report came that `answer` does not know
+  // When the lead last told the user something that `answer` does not know: "told you nothing" is not known any more then. Null also
+  // without an answer.
+  toldSince: IsoTime | null;
   answer: UnheardAnswer | null; // the last one. It stays while a newer one is awaited or cannot be had: then `at` in it is older
   // Findings of answers before that one which the user knows, sent back or asked about: `did` is always set. In no answer the same words
   // come back without it.
   earlier: UnheardFinding[];
 }
 
+// before: its last report and the lead's last words are from before this app looked for it at all, so nobody compared them, and that spends
+// nothing: "Not compared yet", never "nothing found". Something newer leads to a question, or that the user opens the task (unheard_open).
 // none: no agent or chat has reported anything that may be read here. off: Settings. rules: the company's or the user's. provider: no Claude chat
 // leads the task. account: it is not known which account the lead runs on, or that one cannot run now. night: Night mode is on. limit:
-// the account, or this model there, is used up. cap: today's questions are used up. big: the lead's words alone are too many.
-// These are looked at again when they change; what follows is final for this state of the task.
-// cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
+// the account, or this model there, is used up. cap: today's questions are used up.
+// These are looked at again when they change, but for a limit that the question itself met; what follows is final for this state of the task.
+// big: the lead's words and the newest report are too many. cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
 // failed: the question failed or was cut.
-export type UnheardWhy = 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
+export type UnheardWhy = 'before' | 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
 
 export interface UnheardAnswer {
   at: IsoTime;
@@ -628,6 +635,80 @@ export interface MergeFile {
   from: string | null; // its old path, when renamed
   lines: { added: number; removed: number } | null; // null: binary
 }
+
+/* ---------- the mix: ready tasks side by side in one folder ---------- */
+
+// One folder more of a project, in which the tasks that the user switched on lie together with the base branch. Only the user moves
+// a switch, in the window. No branch and no folder of a task is touched for it, and no chat works there.
+export interface MixState {
+  projectId: Id;
+  at: IsoTime | null; // when git was asked about all of it. null: not yet
+  way: 'merge' | 'push'; // what merge_mix does with each task, as MergeState.way
+  base: string; // "main", or "origin/main" with a remote, as last fetched
+  folder: string | null; // null: there is none, as nothing was switched on yet or it was taken away
+  commit: string | null; // what lies in the folder: merge_mix sends it back. Another one whenever its files are others
+  baseAt: IsoTime | null; // since when the folder has the base that lies in it. null: there is no folder
+  tasks: MixTask[]; // that have something committed which the base does not have, in the order in which they are joined and merged
+  baseNewer: boolean; // the base has commits that are not in the folder. Nothing changes there before update_mix
+  gone: MixGone[]; // tasks that were closed or went on without this work, which still lies in the folder until the next change of it
+  changed: string[]; // files of the repository that something there has changed, such as the product that runs; all of them
+  notes: string[]; // what did not go as the project's settings say when the folder was made: a file that was not copied
+  problem: string | null; // why no switch moves now, and what to do: the folder is not as the app left it
+  doing: MixDoing | null; // the app is at it now: no other command of it goes
+  setup: MixSetup | null; // null: the project has no setup command, or there is no folder
+  merged: MixMerged | null; // how the last merge_mix ended. Gone with the next switch
+  loses: string[]; // what remove_mix found that would be lost, and so took nothing away, all of it. Empty otherwise
+}
+
+export type MixDoing = 'switch' | 'update' | 'put_back' | 'merge' | 'remove';
+
+export interface MixTask {
+  taskId: Id;
+  on: boolean;
+  // ready: as the app says it of a task that can be merged or pushed. pushed: the remote has all of it. not_ready: see `waits`.
+  is: 'ready' | 'pushed' | 'not_ready';
+  waits: string | null; // for not_ready: why, such as "the worktree has uncommitted changes". What is committed can be switched on all the same
+  files: string[]; // that `waits` is about, the first ones
+  commit: string | null; // on: the last commit of the task that is in the folder
+  // on: what the task has and the folder has not. commits: newer ones; update_mix brings them. open: work that is not committed, or a
+  // chat is still at it. null: nothing, as far as the app knows
+  newer: 'commits' | 'open' | null;
+  unfit: MixUnfit | null; // why its switch went back, or why update_mix changed nothing. Gone once it is tried again, or another switch moved
+}
+
+// It does not fit, as git says it: the same lines were changed. That something fits says nothing of whether it works.
+export interface MixUnfit {
+  // base: with the base branch alone. tasks: with each of `others` alone. together: only with all of `others` at once, no two of
+  // them conflict. files: a file that is no part of the repository, or that was changed, lies in the folder where it would write
+  with: 'base' | 'tasks' | 'together' | 'files';
+  others: { taskId: Id; files: string[] }[]; // for tasks: the files with that one
+  files: string[]; // all of them, the first ones
+  text: string; // the same in one sentence
+  // Which press it answers. on: it would not go in, also when nobody pressed yet and git foresees it. off: without it another one
+  // would not fit, so it stayed. update: with its newest commits it would not fit, so nothing changed
+  by: 'on' | 'off' | 'update';
+}
+
+export interface MixGone {
+  taskId: Id;
+  name: string;
+}
+
+export interface MixSetup {
+  command: string;
+  is: 'running' | 'done' | 'failed'; // failed: also when it was cut short. It runs again with the next switch or update_mix
+  at: IsoTime; // since when
+  text: string; // its last lines, once it ended
+}
+
+export interface MixMerged {
+  at: IsoTime;
+  way: 'merge' | 'push';
+  done: Id[]; // these are in the base now, or on the remote
+  stopped: { taskId: Id; why: string } | null; // this one did not go, and none after it was tried
+}
+
+/* ---------- a task's branch, and two chats at the same work ---------- */
 
 // What the user can ask a task's coder for with one click, on the way to a merge: commit the work, merge the base,
 // merge what others pushed to the branch.
@@ -1103,17 +1184,26 @@ export interface HeardOf {
   chatId: Id;
   seq: number;
   text: string;
+  part?: string; // one of its WhoHeard.parts: the search goes by this alone. A correction still names and quotes `text`
 }
 
 export interface WhoHeard {
   text: string; // the words that were looked for, in one line
-  said: { from: Id | 'user' | 'app'; agent?: string; at: IsoTime }; // who said them in that line, and when. agent: its name; from is its chat
+  // Who said them in that line, and when. agent: its name; from is its chat. 'app' also for what others wrote on GitHub and the user gave
+  // to the chat: those are not his words. outside: the line came with text from outside this Mac, or its chat had read some since the
+  // user's last order before it.
+  said: { from: Id | 'user' | 'app'; agent?: string; at: IsoTime; outside?: OutsideText };
   chats: HeardChat[]; // first the one where they were said, then in the order they got it
-  // What tells most in the words, and in how many chats it stands since then: the user can ask with one of them. The sentence itself
-  // is seldom passed on word for word.
-  parts: { text: string; chats: number }[];
+  // What tells most in the whole sentence, also when he asked with a part. chats: how many have it since then, the one where it was said
+  // counted: as many as `chats` has with 'has' and a `place` once he asks with it (HeardOf.part). waits: so many more get it with a
+  // message that still waits. While `whole` is false they can still grow. The
+  // sentence itself is seldom passed on word for word.
+  parts: { text: string; chats: number; waits?: number }[];
   work: HeardWork[]; // finished work, first what holds the words
-  looked: { chats: number; lines: number; left: number }; // the chats with lines since then, and those lines. left: chats that were not read yet
+  corrected?: { text: string; at: IsoTime }; // the user's newest correction of this sentence, to any chat: what he wrote, without the line in front
+  // chats: those with a line since then that were read, and how many lines that was. left: of all chats of the app, those that were not
+  // read to their end yet, whether they have such a line or not. So the two do not add up to a number of chats.
+  looked: { chats: number; lines: number; left: number };
   whole: boolean; // false: `left` chats are still to be read, so there can be more: ask again with `whole`
 }
 
@@ -1123,16 +1213,17 @@ export type Heard = 'has' | 'may';
 
 export interface HeardChat {
   chatId: Id;
+  name?: string; // of a chat that is not on the map any more: the window may not know it
   heard: Heard; // the most that is known of the chat and its agents
   at: IsoTime; // since when
   place?: HeardPlace; // where the words stand first, in the chat or an agent of its. Missing: 'may'
   way?: HeardWay; // by which message it came. Missing: the chat where they were said, or the app knows no way
   onlyAgents?: true; // so far only agents of the chat have them or may have them, and not the chat itself
-  waits?: true; // that message still waits: the chat reads it with its next turn
+  waits?: true; // that message still waits: the chat reads it with its next turn. Without a `place` nothing in its record has the words yet
   files?: string[]; // into which it put the words, the first ones
   agents?: HeardAgent[]; // first those that have them
   agentsMore?: number; // so many more are not in the list
-  told?: { at: IsoTime; read: boolean }; // the user's last correction of these words to it (tell_heard)
+  told?: { at: IsoTime; read: boolean }; // the user's last correction of this sentence to it (tell_heard)
   tell: HeardTell; // as it is now
 }
 
@@ -1144,6 +1235,7 @@ export interface HeardPlace extends FoundPlace {
 export interface HeardWay {
   from: Id | 'user'; // a chat of the list, or the user
   messageId?: Id; // missing: what the user wrote outside the app
+  seq?: number; // the line of the chat where it came in. Missing: it still waits, or the app does not know the line
   kind: MessageKind;
   at: IsoTime;
   text: string; // the message in one line
@@ -1165,7 +1257,14 @@ export interface HeardTell {
   how: 'now' | 'next' | 'not';
   rests?: true; // of 'next': the user can tick it, and then a turn starts for it at once
   why?: string;
+  code?: HeardCode; // wherever `why` is
 }
+
+// What `why` says, for words of the window's own. removed: the user removed it, or its project, or the app does not know it. left: it
+// was open outside the app, was closed there, and is off the map. shown: outside the app, which only shows it. elsewhere: it is a chat
+// of the app that is open outside now. task_done, task_ends: its task is finished, or is being finished. failed: only after the press,
+// something else, and only `why` says what.
+export type HeardCode = 'removed' | 'left' | 'shown' | 'elsewhere' | 'task_done' | 'task_ends' | 'failed';
 
 export interface HeardWork {
   taskId: Id;
@@ -1176,7 +1275,7 @@ export interface HeardWork {
 
 // What tell_heard did. before: the chat was told exactly this already, and got nothing new.
 export interface HeardTold {
-  chats: { chatId: Id; did: 'now' | 'next' | 'started' | 'before' | 'not'; why?: string }[];
+  chats: { chatId: Id; did: 'now' | 'next' | 'started' | 'before' | 'not'; why?: string; code?: HeardCode }[];
 }
 
 /* ---------- the trail: one order of the user and all that came of it ---------- */
@@ -1437,6 +1536,7 @@ export interface AppState {
   use?: UseState;
   progress?: TaskProgress[];
   sameWork?: SameWork[]; // missing: none
+  mixes?: MixState[]; // of the projects that have one, or were asked about. Missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
   unheard?: UnheardSetting; // the switch for Task.unheard. Missing: an older engine
 }
@@ -1493,6 +1593,7 @@ export type EngineEvent =
   | { type: 'open_chats_read' } // AppState.readsOpenChats is over
   | { type: 'open_with'; openWith: OpenWith }
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
+  | { type: 'mix'; mix: MixState } // whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   | { type: 'policy'; policy: PolicyState | null }
@@ -1570,10 +1671,25 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id), or takes that back. That he sent
   // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
   | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
+  // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window
+  // opens again by itself. It ends the reason 'before' and does nothing else: once is enough, and it asks no second time.
+  | { type: 'unheard_open'; taskId: Id }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
   | { type: 'ask_coder'; taskId: Id; job: CoderJob } // sends the coder the request as the user's message; starts a stopped one
+  // The mix of a project (MixState). Only the user gives these, in the window: no chat can, and neither can `flockwork`. Each replies
+  // with a MixState. get_mix asks git about every open task of the project: send it when the page opens, and when a task changes.
+  | { type: 'get_mix'; projectId: Id }
+  // Puts the last commits of these tasks into the folder, or takes their work out: the files are written once. All else in it stays
+  // at the commits it has. One that does not fit to those before it in the list stays as it was: MixTask.unfit.
+  | { type: 'switch_mix'; projectId: Id; taskIds: Id[]; on: boolean }
+  | { type: 'update_mix'; projectId: Id } // the newest base that is here and the newest commits of all that is on; also runs a setup again that failed
+  | { type: 'put_back_mix'; projectId: Id; files: string[] } // MixState.changed as he saw it: what was changed in them there is lost. Refused when it is others by now, or when other files stand in their place
+  // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when
+  // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge ends the one that goes now.
+  | { type: 'merge_mix'; projectId: Id; commit: string }
+  | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it. What was written into an ignored folder since then is named first
   | {
       type: 'open_chat';
       projectId: Id;
@@ -1674,7 +1790,9 @@ export type WindowCommandBody =
   // Reply data: WhoHeard.
   | { type: 'who_heard'; of: HeardOf; whole?: boolean }
   // Only the user gives it, in the window: a message from him to each of these chats, the same for all, with a line in front that quotes
-  // the words that it corrects. It starts a turn only in a chat that rests and that he ticked (start). Reply data: HeardTold.
+  // the words that it corrects. Every chosen chat reads that quote, also one that hears nothing else of who wrote it: so the window
+  // shows him the whole text, with that line, before he presses (correction() in shared/correction.ts makes it). It starts a turn only
+  // in a chat that rests and that he ticked (start). Reply data: HeardTold.
   | { type: 'tell_heard'; of: HeardOf; text: string; to: { chatId: Id; start?: boolean }[] }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones

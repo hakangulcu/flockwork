@@ -2,10 +2,13 @@
 // Never keeps or logs any advice text from `result`: it describes the user's work.
 
 import type { LimitWindow } from '../../shared/protocol.js';
-import type { LimitsRead } from './types.js';
+import type { LimitsRead, LoneAnswer, LoneUsage } from './types.js';
 
 export const UNSUPPORTED_CLAUDE_USAGE =
   /unknown\s+(?:slash\s+)?(?:command|skill)[:\s]+["'`]?\/?usage\b|command\s+not\s+found[:\s]+["'`]?\/?usage\b|unknown\s+(?:option|flag)\s+['"`]?(?:--tools|--no-session-persistence|--output-format)\b/i;
+
+const UNKNOWN_SWITCH = /\bunknown\s+(?:option|flag|argument)\b|^error: (?:option|argument)\b/im;
+const LIMIT_REACHED = /\b(?:hit|reached) your\b.*\blimit\b|\blimit reached\b/i;
 
 const SESSION_LINE = /^\s*Current session:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
 // Matches "Current week (all models):" or bare "Current week:".
@@ -176,6 +179,25 @@ export function parseClaudeLimit(
   if (textModel) return { model: textModel, resetsAt };
   if (rateLimitType === 'seven_day_overage_included') return { model: 'fable', resetsAt };
   return { model: null, resetsAt };
+}
+
+// What `claude -p --output-format json` printed for one question. failed: it ended with an error, and this can be what it said of it.
+export function parseLoneAnswer(printed: string, failed = false): LoneAnswer {
+  let r: Record<string, any> | null = null;
+  try {
+    r = JSON.parse(printed.slice(printed.indexOf('{'), printed.lastIndexOf('}') + 1)) as Record<string, any>;
+  } catch {
+    // not JSON, or cut
+  }
+  const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const u = r?.usage;
+  const usage: LoneUsage | null = u && n(u.input_tokens) !== null ? { input: u.input_tokens + (n(u.cache_creation_input_tokens) ?? 0), output: n(u.output_tokens), cached: n(u.cache_read_input_tokens), costUsd: n(r?.total_cost_usd) } : null;
+  const said = typeof r?.result === 'string' ? r.result : '';
+  if (!failed && r && r.is_error !== true && typeof r.result === 'string') return { text: said, usage: usage ?? { input: null, output: null, cached: null, costUsd: null } };
+  if (!r && UNKNOWN_SWITCH.test(printed)) return { why: 'cli' };
+  const words = said || printed;
+  if (LIMIT_REACHED.test(words) && !isClaudeThrottle(words)) return { why: 'limit', resetsAt: parseClaudeLimit(null, words).resetsAt, ...(usage ? { usage } : {}) };
+  return { why: 'failed', ...(usage ? { usage } : {}) };
 }
 
 export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now()): LimitsRead {
