@@ -148,6 +148,7 @@ interface Folder {
   parts: Part[]; // in the order in which they were joined
   setupKey: string | null; // of the setup that ended well last
   ran: string[]; // git's trees that the product ran with, the newest last
+  made: boolean; // the project's files to copy are in it
 }
 
 type Lies = Pick<Folder, 'base' | 'baseAt' | 'commit' | 'parts'>;
@@ -215,7 +216,7 @@ export class Mixes {
       if (!isMap(f) || !isMap(v.state) || ![f.path, f.base, f.commit].every(isText)) continue;
       const mix = this.of(projectId);
       const lies = (is: Record<string, unknown>): Lies => ({ base: is.base as string, baseAt: isText(is.baseAt) ? is.baseAt : deps.now(), commit: is.commit as string, parts: listOf(is.parts, isPart) });
-      mix.folder = { path: f.path as string, ...lies(f), setupKey: isText(f.setupKey) ? f.setupKey : null, ran: listOf(f.ran, isText) };
+      mix.folder = { path: f.path as string, ...lies(f), setupKey: isText(f.setupKey) ? f.setupKey : null, made: f.made === true, ran: listOf(f.ran, isText) };
       if (isMap(v.next) && isText(v.next.commit) && isText(v.next.base)) mix.next = lies(v.next);
       mix.order = listOf(v.order, isText);
       Object.assign(mix.state, v.state, { projectId, doing: null });
@@ -713,6 +714,8 @@ export class Mixes {
     if (existsSync(lock)) return `git is at work in ${f.path}. Look again in a moment. If no git runs there, one was cut short: delete ${lock}.`;
     if (mix.next?.commit === own.head) Object.assign(f, mix.next); // it was put in when the engine ended
     mix.next = null;
+    // Not copied again by itself: he can have put one of these files there by hand.
+    if (!f.made) return 'The app ended while it made the folder. Take it away and switch the tasks on again.';
     if (own.branch === null && own.head === f.commit) return null;
     const is = own.branch ? `The branch ${own.branch}` : `Another commit (${own.head.slice(0, 7)})`;
     return `${is} is checked out in the folder. Keep what you need of it${own.branch ? '' : ` on a branch (\`git branch <name> ${own.head.slice(0, 7)}\`)`}, then take the folder away and switch the tasks on again.`;
@@ -828,11 +831,14 @@ export class Mixes {
     };
     if (!f) {
       const made = await makeMixFolder({ repoPath: repo, projectName: project.name, commit: now.commit, root: this.deps.worktrees, signal: this.deps.signal });
-      mix.folder = { path: made, setupKey: null, ran: [], ...now };
+      mix.folder = { path: made, setupKey: null, made: false, ran: [], ...now };
       notYet();
       this.keep(); // first of all: nobody else would know of it
       const said = await copyIntoWorktree(repo, made, project.copyFiles, this.deps.signal);
       mix.state.notes = said.filter((l) => l.level === 'warning').map((l) => l.text);
+      if (this.ended || this.deps.signal.aborted) throw new Error('The app is closing.'); // the copy may have been cut short
+      mix.folder.made = true;
+      this.keep();
     } else if (f.commit !== now.commit) {
       let ended = false;
       const way = await moveFolder(f.path, f.commit, now.commit, async () => {
