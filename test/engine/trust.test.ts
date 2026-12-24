@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { afterEach, expect, it as alone } from 'vitest';
 import WebSocket from 'ws';
-import { PROTOCOL_VERSION, type BranchList, type Chat, type EngineEvent, type Project, type Task, type WindowCommandBody } from '../../src/shared/protocol.js';
+import { PROTOCOL_VERSION, type BranchList, type Chat, type EngineEvent, type PermissionMode, type Project, type Task, type WindowCommandBody } from '../../src/shared/protocol.js';
 import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
@@ -64,8 +64,8 @@ const press = (projectId: string, on = true) => inWindow({ type: 'trust_project'
 async function project(name: string, repo = makeRepo(mkdtempSync(path.join(home.dir, 'r-'))).repo): Promise<string> {
   return (await h.cmd<Project>({ type: 'create_project', name, repoPath: repo, baseBranch: 'main' })).id;
 }
-const open = (name: string, projectId: string, account = 'Work', taskId: string | null = null, firstMessage: string | null = null) =>
-  h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage });
+const open = (name: string, projectId: string, account = 'Work', taskId: string | null = null, firstMessage: string | null = null, permissionMode: PermissionMode = 'manual') =>
+  h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode, firstMessage });
 const asks = (name: string) => h.waitFor(() => h.chat(name).asksTrust ?? h.chat(name).screenWaits, `the question of ${name}`);
 const started = (...names: string[]) => h.waitFor(() => names.every((n) => h.chat(n).runs === 'screen' && h.chat(n).state !== 'starting'), `the start of ${names}`);
 const theProject = (id: string) => h.engine.snapshot().projects.find((p) => p.id === id)!;
@@ -77,7 +77,7 @@ it('seven chats of three projects on three accounts ask; three presses answer al
   const [phone, web, texts] = [await project('Phone app'), await project('Web'), await project('Texts', makeRepo(path.dirname(mkdirAll(home.dir, `${'a long name '.repeat(9)}/x`))).repo)];
   const all = { A: [phone, 'Work'], B: [phone, 'Personal'], C: [phone, 'Gemini'], D: [web, 'Work'], E: [web, 'Gemini'], F: [texts, 'Personal'], G: [texts, 'Gemini'] } as const;
   for (const [name, [id, account]] of Object.entries(all)) {
-    await open(name, id, account);
+    await open(name, id, account, null, null, name === 'E' ? 'auto' : 'manual'); // in auto agy has a row below the question
     await asks(name);
   }
   // One question for each project, at the chat that waits longest, and one notification.
@@ -347,6 +347,35 @@ it('knows the question as 2.1.357 draws it, at each width, and nothing that is o
   expect(folderAsked(wide(odd.repo[0]!, `Opened from ${odd.cwd[0]}`), odd)).toEqual(ok);
   expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from here']), odd)).toEqual(ok);
   expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from there']), odd)?.other).toBe('/Users/me/trees/Opened from there');
+});
+
+it('knows agy\'s question with the status row of 1.6.3 below it and without, and with nothing else there', () => {
+  const at = { repo: ['/Users/me/lib'], cwd: ['/Users/me/worktrees/lib/one-more'] };
+  const row = (text: string) => text.padStart(110);
+  const status = row('auto · Orchestrator · Gemini Neon · xhigh');
+  const agy = (...below: string[]) =>
+    ['Accessing workspace:', '', at.cwd[0]!, '', 'Do you trust the contents of this project?', '', 'Antigravity CLI requires permission to read, edit, and execute files here.', '', '> Yes, I trust this folder', '  No, exit', '', '  ↑/↓ Navigate · enter Confirm', ...below];
+  const ok = { pointer: 0, yes: 0, other: null };
+  for (const below of [[], [status], [row('plan · Claude Opus 5.5 · high')], [row('accept-edits · Gemini 3.8 Flash · low'), '']]) expect(folderAsked(agy(...below), at), below.join()).toEqual(ok);
+  const others = [
+    'and one more thing',
+    'yolo · Gemini Neon · xhigh',
+    'auto · Gemini Neon',
+    'auto · Gemini Neon · enormous',
+    'auto · Hooks of this folder run · xhigh',
+    'auto · This folder starts hooks · Gemini Neon · xhigh',
+    'auto · Gemini Neon · xhigh · hooks run',
+    'Note: auto · Gemini Neon · xhigh',
+  ];
+  for (const other of others) expect(folderAsked(agy(row(other)), at), other).toBeNull();
+  expect(folderAsked(agy(status), { ...at, cwd: at.repo })?.other).toBe(at.cwd[0]);
+  expect(folderAsked(agy(status, status), at)).toBeNull();
+  expect(folderAsked(agy(status, 'and one more thing'), at)).toBeNull();
+  expect(folderAsked([status, ...agy()], at)).toBeNull();
+  expect(folderAsked([...agy().slice(0, -1), status, agy().at(-1)!], at)).toBeNull();
+  const claude = ['Trust this folder?', at.cwd[0]!, 'Files here can run code without asking. Learn more', '❯ No, exit', '  Yes, I trust this folder', 'enter to confirm · esc to cancel'];
+  expect(folderAsked(claude, at)).toEqual({ pointer: 0, yes: 1, other: null });
+  expect(folderAsked([...claude, status], at)).toBeNull(); // only agy has it
 });
 
 /* ---------- before he said so ---------- */

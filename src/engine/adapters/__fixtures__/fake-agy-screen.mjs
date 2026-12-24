@@ -4,7 +4,7 @@
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
 // orders?: a file in the scenario (fake-orders.mjs): a prompt that names one of its orders does that; `-p <order>` runs it without
 // a screen, it asks for trust once per folder and account, and what is no chat goes to fake-agy.mjs.
-// Scenario: { record, home, trust?: true (asks first, as 1.6.1 does: the yes is chosen, arrows move, Enter confirms), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
+// Scenario: { record, home, trust?: true (asks first, as 1.6.3 does: the yes is chosen, arrows move, Enter confirms, and its status row stands below), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
@@ -471,7 +471,8 @@ await sleep(30);
 const trust = scenario.orders && scenario.trust ? trustedIn(path.join(process.env.HOME, '.gemini/fake-trusted.json'), process.cwd()) : null;
 if (trust ? !trust.yes : scenario.trust) {
   const option = (text, on) => `${on ? '>' : ' '} ${text}`;
-  const lines = (at) => ['Accessing workspace:', '', ...brokenAt(process.stdout.columns - 2, process.cwd()), '', 'Do you trust the contents of this project?', '', ...brokenAt(process.stdout.columns, 'Antigravity CLI requires permission to read, edit, and execute files here.'), '', option('Yes, I trust this folder', at === 0), option('No, exit', at === 1), '', '↑/↓ Navigate · enter Confirm'];
+  const status = mode === 'default' ? [] : [[mode, called, level].join(' · ').padStart(process.stdout.columns)]; // seen in auto only
+  const lines = (at) => ['Accessing workspace:', '', ...brokenAt(process.stdout.columns - 2, process.cwd()), '', 'Do you trust the contents of this project?', '', ...brokenAt(process.stdout.columns, 'Antigravity CLI requires permission to read, edit, and execute files here.'), '', option('Yes, I trust this folder', at === 0), option('No, exit', at === 1), '', '  ↑/↓ Navigate · enter Confirm', ...status];
   const chosen = chooseTrust(0, 1, lines, (d) => (dialog = d));
   if (!scenario.quietTrust) process.stdout.write(signal('blocked', 'permission', 'Trust this folder?'));
   if ((await chosen) === 1) process.exit(1);
