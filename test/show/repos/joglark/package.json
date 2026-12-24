@@ -1,0 +1,14 @@
+{
+  "name": "joglark",
+  "version": "1.1.0",
+  "private": true,
+  "description": "A running coach for people who start.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "test": "node --test",
+    "run": "node sim/run.js"
+  }
+}
