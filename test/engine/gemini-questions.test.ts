@@ -71,7 +71,7 @@ it.each(['paste', 'send', 'listed', 'esc'] as const)('a question that opens on %
 });
 
 it('what the user types after the trust question is kept, and is no part of what the app types', async () => {
-  await begin(['A'], { trust: true, trustTakes: 300, trustLag: 400 });
+  await begin(['A'], { trust: true, trustTakes: 300, trustLag: 1_200 }); // agy is still silent when the app would ask in its place
   await waitsFor('Trust the project');
   await keys('\r');
   await sleep(150); // the question still stands there

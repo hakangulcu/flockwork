@@ -102,13 +102,14 @@ export class StartScreen {
     return Date.now() - Math.max(this.trustAt, this.keyAt) < ms;
   }
 
+  // Did the question about the folder stand there? It has told whose the answer is.
+  get trustSeen(): boolean {
+    return this.trustAt > 0;
+  }
+
   // May the app still answer such a question, now or once the user trusts the project? Then onAsks says who does.
   get mayAnswer(): boolean {
     return !this.over && !!this.cli.folder?.();
-  }
-
-  get answered(): boolean {
-    return this.answeredAt > 0;
   }
 
   draw(data: string): void {
