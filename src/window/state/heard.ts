@@ -53,7 +53,7 @@ export class HeardNow {
   }
   private draw(was: Question | null): void {
     const q = this.now;
-    if (q?.answer !== was?.answer || q?.told !== was?.told) this.onMap = q?.answer ? onMapOf(q.answer.chats, q.told, q.of.chatId) : null;
+    if (q?.answer !== was?.answer || q?.told !== was?.told) this.onMap = q?.answer ? onMapOf(q.answer, q.told, q.of) : null;
     this.listeners.forEach((f) => f());
   }
 

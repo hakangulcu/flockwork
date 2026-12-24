@@ -8,8 +8,8 @@ import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, longOf, meets, over, pla
 import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
-import { isOnWay, waysOf } from './heard';
-import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
+import { isOnWay, orderOf, waysOf } from './heard';
+import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
 import { elsewhere, half, inLine, hisX, hisY, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
@@ -311,16 +311,16 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     out.push({ ...item, id: t.key, beside: [t.a, t.b], line, forms, own: below ? () => between(m, known, t, last, s) : () => [] });
   }
   for (const c of m.roots) {
-    if (!c.order || !c.his || c.vis < 0.05) continue;
-    const { order } = c;
+    const order = orderOf(m, c);
+    if (!order || !c.his || c.vis < 0.05) continue;
     const id = `you|${c.id}`;
     const lines = kept(id, [order.at, order.text, Z, m.KF].join('|'), () => formsOf(m, order.text, 400, `You, ${when(m, order.at)}`, true, 'ink', ''));
-    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c) });
+    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c, order) });
   }
   return out.filter((o) => !m.heard || isOnWay(m, o.of === 'you' ? o.id : o.of)).sort((p, q) => q.rank - p.rank || q.at - p.at);
 
   // What he told it last, on the level part of the line before its card.
-  function* beforeCard(m: Model, c: Chat): Iterable<Way> {
+  function* beforeCard(m: Model, c: Chat, order: Say): Iterable<Way> {
     const [wing, y, way] = [winged(m, c, 'L'), lineY(c), leadCurves(m, c)];
     const right = wing ? c.x - c.bow.L - 14 : c.x - H - 26;
     const [from, end] = [way[lastBend(way)]![0], way.at(-1)!];
@@ -328,13 +328,13 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14), right - from - 14);
     if (w < 100) return;
     const words = one(m, 'type-words');
-    const lines = wrap(m, c.order!.text, words, 400, w, level(m, 'order'));
-    const said = `You, ${when(m, c.order!.at)}`;
+    const lines = wrap(m, order.text, words, 400, w, level(m, 'order'));
+    const said = `You, ${when(m, order.at)}`;
     const top = y - 28 - lines.length * 20 * Z;
     const box: Box = [right - w, top, right - w + Math.max(small(m, said), ...lines.map((l) => width(m, l, words))), y - 11];
     const rows = [oneRow(m, said), ...lines.map((s, i): Row => ({ s, y: 14 + (i + 1) * 20 * Z, size: words, weight: 400, colour: 'ink' }))];
     const room: Box = m.cut ? [box[0], top, right, box[3]] : box;
-    yield { place: { form: 0, side: 'own', u: 0 }, room, blocks: [{ to: right, id: `you|${c.id}`, key: `${c.order!.at}|own`, of: 'you', who: [c], box, right: false, rows, whole: true, newest: true }] };
+    yield { place: { form: 0, side: 'own', u: 0 }, room, blocks: [{ to: right, id: `you|${c.id}`, key: `${order.at}|own`, of: 'you', who: [c], box, right: false, rows, whole: true, newest: true }] };
   }
 }
 

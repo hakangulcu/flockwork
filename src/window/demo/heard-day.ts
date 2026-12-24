@@ -56,7 +56,7 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
 
   if (which === 'few') {
     task('t-exp', 'Order expiry');
-    chat('exp-lead', 'Lead', 'work', '11:39', { taskId: 't-exp', state: 'waiting_for_chat', waitingFor: 'exp-code' }, [['09:10', { ...me(RULE), messageId: 'h-order' } as TranscriptItem]]);
+    chat('exp-lead', 'Lead', 'work', '11:39', { taskId: 't-exp', state: 'waiting_for_chat', waitingFor: 'exp-code' }, [['09:10', me(RULE)]]);
     chat('exp-code', 'Implementer', 'work', '11:40', { taskId: 't-exp', parentId: 'exp-lead', isCoder: true, ...doing('Running npm test -- expiry', '11:40') });
     chat('exp-rev', 'Reviewer', 'gemini', '10:44', { taskId: 't-exp', parentId: 'exp-lead' });
     chat('help', 'Help page', 'personal', '10:58');
@@ -71,7 +71,7 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
       ['09:02', me('Look at the open orders first. How many of them are older than a week?')],
       ['09:06', says('412 orders are open. 96 of them are older than a week, and nobody has paid since.')],
       ['09:06', over],
-      [which === 'none' ? '11:38' : '09:10', { ...me(RULE), messageId: 'h-order' } as TranscriptItem],
+      [which === 'none' ? '11:38' : '09:10', me(RULE)],
       ...(which === 'none' ? [] : ([
       ['09:12', says('I open two chats for it: one that builds the job, and one that reads the change before you see it. The mails to customers say the date too, so I tell **Customer mails**.')],
       ['10:51', says('The job is merged. It cancels unpaid orders each night. The reminder and the help page follow.')],
@@ -94,7 +94,6 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
     chat('app-orders', 'Orders screen', 'work', '10:40', { projectId: APP, taskId: 't-date', isCoder: true, cwd: '/Users/demo/wt/t-date' });
     chat('old-code', 'Implementer', 'personal', '10:36', { taskId: 't-old', isCoder: true });
   }
-  messages.push({ id: 'h-order', from: 'user', to: 'exp-lead', kind: 'user', text: RULE, replyTo: null, status: 'delivered', reason: null, at: at(which === 'none' ? '11:38' : '09:10') });
   if (which === 'agents' || which === 'none') say('exp-lead', 'exp-code', '09:04', 'Build the job as it stands in the ticket.', 'ask');
   else say('exp-lead', 'exp-code', '09:14', 'Build the job that cancels unpaid orders after 14 days. The number stands in orders.expiry, nowhere else.', 'ask', 'Build the job that cancels unpaid orders');
   if (which === 'agents') {

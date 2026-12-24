@@ -3,7 +3,7 @@
 import type { Id } from '../../../../shared/protocol';
 import type { OnMap } from '../../../heard';
 import { farKey } from './beyond';
-import { NAMES, type Chat, type Far, type Model } from './model';
+import { NAMES, type Chat, type Far, type Model, type Say } from './model';
 import { direct, kept, leadCurves, talkCurves, type Curve } from './paths';
 
 const pairOf = (a: Id, b: Id): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -30,6 +30,12 @@ export const isOnWay = (m: Model, key: string): boolean => {
   const [a, b] = key.split('|') as [Id, Id];
   if (a === 'you') return m.heard?.chats.get(b)?.way?.from === 'user';
   return m.heard?.chats.get(a)?.way?.from === b || m.heard?.chats.get(b)?.way?.from === a;
+};
+
+// His words on the line to a chat: on a way those that went there with the sentence, and not what he told it since.
+export const orderOf = (m: Model, c: Chat): Say | null => {
+  const way = m.heard?.chats.get(c.id)?.way;
+  return way?.from === 'user' ? { at: Date.parse(way.at), text: way.text } : c.order;
 };
 
 export interface Way {

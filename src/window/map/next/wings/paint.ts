@@ -9,7 +9,7 @@ import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
-import { farWay, isOnWay, isWay, waysOf } from './heard';
+import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
 import { hasDot, nameOf, wordOf, wordsHigh } from './names';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
@@ -1051,7 +1051,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     const order = m.hov ? letters.orders.get(m.hov) : undefined;
     const orderSpot = orderAt.get(m.hov ?? '');
-    if (order?.c.order && orderSpot && !dragged) return tipOf(`You to ${short(order.c)}`, order.c.order.text, when(m, order.c.order.at), orderSpot);
+    const his = order && orderOf(m, order.c);
+    if (his && orderSpot && !dragged) return tipOf(`You to ${short(order.c)}`, his.text, when(m, his.at), orderSpot);
     const a = m.hov ? m.byId.get(m.hov) : undefined;
     if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
     const result = a.now.result ? clean(a.now.result) : '';

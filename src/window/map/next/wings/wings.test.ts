@@ -15,6 +15,7 @@ import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slide
 import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
+import { litBy, orderOf, waysOf } from './heard';
 import { hasDot, nameOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
@@ -3490,7 +3491,8 @@ it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut a
 
 const heardBy = (m: Model, of: readonly Id[], keeps: readonly Id[] = []): OnMap => {
   const chats = of.map((chatId, i): HeardChat => ({ chatId, heard: 'has', at: new Date(NOW).toISOString(), tell: { how: 'now' }, ...(i && { way: { from: of[0]!, kind: 'tell', at: new Date(NOW).toISOString(), text: '', holds: true } }) }));
-  return { ...onMapOf(chats, null, of[0]!), ...(keeps.length && { keeps: new Set(keeps) }) };
+  // As the engine answers for words that he typed: no way to the chat where they were said.
+  return { ...onMapOf({ said: { from: 'user', at: new Date(NOW - 90 * 60_000).toISOString() }, chats }, null, { chatId: of[0]!, seq: 1, text: 'Cancel orders after 14 days' }), ...(keeps.length && { keeps: new Set(keeps) }) };
 };
 
 it.each(['swarm', 'many', 'led', 'stress'] as Case[])('%s: when the light of who heard a sentence goes, the map is where it was, as large, and in the same view', (which) => {
@@ -3522,4 +3524,17 @@ it('an older chat that has the sentence stands on the map as long as the answer 
   const m = open(day, 1440, 900);
   const here = (guests?: ReadonlySet<Id>) => (sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop', guests }, NOW), m.chats.map((c) => c.id).sort());
   expect([here(), here(new Set(['x'])), here(new Set(['x'])), here()]).toEqual([['w'], ['w', 'x'], ['w', 'x'], ['w']]);
+});
+
+it('the way from him to the chat where he said the sentence is lit, with those words on it and not with what he told it since', () => {
+  const m = open(dayOf('many', NOW), 1440, 900);
+  const first = m.chats.find((c) => c.his && c.order)!;
+  const last = first.order;
+  light(m, heardBy(m, [first.id]));
+  rest(m);
+  expect(waysOf(m).map((w) => [w.from, w.to.id, w.holds])).toEqual([[null, first.id, true]]);
+  expect([...litBy(m, m.heard!)]).toContain('you');
+  expect([orderOf(m, first), first.order]).toEqual([{ at: NOW - 90 * 60_000, text: 'Cancel orders after 14 days' }, last]);
+  unlight(m);
+  expect(orderOf(m, first)).toBe(last);
 });

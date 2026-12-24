@@ -1,6 +1,6 @@
 // "Who heard this?": what the window decides by itself. With which words he asks, the order of the rows, who is ticked, and the words
 // of a card, a row and the button. It says two things only, "has it" and "may have it", and never more than the engine knows. Pure.
-import type { Heard, HeardAgent, HeardChat, HeardCode, HeardTold, HeardWork, Id, IsoTime, WhoHeard } from '../shared/protocol';
+import type { Heard, HeardAgent, HeardChat, HeardCode, HeardOf, HeardTold, HeardWay, HeardWork, Id, IsoTime, WhoHeard } from '../shared/protocol';
 import { clockOf, whenOf } from './calm/parts';
 import { literal } from './literal';
 
@@ -201,12 +201,17 @@ export interface OnMap {
   first: Id; // to whom it was said, or who said it
   keeps: ReadonlySet<Id>; // they stand on the map however old they are: those that have it
 }
-export const onMapOf = (chats: readonly HeardChat[], told: Told | null, first: Id): OnMap => ({
-  first,
-  chats: new Map(chats.map((h) => [h.chatId, h])),
-  words: new Map(chats.map((h) => [h.chatId, mapWord(h, told)])),
-  keeps: new Set(chats.filter((h) => h.heard === 'has').map((h) => h.chatId)),
-});
+export function onMapOf({ said, chats }: Pick<WhoHeard, 'said' | 'chats'>, told: Told | null, of: HeardOf): OnMap {
+  // The engine names no way to the chat where it was said, when that was no message of the app. Who said it is known, so the way is too.
+  const { from, at } = said;
+  const way: HeardWay | undefined = from !== of.chatId && (from === 'user' || chats.some((h) => h.chatId === from)) ? { from, kind: from === 'user' ? 'user' : 'tell', at, text: of.text, holds: true } : undefined;
+  return {
+    first: of.chatId,
+    chats: new Map(chats.map((h) => [h.chatId, way && h.chatId === of.chatId && !h.way ? { ...h, way } : h])),
+    words: new Map(chats.map((h) => [h.chatId, mapWord(h, told)])),
+    keeps: new Set(chats.filter((h) => h.heard === 'has').map((h) => h.chatId)),
+  };
+}
 
 /* ---------- words at the side ---------- */
 

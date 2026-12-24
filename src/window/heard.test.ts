@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { HeardChat, HeardOf, HeardTold, WhoHeard, WindowCommandBody } from '../shared/protocol';
 import { ALLOW_HOLD_MS, mayAllow, standing } from './allowGuard';
-import { FIRST, askedWith, buttonWords, isTicked, leftOut, mapWord, planOf, sentenceAt, settled, ticked, tickedAll, toldWords, woken, type Told } from './heard';
+import { FIRST, askedWith, buttonWords, isTicked, leftOut, mapWord, onMapOf, planOf, sentenceAt, settled, ticked, tickedAll, toldWords, woken, type Told } from './heard';
 import { LOST } from './state/client';
 import { HeardNow } from './state/heard';
 
@@ -75,6 +75,16 @@ test('a card says what is known: that it has it or may have it, by an agent, wit
     word({ told: { at: at(32), read: true } }),
     word({ told: { at: at(32), read: false } }),
   ]).toEqual(['has it, 9:14 AM', 'may have it, 9:14 AM', '2 agents have it, 9:14 AM', 'an agent may have it, 9:14 AM', 'gets it next turn', 'may get it next turn', 'told, 9:32 AM', 'gets it next turn']);
+});
+
+test('the map has the way to the chat where it was said also when the engine names none, but from nobody that it does not know', () => {
+  const of = { chatId: 'a', seq: 4, text: 'Cancel orders after 14 days' };
+  const way = (from: string, first: Partial<HeardChat> = {}) => onMapOf({ said: { from, at: at(10) }, chats: [chat('a', first), chat('b')] }, null, of).chats.get('a')!.way;
+  expect(way('user')).toMatchObject({ from: 'user', at: at(10), text: of.text, holds: true });
+  expect(way('b')).toMatchObject({ from: 'b', holds: true });
+  expect([way('a'), way('app'), way('gone')]).toEqual([undefined, undefined, undefined]);
+  const named = { from: 'user', kind: 'user', at: at(9), text: 'x', holds: true, messageId: 'm' } as const;
+  expect(way('user', { way: named })).toBe(named);
 });
 
 test('after the press it says what came of it, and later who got it with its next turn', () => {
