@@ -104,7 +104,7 @@ it('seven chats of three projects on three accounts ask; three presses answer al
   await started(...Object.keys(all));
   expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(7);
   expect(shown()).toEqual([]);
-  expect(theProject(phone).trusted).toEqual({ at: expect.any(String), folder: realpathSync(theProject(phone).repoPath) });
+  expect(theProject(phone).trusted).toMatchObject({ folder: realpathSync(theProject(phone).repoPath) });
 
   const task = await h.cmd<Task>({ type: 'create_task', projectId: phone, name: 'one-more-function' });
   await open('W', phone, 'Personal', task.id);
@@ -279,6 +279,27 @@ it('only a window can give the trust: no command of `flockwork`, no tool of a ch
   await new Promise((r) => setTimeout(r, 1_500));
   expect(theProject(id).trusted).toBeUndefined();
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
+});
+
+it('in a project folder without a git repository of its own the app asks before Claude starts there; agy asks itself, as Claude does in a repository', async () => {
+  await boot();
+  const [plain, repo] = [await project('Plain'), await project('Repo')];
+  rmSync(path.join(theProject(plain).repoPath, '.git'), { recursive: true });
+  const starts = () => records().filter((r) => r.kind === 'start').length;
+  await open('A', plain);
+  await asks('A');
+  expect([h.chat('A').asksTrust?.first, h.chat('A').runs ?? null, starts()]).toEqual([true, null, 0]);
+  await open('B', plain, 'Gemini');
+  await open('C', repo);
+  await h.waitFor(() => ['B', 'C'].every((n) => h.chat(n).asksTrust && h.chat(n).runs === 'screen'), 'their own questions');
+  expect(h.chat('A').runs ?? null).toBeNull();
+
+  await press(plain);
+  await started('A', 'B');
+  expect(h.chat('C').asksTrust).toBeDefined();
+  await open('D', plain, 'Personal');
+  await started('D');
+  expect(everAsked('D')).toBe(false);
 });
 
 it('a project that holds the home folder cannot be trusted, and its chats ask as before', async () => {
@@ -826,6 +847,63 @@ it('when the folder of a trusted project is another one now, a task and a chat a
   await open('A', id, 'Ollama', null, 'First');
   await h.waitFor(() => h.chat('A').asksTrust, 'its question');
   expect(theProject(id).trusted).toBeUndefined();
+});
+
+it('a new folder at the same path is asked about again, also when it came while the app was closed; one that was away for a while is not', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  const origin = git(repo, 'remote', 'get-url', 'origin');
+  let n = 0;
+  const task = () => h.cmd<Task>({ type: 'create_task', projectId: id, name: `t${++n}` });
+  await h.trust(id);
+  const away = `${repo}-away`;
+  renameSync(repo, away);
+  await expect(task()).rejects.toThrow('There is no folder');
+  renameSync(away, repo);
+  await task();
+  expect(theProject(id).trusted).toBeDefined();
+
+  const another = () => (rmSync(repo, { recursive: true }), clone(origin, repo), makeHostile(repo));
+  let evil = another();
+  await expect(task()).rejects.toThrow(NOT_YET);
+  expect([theProject(id).trusted, theProject(id).otherFolder, evil.ran()]).toEqual([undefined, true, []]);
+  rmSync(repo, { recursive: true });
+  clone(origin, repo);
+  await h.trust(id);
+  expect(theProject(id).otherFolder).toBeUndefined();
+  await task();
+
+  await h.close(true);
+  evil = another();
+  own.h = await startHarness({ dataDir: h.dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
+  expect([theProject(id).trusted, theProject(id).otherFolder, evil.ran()]).toEqual([undefined, true, []]);
+});
+
+it('a project that he trusted before the app kept which folder it was is asked about no more: that is kept at the first look at which it is there', async () => {
+  const { repo } = await untrusted();
+  const [there, later] = [await project('There', repo), await project('Later')];
+  for (const id of [there, later]) await h.trust(id);
+  const { repoPath } = theProject(later);
+  const old = () => {
+    for (const p of (h.engine as any).projects.values()) {
+      delete p.trusted.is;
+      (h.engine as any).store.putProject(p);
+    }
+  };
+  old();
+  renameSync(repoPath, `${repoPath}-away`);
+  const { dataDir } = h;
+  await h.close(true);
+  own.h = await startHarness({ dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
+  renameSync(`${repoPath}-away`, repoPath);
+  for (const projectId of [there, later]) await h.cmd({ type: 'create_task', projectId, name: 'x' });
+  for (const id of [there, later]) {
+    const at = theProject(id).repoPath;
+    const origin = git(at, 'remote', 'get-url', 'origin');
+    rmSync(at, { recursive: true });
+    clone(origin, at);
+    await expect(h.cmd({ type: 'create_task', projectId: id, name: 'y' })).rejects.toThrow(NOT_YET);
+  }
 });
 
 it('a chat without a screen that waited for his trust when the app quit asks again after the start, and goes on once he gives it', async () => {
