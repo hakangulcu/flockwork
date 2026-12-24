@@ -673,7 +673,7 @@ function Changed({ id, path, name, calls, run, open: first }: { id: string; path
 }
 
 // One call in one line; a click shows its whole text and what it printed.
-const CALL_SIGN = { running: 'working', ok: 'done', failed: 'crashed', stopped: 'paused' } as const;
+const CALL_SIGN = { running: 'working', ok: 'done', failed: 'crashed', stopped: 'paused', held: 'paused' } as const;
 function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean }) {
   const [open, setOpen] = useState(first);
   const { text, more } = lineOf(t);
@@ -681,7 +681,7 @@ function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean })
   return (
     <div className="trail-f">
       <button className="trail-c" aria-expanded={open} title={text} onClick={() => setOpen(!open)}>
-        <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished' }[t.status]} />
+        <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished', held: 'Held back once by the app' }[t.status]} />
         <code>
           {callKind(t.name, t.input) === 'tool' && `${toolName(t.name)} `}
           {text}

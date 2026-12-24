@@ -4,14 +4,15 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { gitCommand } from './git-command.js';
-import { GIT_FILE, readPlain } from './plain-file.js';
+import { gitFolderAt } from './linked.js';
+import { readPlain } from './plain-file.js';
 import { runShell, type ShellRun } from './shell.js';
 import { submoduleWork } from './submodules.js';
 import { killTree } from './adapters/common.js';
@@ -27,6 +28,15 @@ const OUTPUT_GRACE_MS = 500;
 
 export function worktreesRoot(env: NodeJS.ProcessEnv = process.env): string {
   return env.ORCHESTRATOR_WORKTREES_DIR || path.join(os.homedir(), '.orchestrator', 'worktrees');
+}
+
+// The other users of the Mac cannot read what is in it. A disk that knows no such rights leaves it as it is.
+export function closeToOthers(root: string): void {
+  try {
+    if (statSync(root).mode & 0o077) chmodSync(root, 0o700);
+  } catch {
+    // not there yet, or not the user's
+  }
 }
 
 interface GitResult {
@@ -55,8 +65,28 @@ export const withoutLogins = (text: string): string => text.replace(/([a-z][\w+.
 let unanswered = 0;
 export const gitUnanswered = (): number => unanswered;
 
+// Git runs programs that a repository names: hooks, filters, a file watcher, the command that reaches its remote. So each engine
+// says in which folders the user lets it (trust.ts). In any other one git is asked only for what it reads out of its own files
+// (READS), and reaches no remote for that: it would by itself, for a commit that is not here. Returns what takes it back.
+const trusting = new Set<(folder: string) => boolean>();
+let guarded = false; // from the first engine on, also when none is left
+export function gitWorksOnlyWhere(trusted: (folder: string) => boolean): () => void {
+  guarded = true;
+  trusting.add(trusted);
+  return () => void trusting.delete(trusted);
+}
+const READS = ['--version', 'check-ref-format', 'rev-parse', 'symbolic-ref', 'for-each-ref', 'remote', 'config --get', 'worktree list'].map((r) => r.split(' '));
+const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
+
+const mayWork = (folder: string): boolean => !guarded || [...trusting].some((t) => t(folder));
+
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
 export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
+  const trusted = mayWork(cwd);
+  if (!trusted && !READS.some((r) => r.every((word, i) => args[i] === word))) {
+    unanswered++;
+    return Promise.resolve({ ok: false, out: '', raw: '', err: 'its project is not trusted yet', timedOut: false });
+  }
   return new Promise((resolve) => {
     const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-git-')) : null;
     const file = dir ? openSync(path.join(dir, 'out'), 'w') : null;
@@ -64,7 +94,7 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
       cwd,
       detached: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', file ?? 'pipe', file ?? 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env, ...(trusted ? {} : NO_REMOTE) },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -210,7 +240,7 @@ export async function baseBranchProblem(repo: string, base: string): Promise<str
   if (names.has(base)) return null;
   // Picked from the remote's own list: a task's start fetches it.
   const remote = await remoteOf(repo);
-  if (remote && (await remoteBranches(repo, remote)).includes(base)) return null;
+  if (remote && mayWork(repo) && (await remoteBranches(repo, remote)).includes(base)) return null;
   if (!names.size) return `${repo} has no branch "${base}". It has no branches yet: make a first commit.`;
   // The likely ones first: the usual bases, then names close to the one given, then the rest by name.
   const want = base.toLowerCase();
@@ -222,7 +252,9 @@ export async function baseBranchProblem(repo: string, base: string): Promise<str
   };
   const list = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const more = list.length - SHOWN_BRANCHES;
-  return `${repo} has no branch "${base}". Branches found: ${list.slice(0, SHOWN_BRANCHES).join(', ')}${more > 0 ? `, and ${more} more` : ''}.`;
+  const here = `${list.slice(0, SHOWN_BRANCHES).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+  if (remote && !mayWork(repo)) return `The branch "${base}" is not on this Mac, and the app asks the remote only once you trust the project. Add it on a branch that is here (${here}), and choose the other one in its settings after that.`;
+  return `${repo} has no branch "${base}". Branches found: ${here}.`;
 }
 
 export const USUAL_BASES = ['main', 'master', 'staging', 'develop', 'dev'];
@@ -349,7 +381,10 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   const startRef = startPoint === base ? `refs/heads/${base}` : `refs/remotes/${startPoint}`;
   const startSha = (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startRef}^{commit}`])).out;
 
-  const dir = path.join(spec.root ?? worktreesRoot(), slug(spec.projectName));
+  const root = spec.root ?? worktreesRoot();
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  closeToOthers(root);
+  const dir = path.join(root, slug(spec.projectName));
   mkdirSync(dir, { recursive: true });
   const name = slug(spec.taskName);
   // Git keeps no branch "task" beside "task/…" ones.
@@ -520,8 +555,7 @@ export function ownGitDir(worktree: string): string | null {
   try {
     const dotGit = path.join(worktree, '.git');
     if (statSync(dotGit).isDirectory()) return dotGit;
-    const m = /^gitdir:\s*(.+)$/m.exec(readPlain(dotGit, GIT_FILE));
-    return m ? path.resolve(worktree, m[1]!.trim()) : null;
+    return gitFolderAt(worktree);
   } catch {
     return null;
   }
@@ -1031,7 +1065,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     }
     const count = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
     if (files.changed.length) {
-      blockers.push({ text: `${shown} has uncommitted changes (${count(files.changed.length)})`, items: some(files.changed), fix: 'Commit them, or ask the coder to; delete what nobody needs.' });
+      blockers.push({ text: `${shown} has uncommitted changes (${count(files.changed.length)})`, items: some(files.changed), fix: 'Commit them, or ask the implementer to; delete what nobody needs.' });
     }
     if (removing.includes(w)) {
       // Only what is removed loses its ignored files, its hidden edits and its own log.

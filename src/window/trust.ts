@@ -1,11 +1,14 @@
-// The question whether he trusts a project, as the map, Home and the panel of a chat ask it: once for all its chats, about the
-// project's own folder. The engine then answers the CLIs (engine/trust.ts). Pure; components/Trust.tsx draws it.
-import type { AppState, Chat, Id } from '../shared/protocol';
+// The question whether he trusts a project, as the map, Home and the panel of a chat ask it, and a task before git works for it:
+// once for all of them, about the project's own folder. The engine then answers the CLIs (engine/trust.ts). Pure; components/Trust.tsx
+// draws it.
+import type { AppState, Chat, Id, Project, WindowCommandBody } from '../shared/protocol';
 import { literal } from './literal';
-import { shortPath, type Model } from './model';
+import type { Model } from './model';
+import { shown } from './requestAbout';
 
 export interface TrustAsk {
   projectId: Id;
+  name: string;
   key: string; // of a press: another project or another folder is another question
   question: string;
   folder: string; // whole, and with all signs that one cannot see
@@ -18,17 +21,59 @@ export interface TrustAsk {
 export function trustAsk(model: Model, c: Chat): TrustAsk | null {
   const project = model.project(c.projectId);
   if (!c.asksTrust || !project || model.offline) return null;
-  const n = model.chats.filter((x) => x.projectId === project.id && x.asksTrust).length;
+  const n = waiting(model, project.id);
+  return askOf(project, n, n === 1 ? 'this chat' : `the ${n} chats that wait`);
+}
+
+// The same question at one of the project's tasks. Null: it is answered, or there is none, as in the home folder.
+export function taskAsk(model: Model, project: Project | undefined): TrustAsk | null {
+  if (!project || project.trusted || project.tooWide || project.found || model.offline) return null;
+  const n = waiting(model, project.id);
+  return askOf(project, n, `this task${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''}`);
+}
+
+const waiting = (model: Model, projectId: Id): number => model.chats.filter((x) => x.projectId === projectId && x.asksTrust).length;
+
+function askOf(project: Project, n: number, those: string): TrustAsk {
   const name = literal(project.name);
   return {
     projectId: project.id,
+    name,
     key: `trust:${project.id}:${project.repoPath}`,
     question: `Trust the project ${name}?`,
-    folder: literal(shortPath(project.repoPath)),
+    folder: literal(shown(project.repoPath)),
     does: 'If you do, files in this folder can run code without asking you.',
-    holds: `One answer for ${n === 1 ? 'this chat' : `the ${n} chats that wait`} and all later ones of this project.`,
-    done: `You trust ${name}. ${n === 1 ? '1 chat starts' : `${n} chats start`} now.`,
+    holds: `One answer for ${those} and all later ones of this project.`,
+    done: `You trust ${name}.${n ? ` ${n === 1 ? '1 chat starts' : `${n} chats start`} now.` : ''}`,
   };
+}
+
+// One question at a time, one for each project: who asks again for that one meanwhile gets the same answer. show: the one that
+// stands there now, or none.
+export interface Asked {
+  ask: TrustAsk;
+  said(yes: boolean): void;
+}
+export function inTurn(show: (now: Asked | null) => void): (ask: TrustAsk) => Promise<boolean> {
+  const open = new Map<Id, Asked & { answer: Promise<boolean> }>();
+  const next = () => show([...open.values()][0] ?? null);
+  return (ask) => {
+    const there = open.get(ask.projectId);
+    if (there) return there.answer;
+    let given!: (yes: boolean) => void;
+    const answer = new Promise<boolean>((r) => (given = r));
+    open.set(ask.projectId, { ask, answer, said: (yes) => (open.delete(ask.projectId), next(), given(yes)) });
+    if (open.size === 1) next();
+    return answer;
+  };
+}
+
+// What he presses that lets git work in a project: the question comes first, and what he pressed goes on after it (App's run).
+const GIT_WORKS: readonly WindowCommandBody['type'][] = ['create_task', 'start_suggested_task', 'finish_task', 'merge_task', 'push_task', 'cancel_merge', 'ask_coder'];
+export function askBefore(model: Model, body: WindowCommandBody): TrustAsk | null {
+  if (!GIT_WORKS.includes(body.type) || (body.type === 'finish_task' && body.anyway)) return null;
+  const task = 'taskId' in body && body.taskId ? model.task(body.taskId) : undefined;
+  return taskAsk(model, model.project(task?.projectId ?? ('projectId' in body ? body.projectId : undefined)));
 }
 
 // A chat that he removed is hidden until Undo is over, and the engine knows nothing of it yet. Held it the question, the next one

@@ -70,7 +70,7 @@ export function ShellLine({ installed }: { installed: boolean }) {
           )}
           {!installed && (added || outdated) && (
             <p className="note" role="status">
-              Until <code>orch</code> is installed and up to date (above), only the CLI itself starts.
+              Until <code>flockwork</code> is installed and up to date (above), only the CLI itself starts.
             </p>
           )}
           {(error || now?.problem) && (
@@ -120,7 +120,7 @@ export function ShellLine({ installed }: { installed: boolean }) {
         </Button>
       )}
       {!open && !added && now?.state !== 'broken' && (
-        <Button type="button" disabled={busy || !installed} title={installed ? undefined : 'Install orch first'} onClick={() => act('preview')}>
+        <Button type="button" disabled={busy || !installed} title={installed ? undefined : 'Install flockwork first'} onClick={() => act('preview')}>
           {busy ? 'Looking…' : 'Show the lines'}
         </Button>
       )}

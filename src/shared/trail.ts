@@ -14,7 +14,8 @@ import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
-import { changedIn, folderIn, goesOn, isShell, ranIn } from './request.js';
+import { heldBack } from './held.js';
+import { changedIn, changesFile, folderIn, goesOn, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
@@ -67,7 +68,6 @@ const WHOLE_BYTES = 4_000_000; // of a step that is asked for whole
 const MANY_CALLS = 100; // of one step that are kept by name
 
 const STARTS = new Set(['Agent', 'Task', 'invoke_subagent', 'Workflow']); // a workflow stands above the agents that it starts
-const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']);
 const READS = /^Read$|^(?:view|read)_(?!url)/;
 const SEARCHES = /^(?:Grep|Glob|LS)$|^(?:grep|find|list|search|glob|codebase)_(?!web)/;
 const PAGES = /^Web(?:Fetch|Search)$|^(?:read_url|search_web)/;
@@ -119,7 +119,7 @@ const wants = (name: string, input: unknown): string => ranIn(name, input) || de
 // What a tool call is for a trail: a change, a command, or one of the many that only read and are counted.
 export function callKind(name: string, input: unknown): CallKind {
   if (STARTS.has(name)) return 'agent';
-  if (EDITS.has(name)) return 'file';
+  if (changesFile(name)) return 'file';
   if (isShell(name)) {
     const command = ranIn(name, input);
     return onlyLooks(command) ? 'look' : COMMITS.test(command) ? 'commit' : 'command';
@@ -246,6 +246,7 @@ interface Agent {
   kind: string;
   result: { ok: boolean; at: IsoTime } | null;
   steps: number;
+  held: string | null; // the app held it back once: it is none, and nothing failed
   begun: boolean; // its start is among the lines: one that only ends here worked for an earlier order
 }
 
@@ -1393,7 +1394,7 @@ class Builder {
     const agentOf = (callId: string, e: TranscriptEvent): Agent => {
       let a = byCall.get(callId);
       if (!a) {
-        a = { ids: [callId], id: `a:${e.chatId}:${e.seq}`, by: null, seq: e.seq, last: e.seq, at: e.at, endAt: null, status: null, input: {}, name: '', kind: '', result: null, steps: 0, begun: false };
+        a = { ids: [callId], id: `a:${e.chatId}:${e.seq}`, by: null, seq: e.seq, last: e.seq, at: e.at, endAt: null, status: null, input: {}, name: '', kind: '', result: null, steps: 0, held: null, begun: false };
         byCall.set(callId, a);
         agents.push(a);
       }
@@ -1426,13 +1427,15 @@ class Builder {
         const a = byCall.get(item.callId);
         if (a) {
           a.result = { ok: item.ok, at: e.at };
+          a.held = heldBack(item);
           a.last = Math.max(a.last, e.seq);
         }
       }
     }
     // An agent of an agent that an earlier order started belongs to that order.
     const ours = (a: Agent, n = 0): boolean => a.begun && (a.by === null || (n < 50 && byCall.has(a.by) && ours(byCall.get(a.by)!, n + 1)));
-    const mine = agents.filter((a) => ours(a));
+    const mine = agents.filter((a) => ours(a) && !a.held);
+    for (const a of agents) if (a.held && ours(a)) this.leaf({ seq: a.seq, at: a.at, owner: step.id, callId: a.ids[0]! }, 'note', `Held back once: ${String(a.input.description ?? 'a subagent')}. ${a.held}.`, { by: 'app' });
     for (const [i, a] of mine.entries()) {
       if (++this.parts > MAX_PARTS) {
         this.notes.add('This order is very large: some of its agents are left out.');

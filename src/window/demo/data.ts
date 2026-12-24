@@ -28,7 +28,7 @@ import { SKEPTIC_ANSWER, SKEPTIC_ASK, SKEPTIC_SUMMARY } from './exchange';
 import { demoDiff } from './merge';
 
 const MIN = 60_000;
-const HOME = '/Users/demo';
+export const HOME = '/Users/demo';
 
 const CLAUDE_MODELS: ModelInfo[] = [
   { id: 'opus-5.5', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 400_000 },
@@ -234,7 +234,7 @@ export function makeDemo(now = Date.now()): DemoData {
   const chats: Chat[] = [
     // Web app
     chat('c-lead', 'Lead', 'acc-work', 'p-web', 't-dark', null, 'opus-5.5', 'high', 'working', 41, 'theme tokens, component layout'),
-    chat('c-code', 'Coder', 'acc-personal', 'p-web', 't-dark', 'c-lead', 'sonnet-5.5', 'high', 'working', 44, 'theme.ts, button styles', {
+    chat('c-code', 'UI engineer', 'acc-personal', 'p-web', 't-dark', 'c-lead', 'sonnet-5.5', 'high', 'working', 44, 'theme.ts, button styles', {
       isCoder: true,
       agents: [helper('s-theme', null, 'Find every use of theme.ts', 'Explore', 14, null)],
     }),
@@ -245,7 +245,7 @@ export function makeDemo(now = Date.now()): DemoData {
     chat('c-login', 'Debugger', 'acc-personal', 'p-web', 't-login', null, 'sonnet-5.5', 'medium', 'stopped', 20, 'login tests, fake timers'),
     // AI agent
     chat('c-tlead', 'Lead', 'acc-work', 'p-ai', 't-tokens', null, 'opus-5.5', 'high', 'working', 48, 'token budget, prompt cache plan'),
-    chat('c-tcode', 'Coder', 'acc-work', 'p-ai', 't-tokens', 'c-tlead', 'sonnet-5.5', 'high', 'needs_permission', 57, 'prompt builder, cache headers', {
+    chat('c-tcode', 'Implementer', 'acc-work', 'p-ai', 't-tokens', 'c-tlead', 'sonnet-5.5', 'high', 'needs_permission', 57, 'prompt builder, cache headers', {
       isCoder: true,
       permissionMode: 'manual',
       agents: [
@@ -269,7 +269,7 @@ export function makeDemo(now = Date.now()): DemoData {
         helper('g3', 'g2', 'Read trace 14', 'Explore', 2, 'Reading evals/traces/14.json'),
       ],
     }),
-    chat('c-ecode', 'Coder', 'acc-personal', 'p-ai', 't-evals', 'c-elead', 'sonnet-5.5', 'high', 'idle', 11, 'eval runner, fixtures', { isCoder: true }),
+    chat('c-ecode', 'Eval engineer', 'acc-personal', 'p-ai', 't-evals', 'c-elead', 'sonnet-5.5', 'high', 'idle', 11, 'eval runner, fixtures', { isCoder: true }),
     chat('c-erev', 'Reviewer', 'acc-gemini', 'p-ai', 't-evals', 'c-elead', 'gemini-4-neon', 'high', 'idle', 16, 'eval cases'),
     chat('c-traces', 'Trace guide', 'acc-work', 'p-ai', null, null, 'sonnet-5.5', 'medium', 'idle', 25, 'eval logs, token traces', {
       needs: [{ id: 'need-1', what: 'Set EVAL_API_KEY in .env so I can run the live eval set', mergeOf: null, at: ago(4) }],
@@ -279,7 +279,7 @@ export function makeDemo(now = Date.now()): DemoData {
     chat('c-dlead', 'Docs lead', 'acc-personal', 'p-docs', 't-docs', null, 'opus-5.5', 'high', 'waiting_for_chat', 35, 'quickstart guide, CLI flags', {
       waitingFor: 'c-elead',
     }),
-    chat('c-dcode', 'Coder', 'acc-personal', 'p-docs', 't-docs', 'c-dlead', 'sonnet-5.5', 'high', 'working', 46, 'quickstart.md, code samples', {
+    chat('c-dcode', 'Implementer', 'acc-personal', 'p-docs', 't-docs', 'c-dlead', 'sonnet-5.5', 'high', 'working', 46, 'quickstart.md, code samples', {
       isCoder: true,
       step: { text: 'Running npm run check-links', since: ago(8) },
       agents: [helper('s3', null, 'Check code samples', 'Explore', 19, null)],
@@ -337,7 +337,7 @@ export function makeDemo(now = Date.now()): DemoData {
   mid = 100;
 
   const messages: Message[] = [
-    // Web app: one clean line inside Add dark mode between Coder and Reviewer
+    // Web app: one clean line inside Add dark mode between UI engineer and Reviewer
     msg('c-code', 'c-review', 'ask', 'Review the diff: colours only.', 14, {
       id: 'ask-diff',
       reason: 'Fresh eyes on the theme diff.',
@@ -577,7 +577,7 @@ export function makeDemo(now = Date.now()): DemoData {
 
   // Web app transcripts
   say('c-lead', 45, you('Add dark mode to the web app. Keep colours in theme.ts and check contrast.'));
-  say('c-lead', 12, me('Coder updated the theme tokens and fixed disabled button contrast. Reviewer is checking the diff on Gemini.'), end());
+  say('c-lead', 12, me('UI engineer updated the theme tokens and fixed disabled button contrast. Reviewer is checking the diff on Gemini.'), end());
   say('c-lead', 1, me('Dark mode works on every page. One contrast fix is with Reviewer for a second look.'));
   say('c-code', 38, from('c-lead', 'Add dark mode tokens in src/theme.ts and wire the toggle.'));
   say('c-code', 18, ...agent('s-theme', 'Find every use of theme.ts', 'Explore', 'Find every file that imports theme.ts or hardcodes button colours.'), ...answered('s-theme', '14 files import theme.ts. Only Button.tsx hardcodes a grey hex.'));
@@ -600,7 +600,7 @@ export function makeDemo(now = Date.now()): DemoData {
 
   // AI agent transcripts
   say('c-tlead', 50, you('Cut token cost by half without hurting eval scores.'));
-  say('c-tlead', 10, me('Coder is adding prompt caching and trimming schemas. Skeptic reviewed the plan on Gemini.'), end());
+  say('c-tlead', 10, me('Implementer is adding prompt caching and trimming schemas. Skeptic reviewed the plan on Gemini.'), end());
   say('c-tlead', 1, me('The sorted prefix lifts cache hits from 0% to 78%. I compare the eval scores before and after now.'));
   say('c-tcode', 47, from('c-tlead', 'Add prompt caching for the system prompt and tool schemas. Write a failing test first.'));
   say('c-tcode', 20, me('Sorting tool definitions now so the prompt prefix stays stable.'));
@@ -748,7 +748,7 @@ export function makeDemo(now = Date.now()): DemoData {
     [
       m('c-elead', 'c-dlead', 'answer', 'Use EVAL_MODEL. The old MODEL_NAME flag is gone.', null, { replyTo: 'ask-env' }),
       as('c-dlead', 'working'),
-      t('c-dlead', me('Passing EVAL_MODEL to Coder for quickstart.md.')),
+      t('c-dlead', me('Passing EVAL_MODEL to Implementer for quickstart.md.')),
     ],
     [m('c-dcode', 'c-dlead', 'tell', 'Quickstart examples are updated to EVAL_MODEL.'), as('c-ecode', 'idle')],
   ];

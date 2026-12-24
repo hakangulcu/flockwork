@@ -1,4 +1,4 @@
-// Who is at the other end of the orch door? A chat of the app runs commands as the same user, so it could call too, and
+// Who is at the other end of the `flockwork` command's door? A chat of the app runs commands as the same user, so it could call too, and
 // what it typed would then count as the user's. This finds the calling process and refuses one that belongs to a chat.
 //
 // It stops a command a chat runs by the way, whatever wrappers, shells and groups are in between, and one it left behind
@@ -36,7 +36,7 @@ async function peersOf(socket: Socket): Promise<number[]> {
   return [...peers];
 }
 
-export const FROM_A_CHAT = 'orch does not run inside a chat of the app. Open a terminal window of your own.';
+export const FROM_A_CHAT = 'flockwork does not run inside a chat of the app. Open a terminal window of your own.';
 const UNKNOWN = 'The app could not find out which process called it, so it opened nothing. Try again.';
 
 // Why this process may not open a chat, or null. engine: everything below it is the app's.
@@ -53,7 +53,7 @@ export function refusalFor(caller: number, all: Proc[], engine: number): string 
   const me = byPid.get(caller);
   if (!me || !byPid.has(engine)) return UNKNOWN;
   if (isBelow(caller)) return FROM_A_CHAT;
-  if (!me.tty) return 'orch needs a terminal window.';
+  if (!me.tty) return 'flockwork needs a terminal window.';
   // The app itself may have been started from the user's own terminal.
   const own = byPid.get(engine)!.tty;
   return me.tty !== own && all.some((p) => p.tty === me.tty && isBelow(p.pid)) ? FROM_A_CHAT : null;

@@ -108,13 +108,16 @@ describe('task worktrees', () => {
     expect(h.engine.snapshot().tasks.map((t) => t.name)).toEqual(['Same name', 'Same name']);
   });
 
-  it('starts from a branch only the remote has, also in a clone of one branch, and adds a project on it', async () => {
+  it('starts from a branch only the remote has, also in a clone of one branch, once the project is there and trusted', async () => {
     h = await startHarness();
     await h.setup({});
     git(h.origin, 'branch', 'release', 'main');
     const clone = path.join(h.dataDir, 'clone');
     git(h.dataDir, 'clone', '--quiet', '--single-branch', h.origin, clone);
-    const p = (await h.cmd({ type: 'create_project', name: 'Clone', repoPath: clone, baseBranch: 'release' })) as { id: Id };
+    const add = (baseBranch: string) => h.cmd<{ id: Id }>({ type: 'create_project', name: 'Clone', repoPath: clone, baseBranch });
+    await expect(add('release')).rejects.toThrow('The branch "release" is not on this Mac, and the app asks the remote only once you trust the project.');
+    const p = await add('main');
+    await h.cmd({ type: 'update_project', projectId: p.id, baseBranch: 'release', setupCommand: null, copyFiles: [] });
     const t = await create(p.id, 'On the release');
     expect(t.log.map((l) => l.text)).toContain('Fetched origin; started from origin/release.');
     expect(git(t.worktreePath!, 'rev-parse', 'HEAD')).toBe(git(h.origin, 'rev-parse', 'release'));
@@ -148,6 +151,7 @@ describe('task worktrees', () => {
     // A base branch the repository does not have, and a second project on the same folder, are refused at once.
     const clone = path.join(path.dirname(h.repo), 'clone');
     git(path.dirname(h.repo), 'clone', '--quiet', h.origin, 'clone');
+    git(clone, 'remote', 'remove', 'origin'); // with one, it says that this is not asked yet (trust.test.ts)
     await expect(h.cmd({ type: 'create_project', name: 'Staging', repoPath: clone, baseBranch: 'staging' })).rejects.toThrow(
       `${clone} has no branch "staging". Branches found: main.`,
     );

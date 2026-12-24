@@ -12,6 +12,7 @@ import { DrawnRows } from './pty-screen.js';
 const LOOK_MS = 100;
 const GONE_MS = 1_000; // a CLI that is closed at a question ends within this after it took the question away
 const DRAWN_MS = 1_000; // a question is whole within this, and takes a key
+const ROW_MS = 5_000; // the row below a question is whole within this, also when many chats start at once
 const TAKES_MS = 5_000; // the CLI shows an arrow, or goes on after an Enter, within this
 
 // Both CLIs ask about the folder in words of their own, with a yes and a no below, each on a line of its own.
@@ -71,12 +72,19 @@ export class StartScreen {
   private known = new Set<string>(); // what stood there then
   private closed = false;
 
+  // The app may have stood still while the CLI drew: what came in that time is not in the rows yet. So the question about the
+  // folder is timed by the looks at it, and one look after a long pause counts like any other.
+  private clock = 1;
+  private lookedAt = Date.now();
+  private later: { at: number; then: () => void }[] = [];
+
   private touched = false; // the user pressed a key, also one that has not reached the CLI
   private over = false; // answered, or left to the user
   private answeredAt = 0;
   private went = false; // the question, after that
   private openedAt = 0; // when the question stood there first
-  private seenAt = 0; // and when it could be read last
+  private seenAt = 0; // when it could be read last
+  private nearAt = 0; // and when it last could be, but for the row below it
   private arrow: { from: number; to: number; at: number } | null = null; // pressed: the screen may not show it yet
 
   constructor(private readonly cli: StartCli) {
@@ -94,13 +102,14 @@ export class StartScreen {
     return Date.now() - Math.max(this.trustAt, this.keyAt) < ms;
   }
 
+  // Did the question about the folder stand there? It has told whose the answer is.
+  get trustSeen(): boolean {
+    return this.trustAt > 0;
+  }
+
   // May the app still answer such a question, now or once the user trusts the project? Then onAsks says who does.
   get mayAnswer(): boolean {
     return !this.over && !!this.cli.folder?.();
-  }
-
-  get answered(): boolean {
-    return this.answeredAt > 0;
   }
 
   draw(data: string): void {
@@ -114,6 +123,11 @@ export class StartScreen {
   key(): void {
     this.pressed = true;
     this.keep();
+  }
+
+  // Once it has looked for so long, unless the CLI started or ended before.
+  after(ms: number, then: () => void): void {
+    this.later.push({ at: this.clock + ms, then });
   }
 
   // The CLI has started.
@@ -142,16 +156,22 @@ export class StartScreen {
 
   private look(): void {
     const now = Date.now();
+    this.clock += Math.min(now - this.lookedAt, 2 * LOOK_MS);
+    this.lookedAt = now;
     const trust = asksTrust(this.rows.lines());
     if (trust) this.trustAt = now;
     if ((trust || this.cli.asks()) && !this.pressed) this.keep();
-    if (trust && !this.open) this.openedAt = this.seenAt = now;
+    if (trust && !this.open) this.openedAt = this.seenAt = this.nearAt = this.clock;
     if (!trust && this.answeredAt) this.went = true; // one that stands there from now on is another
     this.open = trust;
-    const asks = trust ? this.answer(now) : this.another(now);
-    if (asks?.of === this.told?.of) return;
-    this.told = asks;
-    this.cli.onAsks(asks);
+    const asks = trust ? this.answer(this.clock) : this.another(now);
+    if (asks?.of !== this.told?.of) {
+      this.told = asks;
+      this.cli.onAsks(asks);
+    }
+    const due = this.later.filter((l) => l.at <= this.clock);
+    this.later = this.later.filter((l) => l.at > this.clock);
+    for (const { then } of due) then();
   }
 
   // One after the other is one wait for the user.
@@ -176,9 +196,11 @@ export class StartScreen {
     if (this.over) return this.told?.of === 'left' ? this.told : { of: 'screen' };
     const folder = this.cli.folder?.() ?? null;
     if (!folder) return { of: 'screen' };
-    const asked = folderAsked(this.rows.rows, folder);
+    const drawn = folderAsked(this.rows.rows, folder);
+    const asked = drawn === 'soon' ? null : drawn;
+    if (drawn) this.nearAt = now;
     if (asked) this.seenAt = now;
-    else if (now - this.seenAt < DRAWN_MS) return this.told;
+    else if (now - this.nearAt < DRAWN_MS && now - this.seenAt < ROW_MS) return this.told;
     if (!folder.given) {
       this.arrow = null;
       return { of: asked && !asked.other && !this.touched ? 'project' : 'screen' };

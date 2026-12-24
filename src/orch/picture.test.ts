@@ -25,12 +25,12 @@ function terminal(size: Size) {
 
 it('shows what the CLI draws as it is at the same size, and leaves it in the scrollback with what was there before', async () => {
   const { term, picture, settled, lines, end } = terminal({ cols: 30, rows: 6 });
-  term.write('$ orch claude\r\n');
+  term.write('$ flockwork claude\r\n');
   picture.start('hello \x1b[31mred', { cols: 30, rows: 6 });
   picture.draw('\r\nsecond');
   await settled();
   expect(lines().slice(0, 3)).toEqual(['hello red', 'second', '']);
-  expect(term.buffer.active.getLine(0)!.translateToString(true)).toBe('$ orch claude');
+  expect(term.buffer.active.getLine(0)!.translateToString(true)).toBe('$ flockwork claude');
   await end('bye');
   expect(lines().slice(0, 3)).toEqual(['hello red', 'second', 'bye']);
 });

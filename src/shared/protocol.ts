@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 65;
+export const PROTOCOL_VERSION = 66;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -219,8 +219,9 @@ export interface Project {
   // The app made it for found chats: the folder of their repository, or the one they run in. It can have no tasks, and it
   // leaves with its last chat. create_project on its folder, or take_over_chat in it, makes it the user's own.
   found?: boolean;
-  // The user trusts it (trust_project): the app answers the CLIs' question about its folder, `folder` as a real path, and about
-  // the worktrees it makes of it. It ends when that path leads elsewhere, or the project is removed. Missing: he did not say so.
+  // The user trusts it (trust_project): git may work in its folder, `folder` as a real path, and in the worktrees made of it,
+  // its chats without a screen may start, and the app answers the CLIs' question about these folders. It ends when that path
+  // leads elsewhere, or the project is removed. Missing: he did not say so, and until then git only reads there.
   trusted?: { at: IsoTime; folder: string };
   tooWide?: true; // its folder is the home folder or holds it: it cannot be trusted as a whole
   // How the user arranged its map. Neither field: not yet, so the app orders all of it.
@@ -531,8 +532,9 @@ export interface Chat {
   // What the user has to do on that screen before the CLI starts or a message can go in, e.g. answer whether the folder
   // is trusted. Null or missing: nothing.
   screenWaits?: string | null;
-  // Its CLI asks whether its folder is trusted, and trust_project with `on` answers that. Of the chats of a project only the
-  // one that has waited longest asks the user (first, with screenWaits): the others wait for the same answer.
+  // Its CLI asks whether its folder is trusted, or the app asks it before it starts one that has no screen to ask on (state
+  // 'starting', runs null). trust_project with `on` answers that. Of the chats of a project only the one that has waited longest
+  // asks the user (first, with screenWaits): the others wait for the same answer.
   asksTrust?: { since: IsoTime; first: boolean };
   needs?: UserNeed[]; // oldest first. Missing: none
   called?: CalledChat[]; // chats outside the app that this outside chat called: the user can add them. Missing: none
@@ -1174,7 +1176,7 @@ export type WindowCommandBody =
   | { type: 'hello' } // the engine answers with a fresh 'snapshot'
   | { type: 'create_project'; name: string; repoPath: string; baseBranch: string }
   | { type: 'update_project'; projectId: Id; baseBranch: string; setupCommand: string | null; copyFiles: string[] }
-  // Only the user gives it, in the window: no chat can, and neither can `orch`. on: Project.trusted, also for the chats that ask now.
+  // Only the user gives it, in the window: no chat can, and neither can `flockwork`. on: Project.trusted, also for the chats that ask now.
   // off: the app answers nothing more; what a CLI has kept by itself stays.
   | { type: 'trust_project'; projectId: Id; on: boolean }
   // Takes a project out of the app with its tasks and chats, and stops them; its folder, worktrees, branches and
@@ -1248,7 +1250,7 @@ export type WindowCommandBody =
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
-  // Only the user gives it, in the window: no chat can, and neither can `orch`. on also lets go what a brake holds now, except where
+  // Only the user gives it, in the window: no chat can, and neither can `flockwork`. on also lets go what a brake holds now, except where
   // they said no. off: all counts of the brakes begin at zero.
   | { type: 'set_night_mode'; on: boolean }
   | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith

@@ -17,7 +17,7 @@ import { Store } from '../../src/engine/store.js';
 import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
 import { NOTES_END } from '../../src/shared/own-words.js';
 import { GIVE_WORK, GO_ON, MORE_AGENTS, RING_GO_ON, type Chat, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
-import { gate, git, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
+import { forge, gate, git, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -2196,6 +2196,9 @@ describe('permission requests', () => {
     item({ type: 'permission_request', requestId: 'agy', tool: 'run_command', input: { CommandLine: 'ls', Cwd: h.repo } });
     expect(items().at(-1)).toMatchObject({ about: { place: 'Demo, main folder', folder: h.repo } });
     expect(about('ls', { Cwd: h.repo })).toMatchObject({ place: 'Demo · fix-import', tellsAll: false });
+    // A folder that says itself that it is a worktree of the project is none.
+    const forged = forge(path.join(path.dirname(h.repo), 'forged'), h.repo);
+    expect(about(`cd "${forged}" && ls`).place).toMatch(/^Outside the project: .*forged$/);
     // Not certain where: never the chat's own folder.
     expect(about('cd "$ROOT" && node wipe.js')).toMatchObject({ place: 'Starts in Demo · fix-import; the app cannot tell in which folder it goes on', branch: null });
     expect(about(`ls; cd ${h.repo}; node wipe.js`).place).toBe('Starts in Demo · fix-import; goes on in Demo, main folder');
@@ -3293,7 +3296,7 @@ describe('one order that becomes too much', () => {
       turn.open();
     });
 
-    it('stays on over a restart, and only a window can turn it on: no command of `orch`, no tool of a chat, no text', async () => {
+    it('stays on over a restart, and only a window can turn it on: no command of `flockwork`, no tool of a chat, no text', async () => {
       const on = { type: 'set_night_mode', on: true } as const;
       await expect(h.cmd(on)).rejects.toThrow('Only the user can do that, in the window.');
       const door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home: h.dataDir, refusal: async () => null });

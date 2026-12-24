@@ -1,0 +1,15 @@
+{
+  "name": "mosstrail",
+  "version": "1.4.0",
+  "private": true,
+  "description": "A hiking app: trails, routes, maps, the weather on the way.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "test": "node --test",
+    "bench": "node bench/search.js",
+    "hike": "node sim/hike.js"
+  }
+}

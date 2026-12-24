@@ -30,7 +30,7 @@ async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {},
     { name: 'Gemini', provider: 'gemini' as const, configDir: null, look: { color: 'green' as const, icon: 'star' as const } },
   ];
   own.logged = [];
-  own.h = await startHarness({ quietCheckMs: 200, ...engine, home, accounts, log: (line) => logged.push(line) });
+  own.h = await startHarness({ quietCheckMs: 200, trusts: !cli.trust, ...engine, home, accounts, log: (line) => logged.push(line) });
   const s = scenario(home, { turns: [], ...cli });
   Object.assign(own, { records: s.records, letAgentsEnd: s.letAgentsEnd });
   const real = createClaudeAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'configs') });

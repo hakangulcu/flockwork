@@ -28,7 +28,8 @@ const stored = (now: number): Look => {
 };
 
 // `fixed`: the demo's own time, which is not kept. `now` is the time of the model, so that nothing here needs a timer.
-export function useLookedAt(now: number, fixed?: string): string {
+// away: the window is the small one, which he only sees from the corner of his eye. That is no look.
+export function useLookedAt(now: number, fixed?: string, away = false): string {
   const [look, setLook] = useState(() => stored(Date.now()));
   useEffect(() => {
     if (fixed) return;
@@ -41,6 +42,7 @@ export function useLookedAt(now: number, fixed?: string): string {
     const front = () => save((l) => ({ since: lookedAt(l, Date.now()), left: null }));
     const back = () => save((l) => (l.left ? l : { ...l, left: new Date().toISOString() }));
     // Hidden without a blur: a locked screen, or another window over all of it.
+    if (away) return back();
     const seen = () => (document.visibilityState === 'hidden' ? back() : document.hasFocus() && front());
     if (document.hasFocus()) front();
     addEventListener('focus', front);
@@ -53,7 +55,7 @@ export function useLookedAt(now: number, fixed?: string): string {
       removeEventListener('pagehide', back);
       document.removeEventListener('visibilitychange', seen);
     };
-  }, [fixed]);
+  }, [fixed, away]);
   useEffect(() => {
     if (notAhead(look, Date.now()) !== look) setLook((l) => notAhead(l, Date.now()));
   }, [look, now]);

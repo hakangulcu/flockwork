@@ -13,7 +13,8 @@ export const hasMerge = (t: Task): boolean => t.status === 'open' && !!t.worktre
 export const baseGone = (t: Task, m: MergeState): string | null =>
   m.way === 'push' && m.at.head && !m.at.base ? `${t.baseBranch} is gone on ${m.base.slice(0, -t.baseBranch.length - 1)}; it may have been merged. If it was never there, push it first.` : null;
 
-export function useMerge(t: Task, coder: Chat | undefined, run: Run) {
+// may: false where git may not work before the user trusts the project (trust.ts), so that nothing is asked in vain.
+export function useMerge(t: Task, coder: Chat | undefined, run: Run, may = true) {
   const [m, setM] = useState<MergeState | null>(null);
   const [error, setError] = useState('');
   const [doing, setDoing] = useState<'merge' | 'push' | 'look' | 'ask' | null>(null);
@@ -35,7 +36,7 @@ export function useMerge(t: Task, coder: Chat | undefined, run: Run) {
       .then(() => setError(''))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, [send, t.id]);
-  const has = hasMerge(t);
+  const has = may && hasMerge(t);
   useEffect(() => {
     if (!has) return;
     look();

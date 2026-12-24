@@ -61,6 +61,14 @@ it('says at its time who was written to, called and came back, and keeps the ste
   expect(story(list, { c: { id: 'c', parentId: 'c2', agents } }).at(-1)).toBe('mine [From chat "Coder"]\nDone'); // from the chat that leads it: an order
 });
 
+it('says quietly that the app held a subagent back once, and calls only that no failure', () => {
+  const hint = 'PreToolUse:Agent hook error: [From the app] Not started yet. "Tool lead" seems to know this already, ask it first:\n- "Tool lead": lately asked: "Plan it"\nIt has the context.';
+  const starts = (callId: string, text: string, ok = false): TranscriptItem[] => [{ type: 'tool_call', callId, name: 'Agent', input: { description: 'Study the plan' }, subagentOf: null }, { type: 'tool_result', callId, ok, text }];
+  const list = events(asks('Go'), ...starts('a1', hint), ...starts('a2', 'Done.', true), ...starts('a3', `The agent said: ${hint}`), { type: 'tool_call', callId: 'b1', name: 'Bash', input: { command: 'cat log' }, subagentOf: null }, { type: 'tool_result', callId: 'b1', ok: false, text: hint });
+  expect(story(list)).toEqual(['mine Go', 'held Study the plan: "Tool lead" may know it already', 'called Study the plan:', 'failed called Study the plan:', 'Ran cat log']);
+  expect(buildRows(list, true).flatMap((r) => (r.kind === 'tool' ? [r.tool.status] : []))).toEqual(['held', 'ok', 'failed', 'failed']);
+});
+
 it('names whom it wrote to, never by an id', () => {
   const app = 'local_4fbd5629-b744-4c1e-9a53-0d5f2f6f1c11';
   const list = events(

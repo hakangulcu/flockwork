@@ -104,7 +104,7 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
       const big = n === 0;
       const leads = big ? 'working' : LEADS[n % LEADS.length]!;
       const lead = chat(`${id}-lead`, big ? 'Migration lead' : 'Lead', project, task, null, leads, leads === 'waiting_for_chat' ? { waitingFor: `${id}-code` } : {});
-      const coder = chat(`${id}-code`, 'Coder', project, task, lead.id, CODERS[n % CODERS.length]!, { isCoder: true });
+      const coder = chat(`${id}-code`, 'Implementer', project, task, lead.id, CODERS[n % CODERS.length]!, { isCoder: true });
       send(lead.id, coder.id, 'tell', `Start with ${name.toLowerCase()}: the smallest change first.`, 60 - n);
       if (big) most.set(lead.id, 50);
       else if (lead.state === 'working') most.set(lead.id, 2 + (n % 5));

@@ -2,7 +2,7 @@
 // this draws it and sends the keys. Nothing here reads the screen: what the chat does is in the transcript.
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
@@ -10,6 +10,7 @@ import { setWidths } from '../../shared/widths';
 import { forReader, screenKeys } from '../focus';
 import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
+import { Behind } from '../small/now';
 import { onScreen } from '../state/screens';
 import { isOpened, openedByHim } from '../state/opened';
 import { heldByDrag } from '../state/sizes';
@@ -40,6 +41,7 @@ export function NoScreen({ model, c }: { model: Model; c: Chat }) {
 }
 
 const HINT_MS = 400;
+const BACK_MS = 300; // the whole window has its size again, and the zoom that goes with it
 
 // May a CLI that starts take the keys? Not from a field that the user types in, nor from anything else that the user went to
 // since the chat opened: what is typed there would go into the chat. from: where the keys were when it opened.
@@ -167,6 +169,17 @@ export function Screen(props: {
 function Live({ c, run, takesKeys, draft, onDrafted }: { c: Chat; run: Run; takesKeys(): boolean; draft: string; onDrafted(): void }) {
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
+  // Asked for while the small window showed, as by an engine that started anew and does not know the size: it is said after the return.
+  const behind = useContext(Behind);
+  const later = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (behind || !later.current) return;
+    const t = setTimeout(() => {
+      later.current?.();
+      later.current = null;
+    }, BACK_MS);
+    return () => clearTimeout(t);
+  }, [behind]);
   const [other, setOther] = useState(false); // drawn for the size of another view
   const { theme } = useLook();
   useEffect(() => {
@@ -190,6 +203,7 @@ function Live({ c, run, takesKeys, draft, onDrafted }: { c: Chat; run: Run; take
     const refit = () => fit();
     const fit = (focus = false) => {
       if (heldByDrag(refit)) return;
+      if (el.closest('.whole[inert]')) return void (later.current = refit); // behind the small window, whose page may be zoomed otherwise, it stays as it was
       const shown = el.querySelector('.xterm-screen')?.getBoundingClientRect();
       if (!shown?.width || !shown.height || el.clientWidth < 40 || el.clientHeight < 40) return; // hidden
       if (term.options.fontSize === look.size) cell = { width: shown.width / term.cols, height: shown.height / term.rows };

@@ -1,7 +1,8 @@
 // The tool input on an ask-first card: for a Write, the file and the first lines it would write;
 // for an Edit, the lines it takes out and puts in.
+import { isTold } from '../../shared/request';
 import { literal } from '../literal';
-import { asksToo, inputText, writePreview, type DiffRow } from '../model';
+import { NOT_TOLD, asksToo, inputText, writePreview, type DiffRow } from '../model';
 
 function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
   if (!edit) return <>{literal(rows.map((r) => r.t).join('\n'))}</>;
@@ -25,6 +26,7 @@ export function ToolInput({ tool, input, all }: { tool: string; input: unknown; 
       {literal(t)}
     </p>
   ));
+  if (!isTold(input)) return <p>{NOT_TOLD}</p>;
   if (!p) {
     return (
       <>

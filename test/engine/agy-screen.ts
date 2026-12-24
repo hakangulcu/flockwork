@@ -17,7 +17,7 @@ afterEach(() => own.h?.close());
 export const beginPlain = async () => void (own.h = await startHarness());
 
 export async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, settings: object | string = {}, more: Parameters<typeof startHarness>[0] = {}): Promise<void> {
-  own.h = await startHarness({ quietCheckMs: 200, ...more });
+  own.h = await startHarness({ quietCheckMs: 200, trusts: !cli.trust, ...more });
   const home = path.join(tempDir(), "the user's home");
   mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
   mkdirSync(path.join(home, '.gemini/config'), { recursive: true });

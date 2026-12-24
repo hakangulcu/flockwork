@@ -23,7 +23,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
-import { changesFile, folderIn, leavesSandbox, readRequest } from '../shared/request';
+import { changesFile, folderIn, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
@@ -192,8 +192,10 @@ export const askedTo = (tool: string, input: unknown): string =>
 // The file that a request wants to change. Null also when the app does not know every field of it: then no name stands for it.
 export const fileOf = (tool: string, input: unknown): string | null => readRequest(tool, input).file;
 
+export const NOT_TOLD = 'The app does not know what this would do, so you cannot allow it here.'; // of a request without its input
+
 // What a request is about: the question, the command or the file, else all that the tool gets.
-export const inputText = (tool: string, input: unknown): string => readRequest(tool, input).text;
+export const inputText = (tool: string, input: unknown): string => (isTold(input) ? readRequest(tool, input).text : NOT_TOLD);
 
 // What stands under the question of the app itself.
 export function underIt(tool: string, input: unknown): string[] {
@@ -206,6 +208,7 @@ export function underIt(tool: string, input: unknown): string[] {
 export function asksToo(tool: string, input: unknown): string[] {
   const i = (input ?? {}) as Record<string, unknown>;
   if (leavesSandbox(tool, input)) return ['Runs outside the sandbox'];
+  if (replacesFile(tool, input)) return ['Replaces the file if it is there'];
   const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
   return changesFile(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
 }

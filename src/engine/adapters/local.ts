@@ -6,7 +6,8 @@
 // - address, token and model names set in BOTH env and `--settings`
 // - owner's `~/.claude/settings.json` `permissions.deny`, `permissions.ask` and `hooks.PreToolUse` plus repo
 //   `.claude/settings.json` + `.claude/settings.local.json` `permissions.deny`, `permissions.ask` and `hooks`
-//   carried over into `--settings` (fail-closed if unreadable; never `env`, `allow` or helper commands)
+//   carried over into `--settings` (fail-closed if unreadable; never `env`, `allow` or helper commands; the repo's hooks only
+//   when the user trusts its project)
 // - `--tools "Bash,Read,Edit,Write,Glob,Grep"` on Ollama accounts to keep small-model context lean (servers keep all)
 // - repo `CLAUDE.md` appended to instructions (cut at ~2,000 words with a note where the rest is)
 // - none of the app's MCP tools, and the CLIs of other AI tools denied: a local model gives no work to others
@@ -14,7 +15,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared/local.js';
@@ -33,8 +34,8 @@ export const OLLAMA_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep';
 export const MAX_REPO_CLAUDE_MD_WORDS = 2_000;
 const PROBE_TIMEOUT_MS = 2_500;
 // A local model gives no work to others (shared/ranks.ts), so it does not start their CLIs either, by name or by a path in
-// a bin folder. No sandbox: a script can still do it.
-export const AI_CLI_DENY = ['claude', 'agy', 'codex', 'gemini', 'grok', 'orch'].flatMap((cli) => [`Bash(${cli}:*)`, `Bash(*/bin/${cli})`, `Bash(*/bin/${cli} *)`]);
+// a bin folder. orch: the earlier name of flockwork, may still be installed. No sandbox: a script can still do it.
+export const AI_CLI_DENY = ['claude', 'agy', 'codex', 'gemini', 'grok', 'flockwork', 'orch'].flatMap((cli) => [`Bash(${cli}:*)`, `Bash(*/bin/${cli})`, `Bash(*/bin/${cli} *)`]);
 
 export interface LocalAdapterOptions {
   command?: string;
@@ -149,6 +150,7 @@ export function buildLocalSettings(
   readOnly: boolean,
   home: string = os.homedir(),
   repoPath?: string,
+  trusted = false, // the user trusts the project. Else its hooks stay out; what it forbids holds all the same
 ): Record<string, unknown> {
   const checked = validateLocalBaseUrl(local.baseUrl);
   if (!checked.ok) throw new Error(checked.error);
@@ -259,7 +261,7 @@ export function buildLocalSettings(
           }
           addHooks('PreToolUse', parsed.hooks.PreToolUse);
         }
-      } else {
+      } else if (trusted) {
         for (const [eventName, entries] of Object.entries(parsed.hooks)) {
           if (!Array.isArray(entries)) {
             throw new Error(`Invalid "hooks.${eventName}" in ${file}. Refusing to start local chat without ${label}.`);
@@ -291,6 +293,12 @@ export function buildLocalSettings(
   return out;
 }
 
+// Is this file of the repository, wherever it leads as a link? Not when that is outside, or one of git's own.
+function isInRepo(file: string, repo: string): boolean {
+  const rel = path.relative(realpathSync(repo), realpathSync(file));
+  return !path.isAbsolute(rel) && !['..', '.git'].includes(rel.split(path.sep)[0]!.toLowerCase());
+}
+
 // Reads the repo's CLAUDE.md (or .claude/CLAUDE.md), cut at ~2,000 words with a note naming where the rest is.
 export function readRepoClaudeMd(cwd: string, maxWords = MAX_REPO_CLAUDE_MD_WORDS): { relPath: string; content: string; truncated: boolean } | null {
   const candidates = ['CLAUDE.md', path.join('.claude', 'CLAUDE.md')];
@@ -298,6 +306,7 @@ export function readRepoClaudeMd(cwd: string, maxWords = MAX_REPO_CLAUDE_MD_WORD
     const full = path.join(cwd, relPath);
     let raw: string;
     try {
+      if (!isInRepo(full, cwd)) continue;
       raw = readPlain(full);
     } catch {
       continue;
@@ -527,7 +536,7 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
       if (!wanted.account.configDir) throw new Error('Local account is missing its isolated config folder.');
 
       // Build settings first: fail closed if ~/.claude/settings.json or repo/worktree .claude/settings*.json cannot be read/parsed.
-      const settingsObj = buildLocalSettings(wanted.cwd, local, wanted.model, wanted.readOnly, home, wanted.repoPath);
+      const settingsObj = buildLocalSettings(wanted.cwd, local, wanted.model, wanted.readOnly, home, wanted.repoPath, wanted.trusted);
       const env = localEnv(wanted.account, wanted.model, home);
 
       // Seed loaded models from account's last probe if we haven't cached this URL yet.

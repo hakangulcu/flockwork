@@ -89,7 +89,7 @@ function oneCall(t: ToolCall): string {
     case 'page':
       return `Looked up ${mainArg(t.name, t.input)}`;
     case 'agent':
-      return `Agent: ${t.subagent?.description || mainArg(t.name, t.input)}`;
+      return `${t.status === 'held' ? 'Held back once' : 'Agent'}: ${t.subagent?.description || mainArg(t.name, t.input)}`;
     default: {
       const arg = mainArg(t.name, t.input);
       return `Used ${toolName(t.name)}${arg ? `: ${arg}` : ''}`;
@@ -110,7 +110,7 @@ function counted(calls: readonly ToolCall[]): string {
     else if (kind === 'read') read.add(readOf(t.name, t.input));
     else if (kind === 'search') searches++;
     else if (kind === 'page') pages++;
-    else if (kind === 'agent') agents++;
+    else if (kind === 'agent') agents += Number(t.status !== 'held'); // the app held it back: it started none
     else used.set(toolName(t.name), (used.get(toolName(t.name)) ?? 0) + 1);
   }
   const parts = [

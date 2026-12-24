@@ -7,9 +7,11 @@ import type { Run } from '../../components/chat';
 import { useCopy } from '../../components/Markdown';
 import { ASK } from '../../components/MergeBox';
 import { Button } from '../../components/parts';
+import { TaskTrust } from '../../components/Trust';
 import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
+import { taskAsk } from '../../trust';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
@@ -87,6 +89,8 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
 function Merge(p: EndProps) {
   const { model, t, coder, summary, merging, onStep, onChat } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
+  const trust = !m && taskAsk(model, model.project(t.projectId));
+  if (trust) return <TaskTrust ask={trust} run={p.run} />;
   if (!m) return <Say name={error ? 'The app cannot say where its branch stands' : 'Reading its branch…'} text={error || undefined} />;
   const running = doing === 'merge' || doing === 'push' ? doing : m.running;
   const push = m.way === 'push';
@@ -99,7 +103,7 @@ function Merge(p: EndProps) {
       </Say>
     );
   const ask = (job: CoderJob, label = ASK[job], second = false) => (
-    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind={second ? 'text' : 'filled'} disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
+    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind={second ? 'text' : 'filled'} disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open an implementer in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
     </RequestButton>
   );
@@ -135,7 +139,7 @@ function Merge(p: EndProps) {
           name={m.unfinished ? `A merge of ${m.base} is not finished` : `It conflicts with ${m.base}`}
           text={m.conflicts.length ? 'Both changed the same lines in:' : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
-          note={`The coder merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
+          note={`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
           below={same}
         >
           {m.unfinished && (
@@ -143,7 +147,7 @@ function Merge(p: EndProps) {
               Cancel the merge
             </RequestButton>
           )}
-          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the coder finish it' : undefined)}
+          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the implementer finish it' : undefined)}
         </Say>
       );
     case 'landed':

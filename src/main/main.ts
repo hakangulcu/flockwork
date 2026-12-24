@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, shell, systemPreferences } from 'electron';
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences } from 'electron';
 import { appError, windowError } from '../shared/clean.js';
 import { dataDirOf } from '../shared/orch.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
@@ -16,6 +16,7 @@ import { openLog } from './log.js';
 import { appOf, oldApp, passOn, removeOldApp } from './old-app.js';
 import { followApp, installOrch, lookAtOrch, removeOrch } from './orch-command.js';
 import { addressOf } from './pages.js';
+import { keepPlaces, type Places } from './places.js';
 import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
 import { timesOf } from './times.js';
@@ -132,6 +133,9 @@ function main() {
   const run = startRun(app.getPath('userData'), log);
   let lastRun = run.notice && `${run.notice} Your chats are kept. The log is in ${path.join(app.getPath('userData'), 'logs')}.`; // until the window has it
   let win: BrowserWindow | null = null;
+  let places: Places | null = null; // of that window: small beside the editor, and whole
+  let isSmall = false;
+  let zoom = 1; // of the page
   let engine: EngineProcess | null = null; // kept until it has exited, also while it starts
   let connection: ConnectionInfo | null = null;
   let firstConnection!: () => void;
@@ -306,11 +310,11 @@ function main() {
     if (win?.isVisible()) await shell.openExternal(address); // a test's window is hidden: no browser
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
-  // The app under its earlier name goes once nothing needs it: no `orch` of ours starts it, and nothing runs from it.
+  // The app under its earlier name goes once nothing needs it: no command of ours starts it, and nothing runs from it.
   function leaveOldApp() {
     if (ownApp !== 'new' || forceDemo || devUrl || !existsSync(oldApp(folder))) return;
     try {
-      if (!followApp(orchPlace(), oldApp(folder))) return log('the app under its earlier name stays: the orch command starts it, and is not as this app would write it');
+      if (!followApp(orchPlace(), oldApp(folder))) return log('the app under its earlier name stays: the command in the user\'s terminal starts it, and is not as this app would write it');
       if (removeOldApp(folder)) log('the app under its earlier name is gone');
       else setTimeout(leaveOldApp, OLD_APP_MS);
     } catch (e) {
@@ -332,7 +336,7 @@ function main() {
     if (!fromWindow(e)) throw new Error('Unknown sender');
     onlyLooks(action);
     const home = app.getPath('home');
-    const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'orch');
+    const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'flockwork');
     const place = { home, shell: os.userInfo().shell || process.env.SHELL || '', env: process.env, orch };
     if (action === 'add') return addLines(place, String(stamp));
     return action === 'remove' ? removeLines(place) : lookAtLines(place, action === 'preview');
@@ -342,9 +346,21 @@ function main() {
     if (fromWindow(e) && newBuild && !quitting) void restartApp();
   });
   // The Mac draws the three buttons of the window: they stay in the middle of the top bar, whose size is the page's.
+  const buttons = () => win?.setWindowButtonPosition(isSmall ? { x: Math.round(14 * zoom), y: Math.round(20 * zoom) - 6 } : { x: Math.round(24 * zoom), y: Math.round(28 * zoom) - 6 });
   ipcMain.on(CHANNELS.zoomed, (e, to: unknown) => {
-    if (fromWindow(e) && typeof to === 'number' && to > 0 && to < 10) win?.setWindowButtonPosition({ x: Math.round(24 * to), y: Math.round(28 * to) - 6 });
+    if (!fromWindow(e) || typeof to !== 'number' || !(to > 0 && to < 10)) return;
+    zoom = to;
+    buttons();
   });
+  ipcMain.on(CHANNELS.small, (e, on: unknown) => {
+    if (fromWindow(e)) places?.go(on === true ? 'small' : 'whole');
+  });
+  ipcMain.on(CHANNELS.pin, (e, on: unknown) => {
+    if (!fromWindow(e)) return;
+    places?.pin(on === true);
+    win?.webContents.send(CHANNELS.pin, on === true);
+  });
+  ipcMain.handle(CHANNELS.pin, (e) => fromWindow(e) && !!places?.pinned);
   ipcMain.on(CHANNELS.notify, (e, n: unknown) => {
     if (!fromWindow(e) || !Notification.isSupported()) return;
     const { chatId, title, body } = (n ?? {}) as Record<string, unknown>;
@@ -405,7 +421,7 @@ function main() {
       windowStatePersistence: true,
       width: 1440,
       height: 900,
-      minWidth: 640,
+      minWidth: 280, // below 640 it is the small window
       minHeight: 480,
       show: false,
       title: 'Flockwork',
@@ -417,9 +433,20 @@ function main() {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        additionalArguments: [`--times=${macTimes()}`],
+        additionalArguments: [`--times=${macTimes()}`, `--home=${os.homedir()}`],
       },
     });
+    const free = (d: Electron.Display) => d.workArea;
+    places = keepPlaces(
+      win,
+      { all: () => screen.getAllDisplays().map(free), at: (p) => free(screen.getDisplayMatching(p)) },
+      path.join(app.getPath('userData'), 'window.json'),
+      (is) => {
+        isSmall = is === 'small';
+        buttons();
+      },
+      (e) => log(`could not keep the place of the window: ${appError(e)}`),
+    );
     win.once('ready-to-show', () => win?.show());
     let lastError = ''; // one that comes again and again is written once
     win.webContents.on('console-message', (e) => {

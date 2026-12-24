@@ -1,8 +1,8 @@
 // What the show run does: the projects, the tasks, the chats with their cards and orders, the scenes that must be seen, and the
 // steps that a small model may skip, each with the one message that reminds it. fake.ts has what the fake CLIs do for them.
-import type { Slot as RealSlot } from '../real/plan.js';
+import { fakeOrders } from './fake.js';
+import type { Facts, Names, PlannedChat, Show, Slot, Step } from './show.js';
 
-export type Slot = RealSlot | 'local'; // claude1: Claude Work, claude2: Claude Personal, limited: the made-up account, always at its limit
 export type RepoKey = 'shop-api' | 'web-shop' | 'help-centre';
 export type TaskKey = 'partial-refunds' | 'faster-search' | 'order-page-returns' | 'help-page';
 
@@ -14,18 +14,6 @@ export const TASKS: Record<TaskKey, { repo: RepoKey; name: string }> = {
   'help-page': { repo: 'help-centre', name: 'Help page for returns' },
 };
 
-export interface PlannedChat {
-  name: string;
-  slot: Slot;
-  repo: RepoKey;
-  task?: TaskKey;
-  coder?: true;
-  under?: string; // its master
-  opened?: true; // by that one, not by the script
-  terminal?: true; // the user's own `claude`, outside the app
-  card?: { knows: string; sendMe: string };
-}
-
 export const CHATS: PlannedChat[] = [
   {
     name: 'Code guide',
@@ -35,26 +23,20 @@ export const CHATS: PlannedChat[] = [
   },
   { name: 'Small jobs', slot: 'local', repo: 'shop-api', card: { knows: 'Short texts from what you send it: release notes, commit messages, titles.', sendMe: 'All the facts it needs. It reads no files.' } },
   { name: 'Lead', slot: 'claude1', repo: 'shop-api', task: 'partial-refunds' },
-  { name: 'Coder', slot: 'claude2', repo: 'shop-api', task: 'partial-refunds', coder: true, under: 'Lead', opened: true },
+  { name: 'Refund implementer', slot: 'claude2', repo: 'shop-api', task: 'partial-refunds', coder: true, under: 'Lead', opened: true },
   { name: 'Reviewer', slot: 'gemini', repo: 'shop-api', task: 'partial-refunds', under: 'Lead', opened: true },
   { name: 'Search lead', slot: 'claude2', repo: 'shop-api', task: 'faster-search' },
-  { name: 'Search coder', slot: 'claude1', repo: 'shop-api', task: 'faster-search', coder: true, under: 'Search lead', opened: true },
+  { name: 'Search implementer', slot: 'claude1', repo: 'shop-api', task: 'faster-search', coder: true, under: 'Search lead', opened: true },
   { name: 'Page lead', slot: 'claude2', repo: 'web-shop', task: 'order-page-returns' },
-  { name: 'Page coder', slot: 'limited', repo: 'web-shop', task: 'order-page-returns', coder: true, under: 'Page lead' },
+  { name: 'Page implementer', slot: 'limited', repo: 'web-shop', task: 'order-page-returns', coder: true, under: 'Page lead' },
   { name: 'Page reviewer', slot: 'gemini', repo: 'web-shop', task: 'order-page-returns', under: 'Page lead', opened: true },
   { name: 'Help lead', slot: 'gemini', repo: 'help-centre', task: 'help-page' },
   { name: 'Help writer', slot: 'claude2', repo: 'help-centre', task: 'help-page', coder: true, under: 'Help lead', opened: true },
   { name: 'Nightly import', slot: 'claude1', repo: 'shop-api', terminal: true },
 ];
 export const chatOf = (name: string): PlannedChat => CHATS.find((c) => c.name === name)!;
-export const providerOf = (slot: Slot): 'claude' | 'gemini' | 'local' => (slot === 'gemini' || slot === 'local' ? slot : 'claude');
 
 /* ---------- the words that a real chat gets ---------- */
-
-export interface Names {
-  accounts: Record<Slot, string>; // as the app calls them
-  models: Record<'claude' | 'gemini', { id: string; effort: string | null }>;
-}
 
 export const RULES = `The chat "Code guide" in Shop API has read all of that code. Ask it before you read Shop API code yourself, also from another project, and start no subagents for what it knows.
 The summary of an ask is one short plain sentence that the user reads on the map, such as "Asks how cancelled orders go back into stock".
@@ -80,9 +62,9 @@ Start five subagents side by side in one step, each of type Explore, with run_in
       text: `Customers should be able to send back some items of an order and get back exactly what they paid for them.
 You lead this and write no code. Do these steps in this order, and wait for each answer:
 1. Ask me with the AskUserQuestion tool: "${QUESTION}", with the options "${OPTIONS[0]}", "${OPTIONS[1]}" and "${OPTIONS[2]}".
-2. Open the coder of this task with open_chat: name "Coder", account "${accounts.claude2}", ${claude}, coder true. Then ask it to build this, and tell it my answer. It asks "Code guide" how refunds and stock work today before it writes, adds tests, runs npm test and commits.
+2. Open the implementer of this task with open_chat: name "Refund implementer", account "${accounts.claude2}", ${claude}, coder true. Then ask it to build this, and tell it my answer. It asks "Code guide" how refunds and stock work today before it writes, adds tests, runs npm test and commits.
 3. Open a reviewer with open_chat: name "Reviewer", account "${accounts.gemini}", ${gemini}. Ask it to read the changed files and say what could cost the shop money. It runs no commands.
-4. If it found a real mistake, ask "Coder" to mend it, once.
+4. If it found a real mistake, ask "Refund implementer" to mend it, once.
 5. Ask "Small jobs" for a release note of two sentences for customers, and give it all the facts.
 Then tell me what customers can do now, and that the branch is ready to merge.`,
     },
@@ -91,7 +73,7 @@ Then tell me what customers can do now, and that the branch is ready to merge.`,
       text: `Searching orders takes seconds in a big shop. Find out why, and make it fast.
 You lead this and write no code. Do these steps in this order:
 1. Start three subagents side by side in one step, with run_in_background: false: "Measure the search" (runs node bench/search.js once and reports the time), "Read the search code" (src/search: what happens for each search) and "Look for the same mistake" (other places in src that go through all orders for one answer). They change no file.
-2. Open the coder of this task with open_chat: name "Search coder", account "${accounts.claude1}", ${claude}, coder true. Ask it to make the search fast and tell it what you found. It asks "Code guide" which functions change orders, because an index has to follow them, then writes it, runs npm test and node bench/search.js, and commits.
+2. Open the implementer of this task with open_chat: name "Search implementer", account "${accounts.claude1}", ${claude}, coder true. Ask it to make the search fast and tell it what you found. It asks "Code guide" which functions change orders, because an index has to follow them, then writes it, runs npm test and node bench/search.js, and commits.
 Then tell me the time before and after, and that the branch is ready to merge.`,
     },
     'Page lead': {
@@ -99,7 +81,7 @@ Then tell me the time before and after, and that the branch is ready to merge.`,
       text: `On the order page, customers should pick the items they send back and see how much they will get.
 You lead this and write no code. Do these steps in this order:
 1. Start two subagents side by side in one step, with run_in_background: false: "Read the order page" and "Read the page's tests". They change no file.
-2. Ask the chat "Page coder" to build it, and tell it what you found. It asks "Code guide" what an order line looks like and in which unit prices are, then writes it with tests, runs npm test and commits.
+2. Ask the chat "Page implementer" to build it, and tell it what you found. It asks "Code guide" what an order line looks like and in which unit prices are, then writes it with tests, runs npm test and commits.
 3. Open a reviewer with open_chat: name "Page reviewer", account "${accounts.gemini}", ${gemini}. Ask it whether a customer would understand the page. It reads the changed files and runs no commands.
 Then tell me what the page does now.`,
     },
@@ -124,7 +106,7 @@ Start three subagents side by side in one step, each of type Explore, with run_i
 
 export const SCENES = {
   guide: 'A shared chat reads the code once, and the others ask it',
-  teams: 'A lead opens its coder and its reviewer',
+  teams: 'A lead opens its implementer and its reviewer',
   accounts: 'A chat of one Claude account asks a chat of the other',
   vendors: 'Claude asks Gemini, and Gemini asks Claude',
   question: 'A lead asks the user, and goes on with the answer',
@@ -135,28 +117,6 @@ export const SCENES = {
 } as const;
 export type SceneId = keyof typeof SCENES;
 export const MERGED: TaskKey[] = ['partial-refunds', 'faster-search'];
-
-// What the conductor has seen so far. Chats go by their name in the plan.
-export interface Facts {
-  opened(chat: string): boolean;
-  asked(from: string, to: string): boolean;
-  answered(from: string, to: string): boolean;
-  agents(chat: string): number; // that it started itself
-  question(): 'none' | 'asked' | 'answered' | 'went on';
-  moved(chat: string): boolean; // at a limit
-  committed(task: TaskKey): boolean;
-  merged(task: TaskKey): boolean;
-}
-
-export interface Step {
-  id: string;
-  scene: SceneId;
-  chat: string; // whose step it is
-  what: string;
-  reminder: string;
-  needs?: string; // the step without which this one cannot happen
-  happened(f: Facts): boolean;
-}
 
 const agents = (chat: string, scene: SceneId, n: number, names: string): Step => ({
   id: `${chat}: subagents`,
@@ -199,26 +159,26 @@ const commits = (task: TaskKey): Step => {
 export const STEPS: Step[] = [
   agents('Code guide', 'guide', 5, GUIDE_AGENTS.map((n) => `"${n}"`).join(', ')),
 
-  { id: 'Lead: question', scene: 'question', chat: 'Lead', what: 'asks the user', reminder: 'You have not asked me about the shipping yet. Ask me now with the AskUserQuestion tool, tell "Coder" what I say, then go on.', happened: (f) => f.question() !== 'none' },
-  opens('Lead', 'Coder', 'and ask it to build this.'),
-  asks('Lead', 'Coder', 'teams', 'to build this, and tell it my answer about the shipping', 'Lead: opens Coder'),
+  { id: 'Lead: question', scene: 'question', chat: 'Lead', what: 'asks the user', reminder: 'You have not asked me about the shipping yet. Ask me now with the AskUserQuestion tool, tell "Refund implementer" what I say, then go on.', happened: (f) => f.question() !== 'none' },
+  opens('Lead', 'Refund implementer', 'and ask it to build this.'),
+  asks('Lead', 'Refund implementer', 'teams', 'to build this, and tell it my answer about the shipping', 'Lead: opens Refund implementer'),
   opens('Lead', 'Reviewer', 'and ask it what could cost the shop money.'),
   asks('Lead', 'Reviewer', 'vendors', 'to read the changed files and to say what could cost the shop money', 'Lead: opens Reviewer'),
   asks('Lead', 'Small jobs', 'local', 'for a release note of two sentences for customers, and give it all the facts'),
-  asks('Coder', 'Code guide', 'guide', 'how refunds and stock work today'),
+  asks('Refund implementer', 'Code guide', 'guide', 'how refunds and stock work today'),
   commits('partial-refunds'),
 
   agents('Search lead', 'teams', 3, '"Measure the search", "Read the search code" and "Look for the same mistake"'),
-  opens('Search lead', 'Search coder', 'and ask it to make the search fast.'),
-  asks('Search lead', 'Search coder', 'accounts', 'to make the search fast, and tell it what you found', 'Search lead: opens Search coder'),
-  asks('Search coder', 'Code guide', 'guide', 'which functions change orders'),
+  opens('Search lead', 'Search implementer', 'and ask it to make the search fast.'),
+  asks('Search lead', 'Search implementer', 'accounts', 'to make the search fast, and tell it what you found', 'Search lead: opens Search implementer'),
+  asks('Search implementer', 'Code guide', 'guide', 'which functions change orders'),
   commits('faster-search'),
 
   agents('Page lead', 'teams', 2, '"Read the order page" and "Read the page\'s tests"'),
-  asks('Page lead', 'Page coder', 'limit', 'to build this, and tell it what you found'),
+  asks('Page lead', 'Page implementer', 'limit', 'to build this, and tell it what you found'),
   opens('Page lead', 'Page reviewer', 'and ask it whether a customer would understand the page.'),
   asks('Page lead', 'Page reviewer', 'vendors', 'whether a customer would understand the page', 'Page lead: opens Page reviewer'),
-  asks('Page coder', 'Code guide', 'guide', 'what an order line looks like and in which unit prices are'),
+  asks('Page implementer', 'Code guide', 'guide', 'what an order line looks like and in which unit prices are'),
   commits('order-page-returns'),
 
   agents('Help lead', 'teams', 2, '"Read the tone of our pages" and "Find what we say about returns today"'),
@@ -231,10 +191,10 @@ export const STEPS: Step[] = [
 const NEEDS: Record<SceneId, [string, (f: Facts) => boolean][]> = {
   guide: [
     ['"Code guide" did not start its five subagents', (f) => f.agents('Code guide') >= 5],
-    ['no coder of the same project got an answer from it', (f) => f.answered('Coder', 'Code guide') || f.answered('Search coder', 'Code guide')],
-    ['no chat of another project got an answer from it', (f) => f.answered('Page coder', 'Code guide') || f.answered('Help writer', 'Code guide')],
+    ['no implementer of the same project got an answer from it', (f) => f.answered('Refund implementer', 'Code guide') || f.answered('Search implementer', 'Code guide')],
+    ['no chat of another project got an answer from it', (f) => f.answered('Page implementer', 'Code guide') || f.answered('Help writer', 'Code guide')],
   ],
-  teams: [['"Lead" did not open "Coder" and "Reviewer"', (f) => f.opened('Coder') && f.opened('Reviewer')]],
+  teams: [['"Lead" did not open "Refund implementer" and "Reviewer"', (f) => f.opened('Refund implementer') && f.opened('Reviewer')]],
   accounts: [['no such question was answered', (f) => pairs('claude2', 'claude1').some(([from, to]) => f.answered(from, to))]],
   vendors: [
     ['no question of a Claude chat to a Gemini chat was answered', (f) => pairs('claude1', 'gemini').concat(pairs('claude2', 'gemini')).some(([from, to]) => f.answered(from, to))],
@@ -245,8 +205,8 @@ const NEEDS: Record<SceneId, [string, (f: Facts) => boolean][]> = {
     ['"Lead" did not go on after the answer', (f) => f.question() === 'went on'],
   ],
   limit: [
-    ['"Page coder" did not move to another account', (f) => f.moved('Page coder')],
-    ['it did not finish its work there', (f) => f.committed('order-page-returns') && f.answered('Page lead', 'Page coder')],
+    ['"Page implementer" did not move to another account', (f) => f.moved('Page implementer')],
+    ['it did not finish its work there', (f) => f.committed('order-page-returns') && f.answered('Page lead', 'Page implementer')],
   ],
   local: [['"Small jobs" answered no question of "Lead"', (f) => f.answered('Lead', 'Small jobs')]],
   outside: [
@@ -259,3 +219,30 @@ const pairs = (from: Slot, to: Slot): [string, string][] => CHATS.filter((c) => 
 
 // Why a scene was not seen. Empty: it was.
 export const lacks = (id: SceneId, f: Facts): string[] => NEEDS[id].flatMap(([why, seen]) => (seen(f) ? [] : [why]));
+
+export const SHOP: Show = {
+  projects: PROJECTS,
+  tasks: TASKS,
+  chats: CHATS,
+  rules: RULES,
+  first: { chat: 'Code guide', agents: GUIDE_AGENTS.length },
+  question: { chat: 'Lead', option: OPTIONS[0]!, like: /everything|only when/i },
+  scenes: SCENES,
+  sceneOf: (a, b): SceneId => {
+    if (!b) return a.terminal ? 'outside' : a.name === 'Code guide' ? 'guide' : a.name === 'Small jobs' ? 'local' : a.name === 'Page implementer' ? 'limit' : 'teams';
+    if (b.name === 'Code guide') return 'guide';
+    if (b.slot === 'local') return 'local';
+    if (b.slot === 'limited') return 'limit';
+    if ((a.slot === 'gemini') !== (b.slot === 'gemini')) return 'vendors';
+    return a.slot === b.slot ? 'teams' : 'accounts';
+  },
+  steps: STEPS,
+  lacks: (id, f) => lacks(id as SceneId, f),
+  merged: MERGED,
+  most: { turns: 140, points: 10 },
+  cost: 'Cost       about 40 turns and 20 subagents on the cheapest models',
+  time: { real: 'about 5 minutes after the trust questions', fake: 'about 3 minutes' },
+  ordersOf,
+  fakes: (names, forgets) => fakeOrders(names, forgets),
+  notes: ['You can now send back single items of an order within 30 days and get back what you paid for them. The shipping is paid back when you send back everything.'],
+};

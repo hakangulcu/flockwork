@@ -1,4 +1,4 @@
-// The chats' own screens and who looks at them: the app's windows, and the terminals where the user typed `orch`. Only a
+// The chats' own screens and who looks at them: the app's windows, and the terminals where the user typed `flockwork`. Only a
 // view that opened a screen gets what is on it, and only a view can type into it: no tool of a chat comes here.
 //
 // A CLI has one terminal, but a screen can have several views. So one of them leads: the one the user typed in or turned

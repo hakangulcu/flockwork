@@ -1,4 +1,4 @@
-// The real `orch` command in a real pseudo-terminal, with a stand-in for the app behind the door. Whatever ends it, the
+// The real `flockwork` command in a real pseudo-terminal, with a stand-in for the app behind the door. Whatever ends it, the
 // shell that follows must find its terminal as it was.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,8 +6,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import type { IDisposable, IPty } from 'node-pty';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { loadPty } from '../src/engine/adapters/pty-screen.js';
+import { openApp } from '../src/orch/open-app.js';
 import { doorDir, doorPath, lineReader, type FromDoor, type ToDoor } from '../src/shared/orch.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -21,17 +22,17 @@ let listening: IDisposable;
 let shown: string;
 
 beforeAll(() => {
-  built = mkdtempSync(path.join(os.tmpdir(), 'orch-built-'));
+  built = path.join(realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-built-'))), 'dist'); // as in a checkout, one without the app
   execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', root, '--outDir', built]);
   writeFileSync(path.join(built, 'package.json'), '{"type":"module"}');
 });
-afterAll(() => rmSync(built, { recursive: true, force: true }));
+afterAll(() => rmSync(path.dirname(built), { recursive: true, force: true }));
 beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'orch-run-'));
   [server, app, got, shown] = [null, null, [], ''];
 });
 afterEach(() => {
-  listening.dispose(); // `orch` may still say goodbye, while the next test runs
+  listening.dispose(); // it may still say goodbye, while the next test runs
   terminal.kill();
   app?.destroy();
   server?.close();
@@ -190,12 +191,26 @@ it.each<[string, () => unknown, string?]>([
 });
 
 it.each([
-  ['the app is not open', 'agy', {}, 'Flockwork is not open. Start it, or run `agy` as usual.'],
-  ['it runs in a chat of the app', 'claude', { ORCHESTRATOR_CHAT: '1' }, 'orch does not run inside a chat of the app.'],
-  ['a flag is not its own', 'claude --resume', {}, 'orch claude does not take --resume.'],
+  ['the app is not open', 'agy', {}, 'Flockwork is not open. Run `flockwork` to open it, or run `agy` as usual.'],
+  ['it runs in a chat of the app', 'claude', { ORCHESTRATOR_CHAT: '1' }, 'flockwork does not run inside a chat of the app.'],
+  ['it is to open the app from a chat', '', { ORCHESTRATOR_CHAT: '1' }, 'flockwork does not run inside a chat of the app.'],
+  ['it is to open the app without a terminal', '</dev/null', {}, 'flockwork needs a terminal window.'],
+  ['the app was never made', '', {}, 'Run `npm run open` in '],
+  ['a flag is not its own', 'claude --resume', {}, 'flockwork claude does not take --resume.'],
 ])('ends with a line and code 1 when %s', async (_, args, env, says) => {
   run(args, env);
   await until('the shell', () => shown.includes('DONE'));
   expect(shown).toContain(says);
   expect(code()).toBe(1);
+});
+
+// `open` hands its own environment on to the app: ELECTRON_RUN_AS_NODE, which runs this command, would start no window.
+it('opens the app of its folder on the data folder it was told, with nothing else of the terminal', () => {
+  const app = path.join(dir, 'out', 'Flockwork.app');
+  mkdirSync(app, { recursive: true });
+  const run = vi.fn();
+  expect(() => openApp(dir, '/data', run)).toThrow(`Run \`npm run open\` in ${dir}`); // it is still being made
+  writeFileSync(`${app}.from`, '');
+  openApp(dir, '/data', run);
+  expect(run.mock.calls).toEqual([[['-n', app], { ORCHESTRATOR_DATA_DIR: '/data' }]]);
 });

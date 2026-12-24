@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BranchList, IsoTime, Project, RepoEntry } from '../shared/protocol.js';
+import { GIT_LINE, namedIn, worktreeOf } from './linked.js';
 import { GIT_FILE, readPlainLater } from './plain-file.js';
 import { USUAL_BASES, branchesOf, git, remoteBranches, remoteOf, repoProblem } from './worktrees.js';
 
@@ -158,7 +159,7 @@ async function readBranch(headFile: string): Promise<string | null> {
 }
 
 // The repository, worktree and branch `dir` is in, read straight from git's own files (no git subprocess).
-// Null when `dir` is not in a repository, gone, or its repository lies in a closed folder.
+// Null when `dir` is not in a repository, gone, its repository lies in a closed folder, or does not know this worktree.
 export async function gitPlace(dir: string, home: string, closed: (dir: string) => boolean = () => false): Promise<GitPlace | null> {
   try {
     for (let at = await fs.realpath(dir); at !== home && at !== path.dirname(at); at = path.dirname(at)) {
@@ -169,13 +170,13 @@ export async function gitPlace(dir: string, home: string, closed: (dir: string) 
       }
       if (!stat?.isFile()) continue;
       // A worktree: .git names its folder in the repository's .git, whose commondir names that .git.
-      const own = path.resolve(at, (await readPlainLater(dotGit, GIT_FILE)).replace(/^gitdir:\s*/, '').trim());
+      const own = namedIn(await readPlainLater(dotGit, GIT_FILE), at, GIT_LINE);
       if ((await openPath(own, closed).catch(() => own)) === null) return null;
-      const common = await readPlainLater(path.join(own, 'commondir'), GIT_FILE).catch(() => null);
+      const common = await readPlainLater(`${own}/commondir`, GIT_FILE).catch(() => null);
       if (common === null) continue; // a submodule: its parent repository is the one
-      const main = path.resolve(own, common.trim());
-      if (path.basename(main) !== '.git') return null;
-      return { repoPath: await fs.realpath(path.dirname(main)), worktreePath: at, branch: await readBranch(path.join(own, 'HEAD')) };
+      const main = worktreeOf(at);
+      if (!main || path.basename(main) !== '.git') return null;
+      return { repoPath: path.dirname(main), worktreePath: at, branch: await readBranch(`${own}/HEAD`) };
     }
   } catch {
     // gone, or not readable

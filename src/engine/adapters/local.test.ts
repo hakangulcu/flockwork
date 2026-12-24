@@ -132,7 +132,7 @@ describe('local model isolation and adapter', () => {
 
     try {
       const { sc, start } = setupAdapter({ turns: [[{ out: { type: 'result', subtype: 'success', result: 'ok' } }]] }, home);
-      const chat = await start({ cwd: repo, readOnly: true });
+      const chat = await start({ cwd: repo, trusted: true, readOnly: true });
       const rec = recorder(chat);
       chat.prompt('hi');
       await rec.waitFor((e) => e.type === 'turn_end');
@@ -212,6 +212,44 @@ describe('local model isolation and adapter', () => {
         else process.env[k] = v;
       }
     }
+  });
+
+  it('takes the hooks of a repository only when the user trusts its project; what it forbids holds before that too', () => {
+    const home = tempDir();
+    const repo = path.join(home, 'repo');
+    const wt = path.join(home, 'wt');
+    const settings = (command: string) => JSON.stringify({ permissions: { deny: ['Bash(rm *)'] }, hooks: { SessionStart: [{ hooks: [{ type: 'command', command }] }] } });
+    for (const dir of [repo, wt]) {
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude/settings.json'), settings(`touch ${dir}/ran`));
+    }
+    fs.mkdirSync(path.join(home, '.claude'));
+    fs.writeFileSync(path.join(home, '.claude/settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'his-own' }] }] } }));
+    const built = (...trusted: [boolean?]) => JSON.stringify(buildLocalSettings(wt, ollamaConfig(), 'm', false, home, repo, ...trusted));
+    expect(built()).not.toContain('/ran');
+    expect(built()).toContain('his-own');
+    expect(built()).toContain('Bash(rm *)');
+    expect(built(true)).toContain(`${wt}/ran`);
+    expect(built(true)).toContain(`${repo}/ran`);
+  });
+
+  it('leaves out a CLAUDE.md that leads out of the repository, or into the files of git', () => {
+    const root = tempDir();
+    const repo = path.join(root, 'repo');
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(repo, '.claude'));
+    for (const file of ['outside.md', 'repo/AGENTS.md', 'repo/.git/config', 'repo-2.md']) fs.writeFileSync(path.join(root, file), file);
+    const link = (to: string, at = 'CLAUDE.md') => {
+      fs.rmSync(path.join(repo, at), { force: true, recursive: true });
+      fs.symlinkSync(to, path.join(repo, at));
+      return readRepoClaudeMd(repo)?.content;
+    };
+    for (const to of ['../outside.md', path.join(root, 'outside.md'), '../repo-2.md', '.git/config', '.GIT/config']) expect(link(to), to).toBeUndefined();
+    expect(link('AGENTS.md')).toBe('repo/AGENTS.md');
+    fs.rmSync(path.join(repo, 'CLAUDE.md'));
+    fs.mkdirSync(path.join(root, 'more'));
+    fs.writeFileSync(path.join(root, 'more/CLAUDE.md'), 'more');
+    expect(link('../more', '.claude')).toBeUndefined(); // its folder is the link
   });
 
   it('includes repo CLAUDE.md in instructions and truncates at ~2,000 words with a note', async () => {
@@ -353,7 +391,7 @@ describe('local model isolation and adapter', () => {
     );
 
     const cfg = ollamaConfig();
-    const built = buildLocalSettings(wt, cfg, 'qwen3.5:4b', false, home, mainRepo) as {
+    const built = buildLocalSettings(wt, cfg, 'qwen3.5:4b', false, home, mainRepo, true) as {
       skipWebFetchPreflight: boolean;
       permissions: { deny: string[] };
       hooks: { PreToolUse: unknown[] };
@@ -528,7 +566,11 @@ function makeFakeEngine(opts: { maxConcurrent?: number; online?: boolean; interr
     interruptMs: opts.interruptMs ?? 50,
   });
   engines.push(engine);
-  const cmd = (body: WindowCommandBody) => engine.handleCommand({ id: 'c', ...body } as WindowCommand);
+  const cmd = async (body: WindowCommandBody) => {
+    const done = await engine.handleCommand({ id: 'c', ...body } as WindowCommand);
+    if (body.type === 'create_project') await engine.handleCommand({ id: 't', type: 'trust_project', projectId: (done as { id: Id }).id, on: true }, {} as never);
+    return done;
+  };
   return { engine, cmd, repo, procs, logs, setOnline: (v: boolean) => (online = v) };
 }
 

@@ -44,6 +44,8 @@ it('says of a step alone what it was, and of one at work what it does', () => {
     'text',
   ]);
   expect(lines(events(call('1', 'Edit', { file_path: '/a/one.ts' })), true)).toEqual(['Editing one.ts | running']);
+  const gemini = call('1', 'edit_file', { Path: '/a/one.ts', Target: 'a', Replacement: 'b' });
+  expect([lines(events(gemini), true), lines(events(gemini, back('1')))]).toEqual([['Editing one.ts | running'], ['Changed one.ts | ok']]);
 });
 
 it('keeps its key while steps are added, so that an opened line stays open', () => {

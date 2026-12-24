@@ -15,6 +15,7 @@ function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes
     on: (l: () => void) => listeners.push(l),
     send: async (command: WindowCommandBody) => {
       sent.push(command);
+      if (command.type === 'open_chat' && command.name === 'Trust') seen.trusts.add(`${command.projectId} now`); // the user, asked for the project with a task
       const said = answer(command, seen);
       for (const l of listeners) l();
       return said;

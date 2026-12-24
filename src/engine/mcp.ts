@@ -85,14 +85,14 @@ const TOOLS = {
       'a chat in no task works in the project folder. Only for what a subagent of your own cannot give: the other provider or account, the coder of a task, ' +
       'or a helper that the user or other chats must reach or that must outlive your turn. A new chat pays its whole start again: first reuse one that is open. Set coder only for the one chat that writes the code in the task.',
     schema: z.object({
-      name: z.string().min(1).describe('Short name, unique in the project'),
+      name: z.string().min(1).describe('Short name, unique in the project, after its job, e.g. "Search implementer" for the one that writes the code of a faster search'),
       account: z.string().min(1).optional().describe('Account name, as list_chats shows it. Left out: the rules\' default account, else your own when the rules allow it there'),
       model: z.string().optional().describe('Model id, from list_chats. Leave it out for the user\'s default, or name a lighter one for reading, listing and mechanical work. The default belongs to one provider: on an account of another one name the model, the one the user\'s rules name, else a light one for small work'),
       effort: effort.optional().describe('Leave it out for the user\'s default, which is also the most you can give; lower for reading, listing and mechanical work'),
       purpose: z.string().min(1).describe('What it is for and what it knows: other chats read this'),
       sendMe: z.string().optional().describe('What a message to it should contain'),
       asksUserFirst: z.string().optional().describe('What it never does without the user'),
-      reason: z.string().min(1).describe('What a subagent of your own or an open chat could not give, e.g. "a review by the other provider" or "the coder of this task"'),
+      reason: z.string().min(1).describe('What a subagent of your own or an open chat could not give, e.g. "a review by the other provider" or "the implementer of this task"'),
       summary,
       coder: z.boolean().optional().describe('This chat answers for the code in the task'),
       taskId: z.string().min(1).optional().describe('A task of your project, by id or name from list_chats; your own task when left out'),

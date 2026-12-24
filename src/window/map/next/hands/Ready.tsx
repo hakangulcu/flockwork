@@ -11,8 +11,8 @@ import { Button } from '../../../components/parts';
 import { useTrail } from '../../../components/Trail';
 import type { Connection } from '../../../state/client';
 
-export function Ready({ t, coder, said, run, conn, onTask }: { t: Task; coder: Chat | undefined; said: string; run: Run; conn: Connection; onTask(id: string): void }) {
-  const merging = useMerge(t, coder, run);
+export function Ready({ t, coder, said, run, may, conn, onTask }: { t: Task; coder: Chat | undefined; said: string; run: Run; may: boolean; conn: Connection; onTask(id: string): void }) {
+  const merging = useMerge(t, coder, run, may);
   const { m, doing, changed } = merging;
   const { trail } = useTrail(conn, useMemo(() => ({ taskId: t.id }), [t.id]), { brief: true });
   const tests = trail && testsOf(trail.summary);

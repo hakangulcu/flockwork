@@ -10,7 +10,7 @@ import { heldAgain, matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
-import { growth, zoomFor } from './grow';
+import { growth, wideNow, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
 import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, sideLimits, sideWidthOf } from './sizes';
 import { tabOf } from './tab';
@@ -68,6 +68,13 @@ describe('panel sizes', () => {
     expect(zoomFor(more, more.is, 1440).is).toBeCloseTo(1.2); // a smaller window: only the user's part is left
     expect(zoomFor(more, 1, 4693)).toEqual(large); // ⌘0
     expect(zoomFor(more, 1, 4693, true)).toEqual(more); // right after a load the page can say 1 for a moment: that is not ⌘0
+  });
+
+  it('a window that gets wide at once has its zoom at once, while the browser still tells the old outer width', () => {
+    expect([wideNow(2400, 1, 320), wideNow(3600, 1, 320), wideNow(280, 16 / 14, 2400)].map((w) => growth(w))).toEqual([16 / 14, 19 / 14, 1]);
+    expect(wideNow(2100, 16 / 14, 2400)).toBe(2400); // and nothing flickers at the limit, where the inner one is rounded
+    expect(wideNow(1750, 16 / 14, 2000)).toBe(2000);
+    expect(wideNow(1751, 16 / 14, 2000)).toBe(2000);
   });
 
   it('the projects stand as the user dragged them, a new one last, and those of others behind the own', () => {

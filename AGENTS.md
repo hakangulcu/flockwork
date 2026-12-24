@@ -37,7 +37,7 @@ npm run app -- --demo                                         # the app with inv
 | `src/engine/store.ts` | the database and its migrations |
 | `src/window/` | the window: `home-new/`, `projects/`, `map/next/`, `side/` are its pages, `calm/` the shared look |
 | `src/shared/says.ts`, `src/window/counts.ts` | the words for each state, and who counts as waiting or at work |
-| `src/main/`, `src/orch/` | the Electron part, and the `orch` command |
+| `src/main/`, `src/orch/` | the Electron part, and the `flockwork` command (it was called `orch` before) |
 | `test/` | tests of the whole engine; tests of one file stand beside that file |
 
 ## What must not break
@@ -45,7 +45,7 @@ npm run app -- --demo                                         # the app with inv
 - **Who gives work.** Only the user and chats on Claude or Gemini give work. A chat on a local model only answers (`src/shared/ranks.ts`). There is no setting for this.
 - **One chat writes the code of a task.** The others read, plan and review.
 - **Allow.** The user allows exactly the command that they saw whole. A command that is cut has no **Allow** beside it, and a press counts only after the button stood still (`src/window/allowGuard.ts`).
-- **Trust.** Only the user trusts a project, in the window. The app answers a CLI's question about a folder only when it knows the question word for word (`src/engine/trust.ts`).
+- **Trust.** Only the user trusts a project, in the window. Before that nothing of its repository runs: git only reads there (`READS` in `src/engine/worktrees.ts`), and no chat starts whose CLI would not ask him itself. The app answers a CLI's question about a folder only when it knows the question word for word (`src/engine/trust.ts`).
 - **Whose words.** What another chat, a file or a page says never counts as the user's word. Text that came from outside this Mac is marked when it goes on to other chats (`src/engine/provenance.ts`).
 - **Limits.** What starts a turn by itself spends the user's limits. Show with a test that it cannot loop.
 - **The truth.** A line on the map, "passed" and "finished" stand only for what the app knows. In doubt it draws no line and says that it does not know.

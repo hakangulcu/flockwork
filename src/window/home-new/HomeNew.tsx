@@ -8,6 +8,7 @@ import { Trust } from '../components/Trust';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
+import { isTold } from '../../shared/request';
 import { cutTo } from '../../shared/text';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Id, Project } from '../../shared/protocol';
@@ -16,8 +17,8 @@ import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useDraft } from '../state/drafts';
-import { openTerminal } from '../state/opened';
-import { read, write } from '../state/sizes';
+import { OPENED, openedOnHome, openTerminal } from '../state/opened';
+import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
@@ -69,13 +70,9 @@ interface Place {
 let left: Place | null = null;
 const SOON = 5 * 60_000;
 
-const OPENED = 'home:opened';
 const MOST_OPENED = 400;
 function useOpened(): [ReadonlySet<string>, (key: string) => void] {
-  const [keys, setKeys] = useState<readonly string[]>(() => {
-    const was = read(OPENED);
-    return Array.isArray(was) ? was.filter((x) => typeof x === 'string') : [];
-  });
+  const [keys, setKeys] = useState(openedOnHome);
   const add = useCallback(
     (key: string) =>
       setKeys((was) => {
@@ -666,14 +663,14 @@ function Ask({ p, w, does }: { p: Piece; w: Asking; does: Does }) {
     );
   if (pending) {
     const key = `${card.id}:${pending.requestId}`;
-    const all = fits(reading);
+    const all = fits(reading) || !isTold(pending.input);
     const says = answersTo(pending.tool);
     return (
       <div className="hn-ask">
         <WholeRequest first className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
           {all ? (
-            <AllowRead reading={reading} tool={pending.tool} requestKey={key} onAllow={() => does.answer(p, says.yes, { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+            <AllowRead reading={reading} tool={pending.tool} input={pending.input} requestKey={key} onAllow={() => does.answer(p, says.yes, { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
           ) : (
             <RequestButton requestKey={`${key}:read`} kind="filled" title={`All of it opens at the right, with ${says.yes} below its last line`} onPress={() => does.open({ kind: 'chat', id: card.id })}>
               Read all of it
@@ -861,7 +858,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           <h2>At work</h2>
           <ul>
             {work.map((p) => (
-              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={small(p)} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
+              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
             ))}
           </ul>
         </>

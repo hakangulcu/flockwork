@@ -4,7 +4,7 @@
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
 // orders?: a file in the scenario (fake-orders.mjs): a prompt that names one of its orders does that; `-p <order>` runs it without
 // a screen, it asks for trust once per folder and account, and what is no chat goes to fake-agy.mjs.
-// Scenario: { record, home, trust?: true (asks first, as 1.6.1 does: the yes is chosen, arrows move, Enter confirms), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
+// Scenario: { record, home, trust?: true (asks first, as 1.6.3 does: the yes is chosen, arrows move, Enter confirms, and its status row stands below), statusMs?: ms (600: until that row is whole; it is recorded), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
@@ -174,7 +174,7 @@ const obeys = {
       return { text: answer.content.map((c) => c.text).join('\n'), ...(answer.isError ? { status: 'ERROR' } : {}) };
     }),
   command: (line) => uses('run_command', agyRuns(line), () => shell(line).then(({ code, out }) => ({ text: out, exit_code: code }))),
-  write: (file, text) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: text }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
+  write: (file, text) => uses('write_file', { Path: path.join(process.cwd(), file), Content: text, Overwrite: true }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
   agents: (jobs) => agyAgents(jobs, session, cliDir(), log),
 };
 // One subagent in the log of its own session, as agy 1.6.1 writes it.
@@ -461,6 +461,7 @@ let pending = '';
 process.stdin.on('data', (data) => {
   pending += data;
   if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
+  if (pending.includes('\x1b[200~') && /\x1b(\[(2(0[01]?)?)?)?$/.test(pending)) return; // cut inside the mark of the next one
   const all = pending;
   pending = '';
   record({ kind: 'keys', data: all, pid: process.pid });
@@ -471,10 +472,19 @@ await sleep(30);
 const trust = scenario.orders && scenario.trust ? trustedIn(path.join(process.env.HOME, '.gemini/fake-trusted.json'), process.cwd()) : null;
 if (trust ? !trust.yes : scenario.trust) {
   const option = (text, on) => `${on ? '>' : ' '} ${text}`;
-  const lines = (at) => ['Accessing workspace:', '', ...brokenAt(process.stdout.columns - 2, process.cwd()), '', 'Do you trust the contents of this project?', '', ...brokenAt(process.stdout.columns, 'Antigravity CLI requires permission to read, edit, and execute files here.'), '', option('Yes, I trust this folder', at === 0), option('No, exit', at === 1), '', '↑/↓ Navigate · enter Confirm'];
+  // First it names the model of the user's settings, then all: the mode, unless it is the one that asks, the agent, the model, the effort.
+  const status = (...parts) => [...(mode === 'default' ? [] : [mode]), ...parts].join(' · ').padStart(process.stdout.columns);
+  let below = status('Orchestrator (Neon)');
+  const lines = (at) => ['Accessing workspace:', '', ...brokenAt(process.stdout.columns - 2, process.cwd()), '', 'Do you trust the contents of this project?', '', ...brokenAt(process.stdout.columns, 'Antigravity CLI requires permission to read, edit, and execute files here.'), '', option('Yes, I trust this folder', at === 0), option('No, exit', at === 1), '', '  ↑/↓ Navigate · enter Confirm', below];
   const chosen = chooseTrust(0, 1, lines, (d) => (dialog = d));
+  const whole = setTimeout(() => {
+    below = status('Orchestrator', called, level);
+    process.stdout.write(`\x1b[${lines(0).length};1H${below}\r\n`);
+    record({ kind: 'status' });
+  }, scenario.statusMs ?? 600);
   if (!scenario.quietTrust) process.stdout.write(signal('blocked', 'permission', 'Trust this folder?'));
   if ((await chosen) === 1) process.exit(1);
+  clearTimeout(whole);
   record({ kind: 'trusted', cwd: process.cwd() });
   trust?.keep();
   dialog = null;

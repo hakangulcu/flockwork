@@ -259,8 +259,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     // It answered what agy asks first, perhaps: what follows is for the line.
     if (!this.ready && this.asking && keys.endsWith('\r')) {
       this.held = '';
-      const { at } = this.signal;
-      this.after(HOLD_MS, () => this.signal.at === at && this.releaseKeys());
+      const { signal } = this;
+      this.after(HOLD_MS, () => this.signal === signal && this.releaseKeys());
     }
   }
 
@@ -443,12 +443,12 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private onBlocked(kind: string, what: string): void {
     if (!this.ready) {
-      const { at } = this.signal;
+      const { signal } = this; // two of them can be read in the same millisecond
       const ask = (why: string) => {
-        if (this.signal.at === at && !this.start.trust) this.asksUser(why);
+        if (this.signal === signal && !this.start.trust) this.asksUser(why);
       };
-      if (kind === 'auth') this.after(SIGN_IN_MS, () => ask(SIGN_IN));
-      else if (this.start.mayAnswer) this.after(READ_MS, () => !this.start.answered && ask(TRUST)); // its screen says first whose the answer is
+      if (kind === 'auth') this.start.after(SIGN_IN_MS, () => ask(SIGN_IN));
+      else if (this.start.mayAnswer) this.start.after(READ_MS, () => !this.start.trustSeen && ask(TRUST)); // its screen says first whose the answer is, and what the user types after his answer stays
       else ask(TRUST);
       return;
     }

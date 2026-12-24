@@ -20,6 +20,7 @@ export type PaletteAction =
   | { type: 'existing' }
   | { type: 'history' }
   | { type: 'night' }
+  | { type: 'small' }
   | { type: 'search_chats'; text: string }
   | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
@@ -50,6 +51,7 @@ export interface PaletteContext {
   hasFolded: boolean;
   hasUnfolded: boolean;
   needingCount: number;
+  canSmall?: boolean; // in the app, not in a browser
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
@@ -150,12 +152,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
   act('history', 'History', 'Closed chats that were open on this Mac', 'continue resume closed', { type: 'history' });
   act('night', nightLine(nightOn(model)), nightOn(model) ? 'The app asks again when chats go in circles' : 'Chats go on without the app\'s questions until you turn it off', 'sleep awake', { type: 'night' });
+  if (ctx.canSmall) act('small', 'Small window', 'Beside your editor: who needs you, what is finished, what is at work', 'narrow pin front', { type: 'small' }, '⌘B');
   act('settings', 'Settings', 'Accounts, limits, permissions, chats, projects and look', 'setup rules preferences options', { type: 'settings' }, '⌘,');
   const section = (at: Section, name: string, sub: string, keywords: string) => act(`settings-${at}`, `Settings: ${name}`, sub, `setup rules ${keywords}`, { type: 'settings', section: at });
   section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');
   section('limits', 'Limits', 'What chats do when an account is used up', 'handover move local model');
   section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
-  section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen orch terminal');
+  section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen flockwork command terminal');
   section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');
   if (view !== 'all' && model.project(view)) {
     act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });

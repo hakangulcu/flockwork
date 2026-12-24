@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   cleanEnv(process.env);
   void findGit();
   process.env[ENGINE_MARK] = String(process.pid);
-  process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
+  process.env[IN_CHAT] = '1'; // every chat's commands get it: `flockwork` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
   const dataDir = dataDirOf(process.env);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   let door: Door | null = null; // the app works without it
   openDoor({ engine, dataDir, log }).then(
     (opened) => (door = opened),
-    (err: unknown) => log(`the orch command cannot be used: ${appError(err)}`),
+    (err: unknown) => log(`the flockwork command cannot be used: ${appError(err)}`),
   );
 
   // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.

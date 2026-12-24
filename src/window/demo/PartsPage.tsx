@@ -171,7 +171,7 @@ function Parts() {
           <Card picked>
             <div className="parts-pair">
               <Sign is="working" />
-              <b>Coder</b>
+              <b>Implementer</b>
               <span className="parts-gap" />
               <AccountIcon account={WORK} />
             </div>

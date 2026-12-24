@@ -346,6 +346,7 @@ async function play() {
   app.projects = [];
   for (const [i, repoPath] of app.repos.entries()) app.projects.push((await app.command({ type: 'create_project', name: `Project ${i + 1}`, repoPath, baseBranch: 'main' })).id);
   for (const projectId of app.projects) {
+    await app.command({ type: 'trust_project', projectId, on: true });
     const list = [];
     for (let i = 0; i < TASKS; i++) list.push(await app.command({ type: 'create_task', projectId, name: `Task ${i + 1}` }));
     tasks.push(list);

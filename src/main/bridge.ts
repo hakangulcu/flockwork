@@ -20,7 +20,7 @@ export interface NewBuild {
 // Why macOS shows no notifications: they are off in System Settings, or this is the stock Electron, which may show none.
 export type NotesOff = 'settings' | 'stock';
 
-// The `orch` command for the user's terminals: where it is or would go, and why it cannot be installed there.
+// The `flockwork` command for the user's terminals: where it is or would go, and why it cannot be installed there.
 export interface OrchCommand {
   file: string | null;
   state: 'none' | 'installed' | 'outdated'; // outdated: ours, but made by another version or for another folder of the app
@@ -45,6 +45,7 @@ export type SetupPage = 'claude' | 'antigravity';
 
 export interface OrchestratorBridge {
   times: string | undefined; // how this Mac writes times, as a locale (times.ts)
+  home: string | undefined; // the user's home folder
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
   setAwake(on: boolean): void; // Night mode is on and a chat works: the Mac does not go to sleep by itself
@@ -67,6 +68,9 @@ export interface OrchestratorBridge {
   pathOf(file: File): string; // where a file is that was dragged into the window
   zoom(): number; // what the page is zoomed to
   setZoom(to: number): void;
+  setSmall(on: boolean): void; // the window goes to its small place beside the editor, or to its whole one
+  setPin(on: boolean): void; // the small one stays in front of other windows
+  onPin(listener: (on: boolean) => void): () => void; // told now and on every change
   restart(): void; // restart the app on that build; asks first when chats are working
 }
 
@@ -91,4 +95,6 @@ export const CHANNELS = {
   orchCommand: 'orchestrator:orch-command',
   shellLines: 'orchestrator:shell-lines',
   zoomed: 'orchestrator:zoomed',
+  small: 'orchestrator:small',
+  pin: 'orchestrator:pin',
 } as const;

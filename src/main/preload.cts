@@ -25,6 +25,8 @@ const CH = {
   orchCommand: 'orchestrator:orch-command',
   shellLines: 'orchestrator:shell-lines',
   zoomed: 'orchestrator:zoomed',
+  small: 'orchestrator:small',
+  pin: 'orchestrator:pin',
 };
 
 const listen = <T,>(channel: string, listener: (value: T) => void) => {
@@ -37,6 +39,7 @@ const listen = <T,>(channel: string, listener: (value: T) => void) => {
 
 const bridge: OrchestratorBridge = {
   times: process.argv.find((a) => a.startsWith('--times='))?.slice('--times='.length),
+  home: process.argv.find((a) => a.startsWith('--home='))?.slice('--home='.length),
   connection: () => ipcRenderer.invoke(CH.connection) as Promise<ConnectionInfo>,
   setRunningCount: (n) => ipcRenderer.send(CH.running, n),
   setAwake: (on) => ipcRenderer.send(CH.awake, on === true),
@@ -69,6 +72,12 @@ const bridge: OrchestratorBridge = {
   setZoom: (to) => {
     webFrame.setZoomFactor(to);
     ipcRenderer.send(CH.zoomed, to);
+  },
+  setSmall: (on) => ipcRenderer.send(CH.small, on === true),
+  setPin: (on) => ipcRenderer.send(CH.pin, on === true),
+  onPin: (listener) => {
+    void (ipcRenderer.invoke(CH.pin) as Promise<boolean>).then(listener);
+    return listen<boolean>(CH.pin, listener);
   },
   restart: () => ipcRenderer.send(CH.restart),
 };
