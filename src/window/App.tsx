@@ -45,7 +45,7 @@ import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, with
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { shutMenus } from './escape';
-import { focusBack as keysBack, keepFocus } from './focus';
+import { focusBack as keysBack, keepFocus, keysInto } from './focus';
 import { heldAgain, matchShortcut, turnsSide, turnsWindow, type Shortcut } from './shortcuts';
 import { SmallWait, SmallWindow } from './small/SmallWindow';
 import { Behind, isSmall } from './small/now';
@@ -1009,7 +1009,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const go = () => {
       if (to !== undefined) return setSettings({ at: { place: to }, path: settings!.path.slice(0, -1) });
       setSettings(null);
-      setTimeout(() => focusBack.current?.isConnected && focusBack.current.focus({ preventScroll: true }));
+      setTimeout(() => focusBack.current?.isConnected && keysInto(focusBack.current));
     };
     if (!settingsGuard.current?.(go, to === undefined ? 'close Settings' : 'go back')) go();
   };
