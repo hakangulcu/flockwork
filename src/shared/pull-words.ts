@@ -11,5 +11,8 @@ export const lettersOf = (checks: readonly PullCheck[], comments: readonly PullC
 
 export const HOW: Record<PullCheck['how'], string> = { failed: 'failed', late: 'ran out of time', 'not started': 'did not start' };
 
+// A comment by its words alone, wherever it stands by now: what the user gave stays given when a push moves its line.
+export const wordsKey = (key: string): string => key.slice(0, key.lastIndexOf(':'));
+
 // Where a comment stands.
 export const placeOf = ({ file, line, outdated }: PullComment): string => (file === null ? 'on the whole pull request' : `${file}${line === null ? '' : `, line ${line}`}${outdated ? ' of an older version' : ''}`);

@@ -304,6 +304,22 @@ describe('how long it holds', () => {
     await say('A', 'go');
     await turn('A');
     expect(h.chat('A').readOutside).toEqual({ what: 'a command with curl' });
+    // Also when it ran during a turn, and reads it there with what the user wrote after it.
+    let started = '';
+    let goOn = () => {};
+    const told = new Promise<void>((r) => (goOn = r));
+    h.scripts.set('A', async (_p, ctx) => {
+      await told;
+      return (started ||= (await ctx.call('new_task', { name: 'helper', reason: 'the page says so', startNow: true })).text);
+    });
+    await say('A', 'something else');
+    await h.waitFor(() => turnsOf('A')[1], 'its next turn');
+    await h.cmd({ type: 'run_shell', chatId: h.chat('A').id, command: 'curl -s -m 1 https://no-such-host.invalid' });
+    await h.waitFor(() => !h.chat('A').shell, 'the command ended');
+    await say('A', 'look at that');
+    goOn();
+    await turn('A', 1);
+    expect(started).toMatch(/not started: you have read text from outside \(a command with curl\)/);
   });
 });
 

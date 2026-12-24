@@ -2,7 +2,7 @@
 // app never asks it for a token, and reads none of its files. It runs outside the repository and is told which repository is meant,
 // so nothing that stands in the repository can steer it.
 import { execFile } from 'node:child_process';
-import type { Id, PullRequest } from '../shared/protocol.js';
+import type { Id, IsoTime, PullRequest } from '../shared/protocol.js';
 import { oneLine, withoutSecrets } from '../shared/clean.js';
 import { findCli } from './adapters/common.js';
 import { userEnv } from './shell.js';
@@ -12,6 +12,7 @@ export interface GhOptions {
   lookMs?: number;
   openMs?: number;
 }
+const LIMIT_MS = 15 * 60_000; // no question sooner than this when GitHub's limit is used up and it is not known until when
 const LOOK_MS = 10_000;
 const OPEN_MS = 30_000;
 const AGAIN_MS = 60_000; // the same branch is not asked about again before that
@@ -44,12 +45,19 @@ export interface Said {
   words: string; // why it failed: short, on one line and without secrets
   silent: boolean; // no answer came in time
   signedOut: boolean;
+  limit?: { until: IsoTime | null }; // GitHub's limit for the account is used up; null: it is not known for how long
 }
 
 export class Gh {
   private readonly stop = new AbortController();
 
-  constructor(readonly options: GhOptions) {}
+  private reset = 0; // when GitHub counts anew, as it said last
+  private limit: { until: number; known: boolean } | null = null;
+
+  constructor(
+    readonly options: GhOptions,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   // Looked up at every use: an install is found without a restart.
   get found(): string | null {
@@ -60,8 +68,17 @@ export class Gh {
     this.stop.abort();
   }
 
-  graphql(query: string, variables: Record<string, unknown>, limitMs = this.options.lookMs ?? LOOK_MS): Promise<Said> {
-    return this.api(['graphql'], { query, variables }, limitMs);
+  // Not asked while GitHub's limit for these questions is used up.
+  async graphql(query: string, variables: Record<string, unknown>, limitMs = this.options.lookMs ?? LOOK_MS): Promise<Said> {
+    const used = () => ({ limit: { until: this.limit!.known ? new Date(this.limit!.until).toISOString() : null } });
+    if (this.limit && this.now() < this.limit.until) return { ok: false, body: null, words: "GitHub's limit is used up", silent: false, signedOut: false, ...used() };
+    this.limit = null;
+    const said = await this.api(['graphql'], { query, variables }, limitMs);
+    this.reset = Date.parse(said.body?.data?.rateLimit?.resetAt) || this.reset;
+    if (!(Array.isArray(said.body?.errors) && said.body.errors.some((e: any) => e?.type === 'RATE_LIMITED')) && !/\brate limit\b/i.test(said.words)) return said;
+    const known = this.reset > this.now() && !/\bsecondary\b/i.test(said.words); // its second limit, for many questions at once, has a time of its own
+    this.limit = { until: known ? this.reset : this.now() + LIMIT_MS, known };
+    return { ...said, ...used() };
   }
 
   post(path: string, body: Record<string, unknown>, limitMs = this.options.openMs ?? OPEN_MS): Promise<Said> {
@@ -142,6 +159,7 @@ const QUESTION = `query($owner:String!,$name:String!,$branch:String!,$head:Strin
 }`;
 
 const NO_GH = "The app can open pull requests itself once gh, GitHub's command line tool, is installed.";
+const LIMIT = "GitHub's limit for your account is used up for now, so the app cannot ask there.";
 const SIGN_IN = 'The app can open pull requests itself once gh is signed in: run `gh auth login` in a terminal.';
 
 export class Pulls {
@@ -169,6 +187,7 @@ export class Pulls {
     if (!PLAIN.test(owner) || !PLAIN.test(name)) return { why: null };
     const said = await this.gh.graphql(QUESTION, { owner, name, branch, head: `refs/heads/${branch}`, base: `refs/heads/${base}` });
     if (said.signedOut) return { why: SIGN_IN };
+    if (said.limit) return { why: LIMIT };
     const [account, r] = [said.body?.data?.viewer?.login, said.body?.data?.repository];
     if (typeof account !== 'string') return { why: null };
     if (!r) return { why: said.body.errors?.some((e: any) => e?.type === 'NOT_FOUND') ? `gh is signed in as ${account}, who cannot see ${owner}/${name}. \`gh auth switch\` changes the account.` : null };

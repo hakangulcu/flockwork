@@ -207,6 +207,7 @@ import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, commitWords, onGitHub, ownHead, pushTask, pushedLink, seeRemote, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
 import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, type Pushed, type Seen } from './github.js';
+import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
@@ -812,7 +813,7 @@ export class Engine {
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.opener = options.programs ? new Opener(options.programs, this.store) : null;
-    this.gh = options.gh ? new Gh(options.gh) : null;
+    this.gh = options.gh ? new Gh(options.gh, () => this.now()) : null;
     this.pulls = this.gh && new Pulls(this.gh, () => this.now());
     this.pullAnswers = this.gh && new PullAnswers(this.gh, () => this.now());
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
@@ -7757,7 +7758,8 @@ export class Engine {
     const chat = 'chatId' in of ? this.chat(of.chatId) : null;
     const task = 'taskId' in of ? this.task(of.taskId) : chat?.taskId ? this.task(chat.taskId) : null;
     if (what === 'github') {
-      const page = part !== undefined && task?.pull ? (this.pullAnswers?.of(task.pull).answer?.pages.get(part) ?? `${pullPage(task.pull)}/checks`) : null;
+      const said = task?.pull && this.pullAnswers?.of(task.pull).answer;
+      const page = part !== undefined && task?.pull ? ([...(said?.checks.failed ?? []), ...(said?.comments ?? [])].find((x) => x.key === part)?.page ?? `${pullPage(task.pull)}/checks`) : null;
       await this.opener.page(page ?? (task && (await this.linkOf(task))));
       return null;
     }
@@ -7829,9 +7831,9 @@ export class Engine {
     const { answer, late, why } = this.pullAnswers.of(pull);
     if (!answer) return late && { pull, sure: false, plan: null, why, said: null, late };
     if (!this.isOf(task, answer)) return null;
-    const { draft, commit, checks, reviews, needsReview, comments, more } = answer;
+    const { draft, commit, checks, reviews, needsReview, comments, more, hidden } = answer;
     const is = commit === at.head ? 'last' : (await holds(this.project(task.projectId).repoPath, at.head, commit)) ? 'before' : 'elsewhere';
-    return { pull, sure: !late, plan: null, why, said: { at: answer.at, draft, commit, is, checks, reviews: reviews.map(({ by, is, before }) => ({ by, is, before })), needsReview, comments, more }, late };
+    return { pull, sure: !late, plan: null, why, said: { at: answer.at, draft, commit, is, checks, reviews: reviews.map(({ by, is, before }) => ({ by, is, before })), needsReview, comments, more, hidden }, late };
   }
 
   // Pulls found it by the branch and its repository. The branch can get another name on GitHub since.
@@ -7876,10 +7878,10 @@ export class Engine {
     const text = answer && this.isOf(task, answer) ? given(task.pull!, answer, checks, comments) : null;
     if (!text) throw new Error('Nothing was sent: it changed on GitHub after the app showed it. Look at it again.');
     const r = this.runtime(chatId);
-    if (r.userQuestions.size || r.permissionRequests.size) throw new Error(`"${coder.name}" asks you something first.`); // this would go in as the answer
+    if (r.userQuestions.size || r.permissionRequests.size) throw new Error(`"${coder.name}" asks you something first.`);
     await this.userSend(coder, text, [], OF_GITHUB);
     if (comments.length && this.tasks.has(task.id)) {
-      task.pullGiven = { ...task.pullGiven, ...Object.fromEntries(comments.map((key) => [key, this.iso()])) };
+      task.pullGiven = { ...task.pullGiven, ...Object.fromEntries(comments.map((key) => [wordsKey(key), this.iso()])) };
       this.saveTask(task);
     }
     return null;
@@ -8403,6 +8405,7 @@ export class Engine {
     }
     const images = pasted.length ? this.keepImages(chat, pasted) : undefined;
     if (r.proc && open) {
+      if (outside) throw new Error(`"${chat.name}" asks you something first.`); // others' words are no answer of the user
       // While it asks the user, what the user writes is their answer, in their own words.
       const [requestId, questions] = open;
       if (questions.length) this.answerUserQuestion(chat, r, requestId, Object.fromEntries(questions.map((q) => [q.question, text])), text);
@@ -8439,6 +8442,7 @@ export class Engine {
       this.saidInTurn(chat, r, d);
       // What the user ran before they wrote this, it reads before this.
       const ran = r.queue.filter((q) => q.shell);
+      this.readNow(ran);
       r.queue = r.queue.filter((q) => !q.shell);
       for (const q of [...ran, d]) {
         r.sentNow.push(q);
@@ -8474,6 +8478,12 @@ export class Engine {
     this.transcript(chat.id, { type: 'user_text', text: d.text, from: 'user', ...(d.images ? { images: d.images.refs } : {}), ...withId(d.messageId) });
     r.turnFor = 'user';
     this.userSpoke(chat, r, d.text);
+    this.readNow([d]);
+  }
+
+  // What the user wrote or ran can hold words that are not his: after it a chat starts nothing on his word alone.
+  private readNow(all: readonly Delivery[]): void {
+    for (const q of all) if (q.messageId) this.hasRead(this.store.getMessage(q.messageId));
   }
 
   // A CLI takes a message only between tool calls: the asks it waits on become tickets, so it reads the message now.
@@ -9287,15 +9297,21 @@ export class Engine {
 
     const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
     const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${cutTo(t, max)}…` : t);
+    // What it quotes below keeps its mark, also when the user has given the old master a new order since.
+    const marked: (MessagePart & { by: OutsideText })[] = [];
+    const quoted = (about: Id[], m: Message | undefined) => void (m?.readOutside && marked.push({ about, text: '', by: m.readOutside }));
     const line = (c: Chat, also: Id[] = []): MessagePart[] => {
       const about = [c.id, ...also];
       const rawLast = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
       const last = rawLast && (rawLast.from === 'user' || rawLast.from === 'app' || !!this.visiblePeer(to.accountId, rawLast.from)) ? rawLast : undefined;
+      const lastOf = [...about, ...(last && this.chats.has(last.from) ? [last.from] : [])];
+      quoted(lastOf, last);
       return [
         { about, text: `\n- "${c.name}" (${this.accountOf(c).name}, ${where(c)}${c.isCoder ? ', writes the code' : ''}, ${c.state})` },
-        last ? { about: [...about, ...(this.chats.has(last.from) ? [last.from] : [])], text: `; last asked: ${quote(last.text)}` } : { about, text: '; not asked anything yet' },
+        last ? { about: lastOf, text: `; last asked: ${quote(last.text)}` } : { about, text: '; not asked anything yet' },
         ...(openAsks.get(c.id) ?? []).map((rec) => {
           const m = this.store.getMessage(rec.messageId);
+          quoted([...about, from.id], m);
           const goes = rec.from === to.id ? `ticket ${short(rec.id)}: its answer comes to you` : `still runs for "${from.name}": its answer goes there, so do not ask it again`;
           return { about: [...about, from.id], text: `; open ask ${quote(m?.text ?? '')} (${goes})` };
         }),
@@ -9313,7 +9329,9 @@ export class Engine {
     // (at <=: the first child can be made in the same millisecond as the message.)
     const formed = teamSince ? asked.map((m) => m.at <= teamSince).lastIndexOf(true) : -1;
     const sinceTeam = teamSince ? asked.slice(Math.max(formed, 0)) : [];
-    const job = (sinceTeam.length ? sinceTeam : asked.slice(-3)).map((m) => `- ${quote(m.text, 1000)}`);
+    const itsJob = sinceTeam.length ? sinceTeam : asked.slice(-3);
+    for (const m of itsJob) quoted([from.id], m);
+    const job = itsJob.map((m) => `- ${quote(m.text, 1000)}`);
     const report = this.ranLocal(from) ? null : this.store.lastTranscriptItem(from.id, 'assistant_text')?.text;
     if (team.length || job.length || others.length || merges.length) {
       const any = team.map((c) => c.id);
@@ -9336,7 +9354,7 @@ export class Engine {
       ];
       const said = this.visibleParts(to.accountId, parts);
       const seen = !!this.visiblePeer(to.accountId, from.id);
-      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (seen && from.readOutside) || undefined, heardOutside: (seen && from.heardOutside) || undefined });
+      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (seen && from.readOutside) || (this.visibleParts(to.accountId, marked) as typeof marked)[0]?.by, heardOutside: (seen && from.heardOutside) || undefined });
     }
     // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
     const note = (c: Chat, all: MessagePart[]): boolean => {

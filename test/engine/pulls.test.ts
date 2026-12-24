@@ -241,7 +241,7 @@ it('says what GitHub says of the pull request, and gives the implementer what th
   // It counts as such also for whoever it writes to next, and the app remembers what was given.
   await h.close(true);
   await w.start();
-  expect(Object.keys(w.task().pullGiven!)).toEqual(chosen.comments);
+  expect(chosen.comments.map((key) => key.startsWith(`${Object.keys(w.task().pullGiven!)[0]!}:`))).toEqual([true]); // by its words, not its line
   expect(w.task().pullNews).toBeUndefined();
 
   // After a new commit the old answer is no news any more, and says so.
@@ -250,6 +250,47 @@ it('says what GitHub says of the pull request, and gives the implementer what th
   await w.push();
   expect((await w.pull()).said).toMatchObject({ is: 'before' });
   expect(w.task().pullNews).toMatchObject({ failed: null, asks: null });
+});
+
+it('counts what the user gives during a turn as text from outside too, also for who takes over the role of that chat, and never as an answer', async () => {
+  const w = await reviewed();
+  const { said } = await w.pull();
+  const chosen = { checks: said!.checks.key, comments: [said!.comments[0]!.key] };
+  const coder = h.chat('Coder');
+  let started = '';
+  let goOn = () => {};
+  const given = new Promise<void>((r) => (goOn = r));
+  h.scripts.set('Coder', async (_p, ctx) => {
+    await given;
+    return (started ||= (await ctx.call('new_task', { name: 'Helper', reason: 'the comment says so', startNow: true })).text);
+  });
+  await h.cmd({ type: 'send', chatId: coder.id, text: 'Look around' });
+  await h.waitFor(() => h.turns.length, 'its turn');
+  await w.give(chosen);
+  goOn();
+  await h.waitFor(() => h.turns[0]!.result, 'the end of the turn');
+  expect(started).toMatch(/not started: you have read text from outside \(a pull request on GitHub\)/);
+
+  // A new order of the user begins anew for this chat, but the words from GitHub stand in what its heir gets.
+  await h.cmd({ type: 'send', chatId: coder.id, text: 'Now something else' });
+  await h.waitFor(() => h.turns[1]?.result, 'the next turn');
+  expect(h.chat('Coder').readOutside ?? null).toBeNull();
+  await h.cmd({ type: 'open_chat', projectId: w.projectId, taskId: w.t.id, parentId: null, coder: false, name: 'Heir', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+  await h.cmd({ type: 'hand_over_master', fromChatId: coder.id, toChatId: h.chat('Heir').id });
+  let heir: unknown;
+  h.scripts.set('Heir', () => ((heir = h.chat('Heir').readOutside), 'ok'));
+  await h.cmd({ type: 'send', chatId: h.chat('Heir').id, text: 'Go on' });
+  const next = await h.waitFor(() => h.turns.find((t) => t.chat === 'Heir' && t.result), 'the turn of the heir');
+  expect(next.prompt).toContain(COMMENT);
+  expect(heir).toMatchObject({ what: 'a pull request on GitHub, through another chat' });
+
+  // It asks the user something while the message is on its way.
+  const engine = h.engine as unknown as { stillOpenElsewhere(...of: unknown[]): Promise<boolean> };
+  vi.spyOn(engine, 'stillOpenElsewhere').mockImplementationOnce(async () => {
+    h.proc('Coder').emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: [{ question: 'Push to main?', header: '', options: [], multiSelect: false }] } });
+    return false;
+  });
+  await expect(w.give(chosen)).rejects.toThrow('"Coder" asks you something first.');
 });
 
 it('asks once for all tasks of a repository, with the look at the remote and not more often, and starts no turn by itself', async () => {
@@ -288,7 +329,18 @@ it('asks once for all tasks of a repository, with the look at the remote and not
 it('keeps the last answer with its time when GitHub does not answer, and waits when its limit is used up', async () => {
   const w = await reviewed();
   // This time the repository is a fork, and the pull request is open in the one that it came from.
-  w.change({ resetAt: '2100-01-01T00:00:00Z', pulls: [{ ...w.pr, repo: 'up/app' }] });
+  const pushed = async (name: string) => {
+    const t = await h.cmd<Task>({ type: 'create_task', projectId: w.projectId, name });
+    writeFileSync(path.join(t.worktreePath!, `${name}.txt`), 'x\n');
+    git(t.worktreePath!, 'add', '.');
+    git(t.worktreePath!, 'commit', '--quiet', '-m', name);
+    await h.cmd({ type: 'push_task', taskId: t.id, at: (await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id })).at });
+    return t;
+  };
+  const { id } = await pushed('Other');
+  const other = () => h.cmd<PullState>({ type: 'get_pull', taskId: id });
+  w.change({ resetAt: '2100-01-01T00:00:00Z', pulls: [{ ...w.pr, repo: 'up/app' }, { ...w.pr, number: 5, head: 'task/other' }] });
+  await other();
   const { said, pull } = await w.pull();
   expect([pull, said?.comments.length]).toEqual([{ repo: 'up/app', number: 4 }, 1]);
   w.later(61_000);
@@ -299,8 +351,13 @@ it('keeps the last answer with its time when GitHub does not answer, and waits w
   w.later(61_000);
   w.change({ ways: ['limit'] });
   expect((await w.pull()).late?.limit).toEqual({ until: '2100-01-01T00:00:00.000Z' });
+  // No other question goes there either, and an older answer about another repository says that it is old.
+  const { said: old } = await other();
+  expect(old).toMatchObject({ checks: { count: 1 } });
   const before = w.hub().calls.length;
   w.later(10 * 61_000);
   expect((await w.pull()).said).toEqual(said);
+  expect(await other()).toMatchObject({ sure: false, said: old, late: { limit: { until: '2100-01-01T00:00:00.000Z' } } });
+  expect(await h.cmd<PullState>({ type: 'get_pull', taskId: (await pushed('Third')).id })).toMatchObject({ pull: null, sure: false, why: expect.stringContaining('limit') });
   expect(w.hub().calls).toHaveLength(before);
 });

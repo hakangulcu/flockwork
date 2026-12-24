@@ -298,7 +298,7 @@ export interface Task {
   pull?: PullRequest | null;
   // What GitHub said last of that pull request while it is open, in short. Not kept on disk. Missing: it has not said anything yet.
   pullNews?: PullNews;
-  // When the user gave the implementer a comment of it, by PullComment.key.
+  // When the user gave the implementer a comment of it, by the words of it (wordsKey in pull-words.ts).
   pullGiven?: Record<string, IsoTime>;
 }
 
@@ -353,6 +353,7 @@ export interface PullSaid {
   needsReview: boolean; // GitHub waits for a review
   comments: PullComment[]; // first the ones on lines that nobody resolved, then those on all of it, the newest first
   more: boolean; // there are more than the app read
+  hidden: ('reviews' | 'comments')[]; // GitHub did not show them, or not all: it is not known that there are none
 }
 
 export interface PullChecks {
@@ -364,12 +365,13 @@ export interface PullChecks {
   cancelled: number;
   asks: number; // wait for somebody on GitHub
   unclear: number; // ended without a result
-  unread: number; // more than the app read
+  unread: number; // more than the app read; with a count of 0, GitHub did not show them
   failed: PullCheck[];
 }
 export interface PullCheck {
   key: string;
   name: string;
+  page: string; // its address on GitHub, or the one of all checks
   how: 'failed' | 'late' | 'not started'; // late: it ran out of time
 }
 
@@ -381,7 +383,8 @@ export interface PullReview {
 
 // A comment with the answers below it.
 export interface PullComment {
-  key: string; // another one when a word of it changes
+  key: string; // another one when a word of it or its place changes
+  page: string; // its address on GitHub
   file: string | null; // null: on the whole pull request
   line: number | null;
   outdated: boolean; // the line is one of an older version

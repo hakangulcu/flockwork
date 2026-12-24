@@ -20,7 +20,7 @@ export function checksLine({ checks: c, is }: Pick<PullSaid, 'checks' | 'is'>): 
   const n = c.failed.length;
   if (n && c.running) return line(`${many(n, 'check', 'checks')} failed on GitHub, ${c.running} still ${c.running === 1 ? 'runs' : 'run'}`, 'bad');
   if (n) return line(c.count === 1 ? '1 check failed on GitHub' : `${n} of ${c.count} checks failed on GitHub`, 'bad');
-  if (!c.count) return { text: `GitHub has no checks for ${{ last: 'this commit', before: 'the commit before the last push', elsewhere: 'its last commit, which is not here' }[is]}` };
+  if (!c.count) return { text: `GitHub ${c.unread ? 'did not show the' : 'has no'} checks for ${{ last: 'this commit', before: 'the commit before the last push', elsewhere: 'its last commit, which is not here' }[is]}` };
   if (c.running) return line(`Checks run on GitHub: ${c.count - c.running} of ${c.count} are done`, 'open');
   if (c.unread) return line(`None of the ${c.count} checks that the app read failed on GitHub, but there are more`, 'open');
   if (c.passed === c.count) return line(c.count === 1 ? 'The check passed on GitHub' : `All ${c.count} checks passed on GitHub`, 'good');
@@ -34,18 +34,22 @@ export function checksLine({ checks: c, is }: Pick<PullSaid, 'checks' | 'is'>): 
   return line([`${c.passed ? many(c.passed, 'check', 'checks') : 'No check'} passed on GitHub`, ...rest].join(', '), c.passed && c.passed + c.skipped === c.count ? 'good' : 'open');
 }
 
-export function reviewLines({ reviews, needsReview }: Pick<PullSaid, 'reviews' | 'needsReview'>): Line[] {
-  const of = (is: PullReview['is'], before: boolean) => reviews.filter((r) => r.is === is && r.before === before).map((r) => r.by);
+export function reviewLines({ reviews, needsReview, is: at, hidden }: Pick<PullSaid, 'reviews' | 'needsReview' | 'is' | 'hidden'>): Line[] {
+  const of = (is: PullReview['is'], before: boolean) => reviews.filter((r) => r.is === is && (r.before || at === 'before') === before).map((r) => r.by);
   const lines = [false, true].flatMap((before): Line[] => {
     const [asks, approved] = [of('changes', before), of('approved', before)];
-    const when = before ? WHEN.before : '';
-    return [...(asks.length ? [{ text: `${who(asks)} asked for changes${when}` }] : []), ...(approved.length ? [{ text: `Approved by ${who(approved)}${when}`, is: before ? ('open' as const) : ('good' as const) }] : [])];
+    const when = WHEN[before ? 'before' : at];
+    return [...(asks.length ? [{ text: `${who(asks)} asked for changes${when}` }] : []), ...(approved.length ? [{ text: `Approved by ${who(approved)}${when}`, is: when ? ('open' as const) : ('good' as const) }] : [])];
   });
-  return lines.length || !needsReview ? lines : [{ text: 'It still needs a review' }];
+  if (!lines.length && needsReview) lines.push({ text: 'It still needs a review' });
+  return hidden.includes('reviews') ? [...lines, { text: `GitHub did not show ${reviews.length ? 'all' : 'the'} reviews` }] : lines;
 }
 
-export const commentsLine = ({ comments, more }: Pick<PullSaid, 'comments' | 'more'>): string =>
-  comments.length ? `${more ? 'At least ' : ''}${many(comments.length, 'open comment', 'open comments')}` : 'No open comment among the newest ones, which the app read';
+export function commentsLine({ comments, more, hidden }: Pick<PullSaid, 'comments' | 'more' | 'hidden'>): string {
+  const unknown = hidden.includes('comments');
+  if (comments.length) return `${more || unknown ? 'At least ' : ''}${many(comments.length, 'open comment', 'open comments')}`;
+  return unknown ? 'GitHub did not show the comments' : 'No open comment among the newest ones, which the app read';
+}
 
 // The first words of a comment that say something: many begin with marks that only a machine reads. In the box all of it stands.
 export function gistOf(c: PullComment): string {

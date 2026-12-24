@@ -1,10 +1,10 @@
 // What of a pull request goes to the implementer: the failed checks, and the comments that he chooses. All of it stands here as it
-// goes, with every sign that cannot be seen written out. A comment can be chosen once it was in sight to its end, as a command
+// goes, word for word (shared/others.ts). A comment can be chosen once it was in sight to its end, as a command
 // that he allows (allowGuard.ts).
 import { useEffect, useRef, useState } from 'react';
 import type { Chat, PullComment, PullSaid, Task } from '../../../shared/protocol';
-import { literal } from '../../../shared/literal';
-import { GIVE_MAX, HOW, giveWords, lettersOf, placeOf } from '../../../shared/pull-words';
+import { othersName, othersWords } from '../../../shared/others';
+import { GIVE_MAX, HOW, giveWords, lettersOf, placeOf, wordsKey } from '../../../shared/pull-words';
 import { isRead } from '../../allowGuard';
 import { RequestButton } from '../../components/AllowButton';
 import { fits, useRead } from '../../components/WholeRequest';
@@ -54,8 +54,8 @@ export function GivePull({ t, to, said, run, onClose }: { t: Task; to: Chat; sai
             </p>
             {failed.map((c) => (
               <p key={c.key} className="t-quiet">
-                <button className="s-link" title="Open it on GitHub" onClick={toGitHub(run, t.id, c.key)}>
-                  {literal(c.name)}
+                <button className="s-link literal" title={c.page} onClick={toGitHub(run, t.id, c.key)}>
+                  {othersName(c.name)}
                 </button>{' '}
                 {HOW[c.how]}
               </p>
@@ -64,7 +64,7 @@ export function GivePull({ t, to, said, run, onClose }: { t: Task; to: Chat; sai
         </div>
       )}
       {(all ? said.comments : said.comments.slice(0, FEW)).map((c) => (
-        <One key={c.key} c={c} given={t.pullGiven?.[c.key]} on={chosen.includes(c.key)} off={busy} onSet={(on) => setChosen((was) => (on ? [...was, c.key] : was.filter((k) => k !== c.key)))} onOpen={toGitHub(run, t.id, c.key)} />
+        <One key={c.key} c={c} given={t.pullGiven?.[wordsKey(c.key)]} on={chosen.includes(c.key)} off={busy} onSet={(on) => setChosen((was) => (on ? [...was, c.key] : was.filter((k) => k !== c.key)))} onOpen={toGitHub(run, t.id, c.key)} />
       ))}
       <More of={said.comments.length} few={FEW} all={all} onAll={setAll} />
       <div className="t-goes">
@@ -98,27 +98,28 @@ function One({ c, given, on, off, onSet, onOpen }: { c: PullComment; given: stri
   }, [read]);
   const cut = !whole && !read && !!reading.read && !fits(reading);
   const [first, ...answers] = c.said;
+  const [by, place] = [othersName(first!.by), othersName(placeOf(c))];
   return (
     <div className="t-give">
-      <input type="checkbox" aria-label={`The comment of ${literal(first!.by)}, ${literal(placeOf(c))}`} title={read ? undefined : 'Read it to its end first'} checked={on} disabled={off || !read} onChange={(e) => onSet(e.target.checked)} />
+      <input type="checkbox" aria-label={`The comment of ${by}, ${place}`} title={read ? undefined : 'Read it to its end first'} checked={on} disabled={off || !read} onChange={(e) => onSet(e.target.checked)} />
       <div>
         <p>
-          <b>{literal(first!.by)}</b>{' '}
+          <b className="literal">{by}</b>{' '}
           <span className="t-quiet">
-            {literal(placeOf(c))}
+            <span className="literal">{place}</span>
             {given && `, given at ${clock(given)}`}
           </span>{' '}
-          <button className="s-link t-quiet" onClick={onOpen}>
+          <button className="s-link t-quiet" title={c.page} onClick={onOpen}>
             On GitHub
           </button>
         </p>
         <div className="t-said" data-whole={whole || undefined} data-cut={cut || undefined} ref={reading.box} onScroll={reading.look} tabIndex={whole ? 0 : undefined} role="region" aria-label={cut ? 'The first lines of the comment' : 'All of the comment'}>
           <div>
-            <p className="literal">{literal(first!.text)}</p>
+            <p className="literal">{othersWords(first!.text)}</p>
             {answers.map((a, i) => (
               <div key={i}>
-                <p className="t-quiet">{literal(a.by)} answered</p>
-                <p className="literal">{literal(a.text)}</p>
+                <p className="t-quiet"><span className="literal">{othersName(a.by)}</span> answered</p>
+                <p className="literal">{othersWords(a.text)}</p>
               </div>
             ))}
             {c.more > 0 && <p className="t-quiet">{c.more === 1 ? '1 more answer is' : `${c.more} more answers are`} only on GitHub</p>}

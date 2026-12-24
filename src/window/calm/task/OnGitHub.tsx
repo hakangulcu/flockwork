@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Id, PullComment, PullLate, PullSaid, Task } from '../../../shared/protocol';
 import { literal } from '../../../shared/literal';
-import { HOW, placeOf } from '../../../shared/pull-words';
+import { HOW, placeOf, wordsKey } from '../../../shared/pull-words';
 import type { Run } from '../../components/chat';
 import { clock } from '../../model';
 import { Mark } from './Mark';
@@ -36,7 +36,7 @@ export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid 
         <ul className="t-hub">
           {(allChecks ? failed : failed.slice(0, FEW)).map((c) => (
             <li key={c.key}>
-              <button className="s-link" title="Open it on GitHub" onClick={toGitHub(run, t.id, c.key)}>
+              <button className="s-link literal" title="Open it on GitHub" onClick={toGitHub(run, t.id, c.key)}>
                 {literal(c.name)}
               </button>{' '}
               <span className="t-quiet">{HOW[c.how]}</span>
@@ -46,7 +46,7 @@ export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid 
         </ul>
       )}
       {said && reviewLines(said).map((l) => <Says key={l.text} {...l} />)}
-      {said && (comments.length > 0 || said.more) && (
+      {said && (comments.length > 0 || said.more || said.hidden.includes('comments')) && (
         <>
           {comments.length <= OPEN ? (
             <Says text={commentsLine(said)} />
@@ -58,7 +58,7 @@ export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid 
           {shown && comments.length > 0 && (
             <ul className="t-hub">
               {comments.map((c) => (
-                <Comment key={c.key} c={c} given={t.pullGiven?.[c.key]} onOpen={toGitHub(run, t.id, c.key)} />
+                <Comment key={c.key} c={c} given={t.pullGiven?.[wordsKey(c.key)]} onOpen={toGitHub(run, t.id, c.key)} />
               ))}
             </ul>
           )}
@@ -72,10 +72,10 @@ export function OnGitHub({ t, said, late, why, run }: { t: Task; said: PullSaid 
 const Comment = ({ c, given, onOpen }: { c: PullComment; given: string | undefined; onOpen(): void }) => (
   <li>
     <button className="t-one" title="Open it on GitHub" onClick={onOpen}>
-      <b>{literal(c.said[0]!.by)}</b> {gistOf(c)}
+      <b className="literal">{literal(c.said[0]!.by)}</b> {gistOf(c)}
     </button>
     <p className="t-quiet">
-      {literal(placeOf(c))}
+      <span className="literal">{literal(placeOf(c))}</span>
       {given && `, given at ${clock(given)}`}
     </p>
   </li>

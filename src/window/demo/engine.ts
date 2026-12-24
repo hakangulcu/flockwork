@@ -3,6 +3,7 @@
 import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
+import { wordsKey } from '../../shared/pull-words';
 import { heard } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { Findings, lineOf, wordsOf } from '../../shared/search';
@@ -462,7 +463,7 @@ export class DemoEngine implements Connection {
       case 'get_pull':
         return this.pull(body.taskId);
       case 'give_pull':
-        this.emit({ type: 'task', task: { ...this.app.tasks.find((k) => k.id === body.taskId)!, pullGiven: Object.fromEntries(body.comments.map((key) => [key, new Date().toISOString()])) } });
+        this.emit({ type: 'task', task: { ...this.app.tasks.find((k) => k.id === body.taskId)!, pullGiven: Object.fromEntries(body.comments.map((key) => [wordsKey(key), new Date().toISOString()])) } });
         return null;
       case 'open_pull': {
         const m = this.merge(body.taskId);
