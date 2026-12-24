@@ -187,7 +187,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width, (t) => page === 'map' && view !== 'all' && nextMap.current?.focus(t));
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width, (t) => page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t));
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
   const heard = useMemo(() => new HeardNow(conn), [conn]);
@@ -206,7 +206,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }, [heard, status]);
   // Asked on another page: one Escape leads back there, to the chat at that line.
   const [askedOn, setAskedOn] = useSession<{ at: { page: Page; view: string | null; cameFrom: 'home' | 'all' | null; whole: boolean }; on: string } | null>('heard:from', null, always);
-  const backTo = side.shown?.kind === 'heard' && !side.far && askedOn?.on === view && page === 'map' ? askedOn.at : null;
+  const backTo = (side.off ? lit : side.shown?.kind === 'heard') && !side.far && askedOn?.on === view && page === 'map' ? askedOn.at : null;
   // A chat opens on the tab the user chose last, at first on its CLI's screen.
   const [chosenTab, setChosenTab] = useSession<Tab>('chat:tab', 'terminal');
   const [withoutAgents, setWithoutAgents] = useState<Id | null>(null);
@@ -948,7 +948,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         const shuts = whatShuts({ settings: !!settings, trail: !!trailOf, tree: !!tree, panel: side.off ? '' : panel, sel, full: !!fullChat, fromHome: page === 'map' && !!cameFrom });
         if (shuts === 'settings') backInSettings();
         else if (shuts === 'trail') closeTrail();
-        else if (NEXT && side.shown) {
+        else if (NEXT && (side.shown || (side.off && lit && page === 'map'))) {
           e.preventDefault();
           sideBack();
         }
@@ -1620,6 +1620,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             opened={page === 'map' ? side.shown : null}
             sideWidth={side.covers}
             heard={lit && onMapNow}
+            litWithout={lit && side.off && page === 'map' ? { by: heard.now?.part ?? lit.of.text, onBack: sideBack, onShow: side.onShow } : null}
             onOpen={openLit}
             onBlank={() => (side.shown ? side.onShut() : panel && !side.off && shutAll())}
             onBeyond={(id) => toItsMap({ kind: 'chat', id })}

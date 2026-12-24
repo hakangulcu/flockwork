@@ -11,6 +11,8 @@ import { flushSync } from 'react-dom';
 import { events, type MapState } from '../../../../shared/map-data';
 import { isStray, type PressAt } from '../../../allowGuard';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
+import { IconButton } from '../../../components/parts';
+import { literal } from '../../../literal';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
 import { isLate, isLong, useInFront, useLooks, type Looked } from '../../../state/looks';
@@ -45,6 +47,7 @@ export interface WingsProps {
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
   heard?: OnMap | null; // the answer to "Who heard this?": they are lit, the rest steps back
+  litWithout?: { by: string; onBack(): void; onShow(): void } | null; // so while the answer itself is out of sight: which words, the way out, and the way to it
   onOpen(what: Thing): void;
   onBlank(): void; // the empty ground was pressed
   onBeyond?(chat: Id): void; // a chat of another project was pressed
@@ -132,7 +135,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 }
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -452,7 +455,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, sel);
     const asks = opened?.kind === 'heard';
-    if (asks) m.room = sideWidth;
+    if (asks || !sideWidth) m.room = sideWidth; // out of sight it leaves all of the window to them
     if (sel && sideWidth) show(m, sel, sideWidth);
     else if (!sel && !(asks && !m.heard)) unreveal(m); // until there is an answer the map stays as it is
     if (sideWidth && !asks) m.fills = true;
@@ -730,6 +733,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               </button>
             )}
           </p>
+        )}
+        {litWithout && (
+          <div className="wings-lit">
+            <IconButton icon="back" label="Back" title="Back (Esc)" onClick={litWithout.onBack} />
+            <button className="c-link" title="Show the side (⇧⌘B)" onClick={litWithout.onShow}>
+              Who heard “{literal(litWithout.by)}”?
+            </button>
+          </div>
         )}
       </div>
       <div className="wings-tools">

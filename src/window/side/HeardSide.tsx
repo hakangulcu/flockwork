@@ -284,6 +284,7 @@ function heardBy(h: HeardChat, { of }: Question, model: Model): ReactNode {
   const { place: p, way } = h;
   if (!p) return way ? `From ${near(model, way.from, h.chatId)}: ${literal(way.text)}` : null;
   if (p.seq === of.seq && h.chatId === of.chatId) return p.from === 'user' ? 'You said it here' : 'It was said here';
+  if (!p.text) return p.from === h.chatId ? 'It wrote it here' : 'It was said here'; // the app knows the line, not its words
   const [before, words, after] = around(p.text, p.marks);
   return (
     <>

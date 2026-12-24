@@ -9,7 +9,7 @@ import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
-import { asked, back, begin, further, shownOf, still } from './path';
+import { asked, back, begin, further, shownOf, still, unlit } from './path';
 import { projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 
@@ -45,6 +45,8 @@ test('who heard a sentence stays behind what he opens on its map, and Esc leads 
   const way = [];
   for (; path.length; path = back(path)) way.push(shownOf(path));
   expect(way).toEqual([{ kind: 'chat', id: 'c' }, heard, { ...A, seq: 4 }, TALK]);
+  // While the side is hidden he sees no steps: one leads out of the lit map.
+  expect(shownOf(unlit(begin(asked([TALK, A], heard), B)))).toEqual({ ...A, seq: 4 });
 });
 
 test('the words under a name say whom it leads, how its agents stand and with whom it writes, and lead there', () => {
