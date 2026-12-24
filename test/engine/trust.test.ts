@@ -462,7 +462,7 @@ it('a chat without a screen starts no CLI before he trusts its project: it asks 
   await open('Gemini', id, 'Gemini', task.id, 'First');
   await h.cmd({ type: 'send', chatId: h.chat('Claude').id, text: 'First' });
   await h.cmd({ type: 'send', chatId: h.chat('Local').id, text: 'Second' });
-  await new Promise((r) => setTimeout(r, 300));
+  await h.waitFor(() => names.every((n) => h.chat(n).asksTrust), 'their question');
   expect(starts()).toEqual([]);
   // At one of them, in the same words, with one notification; the others wait behind it.
   const shown = () => names.map((n) => h.chat(n)).map((c: Chat) => [c.state, c.screenWaits, c.asksTrust?.first]);
@@ -585,7 +585,7 @@ it('a chat without a screen that waited for his trust when the app quit asks aga
   const { dataDir } = h;
   await h.close(true);
   own.h = await startHarness({ dataDir, home: home.dir, accounts: WITH_OLLAMA, trusts: false });
-  await new Promise((r) => setTimeout(r, 300));
+  await h.waitFor(() => count(['A', 'B']) === 2, 'their question again');
   expect(['A', 'B'].map((n) => [h.chat(n).state, h.chat(n).screenWaits, h.chat(n).asksTrust?.first])).toEqual([['starting', 'Trust the project X?', true], ['starting', null, false]]);
   expect(h.local.started).toEqual([]);
   await h.trust(id);
