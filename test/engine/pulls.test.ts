@@ -23,6 +23,9 @@ afterEach(async () => {
 interface Hub {
   pulls: { number: number; repo: string; from: string; head: string; base: string; state?: string; oid?: string }[];
   ways: string[];
+  account: string;
+  visibility: string;
+  go?: boolean;
   calls: { args: string[]; input: any; cwd: string; prompts: boolean }[];
 }
 
@@ -54,7 +57,7 @@ async function world({ gh = true } = {}) {
   const hub = () => JSON.parse(readFileSync(file, 'utf8')) as Hub;
   const change = (x: Partial<Hub>) => writeFileSync(file, JSON.stringify({ ...hub(), ...x }));
   // As the window sends it, with what it showed.
-  const open = ({ plan }: PullState, title = 'My title', text = 'My text\n\n`$(x)` "it\'s"') => h.engine.handleCommand({ id: randomUUID(), type: 'open_pull', taskId: t.id, plan: plan!, title, text }, { send: () => {} } as never) as Promise<PullState & { mine: boolean }>;
+  const open = ({ plan }: PullState, title = 'My title', text = 'My text\n\n`$(x)` "it\'s"') => h.engine.handleCommand({ id: randomUUID(), type: 'open_pull', taskId: t.id, plan: plan!, title, text }, { send: () => {} } as never) as Promise<PullState & { mine: boolean | null }>;
   const task = () => h.engine.snapshot().tasks.find((x) => x.id === t.id)!;
   writeFileSync(path.join(t.worktreePath!, 'a.txt'), 'a\n');
   git(t.worktreePath!, 'add', '.');
@@ -91,8 +94,16 @@ it('leaves one pull request after two presses, and after one that GitHub took wi
   const w = await world();
   await w.push();
   const shown = await w.pull();
-  const both = await Promise.all([w.open(shown), w.open(shown)]);
-  expect(both.map((x) => x.pull?.number)).toEqual([7, 7]);
+  w.change({ ways: ['late'] });
+  const first = w.open(shown);
+  await vi.waitFor(() => expect(w.hub().calls).toHaveLength(2));
+  const second = w.open(shown);
+  // With other words it is no second press: they would be lost, and he would not know it.
+  await expect(w.open(shown, 'A better title')).rejects.toThrow('being opened just now');
+  await new Promise((r) => setTimeout(r, 500));
+  expect(w.hub().calls).toHaveLength(2); // the second asks nothing of its own
+  w.change({ go: true });
+  expect((await Promise.all([first, second])).map((x) => [x.pull?.number, x.mine])).toEqual([[7, true], [7, true]]);
   expect(posts(w.hub())).toHaveLength(1);
 
   w.change({ pulls: [], ways: ['', 'taken'] }); // closed on GitHub since; then its answer never comes
@@ -101,6 +112,52 @@ it('leaves one pull request after two presses, and after one that GitHub took wi
   w.change({ pulls: [{ number: 12, repo: REPO, from: REPO, head: 'task/two-cards', base: 'staging' }] });
   expect(await w.open(shown)).toMatchObject({ pull: { number: 12 }, mine: false });
   expect(w.hub().pulls).toHaveLength(1);
+});
+
+it('says of one found after an unclear end that it is his only when it has his words, and never that it is not', async () => {
+  const w = await world();
+  await w.push();
+  const shown = await w.pull();
+  const again = (ways: string[]) => w.change({ pulls: [], ways });
+  again(['', 'broke']);
+  expect(await w.open(shown)).toMatchObject({ pull: { number: 7 }, mine: true });
+  again(['', 'cut', 'silent']);
+  await expect(w.open(shown)).rejects.toThrow(/unexpected EOF.*may be open all the same/);
+  expect(await w.open(shown)).toMatchObject({ pull: { number: 8 }, mine: true });
+  again(['', 'taken', 'silent']);
+  await expect(w.open(shown)).rejects.toThrow('may be open all the same');
+  expect(await w.open(shown, 'Other words')).toMatchObject({ pull: { number: 9 }, mine: null });
+  expect(w.task().log.at(-1)?.text).toBe('Pull request #9 was open when the app looked.');
+  expect(posts(w.hub())).toHaveLength(3);
+});
+
+it('an answer that GitHub began before the pull request was opened does not take it away again', async () => {
+  const w = await world();
+  await w.push();
+  const shown = await w.pull();
+  w.later(61_000);
+  w.change({ ways: ['late'] });
+  const old = w.pull();
+  await vi.waitFor(() => expect(w.hub().calls).toHaveLength(2));
+  await w.open(shown);
+  w.change({ go: true });
+  expect(await old).toMatchObject({ pull: { number: 7 }, plan: null });
+  expect(w.task().pull).toEqual({ repo: REPO, number: 7 });
+});
+
+it('offers to push again a branch that was deleted on GitHub', async () => {
+  const w = await world();
+  await w.push();
+  const shown = await w.pull();
+  git(h.origin, 'update-ref', '-d', 'refs/heads/task/two-cards');
+  await expect(w.open(shown)).rejects.toThrow('changed after the app showed it');
+  expect(await w.look()).toMatchObject({ step: 'ready', link: null, commits: 1 });
+  await w.push();
+  expect(await w.pull()).toMatchObject({ plan: { head: shown.plan!.head } });
+  git(h.origin, 'update-ref', '-d', 'refs/heads/task/two-cards');
+  w.later(61_000);
+  expect(await w.pull()).toMatchObject({ plan: null }); // also without a press
+  expect((await w.look()).step).toBe('ready');
 });
 
 it('shows a pull request that was opened elsewhere and offers no other one, but takes none of a fork for it', async () => {
@@ -131,9 +188,9 @@ it('offers nothing for work that was merged on GitHub a moment ago, and finds it
   const merged = { number: 5, repo: REPO, from: REPO, head: 'task/two-cards', base: 'main', state: 'MERGED', oid: shown.plan!.head };
   w.change({ pulls: [merged] });
   expect((await w.look()).step).toBe('pushed'); // git has not heard of it
-  expect(await w.open(shown)).toMatchObject({ pull: { number: 5, merged: true }, mine: false });
+  expect(await w.open(shown)).toMatchObject({ pull: { number: 5, merged: shown.plan!.head }, mine: false });
   expect(posts(w.hub())).toEqual([]);
-  expect(await w.pull()).toMatchObject({ pull: { repo: REPO, number: 5, merged: true }, sure: true, plan: null });
+  expect(await w.pull()).toMatchObject({ pull: { repo: REPO, number: 5, merged: shown.plan!.head }, sure: true, plan: null });
   await vi.waitFor(async () => expect((await w.look()).step).toBe('landed'), { timeout: 10_000 });
 
   w.commit('More, after the merge');
@@ -157,6 +214,11 @@ it('pushes and links as before when gh is missing, not signed in or silent, and 
   expect((await w.look()).step).toBe('pushed');
   expect(answered).toBe(false); // the panel did not wait for it
   expect(await silent).toEqual({ pull: null, sure: false, plan: null, why: null });
+  // A login that GitHub does not know any more was asked about: not again within the minute.
+  w.later(61_000);
+  w.change({ ways: ['expired'], calls: [] });
+  for (const _ of [1, 2]) expect((await w.pull()).why).toContain('gh auth login');
+  expect(w.hub().calls).toHaveLength(1);
 });
 
 it('refuses in a project that is not trusted, what GitHub refuses, and a branch that moved after it was shown', async () => {
@@ -165,6 +227,21 @@ it('refuses in a project that is not trusted, what GitHub refuses, and a branch 
   const shown = await w.pull();
   w.change({ ways: ['', 'refused'] });
   await expect(w.open(shown)).rejects.toThrow('GitHub did not open the pull request: No commits between main and task/two-cards');
+
+  // Not what he saw: another account, and a repository that everybody can read by now.
+  const calls = posts(w.hub());
+  w.change({ account: 'work' });
+  await expect(w.open(shown)).rejects.toThrow('GitHub account changed');
+  w.change({ account: 'me' });
+  await expect(w.open({ ...shown, plan: { ...shown.plan!, public: false } })).rejects.toThrow('its visibility');
+  expect(posts(w.hub())).toHaveLength(calls.length);
+  // What he sees when he looks again is that answer, without another question.
+  w.change({ account: 'work' });
+  await expect(w.open(shown)).rejects.toThrow('GitHub account changed');
+  const asked = w.hub().calls.length;
+  expect((await w.pull()).plan).toMatchObject({ account: 'work', title: 'Refund over two cards' });
+  expect(w.hub().calls).toHaveLength(asked);
+  w.change({ account: 'me' });
 
   const other = mkdtempSync(path.join(roots[0]!, 'other-'));
   git(other, 'clone', '--quiet', '-b', 'task/two-cards', h.origin, '.');

@@ -302,7 +302,7 @@ export interface Task {
 export interface PullRequest {
   repo: string;
   number: number;
-  merged?: true;
+  merged?: string; // the commit of the branch that it brought into the base
 }
 
 // What the app would open for a pushed branch. All of it but the words goes back with open_pull: only what he saw is opened.
@@ -321,6 +321,12 @@ export interface PullState {
   sure: boolean; // GitHub answered, in the last minute
   plan: (PullPlan & { title: string; text: string }) | null; // there is none and the app can open one, with these words to begin with
   why: string | null; // why the app cannot, where the user can do something about it
+}
+
+// What open_pull ends with. mine: true: it was opened with these words. False: it was open before, and nothing was sent. Null: an
+// earlier request for it had no clear end, or had other words.
+export interface PullOpened extends PullState {
+  mine: boolean | null;
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -1248,7 +1254,7 @@ export type WindowCommandBody =
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
   | { type: 'get_pull'; taskId: Id }
   // Only the user gives it, in the window. Refused when something is not as the plan says any more. One that is open or merged
-  // already is the answer, and no second one is opened. Reply data: PullState, and `mine`: it was opened with these words.
+  // already is the answer, and no second one is opened. Reply data: PullOpened.
   | { type: 'open_pull'; taskId: Id; plan: PullPlan; title: string; text: string }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds

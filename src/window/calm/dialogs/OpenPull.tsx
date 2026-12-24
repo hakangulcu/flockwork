@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import type { Id, PullPlan } from '../../../shared/protocol';
 import { RequestButton } from '../../components/AllowButton';
 import { Actions, Button, Dialog, Input, Textarea } from '../../components/parts';
-import { forgetDrafts, useDraft } from '../../state/drafts';
+import { forgetSent, useDraft } from '../../state/drafts';
 import { Asked } from './parts';
 
 export interface FirstWords {
@@ -26,7 +26,7 @@ export function OpenPull({ taskId, first, onOpen, onClose }: { taskId: Id; first
     setBusy(true);
     setError('');
     try {
-      if (await onOpen(first, title, text)) forgetDrafts(drafts);
+      if (await onOpen(first, title, text)) forgetSent({ [`${drafts}title`]: title, [`${drafts}text`]: text });
       ref.current?.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

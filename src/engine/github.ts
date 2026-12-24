@@ -42,8 +42,9 @@ export interface Said {
   ok: boolean;
   body: any; // the JSON it printed, also with an error; null when there is none
   words: string; // why it failed: short, on one line and without secrets
+  sent: boolean; // it went on its way: `gh` is there and has a login
   silent: boolean; // no answer came in time
-  signedOut: boolean;
+  status: number | null; // GitHub's own number for a failure
 }
 
 export class Gh {
@@ -74,7 +75,7 @@ export class Gh {
     Object.assign(env, { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' });
     return new Promise((resolve) => {
       const command = this.found;
-      if (!command) return resolve({ ok: false, body: null, words: 'gh is not installed', silent: false, signedOut: false });
+      if (!command) return resolve({ ok: false, body: null, words: 'gh is not installed', sent: false, silent: false, status: null });
       const child = execFile(
         command,
         ['api', ...args, '--hostname', 'github.com', '--input', '-'],
@@ -87,8 +88,9 @@ export class Gh {
             ok: !err,
             body,
             words: err ? (silent ? 'GitHub did not answer in time' : withoutSecrets(oneLine(why || said || 'gh gave no reason')).slice(0, SAID_MAX)) : '',
+            sent: ![4, 'ENOENT', 'EACCES'].includes((err as { code?: number | string } | null)?.code ?? 0), // 4: gh's own number for "sign in first"
             silent,
-            signedOut: (err as { code?: unknown } | null)?.code === 4 || /\bHTTP 401\b/.test(said), // 4: gh's own number for "sign in first"
+            status: err ? Number(/\bHTTP (\d{3})\)?\s*$/m.exec(said)?.[1] ?? 0) || null : null,
           });
         },
       );
@@ -122,14 +124,20 @@ export interface Seen {
   head: string | null; // where the branch is on GitHub
   base: boolean; // the base is there
   pull: PullRequest | null; // the open one, else the one that was merged with all that is pushed
+  words: Words | null; // its own
 }
-// Nothing is known. why: only when the user can do something about it.
+// Nothing is known. why: only when the user can do something about it. asked: false when GitHub did not hear the question.
 export interface Unknown {
   why: string | null;
+  asked: boolean;
+}
+export interface Words {
+  title: string;
+  text: string;
 }
 export const isSeen = (x: Seen | Unknown): x is Seen => 'repo' in x;
 
-const PULL = 'number state baseRefName headRefOid headRepository{nameWithOwner} repository{nameWithOwner}';
+const PULL = 'number state title body baseRefName headRefOid headRepository{nameWithOwner} repository{nameWithOwner}';
 // By the branch's name, and by the branch itself: that also finds the ones it has in the repository that this one is a fork of.
 const QUESTION = `query($owner:String!,$name:String!,$branch:String!,$head:String!,$base:String!){
   viewer{login}
@@ -146,6 +154,8 @@ const SIGN_IN = 'The app can open pull requests itself once gh is signed in: run
 
 export class Pulls {
   private readonly asked = new Map<Id, { of: string; at: number; answer: Promise<Seen | Unknown> }>(); // by task
+  // The words that went out of here, by task. number: the pull request that has them; without it the request had no clear end.
+  private readonly sent = new Map<Id, (Words & { number?: number })[]>();
 
   constructor(
     private readonly gh: Gh,
@@ -153,52 +163,84 @@ export class Pulls {
   ) {}
 
   // The answer of the last minute, when nothing was pushed since; `fresh`: asked now.
-  look(taskId: Id, at: Pushed, fresh = false): Promise<Seen | Unknown> {
+  async look(taskId: Id, at: Pushed, fresh = false): Promise<Seen | Unknown> {
     const of = JSON.stringify(at);
-    const was = this.asked.get(taskId);
-    if (!fresh && was?.of === of && this.now() - was.at < AGAIN_MS) return was.answer;
-    const entry = { of, at: this.now(), answer: this.ask(at) };
-    this.asked.set(taskId, entry);
-    // Without `gh`, or without its login, GitHub was not asked: it may be there the next moment.
-    void entry.answer.then((a) => !isSeen(a) && (a.why === NO_GH || a.why === SIGN_IN) && this.asked.get(taskId) === entry && this.asked.delete(taskId));
-    return entry.answer;
+    let last = this.asked.get(taskId);
+    if (fresh || last?.of !== of || this.now() - last.at >= AGAIN_MS) {
+      const entry = (last = { of, at: this.now(), answer: this.ask(at) });
+      this.asked.set(taskId, entry);
+      // Without `gh`, or without its login, the answer can be another one the next moment.
+      void entry.answer.then((a) => !isSeen(a) && !a.asked && this.asked.get(taskId) === entry && this.asked.delete(taskId));
+    }
+    // GitHub was asked again meanwhile, or a pull request was opened: this answer is older than that one.
+    for (;;) {
+      const answer = await last.answer;
+      const next = this.asked.get(taskId);
+      if (!next || next === last) return answer;
+      last = next;
+    }
+  }
+
+  // After a push: what GitHub said before is old, also when it is the same commit.
+  forget(taskId: Id): void {
+    this.asked.delete(taskId);
   }
 
   private async ask({ owner, name, branch, base, head }: Pushed): Promise<Seen | Unknown> {
-    if (!this.gh.found) return { why: NO_GH };
-    if (!PLAIN.test(owner) || !PLAIN.test(name)) return { why: null };
+    if (!this.gh.found) return { why: NO_GH, asked: false };
+    if (!PLAIN.test(owner) || !PLAIN.test(name)) return { why: null, asked: false };
     const said = await this.gh.graphql(QUESTION, { owner, name, branch, head: `refs/heads/${branch}`, base: `refs/heads/${base}` });
-    if (said.signedOut) return { why: SIGN_IN };
+    if (!said.sent || said.status === 401) return { why: SIGN_IN, asked: said.sent };
     const [account, r] = [said.body?.data?.viewer?.login, said.body?.data?.repository];
-    if (typeof account !== 'string') return { why: null };
-    if (!r) return { why: said.body.errors?.some((e: any) => e?.type === 'NOT_FOUND') ? `gh is signed in as ${account}, who cannot see ${owner}/${name}. \`gh auth switch\` changes the account.` : null };
+    if (typeof account !== 'string') return { why: null, asked: true };
+    if (!r) return { why: said.body.errors?.some((e: any) => e?.type === 'NOT_FOUND') ? `gh is signed in as ${account}, who cannot see ${owner}/${name}. \`gh auth switch\` changes the account.` : null, asked: true };
     const repo = String(r.nameWithOwner);
-    if (!repo.split('/').every((x) => PLAIN.test(x))) return { why: null };
+    if (!repo.split('/').every((x) => PLAIN.test(x))) return { why: null, asked: true };
     const all = [...(r.pullRequests?.nodes ?? []), ...(r.head?.associatedPullRequests?.nodes ?? [])].filter(
       (p: any) => p?.headRepository?.nameWithOwner === repo && Number.isSafeInteger(p.number) && String(p.repository?.nameWithOwner).split('/').every((x) => PLAIN.test(x)), // not a fork's branch of the same name
     );
     const open = all.filter((p) => p.state === 'OPEN');
     // One that was merged counts only for the commit that is pushed: what came after it can go into a new one.
     const pull = open.find((p) => p.repository.nameWithOwner === repo && p.baseRefName === base) ?? open[0] ?? all.find((p) => p.state === 'MERGED' && p.baseRefName === base && p.headRefOid === head);
-    return { repo, account, public: r.visibility === 'PUBLIC', head: r.head?.target?.oid ?? null, base: !!r.base, pull: pull ? { repo: pull.repository.nameWithOwner, number: pull.number, ...(pull.state === 'MERGED' ? { merged: true as const } : {}) } : null };
+    return {
+      ...{ repo, account, public: r.visibility === 'PUBLIC', head: r.head?.target?.oid ?? null, base: !!r.base },
+      pull: pull ? { repo: pull.repository.nameWithOwner, number: pull.number, ...(pull.state === 'MERGED' ? { merged: head } : {}) } : null,
+      words: pull ? { title: String(pull.title ?? ''), text: String(pull.body ?? '') } : null,
+    };
   }
 
-  // Opens it, unless there is one by now: then that one is the answer. Call it only after a fresh look that found none. `mine`: it is
-  // the one that was asked for here.
-  async open(taskId: Id, at: Pushed, seen: Seen, title: string, text: string): Promise<{ pull: PullRequest; mine: boolean }> {
-    const said = await this.gh.post(`repos/${seen.repo}/pulls`, { title, body: text, head: at.branch, base: at.base });
+  // Opens it, unless there is one by now: then that one is the answer. Call it only after a fresh look that found none. `mine`: as
+  // `whose` says.
+  async open(taskId: Id, at: Pushed, seen: Seen, words: Words): Promise<{ pull: PullRequest; mine: boolean | null }> {
+    const said = await this.gh.post(`repos/${seen.repo}/pulls`, { title: words.title, body: words.text, head: at.branch, base: at.base });
     if (said.ok && Number.isSafeInteger(said.body?.number)) {
       const pull = { repo: seen.repo, number: said.body.number as number };
-      this.asked.set(taskId, { of: JSON.stringify(at), at: this.now(), answer: Promise.resolve({ ...seen, pull }) });
+      this.asked.set(taskId, { of: JSON.stringify(at), at: this.now(), answer: Promise.resolve({ ...seen, pull, words }) });
+      this.sent.set(taskId, [{ ...words, number: pull.number }]);
       return { pull, mine: true };
     }
-    // It can have been taken without a word of it, or somebody was faster.
-    const now = await this.look(taskId, at, true);
-    if (isSeen(now) && now.pull) return { pull: now.pull, mine: said.silent };
-    if (said.silent) throw new Error('GitHub did not answer in time. It may have opened the pull request all the same: press again, the app looks for it first.');
-    throw new Error(`GitHub did not open the pull request: ${said.signedOut ? 'gh is not signed in' : said.words || 'its answer had no number'}`);
+    // Only a no of GitHub's is one. Everything else, a broken answer or none, can come after it was opened.
+    const refused = !said.sent || (said.status !== null && said.status >= 400 && said.status < 500);
+    if (!refused) this.sent.set(taskId, [...(this.sent.get(taskId) ?? []), words]);
+    const now = await this.look(taskId, at, true); // also after a no: somebody can have been faster
+    if (isSeen(now) && now.pull) return { pull: now.pull, mine: this.whose(taskId, now, words) };
+    if (refused) throw new Error(`GitHub did not open the pull request: ${said.status === 401 ? 'gh is not signed in' : said.words}`);
+    throw new Error(`${said.silent ? said.words : `GitHub gave no clear answer: ${said.words || 'it had no number'}`}. The pull request may be open all the same: press again, the app looks for it first.`);
+  }
+
+  // Whether the pull request that is there was opened here with these words. Null: it can be from here, and has other words, or it
+  // cannot be known.
+  whose(taskId: Id, { pull, words }: Seen, own: Words): boolean | null {
+    const from = (this.sent.get(taskId) ?? []).filter((s) => s.number === undefined || s.number === pull!.number);
+    if (!from.length) return false;
+    if (!words || !same(words, own) || !from.some((s) => same(s, own))) return null;
+    this.sent.set(taskId, [{ ...own, number: pull!.number }]);
+    return true;
   }
 }
+
+const plain = (s: string) => s.replace(/\r\n?/g, '\n').trim();
+const same = (a: Words, b: Words) => plain(a.title) === plain(b.title) && plain(a.text) === plain(b.text);
 
 // Null when GitHub would take them; else what is wrong.
 export function wordsProblem(title: unknown, text: unknown): string | null {
@@ -227,7 +269,7 @@ function bodyOf({ body, trailers }: CommitWords): string {
 }
 
 // Only what the commits say: they are on the remote already. commits: the oldest first.
-export function firstWords(commits: readonly CommitWords[], taskName: string): { title: string; text: string } {
+export function firstWords(commits: readonly CommitWords[], taskName: string): Words {
   const [one] = commits;
   const text =
     commits.length === 1

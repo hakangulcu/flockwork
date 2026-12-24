@@ -167,10 +167,17 @@ export async function commitWords(t: OnRemote, head: string): Promise<CommitWord
   });
 }
 
-// Reads anew where the branch is on the remote, after a sign that somebody else pushed to it.
-export async function seeRemote(t: OnRemote): Promise<void> {
+// Reads anew where the branch is on the remote, after GitHub said that it is not where git last saw it. gone: GitHub does not have
+// it at all. True when that is news here.
+export async function seeRemote(t: OnRemote, gone: boolean): Promise<boolean> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
-  if (remote) await fetchBranch(t, remote, await quietSsh(t.repoPath));
+  if (!remote) return false;
+  const [tracking, env] = [`refs/remotes/${remote}/${t.branch}`, await quietSsh(t.repoPath)];
+  const was = await commitOf(t.repoPath, tracking);
+  const on = gone ? await git(t.repoPath, ['ls-remote', remote, `refs/heads/${t.branch}`], { limitMs: GIT_LIMITS.fetch, env }) : null;
+  if (on?.ok && !on.out) await git(t.repoPath, ['update-ref', '-d', tracking, ...(was ? [was] : [])]);
+  else await fetchBranch(t, remote, env);
+  return (await commitOf(t.repoPath, tracking)) !== was;
 }
 const fetchBranch = (t: OnRemote, remote: string, env: NodeJS.ProcessEnv, limitMs = GIT_LIMITS.fetch, signal?: AbortSignal) =>
   git(t.repoPath, ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${t.branch}:refs/remotes/${remote}/${t.branch}`], { limitMs, signal, env });

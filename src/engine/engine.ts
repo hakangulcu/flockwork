@@ -49,6 +49,7 @@ import {
   type IsoTime,
   type LocalAccountConfig,
   type MergeCommits, MergeLook, MergeState,
+  type PullOpened,
   type PullPlan,
   type PullRequest,
   type PullState,
@@ -667,7 +668,7 @@ export class Engine {
   private readonly opener: Opener | null;
   private readonly gh: Gh | null;
   private readonly pulls: Pulls | null;
-  private readonly openingPulls = new Map<Id, Promise<PullState & { mine: boolean }>>(); // by task
+  private readonly openingPulls = new Map<Id, { asked: string; run: Promise<PullOpened> }>(); // by task
   private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
   private readonly localActive = new Map<Id, Set<Id>>();
@@ -7801,25 +7802,28 @@ export class Engine {
     const branch = this.branchOf(task);
     this.assertTrusted(this.project(task.projectId));
     const at = this.pulls && (await onGitHub(branch));
-    const seen = at ? await this.pulls!.look(task.id, at) : { why: null };
+    const seen = at ? await this.pulls!.look(task.id, at) : { why: null, asked: false };
     this.task(task.id); // throws when its project was removed meanwhile
     if (!isSeen(seen)) return { pull: task.pull ?? null, sure: false, plan: null, why: seen.why };
     this.notePull(task, seen.pull);
+    if (!seen.pull && !seen.head && (await seeRemote(branch, true)) && this.tasks.has(task.id)) this.saveTask(task); // deleted there: the panel offers the push again
     // With the commit that git knows here: right after a push GitHub can still say the one before. Asked again when he opens it.
     const plan = seen.pull ? null : this.planOf({ ...seen, head: seen.head && at!.head }, task);
     return { pull: seen.pull, sure: true, plan: plan && { ...plan, ...firstWords(await commitWords(branch, plan.head), task.name) }, why: null };
   }
 
-  // The user's press in the window; a second one while it runs gets the answer of the first.
-  private openPull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullState & { mine: boolean }> {
+  // The user's press in the window; a second one of the same while it runs gets the answer of the first.
+  private async openPull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullOpened> {
+    const asked = JSON.stringify([shown, title, text]);
     const runs = this.openingPulls.get(task.id);
-    if (runs) return runs;
+    if (runs?.asked === asked) return runs.run;
+    if (runs) throw new Error('A pull request of this task is being opened just now, with what you sent before. This was not sent.');
     const run = this.makePull(task, shown, title, text).finally(() => this.openingPulls.delete(task.id));
-    this.openingPulls.set(task.id, run);
+    this.openingPulls.set(task.id, { asked, run });
     return run;
   }
 
-  private async makePull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullState & { mine: boolean }> {
+  private async makePull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullOpened> {
     this.assertNotFinishing(task);
     const branch = this.branchOf(task);
     this.assertTrusted(this.project(task.projectId));
@@ -7828,22 +7832,24 @@ export class Engine {
     const at = this.pulls && (await onGitHub(branch));
     if (!at) throw new Error(`${branch.branch} is not on GitHub, or the app cannot ask GitHub.`);
     const seen = await this.pulls!.look(task.id, at, true);
-    if (!isSeen(seen)) throw new Error(seen.why ?? 'GitHub did not answer, so nothing was opened. Try again in a moment.');
-    let [pull, mine] = [seen.pull, false];
+    if (!isSeen(seen)) throw new Error(seen.why ?? 'GitHub did not answer, so nothing was sent this time. Try again in a moment.');
+    const words = { title: title.trim(), text };
+    let pull = seen.pull;
+    let mine = pull && this.pulls!.whose(task.id, seen, words);
     if (!pull) {
       const plan = this.planOf(seen, task);
       if (seen.head !== shown?.head) {
-        await seeRemote(branch); // so that the panel says what is there now
+        await seeRemote(branch, !seen.head); // so that the panel says what is there now
         if (this.tasks.has(task.id)) this.saveTask(task); // the window then looks again
         throw new Error(`Nothing was opened: ${branch.branch} on GitHub changed after the app showed it. Look at it again.`);
       }
       if (!plan) throw new Error(`Nothing was opened: ${task.baseBranch} is not on GitHub.`);
       if ((Object.keys(plan) as (keyof PullPlan)[]).some((k) => plan[k] !== shown[k])) throw new Error('Nothing was opened: the repository, its visibility or the GitHub account changed after the app showed it. Close this and look again.');
       this.assertTrusted(this.project(this.task(task.id).projectId)); // GitHub took its time
-      ({ pull, mine } = await this.pulls!.open(task.id, at, seen, title.trim(), text));
+      ({ pull, mine } = await this.pulls!.open(task.id, at, seen, words));
     }
     if (this.tasks.has(task.id)) {
-      this.taskLog(task, 'info', mine ? `Opened pull request #${pull.number}.` : `Pull request #${pull.number} was ${pull.merged ? 'merged' : 'open'} already.`);
+      this.taskLog(task, 'info', mine ? `Opened pull request #${pull.number}.` : `Pull request #${pull.number} was ${pull.merged ? 'merged' : 'open'}${mine === false ? ' already' : ' when the app looked'}.`);
       this.notePull(task, pull);
       this.saveTask(task);
     }
@@ -8166,6 +8172,7 @@ export class Engine {
       signal.throwIfAborted();
       await pushTask(branch, state.at.head, { signal });
       if (task.pull?.merged) task.pull = null; // these commits came after it
+      this.pulls?.forget(task.id);
       const { step } = await mergeState(branch);
       return step === 'blocked' ? `${branch.branch} was not pushed: the remote has commits on it that are not here.` : `Pushed ${branch.branch}.`;
     });
