@@ -22,6 +22,7 @@ import { DEMO_OUTPUT, demoMix, demoMixDoes } from './mix';
 import { toldOf } from './meanwhile-day';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
+import { demoHeard, demoTell } from './who-heard';
 
 const HOLD: Chat['state'][] = ['stopped', 'needs_permission', 'asked_you', 'crashed', 'account_limit'];
 
@@ -894,6 +895,18 @@ export class DemoEngine implements Connection {
           if (line) found.add(e.chatId, e.seq, e.at, line, words);
         }
         return { ...found.list(), unread: 0 };
+      }
+      case 'who_heard':
+        return demoHeard(this.state, body.of);
+      case 'tell_heard': {
+        const { told, send } = demoTell(this.state, body.of, body.text, body.to);
+        for (const { chatId, message, started } of send) {
+          this.emit({ type: 'message', message });
+          if (message.status === 'queued') continue;
+          this.addTranscript(chatId, { type: 'user_text', text: message.text, from: 'user', messageId: message.id });
+          if (started) this.updateChat(chatId, { state: 'working', unread: false });
+        }
+        return told;
       }
       case 'get_messages': {
         if (this.olderGiven) return [];

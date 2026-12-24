@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EngineEvent } from '../../shared/protocol';
+import type { EngineEvent, HeardTold, WhoHeard } from '../../shared/protocol';
 import { betweenOf, placeMap, sceneOf } from '../map/layout';
 import { crosses, route } from '../map/lines';
 import { areasOf, linksOf, mapAreas, quietAreas, talksOf } from '../map/scene';
@@ -76,6 +76,25 @@ describe.each([
         const [pts] = route(scene, [same ? [t!.from, t!.to] : [l.from, l.to]]);
         expect(pts && !crosses(pts, scene.solids.map((r) => ({ x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }))), `${p.name}: ${t!.text}`).toBe(true);
       }
+    }
+  });
+});
+
+describe('who heard this, in the demo at full work', () => {
+  it('has a rule that went on to others, and tells each of them once', async () => {
+    const engine = new DemoEngine(0, false, 'swarm');
+    try {
+      const of = { chatId: 't-sw5-lead', seq: 1, text: 'Cancel unpaid orders after 14 days' };
+      const w = (await engine.send({ type: 'who_heard', of })) as WhoHeard;
+      const [has, may] = ['has', 'may'].map((h) => w.chats.filter((c) => c.heard === h).map((c) => c.chatId));
+      expect(has).toEqual(['t-sw5-lead', 't-sw5-code', 'p-shop-x0']);
+      expect(may).toContain('t-sw4-code');
+      expect(w.work[0]).toMatchObject({ taskId: 't-sw5', is: 'ready', holds: true, files: [{ path: 'src/orders/expiry.ts' }, { path: 'docs/orders.md' }] });
+      const tell = async () => ((await engine.send({ type: 'tell_heard', of, text: 'It is 30 days.', to: [{ chatId: 'p-shop-x0' }, { chatId: 't-sw5-code' }, { chatId: 't-sw5-lead', start: true }] })) as HeardTold).chats.map((c) => c.did);
+      expect(await tell()).toEqual(['now', 'next', 'started']);
+      expect(await tell()).toEqual(['before', 'before', 'before']);
+    } finally {
+      engine.close();
     }
   });
 });

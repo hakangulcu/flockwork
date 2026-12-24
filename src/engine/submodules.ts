@@ -3,7 +3,7 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { git, hasRef, ownGitDir, quietSsh, real, remoteOf, unsavedFiles } from './worktrees.js';
+import { git, hasRef, mayWork, ownGitDir, quietSsh, real, remoteOf, unsavedFiles } from './worktrees.js';
 
 const SHOWN = 20; // files or commits, of each submodule
 const ASK_MS = 5_000; // the remote of a submodule
@@ -16,6 +16,7 @@ interface Submodule {
   name: string;
   gitDir: string | null;
   files: string | null;
+  other?: true; // a repository that the user's trust does not reach (trust.ts): git does not look in it
 }
 
 async function submodulesOf(wt: string, limitMs: number, prefix = ''): Promise<Submodule[]> {
@@ -25,7 +26,8 @@ async function submodulesOf(wt: string, limitMs: number, prefix = ''): Promise<S
   for (const [, file] of index.raw.matchAll(/(?:^|\0)160000 [^\t]*\t([^\0]+)/g)) {
     const files = path.join(wt, file!);
     const gitDir = ownGitDir(files);
-    if (gitDir && existsSync(gitDir)) found.push({ name: prefix + file, gitDir: real(gitDir), files }, ...(await submodulesOf(files, limitMs, `${prefix}${file}/`)));
+    if (gitDir && existsSync(gitDir) && !mayWork(files)) found.push({ name: prefix + file, gitDir: real(gitDir), files, other: true });
+    else if (gitDir && existsSync(gitDir)) found.push({ name: prefix + file, gitDir: real(gitDir), files }, ...(await submodulesOf(files, limitMs, `${prefix}${file}/`)));
     else if (existsSync(files)) found.push({ name: prefix + file, gitDir: null, files });
   }
   const kept = (dir: string, name: string) => {
@@ -64,8 +66,12 @@ export async function submoduleWork(wt: string, limitMs: number): Promise<string
   } catch (err) {
     return [`git could not list them (${err instanceof Error ? err.message : String(err)})`];
   }
-  for (const { name, gitDir, files } of all) {
+  for (const { name, gitDir, files, other } of all) {
     try {
+      if (other) {
+        lines.push(`${name}: another repository, which your trust in the project does not reach: the app did not look in it`);
+        continue;
+      }
       if (!gitDir) {
         lines.push(...filesIn(files!).map((f) => `${name}/${path.relative(files!, f)}`));
         continue;

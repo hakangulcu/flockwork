@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
+import { mergesWith, onlyHere, outOfReach } from './within-reach.js';
 import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 import { hasSubmoduleCommit, onlyCopy } from './submodules.js';
 import { githubRepo, type CommitWords, type Pushed } from './github.js';
@@ -42,7 +43,7 @@ export const holds = async (repo: string, ref: string, commit: string) => (await
 // git could not say (one before 2.38 cannot).
 export async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
   // The attributes (merge=union and the like) of `ours`, as in a merge on it, whatever is checked out in `repo`.
-  const env = { ...where, GIT_ATTR_SOURCE: ours };
+  const env = { ...(await mergesWith(repo, ours, { limitMs, signal })), ...where, GIT_ATTR_SOURCE: ours };
   const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs], { limitMs, signal, env });
   const [tree, ...conflicts] = names(r.raw);
   if (!tree || !/^[0-9a-f]{40,}$/.test(tree)) return { tree: null, conflicts: [], error: r.err || 'it did not say why' };
@@ -183,7 +184,7 @@ export async function seeRemote(t: OnRemote, gone: boolean): Promise<boolean> {
   return (await commitOf(t.repoPath, tracking)) !== was;
 }
 const fetchBranch = (t: OnRemote, remote: string, env: NodeJS.ProcessEnv, limitMs = GIT_LIMITS.fetch, signal?: AbortSignal) =>
-  git(t.repoPath, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', remote, `+refs/heads/${t.branch}:refs/remotes/${remote}/${t.branch}`], { limitMs, signal, env });
+  git(t.repoPath, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', remote, `+refs/heads/${t.branch}:refs/remotes/${remote}/${t.branch}`], { limitMs, signal, env });
 
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
 const landedBefore = new Map<string, boolean>();
@@ -343,7 +344,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
 
   const doing = inProgress(own.path);
   if (doing === 'merge') {
-    state.conflicts = some(names((await git(own.path, ['diff', '--name-only', '--diff-filter=U', '-z'])).raw));
+    state.conflicts = some(names((await git(own.path, ['diff', '--name-only', '--diff-filter=U', '--ignore-submodules=dirty', '-z'])).raw));
     return { ...state, step: 'conflict', unfinished: true };
   }
   if (doing) return blocked(`a ${doing} is not finished in the worktree`, [], `Finish it in ${own.path}, or ask the implementer to.`);
@@ -421,8 +422,10 @@ export async function unsureSubmodules(t: TaskBranch, at: MergeCommits): Promise
   const own = real(t.worktreePath);
   const { remote } = await baseOf(t);
   const unsure = (await stuckSubmodules(t.repoPath, [own, ...all.map((w) => w.path).filter((p) => p !== own && inside(p, own))], at, remote ? null : all[0]!.path)).filter((s) => !s.sure);
-  if (!unsure.length) return null;
-  return `The app could not find out whether these submodule commits are on their remote: ${unsure.map((s) => `${s.file} at ${s.commit.slice(0, 7)} (${s.dir})`).join(', ')}. If not, push them from there: nobody else can check this work out without them.`;
+  const said = unsure.length ? [`The app could not find out whether these submodule commits are on their remote: ${unsure.map((s) => `${s.file} at ${s.commit.slice(0, 7)} (${s.dir})`).join(', ')}. If not, push them from there: nobody else can check this work out without them.`] : [];
+  const out = await outOfReach(own);
+  if (out.length) said.push(`The app did not look for unsaved files in ${some(out).join(', ')}: your trust in the project does not reach into another repository. Look there yourself.`);
+  return said.join(' ') || null;
 }
 
 const SHOWN_COMMITS = 5;
@@ -627,7 +630,7 @@ async function mergeCommit(t: TaskBranch, at: MergeCommits, limitMs: number, sig
 
 // Drops a merge that waits in the task worktree, with what was resolved in it.
 export async function abortMerge(worktree: string): Promise<void> {
-  const r = await git(worktree, ['merge', '--abort'], { limitMs: GIT_LIMITS.write });
+  const r = await git(worktree, [...(await onlyHere(worktree)), 'merge', '--abort'], { limitMs: GIT_LIMITS.write });
   if (!r.ok) throw new Error(`git did not cancel the merge:\n${tail(r.err)}`);
 }
 

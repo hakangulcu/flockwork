@@ -337,7 +337,7 @@ describe('what a summary may say of the work', () => {
   it('waits for git only so long, and says what git did not', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-slow-git-'));
     const before = process.env.PATH;
-    fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n[ "$1" = status ] && printf "## x\\0" && exit 0\nexec sleep 8\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n[ "$1" = ls-files ] && exit 0\n[ "$1" = status ] && printf "## x\\0" && exit 0\nexec sleep 8\n', { mode: 0o755 });
     try {
       process.env.PATH = `${dir}:${before}`;
       const since = performance.now();
@@ -569,7 +569,7 @@ describe('Keep separate isolation wall', () => {
     const repoDir = path.join(dir, 'repo');
     fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
     fs.mkdirSync(path.join(home, '.claude-personal', 'projects'), { recursive: true });
-    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
 
     const started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[] = [];
     const store = new Store(dataDir);
@@ -824,7 +824,7 @@ describe('Keep separate isolation wall', () => {
     const repoDir = path.join(dir, 'repo');
     fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
     fs.mkdirSync(path.join(home, '.claude-personal', 'projects'), { recursive: true });
-    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
 
     const started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[] = [];
     const store = new Store(dataDir);
@@ -1024,7 +1024,7 @@ describe('Keep separate isolation wall', () => {
     tmpDirs.push(dir);
     const home = path.join(dir, 'home');
     const repoPath = path.join(dir, 'repo');
-    for (const d of [path.join(home, '.claude', 'projects'), path.join(home, '.claude-personal', 'projects'), repoPath]) fs.mkdirSync(d, { recursive: true });
+    for (const d of [path.join(home, '.claude', 'projects'), path.join(home, '.claude-personal', 'projects'), path.join(repoPath, '.git')]) fs.mkdirSync(d, { recursive: true });
     const started: { opts: StartOptions; emit: (e: ChatProcessEvent) => void; prompts: string[] }[] = [];
     const store = new Store(path.join(dir, 'data'));
     store.putProject({ id: 'p', name: 'App', repoPath, baseBranch: 'main', setupCommand: null, copyFiles: [] });

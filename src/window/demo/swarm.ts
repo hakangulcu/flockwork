@@ -5,6 +5,7 @@ import type { Chat, ChatAgent, ChatState, EngineEvent, Id, Message, MessageKind,
 import { WAITS_FOR_USER } from '../../shared/describe';
 import type { DemoData } from './data';
 import { refundStory } from './trail';
+import { expiryStory } from './who-heard';
 
 const MIN = 60_000;
 const PROJECTS: { id: Id; name: string; dir: string; tasks: string[]; shared: string[] }[] = [
@@ -146,6 +147,11 @@ export function withSwarm(data: DemoData, now = Date.now()): DemoData {
   messages.push(...story.messages);
   transcripts.push(...story.transcripts);
   for (const id of ['t-sw1-lead', 't-sw1-code', 't-sw1-rev']) most.delete(id);
+
+  // A rule that went from one chat to others (who-heard.ts).
+  const rule = expiryStory(chats, now);
+  messages.push(...rule.messages);
+  transcripts.push(...rule.events);
 
   for (const [id, n] of most) {
     const c = chats.find((x) => x.id === id)!;

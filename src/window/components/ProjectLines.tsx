@@ -4,6 +4,7 @@ import type { Project } from '../../shared/protocol';
 import { literal } from '../literal';
 import { clock, shortPath } from '../model';
 import { shown } from '../requestAbout';
+import { OTHER_FOLDER } from '../trust';
 import { RequestButton } from './AllowButton';
 import { BranchPicker } from './BranchPicker';
 import type { Run } from './chat';
@@ -62,7 +63,7 @@ export function ProjectLines({ p, draft: { d, set }, run }: { p: Project; draft:
 // His trust in it, which he gives where a chat asks for it (Trust.tsx). It is taken back at once, without Save.
 export function TrustLine({ p, run }: { p: Project; run: Run }) {
   if (p.tooWide) return <p className="note">Its folder holds your home folder, so it cannot be trusted as a whole. You answer each chat in its terminal.</p>;
-  if (!p.trusted) return <p className="note">You have not trusted this project. The app asks you when a chat or a task needs it.</p>;
+  if (!p.trusted) return <p className="note">{p.otherFolder ? OTHER_FOLDER : 'You have not trusted this project.'} The app asks you when a chat or a task needs it.</p>;
   const { at } = p.trusted;
   const since = `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${clock(at, Date.parse(at))}`;
   const means = `Since ${since}. Files in ${literal(shown(p.repoPath))} can run code without asking you. If you take it back, the app answers no more for you, and what runs in the folder of Switches ends. Claude Code and Antigravity remember by themselves the folders they know, and do not ask there again.`;

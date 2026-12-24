@@ -11,6 +11,7 @@ import { callKind, isReading, type CallKind } from '../shared/trail.js';
 import { hide, ownSecrets } from './hide.js';
 import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
+import { lookInto } from './within-reach.js';
 import { git, hasRef, inProgress, real, remoteOf } from './worktrees.js';
 
 /* ---------- the records ---------- */
@@ -101,7 +102,7 @@ export async function readCode(folder: string, baseBranch: string, at: IsoTime, 
 async function askGit(facts: CodeFacts, baseBranch: string): Promise<void> {
   const { folder } = facts;
   const ask = (...args: string[]) => git(folder, args, { limitMs: GIT_MS });
-  const status = await ask('status', '--porcelain', '--branch', '-z', '--untracked-files=normal');
+  const status = await (await lookInto(folder, { limitMs: GIT_MS }))(['status', '--porcelain', '--branch', '-z', '--untracked-files=normal']);
   if (!status.ok) return void (facts.problem = status.err);
   const [head = '', ...tokens] = status.raw.split('\0').filter(Boolean);
   const on = /^## (?:No commits yet on )?(.+?)(?:\.\.\.(\S+)(?: \[(.*)\])?)?$/.exec(head);
