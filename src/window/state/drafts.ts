@@ -56,6 +56,12 @@ export function setDraft(key: string, value: unknown): void {
   later();
 }
 
+// Words that the app puts there for him, below what stands there already.
+export function addToDraft(key: string, words: string): void {
+  const was = valueOf(key);
+  setDraft(key, typeof was === 'string' && was.trim() ? `${was.trimEnd()}\n\n${words}` : words);
+}
+
 // It is on its way: the field is empty at once, but the text stays kept until the engine has taken it. Refused: it is in the field
 // again, unless he has written something else there since.
 export function sendDraft(key: string): { taken(): void; refused(): void } {

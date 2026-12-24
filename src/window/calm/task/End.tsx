@@ -1,6 +1,6 @@
 // The end of a task, in the foot of its side: where it stands, the claim about its tests, the one button that is next, and a
 // field to send it back with a sentence. All of it stays in one place while what is above it scrolls.
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, CoderJob, Id, Task, TrailSummary } from '../../../shared/protocol';
 import { RequestButton } from '../../components/AllowButton';
 import type { Run } from '../../components/chat';
@@ -23,7 +23,8 @@ import { useComments } from './useComments';
 import type { Finishing } from './useFinish';
 import { baseGone, hasMerge, type Merging } from './useMerge';
 import type { Pulling } from './usePull';
-import { claimOf, stillAt, takerOf, testsOf } from './words';
+import { HeardLines } from './Unheard';
+import { backDraft, claimOf, stillAt, takerOf, testsOf } from './words';
 
 export interface EndProps {
   model: Model;
@@ -37,6 +38,9 @@ export interface EndProps {
   summary: TrailSummary | null;
   held?: boolean; // he points at the end
   onOthers(key: string): void; // leads to what others did at the same files
+  onHeard(finding: string): void; // leads to what he may not have heard
+  writing?: boolean; // words were put into the field below: it takes the keys
+  onWriting?(): void; // it has them
   onStep(step: string): void;
   onChat(id: Id): void;
 }
@@ -108,7 +112,7 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
 );
 
 function Merge(p: EndProps & { onGive(): void }) {
-  const { model, t, coder, summary, merging, pulling, finishing, onStep, onChat, onGive, onOthers } = p;
+  const { model, t, coder, summary, merging, pulling, finishing, onStep, onChat, onGive, onOthers, onHeard } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
   const lines = useFootLines(model, t, m, !!p.held);
   const trust = !m && taskAsk(model, model.project(t.projectId));
@@ -139,6 +143,8 @@ function Merge(p: EndProps & { onGive(): void }) {
       {inBase}
     </>
   );
+  // Also where Finish was refused: the button is still there.
+  const heard = !pulling.pull?.merged && <HeardLines model={model} t={t} onGo={onHeard} />;
   const tests = summary && testsOf(summary);
   const claim = tests && (
     <button className="t-tests" data-is={tests.is} disabled={!tests.step} title={tests.step ? 'See the step' : undefined} onClick={() => tests.step && onStep(tests.step)}>
@@ -167,7 +173,12 @@ function Merge(p: EndProps & { onGive(): void }) {
           text={m.conflicts.length ? <Clashed t={t} m={m} both="Both changed the same lines in:" onGo={onOthers} /> : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
           note={`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
-          below={same}
+          below={
+            <>
+              {heard}
+              {same}
+            </>
+          }
         >
           {m.unfinished && (
             <RequestButton key="drop" requestKey={`${t.id}:drop`} disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onPress={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
@@ -208,6 +219,7 @@ function Merge(p: EndProps & { onGive(): void }) {
             <>
               <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
+              {!waits && heard}
               {!hub && (conflicts ? others : same)}
               {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} others={conflicts ? others : same} run={p.run} /> : <p className="t-quiet">{says}</p>}
               {hub && words && <p className="t-quiet">{words}</p>}
@@ -281,16 +293,25 @@ function SendBack(p: EndProps) {
   const c = coder ?? lead;
   const who = takerOf(c, c ? model.infoOf(c) : null);
   if (!who.to) return who.why ? <p className="t-back t-quiet">{who.why}</p> : null;
-  return <Back key={who.to.id} {...p} to={who.to} />; // words begun for one chat never go to another
+  return <Back key={who.to.id} {...p} to={who.to} />;
 }
 
-function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) {
-  const draft = `task:back:${t.id}:${to.id}`;
+function Back({ model, run, t, summary, merging, to, writing, onWriting }: EndProps & { to: Chat }) {
+  const draft = backDraft(t.id, to.id);
   const [text, setText] = useDraft(draft, '');
   const [sending, setSending] = useState(false);
   const { all: comments, acts } = useComments(t.id);
   const along = comments.length;
   const name = to.name.length > 24 ? 'its chat' : to.name;
+  const field = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const box = field.current;
+    if (!writing || !box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.scrollTop = box.scrollHeight;
+    onWriting?.();
+  }, [writing, onWriting]);
   const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
   const inBase = !!t.merged || merging.m?.step === 'landed'; // the task stays open for more
   const off = (!text.trim() && !along) || sending || model.offline;
@@ -315,6 +336,7 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
       }}
     >
       <textarea
+        ref={field}
         rows={1}
         value={text}
         aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}${along ? `; ${countOf(along)} ${along === 1 ? 'goes' : 'go'} along` : ''}`}

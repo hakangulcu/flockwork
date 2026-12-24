@@ -5,7 +5,8 @@ import type { Model } from '../model';
 
 export type Thing =
   // seq: the line of its transcript to show first, as an answer or his order. A question is its chat: it stands in the foot.
-  | { kind: 'chat'; id: Id; seq?: number }
+  // field: words were put into its field: that shows, with the keys, and not its terminal.
+  | { kind: 'chat'; id: Id; seq?: number; field?: true }
   | { kind: 'agent'; chatId: Id; agentId: Id } // a result is the agent that gave it
   | { kind: 'team'; chatId: Id; name: string; agentIds: readonly Id[] } // agents that a chat called for one purpose
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order

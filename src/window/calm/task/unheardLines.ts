@@ -1,0 +1,120 @@
+// What an agent warned of and the user may not have heard, in words: the lines beside Merge or Push, the fold, and what goes into a
+// field when he sends it back or asks. The words of an agent are always his own, in quote marks. That nobody told the user is the
+// judgement of a model: no words here say it as a fact, and none say that all is told. Pure.
+import type { IsoTime, TrailStep, Unheard, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
+import { clock, resetTime, type Model } from '../../model';
+
+export const KIND: Record<UnheardFinding['kind'], string> = { 'never real': 'Never tried for real', open: 'Can still go wrong', decision: 'For you to decide' };
+
+// What he has done nothing with yet. While somebody works on the task again the end hides them (End.tsx).
+export const openOf = (u: Unheard | undefined): UnheardFinding[] => u?.answer?.findings.filter((f) => !f.did) ?? [];
+// The rows of the section, and behind a number what he said that he knows, also of answers before this one.
+export const rowsOf = (u: Unheard | undefined): UnheardFinding[] => u?.answer?.findings.filter((f) => f.did?.what !== 'known') ?? [];
+export const knownOf = (u: Unheard | undefined): UnheardFinding[] => [...(u?.answer?.findings ?? []), ...(u?.earlier ?? [])].filter((f) => f.did?.what === 'known');
+
+const NOT = 'not compared with what you were told';
+const CAN_MISS = 'It can miss things';
+// "at 10:11 PM", and of another day "on Wed 10:11 PM"
+const at = (iso: IsoTime, now: number): string => {
+  const said = clock(iso, now);
+  return `${/^\d/.test(said) ? 'at' : 'on'} ${said}`;
+};
+const reports = ({ reports: n, leftOut }: { reports: number; leftOut: number }): string => (leftOut ? `${n} of ${n + leftOut} reports` : `${n} ${n === 1 ? 'report' : 'reports'}`);
+
+/* ---------- why it was not compared ---------- */
+
+const WHY: Record<Exclude<UnheardWhy, 'rules' | 'account' | 'limit' | 'cap'>, string> = {
+  none: 'no report that the app can read',
+  off: 'switched off in Settings',
+  provider: 'no Claude chat leads it',
+  night: 'Night mode is on',
+  big: 'what the chat told you is too long for it',
+  cli: 'Claude Code on this Mac does not have a switch that the question needs',
+  unreadable: 'the answer could not be read',
+  failed: 'the question failed',
+};
+// His own choice, or nothing that could be compared: only the fold says it, unless a finding of before still stands there.
+const QUIET: UnheardWhy[] = ['none', 'off', 'rules', 'provider'];
+
+function why(u: Unheard, model: Model): string {
+  const setting = model.app.unheard;
+  switch (u.why) {
+    case undefined:
+      return 'not known why';
+    case 'cap':
+      return setting ? `today's ${setting.most} are used up` : "today's questions are used up";
+    case 'limit': {
+      const lead = model.named(u.leadId);
+      const account = lead ? model.accountOf(lead) : null;
+      const limits = account && model.limits(account.id);
+      const all = !limits || [limits.fiveHour, limits.weekly].some((w) => (w?.usedPct ?? 0) >= 100);
+      const name = account?.name ?? 'its account';
+      const until = u.until ? ` until ${resetTime(u.until, model.now).replace(/^at /, '')}` : '';
+      return `${all ? name : `${setting?.ways.find((w) => w.provider === 'claude')?.model ?? 'its model'} on ${name}`} is used up${until}`;
+    }
+    case 'rules':
+    case 'account':
+      return u.says ?? (u.why === 'rules' ? 'The rules do not allow it.' : 'The account of the chat that leads it cannot run now.');
+    default:
+      return WHY[u.why];
+  }
+}
+// A reason in whole sentences stands behind a full stop, one in a few words behind a colon.
+const because = (u: Unheard, model: Model): string => (u.why === 'rules' || u.why === 'account' ? `. ${why(u, model)}` : `: ${why(u, model)}`);
+
+/* ---------- beside the merge, and in the fold ---------- */
+
+// Below the findings, quiet; null: there is nothing to say here.
+export function footLine(u: Unheard | undefined, model: Model): string | null {
+  if (!u) return null;
+  if (u.state === 'asking') return 'Comparing the reports with what you were told…';
+  if (u.state !== 'not') return null;
+  if (u.answer && !u.newer) return null; // all that came is in it
+  if (QUIET.includes(u.why!) && !openOf(u).length) return null;
+  return `${u.answer ? `The report of ${clock(u.newer!, model.now)} was` : 'The reports were'} ${NOT}${because(u, model)}`;
+}
+
+// Always one, so that no empty place reads as "all is well". Null: the engine does not look.
+export function foldLine(u: Unheard | undefined, model: Model, open: boolean): string | null {
+  const setting = model.app.unheard;
+  if (!setting) return null;
+  if (!u) return setting.fixed ? `No. ${setting.fixed}` : !setting.on ? `No: ${WHY.off}` : open ? 'Not yet' : 'No';
+  const { answer } = u;
+  const found = answer && `${answer.findings.length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}`;
+  if (u.state === 'asking') return found ? `${found}. Comparing them again now` : 'Comparing them now';
+  if (u.state === 'not' && (!found || u.newer)) return found ? `${found}. The one of ${clock(u.newer!, model.now)} was not compared${because(u, model)}` : `No${because(u, model)}`;
+  return answer!.findings.length ? found! : `${found}. ${CAN_MISS}`;
+}
+
+// The last line of the section.
+export function underIt(u: Unheard, model: Model): string {
+  const { answer } = u;
+  if (!answer) return '';
+  const more = u.state === 'asking' ? 'It compares them again now.' : u.state === 'not' && u.newer ? footLine(u, model) : null;
+  return `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}. ${CAN_MISS}.${more ? ` ${more}${/[.…]$/.test(more) ? '' : '.'}` : ''}`;
+}
+
+/* ---------- words for a field ---------- */
+
+const ASKS: Record<UnheardFinding['kind'], string> = { 'never real': 'Try it for real, and tell me what came out.', open: 'Mend this, or tell me why it has to stay.', decision: 'My decision: ' };
+
+// Who wrote it, as the chat that reads this knows him. The quote stays whole and as it was written: by it the engine sees what he sent.
+const wrote = (f: UnheardFinding, to: string, by: string): string => {
+  const own = f.by.chatId === to;
+  return `${f.by.agent ? `${own ? 'Your agent' : `An agent of ${by},`} “${f.by.agent}”${own ? '' : ','}` : own ? 'You' : by} wrote: “${f.text}”`;
+};
+export const backWords = (f: UnheardFinding, to: string, by: string): string => `${wrote(f, to, by)} ${ASKS[f.kind]}`;
+export const askWords = (f: UnheardFinding, to: string, by: string): string =>
+  `${wrote(f, to, by)} ${f.by.chatId === to && !f.by.agent ? '' : 'I did not read that from you. '}Is it still so, and what does it mean for me?`;
+
+/* ---------- where it stands ---------- */
+
+// The step among all of them that has the whole report: the agent's own, else the order that the chat answered with it.
+export function reportStep(steps: readonly TrailStep[], { place, by }: UnheardFinding): string | undefined {
+  const holds = steps.filter((s) => s.rows?.chatId === place.chatId && s.rows.ranges.some(([from, to]) => place.seq >= from && place.seq <= to));
+  const agents = holds.filter((s) => s.kind === 'agent');
+  const step = by.agent
+    ? (agents.findLast((s) => s.name === by.agent) ?? agents.findLast((s) => s.rows!.ranges.at(-1)![1] === place.seq))
+    : holds.findLast((s) => ['order', 'ask', 'tell', 'started'].includes(s.kind));
+  return step?.id;
+}

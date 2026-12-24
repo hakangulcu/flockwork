@@ -124,6 +124,9 @@ export function comesBack(model: Model, m: MergeState): string {
 
 export { leadOf } from '../../../shared/lead';
 
+// The field in the end of a task. Words begun for one chat never go to another.
+export const backDraft = (taskId: Id, to: Id): string => `task:back:${taskId}:${to}`;
+
 // Who goes on with it when he sends it back; null and why, when nobody can take words now.
 export function takerOf(c: Chat | undefined, info: Pick<ChatInfo, 'open' | 'asks'> | null): { to: Chat } | { to: null; why: string } {
   if (!c || !info) return { to: null, why: '' };

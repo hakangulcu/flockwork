@@ -33,17 +33,18 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const draft = s.draft?.chatId === c.id ? s.draft.text : '';
   const [, draw] = useState(0);
   const state = useRef({ id: c.id, turn: UNTURNED, keys: false }); // keys: he gave them to the terminal
+  const led = thing.seq !== undefined || !!thing.field; // to a line of the conversation, or to the field below it
   const look = () => {
     if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false };
     const now = state.current;
     const { by } = now.turn;
-    now.turn = turnOf(now.turn, { waits, writes: both || thing.seq !== undefined || !!draft || writesTo(c.id), now: Date.now() });
+    now.turn = turnOf(now.turn, { waits, writes: both || led || !!draft || writesTo(c.id), now: Date.now() });
     if (!by && now.turn.by) now.keys = false;
     return now.turn.by !== by;
   };
   look();
   const { by } = state.current.turn;
-  const face: Face = screen && thing.seq === undefined ? (by === 'app' ? 'terminal' : chosen) : 'chat';
+  const face: Face = screen && !led ? (by === 'app' ? 'terminal' : chosen) : 'chat';
   // The terminal starts when he turns to it, and then goes on behind the conversation.
   const [met, setMet] = useState(false);
   const terminal = screen && (met || both || face === 'terminal');
@@ -58,7 +59,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     Object.assign(state.current, { turn: { by: waits || by ? 'him' : null, at: Date.now() }, keys: to === 'terminal' });
     keysTo.current = to;
     draw((n) => n + 1);
-    if (thing.seq !== undefined) s.onGo({ kind: 'chat', id: c.id });
+    if (led) s.onGo({ kind: 'chat', id: c.id });
   };
 
   // To answer there: what he chose for the next chat stays, and the side goes back after it.
@@ -68,7 +69,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     Object.assign(state.current, { turn: { by: 'app', at: Date.now() }, keys: true });
     keysTo.current = 'terminal';
     draw((n) => n + 1);
-    if (thing.seq !== undefined) s.onGo({ kind: 'chat', id: c.id });
+    if (led) s.onGo({ kind: 'chat', id: c.id });
   };
   useEffect(() => {
     const again = () => {
@@ -94,6 +95,13 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     if (!byHim && (!turned || both || !(!at || at === document.body || box.current!.contains(at)))) return;
     box.current!.querySelector<HTMLElement>(face === 'chat' ? '.say textarea' : byHim ? '.xterm-helper-textarea' : '.s-term')?.focus({ preventScroll: true });
   });
+
+  useEffect(() => {
+    const field = thing.field && box.current!.querySelector<HTMLTextAreaElement>('.say textarea');
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [thing]);
 
   // Cmd+T turns it, also from inside the CLI: the one key that the window takes from it.
   const flip = useRef(() => {});

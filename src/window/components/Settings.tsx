@@ -1,7 +1,7 @@
 // Settings: one page, a card for each kind, a line for each setting. An account, a project and a task have a page of their
 // own behind their line. It lies over Home or the map, which stay as they are below it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { LOOP_MESSAGES, RING_MESSAGES, type Id, type Provider, type RuleScope } from '../../shared/protocol';
+import { LOOP_MESSAGES, RING_MESSAGES, UNHEARD_MOST, type Id, type Provider, type RuleScope, type UnheardSetting } from '../../shared/protocol';
 import { AccountCards, Use } from '../calm/settings/AccountCards';
 import { Model, shortPath } from '../model';
 import { useRuleDraft, type RuleDraft, type Unsaved } from '../ruleDraft';
@@ -296,6 +296,27 @@ const BackIcon = () => (
 
 const APP: RuleScope = { level: 'app' };
 
+// The one question that the app asks a model by itself. While it is off, how many a day does not matter.
+function LooksForUnheard({ u, run }: { u: UnheardSetting; run: Run }) {
+  const way = u.ways.find((w) => w.provider === 'claude') ?? u.ways[0];
+  const set = (x: { on?: boolean; most?: UnheardSetting['most'] }) => void run({ type: 'set_unheard', ...x }).catch(() => {});
+  return (
+    <Line
+      setting="set_unheard"
+      words="When a task is ready, look for what nobody told you"
+      hint={u.fixed ?? (u.on ? `${way?.model ?? 'A model'} compares the agents' reports with what you were told, once for each finished task, and again after new reports. It uses a little of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
+      about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the task, and only for tasks that a Claude chat leads. A usual task costs about 9,000 tokens, a big one about 14,000. It has no tools and changes nothing, and it never runs because of Night mode. The app shows only words that stand in a report exactly so. It can miss things: no line does not mean that all is told.`}
+    >
+      {!u.fixed && (
+        <>
+          {u.on && <Choose menu="Most of them in one day" value={u.most} options={UNHEARD_MOST.map((n) => ({ value: n, label: `at most ${n} a day` }))} onChoose={(most) => set({ most })} />}
+          <Switch on={u.on} onSwitch={(on) => set({ on })} />
+        </>
+      )}
+    </Line>
+  );
+}
+
 function Main(props: SettingsProps) {
   const { model, run, onGo } = props;
   const rules = useRuleDraft(model, run, APP);
@@ -369,6 +390,7 @@ function Main(props: SettingsProps) {
       >
         <Switch on={app.showOpenChats} onSwitch={(on) => void run({ type: 'set_show_open_chats', on }).catch(() => {})} />
       </Line>
+      {app.unheard && <LooksForUnheard u={app.unheard} run={run} />}
       <OrchLines />
       <OpenWithLines model={model} run={run} />
       <InstructionsOf {...p} />
