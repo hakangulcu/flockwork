@@ -1543,3 +1543,30 @@ it.each([
   expect(Math.max(...inOne)).toBeLessThanOrEqual(most);
   expect(told().filter((t) => t.startsWith('A hit')).length).toBeLessThanOrEqual(starts.length + 1);
 }, 20_000);
+
+it.each([false, true])('the user\'s correction to a chat that he did not tick starts no turn when the limit ends, though other work goes on then (after a restart: %s)', async (restart) => {
+  used = { Work: 100 };
+  await h.close();
+  await start();
+  await h.setup({ A: 'Work', B: 'Work' });
+  await rule('order', ['Work']);
+  await send('A', 'the job');
+  await h.waitFor(() => done('A') || h.chat('A').state === 'finished_unread', 'its turn');
+  full = { Work: new Date(Date.now() + 1_500).toISOString() };
+  h.scripts.set('B', (_p, ctx) => (at('B') in full ? (ctx.emit({ type: 'account_limit', resetsAt: full.Work! }), '') : 'done'));
+  await send('B', 'other work');
+  h.proc('A').emit({ type: 'account_limit', resetsAt: full.Work! }); // with nothing cut in it
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'account_limit'), 'both at the limit');
+  const tellHeard = { id: 'x', type: 'tell_heard', of: { chatId: id('A'), seq: 1, text: 'the job' }, text: 'Another one', to: [{ chatId: id('A') }] };
+  expect(await h.engine.handleCommand(tellHeard as never, {} as never)).toEqual({ chats: [{ chatId: id('A'), did: 'next' }] });
+  if (restart) await again();
+  const before = restart ? 0 : 1;
+  full = used = {};
+  await h.waitFor(() => prompts('B').length > before, 'the other work');
+  await h.waitFor(() => h.chat('A').state !== 'account_limit', 'its limit is over');
+  await wait(300);
+  expect(prompts('A')).toHaveLength(before);
+  await send('A', 'go on');
+  await h.waitFor(() => prompts('A').length > before, 'its next turn');
+  expect(prompts('A').at(-1)).toMatch(/This corrects what I said before: "the job"\n\nAnother one\n\ngo on$/);
+});

@@ -1601,7 +1601,9 @@ export type WindowCommandBody =
   // Reply data: WhoHeard.
   | { type: 'who_heard'; of: HeardOf; whole?: boolean }
   // Only the user gives it, in the window: a message from him to each of these chats, the same for all, with a line in front that quotes
-  // the words that it corrects. It starts a turn only in a chat that rests and that he ticked (start). Reply data: HeardTold.
+  // the words that it corrects. Every chosen chat reads that quote, also one that hears nothing else of who wrote it: so the window
+  // shows him the whole text, with that line, before he presses (correction() in shared/correction.ts makes it). It starts a turn only
+  // in a chat that rests and that he ticked (start). Reply data: HeardTold.
   | { type: 'tell_heard'; of: HeardOf; text: string; to: { chatId: Id; start?: boolean }[] }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
