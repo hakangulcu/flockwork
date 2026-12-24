@@ -682,7 +682,7 @@ export class AtLimit {
     return !!wait?.cut || r.queue.some(this.isWork);
   }
 
-  private readonly isWork = (d: Delivery): boolean => !d.shell && !(d.messageId && this.ended.has(d.messageId));
+  private readonly isWork = (d: Delivery): boolean => !d.shell && !d.quiet && !(d.messageId && this.ended.has(d.messageId));
 
   // Where the work that waits in this chat could go on now: on its own account if that has room, else on the one the rules
   // pick. After a try of the app's own that hit a limit again, the accounts that have not refused the chat come first.
