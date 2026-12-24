@@ -2,7 +2,7 @@
 // nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do. And what the app
 // itself does before that: nothing of the repository runs, whatever its files name.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, expect, it as alone } from 'vitest';
@@ -18,6 +18,11 @@ import { StartScreen } from '../../src/engine/adapters/start-screen.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
 import { reaches } from '../../src/engine/trust.js';
+import { abortMerge, mergeState, pushTask, seeRemote, unsureSubmodules } from '../../src/engine/merge.js';
+import { readCopy } from '../../src/engine/overlap.js';
+import { lastChange } from '../../src/engine/tally.js';
+import { readCode } from '../../src/engine/handover-facts.js';
+import { gitWorksOnlyWhere, makeWorktree } from '../../src/engine/worktrees.js';
 import { forge, git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
@@ -711,6 +716,97 @@ it('in a trusted folder the repository of a stranger is still a stranger: git on
     await h.waitFor(() => h.chat('A').state === 'crashed' || h.local.started.length > 1, 'why not');
     expect(h.local.started).toHaveLength(1);
     expect(h.events.findLast((e) => e.type === 'notify')).toMatchObject({ body: expect.stringMatching(/your trust in "X" does not reach .*Add it as a project of its own/) });
+  }
+});
+
+// A repository that keeps its git folder in its own files, and that the project lists as a submodule: a stranger's all the same.
+const embed = (repo: string, origin: string, name = 'vendor') => {
+  const at = clone(origin, path.join(repo, name));
+  git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', origin, name);
+  git(repo, 'commit', '--quiet', '-m', `add ${name}`);
+  return at;
+};
+
+it("the app's git stays out of an embedded repository when it fetches and when a task starts, also when the commit there has moved on the remote", async () => {
+  const { repo } = await untrusted();
+  const origin = git(repo, 'remote', 'get-url', 'origin');
+  const vendor = embed(repo, origin);
+  git(repo, 'push', '--quiet', 'origin', 'main');
+  const id = await project('X', repo);
+  await h.trust(id);
+  const other = clone(origin, path.join(home.dir, 'other'));
+  let n = 0;
+  const moves = (branch: string) => {
+    git(other, 'fetch', '--quiet');
+    git(other, 'checkout', '--quiet', '-B', 'next', `origin/${branch}`);
+    git(other, 'update-index', '--cacheinfo', `160000,${String(++n).repeat(40)},vendor`);
+    git(other, 'commit', '--quiet', '-m', 'move vendor');
+    git(other, 'push', '--quiet', 'origin', `HEAD:${branch}`);
+  };
+  const evil = makeHostile(vendor);
+  for (const key of ['submodule.recurse', 'submodule.propagateBranches']) git(repo, 'config', key, 'true');
+
+  moves('main');
+  const task = await h.cmd<Task>({ type: 'create_task', projectId: id, name: 'one' });
+  expect([task.worktreePath && existsSync(task.worktreePath), evil.ran()]).toEqual([true, []]);
+  const of = { repoPath: repo, worktreePath: task.worktreePath!, branch: task.branch!, baseBranch: 'main', codeWorktreePath: null };
+  await pushTask(of, git(repo, 'rev-parse', task.branch!));
+  moves(task.branch!);
+  expect([await seeRemote(of, false), evil.ran()]).toEqual([true, []]);
+  moves('main');
+  await h.cmd({ type: 'finish_task', taskId: task.id });
+  expect([git(repo, 'rev-parse', 'origin/main'), evil.ran()]).toEqual([git(other, 'rev-parse', 'HEAD'), []]);
+});
+
+it('no look at a trusted project goes into an embedded repository, and what is not committed in its submodules is told as before', async () => {
+  const dir = realpathSync(tempDir());
+  const { repo, origin } = makeRepo(dir);
+  git(repo, 'remote', 'remove', 'origin');
+  const of = { id: 'p', name: 'P', repoPath: repo, baseBranch: 'main', setupCommand: null, copyFiles: [], trusted: { at: '', folder: repo } };
+  const over = gitWorksOnlyWhere((folder) => reaches(of, folder, path.join(dir, 'home')));
+  try {
+    addModule(repo, origin);
+    const w = await makeWorktree({ repoPath: repo, projectName: 'P', taskName: 'x', baseBranch: 'main', root: path.join(dir, 'wt') });
+    const t = { repoPath: repo, worktreePath: w.path, branch: w.branch, baseBranch: 'main', codeWorktreePath: null };
+    git(w.path, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init');
+    const vendor = embed(w.path, origin);
+    const evil = makeHostile(vendor);
+    const told = async () => ({
+      merge: (await mergeState(t)).blocker?.items ?? [],
+      same: [...(await readCopy(w.path, 'refs/heads/main', null, new AbortController().signal))!.dirty],
+      handover: (await readCode(w.path, 'main', '')).uncommitted,
+      last: (await lastChange(w.path))!.text,
+    });
+    const edit = (at: string) => {
+      writeFileSync(path.join(at, 'README.md'), readFileSync(path.join(at, 'README.md'), 'utf8').replace(/^./, 'Z')); // of the same size: git has to read it
+      utimesSync(at, new Date(), new Date(Date.now() + 60_000)); // newer than every commit here
+    };
+    edit(vendor);
+    expect(await told()).toEqual({ merge: [], same: [], handover: [], last: 'add vendor' });
+    expect(await unsureSubmodules(t, (await mergeState(t)).at)).toContain('did not look for unsaved files in vendor');
+    edit(path.join(w.path, 'lib'));
+    expect(await told()).toEqual({ merge: ['lib'], same: ['lib'], handover: ['lib'], last: 'lib' });
+    git(path.join(w.path, 'lib'), 'checkout', '--quiet', '--', '.');
+
+    // At another commit it is a change of the project itself.
+    writeFileSync(path.join(vendor, '.git/HEAD'), `${git(repo, 'rev-parse', 'main')}\n`);
+    expect(await told()).toEqual({ merge: ['vendor'], same: ['vendor'], handover: ['vendor'], last: 'vendor' });
+    expect(evil.ran()).toEqual([]);
+
+    // A merge that he gives up, with git set up to take the submodules along.
+    writeFileSync(path.join(vendor, '.git/HEAD'), `${git(w.path, 'rev-parse', 'HEAD:vendor')}\n`);
+    for (const at of [repo, w.path]) {
+      writeFileSync(path.join(at, 'README.md'), `${at}\n`);
+      git(at, 'commit', '--quiet', '-am', 'its own line');
+    }
+    expect(() => git(w.path, 'merge', '--quiet', 'main')).toThrow();
+    git(repo, 'config', 'submodule.recurse', 'true');
+    rmSync(path.join(vendor, '.git/ran'), { force: true }); // of these commands
+    expect((await mergeState(t)).conflicts).toEqual(['README.md']);
+    await abortMerge(w.path);
+    expect([(await mergeState(t)).unfinished, evil.ran()]).toEqual([false, []]);
+  } finally {
+    over();
   }
 });
 
