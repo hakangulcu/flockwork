@@ -12,7 +12,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf, readGeminiTranscript } from '../../src/engine/adapters/gemini-log.js';
 import { createLocalAdapter } from '../../src/engine/adapters/local.js';
 import { SessionLoadError } from '../../src/engine/adapters/types.js';
-import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
+import { FAKE_AGY, FAKE_CLAUDE, scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { Engine } from '../../src/engine/engine.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { startServer } from '../../src/engine/server.js';
@@ -479,6 +479,18 @@ describe('the chat that already knows', () => {
     expect(nudge('Lead', 'Find the heron lamp and report', LONG)).toBeNull();
     // Nor does one word of a long order, which is not what the job is about.
     expect(nudge('Lead', 'Find the heron lamp', `${LONG} Do it before spring.`)).toBeNull();
+  });
+
+  it('a chat of another project is named for its card, not for what it was lately asked', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work' });
+    const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath: makeRepo(tempDir()).repo, baseBranch: 'main' });
+    await h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'Guide', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    await told('Guide', 'Count the lines of add.js and chunk.js');
+    expect(nudge('Lead', 'Count the lines of bakery.md')).toBeNull();
+    h.chat('Guide').card.knows = 'The heron lamp';
+    expect(nudge('Lead', 'Count the lines of bakery.md')).toBeNull();
+    expect(nudge('Lead', 'Count the heron blinks')).toContain('ask it first:\n- "Guide": The heron lamp. lately asked: "Count the lines of add.js and chunk.js"\n');
   });
 
   it('a chat that fits is not named while it is a coder, has three messages waiting or is nearly full, and nobody else is in its place', async () => {
