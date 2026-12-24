@@ -2,6 +2,7 @@
 // field when he sends it back or asks. The words of an agent are always his own, in quote marks. That nobody told the user is the
 // judgement of a model: no words here say it as a fact, and none say that all is told. Pure.
 import type { IsoTime, TrailStep, Unheard, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
+import { nameOf } from '../../../shared/says';
 import { clock, resetTime, type Model } from '../../model';
 
 export const KIND: Record<UnheardFinding['kind'], string> = { 'never real': 'Never tried for real', open: 'Can still go wrong', decision: 'For you to decide' };
@@ -23,7 +24,7 @@ const reports = ({ reports: n, leftOut }: { reports: number; leftOut: number }):
 
 /* ---------- why it was not compared ---------- */
 
-const WHY: Record<Exclude<UnheardWhy, 'rules' | 'account' | 'limit' | 'cap'>, string> = {
+const WHY: Record<Exclude<UnheardWhy, 'before' | 'rules' | 'account' | 'limit' | 'cap'>, string> = {
   none: 'no report that the app can read',
   off: 'switched off in Settings',
   provider: 'no Claude chat leads it',
@@ -40,7 +41,8 @@ function why(u: Unheard, model: Model): string {
   const setting = model.app.unheard;
   switch (u.why) {
     case undefined:
-      return 'not known why';
+    case 'before':
+      return 'it is from before the app did that';
     case 'cap':
       return setting ? `today's ${setting.most} are used up` : "today's questions are used up";
     case 'limit': {
@@ -54,11 +56,12 @@ function why(u: Unheard, model: Model): string {
     }
     case 'rules':
     case 'account':
-      return u.says ?? (u.why === 'rules' ? 'The rules do not allow it.' : 'The account of the chat that leads it cannot run now.');
+      return sentence(u.says ?? (u.why === 'rules' ? 'The rules do not allow it.' : 'The account of the chat that leads it cannot run now.'));
     default:
       return WHY[u.why];
   }
 }
+export const sentence = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? '' : '.'}`;
 // A reason in whole sentences stands behind a full stop, one in a few words behind a colon.
 const because = (u: Unheard, model: Model): string => (u.why === 'rules' || u.why === 'account' ? `. ${why(u, model)}` : `: ${why(u, model)}`);
 
@@ -68,30 +71,43 @@ const because = (u: Unheard, model: Model): string => (u.why === 'rules' || u.wh
 export function footLine(u: Unheard | undefined, model: Model): string | null {
   if (!u) return null;
   if (u.state === 'asking') return 'Comparing the reports with what you were told…';
-  if (u.state !== 'not') return null;
-  if (u.answer && !u.newer) return null; // all that came is in it
-  if (QUIET.includes(u.why!) && !openOf(u).length) return null;
-  return `${u.answer ? `The report of ${clock(u.newer!, model.now)} was` : 'The reports were'} ${NOT}${because(u, model)}`;
+  if (u.why === 'before') return `The reports were ${NOT} yet`;
+  const open = openOf(u).length > 0;
+  if (u.answer) return open || (u.newer && !QUIET.includes(u.why!)) ? later(u, model) : null;
+  return u.state !== 'not' || QUIET.includes(u.why!) ? null : `The reports were ${NOT}${because(u, model)}`;
 }
+// What came after the answer and was not compared; null: nothing did.
+function later(u: Unheard, model: Model): string | null {
+  const [report, told] = [u.newer && `he report of ${clock(u.newer, model.now)}`, u.toldSince && `hat ${leadName(u, model)} told you ${at(u.toldSince, model.now)}`];
+  if (!report && !told) return null;
+  const what = report && told ? `T${report} and w${told} were not compared` : report ? `T${report} was ${NOT}` : `W${told} was not compared`;
+  return `${what}${u.state === 'not' ? because(u, model) : ''}`;
+}
+const leadName = (u: Unheard, model: Model): string => {
+  const lead = model.named(u.leadId);
+  return lead ? nameOf(lead) : 'the chat that leads it';
+};
 
 // Always one, so that no empty place reads as "all is well". Null: the engine does not look.
 export function foldLine(u: Unheard | undefined, model: Model, open: boolean): string | null {
   const setting = model.app.unheard;
   if (!setting) return null;
   if (!u) return setting.fixed ? `No. ${setting.fixed}` : !setting.on ? `No: ${WHY.off}` : open ? 'Not yet' : 'No';
+  if (u.why === 'before') return 'Not compared yet';
   const { answer } = u;
   const found = answer && `${answer.findings.length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}`;
   if (u.state === 'asking') return found ? `${found}. Comparing them again now` : 'Comparing them now';
-  if (u.state === 'not' && (!found || u.newer)) return found ? `${found}. The one of ${clock(u.newer!, model.now)} was not compared${because(u, model)}` : `No${because(u, model)}`;
-  return answer!.findings.length ? found! : `${found}. ${CAN_MISS}`;
+  if (!found) return `No${because(u, model)}`;
+  const more = later(u, model);
+  return more || !answer!.findings.length ? `${found}. ${more ?? CAN_MISS}` : found;
 }
 
 // The last line of the section.
 export function underIt(u: Unheard, model: Model): string {
   const { answer } = u;
   if (!answer) return '';
-  const more = u.state === 'asking' ? 'It compares them again now.' : u.state === 'not' && u.newer ? footLine(u, model) : null;
-  return `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}. ${CAN_MISS}.${more ? ` ${more}${/[.…]$/.test(more) ? '' : '.'}` : ''}`;
+  const more = u.state === 'asking' ? 'It compares them again now.' : later(u, model);
+  return `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}. ${CAN_MISS}.${more ? ` ${sentence(more)}` : ''}`;
 }
 
 /* ---------- words for a field ---------- */
@@ -104,8 +120,9 @@ const wrote = (f: UnheardFinding, to: string, by: string): string => {
   return `${f.by.agent ? `${own ? 'Your agent' : `An agent of ${by},`} “${f.by.agent}”${own ? '' : ','}` : own ? 'You' : by} wrote: “${f.text}”`;
 };
 export const backWords = (f: UnheardFinding, to: string, by: string): string => `${wrote(f, to, by)} ${ASKS[f.kind]}`;
-export const askWords = (f: UnheardFinding, to: string, by: string): string =>
-  `${wrote(f, to, by)} ${f.by.chatId === to && !f.by.agent ? '' : 'I did not read that from you. '}Is it still so, and what does it mean for me?`;
+// since: that chat told him something after the answer, so this can be among it.
+export const askWords = (f: UnheardFinding, to: string, by: string, since = false): string =>
+  `${wrote(f, to, by)} ${since || (f.by.chatId === to && !f.by.agent) ? '' : 'I did not read that from you. '}Is it still so, and what does it mean for me?`;
 
 /* ---------- where it stands ---------- */
 

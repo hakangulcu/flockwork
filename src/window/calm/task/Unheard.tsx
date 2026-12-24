@@ -95,9 +95,9 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
   };
   const who = (id: Id | null | undefined) => {
     const c = model.named(id ?? null);
-    return c ? <Named model={model} c={c} onGo={onGo} /> : <span>A closed chat</span>;
+    return c ? <Named model={model} c={c} /> : <span>A closed chat</span>;
   };
-  const leadId = t.unheard?.leadId;
+  const { leadId, toldSince } = t.unheard!;
   // Who told him, else who leads it, else the one who writes the code; and only one that takes the words as his.
   const asked = model.chat(told?.chatId ?? null) ?? model.chat(leadId ?? null) ?? coder;
   const ask = takerOf(asked, asked ? model.infoOf(asked) : null).to;
@@ -122,7 +122,7 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
             <p className="literal">“{literal(f.text)}”</p>
             <p className="t-quiet">
               {!told && !leadId ? <span>No chat</span> : who(told?.chatId ?? leadId)}
-              <span>{told ? `told you, ${clock(told.at, model.now)}` : 'told you nothing of it, as far as the app can see'}</span>
+              <span>{told ? `told you, ${clock(told.at, model.now)}` : toldSince ? `told you more at ${clock(toldSince, model.now)}, and that was not compared` : 'told you nothing of it, as far as the app can see'}</span>
             </p>
             {told && <p className="literal t-told">“{literal(told.text)}”</p>}
           </div>
@@ -148,7 +148,7 @@ function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardPr
                     className="s-link"
                     title={`Opens ${ask.name} with the question in its field. You send it.`}
                     onClick={() => {
-                      addToDraft(composerOf(ask.id), askWords(f, ask.id, name(by.chatId)));
+                      addToDraft(composerOf(ask.id), askWords(f, ask.id, name(by.chatId), !!toldSince));
                       onGo({ kind: 'chat', id: ask.id, field: true });
                     }}
                   >

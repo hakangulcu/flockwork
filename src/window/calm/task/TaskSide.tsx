@@ -1,7 +1,7 @@
 // One task, near, for the one who has to judge it in a minute: what he asked for, what came out, what was checked and how it
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
@@ -20,6 +20,7 @@ import { notStarted } from '../../night';
 import { openLines, useLink, withOpen } from '../../openIn';
 import { Body, Frame, Named, type SideProps } from '../../side/parts';
 import type { Thing } from '../../side/thing';
+import { isOpened } from '../../state/opened';
 import { chatUrgency } from '../../taskFold';
 import { progressText, useText } from '../../taskUse';
 import { checkRows, inFolder, noTest, took } from '../../trail';
@@ -140,6 +141,10 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const trusted = !taskAsk(model, model.project(t.projectId));
   const merging = useMerge(t, coder, run, trusted);
   useMeanwhile(t, run, trusted);
+  // `thing` is another one with each press. One that only stands there again after a restart asks no model.
+  useEffect(() => {
+    if (isOpened(t.id)) void run({ type: 'unheard_open', taskId: t.id }, false).catch(() => {});
+  }, [thing, run, t.id]);
   const [going, setGoing] = useState<Going | null>(null);
   const [heard, setHeard] = useState<Going | null>(null);
   const [writing, setWriting] = useState(false);
