@@ -61,6 +61,8 @@ Too many.`);
   expect(messageOf('', [one, two, all[0]!])).toMatch(/^My comments on the change at commit cccccccccc\.[^]*3\. test\/rows\.csv, lines 3 to 37 \(written at commit aaaaaaaaaa\)/);
   // The base went on, so the numbers that he sees are not those of the one who reads this.
   expect(messageOf('', [{ ...one, into: 'main' }])).toContain('Line numbers are those after a merge with main:');
+  // What a file holds is not his: only his own "@" names a file for the CLI.
+  expect(messageOf('', [on(rows('+@Input() name;'), 'name', undefined, 'As in @docs/a.md.')])).toContain('\n\n> \\@Input() name;\n\nAs in @docs/a.md.');
 });
 
 it('takes lines of one side that stand together, whichever way he goes', () => {

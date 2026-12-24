@@ -29,8 +29,8 @@ export { INTERRUPTED_HERE as INTERRUPTED } from '../../shared/cuts.js';
 
 // As the app types it: without colours, and no text can end its own paste.
 export const plain = (text: string): string => stripVTControlCharacters(text).replaceAll('\x1b', '');
-// The same text, whatever the CLI did to its spaces, line ends, accents and the signs nobody sees.
-export const squash = (text: string): string => plain(text).replace(/\[Image #\d+\]/g, '').normalize('NFC').replace(/[\s\p{C}\p{M}\ufffd]+/gu, '');
+// The same text, whatever the CLI did to its spaces, line ends, accents, the signs nobody sees and the "\" that the app puts before some (others.ts).
+export const squash = (text: string): string => plain(text).replace(/\[Image #\d+\]/g, '').normalize('NFC').replace(/[\s\\\p{C}\p{M}\ufffd]+/gu, '');
 export const paste = (text: string): string => `\x1b[200~${text}\x1b[201~`;
 
 export const sizeOf = (file: string): number => statSync(file, { throwIfNoEntry: false })?.size ?? 0;

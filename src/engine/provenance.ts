@@ -5,8 +5,10 @@
 // chat: a mark that is mostly wrong is worse than none (docs/chats-and-tasks.md says what that misses).
 import type { Chat, Id, OutsideText, TranscriptItem } from '../shared/protocol.js';
 import { toolArgs } from '../shared/describe.js';
+import { chatsWords } from '../shared/others.js';
 import { commandIn, isShell } from '../shared/request.js';
 import { STARTS } from './agents.js';
+import type { Delivery } from './engine.js';
 
 // sure: false: the app does not know whether that brings any. It marks nothing then.
 type Found = OutsideText & { sure: boolean };
@@ -362,6 +364,10 @@ export class OutsideReading {
 }
 
 /* ---------- how it goes on, and what the app says of it ---------- */
+
+// A message as a CLI gets it. Only what the user wrote goes as it is, so that his `@file` works. The window, the search and the record
+// keep all of them as they were written: this is done where a text goes to the CLI, and nowhere before.
+export const forCli = (d: Pick<Delivery, 'text' | 'from' | 'byApp' | 'shell'>): string => (d.from === 'user' && !d.byApp && !d.shell ? d.text : chatsWords(d.text));
 
 const PASSED_ON = ', through another chat';
 // The same for the chat that reads a message of such a chat.
