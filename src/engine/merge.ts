@@ -11,6 +11,7 @@ import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeSt
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
 import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 import { hasSubmoduleCommit, onlyCopy } from './submodules.js';
+import { githubRepo, type CommitWords, type Pushed } from './github.js';
 
 export interface TaskBranch {
   repoPath: string;
@@ -132,20 +133,47 @@ async function compare(dir: string, base: string, list: Change[], limitMs: numbe
 // The page that compares the branch with its base on GitHub, where a pull request starts; null for any other host. Without a
 // base GitHub takes the repository's default branch.
 export function compareLink(remoteUrl: string, base: string | null, branch: string): string | null {
-  const m = /^(?:(?:https?|ssh|git):\/\/(?:[^\s/]*@)?|(?:[^\s/@]+@)?)(?:www\.|ssh\.)?github\.com(?::\d+\/|[:/])\/?([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?(?:[?#].*)?$/i.exec(remoteUrl);
-  if (!m) return null;
+  const repo = githubRepo(remoteUrl);
+  if (!repo) return null;
   const enc = (s: string) => s.split('/').map(encodeURIComponent).join('/');
-  return `https://github.com/${enc(m[1]!)}/${enc(m[2]!)}/compare/${base ? `${enc(base)}...` : ''}${enc(branch)}?expand=1`;
+  return `https://github.com/${enc(repo.owner)}/${enc(repo.name)}/compare/${base ? `${enc(base)}...` : ''}${enc(branch)}?expand=1`;
 }
 
-const linkOn = async (remote: string, t: Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>) =>
-  compareLink((await git(t.repoPath, ['remote', 'get-url', '--push', remote])).out.split('\n')[0]!, (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.baseBranch}`)) ? t.baseBranch : null, t.branch);
+type OnRemote = Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>;
+const pushUrl = async (repo: string, remote: string) => (await git(repo, ['remote', 'get-url', '--push', remote])).out.split('\n')[0]!;
+const linkOn = async (remote: string, t: OnRemote) => compareLink(await pushUrl(t.repoPath, remote), (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.baseBranch}`)) ? t.baseBranch : null, t.branch);
 
 // That page for a branch that is on the remote, as last fetched; else null.
-export async function pushedLink(t: Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>): Promise<string | null> {
+export async function pushedLink(t: OnRemote): Promise<string | null> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
   return remote && (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.branch}`)) ? linkOn(remote, t) : null;
 }
+
+// The branch as it is on GitHub, as last fetched; null when it is not pushed, or its remote is elsewhere.
+export async function onGitHub(t: OnRemote): Promise<Pushed | null> {
+  const remote = await remoteOf(t.repoPath, t.baseBranch);
+  const head = remote && (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.branch}`));
+  const repo = head ? githubRepo(await pushUrl(t.repoPath, remote)) : null;
+  return repo && { ...repo, branch: t.branch, base: t.baseBranch, head: head! };
+}
+
+// What the commits say that this one brings into the base, the oldest first. Merges of the base are no work of the task.
+export async function commitWords(t: OnRemote, head: string): Promise<CommitWords[]> {
+  const { baseRef } = await baseOf(t);
+  const r = await git(t.repoPath, ['log', '-z', '--reverse', '--no-merges', '--no-show-signature', '--format=%s%x1f%b%x1f%(trailers)', head, '--not', baseRef]);
+  return names(r.raw).map((c) => {
+    const [subject = '', body = '', trailers = ''] = c.split('\x1f');
+    return { subject, body, trailers };
+  });
+}
+
+// Reads anew where the branch is on the remote, after a sign that somebody else pushed to it.
+export async function seeRemote(t: OnRemote): Promise<void> {
+  const remote = await remoteOf(t.repoPath, t.baseBranch);
+  if (remote) await fetchBranch(t, remote, await quietSsh(t.repoPath));
+}
+const fetchBranch = (t: OnRemote, remote: string, env: NodeJS.ProcessEnv, limitMs = GIT_LIMITS.fetch, signal?: AbortSignal) =>
+  git(t.repoPath, ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${t.branch}:refs/remotes/${remote}/${t.branch}`], { limitMs, signal, env });
 
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
 const landedBefore = new Map<string, boolean>();
@@ -591,7 +619,7 @@ export async function pushTask(t: TaskBranch, head: string, { limits, signal }: 
   signal?.throwIfAborted();
   if (r.timedOut) throw new Error(`Pushing ${t.branch} ${r.err}. If ${remote} has it already, pushing again changes nothing.`);
   if (/^!\t.*\[rejected\]/m.test(r.raw)) {
-    const f = await git(repo, ['fetch', '--quiet', '--no-tags', remote, `+${ref}:${tracking}`], { limitMs: fetch, signal, env });
+    const f = await fetchBranch(t, remote, env, fetch, signal);
     if (f.ok && !(await holds(repo, head, tracking))) return;
   }
   throw new Error(`${remote} did not take ${t.branch}:\n${tail(r.err) || tail(withoutLogins(r.out))}`);

@@ -1,0 +1,72 @@
+// A fake `gh` for tests: `gh api graphql` and `gh api repos/<repo>/pulls --method POST` for one repository of GitHub, from a file that
+// the test and every call share. The answers have the form of gh 2.107.0 and GitHub on 24 Dec 2026.
+// Usage: node fake-gh.mjs <github.json> <gh args...>
+// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base }], next, ways, calls }
+// origin: the bare repository that is on GitHub: where its branches are is read from it. from: the repository of the head branch.
+// ways: what goes wrong with each call from now on, one after the other; '' is nothing:
+//   'signed out'   gh has no login       'silent'  no answer ever comes        'taken'  the pull request is opened, and no answer comes
+//   'refused'      GitHub does not take it
+// calls: every call, with its arguments, the text it read, its folder and what of its environment could make it ask.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+
+const [file, ...args] = process.argv.slice(2);
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const hub = JSON.parse(fs.readFileSync(file, 'utf8'));
+const way = hub.ways.shift() ?? '';
+const save = () => fs.writeFileSync(file, JSON.stringify(hub, null, 1));
+hub.calls.push({ args, input, cwd: process.cwd(), prompts: process.env.GH_PROMPT_DISABLED !== '1' || !!process.stdin.isTTY });
+const end = (body, said = '', code = said ? 1 : 0) => {
+  save();
+  if (body) process.stdout.write(JSON.stringify(body));
+  if (said) process.stderr.write(said);
+  process.exitCode = code;
+};
+const never = () => {
+  save();
+  setInterval(() => {}, 1_000);
+};
+const branch = (ref) => {
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: hub.origin, encoding: 'utf8' }).trim();
+  } catch {
+    return null;
+  }
+};
+
+if (way === 'signed out') end(null, 'To get started with GitHub CLI, please run:  gh auth login\n', 4);
+else if (way === 'silent') never();
+else if (args[1] === 'graphql') {
+  const v = input.variables;
+  if (`${v.owner}/${v.name}` !== hub.repo) {
+    const message = `Could not resolve to a Repository with the name '${v.owner}/${v.name}'.`;
+    end({ data: { viewer: { login: hub.account }, repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message }] }, `gh: ${message}\n`);
+  } else {
+    const node = (p) => ({ number: p.number, baseRefName: p.base, headRepository: { nameWithOwner: p.from }, repository: { nameWithOwner: p.repo } });
+    const oid = branch(v.head);
+    const named = hub.pulls.filter((p) => p.head === v.branch);
+    end({
+      data: {
+        viewer: { login: hub.account },
+        repository: {
+          nameWithOwner: hub.repo,
+          visibility: hub.visibility,
+          pullRequests: { nodes: named.filter((p) => p.repo === hub.repo).map(node) }, // by name: also of a fork
+          head: oid && { target: { oid }, associatedPullRequests: { nodes: named.filter((p) => p.from === hub.repo).map(node) } },
+          base: branch(v.base) && { name: v.base.replace('refs/heads/', '') },
+        },
+      },
+    });
+  }
+} else if (args[1] === `repos/${hub.repo}/pulls`) {
+  const refuse = (message) => end({ message: 'Validation Failed', errors: [{ resource: 'PullRequest', code: 'custom', message }], status: '422' }, 'gh: Validation Failed (HTTP 422)\n');
+  const { head, base } = input;
+  if (way === 'refused') refuse(`No commits between ${base} and ${head}`);
+  else if (hub.pulls.some((p) => p.repo === hub.repo && p.from === hub.repo && p.head === head && p.base === base)) refuse(`A pull request already exists for ${hub.repo.split('/')[0]}:${head}.`);
+  else {
+    const number = hub.next++;
+    hub.pulls.push({ number, repo: hub.repo, from: hub.repo, head, base });
+    if (way === 'taken') never();
+    else end({ number, html_url: `https://github.com/${hub.repo}/pull/${number}` });
+  }
+} else end({ message: 'Not Found', status: '404' }, 'gh: Not Found (HTTP 404)\n');

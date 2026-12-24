@@ -49,6 +49,9 @@ import {
   type IsoTime,
   type LocalAccountConfig,
   type MergeCommits, MergeLook, MergeState,
+  type PullPlan,
+  type PullRequest,
+  type PullState,
   type Id,
   type ImageRef,
   type LimitWindow,
@@ -201,7 +204,8 @@ import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor
 import { OnlyChatsBelow } from './only-chats-below.js';
 import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, commitWords, onGitHub, pushTask, pushedLink, seeRemote, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
+import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, type Seen } from './github.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { folderTrust, leftLog, reaches, tooWide, trustText, trusts } from './trust.js';
@@ -506,6 +510,7 @@ export interface EngineOptions {
   followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
   programs?: Programs; // starts the user's programs; without it nothing can be opened
+  gh?: GhOptions; // GitHub's command line tool; without it the app asks GitHub nothing
   sameWorkMs?: number; // how long changes are gathered before git is asked whether two chats do the same work
   limitsPoll?: Partial<typeof LIMITS_POLL>;
   policyFile?: string; // tests: the company's rules; never from the environment, which a user can set
@@ -660,6 +665,9 @@ export class Engine {
   private loopBrake: boolean;
   private showOpenChats: boolean;
   private readonly opener: Opener | null;
+  private readonly gh: Gh | null;
+  private readonly pulls: Pulls | null;
+  private readonly openingPulls = new Map<Id, Promise<PullState & { mine: boolean }>>(); // by task
   private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
   private readonly localActive = new Map<Id, Set<Id>>();
@@ -801,6 +809,8 @@ export class Engine {
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.opener = options.programs ? new Opener(options.programs, this.store) : null;
+    this.gh = options.gh ? new Gh(options.gh) : null;
+    this.pulls = this.gh && new Pulls(this.gh, () => this.now());
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
     this.contextWindows = mapOf(saved(this.store, 'contextWindows'), isNumber);
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
@@ -2352,6 +2362,7 @@ export class Engine {
   async shutdown(): Promise<void> {
     this.held.close();
     this.closing = true;
+    this.gh?.shutdown();
     this.search.shutdown();
     this.outside.shutdown();
     this.called.shutdown();
@@ -7733,6 +7744,7 @@ export class Engine {
   }
 
   private async linkOf(task: Task): Promise<string | null> {
+    if (task.pull) return pullPage(task.pull);
     return task.branch ? pushedLink({ repoPath: this.project(task.projectId).repoPath, baseBranch: task.baseBranch, branch: task.branch }) : null;
   }
 
@@ -7762,6 +7774,70 @@ export class Engine {
     }
     await this.opener.folder(dir, what, changed);
     return null;
+  }
+
+  // What GitHub said last stays with the task.
+  private notePull(task: Task, pull: PullRequest | null): void {
+    if (!this.tasks.has(task.id) || (task.pull?.number === pull?.number && task.pull?.repo === pull?.repo)) return;
+    task.pull = pull;
+    this.saveTask(task);
+  }
+
+  private planOf({ repo, account, public: isPublic, head, base }: Seen, task: Task): PullPlan | null {
+    return head && base ? { repo, branch: task.branch!, base: task.baseBranch, head, account, public: isPublic } : null;
+  }
+
+  private async lookAtPull(task: Task): Promise<PullState> {
+    const branch = this.branchOf(task);
+    this.assertTrusted(this.project(task.projectId));
+    const at = this.pulls && (await onGitHub(branch));
+    const seen = at ? await this.pulls!.look(task.id, at) : { why: null };
+    this.task(task.id); // throws when its project was removed meanwhile
+    if (!isSeen(seen)) return { pull: task.pull ?? null, sure: false, plan: null, why: seen.why };
+    this.notePull(task, seen.pull);
+    // With the commit that git knows here: right after a push GitHub can still say the one before. Asked again when he opens it.
+    const plan = seen.pull ? null : this.planOf({ ...seen, head: seen.head && at!.head }, task);
+    return { pull: seen.pull, sure: true, plan: plan && { ...plan, ...firstWords(await commitWords(branch, plan.head), task.name) }, why: null };
+  }
+
+  // The user's press in the window; a second one while it runs gets the answer of the first.
+  private openPull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullState & { mine: boolean }> {
+    const runs = this.openingPulls.get(task.id);
+    if (runs) return runs;
+    const run = this.makePull(task, shown, title, text).finally(() => this.openingPulls.delete(task.id));
+    this.openingPulls.set(task.id, run);
+    return run;
+  }
+
+  private async makePull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullState & { mine: boolean }> {
+    this.assertNotFinishing(task);
+    const branch = this.branchOf(task);
+    this.assertTrusted(this.project(task.projectId));
+    const bad = wordsProblem(title, text);
+    if (bad) throw new Error(bad);
+    const at = this.pulls && (await onGitHub(branch));
+    if (!at) throw new Error(`${branch.branch} is not on GitHub, or the app cannot ask GitHub.`);
+    const seen = await this.pulls!.look(task.id, at, true);
+    if (!isSeen(seen)) throw new Error(seen.why ?? 'GitHub did not answer, so nothing was opened. Try again in a moment.');
+    let [pull, mine] = [seen.pull, false];
+    if (!pull) {
+      const plan = this.planOf(seen, task);
+      if (seen.head !== shown?.head) {
+        await seeRemote(branch); // so that the panel says what is there now
+        if (this.tasks.has(task.id)) this.saveTask(task); // the window then looks again
+        throw new Error(`Nothing was opened: ${branch.branch} on GitHub changed after the app showed it. Look at it again.`);
+      }
+      if (!plan) throw new Error(`Nothing was opened: ${task.baseBranch} is not on GitHub.`);
+      if ((Object.keys(plan) as (keyof PullPlan)[]).some((k) => plan[k] !== shown[k])) throw new Error('Nothing was opened: the repository, its visibility or the GitHub account changed after the app showed it. Close this and look again.');
+      this.assertTrusted(this.project(this.task(task.id).projectId)); // GitHub took its time
+      ({ pull, mine } = await this.pulls!.open(task.id, at, seen, title.trim(), text));
+    }
+    if (this.tasks.has(task.id)) {
+      this.taskLog(task, 'info', mine ? `Opened pull request #${pull.number}.` : `Pull request #${pull.number} was open already.`);
+      task.pull = pull;
+      this.saveTask(task);
+    }
+    return { pull, sure: true, plan: null, why: null, mine };
   }
 
   private heldByMerge(chat: Chat): boolean {
@@ -9510,6 +9586,12 @@ export class Engine {
         return this.openIn(cmd);
       case 'get_link':
         return this.linkOf(this.task(cmd.taskId));
+      case 'get_pull':
+        return this.lookAtPull(this.task(cmd.taskId));
+      case 'open_pull':
+        // `flockwork` comes without a window, and a chat has its tools only.
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.openPull(this.task(cmd.taskId), cmd.plan, cmd.title, cmd.text);
       case 'merge_task':
         return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':
