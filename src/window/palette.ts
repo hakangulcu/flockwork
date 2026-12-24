@@ -5,6 +5,7 @@ import { fold } from '../shared/text';
 import type { Section } from './components/Settings';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
+import { switchesOn } from './switches/on';
 import { chatsText, taskSummary } from './taskFold';
 
 export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
@@ -24,6 +25,7 @@ export type PaletteAction =
   | { type: 'search_chats'; text: string }
   | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
+  | { type: 'switches'; projectId: Id }
   | { type: 'next_needs' }
   | { type: 'toggle_log' }
   | { type: 'fold_all'; fold: boolean }
@@ -160,6 +162,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
   section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen flockwork command terminal');
   section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');
+  for (const p of projects.filter((x) => switchesOn(model, x.id))) act(`switches-${p.id}`, `Switches of ${p.name}`, 'Try finished tasks together before anything is merged', 'mix ready merge product run', { type: 'switches', projectId: p.id });
   if (view !== 'all' && model.project(view)) {
     act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });
   }

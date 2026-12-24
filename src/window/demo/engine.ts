@@ -18,7 +18,7 @@ import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
-import { DEMO_OUTPUT, demoMix, demoMixDoes } from './mix';
+import { demoMix, demoMixSteps, demoOutput } from './mix';
 import { toldOf } from './meanwhile-day';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
@@ -199,6 +199,15 @@ export class DemoEngine implements Connection {
     if (!id) return;
     this.updateChat(chatId, { shell: null });
     this.addTranscript(chatId, { type: 'shell_end', id, exitCode: ended ? null : 0, ended, text });
+  }
+
+  // The folder of Switches: each state for its while. The last one is the answer.
+  private async steps(all: ReturnType<typeof demoMixSteps>): Promise<unknown> {
+    for (const { mix, ms } of all) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      this.emit({ type: 'mix', mix });
+    }
+    return all.at(-1)!.mix;
   }
 
   // One live step: messages get fresh ids and times, chats keep what the user changed.
@@ -492,12 +501,10 @@ export class DemoEngine implements Connection {
       case 'start_mix':
       case 'stop_mix':
       case 'remove_mix': {
-        const mix = demoMixDoes(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now);
-        this.emit({ type: 'mix', mix });
-        return mix;
+        return this.steps(demoMixSteps(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now));
       }
       case 'get_mix_output':
-        return { text: DEMO_OUTPUT };
+        return { text: demoOutput(this.app.projects.find((p) => p.id === body.projectId)?.name ?? '') };
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);

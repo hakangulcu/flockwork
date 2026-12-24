@@ -23,6 +23,7 @@ import { useComments } from './useComments';
 import type { Finishing } from './useFinish';
 import { baseGone, hasMerge, type Merging } from './useMerge';
 import type { Pulling } from './usePull';
+import { SeeTogether } from '../../switches/ways';
 import { claimOf, stillAt, takerOf, testsOf } from './words';
 
 export interface EndProps {
@@ -226,6 +227,7 @@ function Merge(p: EndProps & { onGive(): void }) {
               {page && !m.link && !pulling.pull && <CopyBranch name={m.branch} />}
               {page && !pulling.pull && pulling.why && <p className="t-quiet">{pulling.why}</p>}
               {conflicts && inBase}
+              {!page && !waits && <SeeTogether task={t.id} />}
             </>
           }
         >

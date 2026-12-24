@@ -25,7 +25,7 @@ describe('the tabs', () => {
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];
   const nothing = () => {};
-  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
+  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
   const tabs = (at: string | null) =>
     [...bar(at).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 

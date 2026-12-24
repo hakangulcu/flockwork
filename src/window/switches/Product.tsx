@@ -122,7 +122,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
                 {product} runs at{' '}
                 {opens(run.address) && onPlace ? (
                   <button type="button" className="mx-at" title="Opens in your browser" onClick={() => onPlace('address')}>
-                    {literal(run.address.replace(/^http:\/\//, '').replace(/\/$/, ''))}
+                    {literal(run.address.slice('http://'.length).replace(/\/$/, ''))}
                   </button>
                 ) : (
                   literal(run.address)
