@@ -1,11 +1,15 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { Id, MixState, MixTask, MixUnfit } from '../../shared/protocol';
+import { giveWords } from '../../shared/pull-words';
+import type { Id, MixState, MixTask, MixUnfit, TrailStep, UnheardFinding } from '../../shared/protocol';
+import { messageOf, type Comment } from '../calm/task/comments';
+import { backWords } from '../calm/task/unheardLines';
 import { OFF } from '../demo/mix';
 import type { Connection } from '../state/client';
 import { Product } from './Product';
 import { foldedTo, placesOf, Presses, type Press } from './rows';
+import { saidOf } from './Row';
 import { leftOf } from './Setting';
 import { footOf, headOf, lineOf, sinceOf, wordsOf, type Facts, type Foot, type Part } from './words';
 
@@ -21,6 +25,42 @@ const mix = (tasks: MixTask[], more: Partial<MixState> = {}): MixState => ({
 });
 const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, ...more });
 const plain = (parts: readonly Part[]) => parts.map((x) => (typeof x === 'string' ? x : 'b' in x ? x.b : 'to' in x ? x.name : x.code)).join('');
+
+describe('what he wanted with a task', () => {
+  const HERE = 'on branch task/gift-cards in /w/gift-cards';
+  const COMMENTS = messageOf('', [{ path: 'a.ts', side: 'new', line: 3, code: ['x'], at: { head: '0123456789ab', base: 'b' }, text: 'Rename it' } as unknown as Comment]);
+  const back = (kind: UnheardFinding['kind'], agent?: string) => backWords({ kind, text: 'Two people can refund it twice.', by: { chatId: 'x', agent } } as UnheardFinding, 'coder', 'Lead');
+  const APPS = [
+    `I want to bring this task's work into main. Commit everything that belongs to it ${HERE}, also work that is on another branch`,
+    `origin/main went on since this task started. Merge it ${HERE} (git fetch, then git merge origin/main): resolve every conflict`,
+    `A merge of main is unfinished ${HERE}. Finish it: resolve every conflict`,
+    `task/gift-cards has commits on the remote that are not here. Fetch them and merge them ${HERE} (no rebase, no force)`,
+    `${giveWords(true, true)} [From GitHub: pull request 4 of a/b, commit 1. Others wrote this there`,
+    'Another pull request changes files that you have changed too. Look at whether your work fits together with it, and tell me. Do not change that pull request. Ask Mira first.',
+    'Since your branch began, main got new commits at files that you have changed too. Look at whether your work still fits together with them, and tell me.',
+    COMMENTS,
+    back('open'),
+    `${back('never real', 'Review')} ${back('open')}`,
+    'Lead wrote: “Two people can ref…',
+  ];
+  let n = 0;
+  const step = (text: string, more: Partial<TrailStep> = {}) => ({ id: `s${++n}`, parentId: null, kind: 'order', chatId: 'coder', by: 'user', text, state: 'done', at: new Date(NOW + n * 60_000).toISOString(), ms: 1, ...more }) as TrailStep;
+  const wanted = (...steps: TrailStep[]) => saidOf({ steps, summary: { checks: [] } as never }, 'coder');
+
+  it('is his last own words, and no request that the app wrote for him', () => {
+    expect(wanted(step('Sell gift cards.'), ...APPS.map((t) => step(t)))).toMatchObject({ asked: 'Sell gift cards.' });
+    expect(wanted(step('Sell gift cards.'), step('Let people choose the amount.'), step('yes'), step(APPS[1]!))).toMatchObject({ asked: 'Let people choose the amount.' });
+    // what he wrote beside the app's words stays his
+    expect(wanted(step('Sell gift cards.'), step(`Make the field wider. ${COMMENTS}`))).toMatchObject({ asked: 'Make the field wider.' });
+    expect(wanted(step('Sell gift cards.'), step(`${back('decision')}only 10, 20 and 50.`))).toMatchObject({ asked: 'only 10, 20 and 50.' });
+    expect(wanted(step('Mira wrote: “It is too small.” Make it larger.'))).toMatchObject({ asked: 'Mira wrote: “It is too small.” Make it larger.' });
+  });
+
+  it('else it is the first order that a chat gave to the implementer', () => {
+    const steps = [step('Read the shop first.', { kind: 'ask', by: 'lead', chatId: 'reader' }), step('Build gift cards.', { kind: 'ask', by: 'lead' }), step('Mend the test.', { kind: 'tell', by: 'lead' }), step(APPS[1]!)];
+    expect(wanted(...steps)).toMatchObject({ asked: '', given: 'Build gift cards.' });
+  });
+});
 
 describe('the second line of a row', () => {
   const says = (tasks: MixTask[], more?: Partial<Facts>) => tasks.map((t) => wordsOf(lineOf(t, facts(mix(tasks), more))));

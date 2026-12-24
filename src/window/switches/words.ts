@@ -9,7 +9,7 @@ export interface Facts {
   mix: MixState;
   product: string; // the name of the project
   name(id: Id): string;
-  asked(id: Id): string; // what he asked for with it
+  asked(id: Id): string; // what he wanted with it, else what it was made for
   asks(id: Id): string; // who of it asks him now
   failed(id: Id): string; // "npm test failed"
   comments(id: Id): number; // his, that are not sent

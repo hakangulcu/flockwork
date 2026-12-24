@@ -156,7 +156,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
     setSays((all) => {
       const was = all.get(id) ?? NOTHING;
       const next = { ...was, ...of };
-      return next.asked === was.asked && next.failed === was.failed && next.comments === was.comments ? all : new Map(all).set(id, next);
+      return next.asked === was.asked && next.given === was.given && next.failed === was.failed && next.comments === was.comments ? all : new Map(all).set(id, next);
     });
   }, []);
   const facts = useMemo<Facts>(() => {
@@ -165,7 +165,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
       mix,
       product,
       name: (id) => model.task(id)?.name ?? gone.get(id) ?? 'a task that is gone',
-      asked: (id) => says.get(id)?.asked || model.task(id)?.reason || '',
+      asked: (id) => says.get(id)?.asked || model.task(id)?.reason || says.get(id)?.given || '',
       asks: (id) => model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? '',
       failed: (id) => says.get(id)?.failed ?? '',
       comments: (id) => says.get(id)?.comments ?? 0,
@@ -255,6 +255,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
       <Row
         key={id}
         id={id}
+        coder={model.task(id)?.coderChatId ?? null}
         name={facts.name(id)}
         on={!!t?.on && !isMerged}
         line={line}

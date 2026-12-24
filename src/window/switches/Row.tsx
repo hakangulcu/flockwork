@@ -1,6 +1,8 @@
 // A task with its switch. Always two lines high: whatever it has to say takes the place of what he asked for with it.
 import { useCallback, useEffect, useMemo } from 'react';
+import { hisOwn } from '../../shared/app-requests';
 import type { Id, Trail } from '../../shared/protocol';
+import { orderOf } from '../../shared/sentence';
 import { useComments } from '../calm/task/useComments';
 import { testsOf } from '../calm/task/words';
 import { useTrail } from '../components/Trail';
@@ -8,20 +10,25 @@ import type { Connection } from '../state/client';
 import { wordsOf, type Line } from './words';
 
 export interface Said {
-  asked: string; // his first order
+  asked: string; // his last own words
+  given: string; // the first order of a chat to the implementer
   failed: string; // "npm test failed"
   comments: number; // that are not sent
 }
-export const NOTHING: Said = { asked: '', failed: '', comments: 0 };
+export const NOTHING: Said = { asked: '', given: '', failed: '', comments: 0 };
 
-export function saidOf(trail: Pick<Trail, 'steps' | 'summary'>): Pick<Said, 'asked' | 'failed'> {
-  const orders = trail.steps.filter((s) => s.kind === 'order' && s.by === 'user').sort((a, b) => a.at.localeCompare(b.at));
+export function saidOf(trail: Pick<Trail, 'steps' | 'summary'>, coder: Id | null): Pick<Said, 'asked' | 'given' | 'failed'> {
+  const steps = [...trail.steps].sort((a, b) => a.at.localeCompare(b.at));
+  const his = steps.filter((s) => s.kind === 'order' && s.by === 'user').map((s) => hisOwn(s.text)).filter(Boolean);
+  const given = steps.find((s) => (s.kind === 'ask' || s.kind === 'tell') && s.by !== 'user' && s.by !== 'app' && s.chatId === coder);
   const tests = testsOf(trail.summary);
-  return { asked: orders[0]?.text ?? '', failed: tests.is === 'bad' ? tests.text : '' };
+  // A bare "yes" says nothing of the task.
+  return { asked: his.findLast((text) => orderOf(text)?.kind === 'tells') ?? '', given: given?.text ?? '', failed: tests.is === 'bad' ? tests.text : '' };
 }
 
-export function Row({ id, name, on, line, over, waits, still, stop, conn, onSaid, onStop, onPress, onOpen, onBack }: {
+export function Row({ id, coder, name, on, line, over, waits, still, stop, conn, onSaid, onStop, onPress, onOpen, onBack }: {
   id: Id;
+  coder: Id | null;
   name: string;
   on: boolean;
   line: Line;
@@ -36,7 +43,7 @@ export function Row({ id, name, on, line, over, waits, still, stop, conn, onSaid
   onOpen(): void;
   onBack(): void;
 }) {
-  const onRead = useCallback((trail: Trail) => onSaid(id, saidOf(trail)), [id, onSaid]);
+  const onRead = useCallback((trail: Trail) => onSaid(id, saidOf(trail, coder)), [id, coder, onSaid]);
   useTrail(conn, useMemo(() => ({ taskId: id }), [id]), { brief: true, onRead });
   const comments = useComments(id).all.length;
   useEffect(() => onSaid(id, { comments }), [id, comments, onSaid]);
