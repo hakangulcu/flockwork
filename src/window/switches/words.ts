@@ -13,6 +13,7 @@ export interface Facts {
   asks(id: Id): string; // who of it asks him now
   failed(id: Id): string; // "npm test failed"
   comments(id: Id): number; // his, that are not sent
+  unheard(id: Id): number; // what an agent of it warned of and he may not have heard: the words stand in the task
 }
 
 export const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -199,18 +200,23 @@ export function footOf(f: Facts, now: number): Foot {
     const c = f.comments(t.taskId);
     return c ? [[to(t.taskId), `: your ${c === 1 ? 'comment is' : `${c} comments are`} not sent.`]] : [];
   });
+  const unheard = go.flatMap((t): Part[][] => {
+    const c = f.unheard(t.taskId);
+    return c ? [[to(t.taskId), `: ${c === 1 ? '1 thing' : `${c} things`} that you may not have heard.`]] : [];
+  });
+  const first = [...(stop && stuck ? [why(stop.taskId, stop.why)] : []), ...failed, ...unheard, ...unsent];
   const goes = 'Each branch goes to the remote';
   const these = n === 1 ? 'it' : `these ${n}`;
   // A merge brings the other script into the base, and he may have looked only at the switches.
   const other = mix.run?.confirm?.was ? `${literal(mix.run.command ?? '')} runs something else with ${these}.` : '';
   const never = other || `${product} never started with ${these}${n === 1 ? '' : ' together'}.`;
   return foot(n === 1 ? `${cut(f.name(go[0]!.taskId), 40)} fits with ${mix.base}` : `These ${n} fit together with ${mix.base}`, {
-    lines: [...(stop && stuck ? [why(stop.taskId, stop.why)] : []), ...failed, ...unsent].slice(0, 4),
+    lines: first.length > 4 ? [...first.slice(0, 3), [`And ${first.length - 3} more like these.`]] : first,
     quiet: push ? (mix.ran && !other ? `Git found no conflict. ${goes}, and nothing is merged.` : `${goes}. ${never}`) : `Git found no conflict. ${mix.ran && !other ? 'Whether it works is for you to see.' : never}`,
     act: {
       does: 'merge',
       label: push ? (n === 1 ? 'Push its branch' : `Push ${n} branches`) : n === 1 ? `Merge into ${mix.base}` : `Merge ${n} into ${mix.base}`,
-      ...(failed.length || unsent.length ? { quiet: true as const } : {}),
+      ...(failed.length || unheard.length || unsent.length ? { quiet: true as const } : {}),
     },
   });
 }

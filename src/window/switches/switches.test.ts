@@ -19,7 +19,7 @@ const unfit = (with_: MixUnfit['with'], by: MixUnfit['by'], others: Id[] = [], f
 const mix = (tasks: MixTask[], more: Partial<MixState> = {}): MixState => ({
   projectId: 'p', at: AT, way: 'merge', base: 'main', folder: '/w/_mixes/shop', commit: 'x', baseAt: AT, tasks, baseNewer: false, gone: [], changed: [], notes: [], problem: null, doing: null, setup: null, merged: null, loses: [], ran: true, run: OFF, ...more,
 });
-const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', asks: () => '', failed: () => '', comments: () => 0, ...more });
+const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, ...more });
 const plain = (parts: readonly Part[]) => parts.map((x) => (typeof x === 'string' ? x : 'b' in x ? x.b : 'to' in x ? x.name : x.code)).join('');
 
 describe('the second line of a row', () => {
@@ -108,8 +108,8 @@ describe('the foot', () => {
   });
 
   it('stays, but is not the first thing to do, when a test failed or his comments were not sent; and it says what he did not see run', () => {
-    expect(foot(mix(two), { failed: (id) => (id === 'dark' ? 'npm test failed' : ''), comments: (id) => (id === 'cart' ? 2 : 0) })).toEqual([
-      'These 2 fit together with main', 'Dark mode: npm test failed. / Small cart: your 2 comments are not sent.', 'Git found no conflict. Whether it works is for you to see.', 'Merge 2 into main', true,
+    expect(foot(mix(two), { failed: (id) => (id === 'dark' ? 'npm test failed' : ''), unheard: (id) => (id === 'dark' ? 1 : 0), comments: (id) => (id === 'cart' ? 2 : 0) })).toEqual([
+      'These 2 fit together with main', 'Dark mode: npm test failed. / Dark mode: 1 thing that you may not have heard. / Small cart: your 2 comments are not sent.', 'Git found no conflict. Whether it works is for you to see.', 'Merge 2 into main', true,
     ]);
     expect(foot(mix(two, { ran: false }))[2]).toBe('Git found no conflict. shop never started with these 2 together.');
     const confirm = { file: 'package.json', was: 'vite', runs: 'seed && vite', unclear: false };

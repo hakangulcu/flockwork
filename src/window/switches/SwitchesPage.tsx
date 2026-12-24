@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Id, MixState, MixTask, WindowCommandBody } from '../../shared/protocol';
 import type { ProductPlace } from '../../main/bridge';
+import { openOf } from '../calm/task/unheardLines';
 import { RequestButton } from '../components/AllowButton';
 import type { Run } from '../components/chat';
 import { IconButton } from '../components/parts';
@@ -168,6 +169,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
       asks: (id) => model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? '',
       failed: (id) => says.get(id)?.failed ?? '',
       comments: (id) => says.get(id)?.comments ?? 0,
+      unheard: (id) => openOf(model.task(id)?.unheard).length,
     };
   }, [mix, product, model, says]);
 
@@ -302,7 +304,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
             <End
               foot={foot}
               busy={off}
-              requestKey={`mix:${mix.way}:${mix.commit}:${on.map((t) => t.taskId).join(' ')}`}
+              requestKey={`mix:${mix.way}:${mix.commit}:${on.flatMap((t) => [t.taskId, ...openOf(model.task(t.taskId)?.unheard).map((f) => f.id)]).join(' ')}`}
               onTo={toSwitch}
               onDo={(what) => {
                 if (what === 'away') setAway(true);
