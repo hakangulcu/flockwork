@@ -149,6 +149,9 @@ export async function pushedLink(t: OnRemote): Promise<string | null> {
   return remote && (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.branch}`)) ? linkOn(remote, t) : null;
 }
 
+// The commit that the task's own branch is at; '' when git cannot say.
+export const ownHead = (t: OnRemote): Promise<string> => commitOf(t.repoPath, `refs/heads/${t.branch}`);
+
 // The branch as it is on GitHub, as last fetched; null when it is not pushed, or its remote is elsewhere.
 export async function onGitHub(t: OnRemote): Promise<Pushed | null> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
