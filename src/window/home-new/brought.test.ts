@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { AppState, Chat, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock } from '../model';
@@ -74,21 +74,54 @@ describe('what came out', () => {
     expect(piece(pieces(s), 'h-lint').out).toMatchObject({ is: 'failed', text: 'The command “npm run lint” failed.' });
   });
 
-  it('tells what the agents of a chat brought: each with its words, a team once, and what was stopped is no failure', () => {
+  const agents = (...all: [ChatAgent['state'], endedMin?: number, result?: string][]): ChatAgent[] =>
+    all.map(([state, min = 5, result], i) => ({ id: `x${i}`, parentId: null, callId: `x${i}`, name: `Part ${i + 1}`, kind: 'Explore', state, step: null, startedAt: ago(50), endedAt: state === 'working' ? null : ago(min), result }));
+  const times = (n: number, state: ChatAgent['state']) => Array.from({ length: n }, (): [ChatAgent['state']] => [state]);
+
+  it('says of a piece that goes on how many of its agents finished, and what these brought is no result', () => {
     const { s } = day('work');
-    const inside = piece(pieces(s), 'h-lead').inside;
-    expect(inside.map((x) => `${x.is}: ${x.text}`)).toEqual([
-      'came: Fault hunt, Find: all 12 finished.',
-      'came: The basket keeps its lines when a price changes.',
-      'came: Two prices were rounded twice, both are mended.',
-      'came: 3 more results: Rebuild the part mail, Rebuild the part sign-in, Rebuild the part invoices',
-      'stopped: 3 agents stopped',
-    ]);
-    // Looked at a moment ago: only what came since.
-    expect(piece(pieces(change(s, 'h-lead', { lookedAt: ago(10) })), 'h-lead').inside.map((x) => x.is)).toEqual(['stopped']);
-    // One that failed counts, also when the chat rests and speaks for the others.
-    const agents = s.app!.chats.find((c) => c.id === 'h-lead')!.agents!.map((a) => (a.id === 'b3' ? { ...a, state: 'failed' as const, result: undefined } : a.state === 'working' ? { ...a, state: 'done' as const, endedAt: ago(1) } : a));
-    expect(piece(pieces(change(s, 'h-lead', { state: 'idle', step: null, agents })), 'h-lead').inside.filter((x) => x.is !== 'stopped').map((x) => [x.is, x.name])).toEqual([['failed', 'Rebuild the part stock']]);
+    expect(piece(pieces(s), 'h-lead')).toMatchObject({ is: 'works', inside: [], agents: '17 of 31 agents finished, 3 stopped', leads: 'Leads Designer, Frontend lead and 11 agents' });
+    const words = (...all: Parameters<typeof agents>) => {
+      const p = piece(pieces(change(s, 'h-rules', { agents: agents(...all) })), 'h-rules');
+      expect(p.leads).toBe(p.agents); // on its card, as it leads nobody else
+      return p.agents;
+    };
+    const [works, done, failed, stopped] = (['working', 'done', 'failed', 'stopped'] as const).map((state) => (n: number) => times(n, state));
+    for (const [all, says] of [
+      [[], ''],
+      [works!(14), '14 agents at work'],
+      [works!(1), '1 agent at work'],
+      [[...done!(6), ...works!(8)], '6 of 14 agents finished'],
+      [[...done!(6), ...works!(4), ...failed!(1), ...stopped!(3)], '6 of 14 agents finished, 1 failed, 3 stopped'],
+      [done!(14), 'All 14 agents finished'],
+      [done!(1), '1 agent finished'],
+      [[...works!(13), ...failed!(1)], '13 of 14 agents at work, 1 failed'],
+      [failed!(1), '1 agent failed'],
+      [stopped!(1), '1 agent stopped'],
+      [failed!(3), 'All 3 agents failed'],
+      [[...failed!(2), ...stopped!(1)], '2 of 3 agents failed, 1 stopped'],
+    ] as const) expect(words(...all)).toBe(says);
+    // Of all chats of a task, and without those of an earlier order.
+    const { s: asks } = day('asks');
+    const two = change(change(asks, 'h-pdf-lead', { agents: agents(['done'], ['working']) }), 'h-pdf-code', { agents: agents(['done'], ['done', 40], ['working']), agentsFrom: ago(30) });
+    expect(piece(pieces(two), 't:t-pdf').agents).toBe('2 of 4 agents finished');
+    expect(piece(piecesOf(modelOf(s, true)), 'h-lead').agents).toBe('');
+  });
+
+  it('tells which agents of a chat failed in one line that opens them, also when the chat rests, until he looked at it', () => {
+    const { s } = day('work');
+    const inside = (all: ChatAgent[], more: Partial<Chat> = {}, opened: string[] = []) => piece(pieces(change(s, 'h-design', { agents: all, ...more }), opened), 'h-lead').inside;
+    const one = agents(['done'], ['failed', 9], ['working']);
+    expect(inside(one)).toMatchObject([{ is: 'failed', isNew: true, failed: 1, text: 'It did not finish.', name: 'Part 2', by: 'Designer, Coordinator', project: 'web-shop', thing: { kind: 'agent', chatId: 'h-design', agentId: 'x1' } }]);
+    expect(inside(agents(['failed', 9, 'No such table.']))).toMatchObject([{ text: 'No such table.' }]);
+    const three = agents(['failed', 9], ['done'], ['failed', 3], ['failed', 6]);
+    const [line, ...others] = inside(three);
+    expect([line, others]).toMatchObject([{ is: 'failed', isNew: true, failed: 3, text: '3 agents failed', name: 'Part 3, Part 4 and 1 more', by: 'Designer, Coordinator', at: ago(3), thing: { kind: 'team', chatId: 'h-design', name: 'Failed', agentIds: ['x2', 'x3', 'x0'] } }, []]);
+    expect(inside(three, { state: 'idle', step: null })).toEqual([line]);
+    expect(inside(three, { lookedAt: ago(1) })).toEqual([]);
+    // One that he opened is new again with a further one.
+    expect(inside(three, {}, [line!.key])[0]!.isNew).toBe(false);
+    expect(inside([...three, { ...three[0]!, id: 'x9', endedAt: ago(1) }], {}, [line!.key])[0]).toMatchObject({ isNew: true, text: '4 agents failed' });
   });
 });
 
@@ -190,6 +223,19 @@ describe('where each stands', () => {
     expect(texts(right(next).out)).toContain('All 14 rules are covered.');
   });
 
+  it('puts the agents that failed behind the new results and before what he knows, and counts them apart from the results', () => {
+    const { s, since } = day('back');
+    const dead = (id: string, ...min: number[]): ChatAgent[] => min.map((m, i) => ({ id: `${id}${i}`, parentId: null, callId: '', name: `Look ${i}`, kind: '', state: 'failed', step: null, startedAt: ago(50), endedAt: ago(m) }));
+    const says = (x: ClientState, opened: string[] = []) => homeNow(modelOf(x), pieces(x, opened), since).lines[0];
+    const two = change(change(s, 'h-ids', { agents: dead('i', 2, 3) }), 'h-hello', { agents: dead('h', 1) });
+    const out = right(pieces(two)).out;
+    expect(out.slice(0, 7).map((x) => [x.isNew, x.is, x.failed ?? 0])).toEqual([[true, 'failed', 0], [true, 'came', 0], [true, 'came', 0], [true, 'came', 0], [true, 'failed', 1], [true, 'failed', 2], [false, 'came', 0]]);
+    expect(says(two)).toMatch(/^4 results since .*, 1 failed · 3 agents failed · Nobody is at work$/);
+    expect(says(two, [out[5]!.key])).toMatch(/, 1 failed · 1 agent failed · Nobody is at work$/);
+    const { s: calm } = day('calm');
+    expect(says(change(calm, 'h-old', { agents: dead('o', 1) }))).toBe('1 agent failed · Nobody is at work');
+  });
+
   it('keeps the lines of the results: a read one stays, a new one stands on top once he does not point at them', () => {
     const { s } = day('back');
     const first = right(pieces(s)).out;
@@ -216,7 +262,7 @@ describe('what stands under his name', () => {
 
   it('says who waits, what is new and who works, with a time only when it is true', () => {
     const asks = day('asks');
-    expect(of(asks.s, asks.since)).toEqual(['4 chats need you', '5 new results · 4 chats and 11 agents at work']);
+    expect(of(asks.s, asks.since)).toEqual(['4 chats need you', expect.stringMatching(/^1 result since .* · 4 chats and 11 agents at work$/)]);
     const back = day('back');
     expect(of(back.s, back.since)[0]).toBe('No question is open');
     expect(of(back.s, back.since)[1]).toMatch(/^4 results since .*, 1 failed · Nobody is at work$/);
