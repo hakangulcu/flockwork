@@ -310,6 +310,9 @@ export interface WorktreeSpec {
   root?: string;
   limits?: Partial<GitLimits>;
   signal?: AbortSignal;
+  // Begins at this commit, which is here, and not at the base branch: then nothing is fetched.
+  start?: { commit: string; name: string };
+  chose?: (place: { path: string; branch: string }) => void; // called before either of them is made
 }
 
 export interface MadeWorktree {
@@ -354,8 +357,10 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   const { signal } = spec;
   const notes: MadeWorktree['notes'] = [];
   const remote = await remoteOf(repo, base);
-  let startPoint: string | null = null;
-  if (remote) {
+  let startPoint: string | null = spec.start?.name ?? null;
+  if (spec.start) {
+    // nothing to fetch
+  } else if (remote) {
     // The remote branch is named in full: a clone of one branch would not keep another one it fetches.
     const tracking = `refs/remotes/${remote}/${base}`;
     const fetched = await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--end-of-options', remote, `+refs/heads/${base}:${tracking}`], { limitMs: limits.fetch, signal });
@@ -382,7 +387,7 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   }
   // In full: a tag, or a local branch called origin/main, may have the short name too.
   const startRef = startPoint === base ? `refs/heads/${base}` : `refs/remotes/${startPoint}`;
-  const startSha = (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startRef}^{commit}`])).out;
+  const startSha = spec.start?.commit ?? (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startRef}^{commit}`])).out;
 
   const root = spec.root ?? worktreesRoot();
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -410,6 +415,7 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
     const where = path.join(dir, name + suffix);
     if (existsSync(where) || known.includes(realParent(where)) || (await taken(branch))) continue;
     signal?.throwIfAborted();
+    spec.chose?.({ path: where, branch });
     try {
       mkdirSync(where); // claims the folder: another project of the same name may start a task now too
     } catch (err) {
@@ -436,6 +442,19 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
     );
   }
   throw new Error(`No free branch name for ${prefix}${name}.`);
+}
+
+// Takes back a worktree that makeWorktree made, or was making when the app died: its folder with all in it, and its branch while
+// nothing was committed there. Only when the folder is that one.
+export async function unmakeWorktree(repo: string, made: { path: string; branch: string; start: string }): Promise<void> {
+  const there = onDisk(made.path);
+  const own = there?.isDirectory() ? ownGitDir(made.path) : null;
+  const known = (await listWorktrees(repo)).find((w) => w.path === realParent(made.path));
+  if (there && !(known && (!known.branch || known.branch === made.branch)) && (own || !there.isDirectory() || readdirSync(made.path).length)) throw new Error(`the folder ${made.path} is not the one that the app made`);
+  if (there) await rm(made.path, { recursive: true, force: true, maxRetries: 3 });
+  if (known) await git(repo, ['worktree', 'remove', '--force', '--force', made.path]); // only its entry is left
+  if ((await hasRef(repo, `refs/heads/${made.branch}`)) && !(await git(repo, ['update-ref', '-d', `refs/heads/${made.branch}`, made.start])).ok) throw new Error(`the branch ${made.branch} went on, so it stays`);
+  if ((await listWorktrees(repo)).some((w) => w.path === realParent(made.path)) || existsSync(made.path)) throw new Error(`the folder ${made.path} could not be removed`);
 }
 
 // Where the mixes lie (mix.ts), beside the folders of the projects: no project's folder has this name (slug.ts).
@@ -773,13 +792,9 @@ function ignoredWork(wt: string, copies: Record<string, string>, caches: Map<str
 export async function unsavedFiles(wt: string, skip: string[], copies: Record<string, string>, limitMs: number, project?: string): Promise<Unsaved | string> {
   const status = await (await lookInto(wt, { limitMs }))(['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal']);
   if (!status.ok) return status.err;
-  const index = await git(wt, ['ls-files', '-v', '-s', '-z'], { limitMs });
-  if (!index.ok) return index.err;
+  const files = await indexOf(wt, limitMs);
+  if (typeof files === 'string') return files;
   const tokens = status.raw.split('\0').filter(Boolean);
-  const files = index.raw.split('\0').flatMap((l) => {
-    const m = /^(\S) (\d+) (\w+) \d\t([^]+)$/.exec(l);
-    return m ? [{ tag: m[1]!, mode: m[2]!, hash: m[3]!, file: m[4]! }] : [];
-  });
   const out: Unsaved = { changed: [], hidden: await hiddenEdits(wt, files, limitMs), submodules: files.some((f) => f.mode === '160000'), ignored: [], caches: new Map(), untrackedCopies: [] };
   const work = ignoredWork(wt, copies, out.caches, project);
   for (let i = 0; i < tokens.length; i++) {
@@ -810,6 +825,30 @@ export async function unsavedFiles(wt: string, skip: string[], copies: Record<st
   return out;
 }
 
+interface Indexed {
+  tag: string;
+  mode: string;
+  hash: string;
+  file: string;
+}
+
+// The files that git has in its index there. A string is git's error.
+async function indexOf(wt: string, limitMs: number): Promise<Indexed[] | string> {
+  const index = await git(wt, ['ls-files', '-v', '-s', '-z'], { limitMs });
+  if (!index.ok) return index.err;
+  return index.raw.split('\0').flatMap((l) => {
+    const m = /^(\S) (\d+) (\w+) \d\t([^]+)$/.exec(l);
+    return m ? [{ tag: m[1]!, mode: m[2]!, hash: m[3]!, file: m[4]! }] : [];
+  });
+}
+
+// The changed files there that git was told to take as unchanged.
+export async function hiddenIn(wt: string, limitMs: number): Promise<string[]> {
+  const files = await indexOf(wt, limitMs);
+  if (typeof files === 'string') throw new Error(`git could not list the files: ${files}`);
+  return hiddenEdits(wt, files, limitMs);
+}
+
 // Undefined when nothing is there, also when a file stands where one of its folders was.
 export function onDisk(p: string): Stats | undefined {
   try {
@@ -822,7 +861,7 @@ export function onDisk(p: string): Stats | undefined {
 
 // The files git takes as unchanged whatever is in them (tag S: skip-worktree, a small letter: assume-unchanged), and that
 // are changed all the same. One that is not on disk is left out: a sparse checkout, or nothing to lose.
-async function hiddenEdits(wt: string, files: { tag: string; mode: string; hash: string; file: string }[], limitMs: number): Promise<string[]> {
+async function hiddenEdits(wt: string, files: Indexed[], limitMs: number): Promise<string[]> {
   const flagged: typeof files = [];
   const edited: string[] = [];
   for (const f of files) {
@@ -994,6 +1033,7 @@ export interface FinishSpec {
   deleteIgnored?: { entries: string[]; listedAt: string };
   checkOnly?: boolean; // removes nothing: no blockers in the outcome means it could be removed
   fetched?: boolean; // the remote was asked a moment ago
+  forOther?: boolean; // the user keeps another task instead (keep_one): the commits on its own branch, which stays, do not keep it
   inUse?: () => Promise<FinishBlocker[]>; // who works in it now, asked last, after the slow checks
   limits?: Partial<GitLimits>;
   signal?: AbortSignal;
@@ -1074,13 +1114,17 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   const putAside: string[] = [];
   const ignoredBy: { w: WorktreeInfo; entries: string[]; skip: string[] }[] = [];
   const ignored: string[] = []; // from the task worktree, for the user
-  // Says that a branch or commit is neither pushed nor merged, with its commits.
-  const notSafe = async (label: string, tip: string, fix: string) =>
+  // Says that a branch is neither pushed nor merged, with its commits.
+  const notSafe = async (label: string, tip: string, fix: string) => {
+    if (spec.forOther && label === spec.branch) return;
     blockers.push({
       text: remote ? `${label} is not pushed to ${remote} or merged into ${base}` : `${label} is not merged into ${base}`,
       items: await describe(tip, '--not', ...(remote ? [`--remotes=${remote}`] : [baseRef])),
       fix,
     });
+  };
+  // Another press asks for it then, so the words of this one's buttons would be wrong.
+  const [again, anyway] = spec.forOther ? ['try again', 'close the task with its worktree kept'] : ['press Finish again', 'choose Finish anyway'];
   const landIt = (branch: string) => (remote ? `Push ${branch}, or merge it into ${base}.` : `Merge ${branch} into ${base}.`);
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
@@ -1112,7 +1156,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
         blockers.push({
           text: `${shown} has submodules, and git removes no worktree with submodules${work.length ? '. Not committed, or on no remote branch, in them' : ''}`,
           items: some(work),
-          fix: `${work.length ? `Commit and push what you need of that, in ${w.path}. ` : ''}Finish anyway closes the task and leaves the worktree to you.`,
+          fix: `${work.length ? `Commit and push what you need of that, in ${w.path}. ` : ''}${spec.forOther ? 'The task can also be closed with its worktree left to you' : 'Finish anyway closes the task and leaves the worktree to you'}.`,
         });
       }
       if (w.locked) blockers.push({ text: `${shown} is locked in git`, items: [], fix: `Run \`git worktree unlock ${w.path}\` in ${repo}.` });
@@ -1195,7 +1239,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     const late = typeof now === 'string' ? [now] : [...now.changed, ...now.hidden, ...now.ignored];
     if (late.length || (!w.branch && head?.head !== w.head) || head?.branch !== w.branch) {
       putBack();
-      blockers.push({ text: `${w === own ? 'the worktree' : `the worktree at ${w.path}`} was written to while the app checked it`, items: some(late), fix: 'Press Finish again when nothing writes there any more.' });
+      blockers.push({ text: `${w === own ? 'the worktree' : `the worktree at ${w.path}`} was written to while the app checked it`, items: some(late), fix: `${again[0]!.toUpperCase()}${again.slice(1)} when nothing writes there any more.` });
       if (gone.length) deleted += ` Removed, with nothing unsaved in it: ${gone.join(', ')}.`;
       return kept([], deleted);
     }
@@ -1211,8 +1255,8 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
       if (w === own) break;
     }
     putBack();
-    if (letGo) blockers.push({ text: `git removed the worktree at ${left}, but files are still there`, items: [], fix: 'A program may still write there. When it has ended, look at them and delete that folder, then press Finish again.' });
-    else blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
+    if (letGo) blockers.push({ text: `git removed the worktree at ${left}, but files are still there`, items: [], fix: `A program may still write there. When it has ended, look at them and delete that folder, then ${again}.` });
+    else blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: `Nothing in it was unsaved. Try again, or ${anyway} and remove it by hand.` });
     if (gone.length) deleted += ` Removed, with nothing unsaved in it: ${gone.join(', ')}.`;
     if (r.timedOut) deleted += ' git was ended while it worked, so some files may be deleted; what was committed is on the branch.';
     return kept([], deleted);
