@@ -2,6 +2,12 @@
 // only what these need of one.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import type { AppState } from '../../shared/protocol';
+import { makeDemo } from '../demo/data';
+import { withProjects } from '../demo/projects-day';
+import { Model } from '../model';
+import { flat } from '../projects/columns';
+import { useColumns } from '../projects/useColumns';
 import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useMerges } from '../state/merges';
@@ -109,4 +115,35 @@ it('a page opens anew when it comes back into sight after half an hour without a
   expect([late(389), late(390)]).toEqual([false, true]);
   on.get('keydown')!(); // he writes at the side
   expect([late(419), late(421, true), late(450), late(451)]).toEqual([false, false, false, true]);
+});
+
+it('on All projects who finished keeps the row while he looks, and lies with the results after half an hour without a look; in front not while somebody asks', async () => {
+  const start = START + 1000 * 60_000;
+  vi.setSystemTime(start);
+  const [first] = withProjects(makeDemo(start), 'five', start).events;
+  let state = (first as { state: AppState }).state;
+  let rows: string[] = [];
+  const Page = () => {
+    const harbor = useColumns(new Model(state, {}, new Set(), Date.now()), new Map(), false).find((c) => c.id === 'harbor')!;
+    rows = flat(harbor.pieces).map((x) => x.name);
+    return null;
+  };
+  const at = (min: number, front: string | null = 'all') => (vi.setSystemTime(start + min * 60_000), act(async () => root.render(createElement(InFront, { value: front }, createElement(Page)))));
+  const ends = (name: string) => (state = { ...state, chats: state.chats.map((c) => (c.name === name ? { ...c, state: 'idle', agents: [], step: null, quietSince: null, lastTurnAt: new Date().toISOString() } : c)) });
+  const all = ['Offline sync', 'Sign-in flow', 'Crash on resume'];
+  await at(0);
+  ends('Crash on resume');
+  await at(29);
+  expect(rows).toEqual(all);
+  await at(31); // somebody asks in another project
+  expect(rows).toEqual(all);
+  await at(35, null);
+  await at(62); // it was covered, and comes back
+  expect(rows).toEqual(all.slice(0, 2));
+  state = { ...state, chats: state.chats.filter((c) => !['needs_permission', 'asked_you'].includes(c.state)) };
+  ends('Sign-in flow');
+  await at(90);
+  expect(rows).toEqual(all.slice(0, 2));
+  await at(93);
+  expect(rows).toEqual(all.slice(0, 1));
 });
