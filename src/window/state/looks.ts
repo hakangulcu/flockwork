@@ -1,6 +1,6 @@
 // Whether he looks at a page. One that stays open keeps its order while he does, and opens anew after half an hour in which nobody
-// looked at it: the map of a project. He looks while it is in front, the window shows, and he moves the pointer, presses a key or
-// turns the wheel anywhere in the window: who writes at the side for long looks at the page beside it.
+// looked at it: the map of a project, and All projects. He looks while it is in front, the window shows, and he moves the pointer,
+// presses a key or turns the wheel anywhere in the window: who writes at the side for long looks at the page beside it.
 import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 
