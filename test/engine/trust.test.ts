@@ -314,17 +314,17 @@ it('when another folder stands at a trusted path the app asks before any chat st
   renameSync(`${repoPath}-away`, repoPath);
   await h.cmd({ type: 'restart_chat', chatId: h.chat('Early').id });
   await started('Early');
+  const starts = () => records().filter((r) => r.kind === 'start').length;
+  await h.waitFor(() => starts() === 2, 'the CLI of Early, and the call that asks for its commands'); // that one records its start later
   await h.cmd({ type: 'stop_chat', chatId: h.chat('Early').id });
 
   const origin = git(repoPath, 'remote', 'get-url', 'origin');
   rmSync(repoPath, { recursive: true });
   clone(origin, repoPath);
-  const starts = () => records().filter((r) => r.kind === 'start').length;
-  const before = starts();
   await open('A', id);
   await open('B', id, 'Gemini');
   await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).asksTrust || h.chat(n).runs), 'the question');
-  expect([starts() - before, h.chat('A').screenWaits, theProject(id).otherFolder]).toEqual([0, 'Trust the project X?', true]);
+  expect([starts(), h.chat('A').runs ?? null, h.chat('B').runs ?? null, h.chat('A').screenWaits, theProject(id).otherFolder]).toEqual([2, null, null, 'Trust the project X?', true]);
   await press(id);
   await started('A', 'B');
 
