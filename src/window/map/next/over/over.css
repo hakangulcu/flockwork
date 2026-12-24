@@ -22,6 +22,9 @@
 .ov-beside{order:1;flex:1 1 0;min-width:0;height:20px;overflow:hidden;display:flex;flex-wrap:wrap;color:var(--c-ink3)}.ov-beside::before{content:"";width:1px;height:20px}.ov-beside>span{white-space:nowrap}
 /* a task that is ready: what is known of its tests */
 .ov-tests{font:var(--c-small);color:var(--c-ink2)}.ov-tests[data-is=bad]{color:var(--c-failed);font-weight:500}
+/* a suggested task. ov-room: those of the same chat over each other, never seen */
+.ov-offer{display:flex;flex-direction:column;gap:6px}.ov-offer>.ov-text{-webkit-line-clamp:2;font-weight:500}.ov-why{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ov-room{position:absolute;inset:0 0 auto;display:grid;visibility:hidden}.ov-room>*{grid-area:1/1}
 /* a question with up to two short answers beside each other: a press on one is the answer */
 .ov .ov-question{font:600 16px/22px var(--c-font)}
 .ov-acts[data-answers]>.ui-button{border:1px solid var(--c-edge);background:var(--c-card);color:var(--c-ink)}.ov-acts[data-answers]>.ui-button:hover{border-color:var(--c-ink3)}

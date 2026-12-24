@@ -190,6 +190,8 @@ export interface Chat {
   kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take
   askF: number; // and its question while it is folded
+  askMore: number; // so much higher is the highest of what may stand there next
+  askOf: string | null; // what these buttons are for; null: there are none
   askY: number; // where they stand, from the middle of the card
   U: number;
   D: number;

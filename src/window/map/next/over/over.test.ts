@@ -1,10 +1,13 @@
 import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import type { Chat, TranscriptItem } from '../../../../shared/protocol';
+import type { Chat, Task, TranscriptItem } from '../../../../shared/protocol';
+import { countOf } from '../../../counts';
 import { stateDay, type StateDay } from '../../../demo/map-states';
 import { Model } from '../../../model';
 import { wantsTerminal } from '../../../state/opened';
+import { onCard, type OnCard } from '../hands';
+import { offersBy } from '../hands/Offer';
 import { overChat } from './Over';
 import { overOf, stillTold, type OverActs, type Told } from './state';
 
@@ -119,4 +122,29 @@ it('what he answered goes once another question stands there, or the chat waits 
   const told: Told = { text: 'Allow', at: NOW, of: 'r1', state: 'needs_permission' };
   const still = (c: Partial<Chat>, open?: string) => stillTold(told, chat(c), open, NOW + 1000);
   expect([still({}), still({}, 'r1'), still({}, 'r2'), still({ state: 'asked_you' }), still({ screenWaits: 'x' } as Partial<Chat>)]).toEqual([true, true, false, false, false]);
+});
+
+it('a suggested task stands on the card of the chat that suggested it, the oldest first, and never beside anything else that waits there', () => {
+  const day = stateDay('asks', NOW);
+  const task = (id: string, by: string, min: number, x: Partial<Task> = {}): Task => ({ id, projectId: day.app.chats[0]!.projectId, name: `Task ${id}`, status: 'suggested', baseBranch: 'main', suggestedBy: by, reason: null, createdAt: new Date(NOW - min * 60_000).toISOString(), ...x }) as Task;
+  const card = (id: string, x: { folded?: boolean; starting?: string; ready?: string; chat?: Partial<Chat> } = {}) => {
+    const on = { ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === id ? { ...c, ...x.chat } : c)) } };
+    const { acts } = actsOf(on);
+    const all = { acts, offered: offersBy(countOf(acts.model).tasks), offers: { starting: new Set([x.starting ?? '']), onStart: vi.fn(), onDismiss: vi.fn() }, ready: new Map(x.ready ? [[id, x.ready]] : []) } as unknown as OnCard;
+    return renderToStaticMarkup(createElement(Fragment, null, onCard(all, id, x.folded ?? false)));
+  };
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)/g)].map((m) => m[1]);
+  day.app.tasks = [task('two', 's', 5), task('one', 's', 9, { reason: '**Two** lines:\n\n1. here', night: { did: 'outside', at: '' } }), task('u', 'u', 3)];
+  const rests: Partial<Chat> = { state: 'idle', step: null };
+
+  const html = card('s', { chat: rests });
+  expect(buttons(html)).toEqual(['Start', 'Dismiss', 'Look at it']);
+  for (const words of ['Suggests a task, 1 of 2', 'Task one', 'Two lines:', 'because its words came from outside this Mac.']) expect(html).toContain(words);
+  expect(card('s', { chat: rests, starting: 'one' })).toMatch(/disabled=""[^>]*>Starting…<.*disabled=""[^>]*>Dismiss</);
+
+  expect(card('u')).toContain('data-is="asks"');
+  for (const x of [{}, { folded: true }, { chat: { state: 'crashed' } }, { chat: { state: 'account_limit' } }, { chat: { state: 'stopped' } }] as const) expect(card('u', x)).not.toMatch(/Start<|Suggests/);
+  // Another chat holds the question whether he trusts the project, or its own task is ready to merge.
+  expect(card('s', { chat: { state: 'working', step: null, asksTrust: { since: '', first: false } } })).toBe('');
+  expect(card('s', { chat: rests, ready: 'one' })).not.toContain('Suggests');
 });

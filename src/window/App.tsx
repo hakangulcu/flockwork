@@ -642,12 +642,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }, [nowHere, waitsFor]);
   const goOn: GoOn = { waits: !!waitsFor && waitsFor === openChat, busy: taking, onWait: (on) => setWaitsFor(on ? openChat : null), onContinue: takeOver };
 
-  const startSuggested = (id: Id) => {
+  // opens: the side shows the task then. On the map he looks already at where its chats will come.
+  const startSuggested = (id: Id, opens = true) => {
     if (startingTasks.has(id)) return;
     setStartingTasks((x) => new Set([...x, id]));
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
-        if (NEXT) return openThing({ kind: 'task', id });
+        if (NEXT) return opens ? openThing({ kind: 'task', id }) : undefined;
         leaveSettings(() => {
           toMap();
           setSel('t:' + id);
@@ -1562,6 +1563,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onBeyond={(id) => toItsMap({ kind: 'chat', id })}
             onMessages={() => showLog(true)}
             acts={{ ...chatActs, ...taskActs }}
+            offers={{ starting: startingTasks, onStart: (id) => startSuggested(id, false), onDismiss: dismiss }}
             run={run}
             conn={conn}
             since={since}

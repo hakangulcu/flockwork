@@ -1,9 +1,10 @@
 // The new map as the app shows it: the painted one (wings), with what he can do on it by hand: the menus, and what stands on the
-// card of a task that is ready, moving and groups (useHands), and the tasks without a chat.
+// card of a task that is ready or suggested, moving and groups (useHands), and the tasks without a chat.
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import type { Id } from '../../../../shared/protocol';
+import type { Id, Task } from '../../../../shared/protocol';
 import type { Run } from '../../../components/chat';
+import { countOf } from '../../../counts';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { mergeAsks, readyTasks, type Merges } from '../../../home';
@@ -15,6 +16,7 @@ import { inShort, overChat } from '../over/Over';
 import { lastSaid, type OverActs } from '../over/state';
 import { Wings, type WingsHandle, type WingsProps } from '../wings';
 import { Loose } from './Loose';
+import { Offer, offersBy, type Offers } from './Offer';
 import { taskAsk } from '../../../trust';
 import { Ready } from './Ready';
 import { leadOf, menuOf, type MenuOf } from './menu';
@@ -24,6 +26,7 @@ import './hands.css';
 export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'children'> & {
   ref?: Ref<MapHandle>;
   acts: OverActs & TaskActs;
+  offers: Offers;
   run: Run;
   conn: Connection;
   since: string; // when he looked last
@@ -36,7 +39,32 @@ export interface MapHandle extends WingsHandle {
 }
 type At = MenuOf & { x: number; y: number; from: HTMLElement | null };
 
-export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
+export interface OnCard extends Pick<MapNextProps, 'acts' | 'offers' | 'run' | 'conn'> {
+  ready: ReadonlyMap<Id, Id>; // the task that is ready, by the chat that leads it
+  offered: ReadonlyMap<Id, readonly Task[]>; // by the chat that suggested them
+}
+// Its suggested tasks, where nothing else waits on its card: what asks him, failed or is ready comes first, and they never stand beside it.
+function offeredOn({ acts, ready, offered }: Pick<OnCard, 'acts' | 'ready' | 'offered'>, id: Id): readonly Task[] | undefined {
+  return ready.has(id) || acts.model.offline || acts.model.chat(id)?.asksTrust || overChat(acts, id) ? undefined : offered.get(id);
+}
+export function onCard(x: OnCard, id: Id, folded: boolean): ReactNode {
+  const { acts, offers, ready, run, conn } = x;
+  const { model } = acts;
+  const over = overChat(acts, id, folded);
+  if (folded) return over;
+  const t = model.task(ready.get(id) ?? null);
+  const all = offeredOn(x, id);
+  if (all) return <Offer key={all[0]!.id} all={all} name={model.chat(id)?.name ?? ''} offers={offers} onTask={acts.onPickTask} />;
+  if (!t) return over;
+  return (
+    <>
+      {over}
+      <Ready key={t.id} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
+    </>
+  );
+}
+
+export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
   const { model } = acts;
   const wings = useRef<WingsHandle>(null);
   const hands = useHands(model, map.project, run, wings, onUndoable);
@@ -54,18 +82,14 @@ export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoab
   });
   const ready = useMemo(() => new Map(now), [JSON.stringify(now)]); // eslint-disable-line react-hooks/exhaustive-deps
   const { arranged } = hands.props;
-  const keeps = useMemo(() => new Set([...ready.keys(), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, arranged]);
+  const offered = offersBy(countOf(model, map.project).tasks);
+  const suggest = [...offered.keys()].join();
+  const keeps = useMemo(() => new Set([...ready.keys(), ...suggest.split(','), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, suggest, arranged]);
 
-  const wants = (id: Id, folded: boolean): ReactNode => {
-    const over = overChat(acts, id, folded);
-    const t = model.task(ready.get(id) ?? null);
-    if (!t || folded) return over;
-    return (
-      <>
-        {over}
-        <Ready key={t.id} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
-      </>
-    );
+  const cards: OnCard = { acts, offers, ready, offered, run, conn };
+  const short = (id: Id) => {
+    const [t] = offeredOn(cards, id) ?? [];
+    return t ? `Suggests a task: ${t.name}` : inShort(acts, id);
   };
   const onMenu = (what: Thing, at: { x: number; y: number }, from: HTMLElement | null) => {
     const show = (m: MenuOf) => setMenu({ ...m, ...at, from });
@@ -83,7 +107,7 @@ export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoab
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={wants} wantsInShort={(id) => inShort(acts, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );
