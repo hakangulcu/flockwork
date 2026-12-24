@@ -18,7 +18,7 @@ import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
-import { demoMix, demoMixDoes } from './mix';
+import { DEMO_OUTPUT, demoMix, demoMixDoes } from './mix';
 import { toldOf } from './meanwhile-day';
 import { doneWith, sentWith } from './unheard-day';
 import { withSwarm } from './swarm';
@@ -508,11 +508,16 @@ export class DemoEngine implements Connection {
       case 'update_mix':
       case 'put_back_mix':
       case 'merge_mix':
+      case 'set_mix_command':
+      case 'start_mix':
+      case 'stop_mix':
       case 'remove_mix': {
         const mix = demoMixDoes(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now);
         this.emit({ type: 'mix', mix });
         return mix;
       }
+      case 'get_mix_output':
+        return { text: DEMO_OUTPUT };
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);

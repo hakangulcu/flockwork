@@ -11,6 +11,7 @@ export interface TrustAsk {
   name: string;
   key: string; // of a press: another project or another folder is another question
   question: string;
+  again?: string; // why the app asks once more
   folder: string; // whole, and with all signs that one cannot see
   does: string;
   holds: string; // for which chats
@@ -32,6 +33,8 @@ export function taskAsk(model: Model, project: Project | undefined): TrustAsk | 
   return askOf(project, n, `this task${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''}`);
 }
 
+export const OTHER_FOLDER = 'This is not the folder that you trusted, as far as the app can tell.';
+
 const waiting = (model: Model, projectId: Id): number => model.chats.filter((x) => x.projectId === projectId && x.asksTrust).length;
 
 function askOf(project: Project, n: number, those: string): TrustAsk {
@@ -39,8 +42,9 @@ function askOf(project: Project, n: number, those: string): TrustAsk {
   return {
     projectId: project.id,
     name,
-    key: `trust:${project.id}:${project.repoPath}`,
+    key: `trust:${project.id}:${project.repoPath}${project.otherFolder ? ':again' : ''}`,
     question: `Trust the project ${name}?`,
+    ...(project.otherFolder ? { again: OTHER_FOLDER } : {}),
     folder: literal(shown(project.repoPath)),
     does: 'If you do, files in this folder can run code without asking you.',
     holds: `One answer for ${those} and all later ones of this project.`,

@@ -54,6 +54,11 @@ describe('the material', () => {
 
     const long = materialOf({ title: 'Refunds', reports, told: [...told.slice(0, 5), word('x'.repeat(9_000), 6), word('y'.repeat(9_000), 8), word('Done, but a refund can fail.', 9)], pull: null })!.text;
     expect(['Early.', 'I look at it.', 'Now the diff.', 'xxx', 'yyy', 'Done, but'].map((t) => long.includes(t))).toEqual([true, true, true, false, true, true]);
+
+    // What he was told last is always in it, also when the first words after the reports fill the room.
+    const [many, notes] = [[1, 2, 3, 4, 5].map((n) => report(`Part ${n}`, n * 10)), [1, 2, 3, 4, 5].flatMap((n) => [1, 2, 3].map((k) => word('n'.repeat(962), n * 10 + k)))];
+    expect(materialOf({ title: 'Refunds', reports: many, told: [...notes, word('No. It can still run twice.', 60)], pull: null })!.text).toContain('No. It can still run twice.');
+    expect(materialOf({ title: 'Refunds', reports: many, told: [...notes, word('m'.repeat(5_000), 60)], pull: null })!.text).toContain('mmm');
   });
 
   it('lets no text end its part, leaves the oldest of too many reports out, and gives up when the newest has no room', () => {
@@ -366,6 +371,22 @@ describe('in the engine', () => {
     expect(questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).toMatch(/A refund may still run twice, know that\.\n\n.*Decide whether that may go in/);
   });
 
+  it('counts what another chat showed him as told, also when its answer says it too, but not the words of that answer', async () => {
+    await team();
+    const ASKS = 'A refund can run twice. Merge anyway?';
+    await round(`Built. ${ASKS}`, 'It works.');
+    await until('answered');
+    expect(questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).not.toContain(ASKS);
+    const coder = h.scripts.get('Coder')!;
+    h.scripts.set('Coder', (p: string, ctx: TurnContext) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'n', name: 'mcp__orchestrator__need_user', input: { what: ASKS }, subagentOf: null } });
+      return coder(p, ctx);
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build it' });
+    await h.waitFor(() => questions.length === 2, 'the second question');
+    expect(questions[1]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).toMatch(/Coder: A refund can run twice\. Merge anyway\?/);
+  });
+
   it('sees a wall that goes up or down after it looked, and then asks', async () => {
     await team({ lead: 'Claude Work', coder: 'Claude Personal' });
     h.engine['unheard']['deps'].pullWords = async () => ({ title: 'Refunds', text: 'Words of the pull request.' });
@@ -385,7 +406,14 @@ describe('in the engine', () => {
     await window({ type: 'send', chatId: h.chat('Lead').id, text: 'Is it safe?' });
     await h.waitFor(() => h.turns.at(-1)!.chat === 'Lead' && h.turns.at(-1)!.result, 'its answer');
     await until('not', 'none');
-    expect(questions).toHaveLength(1);
+    // Up and down again: what was answered stands, and what was asked is not asked again.
+    await window({ type: 'set_chats_cross_account', on: true });
+    await h.waitFor(() => questions.length === 2 && unheard()!.state === 'answered', 'the second answer');
+    await window({ type: 'set_chats_cross_account', on: false });
+    await until('not', 'none');
+    await window({ type: 'set_chats_cross_account', on: true });
+    await until('answered');
+    expect(questions).toHaveLength(2);
   });
 
   it('knows that an agent had text from outside when it reported, whatever the user wrote since, and marks a message with its words', async () => {
@@ -416,6 +444,15 @@ describe('in the engine', () => {
     expect(unheard()!.answer!.findings.map((f) => [f.text, f.outside])).toEqual([[BOTH[2], undefined], [BOTH[1], { what: expect.stringContaining('web') }]]);
     await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Agents wrote: “${BOTH[2]}” and “${BOTH[1]}”` });
     await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.to === h.chat('Coder').id && m.readOutside), 'the mark');
+    // Also when an answer without the finding came before he sent it.
+    const [clean, marked] = unheard()!.answer!.findings;
+    for (const f of [clean!, marked!]) delete f.did;
+    gives = () => ({ text: answer(), usage });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'And now?' });
+    await h.waitFor(() => unheard()!.answer!.findings.length === 0, 'an answer without them');
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: `Once more: “${BOTH[1]}”` });
+    await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.text.startsWith('Once more') && m.readOutside), 'the mark again');
+    expect(JSON.stringify(h.engine.snapshot().tasks)).not.toContain(BOTH[1]); // the window does not get those
   });
 
   it('says that the lead told him something since the answer, also when nothing may be asked', async () => {
@@ -431,6 +468,15 @@ describe('in the engine', () => {
     await window({ type: 'set_unheard', on: true });
     await until('answered');
     expect([questions.length, unheard()!.toldSince]).toEqual([2, null]);
+
+    // Also while the coder is at work already: nothing is asked then.
+    let ends = () => {};
+    h.scripts.set('Coder', () => new Promise<string>((r) => (ends = () => r('ok'))));
+    h.scripts.set('Lead', async (_p: string, ctx: TurnContext) => (ctx.emit(text('Know this: it can run twice.')), await ctx.call('tell', { chat: 'Coder', message: 'Mend it' }), 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'And?' });
+    await h.waitFor(() => unheard()!.toldSince, 'that he was told');
+    expect([h.chat('Coder').state, unheard()!.state, questions.length]).toEqual(['working', 'answered', 2]);
+    ends();
   });
 
   it('asks no other task on an account whose limit a question met, until it resets', async () => {
@@ -481,7 +527,9 @@ describe('in the engine', () => {
       await h.close(true);
       await begin(h.dataDir);
     };
+    shift = -3_600_000; // the clock was moved back
     await old();
+    shift = 0;
     const nothing = async () => {
       h.engine['unheard'].soon(taskId);
       await until('not', 'before');
@@ -527,12 +575,14 @@ describe('in the engine', () => {
   it('leaves the report of an account out that the lead may not see, and counts it; the text of a pull request then too', async () => {
     await team();
     await open('Private', { parentId: h.chat('Lead').id }, 'Claude Personal');
-    h.engine['unheard']['deps'].pullWords = async () => ({ title: 'Refunds', text: 'Perhaps the secret chat wrote it.' });
+    h.engine['unheard']['deps'].pullWords = async () => {
+      await window({ type: 'set_chats_cross_account', on: false }); // while GitHub is asked
+      return { title: 'Refunds', text: 'Perhaps the secret chat wrote it.' };
+    };
     h.scripts.set('Private', (_p: string, ctx: TurnContext) => (ctx.emit(text('The secret of the other account.')), 'The secret of the other account.'));
     h.scripts.set('Lead', async (_p: string, ctx: TurnContext) => (await ctx.call('ask', { chat: 'Private', message: 'Look' }), ctx.emit(text('I asked.')), 'ok'));
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Go' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Lead' && t.result), 'the first turn');
-    await window({ type: 'set_chats_cross_account', on: false });
     await round(WARNS, 'It works.');
     await until('answered');
     expect(questions.map((q) => q.text.includes('secret'))).toEqual([false]);

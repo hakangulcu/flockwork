@@ -221,7 +221,7 @@ import { SameWorkWatch } from './overlap.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
 import { UnheardLook } from './unheard.js';
-import { folderTrust, leftLog, reaches, tooWide, trustText, trusts } from './trust.js';
+import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
 import {
@@ -252,6 +252,7 @@ import {
 } from './worktrees.js';
 
 export const MCP_SERVER_NAME = 'orchestrator';
+const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
@@ -720,7 +721,7 @@ export class Engine {
     };
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     closeToOthers(this.worktreesDir);
-    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => reaches(p, folder, this.home)));
+    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => (this.lookAtFolder(p), reaches(p, folder, this.home))));
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
@@ -1047,7 +1048,12 @@ export class Engine {
         this.making.add(project.id);
         return this.inTrusted(project, () => this.endLook().then(run)).finally(() => this.making.delete(project.id));
       },
+      remember: (projectId, pid, runs) => void this.rememberPid(`${OF_MIX}${projectId}`, pid, runs),
+      forget: (pid) => this.forgetPid(pid),
+      on: (id) => this.rulesFor(id, null).switches,
+      trusts: (project) => trusts(project),
       emit: (mix) => this.emit({ type: 'mix', mix }),
+      gone: (projectId) => this.emit({ type: 'mix_off', projectId }),
       log: (line) => this.log(line),
     });
     this.sameWork = new SameWorkWatch(
@@ -1293,6 +1299,7 @@ export class Engine {
       }
     }
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, this.sized(p));
+    for (const p of this.projects.values()) this.dropOldTrust(p);
     const { unreadable } = this.store; // what belongs to one of these is out of sight with it, and is not written
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
@@ -1309,6 +1316,13 @@ export class Engine {
       top.parentId = null;
     }
     this.chatsComeBack(stored);
+    // The app ended while a chat went on here (takeOver): its project is the user's too, else he could not answer for it.
+    for (const { found, removedAt, projectId } of stored) {
+      const project = this.projects.get(projectId);
+      if (found || removedAt || !project?.found) continue;
+      project.found = false;
+      this.store.putProject(project);
+    }
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
     const cutByEnd: Chat[] = [];
     for (const chat of stored) {
@@ -1393,7 +1407,10 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    const left = this.store.listProcesses();
+    const [left, ofMixes] = [false, true].map((mix) => this.store.listProcesses().filter((p) => p.chatId.startsWith(OF_MIX) === mix)) as [ChatPid[], ChatPid[]];
+    for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
+    // One that was turned off while its folder was on its way out when the last engine ended.
+    for (const p of this.projects.values()) this.switchesOff(p);
     this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
@@ -2878,11 +2895,14 @@ export class Engine {
     return project;
   }
 
-  private setTrust(project: Project, on: boolean): void {
-    if (on) project.trusted = { at: this.iso(), folder: real(project.repoPath) };
+  private setTrust(project: Project, on: boolean, other = false): void {
+    if (on) project.trusted = trustNow(project.repoPath, this.iso());
     else delete project.trusted;
+    if (other) project.otherFolder = true;
+    else delete project.otherFolder;
     this.store.putProject(project);
-    this.log(`project ${short(project.id)} is ${on ? 'trusted: the user said so' : 'trusted no more'}`);
+    this.log(`project ${short(project.id)} is ${on ? 'trusted: the user said so' : `trusted no more${other ? ': another folder is at its path' : ''}`}`);
+    if (!on) void this.mixes.halt(project.id, 'The project is not trusted any more.').catch((err: unknown) => this.log(`ending what runs in the Switches folder failed: ${appError(err)}`));
     this.emit({ type: 'project', project: { ...project } });
     for (const chat of this.chats.values()) {
       const r = this.runtimes.get(chat.id);
@@ -2945,9 +2965,14 @@ export class Engine {
     return run().finally(over);
   }
 
-  // Its folder leads elsewhere now: his trust was in what stood there before. So the window asks him again.
+  // Its folder leads elsewhere now, or is another one: his trust was in what stood there before. So the window asks him again.
   private dropOldTrust(project: Project): void {
-    if (project.trusted && !trusts(project)) this.setTrust(project, false);
+    this.lookAtFolder(project);
+    if (project.trusted && !trusts(project)) this.setTrust(project, false, true);
+  }
+
+  private lookAtFolder(project: Project): void {
+    if (sawFolder(project)) this.store.putProject(project);
   }
 
   private assertTrusted(project: Project): void {
@@ -2955,17 +2980,24 @@ export class Engine {
     if (!trusts(project)) throw new Error(`The project "${project.name}" is not trusted yet, so git may not work in it.`);
   }
 
-  // Without a screen no CLI asks whether its folder is trusted: it reads what is there, and runs it. So the app asks first, with
-  // the question and at the places of the chats on a screen, and setTrust starts the chat.
+  // Without a screen no CLI asks whether its folder is trusted: it reads what is there, and runs it. On one not each does
+  // (cliAsks). So the app asks first, with the question and at the places of the chats whose CLI asks, and setTrust starts the chat.
   private assertMayStart(chat: Chat, account: Account): void {
     this.assertNoMix(chat.cwd);
     const project = this.projects.get(chat.projectId);
-    if (!project || startsOnScreen(this.ownScreen, account.provider, chat, project)) return;
-    this.dropOldTrust(project);
+    if (!project) return;
+    this.dropOldTrust(project); // first: a CLI goes by the path, and would not see that another folder stands there
+    const onScreen = startsOnScreen(this.ownScreen, account.provider, chat, project);
+    if (onScreen && !project.otherFolder && cliAsks(account.provider, project)) return;
     if (!trusts(project)) throw new NotTrusted();
-    if (reaches(project, chat.cwd, this.home)) return;
+    if (onScreen || reaches(project, chat.cwd, this.home)) return;
     if (real(chat.cwd) === real(project.repoPath)) throw new Error(`the folder of "${project.name}" lies in another repository, which your trust in the project does not reach. Add the folder of that repository as a project, and go on with the chat there.`);
     throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
+  }
+
+  // Where the user turned Switches off, what is left of it goes, or is shown.
+  private switchesOff(project: Project): void {
+    if (!this.rulesFor(project.id, null).switches) void this.mixes.turned(project).catch((err: unknown) => this.log(`turning Switches off failed: ${appError(err)}`));
   }
 
   private assertNoMix(cwd: string): void {
@@ -2975,7 +3007,7 @@ export class Engine {
   private asksFirst(chat: Chat, r: Runtime): void {
     r.starting = false;
     r.startPromise = null;
-    if (!chat.asksTrust) this.log(`${this.who(chat.id, chat)} waits until project ${short(chat.projectId)} is trusted: its CLI has no screen to ask on`);
+    if (!chat.asksTrust) this.log(`${this.who(chat.id, chat)} waits until project ${short(chat.projectId)} is trusted: its CLI would not ask`);
     chat.state = 'starting';
     this.setWaits(chat, r, { type: 'waits', why: null, trust: { of: 'project' } });
   }
@@ -9323,6 +9355,7 @@ export class Engine {
     if (landing) this.assertNotFinishing(landing); // throws
     const mix = this.mixes.leave(project);
     delete project.trusted; // added again, he is asked again
+    delete project.otherFolder;
     project.removedAt = this.iso(); // saved first: whatever happens next, nothing in it starts again
     this.store.putProject(project);
     const chats = [...this.chats.values()].filter((c) => c.projectId === project.id);
@@ -9380,6 +9413,7 @@ export class Engine {
     this.emit({ type: 'snapshot', state: this.snapshot() });
     for (const c of chats) this.words.catchUp(c);
     for (const c of chats) if (c.openElsewhere) this.outside.watch(c, { catchUp: true });
+    this.switchesOff(project); // its folder may have stayed
     return project;
   }
 
@@ -9964,6 +9998,10 @@ export class Engine {
       case 'update_mix':
       case 'put_back_mix':
       case 'merge_mix':
+      case 'set_mix_command':
+      case 'start_mix':
+      case 'stop_mix':
+      case 'get_mix_output':
       case 'remove_mix':
         // `flockwork` comes without a window, and a chat has its tools only.
         if (!from) throw new Error('Only the user can do that, in the window.');
@@ -10372,6 +10410,7 @@ export class Engine {
           mayPublish: cmd.rules.mayPublish ?? null,
           localFirst: typeof cmd.rules.localFirst === 'boolean' ? cmd.rules.localFirst : null,
           askOutside: typeof cmd.rules.askOutside === 'boolean' ? cmd.rules.askOutside : null,
+          switches: cmd.rules.scope.level === 'task' ? null : cmd.rules.switches === undefined ? (prev?.switches ?? null) : cmd.rules.switches, // an older window does not know it
           handover,
         };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
@@ -10382,9 +10421,11 @@ export class Engine {
         const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
         const inScope = (c: Chat) => scope.level === 'app' || (scope.level === 'project' ? c.projectId === scope.projectId : c.taskId === scope.taskId);
         const before = [...this.chats.values()].filter(inScope).map((chat) => ({ chat, most: effortFor(chat) }));
+        const on = new Map([...this.projects.values()].map((p) => [p, this.rulesFor(p.id, null).switches]));
         this.rules.set(key, rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
+        for (const [p, was] of on) if (this.rulesFor(p.id, null).switches !== was) void this.mixes.turned(p).catch((err: unknown) => this.log(`turning Switches ${was ? 'off' : 'on'} failed: ${appError(err)}`));
         // What waits for the user only because of this rule goes out when it is off.
         for (const x of this.runtimes.values()) for (const [id, p] of [...x.pairs]) if (p.tool === OUTSIDE_WORK && !this.asksOutside(p.from, this.chats.get(p.to))) this.answerPair(x, id, true, false);
         for (const { chat, most: was } of before) {

@@ -13,11 +13,12 @@ import './trust.css';
 // acts: the class of the row of buttons there. onLook: to the chat; not where its own screen stands beside it. onCancel: of a dialog.
 export function Trust({ ask, acts, more, onTrust, onLook, onCancel }: { ask: TrustAsk; acts: string; more?: string; onTrust(): void; onLook?(): void; onCancel?(): void }) {
   // He gives it only for what he can read whole.
-  const [words, cut] = useCut<HTMLDivElement>([ask.question, ask.folder, ask.holds, more].join('\n'));
+  const [words, cut] = useCut<HTMLDivElement>([ask.question, ask.again, ask.folder, ask.holds, more].join('\n'));
   return (
     <>
       <div className="trust" ref={words}>
         <h3>{ask.question}</h3>
+        {ask.again && <p>{ask.again}</p>}
         <p data-small="">{ask.folder}</p>
         <p>{ask.does}</p>
         <p data-small="">{ask.holds}</p>

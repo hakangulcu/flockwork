@@ -1303,6 +1303,48 @@ it('goes on here with a closed chat: the same session, now a chat of the app in 
   expect(h.chat('Plan the week')).toMatchObject({ id, projectId });
 });
 
+it.each([false, true])('a chat that goes on here from a folder without git asks for his trust first, and one press sends what he wrote (in a copy: %s)', async (copy) => {
+  const notes = folder('notes');
+  session('s-1', notes, 'Plan the week');
+  const cli = await open('s-1', notes);
+  await start();
+  await h.waitFor(() => h.chat('Plan the week'), 'the chat');
+  const { id, projectId } = h.chat('Plan the week');
+  if (!copy) cli.close();
+  if (!copy) await h.waitFor(() => h.chat('Plan the week').closedAt, 'closed');
+  const over = () => h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id, copy });
+  const asked = () => h.waitFor(() => h.chat('Plan the week').asksTrust, 'the question');
+
+  // It fails half way: the app only shows the chat, as before, and asks nothing.
+  const { store } = h.engine as unknown as { store: Store };
+  const lost = vi.spyOn(store, copy ? 'putHandoff' : 'dropHandoff').mockImplementation(() => {
+    throw new Error('the disk is full');
+  });
+  await expect(over()).rejects.toThrow('the disk is full');
+  lost.mockRestore();
+  expect([h.chat('Plan the week').found, projectOf('Plan the week')!.found, h.chat('Plan the week').asksTrust]).toEqual(['terminal', true, undefined]);
+
+  const onlyShown: unknown[] = []; // was its project that, each time the question stood?
+  h.engine.onEvent((e) => void (e.type === 'chat' && e.chat.asksTrust && onlyShown.push(projectOf('Plan the week')!.found)));
+  await over();
+  await h.cmd({ type: 'send', chatId: id, text: 'And the weekend' });
+  await asked();
+  expect(new Set(onlyShown)).toEqual(new Set([false]));
+  // The app ends after it kept the chat, and before it kept that the project is the user's now.
+  await h.close(true);
+  const kept = new Store(h.dataDir);
+  kept.putProject({ ...kept.listProjects().find((p) => p.id === projectId)!, found: true });
+  kept.close();
+  await start();
+  await asked();
+  expect([projectOf('Plan the week')!.found, h.claude.started]).toEqual([false, []]);
+
+  await h.trust(projectId);
+  await h.waitFor(() => h.turns.length, 'its turn');
+  expect(h.claude.started).toMatchObject([{ options: { resumeSessionId: 's-1', cwd: notes, ...(copy ? { forkSession: true } : {}) } }]);
+  expect(h.turns.map((t) => t.prompt)).toEqual([expect.stringContaining('And the weekend')]);
+});
+
 it('goes on in a copy of a chat that is still open, in the task it stands in and in its own folder', async () => {
   await start();
   const { taskId } = await h.setup({ Alpha: 'Claude Work' }, { task: true });

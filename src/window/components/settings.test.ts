@@ -24,8 +24,8 @@ function settingsOfTheTypes(): string[] {
   };
   const command = (name: string, not: string[]) => [...new RegExp(`type: '${name}';([^}]*)`).exec(src)![1]!.matchAll(/(\w+)\??:/g)].map((m) => m[1]!).filter((x) => !not.includes(x));
   // What the user sets for the whole app at once: every "set" command that is not about one chat. Night mode is no setting: its
-  // switch stands in the menu at the top right.
-  const whole = [...src.matchAll(/type: '(set_\w+)';([^}]*)/g)].filter((m) => !m[2]!.includes('chatId') && !['set_rules', 'set_night_mode'].includes(m[1]!)).map((m) => m[1]!);
+  // switch stands in the menu at the top right. How a project's product starts is said on the page where it runs.
+  const whole = [...src.matchAll(/type: '(set_\w+)';([^}]*)/g)].filter((m) => !m[2]!.includes('chatId') && !['set_rules', 'set_night_mode', 'set_mix_command'].includes(m[1]!)).map((m) => m[1]!);
   return [
     ...fields('RuleSet', ['scope']),
     ...whole,

@@ -14,6 +14,7 @@ import { Progress, progressOf, type Kept, type Stall } from './progress.js';
 import type { Store } from './store.js';
 import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Mark, type UseRow } from './use.js';
+import { lookInto } from './within-reach.js';
 import { git } from './worktrees.js';
 
 const SEND_MS = 3_000;
@@ -539,7 +540,7 @@ async function headOf(folder: string): Promise<Kept | null> {
 export async function lastChange(folder: string): Promise<Kept | null> {
   const [head, status] = await Promise.all([
     headOf(folder),
-    git(folder, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']),
+    lookInto(folder, {}).then((look) => look(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'])),
   ]);
   if (!status.ok) throw new Error('git does not say');
   let last = head;
