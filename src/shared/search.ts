@@ -51,6 +51,7 @@ export interface Line {
 
 // What the app and the CLIs put around a message of another chat.
 const FRAMES = /^\[(?:[^\n]*From chat "|Output of the local model |End of output )[^\n]*(?:\n|$)/gm;
+export const withoutFrame = (text: string): string => text.replace(FRAMES, '');
 // What a file gets is not what was said or done, and it is long.
 const CONTENT = /^(content|new_?string|old_?string|new_source|edits|todos|CodeContent|ReplacementContent|TargetContent|ReplacementChunks)$/i;
 
@@ -68,7 +69,7 @@ export function lineOf(item: TranscriptItem): Line | null {
   };
   switch (item.type) {
     case 'user_text':
-      return line(item.from, item.from === 'user' ? ownWords(item.text) : item.text.replace(FRAMES, ''));
+      return line(item.from, item.from === 'user' ? ownWords(item.text) : withoutFrame(item.text));
     case 'assistant_text':
       return line(null, item.text);
     case 'tool_call':
