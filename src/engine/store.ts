@@ -421,6 +421,10 @@ export class Store {
     this.every('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
+  dropSetting(key: string): void {
+    this.every('DELETE FROM settings WHERE key = ?').run(key);
+  }
+
   settingsFrom(prefix: string): { key: string; value: string }[] {
     return (this.db.prepare('SELECT key, value FROM settings WHERE key >= ? AND key < ?').all(prefix, `${prefix}\uffff`) as Row[]).map((r) => ({ key: String(r.key), value: String(r.value) }));
   }
@@ -475,7 +479,7 @@ export class Store {
   }
 
   putChat(chat: Chat): void {
-    const { agents: _, agentsFrom: _from, agentsMore: _more, ...kept } = chat; // ended-agents.ts keeps those that ended
+    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, ...kept } = chat; // ended-agents.ts keeps those that ended
     this.every('INSERT INTO chats (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(chat.id, JSON.stringify(kept));
   }
 
@@ -488,6 +492,19 @@ export class Store {
       this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
+    });
+  }
+
+  // A chat and a task that were being made and are not to be (both.ts).
+  forgetMade(chatId: Id, taskId: Id): void {
+    this.atomic(() => {
+      if (chatId) {
+        this.deleteChat(chatId);
+        this.dropHandoff(chatId);
+        this.dropSetting(AHEAD + chatId);
+        this.db.prepare('DELETE FROM told_rules WHERE chat_id = ?').run(chatId);
+      }
+      this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
     });
   }
 

@@ -133,6 +133,7 @@ import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
+import { usedUp } from '../shared/says.js';
 import { FROM_OUTSIDE, buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit, type Refusal } from './limits.js';
@@ -218,6 +219,7 @@ import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
 import { UnheardLook } from './unheard.js';
@@ -508,6 +510,8 @@ export interface EngineOptions {
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   onlyChatsBelow?: string; // the real test: of the chats outside the app only those that work below this folder (only-chats-below.ts)
   home?: string; // where repositories are looked for; default the user's home folder
+  bothStartMs?: number; // how long the copy of a chat may take to begin (both.ts)
+  bothQuietMs?: number; // how long one without a screen has to run when it says nothing by itself
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
   addAccountEntry?: (entry: AccountEntry) => void; // writes a newly added account to accounts.json
@@ -675,6 +679,7 @@ export class Engine {
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
   private readonly mixes: Mixes;
+  private readonly both: Both;
   private readonly meanwhile: MeanwhileWatch | null;
   private readonly unheard: UnheardLook;
   private readonly search: ChatSearcher;
@@ -1038,7 +1043,7 @@ export class Engine {
       signal: this.quitting.signal,
       now: () => this.iso(),
       project: (id) => this.projects.get(id),
-      tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch),
+      tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch && !this.both.hides(t.id)),
       busy: (task) => this.coderBusy(task) ?? (this.setups.has(task.id) ? 'its setup command still runs' : null),
       chatName: (id) => plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'),
       look: (task) => this.lookAtMerge(task),
@@ -1056,6 +1061,46 @@ export class Engine {
       gone: (projectId) => this.emit({ type: 'mix_off', projectId }),
       log: (line) => this.log(line),
     });
+    this.both = new Both({
+      store: this.store,
+      home: this.home,
+      root: this.worktreesDir,
+      signal: this.quitting.signal,
+      startMs: options.bothStartMs,
+      quietMs: options.bothQuietMs,
+      now: () => this.iso(),
+      log: (line) => this.log(line),
+      chat: (id) => this.chats.get(id),
+      task: (id) => this.tasks.get(id),
+      tasks: () => this.tasks.values(),
+      project: (id) => this.projects.get(id),
+      asks: (chatId) => {
+        const [first] = this.runtimes.get(chatId)?.userQuestions ?? [];
+        return first ? { requestId: first[0], questions: first[1] } : null;
+      },
+      around: (chat, task) => this.aroundQuestion(chat, task),
+      closing: () => this.closing,
+      trusted: (project, run) => this.inTrusted(project, run),
+      inRepo: (project, run) => {
+        this.making.add(project.id);
+        return this.inTrusted(project, () => this.endLook().then(run)).finally(() => this.making.delete(project.id));
+      },
+      remember: (id, pid, runs) => void this.rememberPid(id, pid, runs),
+      forget: (pid) => this.forgetPid(pid),
+      newTask: (project, name, { baseBranch, groupId, merged, toldMerge }) => ({ ...this.taskRecord(project, name, baseBranch, 'open', null, null), ...(groupId ? { groupId } : {}), ...(merged ? { merged } : {}), ...(toldMerge ? { toldMerge } : {}) }),
+      startCopy: (first, task, id, name, fork) => this.startCopy(first, task, id, name, fork),
+      begun: (chatId) => this.copyBegun(chatId),
+      dropCopy: (chatId, taskId) => this.dropCopy(chatId, taskId),
+      answer: (chat, requestId, answers, text) => this.answerUserQuestion(chat, this.runtime(chat.id), requestId, answers, text),
+      tell: (chat, message, text) => void this.deliver(chat, { text, from: 'user', waiter: null, messageId: message.id, byApp: true }),
+      arrived: (chat) => this.words.catchUp(chat),
+      taskLog: (task, level, text) => this.taskLog(task, level, text),
+      saveTask: (task) => this.saveTask(task),
+      saveChat: (chat) => this.saveChat(chat),
+      saveMessage: (message) => void this.saveMessage(message),
+      emit: (event) => this.emit(event),
+    });
+    this.onEvent((e) => this.both.hears(e));
     this.sameWork = new SameWorkWatch(
       {
         store: this.store,
@@ -1298,6 +1343,7 @@ export class Engine {
         this.log(`sharing recovery failed for ${acc.id} (${acc.provider}): ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    const unborn = Both.forget(this.store);
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, this.sized(p));
     for (const p of this.projects.values()) this.dropOldTrust(p);
     const { unreadable } = this.store; // what belongs to one of these is out of sight with it, and is not written
@@ -1407,7 +1453,9 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    const [left, ofMixes] = [false, true].map((mix) => this.store.listProcesses().filter((p) => p.chatId.startsWith(OF_MIX) === mix)) as [ChatPid[], ChatPid[]];
+    const [left, ofMixes, ofBoth]: [ChatPid[], ChatPid[], ChatPid[]] = [[], [], []];
+    for (const p of this.store.listProcesses()) (p.chatId.startsWith(OF_MIX) ? ofMixes : p.chatId.startsWith(OF_BOTH) || unborn.has(p.chatId) ? ofBoth : left).push(p);
+    this.both.start(Promise.all(ofBoth.map((p) => this.endLeftover(p))));
     for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
     // One that was turned off while its folder was on its way out when the last engine ended.
     for (const p of this.projects.values()) this.switchesOff(p);
@@ -1574,7 +1622,17 @@ export class Engine {
     this.emitNow({ type: 'commands', chatId: chat.id, commands });
   }
 
+  // Of a chat or a task that is only being made nothing goes out (both.ts).
+  private isHidden(event: EngineEvent): boolean {
+    if (event.type === 'chat') return this.both.hides(event.chat.id);
+    if (event.type === 'task') return this.both.hides(event.task.id);
+    if (event.type === 'transcript') return this.both.hides(event.event.chatId);
+    if (event.type === 'live') return this.both.hides(event.live.chatId);
+    return 'chatId' in event && this.both.hides(event.chatId);
+  }
+
   private emitNow(event: EngineEvent): void {
+    if (this.both && this.isHidden(event)) return;
     for (const l of this.listeners) {
       try {
         l(event);
@@ -1767,7 +1825,7 @@ export class Engine {
   private visiblePeer(viewerAccountId: Id, peer: Chat | Id | null | undefined): Chat | undefined {
     if (!peer) return undefined;
     const chat = typeof peer === 'string' ? (this.chats.get(peer) ?? this.removed.get(peer)) : peer;
-    if (!chat) return undefined;
+    if (!chat || this.both.hides(chat.id)) return undefined;
     return this.wallBetween(viewerAccountId, chat) ? undefined : chat;
   }
 
@@ -2457,8 +2515,8 @@ export class Engine {
       removedAccounts: [...this.removedAccounts.values()],
       limits: this.allLimits(),
       projects: [...this.projects.values()],
-      tasks: [...this.tasks.values()],
-      chats: [...this.chats.values()],
+      tasks: [...this.tasks.values()].filter((t) => !this.both.hides(t.id)),
+      chats: [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
       // A found one whose project the user removed only names old messages: the window lists the others as closed.
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages,
@@ -2505,6 +2563,7 @@ export class Engine {
     this.links.shutdown();
     const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown()]);
     this.lostEnds.shutdown();
+    const both = this.within(this.both.shutdown(), 2 * this.stopTimeoutMs); // before the CLIs: it ends that of a copy itself
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
     this.policy.stop();
@@ -2514,6 +2573,7 @@ export class Engine {
     const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown(), recordEnds(this.store)]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
+        if (this.both.hides(id)) return;
         // Open asks keep their status: the next start fails them and leaves their askers a note.
         for (const rec of r.outgoing) {
           rec.done = true;
@@ -2539,7 +2599,7 @@ export class Engine {
         await Promise.all([this.within(r.killed), proc && this.end(id, proc)]);
       }),
     );
-    await Promise.all([setupsStopped, looked]);
+    await Promise.all([setupsStopped, looked, both]);
     this.gitUnguarded();
   }
 
@@ -2657,8 +2717,8 @@ export class Engine {
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
     const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
-    const { waitsFor: _now, pullNews: _said, meanwhile: _others, ...kept } = task;
-    this.store.putTask(kept);
+    const { waitsFor: _now, pullNews: _said, meanwhile: _others, pair, ...kept } = task;
+    this.store.putTask({ ...kept, ...(pair ? { pair: { ...pair, changed: undefined } } : {}) });
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
     if (left) this.saveMap(project);
   }
@@ -3589,7 +3649,7 @@ export class Engine {
       case 'request_closed': {
         if (r.userQuestions.delete(event.requestId)) {
           if (event.answer) this.userSpoke(chat, r);
-          this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || 'Closed on its screen.' });
+          this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || CLOSED_THERE });
         }
         if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId, ...(event.allow === undefined ? {} : { allow: event.allow }) });
         this.afterAnswer(chat, r);
@@ -4311,7 +4371,7 @@ export class Engine {
     for (const requestId of r.userQuestions.keys()) {
       if (stays?.includes(requestId)) continue;
       r.userQuestions.delete(requestId);
-      if (!stays && chatId) this.transcript(chatId, { type: 'question_answered', requestId, text: 'Closed: the chat waits for no answer any more.' });
+      if (!stays && chatId) this.transcript(chatId, { type: 'question_answered', requestId, text: CLOSED });
     }
   }
 
@@ -4401,6 +4461,90 @@ export class Engine {
     if (answers || note) this.userSpoke(chat, r);
     this.transcript(chat.id, { type: 'question_answered', requestId, text });
     this.afterAnswer(chat, r);
+  }
+
+  /* ---------- both answers of a question (both.ts) ---------- */
+
+  // What stands around a question: out of memory only, as it is asked with each change.
+  private aroundQuestion(chat: Chat, task: Task | undefined): Around {
+    const account = this.accounts.get(chat.accountId);
+    const r = this.runtime(chat.id);
+    const n = r.agents.working;
+    const helper = n === 1 ? chat.agents?.find((a) => a.state === 'working')?.name : undefined;
+    const beside = [...r.calls.keys()].filter((id) => !['AskUserQuestion', undefined].includes(r.toolNames.get(id)));
+    const closed = account && (this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider] ?? (this.policy.broken || this.policy.refusal(chat) || accountRefusal(this.rulesOf(chat), account)));
+    const full = this.readings.accountFull(chat.accountId);
+    const model = full.full ? full : this.readings.modelFull(chat.accountId, chat.model);
+    const cannot = account && this.cannotRun(account);
+    return {
+      account,
+      agents: n ? (helper ? `Its agent "${plainName(helper)}" is still at work.` : n === 1 ? 'One of its agents is still at work.' : `${n} of its agents are still at work.`) : beside.length ? 'Something else that it runs is not done yet.' : null,
+      busy: task ? this.busyBeside(chat, task) : null,
+      cannot: cannot ? { says: cannot } : model.full ? { says: `${full.full ? account!.name : `${modelLimitLabel(chat.model)} on ${account!.name}`} is ${usedUp(model.resetsAt ? this.clock(model.resetsAt) : '')}.`, until: model.resetsAt } : null,
+      refused: closed || null,
+    };
+  }
+
+  // Who else can write in the task's folder now, or waits for nobody but goes on by itself. One that waits for a chat, as the lead
+  // does for this one, writes nothing.
+  private busyBeside(chat: Chat, task: Task): string | null {
+    const setup = this.setups.get(task.id);
+    if (setup) return 'The setup command of this task still runs.';
+    if (this.landing.has(task.id) || this.checking.has(task.id) || this.finishing.has(task.id)) return 'This task is being merged, pushed or finished.';
+    const dir = task.worktreePath!;
+    for (const c of this.chats.values()) {
+      if (c.taskId !== task.id && !inside(c.cwd, dir)) continue;
+      if (c.shell) return 'Your own command still runs in this task.';
+      if (c === chat) continue;
+      const r = this.runtimes.get(c.id);
+      const works = c.openElsewhere || c.found ? c.state === 'working' : !!r && (r.agents.working > 0 || r.aside || r.starting || r.interrupting || !!c.stopping || (r.inTurn && c.state !== 'waiting_for_chat'));
+      if (works) return `"${plainName(c.name)}" is still at work in this task.`;
+    }
+    return null;
+  }
+
+  // The copy as it stands until both have their answer: no word went to it, and nobody hears of it. What the user allowed the first
+  // one alone (givesWorkTo, givesOutsideTo, its open requests) is not its.
+  private startCopy(first: Chat, task: Task, id: Id, name: string, fork: ForkHandoff): void {
+    this.tasks.set(task.id, task);
+    this.knownNested.set(task.id, []);
+    const { accountId, projectId, model, effort, effortByUser, permissionMode, readOutside, heardOutside } = first;
+    const copy = this.createChat({
+      ...{ id, name: this.freeName(projectId, name), accountId, projectId, taskId: task.id, parentId: null, isCoder: true, model, effort, permissionMode },
+      ...{ cwd: task.worktreePath!, sessionId: null, card: structuredClone(first.card), openReason: null },
+      ...(effortByUser ? { effortByUser } : {}),
+      ...(readOutside ? { readOutside } : {}),
+      ...(heardOutside ? { heardOutside } : {}),
+      ...(this.ranLocal(first) ? { ranLocal: true } : {}),
+    });
+    Object.assign(copy, { contextTokens: first.contextTokens, contextWindow: first.contextWindow });
+    this.keepFrom(copy, this.cameFrom(first));
+    this.store.putHandoff(id, { fork });
+    this.ensureProcess(copy);
+  }
+
+  // Whether its CLI is there and took the session: one without a screen names its commands before the first message, but for an old
+  // one, which is quiet.
+  private copyBegun(id: Id): boolean | 'quiet' | { failed: string } {
+    const chat = this.chats.get(id);
+    const r = this.runtimes.get(id);
+    if (!chat || !r) return { failed: 'it is gone.' };
+    if (chat.asksTrust) return { failed: 'its folder is not trusted.' };
+    if (chat.state === 'crashed' || (!r.proc && !r.starting)) return { failed: this.store.lastTranscriptItem(id, 'error')?.text.split('\n')[0] ?? 'its CLI ended.' };
+    if (!r.proc || r.starting) return false;
+    return r.proc.screen ? this.begun(r) || !!chat.screenWaits : chat.commands.length > 0 || 'quiet';
+  }
+
+  private async dropCopy(chatId: Id, taskId: Id): Promise<void> {
+    const chat = this.chats.get(chatId);
+    // One whose start hangs is ended when it comes after all (stopChat).
+    if (chat) await this.within(this.stopChat(chat, 'The copy was not needed.'), 2 * this.stopTimeoutMs);
+    this.chats.delete(chatId);
+    this.runtimes.delete(chatId);
+    this.atLimit.forget(chatId);
+    this.tasks.delete(taskId);
+    this.knownNested.delete(taskId);
+    this.store.forgetMade(chatId, taskId);
   }
 
   /* ---------- what a chat does, and for how long ---------- */
@@ -7772,7 +7916,7 @@ export class Engine {
 
   // Finish: checks that nothing would be lost, and only then stops the task's chats, removes its worktree and marks it
   // done. Anything in the way leaves the task and its chats as they are. `anyway` closes it with its worktree kept.
-  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>): Promise<FinishResult> {
+  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>, forOther = false): Promise<FinishResult> {
     this.assertNotFinishing(task);
     if (task.status === 'suggested') throw new Error('Start or dismiss a suggested task; there is nothing to finish.');
     if (task.status === 'dismissed') throw new Error(`Task "${task.name}" was dismissed; there is nothing to finish.`);
@@ -7780,7 +7924,7 @@ export class Engine {
     if (task.status === 'done' && (!task.worktreePath || opts.anyway)) throw new Error(`Task "${task.name}" is already done.`);
     this.checking.add(task.id);
     try {
-      const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true });
+      const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true, forOther });
       if (check?.blockers.length) return this.keptOpen(task, check, 'Its chats go on.');
       this.finishing.add(task.id); // from here on nothing starts in it
       const setup = this.setups.get(task.id);
@@ -7795,10 +7939,10 @@ export class Engine {
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && !c.found && !goesOn(c)).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
       if (this.closing) throw new Error('The app is closing.');
       // Checked again: a chat may have written something until it stopped.
-      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
+      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true, forOther }));
       if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
       await this.noteMerge(task); // Finish has fetched: who waits for the merge goes on, if it is there
-      const text = out?.text ?? `Finished anyway. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
+      const text = out?.text ?? `${forOther ? 'Closed' : 'Finished anyway'}. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
       if (out?.removed) {
         task.worktreePath = null;
         task.codeWorktreePath = null;
@@ -7809,6 +7953,7 @@ export class Engine {
         this.saveChat(c);
       }
       this.store.atomic(() => {
+        this.both.ends(task);
         task.status = 'done';
         this.taskLog(task, 'info', text);
         this.saveTask(task);
@@ -7844,7 +7989,7 @@ export class Engine {
   }
 
   // One look at the task's worktree, or its removal.
-  private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched'>): Promise<FinishOutcome> {
+  private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched' | 'forOther'>): Promise<FinishOutcome> {
     await this.codeChecks.get(task.id);
     const project = this.project(task.projectId);
     const { worktreePath } = task;
@@ -8071,6 +8216,7 @@ export class Engine {
 
   // The user's press in the window; a second one of the same while it runs gets the answer of the first.
   private async openPull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullOpened> {
+    this.both.assertAlone(task);
     const asked = JSON.stringify([shown, title, text]);
     const runs = this.openingPulls.get(task.id);
     if (runs?.asked === asked) return runs.run;
@@ -8237,6 +8383,7 @@ export class Engine {
     task.toldMerge = head;
     this.taskLog(task, 'info', said);
     this.saveTask(task);
+    this.both.ends(task);
     const waited = this.closeMergeNeeds(task);
     for (const { chat, what } of waited) this.wake(chat, `${said} "${plainName(what)}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
@@ -8420,7 +8567,8 @@ export class Engine {
     return `${branch} was not ${way === 'push' ? 'pushed' : 'merged'}: ${shown.head === at.head ? base : branch} changed after the panel showed it. Look at it again.`;
   }
 
-  private mergeBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+  private async mergeBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+    this.both.assertAlone(task);
     return this.land(task, 'merge', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'merge' || state.step !== 'ready') return null;
@@ -8440,7 +8588,8 @@ export class Engine {
     if (said) this.taskLog(task, 'warning', said);
   }
 
-  private pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+  private async pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+    this.both.assertAlone(task);
     return this.land(task, 'push', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'push' || state.step !== 'ready') return null;
@@ -9974,7 +10123,11 @@ export class Engine {
       }
       case 'reopen_task':
         return this.reopenTask(this.task(cmd.taskId));
+      case 'keep_one':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.finishTask(this.both.other(this.task(cmd.taskId)), cmd, true);
       case 'get_merge':
+        this.both.count(cmd.taskId);
         return this.lookAtMerge(this.task(cmd.taskId));
       case 'get_merge_changes':
         return mergeChanges(this.branchOf(this.task(cmd.taskId)), cmd.at);
@@ -10127,6 +10280,9 @@ export class Engine {
         this.answerUserQuestion(this.chat(cmd.chatId), this.runtime(cmd.chatId), cmd.requestId, cmd.answers, text);
         return null;
       }
+      case 'go_both':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.both.go(cmd.chatId, cmd.requestId, cmd.here, cmd.there);
       case 'restart_chat': {
         const chat = this.chat(cmd.chatId);
         const r = this.runtime(chat.id);

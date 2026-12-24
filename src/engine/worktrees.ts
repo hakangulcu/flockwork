@@ -446,7 +446,9 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
 
 // Takes back a worktree that makeWorktree made, or was making when the app died: its folder with all in it, and its branch while
 // nothing was committed there. Only when the folder is that one.
-export async function unmakeWorktree(repo: string, made: { path: string; branch: string; start: string }): Promise<void> {
+export const unmakeWorktree = (repo: string, made: { path: string; branch: string; start: string }): Promise<void> => oneAtATime(repo, () => unmake(repo, made));
+
+async function unmake(repo: string, made: { path: string; branch: string; start: string }): Promise<void> {
   const there = onDisk(made.path);
   const own = there?.isDirectory() ? ownGitDir(made.path) : null;
   const known = (await listWorktrees(repo)).find((w) => w.path === realParent(made.path));
@@ -619,8 +621,8 @@ export function readCopies(worktree: string): Record<string, string> {
   }
 }
 
-export interface SetupRun extends Pick<ShellRun, 'end' | 'gone'> {
-  done: Promise<{ ok: boolean; text: string }>;
+export interface SetupRun extends Pick<ShellRun, 'end' | 'gone' | 'pid'> {
+  done: Promise<{ ok: boolean; text: string; how: string }>; // how: it ended, in a few words
 }
 
 const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
@@ -638,9 +640,10 @@ export function runSetup(command: string, cwd: string, timeoutMs = SETUP_TIMEOUT
     const head =
       ended ?? (error ? `Setup command "${command}" could not start: ${error}` : ok ? `Setup command "${command}" finished.` : `Setup command "${command}" failed (${signal ?? `exit ${code}`}).`);
     const tail = out.trim().slice(-LOG_TAIL);
-    return { ok, text: tail ? `${head}\n${tail}` : head };
+    const how = ended ? (/ timed out /.test(ended) ? `did not end within ${duration(timeoutMs)}` : 'was stopped') : error ? 'could not start' : signal ? `was ended (${signal})` : `ended with code ${code}`;
+    return { ok, text: tail ? `${head}\n${tail}` : head, how };
   });
-  return { done, gone: run.gone, end: run.end };
+  return { done, gone: run.gone, end: run.end, pid: run.pid };
 }
 
 /* ---------- worktrees of a repository ---------- */
