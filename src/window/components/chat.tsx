@@ -806,7 +806,7 @@ export function Img({ image, run }: { image: ImageRef; run: Run }) {
   );
 }
 
-const DIFF_LINES = 24;
+export const DIFF_LINES = 24;
 // What the user unfolded, by id: rows of a long transcript unmount when scrolled away and must come back unfolded.
 const unfolded = new Set<string>();
 export const isUnfolded = (id: string): boolean => unfolded.has(id);
