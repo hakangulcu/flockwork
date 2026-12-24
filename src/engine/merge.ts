@@ -40,7 +40,7 @@ export const holds = async (repo: string, ref: string, commit: string) => (await
 
 // What a merge of two commits gives, without touching anything: its tree when it is clean, the files in conflict, or why
 // git could not say (one before 2.38 cannot).
-async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
+export async function foresee(repo: string, ours: string, theirs: string, limitMs: number, signal?: AbortSignal, where: NodeJS.ProcessEnv = {}): Promise<{ tree: string | null; conflicts: string[]; error: string }> {
   // The attributes (merge=union and the like) of `ours`, as in a merge on it, whatever is checked out in `repo`.
   const env = { ...where, GIT_ATTR_SOURCE: ours };
   const r = await git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs], { limitMs, signal, env });

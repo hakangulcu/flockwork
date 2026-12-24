@@ -60,6 +60,7 @@ import {
   type ImageRef,
   type LimitWindow,
   type LiveText,
+  type Meanwhile,
   type Message,
   type MessagePart,
   type ModelLimit,
@@ -216,6 +217,7 @@ import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { MeanwhileWatch } from './meanwhile.js';
 import { folderTrust, leftLog, reaches, tooWide, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -666,6 +668,7 @@ export class Engine {
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
+  private readonly meanwhile: MeanwhileWatch | null;
   private readonly search: ChatSearcher;
   private readonly whoHeard: WhoHeardIt;
   private correcting: Promise<unknown> = Promise.resolve(); // one press after the other: the second finds what the first sent
@@ -1105,6 +1108,32 @@ export class Engine {
     this.quietTimer = setInterval(() => this.checkQuiet(), this.quietCheckMs);
     this.quietTimer.unref();
     this.mergeLook = options.mergeLook ?? MERGE_LOOK;
+    this.meanwhile =
+      this.gh &&
+      new MeanwhileWatch(
+        {
+          store: this.store,
+          gh: this.gh,
+          now: () => this.now(),
+          tasks: () => this.tasks.values(),
+          chat: (id) => this.chats.get(id),
+          trusted: (id) => [this.projects.get(id)].find((p) => p && trusts(p)) ?? null,
+          freshBase: async (task) => {
+            await this.lookAtBaseNow(task);
+            await this.looking?.done;
+          },
+          put: (task, found) => {
+            if (this.closing || this.tasks.get(task.id) !== task) return;
+            if (found) task.meanwhile = found;
+            else delete task.meanwhile;
+            this.emit({ type: 'task', task: { ...task } });
+          },
+          log: (line) => this.log(line),
+        },
+        this.mergeLook.usualMs,
+        this.mergeLook.waitingMs,
+      );
+    if (this.meanwhile) this.onEvent((event) => this.meanwhile!.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -2390,7 +2419,7 @@ export class Engine {
     this.called.shutdown();
     this.finder.shutdown();
     this.links.shutdown();
-    const looked = this.sameWork.shutdown();
+    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown()]);
     this.lostEnds.shutdown();
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
@@ -2544,7 +2573,7 @@ export class Engine {
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
     const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
-    const { waitsFor: _now, pullNews: _said, ...kept } = task;
+    const { waitsFor: _now, pullNews: _said, meanwhile: _others, ...kept } = task;
     this.store.putTask(kept);
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
     if (left) this.saveMap(project);
@@ -7778,7 +7807,8 @@ export class Engine {
     if (what === 'github') {
       const said = task?.pull && this.pullAnswers?.of(task.pull).answer;
       const page = part !== undefined && task?.pull ? ([...(said?.checks.failed ?? []), ...(said?.comments ?? [])].find((x) => x.key === part)?.page ?? `${pullPage(task.pull)}/checks`) : null;
-      await this.opener.page(page ?? (task && (await this.linkOf(task))));
+      const other = part !== undefined && task ? this.meanwhile?.page(task, part) : null;
+      await this.opener.page(other ?? page ?? (task && (await this.linkOf(task))));
       return null;
     }
     if (chat && !task) {
@@ -7886,18 +7916,42 @@ export class Engine {
     };
   }
 
-  // The user's press in the window: a message from him, with what others wrote marked in it.
-  private async givePull(task: Task, { chatId, checks, comments }: Extract<WindowCommand, { type: 'give_pull' }>): Promise<null> {
+  // The implementer that the user gives something of others, as the window showed it.
+  private coderToTell(task: Task, chatId: Id): Chat {
     this.assertNotFinishing(task);
     this.branchOf(task);
     this.assertTrusted(this.project(task.projectId));
     const coder = this.chat(chatId);
     if (task.coderChatId !== chatId) throw new Error(`"${coder.name}" does not write the code of this task any more. Look at it again.`);
+    return coder;
+  }
+
+  private assertAsksNothing(coder: Chat): void {
+    const r = this.runtime(coder.id);
+    if (r.userQuestions.size || r.permissionRequests.size) throw new Error(`"${coder.name}" asks you something first.`);
+  }
+
+  private async lookMeanwhile(task: Task): Promise<Meanwhile | null> {
+    await this.meanwhile?.look(task.id);
+    return task.meanwhile ?? null;
+  }
+
+  // The user's press in the window, as givePull.
+  private async tellMeanwhile(task: Task, { chatId, key, state, words }: Extract<WindowCommand, { type: 'tell_meanwhile' }>): Promise<null> {
+    const coder = this.coderToTell(task, chatId);
+    this.assertAsksNothing(coder);
+    if (!this.meanwhile) throw new Error('This engine asks GitHub nothing.');
+    await this.meanwhile.tell(task, chatId, key, state, words, (text, outside) => this.userSend(coder, text, [], outside));
+    return null;
+  }
+
+  // The user's press in the window: a message from him, with what others wrote marked in it.
+  private async givePull(task: Task, { chatId, checks, comments }: Extract<WindowCommand, { type: 'give_pull' }>): Promise<null> {
+    const coder = this.coderToTell(task, chatId);
     const answer = task.pull && this.pullAnswers?.of(task.pull).answer;
     const text = answer && this.isOf(task, answer) ? given(task.pull!, answer, checks, comments) : null;
     if (!text) throw new Error('Nothing was sent: it changed on GitHub after the app showed it. Look at it again.');
-    const r = this.runtime(chatId);
-    if (r.userQuestions.size || r.permissionRequests.size) throw new Error(`"${coder.name}" asks you something first.`);
+    this.assertAsksNothing(coder);
     await this.userSend(coder, text, [], OF_GITHUB);
     if (comments.length && this.tasks.has(task.id)) {
       task.pullGiven = { ...task.pullGiven, ...Object.fromEntries(comments.map((key) => [wordsKey(key), this.iso()])) };
@@ -8106,7 +8160,10 @@ export class Engine {
     const stop = new AbortController();
     const done = this.lookAtBases(stop.signal)
       .catch((err: unknown) => void (stop.signal.aborted || this.log(`looking for merges failed: ${appError(err)}`)))
-      .finally(() => (this.looking = null));
+      .finally(() => {
+        this.looking = null;
+        this.meanwhile?.turn(); // after it, so that both do not fetch the base at once
+      });
     this.looking = { stop, done };
   }
 
@@ -9789,6 +9846,11 @@ export class Engine {
       case 'give_pull':
         if (!from) throw new Error('Only the user can do that, in the window.');
         return this.givePull(this.task(cmd.taskId), cmd);
+      case 'get_meanwhile':
+        return this.lookMeanwhile(this.task(cmd.taskId));
+      case 'tell_meanwhile':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.tellMeanwhile(this.task(cmd.taskId), cmd);
       case 'merge_task':
         return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':

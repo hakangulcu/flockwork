@@ -300,6 +300,10 @@ export interface Task {
   pullNews?: PullNews;
   // When the user gave the implementer a comment of it, by the words of it (wordsKey in pull-words.ts).
   pullGiven?: Record<string, IsoTime>;
+  // What others did meanwhile at the files that it has changed. Not kept on disk, and only of an open task. Missing: the app has not
+  // looked since it began, or there is nothing to look for: the task has changed no file, its project is not trusted, or its remote
+  // is not on github.com.
+  meanwhile?: Meanwhile;
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -396,6 +400,82 @@ export interface PullComment {
 // earlier request for it had no clear end, or had other words.
 export interface PullOpened extends PullState {
   mine: boolean | null;
+}
+
+// Open pull requests of others on GitHub, and commits that came into the base since the task's branch left it, that change the same
+// files as the task. It is only shown: no chat hears of it by itself. Lock files and generated files never count. Titles, names,
+// branches, paths and first lines in it were written by others.
+export interface Meanwhile {
+  repo: string; // "owner/name" on github.com
+  at: IsoTime | null; // when GitHub gave the answer that `pulls` are from; null: none came yet, so it is not known whether there are any
+  late: PullLate | null; // GitHub was asked after that and did not answer; `pulls` are those of before
+  why: string | null; // why the app cannot ask there, only where the user can do something about it
+  // Without those of open tasks of this app (SameWork tells of these). First the ones that conflict, last the ones that are `usual`,
+  // else the one that changed last on GitHub first; the first 20.
+  pulls: MeanwhilePull[];
+  pullCount: number; // of all that were found
+  more: boolean; // there are open pull requests, or files in them, that the app did not read: "at least"
+  base: MeanwhileBase | null; // null: none in the base as it was fetched last
+}
+
+// What a pull request and the base have in common.
+export interface MeanwhileAt {
+  key: string; // for tell_meanwhile, and of a pull request also for open_in
+  state: string; // another one when something changed that the implementer would be told; goes back with tell_meanwhile
+  files: MeanwhileFile[]; // that both changed: those that conflict first, then by name; the first 50
+  fileCount: number;
+  uncommitted: number; // of these files, how many have changes in the task that are not committed yet: `conflict` does not count these changes
+  // What a merge of the two would do in these files, as they are committed. yes: at least one of them conflicts. no: none does.
+  // unknown: the app cannot tell, or not yet. Never take that for "no".
+  conflict: 'yes' | 'no' | 'unknown';
+  usual?: true; // all of them are files that many have changed, and none is known to conflict: it says little, and is no news
+  // For a line on Home. The same words in `of` are the same news, also after a restart: there is one more only when both have changed
+  // another file, when it conflicts for the first time, or when another commit came into the base. A push elsewhere or a comment is
+  // none. at: when the app saw the newest of them. Null: it is none.
+  news: { of: string[]; at: IsoTime } | null;
+  // When the user told an implementer of it last. same: nothing changed since that it would be told. Missing: never.
+  told?: { at: IsoTime; chatId: Id; same: boolean };
+}
+
+export interface MeanwhileFile {
+  path: string; // from the repository's root
+  conflict?: true; // both changed the same lines
+  uncommitted?: true; // the task has changes in it that are not committed yet
+}
+
+export interface MeanwhilePull extends MeanwhileAt {
+  number: number;
+  title: string;
+  by: string; // its author's name on GitHub
+  mine: boolean; // the account that `gh` is signed in as opened it
+  taskId?: Id; // it is the one of a task of this app that is not open any more; then it is no news
+  draft: boolean;
+  branch: string;
+  fork: boolean; // the branch is in a fork
+  into: string; // the branch that it is to be merged into; it can be another one than the task's base
+  commit: string; // its last one
+  since: IsoTime; // when it was opened
+  // The last change of any kind on GitHub, also a comment or a label: not when the last commit came. `pulls` are in this order, and it
+  // changes neither `state` nor `news`.
+  changed: IsoTime;
+  more?: true; // it has more files than the app read: "at least"
+}
+
+export interface MeanwhileBase extends MeanwhileAt {
+  branch: string; // "main"
+  commits: MeanwhileCommit[]; // that changed these files, without merges, the newest first; the first 10
+  commitCount: number;
+  more?: true; // there are more than the app read: "at least"
+}
+
+export interface MeanwhileCommit {
+  key: string; // for open_in
+  id: string;
+  text: string; // its first line
+  by: string; // its author's name in git
+  at: IsoTime; // when it was made as it is now, which can be before it came into the base
+  pull: number | null; // that it came with, as the messages in git say it; null: they do not
+  taskId?: Id; // it came from this task of the app
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -1402,7 +1482,7 @@ export type WindowCommandBody =
   | { type: 'get_merge_diff'; taskId: Id; at: MergeCommits; path: string }
   // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
   // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
-  // part: a check or a comment of its pull request, by its key; only with 'github'.
+  // part: only with 'github': a check or a comment of its pull request, or a pull request or a commit of Task.meanwhile, by its key.
   | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number }; part?: string }
   | { type: 'get_link'; taskId: Id } // the page that open_in 'github' opens, also of a done task. Reply data: string or null
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
@@ -1413,6 +1493,12 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: a message from him to the task's implementer with what he chose, by the keys of PullSaid.
   // Refused when that is not what GitHub says any more. checks: PullChecks.key, all that failed.
   | { type: 'give_pull'; taskId: Id; chatId: Id; checks: string | null; comments: string[] }
+  // The window sends it when the user opens the task or comes back to it: what is older than a minute is looked at anew. What is
+  // found comes with the task too. Reply data: Meanwhile, or null where Task.meanwhile is missing.
+  | { type: 'get_meanwhile'; taskId: Id }
+  // Only the user gives it, in the window: a message from him to the task's implementer about one pull request or the base, by its key,
+  // in the words of tellParts (meanwhile-words.ts). words: what he adds, or ''. Refused when its `state` is another one by now.
+  | { type: 'tell_meanwhile'; taskId: Id; chatId: Id; key: string; state: string; words: string }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
