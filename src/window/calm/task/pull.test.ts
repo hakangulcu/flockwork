@@ -1,7 +1,8 @@
-// What the task's side knows of the pull request. React runs the hook for real, on a page that is only what it needs of one.
+// What the task's side knows of the pull request, and of the answer of a step. React runs the hooks for real, on a page that is only what it needs of one.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import type { MergeState, PullState, Task } from '../../../shared/protocol';
+import type { MergeState, PullState, Task, Trail } from '../../../shared/protocol';
+import { useDetail } from './Proof';
 import { usePull, type Pulling } from './usePull';
 
 let root: { render(x: ReactNode): void; unmount(): void };
@@ -52,4 +53,20 @@ it('says of new commits neither that they were merged nor what else was said of 
   says.get_pull = () => new Promise(() => {}); // GitHub has not answered yet
   await show({ pull: null }, 'h2');
   expect([now.pull, now.plan, now.waits]).toEqual([null, null, true]);
+});
+
+it('has no answer any more once there is no step for it, as when he writes to the implementer himself', async () => {
+  const conn = { send: async () => ({ answer: 'Refunds go back.' }) } as never;
+  const trail = { steps: [{ id: 'ask', rows: { chatId: 'coder', ranges: [[1, 3]] } }] } as unknown as Trail;
+  const of = { taskId: 't' };
+  const seen: (string | null | undefined)[] = [];
+  const Came = ({ step }: { step?: string }) => {
+    seen.push(useDetail(conn, of, trail, step).got?.answer);
+    return null;
+  };
+  await act(async () => root.render(createElement(Came, { step: 'ask' })));
+  expect(seen.at(-1)).toBe('Refunds go back.');
+  seen.length = 0;
+  await act(async () => root.render(createElement(Came, {})));
+  expect(new Set(seen)).toEqual(new Set([undefined])); // in no drawing: What came out goes by the step
 });

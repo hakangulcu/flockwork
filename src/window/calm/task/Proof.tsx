@@ -37,7 +37,7 @@ export function useDetail(conn: Connection, of: TrailOf | undefined, trail: Trai
     );
     return () => void (gone = true);
   }, [conn, of, key]);
-  return { got, error: rows || !trail ? error : 'The app has no lines of it.' };
+  return { got: key ? got : null, error: rows || !trail ? error : 'The app has no lines of it.' }; // the effect forgets it only after a drawing
 }
 
 export function Proof({ r, at, step, is, more, warn, code, end, children }: { r: Read; at: string; step: string; is?: Is; more?: ReactNode; warn?: string; code?: boolean; end?: ReactNode; children: ReactNode }) {
