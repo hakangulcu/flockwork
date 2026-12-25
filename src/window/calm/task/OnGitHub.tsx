@@ -1,25 +1,27 @@
 // What GitHub says of a task's open pull request, in its end (End.tsx): the checks, the reviews, the open comments, and from when
 // that is. A press leads to GitHub; the app itself approves, answers and resolves nothing there.
-import { useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Id, PullComment, PullLate, PullSaid, Task } from '../../../shared/protocol';
 import { literal } from '../../../shared/literal';
 import { HOW, placeOf, wordsKey } from '../../../shared/pull-words';
 import type { Run } from '../../components/chat';
 import { clock } from '../../model';
 import { Mark } from './Mark';
-import { More } from './Proof';
 import { checksLine, commentsLine, gistOf, reviewLines, whenLine, type Line } from './pullLines';
+import { sentence } from './unheardLines';
 
 const FEW = 3;
-const OPEN = 2; // so many comments show without a press
 
 // The page of a check or a comment: the engine knows its address.
 export const toGitHub = (run: Run, taskId: Id, part: string) => () => void run({ type: 'open_in', of: { taskId }, what: 'github', part }).catch(() => {});
 
-const Says = ({ text, is }: Line) => (
+const Says = ({ text, is, children }: Line & { children?: ReactNode }) => (
   <div className="t-tests" data-is={is}>
     {is && <Mark is={is} />}
-    <span>{text}</span>
+    <span>
+      {text}
+      {children}
+    </span>
   </div>
 );
 
@@ -29,41 +31,58 @@ export function OnGitHub({ t, said, late, why, others, run }: { t: Task; said: P
   const [open, setOpen] = useState(false);
   const failed = said?.checks.failed ?? [];
   const comments = said?.comments ?? [];
-  const shown = open || comments.length <= OPEN;
+  const more = failed.length - FEW;
+  const fold = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (allChecks) fold.current?.scrollIntoView({ block: 'nearest' }); // it moves behind the names, and has the keys
+  }, [allChecks]);
   return (
     <>
-      {said && <Says {...checksLine(said)} />}
-      {failed.length > 0 && (
-        <ul className="t-hub">
-          {(allChecks ? failed : failed.slice(0, FEW)).map((c) => (
-            <li key={c.key}>
-              <button className="s-link literal" title="Open it on GitHub" onClick={toGitHub(run, t.id, c.key)}>
-                {literal(c.name)}
-              </button>{' '}
-              <span className="t-quiet">{HOW[c.how]}</span>
-            </li>
-          ))}
-          <More of={failed.length} few={FEW} all={allChecks} onAll={setAllChecks} />
-        </ul>
+      {said && (
+        <Says {...checksLine(said)}>
+          {failed.length > 0 && (
+            <span className="t-names">
+              :{' '}
+              {(allChecks ? failed : failed.slice(0, FEW)).map((c, i) => (
+                <Fragment key={c.key}>
+                  {i > 0 && ', '}
+                  <button className="s-link literal" title={`${sentence(HOW[c.how])} Open it on GitHub`} onClick={toGitHub(run, t.id, c.key)}>
+                    {literal(c.name)}
+                  </button>
+                </Fragment>
+              ))}
+              {more > 0 && (
+                <>
+                  {allChecks ? ' ' : ' and '}
+                  <button ref={fold} className="s-link" aria-expanded={allChecks} onClick={() => setAllChecks(!allChecks)}>
+                    {allChecks ? 'Show fewer' : `${more} more`}
+                  </button>
+                </>
+              )}
+            </span>
+          )}
+        </Says>
       )}
-      {said && reviewLines(said).map((l) => <Says key={l.text} {...l} />)}
-      {said && (comments.length > 0 || said.more || said.hidden.includes('comments')) && (
-        <>
-          {comments.length <= OPEN ? (
-            <Says text={commentsLine(said)} />
-          ) : (
-            <button className="t-tests" aria-expanded={shown} onClick={() => setOpen(!open)}>
+      {said && (
+        <div className="t-row">
+          {reviewLines(said).map((l) => (
+            <Says key={l.text} {...l} />
+          ))}
+          {comments.length > 0 ? (
+            <button className="t-tests" aria-expanded={open} onClick={() => setOpen(!open)}>
               <span className="s-link">{commentsLine(said)}</span>
             </button>
+          ) : (
+            (said.more || said.hidden.includes('comments')) && <Says text={commentsLine(said)} />
           )}
-          {shown && comments.length > 0 && (
-            <ul className="t-hub">
-              {comments.map((c) => (
-                <Comment key={c.key} c={c} given={t.pullGiven?.[wordsKey(c.key)]} onOpen={toGitHub(run, t.id, c.key)} />
-              ))}
-            </ul>
-          )}
-        </>
+        </div>
+      )}
+      {open && comments.length > 0 && (
+        <ul className="t-hub">
+          {comments.map((c) => (
+            <Comment key={c.key} c={c} given={t.pullGiven?.[wordsKey(c.key)]} onOpen={toGitHub(run, t.id, c.key)} />
+          ))}
+        </ul>
       )}
       {others}
       <p className="t-quiet">{whenLine(said?.at, late, why)}</p>

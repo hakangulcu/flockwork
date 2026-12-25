@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import type { PullChecks, PullReview } from '../../../shared/protocol';
+import type { PullChecks, PullReview, PullSaid, Task } from '../../../shared/protocol';
 import { clock } from '../../model';
+import { OnGitHub } from './OnGitHub';
 import { checksLine, commentsLine, gistOf, reviewLines, whenLine } from './pullLines';
 
 const none: PullChecks = { key: 'k', count: 0, passed: 0, skipped: 0, running: 0, cancelled: 0, asks: 0, unclear: 0, unread: 0, failed: [] };
@@ -46,4 +49,16 @@ it('shows the first words of a comment that say something, and from when an answ
   expect(gist('<!-- all of it')).toBe('…');
   const [at, then] = ['2026-12-24T10:00:00Z', '2026-12-24T10:20:00Z'];
   expect(whenLine(at, { at: then })).toBe(`GitHub did not answer at ${clock(then)}. This is from ${clock(at)}.`);
+});
+
+it('says in one line which checks failed, and folds the comments, also a single one: the end stays low', () => {
+  const checks = { ...none, count: 12, passed: 7, failed: failed(5).map((c, i) => (i ? c : { ...c, how: 'late' as const })) };
+  const comments = [{ key: 'c:1', page: 'p', file: 'a.ts', line: 4, outdated: false, more: 0, said: [{ by: 'mira-k', text: 'One cent gets lost.' }] }];
+  const said: PullSaid = { at: '2026-12-24T10:00:00Z', draft: false, commit: 'h', is: 'before', checks, reviews: [{ by: 'mira-k', is: 'changes', before: false }], needsReview: false, comments, more: true, hidden: [] };
+  const html = renderToStaticMarkup(createElement(OnGitHub, { t: { id: 't' } as Task, said, late: null, why: null, run: async () => {} }));
+  const text = html.replace(/<\/div>/g, '\n').replace(/<[^>]+>/g, '');
+  expect(text).toContain('5 of 12 checks failed on GitHub, before the last push: c0, c1, c2 and 2 more\n');
+  expect(html).toContain('title="Ran out of time. Open it on GitHub"'); // that it ran out of time is no longer in the line
+  expect(text).toContain('mira-k asked for changes, before the last push\nAt least 1 open comment');
+  expect(text).not.toContain('One cent gets lost.');
 });

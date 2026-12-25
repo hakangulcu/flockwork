@@ -100,20 +100,22 @@ function Suggested({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
       </Body>
       {t.status === 'suggested' && (
         <div className="t-foot">
-          <section className="t-end">
-            <div className="t-where">
-              <p className="t-name">Start it?</p>
-              <p className="t-quiet">{notStarted(t) || `It gets its own copy of the code, on a new branch from the newest ${t.baseBranch}.`}</p>
-            </div>
-            <div className="t-do">
-              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
-                Dismiss
-              </RequestButton>
-              <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starts} onPress={() => s.tasks.onStart(t.id)}>
-                {starts ? 'Starting…' : 'Start'}
-              </RequestButton>
-            </div>
-          </section>
+          <div className="t-ends">
+            <section className="t-end">
+              <div className="t-where">
+                <p className="t-name">Start it?</p>
+                <p className="t-quiet">{notStarted(t) || `It gets its own copy of the code, on a new branch from the newest ${t.baseBranch}.`}</p>
+              </div>
+              <div className="t-do">
+                <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
+                  Dismiss
+                </RequestButton>
+                <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starts} onPress={() => s.tasks.onStart(t.id)}>
+                  {starts ? 'Starting…' : 'Start'}
+                </RequestButton>
+              </div>
+            </section>
+          </div>
         </div>
       )}
     </>
