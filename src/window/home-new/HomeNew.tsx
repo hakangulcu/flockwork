@@ -641,7 +641,7 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Asking; wide: boolean; does: 
   const { card } = w;
   // A question says itself what it is.
   const word = (wide && card.head) || card.word;
-  const what = card.kind === 'question' || card.trust ? w.who && `${w.who} asks` : w.who ? `${w.who} ${word[0]!.toLowerCase()}${word.slice(1)}` : word;
+  const what = p.pair && w.is === 'failed' ? p.says : card.kind === 'question' || card.trust ? w.who && `${w.who} asks` : w.who ? `${w.who} ${word[0]!.toLowerCase()}${word.slice(1)}` : word;
   return (
     <>
       {what && (

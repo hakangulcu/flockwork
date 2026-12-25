@@ -527,7 +527,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           await new Promise((r) => setTimeout(r, 250)); // the row says it too, once the state is here
           const now = latest.current?.chat(x.chatId)?.both;
           if (now?.requestId !== x.requestId) say(literal(why)); // he answered it, or it is gone
-          else if (!now.failed || !inSight()) say(`Not made, and nothing was answered: ${literal(now.failed?.says ?? why)}`);
+          else if (!now.failed || !inSight()) say(`Not made, and nothing was answered: ${literal(now.failed?.says ?? why.replace(/^Not made, and nothing was answered: /, ''))}`);
           return false;
         }
       },
