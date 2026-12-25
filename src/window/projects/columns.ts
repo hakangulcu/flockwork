@@ -4,6 +4,7 @@ import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, t
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { BEHIND, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
+import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
 import { countOf, needsHim } from '../counts';
 import { foundPlace, inputText, stepText, wantsTo, type Model } from '../model';
@@ -24,7 +25,7 @@ export type Is = 'asks' | 'failed' | 'limit' | 'works' | 'quiet' | 'waits' | 're
 export interface Piece {
   id: Id; // of the chat
   name: string;
-  about: string; // '' or what stands behind the colon of its name
+  about: string; // '' or what stands behind the colon of its name, or which answer it builds
   vendor: Provider | null;
   account: string;
   place: string; // "in your terminal", of one that does not run in the app; ''
@@ -75,6 +76,7 @@ export interface TalkRow {
 export interface Rest {
   id: Id;
   name: string;
+  about: string; // '' or which answer it builds
   vendor: Provider | null;
   text: string; // what came out, in its words; '' when it said nothing that tells it
   fresh: boolean; // he has not looked at it yet
@@ -236,6 +238,11 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
   });
 }
 
+// Of the one that writes the code of one of two (both/).
+const buildsIn = (model: Model, c: Chat): string => {
+  const pair = pairOfWho(model.task(c.taskId), c.id);
+  return pair ? buildsOf(pair) : '';
+};
 const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)); // several tasks stand here, each with its own "Coder"
 
 // The last one that it wrote to that chat, within the hour.
@@ -285,7 +292,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const late = new Set(groups.flatMap((t) => t.odd.map((a) => a.id)));
   const agents = new Map(groups.flatMap((t) => t.agents.map((a) => [a.id, a] as const)));
   const wants = is === 'asks' && c.state === 'needs_permission' ? model.infoOf(c).open[0] : undefined;
-  const [name, about] = model.task(c.taskId) ? [nameOf(model, c), ''] : nameParts(nameOf(model, c));
+  const [name, about] = model.task(c.taskId) ? [nameOf(model, c), buildsIn(model, c)] : nameParts(nameOf(model, c));
   const limit = is === 'limit' ? limitWords(model, c) : null;
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   const told = ['asks', 'failed', 'limit'].includes(is) ? null : answerOf(model, c);
@@ -335,6 +342,7 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   return {
     id: c.id,
     name: nameOf(model, c),
+    about: buildsIn(model, c),
     vendor: model.accountOf(c).provider,
     text: says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? (says.asks ? lineOf(says) : says.text) : '', // from the middle of its work, before his last order, or only that it is ready: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),

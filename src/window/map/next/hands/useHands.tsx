@@ -13,7 +13,7 @@ import type { WingsHandle, WingsProps } from '../wings';
 import type { Model as Painted } from '../wings/model';
 import { arrangedOf, toKeep } from './arranged';
 import type { MenuOf } from './menu';
-import { BUNCH, dropped, intoGroup, newGroup, outOfGroup, wordsFor } from './places';
+import { BUNCH, dropped, intoGroup, isPair, newGroup, outOfGroup, wordsFor } from './places';
 
 const KEPT = {} as Kept; // the painted map keeps nothing of its own: it is laid out from what the project keeps
 const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks
@@ -36,7 +36,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
 
   // What came of it, with Undo beside it, for as long as it is true: until he takes it back, or the chat goes elsewhere.
   const said = useRef(new Map<Id, { group: Id | null; undoing: boolean; close(): void }>());
-  const inGroup = (id: Id) => arranged?.groups.find((g) => g.chats.includes(id))?.id ?? null;
+  const inGroup = (id: Id) => arranged?.groups.find((g) => !isPair(g.id) && g.chats.includes(id))?.id ?? null;
   const hush = (still: (id: Id, group: Id | null) => boolean) => {
     for (const [id, s] of said.current) if (!s.undoing && !still(id, s.group)) (s.close(), said.current.delete(id));
   };
@@ -83,7 +83,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   const moves: Hands['moves'] = (id, more) => {
     const m = map.current?.model();
     if (!m || !arranged?.joins.has(id) || model.offline) return [];
-    const own = arranged.groups.find((g) => g.chats.includes(id));
+    const own = arranged.groups.find((g) => !isPair(g.id) && g.chats.includes(id));
     const some = m.picked.has(id) && m.picked.size > 1 ? [...m.picked] : null;
     if (some) return [{ label: `New group of these ${some.length}`, onPick: () => make(some) }];
     const other = groups.filter((g) => g.id !== own?.id);

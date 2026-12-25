@@ -43,6 +43,7 @@ interface Running {
   command: string;
   files: StartedWith;
   over: Promise<void>; // nothing of it is left
+  stopped?: true; // by Stop, and on its way out
 }
 
 interface Its {
@@ -117,6 +118,12 @@ export class MixRuns {
     return this.of(projectId).stops;
   }
 
+  // It runs, and nobody has stopped it: after Stop it can still be there for a while.
+  isWanted(projectId: Id): boolean {
+    const { now } = this.of(projectId);
+    return !!now && !now.stopped;
+  }
+
   // The setup goes first: it starts when that is done.
   waits(projectId: Id, turn: number): void {
     if (this.of(projectId).stops === turn) this.set(projectId, { ...REST, is: 'waits', at: this.deps.now() });
@@ -169,6 +176,7 @@ export class MixRuns {
   async stop(projectId: Id, why: string): Promise<void> {
     const its = this.of(projectId);
     its.stops++;
+    if (its.now) its.now.stopped = true;
     await this.end(its, why);
     if (its.state.is === 'waits') this.set(projectId, { ...REST, is: 'off' });
   }

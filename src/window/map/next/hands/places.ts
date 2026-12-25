@@ -1,7 +1,8 @@
 // Where chats stand that he moved, and those he put together under a name. What he put down stays there; when two of them need the
 // same room (one unfolds, or the window is another one) the lower one goes down for as long as that is so. All others are the
 // app's: they keep their order and go around (column.ts). A chat always brings along whom it leads. In px of the map.
-import type { Id } from '../../../../shared/protocol';
+import type { Chat as Protocol, Id } from '../../../../shared/protocol';
+import { howBoth, standsOf } from '../../../both/words';
 import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
@@ -32,6 +33,9 @@ export interface Held {
   own: { id: Id; ground: Rect; x: number } | null; // its group as it was when he took it: so far it stays in it, and x: where the name begins
 }
 export const BUNCH = 'group:';
+// The app made it of two that build two answers to one question (arranged.ts): nothing is put into it, and nobody moves or renames it.
+export const PAIR = 'pair:';
+export const isPair = (group: Id): boolean => group.startsWith(PAIR);
 const LINE = 40; // px beside the others of a column that still count as in it
 const EDGE = 24; // px around a group that still count for one that he takes from it
 export const HEAD = 34; // for the name of a group, seen from near: m.head is what it has now
@@ -59,7 +63,7 @@ function planOf(m: Model): Plan {
   const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
   return {
     roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'), you,
-    groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) })),
+    groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id), ...(isPair(g.id) ? { fixed: true as const } : {}) })),
     talks: m.rooms,
   };
 }
@@ -116,14 +120,14 @@ export function frames(m: Model): void {
 
 export function lift(m: Model, id: string): Held | null {
   const c = m.byId.get(id);
-  const g = m.bunches.find((x) => BUNCH + x.id === id);
+  const g = m.bunches.find((x) => BUNCH + x.id === id && !isPair(x.id));
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
   const own = c?.is === 'chat' ? groundOf(m, id) : null;
   return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, rest: false, own } : null;
 }
 // All cards of its group, also those beside the chat that leads them, with the name.
 function groundOf(m: Model, id: Id): Held['own'] {
-  const g = m.bunches.find((b) => b.all.includes(id));
+  const g = m.bunches.find((b) => !isPair(b.id) && b.all.includes(id));
   if (!g) return null;
   const H = half(m);
   const [x0, y0, x1, y1] = around(m.chats.filter((c) => g.all.includes(c.id)).map((c) => [c.x - H, c.y - c.h! / 2, c.x + H, c.y + c.h! / 2]));
@@ -137,7 +141,7 @@ export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
   const at = { x: x + move.x - half(m), y: y + move.y - c.h! / 2, w: 2 * half(m), h: c.h! };
   const { own } = held;
   const stays = own && m.bunches.some((g) => g.id === own.id) && inside(own.ground, { x: at.x + at.w / 2, y: at.y + at.h / 2 }) ? own.id : null;
-  held.into = !m.joins.has(c.id) ? null : (groupUnder(at, pointer, new Map(m.bunches.filter((g) => g.id !== own?.id).map((g) => [g.id, g.frame]))) ?? stays);
+  held.into = !m.joins.has(c.id) ? null : (groupUnder(at, pointer, new Map(m.bunches.filter((g) => g.id !== own?.id && !isPair(g.id)).map((g) => [g.id, g.frame]))) ?? stays);
 }
 const inside = (r: Rect, p: Spot) => p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
 
@@ -145,12 +149,13 @@ const inside = (r: Rect, p: Spot) => p.x > r.x && p.x < r.x + r.w && p.y > r.y &
 
 // Beside the name of a group: how many he put in it, not whom they lead, and what is the matter with one of them.
 export function howMany(m: Model, g: Bunch): string {
+  if (isPair(g.id)) return m.offline || g.chats.length < 2 ? '' : howBoth(g.chats.map((c) => standsOf(c.now as Protocol)));
   const its = g.all.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : []));
   if (its.length < 2) return ''; // the card below says all of it
   const [asks, failed] = (['asks', 'failed'] as const).map((k) => its.filter((c) => c.t.st.k === k).length);
   return `${its.length} chats${asks ? `, ${asks} ${asks === 1 ? 'asks' : 'ask'} you` : failed ? `, ${failed} failed` : ''}`;
 }
-export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
+export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => !isPair(g.id) && g.all.includes(id))?.id ?? null;
 // What he holds is what he moves: with a chat those come into a group, or leave it, that go along in his hand and are in the same one.
 function allInto(m: Model, id: Id, group: Id | null): Record<Id, Id | null> {
   const [c, own] = [m.byId.get(id), groupOf(m, id)];

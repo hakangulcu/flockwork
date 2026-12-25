@@ -484,6 +484,7 @@ export async function startHarness(
     accounts?: AccountEntry[];
     processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
     onlyChatsBelow?: string;
+    chatsGit?: EngineOptions['chatsGit'];
     home?: string;
     authTimeoutMs?: number;
     policyCheckMs?: number;
@@ -548,12 +549,14 @@ export async function startHarness(
     gh: opts.gh,
     sameWorkMs: opts.sameWorkMs,
     unheardMs: opts.unheardMs,
+    bothQuietMs: 20, // these CLIs say nothing before their first message
     log: opts.log,
     now: opts.now,
     // Who is not in the given list has ended, also when the process that stands in for it runs on.
     processes: (open) => (listings.asked++, table(open)),
     worktreesDir: worktrees,
     onlyChatsBelow: opts.onlyChatsBelow,
+    chatsGit: opts.chatsGit,
     home,
     authTimeoutMs: opts.authTimeoutMs,
     policyFile: path.join(dataDir, 'policy.json'),

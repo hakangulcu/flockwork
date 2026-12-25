@@ -12,6 +12,13 @@ import { AGAIN, askers, when, doneIn, nameLines, newest, parts, plural, stateOf 
 
 /* ---------- a card and its words ---------- */
 
+// One line, and an answer that is too long is cut inside its quotation marks.
+export function buildsIn(m: Model, c: Chat, size: number, weight: number, room: number, by = wrap): string[] {
+  if (!c.builds) return [];
+  if (by(m, c.builds, size, weight, room, 1)[0] === c.builds) return [c.builds];
+  return [`${by(m, c.builds, size, weight, room - size, 1)[0]!.replace(/[…”]+$/, '').trimEnd()}…”`];
+}
+
 function cardOf(m: Model, c: Chat): Card {
   const Z = m.Z;
   const st = stateOf(m, c);
@@ -23,7 +30,7 @@ function cardOf(m: Model, c: Chat): Card {
   const [name, about] = parts(c);
   const named = (most: number) => nameLines(c, name, (s) => wrap(m, s, one(m, 'type-name'), 600, room, most));
   let nm = named(4);
-  let ab = about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
+  let ab = c.builds ? buildsIn(m, c, size, 500, room) : about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
   const askH = c.folded ? c.askF : c.askH;
@@ -61,15 +68,15 @@ function cardOf(m: Model, c: Chat): Card {
   if (close) {
     const words = behind || c.says[last]?.text;
     const line = foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];
-    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0), st, n, name: nm, about: [], say: line, end, foot };
+    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0) + (c.builds ? 23 * Z : 0), st, n, name: nm, about: buildsIn(m, c, size, 500, room), say: line, end, foot };
   }
-  const high = () => 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (askH ? askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
+  const high = () => 44 + nm.length * 24 * Z + ab.length * (c.builds ? 23 : 20) * Z + (rows ? 8 + rows * 21 * Z : 0) + (askH ? askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
   // What can also be read in the side goes first; what he must answer never does.
   const less = [
     () => askH && (foot = foot.filter((f) => f.is !== 'over')),
-    () => (ab = ab.length ? wrap(m, about, size, 400, room, 1) : ab),
+    () => (ab = ab.length && !c.builds ? wrap(m, about, size, 400, room, 1) : ab),
     () => (end = ''),
-    () => (ab = []),
+    () => !c.builds && (ab = []),
     () => (nm = named(2)),
     () => rows > most && ([rows, say] = [most, say.length > most ? wrap(m, say.join(' '), size, 400, room, most) : say]),
     () => (nm = named(1)),

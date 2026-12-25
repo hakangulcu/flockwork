@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { CANCELLED } from '../../shared/mix-words';
 import { giveWords } from '../../shared/pull-words';
-import type { Id, MixState, MixTask, MixUnfit, TrailStep, UnheardFinding } from '../../shared/protocol';
+import type { Id, MixState, MixTask, MixUnfit, TaskPair, TrailStep, UnheardFinding } from '../../shared/protocol';
 import { messageOf, type Comment } from '../calm/task/comments';
 import { backWords } from '../calm/task/unheardLines';
 import { makeDemo } from '../demo/data';
@@ -13,11 +13,11 @@ import { Model } from '../model';
 import type { Connection } from '../state/client';
 import { initialState, reduce } from '../state/reducer';
 import { Product } from './Product';
-import { foldedTo, placesOf, Presses, type Press } from './rows';
+import { foldedTo, placesOf as placed, Presses, seesAlone, type Press } from './rows';
 import { saidOf } from './Row';
 import { leftOf } from './Setting';
 import { Page } from './SwitchesPage';
-import { footOf, headOf, lineOf, sinceOf, wordsOf, type Facts, type Foot, type Part } from './words';
+import { footOf, headOf, isReady, lineOf, sinceOf, wordsOf, type Facts, type Foot, type Part } from './words';
 
 const NAMES: Record<Id, string> = { dark: 'Dark mode', cart: 'Small cart', search: 'Search', cargo: 'Kargo sayfası', old: 'Old banner' };
 const NOW = Date.now();
@@ -29,7 +29,8 @@ const unfit = (with_: MixUnfit['with'], by: MixUnfit['by'], others: Id[] = [], f
 const mix = (tasks: MixTask[], more: Partial<MixState> = {}): MixState => ({
   projectId: 'p', at: AT, way: 'merge', base: 'main', folder: '/w/_mixes/shop', commit: 'x', baseAt: AT, tasks, baseNewer: false, gone: [], changed: [], notes: [], problem: null, doing: null, setup: null, merged: null, loses: [], ran: true, run: OFF, ...more,
 });
-const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, tests: () => 'read', compared: () => '', ...more });
+const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', pair: () => '', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, tests: () => 'read', compared: () => '', ...more });
+const placesOf = (was: Parameters<typeof placed>[0], tasks: MixTask[], more?: Partial<Facts>) => placed(was, tasks, (t) => isReady(t, facts(mix(tasks), more)));
 const plain = (parts: readonly Part[]) => parts.map((x) => (typeof x === 'string' ? x : 'b' in x ? x.b : 'code' in x ? x.code : x.name)).join('');
 
 describe('what he wanted with a task', () => {
@@ -244,9 +245,9 @@ describe('the rows and the presses', () => {
 });
 
 describe('the page', () => {
-  const page = (m: MixState) => {
+  const page = (m: MixState, pairs: Record<Id, TaskPair> = {}) => {
     const { app } = withSwitchesDay(makeDemo(), 'usual').events.reduce(reduce, initialState);
-    const model = new Model({ ...app!, mixes: [m] }, {}, new Set(), NOW);
+    const model = new Model({ ...app!, tasks: app!.tasks.map((t) => (pairs[t.id] ? { ...t, pair: pairs[t.id] } : t)), mixes: [m] }, {}, new Set(), NOW);
     vi.stubGlobal('innerWidth', 1440);
     return renderToStaticMarkup(createElement(Page, { model, conn: {} as Connection, run: async () => null, projectId: 'p-shop', covered: 0, onOpen() {}, onBack() {}, onMap() {}, onSetting() {}, mix: m, product: 'shop' }));
   };
@@ -264,10 +265,45 @@ describe('the page', () => {
 
   it('has "Switch all on" only while one more could go in', () => {
     const cart = task('cart', false, unfit('tasks', 'on', ['dark']));
-    const words = (tasks: MixTask[]) => /Switch all (on|off)/.exec(page(mix(tasks)))?.[0];
+    const words = (tasks: MixTask[], pairs?: Record<Id, TaskPair>) => /Switch all (on|off)/.exec(page(mix(tasks), pairs))?.[0];
     expect(words([task('dark', true), cart])).toBeUndefined();
     expect(words([task('dark', true), task('search', true), cart])).toBe('Switch all off');
     expect(words([task('dark'), cart])).toBe('Switch all on');
+    // One of two is left out: all that is ready is on.
+    const pair: TaskPair = { other: 'cart', question: '', here: 'A', there: 'B', about: { here: '', there: '' }, since: AT, made: false };
+    expect(words([task('dark'), task('search', true), task('cargo', true)], { dark: pair })).toBe('Switch all off');
+  });
+});
+
+describe('one of two that build both answers of a question', () => {
+  const pair = (id: Id) => ({ dark: 'Dialog', cart: 'Side panel' })[id] ?? '';
+  const two = (on: Id[], more: Partial<MixState> = {}) => mix(['dark', 'cart', 'search', 'cargo'].map((id) => task(id, on.includes(id))), more);
+
+  it('is never ready: not in its group, not in its line, and with it on nothing is merged', () => {
+    expect(placesOf(null, two([]).tasks, { pair })).toEqual({ ready: ['search', 'cargo'], not: ['dark', 'cart'] });
+    const line = (t: MixTask, more: Partial<Facts> = {}) => wordsOf(lineOf(t, facts(mix([t]), { pair, ...more })));
+    expect(line(task('dark'))).toBe('One of two: “Dialog”. Keep one before you merge.');
+    expect(line(task('dark'), { failed: () => 'npm test failed' })).toBe('npm test failed. One of two: “Dialog”. Keep one before you merge.');
+    expect(line(task('dark', false, not('"Implementer" is still at work')))).toBe('Implementer is still at work');
+    expect(line(task('dark', true, not('it is one of two: keep one first')))).toBe('One of two: “Dialog”. Keep one before you merge.'); // as the engine says it of one that is on
+    const foot = (m: MixState) => {
+      const f = footOf(facts(m, { pair }), NOW);
+      return [f.title, f.lines.map(plain).join(' / '), f.quiet, f.act];
+    };
+    expect(foot(two(['dark', 'search', 'cargo']))).toEqual(['Keep one before you merge', 'Dark mode builds “Dialog”, one of two.', 'Or switch it off to merge the other 2 now.', null]);
+    expect(foot(two(['dark', 'cart']))).toEqual(['Keep one before you merge', 'Dark mode builds “Dialog”, one of two. / Small cart builds “Side panel”, one of two.', '', null]);
+    // Also one whose branch was pushed before the question: GitHub gets no pull request of it.
+    expect(foot(mix([task('dark', true, { is: 'pushed' })], { way: 'push' }))[0]).toBe('Keep one before you push');
+    expect(foot(mix([task('dark', true, { is: 'pushed' }), task('search', true)], { way: 'push' }))[3]).toMatchObject({ label: 'Push its branch' });
+    expect(foot(two(['search', 'cargo']))[3]).toMatchObject({ label: 'Merge 2 into main' });
+  });
+
+  it('is seen alone, in the place of the other one, and where anything else is on nothing is switched', () => {
+    const sees = (on: Id[], more?: Partial<MixState>) => seesAlone(two(on, more), 'dark', 'cart').map((p) => [p.on, ...p.ids]);
+    expect(sees([])).toEqual([[true, 'dark']]);
+    expect(sees(['cart'])).toEqual([[false, 'cart'], [true, 'dark']]);
+    expect(sees(['dark', 'cart'])).toEqual([[false, 'cart']]);
+    expect([sees(['dark']), sees(['search']), sees(['cart', 'search']), sees([], { doing: 'merge' }), sees([], { gone: [{ taskId: 'old', name: 'Old banner' }] })]).toEqual([[], [], [], [], []]);
   });
 });
 

@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { claudeFamily } from '../../shared/models.js';
 import type { Account } from '../../shared/protocol.js';
 import { gitCommand } from '../git-command.js';
+import { gitConfig, NEVER_TIDIES } from '../git-config.js';
 import { chatEnv, dropClaudeCodeVars, expandHome, pastProxy, realPath } from './common.js';
 
 type Json = Record<string, any>;
@@ -222,7 +223,7 @@ export function buildSafeGitConfigContent(realHome: string, cwd?: string): strin
   if (!realGitConfigPath) return null;
   const sections = new Map<string, [string, string][]>();
   try {
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: realHome };
+    const env: NodeJS.ProcessEnv = { ...process.env, ...gitConfig(NEVER_TIDIES, process.env), HOME: realHome };
     delete env.GIT_CONFIG_GLOBAL;
     delete env.GIT_CONFIG_NOSYSTEM;
     delete env.GIT_DIR;

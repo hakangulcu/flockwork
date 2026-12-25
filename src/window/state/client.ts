@@ -30,6 +30,7 @@ export interface ClientOptions {
 }
 
 const OPEN = 1;
+export const LOST = 'The connection to the engine was lost.'; // what was on its way may have come there, or not
 
 export class EngineClient implements Connection {
   private socket: SocketLike | null = null;
@@ -111,7 +112,7 @@ export class EngineClient implements Connection {
     socket.onclose = () => {
       if (this.socket !== socket) return;
       this.socket = null;
-      this.failPending('The connection to the engine was lost.');
+      this.failPending(LOST);
       if (this.closed) return;
       this.setStatus('connecting');
       const wait = Math.min(this.maxRetryMs, this.minRetryMs * 2 ** this.retries++);

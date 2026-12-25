@@ -33,7 +33,7 @@ process.stderr.on('error', () => {});
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
-  void findGit();
+  const git = findGit();
   process.env[ENGINE_MARK] = String(process.pid);
   process.env[IN_CHAT] = '1'; // every chat's commands get it: `flockwork` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
@@ -74,6 +74,7 @@ async function main(): Promise<void> {
     accounts,
     log,
     onlyChatsBelow: process.env.ORCHESTRATOR_ONLY_CHATS_BELOW,
+    chatsGit: await git,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
     addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),

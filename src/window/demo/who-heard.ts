@@ -2,7 +2,7 @@
 // and the guide of the code, and from there in other words to "Rate limits". Every name here is made up.
 import { correction } from '../../shared/correction';
 import { canHear, Hearing } from '../../shared/heard';
-import type { Chat, EngineEvent, HeardOf, HeardTell, HeardTold, Id, Message, TranscriptItem, WhoHeard } from '../../shared/protocol';
+import type { AppState, Chat, EngineEvent, HeardOf, HeardTell, HeardTold, Id, Message, TranscriptItem, WhoHeard } from '../../shared/protocol';
 import { ChatReader } from '../../shared/sayings';
 import { isRunning } from '../model';
 import type { ClientState } from '../state/reducer';
@@ -63,10 +63,11 @@ const drained = <T>(steps: Generator<undefined, T>): T => {
   }
 };
 
-const tellOf = (chat: Chat): HeardTell => {
+const tellOf = (app: AppState, chat: Chat): HeardTell => {
+  if (app.tasks.some((t) => t.id === chat.taskId && t.status === 'done')) return { how: 'not', why: 'Its task is done.', code: 'task_done' };
   if (chat.openElsewhere) return { how: 'not', why: `"${chat.name}" is open elsewhere: this app only shows it.`, code: 'shown' };
   if (chat.removedAt) return { how: 'not', why: `The user removed "${chat.name}" from the app.`, code: 'removed' };
-  if (chat.state === 'working') return { how: 'now' };
+  if (chat.state === 'working' || chat.state === 'waiting_for_chat') return { how: 'now' };
   return { how: 'next', ...(isRunning(chat) ? {} : { rests: true as const }) };
 };
 
@@ -79,7 +80,9 @@ export function demoHeard({ app, transcripts }: ClientState, of: HeardOf): WhoHe
   if (!canHear(of.part ?? of.text)) throw new Error('Mark a little more: with so few letters it would be found everywhere.');
   const said = new ChatReader(of.chatId).read(origin);
   const message = said?.kind === 'message' ? app!.messages.find((m) => m.id === said.messageId) : undefined;
-  const hearing = new Hearing({ text: of.text, part: of.part, at: message?.at ?? origin.at, chatId: of.chatId, seq: of.seq, said, from: !said ? of.chatId : typeof said.from === 'string' ? said.from : said.from.chatId });
+  const from = !said ? of.chatId : typeof said.from === 'string' ? said.from : said.from.chatId;
+  const outside = from === 'user' || from === 'app' ? null : chat(from)?.readOutside;
+  const hearing = new Hearing({ text: of.text, part: of.part, at: message?.at ?? origin.at, chatId: of.chatId, seq: of.seq, said, from, ...(outside && { outside }) });
   drained(hearing.sent(app!.messages));
   for (const { id } of chats) {
     const reader = new ChatReader(id);
@@ -96,7 +99,7 @@ export function demoHeard({ app, transcripts }: ClientState, of: HeardOf): WhoHe
       {
         knows: (id) => !!chat(id),
         goneName: (id) => (app!.chats.some((c) => c.id === id) ? undefined : chat(id)?.name),
-        tell: (id) => tellOf(chat(id)!),
+        tell: (id) => tellOf(app!, chat(id)!),
         folder: (id) => chat(id)?.cwd ?? '',
         taskAt: (id) => chat(id)?.taskId ?? null,
         work: (id) => {
@@ -124,7 +127,7 @@ export function demoTell(state: ClientState, of: HeardOf, text: string, to: { ch
   const send: { chatId: Id; message: Message; started: boolean }[] = [];
   for (const { chatId, start } of to) {
     const chat = app.chats.find((c) => c.id === chatId);
-    const way: HeardTell = chat ? tellOf(chat) : { how: 'not', why: 'It is not in the app any more.', code: 'removed' };
+    const way: HeardTell = chat ? tellOf(app, chat) : { how: 'not', why: 'It is not in the app any more.', code: 'removed' };
     const before = app.messages.some((m) => m.to === chatId && m.corrects !== undefined && m.text === whole);
     const did = way.how === 'not' ? 'not' : before ? 'before' : way.how === 'now' ? 'now' : start && way.rests ? 'started' : 'next';
     told.chats.push({ chatId, did, ...(way.why ? { why: way.why, code: way.code } : {}) });

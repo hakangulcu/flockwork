@@ -7,11 +7,11 @@ export interface Places {
   not: readonly Id[];
 }
 // What is new comes at the end of its group. What is gone keeps its row until the page opens anew. Nothing new: the same object.
-export function placesOf(was: Places | null, tasks: readonly MixTask[]): Places {
+export function placesOf(was: Places | null, tasks: readonly MixTask[], isReady: (t: MixTask) => boolean): Places {
   const known = new Set([...(was?.ready ?? []), ...(was?.not ?? [])]);
   const come = tasks.filter((t) => !known.has(t.taskId));
   if (was && !come.length) return was;
-  const of = (not: boolean) => come.filter((t) => (t.is === 'not_ready') === not).map((t) => t.taskId);
+  const of = (not: boolean) => come.filter((t) => isReady(t) !== not).map((t) => t.taskId);
   return { ready: [...(was?.ready ?? []), ...of(false)], not: [...(was?.not ?? []), ...of(true)] };
 }
 
@@ -22,6 +22,14 @@ export function staysOut({ unfit }: MixTask, { tasks, changed }: Pick<MixState, 
   if (unfit.with === 'files') return changed.length > 0;
   const on = unfit.others.filter((o) => tasks.some((t) => t.on && t.taskId === o.taskId)).length;
   return unfit.with === 'together' ? on === unfit.others.length : on > 0;
+}
+
+// He comes from one of two to see it running: that one goes on alone, in the place of the other one. When anything else lies in the
+// folder nothing changes by itself.
+export function seesAlone({ tasks, gone, problem, doing }: Pick<MixState, 'tasks' | 'gone' | 'problem' | 'doing'>, id: Id, other: Id): Pick<Press, 'ids' | 'on'>[] {
+  const on = tasks.flatMap((t) => (t.on ? [t.taskId] : []));
+  if (problem || doing || gone.length || !tasks.some((t) => t.taskId === id) || on.some((x) => x !== id && x !== other)) return [];
+  return [...(on.includes(other) ? [{ ids: [other], on: false }] : []), ...(on.includes(id) ? [] : [{ ids: [id], on: true }])];
 }
 
 const FIRST = 3;

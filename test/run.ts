@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
+import { gitConfig, NEVER_TIDIES } from '../src/engine/git-config.js';
 
 // The name is short: a socket's path has at most 103 bytes on macOS, and the tests make folders in this one.
 const NAME = /^ot-(\d+)$/;
@@ -59,6 +60,7 @@ export default function setup(): () => void {
   const dir = path.join(temp, `ot-${process.pid}`);
   mkdirSync(dir);
   process.env.TMPDIR = dir; // of the workers, and of all that they start
+  Object.assign(process.env, gitConfig(NEVER_TIDIES, process.env)); // git 2.54 can lose commits by that
   realGit();
   let over = false;
   const end = () => {

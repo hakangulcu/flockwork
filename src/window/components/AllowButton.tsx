@@ -77,7 +77,7 @@ export const AllowButton = ({ input, onAllow, says = 'Allow', ...rest }: AllowBu
     </RequestButton>
   );
 
-export function RequestButton({ requestKey, place, small, kind, className, title, wait, disabled, onPress, children }: {
+export function RequestButton({ requestKey, place, small, kind, className, title, wait, disabled, on, label, light, onPress, children }: {
   requestKey: string;
   place?: string | number;
   small?: boolean;
@@ -86,6 +86,9 @@ export function RequestButton({ requestKey, place, small, kind, className, title
   title?: string;
   wait?: string; // its title while it does not take a press yet
   disabled?: boolean;
+  on?: boolean; // of one that is on or off
+  label?: string; // for a screen reader, where several say the same
+  light?: true; // it starts nothing and is taken back with a press, so an answer just before it does not hold it up
   onPress(): void;
   children: ReactNode;
 }) {
@@ -112,7 +115,7 @@ export function RequestButton({ requestKey, place, small, kind, className, title
     began.current = { key, at: Date.now(), stray: !!pressed?.stray };
     look();
   };
-  const check = (detail: number, repeat: boolean) => mayAllow({ shownAt: since(), lastAllowAt: getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
+  const check = (detail: number, repeat: boolean) => mayAllow({ shownAt: since(), lastAllowAt: light ? 0 : getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
 
   return (
     <Button
@@ -124,6 +127,8 @@ export function RequestButton({ requestKey, place, small, kind, className, title
       disabled={disabled}
       className={[className, !armed && 'cooling'].filter(Boolean).join(' ') || undefined}
       aria-disabled={!armed || undefined}
+      aria-pressed={on}
+      aria-label={label}
       title={armed ? title : (wait ?? title)}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -141,7 +146,7 @@ export function RequestButton({ requestKey, place, small, kind, className, title
           e.preventDefault();
           return;
         }
-        markAllowAt(Date.now());
+        if (!light) markAllowAt(Date.now());
         onPress();
       }}
     >
