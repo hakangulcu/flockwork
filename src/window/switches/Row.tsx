@@ -1,10 +1,8 @@
 // A task with its switch. Always two lines high: whatever it has to say takes the place of what he asked for with it.
 import { useCallback, useEffect, useMemo } from 'react';
-import { hisOwn } from '../../shared/app-requests';
 import type { Id, Trail } from '../../shared/protocol';
-import { orderOf } from '../../shared/sentence';
 import { useComments } from '../calm/task/useComments';
-import { testsOf } from '../calm/task/words';
+import { testsOf, wantedOf } from '../calm/task/words';
 import { useTrail } from '../components/Trail';
 import type { Connection } from '../state/client';
 import { wordsOf, type Line } from './words';
@@ -19,12 +17,9 @@ export interface Said {
 export const NOTHING: Said = { asked: '', given: '', failed: '', comments: 0, tests: 'reading' };
 
 export function saidOf(trail: Pick<Trail, 'steps' | 'summary'>, coder: Id | null): Pick<Said, 'asked' | 'given' | 'failed'> {
-  const steps = [...trail.steps].sort((a, b) => a.at.localeCompare(b.at));
-  const his = steps.filter((s) => s.kind === 'order' && s.by === 'user').map((s) => hisOwn(s.text)).filter(Boolean);
-  const given = steps.find((s) => (s.kind === 'ask' || s.kind === 'tell') && s.by !== 'user' && s.by !== 'app' && s.chatId === coder);
+  const { own, given } = wantedOf(trail.steps, coder);
   const tests = testsOf(trail.summary);
-  // A bare "yes" says nothing of the task.
-  return { asked: his.findLast((text) => orderOf(text)?.kind === 'tells') ?? '', given: given?.text ?? '', failed: tests.is === 'bad' ? tests.text : '' };
+  return { asked: own.at(-1)?.text ?? '', given: given[0]?.text ?? '', failed: tests.is === 'bad' ? tests.text : '' };
 }
 
 export function Row({ id, coder, name, on, line, over, waits, still, stop, conn, onSaid, onStop, onPress, onOpen, onBack }: {

@@ -2,6 +2,7 @@
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { hisOwn } from '../../../shared/app-requests';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
@@ -42,7 +43,7 @@ import { Loose } from './Note';
 import { useComments } from './useComments';
 import { hasMerge, useMerge, type Merging } from './useMerge';
 import { usePull } from './usePull';
-import { cameOf, leadOf, takerOf, type Is } from './words';
+import { cameOf, lastWork, leadOf, takerOf, wantedOf, type Is } from './words';
 import './task.css';
 
 type Of = Extract<Thing, { kind: 'task' }>;
@@ -168,7 +169,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const taker = coder ?? lead; // as in the field of the end
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
   const asks = chats.filter((c) => model.live(c) && model.needsYou(c));
-  const came = <Came s={s} r={r} live={live} t={t} />;
+  const work = r && lastWork(r.trail.steps, t.coderChatId, (id) => model.named(id)?.taskId === t.id);
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
   return (
     <>
@@ -191,9 +192,9 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         <div className="t-two">
           <div>
             {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
-            {r && <Asked r={r} s={s} t={t} />}
+            {r && <Asked s={s} r={r} t={t} />}
             {live && <Now s={s} chats={chats} />}
-            {came}
+            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} />}
             <Unheard
               {...{ model, t, coder, run, r }}
               back={t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null}
@@ -271,29 +272,38 @@ function ByNight({ s, t, at }: { s: SideProps; t: Task; at: string }) {
   );
 }
 
-// His orders to the task: the first one whole, for it says what the task is, and what he added after. A task that builds the other
-// answer to a question began with a message of the app: there his order to the first one stands.
-function Asked({ r, s, t }: { r: Read; s: SideProps; t: Task }) {
+// What the task is for: his first own words, whole, and what he added after. Has he written none, the same of the chat that gave
+// its implementer the work. A task that builds the other answer to a question began with a message of the app: there stands what the
+// first one is for.
+function Asked({ s, r, t }: { s: SideProps; r: Read; t: Task }) {
   const first = t.pair?.made ? t.pair.other : null;
   const from = useMemo(() => ({ taskId: first ?? t.id }), [first, t.id]);
-  return first ? <AskedFirst s={s} t={t} of={from} onStep={r.onStep} /> : <Orders s={s} t={t} of={r.of} trail={r.trail} onStep={r.onStep} />;
+  return first ? <AskedFirst s={s} t={t} of={from} onStep={r.onStep} /> : <Orders s={s} t={t} of={r.of} trail={r.trail} coder={t.coderChatId} onStep={r.onStep} />;
 }
 function AskedFirst({ s, t, of, onStep }: { s: SideProps; t: Task; of: { taskId: Id }; onStep: Read['onStep'] }) {
   const { trail } = useTrail(s.conn, of, { brief: true });
-  return <Orders s={s} t={t} of={of} trail={trail} onStep={onStep} />;
+  return <Orders s={s} t={t} of={of} trail={trail} coder={s.model.task(of.taskId)?.coderChatId ?? null} onStep={onStep} />;
 }
-function Orders({ s, t, of, trail, onStep }: { s: SideProps; t: Task; of: Read['of']; trail: Read['trail'] | null; onStep: Read['onStep'] }) {
+function Orders({ s, t, of, trail, coder, onStep }: { s: SideProps; t: Task; of: Read['of']; trail: Read['trail'] | null; coder: Id | null; onStep: Read['onStep'] }) {
   const { pair } = t;
   const until = pair?.made ? Date.parse(pair.since) : Infinity; // what he wrote to the other one afterwards is not about this one
-  const [first, ...more] = (trail?.steps ?? []).filter((x) => x.kind === 'order' && x.by === 'user' && Date.parse(x.at) > 0 && Date.parse(x.at) <= until).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const steps = (trail?.steps ?? []).filter((x) => Date.parse(x.at) <= until);
+  const { own, given } = wantedOf(steps, coder);
+  const first = own[0]?.step ?? given[0] ?? steps.find((x) => x.kind === 'order' && x.by === 'user' && hisOwn(x.text)); // the last: only a bare "yes"
   const { got } = useDetail(s.conn, of, trail, first?.id);
   if (!first && !pair) return null;
+  const his = first?.kind === 'order';
+  const text = got?.order?.text ?? first?.text ?? '';
+  const words = his ? hisOwn(text) : '';
+  const more = !first || pair?.made ? [] : (his ? steps.filter((x) => x.kind === 'order' && x.by === 'user') : given).filter((x) => x.at > first.at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const by = first && s.model.named(first.by);
   const left = pair ? leftWords(pair) : '';
   return (
-    <Part title={first ? `You asked, ${clock(first.at)}` : 'You asked'}>
+    <Part title={first ? `${his ? 'You' : by ? nameOf(by) : 'A closed chat'} asked, ${clock(first.at)}` : 'You asked'}>
       {first && (
         <Long id={`${first.id}/asked`} height={132}>
-          <p className="t-order">{got?.order?.text ?? first.text}</p>
+          {/* As he wrote it, unless words of the app stand in it. */}
+          <p className="t-order">{words && words !== text.replace(/\s+/g, ' ').trim() ? words : text}</p>
         </Long>
       )}
       {pair && <p className="t-quiet b-got literal">{`At ${clock(pair.since)} you let both be built. This one got the answer “${called(pair.here)}”.`}</p>}
@@ -302,7 +312,7 @@ function Orders({ s, t, of, trail, onStep }: { s: SideProps; t: Task; of: Read['
           {left}
         </p>
       )}
-      {more.length > 0 && !pair?.made && (
+      {more.length > 0 && (
         <button className="s-link t-more" onClick={() => onStep(more.at(-1)!.id)}>
           and {more.length} more, the last at {clock(more.at(-1)!.at)}
         </button>
@@ -312,21 +322,19 @@ function Orders({ s, t, of, trail, onStep }: { s: SideProps; t: Task; of: Read['
 }
 
 const SHORT = 160;
-// What came back for the newest order that has ended, in the words of who gave it. When the lead says little, what it had from
+// What came back for the work that ended last, in the words of who gave it. When the lead says little, what it had from
 // the one who wrote the code stands there too; when it only says that it is ready, that stands there alone.
-function Came({ s, r, t, live }: { s: SideProps; r: Read | null; t: Task; live: boolean }) {
-  const ended = (x: TrailStep) => ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0;
-  const last = r?.trail.steps.findLast((x) => x.kind === 'order' && !x.parentId && ended(x));
-  const { got, error } = useDetail(s.conn, r?.of, r?.trail ?? null, last?.id);
+function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean }) {
+  const { got, error } = useDetail(s.conn, r.of, r.trail, last.id);
   const text = got?.answer ?? '';
-  const from = got && text.length < SHORT && last?.chatId !== t.coderChatId ? r?.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ended(x)) : undefined;
-  const { got: his, error: none } = useDetail(s.conn, r?.of, r?.trail ?? null, from?.id);
-  if (!last) return null;
-  const coder = his?.answer ? s.model.named(t.coderChatId) : undefined;
-  const came = cameOf(text, coder ? his!.answer! : '');
+  const from = got && text.length < SHORT && last.chatId !== t.coderChatId ? r.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0) : undefined;
+  const { got: his, error: none } = useDetail(s.conn, r.of, r.trail, from?.id);
+  const alone = last.kind === 'order' ? undefined : s.model.named(last.chatId); // another chat asked the implementer: its words, with its name
+  const coder = alone ?? (his?.answer ? s.model.named(t.coderChatId) : undefined);
+  const came = alone ? { lead: '', coder: text } : cameOf(text, coder ? his!.answer! : '');
   const comes = !!from && !his && !none && onlyReady(text); // the words of the coder are on their way: "ready" does not stand there before them
   return (
-    <Part title={['What came out', last.ms ? `after ${took(last.ms)}` : ''].filter(Boolean).join(', ')}>
+    <Part title={['What came out', newer && clock(new Date(Date.parse(last.at) + (last.ms ?? 0)).toISOString()), last.ms ? `after ${took(last.ms)}` : ''].filter(Boolean).join(', ')}>
       {last.state !== 'done' && (
         <p className={`t-line ${last.state === 'failed' ? 't-bad' : 't-none'}`}>
           <Mark is={last.state === 'failed' ? 'bad' : 'open'} />
@@ -340,10 +348,10 @@ function Came({ s, r, t, live }: { s: SideProps; r: Read | null; t: Task; live: 
       ) : came.coder ? null : (
         <p className="t-quiet">{error || (got && !comes ? 'It ended without a word.' : 'Reading…')}</p>
       )}
-      {coder && (
+      {coder && came.coder && (
         <div className="t-from">
           <Named model={s.model} c={coder} onGo={s.onGo} />
-          <Long id={`${from!.id}/came`} height={live ? 88 : 220}>
+          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220}>
             <Markdown text={came.coder} />
           </Long>
         </div>
