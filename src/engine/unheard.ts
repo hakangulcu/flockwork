@@ -1,5 +1,6 @@
 // Did an agent of a task warn of something that matters to the user, and did nobody tell him? When a task is ready to merge or to push,
-// one question goes to a model without tools (unheard-ways.ts): the agents' reports, and what the chats told him.
+// one question goes to a model without tools (unheard-ways.ts): the agents' reports, and what he was told by the lead, or by another chat
+// where he wrote to it himself.
 // - It spends the user's limits, so: once for each state of a task's record, also when it fails and over a restart; only what is newer
 //   than the last question, a report or a word of the lead, leads to another one. The answer writes neither, so it cannot loop. At
 //   most so many a day as Settings say, and none while Night mode is on.
@@ -26,7 +27,7 @@ import {
 } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { chatsWords } from '../shared/others.js';
-import { flat, holdsQuote, sameQuote } from '../shared/quote.js';
+import { flat, holdsQuote, sameQuote, sentQuote } from '../shared/quote.js';
 import { cutTo, whole } from '../shared/text.js';
 import type { LoneAnswer, LoneQuestion, LoneUsage } from './adapters/types.js';
 import { sinceTheUser } from './provenance.js';
@@ -506,10 +507,12 @@ export class UnheardLook {
     };
     const count = reports.length;
     reports = reports.filter((r) => sees(r.by)).sort((a, b) => a.at.localeCompare(b.at));
-    // What a chat wrote as its answer to another one is that report, and no word to the user. What it asked him or showed him is one.
+    // The lead speaks to the user. Another chat works for the lead: what it remarks meanwhile stands where he does not read, and would let its
+    // warnings pass for told. So its words count only where he wrote to it himself, and not when they are its answer to a chat too, which
+    // is that report. What it asked him or showed him counts always.
     const answers = reports.filter((r) => !r.by.agent).map((r) => ({ chatId: r.by.chatId, text: r.text }));
     told = told
-      .filter((w) => sees(w) && (w.chatId === lead.id || !answers.some((a) => a.chatId === w.chatId && holdsQuote(a.text, w.text)) || this.source.line(w.chatId, w.place.seq)?.item.type !== 'assistant_text'))
+      .filter((w) => sees(w) && (w.chatId === lead.id || this.source.line(w.chatId, w.place.seq)?.item.type !== 'assistant_text' || (this.source.worksFor(w.chatId, w.place.seq) === 'user' && !answers.some((a) => a.chatId === w.chatId && holdsQuote(a.text, w.text)))))
       .map((w) => (w.chatId === lead.id ? w : { ...w, name: nameOf(w.chatId) }))
       .sort((a, b) => a.at.localeCompare(b.at));
     return { reports, told, leftOut: count - reports.length, mark };
@@ -623,7 +626,7 @@ export class UnheardLook {
   // Do the words of findings stand in this text of the user's? He can have them in a field since an answer before the last one. outside:
   // one of them had some.
   quoted(text: string): { outside?: OutsideText } | null {
-    const all = [...this.deps.tasks()].flatMap(({ id, unheard: u }) => (u?.answer ? [...u.answer.findings, ...u.earlier, ...this.gone(id)] : [])).filter((f) => holdsQuote(text, f.text));
+    const all = [...this.deps.tasks()].flatMap(({ id, unheard: u }) => (u?.answer ? [...u.answer.findings, ...u.earlier, ...this.gone(id)] : [])).filter((f) => sentQuote(text, f.text));
     const outside = all.find((f) => f.outside)?.outside;
     return all.length ? (outside ? { outside } : {}) : null;
   }
@@ -633,7 +636,7 @@ export class UnheardLook {
     for (const t of this.deps.tasks()) {
       const { answer } = t.unheard ?? {};
       if (!answer?.findings.length || at < answer.at) continue;
-      this.change(t, (f) => (holdsQuote(text, f.text) && !(f.did && f.did.at >= at) ? { ...f, did: { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } } : f));
+      this.change(t, (f) => (sentQuote(text, f.text) && !(f.did && f.did.at >= at) ? { ...f, did: { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } } : f));
     }
   }
 

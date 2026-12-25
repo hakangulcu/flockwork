@@ -1,0 +1,17 @@
+/* what an agent warned of and the user may not have heard: the lines in the end and the section (Unheard.tsx) */
+.t-un{max-width:100%}
+.t-tests.t-un>span{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+.t-tests.t-un[data-one]>span{display:block;white-space:nowrap;text-overflow:ellipsis}
+.t-tests.t-un:hover>span{text-decoration-color:currentColor}
+.t-un b,.t-unheard b{font-weight:500}
+.t-where .t-un-by{padding-left:21px;text-wrap:pretty}
+.t-unheard{scroll-margin-top:14px}.t-unheard .t-claim:focus{outline:0}.t-unheard :is(.t-claim,h3):focus-visible{outline:2px solid var(--c-ink3);outline-offset:4px;border-radius:4px}
+.t-pair{max-width:640px;margin-top:6px;padding-left:14px;border-left:1px solid var(--c-edge)}
+.t-pair .t-quiet{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-top:0}.t-pair p+.t-quiet{margin-top:8px}
+.t-pair .t-told{color:var(--c-ink2)}
+.t-unheard .t-ways{margin-top:10px}.t-unheard .t-ways>*{color:var(--c-ink2);font:var(--c-small)}
+.t-unheard .t-ways .s-link{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-unheard .t-ways .s-link:hover{color:var(--c-ink);text-decoration-color:currentColor}
+.t-un-all{margin-left:auto}
+.t-unheard .t-ways .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none;font:var(--c-small)}.t-unheard .t-ways .cooling{opacity:1;cursor:inherit}
+/* what the agent wrote bold is bold in the section; in the line only its kind stands out */
+.t-un .literal{color:var(--c-ink2);white-space:inherit;overflow-wrap:inherit}.t-un strong{font-weight:inherit}.t-un code{font:inherit}.t-pair strong{font-weight:600}.t-pair em,.t-un em{font-style:italic}

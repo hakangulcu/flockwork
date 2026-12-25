@@ -19,6 +19,9 @@ export const sideRoom = (window: number): Limits => {
   return { min, max: Math.max(min, window - PAGE) };
 };
 
+// What he comes to by a press, not what stands there again after a restart.
+const pressed = (t: Thing | null) => (t?.kind === 'chat' || t?.kind === 'task') && openedByHim(t.id);
+
 const NONE: Path = [];
 const NOWHERE: Record<string, Path> = {};
 
@@ -96,7 +99,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const open = useCallback(
     (t: Thing, after?: () => void) => {
       had.current = null; // he goes on with what he pressed
-      if (t.kind === 'chat') openedByHim(t.id);
+      pressed(t);
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
       go(begin(now.current.path, t));
@@ -106,7 +109,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   );
   const onGo = useCallback(
     (t: Thing) => {
-      if (t.kind === 'chat') openedByHim(t.id);
+      pressed(t);
       go(further(now.current.path, t));
     },
     [go],
@@ -114,6 +117,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // The same thing, on another page.
   const carry = useCallback(
     (t: Thing, to: string) => {
+      pressed(t);
       go([t], to);
       setWhole(false);
       setAway(false);
@@ -131,8 +135,11 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // One step: out of the whole window, then to the one before, then out.
   const onBack = useCallback(() => {
     if (whole) setWhole(false);
-    else if (now.current.path.length > 1) go(back(now.current.path));
-    else onShut();
+    else if (now.current.path.length > 1) {
+      const to = back(now.current.path);
+      pressed(shownOf(to));
+      go(to);
+    } else onShut();
   }, [whole, setWhole, go, onShut]);
 
   // Out of sight and back, without a word to anything in it. What is drawn stays drawn: a field, a scrolled list, the screen of a CLI.
@@ -147,7 +154,11 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     focusBack(keys.current, () => was && card.current(was));
   }, [setAway]);
   const [shows, setShows] = useState(0); // how often he showed it again
-  const onShow = useCallback(() => (setAway(false), setShows((n) => n + 1)), [setAway]);
+  const onShow = useCallback(() => {
+    setAway(false);
+    setShows((n) => n + 1);
+    pressed(shownOf(now.current.path));
+  }, [setAway]);
   // After all that is in it took the keys as it came: a terminal that is only drawn now does, also as he comes back to this page.
   const known = !!app;
   useEffect(() => {
