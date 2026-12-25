@@ -549,6 +549,7 @@ export async function startHarness(
     gh: opts.gh,
     sameWorkMs: opts.sameWorkMs,
     unheardMs: opts.unheardMs,
+    bothQuietMs: 20, // these CLIs say nothing before their first message
     log: opts.log,
     now: opts.now,
     // Who is not in the given list has ended, also when the process that stands in for it runs on.

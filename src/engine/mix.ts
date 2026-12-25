@@ -518,6 +518,9 @@ export class Mixes {
       const parts = mix.folder.parts.filter((p) => ready.some((r) => r.part.taskId === p.taskId));
       if (!parts.length) throw new Error('No task is on.');
       const { way, base } = mix.state;
+      // One of two goes nowhere before the user has kept one. Then none of them goes, so that no part of it is merged.
+      const twin = parts.map((p) => ready.find((r) => r.part.taskId === p.taskId)!).find((r) => r.task.pair && r.state.step !== 'pushed');
+      if (twin) throw new Error(`${quoted(twin.task)} is one of two. Keep one before you ${way} what is on.`);
       const { baseRef } = await baseOf(project);
       let at = await this.newestBase(project, mix);
       // Where the app merges, what comes out must be what he saw. With a remote the merge is done there, later.
@@ -822,12 +825,13 @@ export class Mixes {
     const conflicts = state.unfinished ? [] : state.conflicts; // foreseen with the newest base
     const tried = mix.tried[task.id];
     const waits = waitsFor(state, base, this.deps.chatName);
+    const twin = !!lies && !!task.pair && state.step !== 'pushed'; // merge() refuses all because of it
     return {
       taskId: task.id,
       on: !!lies,
-      is: state.step === 'ready' || state.step === 'pushed' ? state.step : 'not_ready',
-      waits,
-      files: state.step === 'conflict' ? state.conflicts : (state.blocker?.items ?? []),
+      is: !twin && (state.step === 'ready' || state.step === 'pushed') ? state.step : 'not_ready',
+      waits: twin ? 'it is one of two: keep one first' : waits,
+      files: twin ? [] : state.step === 'conflict' ? state.conflicts : (state.blocker?.items ?? []),
       commit: lies?.commit ?? null,
       newer: !lies ? null : lies.commit !== part.commit ? 'commits' : waits !== null && (this.deps.busy(task) || state.blocker?.ask === 'commit') ? 'open' : null,
       unfit: tried?.commit === part.commit ? tried.why : conflicts.length && !lies ? { with: 'base', others: [], files: conflicts, text: `It conflicts with ${base} in ${conflicts.join(', ')}.`, by: 'on' } : null,

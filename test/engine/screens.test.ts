@@ -1,5 +1,5 @@
 // Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { afterEach, expect, it as alone, vi } from 'vitest';
@@ -1330,4 +1330,36 @@ it("a model that the company's rules forbid is chosen on its screen, and no turn
     await answered(`done: GO ${i}`);
   }
   expect(prompts()).toEqual(['GO 1', 'GO 2']);
+});
+
+it('a copy of a chat that asks on its screen gets the other answer, and the question of the first stays open until then', async () => {
+  await begin([]);
+  const projectId = h.engine.snapshot().projects[0]!.id;
+  const { id: taskId } = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'tea' });
+  await h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name: 'A', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null, coder: true });
+  await h.waitFor(() => h.chat('A')?.runs === 'screen' && h.chat('A').state === 'idle', 'the screen');
+  await send('hello');
+  await answered('done: hello');
+  await send('QUESTION');
+  await h.waitFor(() => h.chat('A').both?.can, 'the offer');
+  const first = h.chat('A');
+  const file = path.join(claudeConfigRoot(h.account('Claude Work'), h.dataDir), 'projects', realpathSync(first.cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${first.sessionId}.jsonl`);
+  const before = readFileSync(file, 'utf8');
+  const requestId = first.both!.requestId;
+  const run = h.engine.handleCommand({ id: 'x', type: 'go_both', chatId: first.id, requestId, here: 'Yes', there: 'No' }, { send: () => {} } as never);
+  await h.waitFor(() => h.chat('A').both?.making?.step === 'chat', 'the start of the copy');
+  await h.cmd({ type: 'set_permission_mode', chatId: first.id, mode: 'manual' }); // stricter than the copy began
+  const made = (await run) as { worktreePath: string };
+  expect(readFileSync(file, 'utf8').startsWith(before)).toBe(true);
+  await until('the copy', async () => (await said('A (2)')).some((t) => t.startsWith('done: ') && t.includes('For you he chose answer 2')));
+  await until('the first', async () => (await said()).some((t) => t.startsWith('allowed: {"Tea?":"Yes\\n\\n[Note from the app] The user wants to see two of the answers built.')));
+  const copy = h.chat('A (2)');
+  expect(copy).toMatchObject({ cwd: made.worktreePath, runs: 'screen', permissionMode: 'manual' });
+  const told = records().find((r) => r.kind === 'prompt' && r.prompt.includes('For you he chose answer'));
+  const { args } = starts().find((r) => r.pid === told.pid);
+  expect(args[args.indexOf('--permission-mode') + 1]).toBe('manual'); // no word reached it in the looser one
+  expect(copy.sessionId).not.toBe(first.sessionId);
+  await h.waitFor(() => h.chat('A (2)').state === 'finished_unread', 'the end of its turn');
+  expect((await items('A (2)')).filter(({ item }) => item.type === 'question')).toHaveLength(1); // it does not ask again
+  expect(prompts().filter((p) => p.includes('For you he chose answer'))).toHaveLength(1);
 });
