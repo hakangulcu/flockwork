@@ -7,11 +7,12 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { answerName, toldTwin, KEEP_FIRST } from '../shared/both.js';
-import type { Account, BothWhy, Chat, ChatBoth, EngineEvent, Id, IsoTime, Message, Project, Task, TaskPair, TranscriptItem, UserQuestion } from '../shared/protocol.js';
+import { answerName, toldFirst, toldTwin, KEEP_FIRST } from '../shared/both.js';
+import { permissionRank } from '../shared/local.js';
+import type { Account, BothWhy, Chat, ChatBoth, EngineEvent, Id, IsoTime, Message, PermissionMode, Project, RuleSet, Task, TaskPair, TranscriptItem, UserQuestion } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { claudeConfigRoot, encodeClaudeFolder, hasTranscript, prepareFork } from './adapters/claude-common.js';
-import { CannotCopy, changedSince, headOf, sameFiles } from './both-files.js';
+import { CannotCopy, changedSince, headOf, sameFiles, type SameFiles } from './both-files.js';
 import { plainName } from './letters.js';
 import type { ForkHandoff, Store } from './store.js';
 import { trusts } from './trust.js';
@@ -46,6 +47,7 @@ interface Making {
   // forked: the session that the CLI made of it.
   session?: { staged: string; stagedWas: boolean; dir: string; dirWas: boolean; forked?: string };
   answering?: true; // all of it is kept, and the first chat gets its answer now
+  told?: true; // the user has read that it could not be taken back
 }
 
 interface Made {
@@ -94,6 +96,7 @@ export interface BothDeps {
   log(line: string): void;
   chat(id: Id): Chat | undefined;
   task(id: Id): Task | undefined;
+  known(id: Id): Task | undefined; // also one whose project left the app
   tasks(): Iterable<Task>;
   project(id: Id): Project | undefined;
   asks(chatId: Id): { requestId: string; questions: UserQuestion[] } | null; // what it asks the user first
@@ -108,6 +111,10 @@ export interface BothDeps {
   startCopy(first: Chat, task: Task, copyId: Id, name: string, fork: ForkHandoff): void;
   begun(chatId: Id): boolean | 'quiet' | { failed: string };
   dropCopy(chatId: Id, taskId: Id): Promise<void>; // resolves when its CLI has ended
+  sameRules(from: Id, to: Id): RuleSet | null; // gives the second task the rules that the user set for the first one alone
+  setMode(copy: Chat, mode: PermissionMode): Promise<void>;
+  freeName(chat: Chat, wanted: string): string;
+  clock(at: IsoTime): string;
   answer(chat: Chat, requestId: string, answers: Record<string, string>, text: string): void; // as answer_question
   tell(chat: Chat, message: Message, text: string): void; // starts its turn
   arrived(chat: Chat): void; // its lines are there
@@ -142,6 +149,7 @@ export class Both {
   private readonly hidden = new Set<Id>(); // chats and tasks that are being made
   private readonly counts = new Map<Id, { run: Promise<void>; again: boolean }>();
   private readonly countedAt = new Map<Id, number>();
+  private readonly closing = new Map<Id, { kept: Task; closed: Task }>(); // by each of the two
   private readonly undoing = new Set<Id>(); // what a dead engine left, on its way out
   private left: Promise<unknown> = Promise.resolve(); // the processes of that engine
   private soon = false;
@@ -176,9 +184,9 @@ export class Both {
     this.left = left;
     for (const { key, value } of this.deps.store.settingsFrom(PAIR)) {
       const made = read<Made>(value);
-      const [a, b] = (made?.tasks ?? []).map((id) => this.deps.task(id));
-      if (made && a?.pair?.other === b?.id && b?.pair?.other === a?.id && a && b) for (const t of [a, b]) this.count(t.id);
-      else if (![a, b].some((t) => t && !this.deps.project(t.projectId))) this.deps.store.dropSetting(key);
+      const [a, b] = (made?.tasks ?? []).map((id) => this.deps.known(id));
+      if (made && a && b && a.pair?.other === b.id && b.pair?.other === a.id) for (const t of [a, b]) this.count(t.id);
+      else this.deps.store.dropSetting(key);
     }
     for (const t of this.deps.tasks()) if (t.pair && !this.deps.store.setting(PAIR + (t.pair.made ? t.id : t.pair.other))) this.alone(t);
     this.undoLeft();
@@ -193,7 +201,7 @@ export class Both {
       if (!project || !trusts(project) || this.hidden.has(m.taskId) || this.undoing.has(m.taskId)) continue;
       this.undoing.add(m.taskId);
       void this.left
-        .then(() => this.deps.trusted(project, () => this.undo(m)))
+        .then(() => this.deps.trusted(project, () => this.takeBack(m)))
         .catch((err: unknown) => this.deps.log(`taking back what an engine that died had begun failed: ${appError(err)}`))
         .finally(() => this.undoing.delete(m.taskId));
     }
@@ -337,6 +345,7 @@ export class Both {
     const no = this.whyNot(chat, this.asking.get(chatId)!);
     this.lookSoon();
     if (no) throw new Error(no.says);
+    if (chat.taskId && this.closing.has(chat.taskId)) throw new Error('This task is being finished.');
     const [mine, other] = [here, there].map((label) => open.questions[0]!.options.find((o) => o.label === label));
     if (!mine || !other || mine.label === other.label) throw new Error('Choose two different answers of the question.');
     const job: Job = { chatId, requestId, here, there, since: this.deps.now(), step: 'task', copyId: null, stop: new AbortController(), over: false, done: undefined as never };
@@ -377,16 +386,17 @@ export class Both {
       for (const n of await copyIntoWorktree(project.repoPath, made.path, project.copyFiles, signal)) this.deps.taskLog(task, n.level, n.text);
       output = await this.setUp(project, task, signal);
       this.steps(job, 'files');
-      const { start, left } = await sameFiles(first.worktreePath!, made.path, head, project.repoPath, signal);
+      const at = this.deps.now();
+      const files = await sameFiles(first.worktreePath!, made.path, head, project.repoPath, signal);
       this.steps(job, 'chat');
       await this.copyChat(job, m, chat, task, signal);
+      await this.asStrict(chat, m.copyId, signal);
       this.steps(job, 'answer');
-      return this.answerBoth(job, m, chat, first, task, q, { mine, other, start, left });
+      return this.answerBoth(job, m, chat, first, task, q, { mine, other, files, at });
     } catch (err) {
       const why = signal.aborted ? (signal.reason as Error) : err;
       const says = say(why);
-      const back = await this.undo(m).then(() => null, (e: unknown) => e);
-      if (back) this.deps.log(`taking back a second task failed: ${appError(back)}`);
+      const back = await this.takeBack(m);
       if (!signal.aborted) {
         this.deps.log(`building both answers of chat ${chat.id.slice(0, 8)} failed: ${appError(err)}`);
         this.failed.set(chat.id, { requestId: job.requestId, at: this.deps.now(), says });
@@ -395,7 +405,7 @@ export class Both {
           this.deps.saveTask(first);
         }
       }
-      if (back && m.place) throw new Error(`${says} The next start of the app takes back what was made: ${m.place.path}`);
+      if (back && m.place) throw new Error(`${says} ${back}`);
       throw new Error(signal.aborted ? says : `Not made, and nothing was answered: ${says}`);
     } finally {
       this.hidden.delete(task.id);
@@ -457,6 +467,7 @@ export class Both {
     this.write(Object.assign(m, { session: { staged, stagedWas: existsSync(staged), dir, dirWas: existsSync(dir) } }));
     const fork = prepareFork({ srcConfigRoot: root, dstConfigRoot: root, sessionId: session, srcCwd: first.cwd, dstCwd: task.worktreePath! });
     if (!fork?.stagedPath) throw new CannotCopy('Its session file could not be copied.');
+    this.deps.sameRules(first.taskId!, task.id); // before its CLI starts, as they say what that one may do
     task.coderChatId = job.copyId = m.copyId;
     this.deps.startCopy(first, task, m.copyId, first.name, { sourceAccountId: account!.id, sourceSessionId: session, sourcePath: fork.sourcePath, stagedPath: fork.stagedPath });
     const until = Date.now() + (this.deps.startMs ?? START_MS);
@@ -473,34 +484,48 @@ export class Both {
     }
   }
 
+  // The copy started in the mode that the first chat had then. When the user chose a stricter one since, that one counts.
+  private async asStrict(first: Chat, copyId: Id, signal: AbortSignal): Promise<void> {
+    for (let copy = this.deps.chat(copyId); copy && permissionRank(copy.permissionMode) > permissionRank(first.permissionMode); copy = this.deps.chat(copyId)) {
+      await this.deps.setMode(copy, first.permissionMode);
+      signal.throwIfAborted();
+    }
+  }
+
   // In one stroke, with nothing awaited: here nobody can answer, stop or quit in between.
-  private answerBoth(job: Job, m: Making, chat: Chat, first: Task, task: Task, q: UserQuestion, x: { mine: UserQuestion['options'][number]; other: UserQuestion['options'][number]; start: string; left: string[] }): Task {
+  private answerBoth(job: Job, m: Making, chat: Chat, first: Task, task: Task, q: UserQuestion, x: { mine: UserQuestion['options'][number]; other: UserQuestion['options'][number]; files: SameFiles; at: IsoTime }): Task {
     const { store } = this.deps;
     job.stop.signal.throwIfAborted();
     const copy = this.deps.chat(m.copyId);
     if (!copy || this.deps.task(first.id) !== first || first.status !== 'open' || first.pair || this.deps.asks(chat.id)?.requestId !== job.requestId) throw new Error('The question is not open any more.');
     const no = this.whyNot(chat, this.asking.get(chat.id)!); // somebody may have begun to work there meanwhile
     if (no) throw new CannotCopy(no.says);
+    if (permissionRank(copy.permissionMode) > permissionRank(chat.permissionMode)) throw new CannotCopy('Its permission mode changed meanwhile.');
+    this.deps.sameRules(first.id, task.id); // as they are now
+    copy.name = this.deps.freeName(copy, copy.name); // another chat can have taken it, as this one was not to be seen
     const since = this.deps.now();
     const same = { question: q.question, since, changed: { files: [] } };
     const [here, there] = [x.mine, x.other];
+    const { start, ...left } = x.files;
+    const options = q.options.map((o) => o.label);
+    const at = this.deps.clock(x.at);
     const pairs: [TaskPair, TaskPair] = [
-      { ...same, other: task.id, chatId: chat.id, here: here.label, there: there.label, about: { here: here.description, there: there.description }, made: false },
-      { ...same, other: first.id, chatId: copy.id, here: there.label, there: here.label, about: { here: there.description, there: here.description }, made: true, ...(x.left.length ? { left: x.left } : {}) },
+      { ...same, other: task.id, here: here.label, there: there.label, about: { here: here.description, there: there.description }, made: false },
+      { ...same, other: first.id, here: there.label, there: here.label, about: { here: there.description, there: here.description }, made: true, ...left },
     ];
-    const told = toldTwin({ question: q.question, here: there.label, there: here.label, folder: task.worktreePath!, branch: task.branch!, first: first.worktreePath! });
+    const told = toldTwin({ question: q.question, options, here: options.indexOf(there.label), there: options.indexOf(here.label), folder: task.worktreePath!, branch: task.branch!, first: first.worktreePath!, at });
     const message: Message = { id: randomUUID(), from: 'user', to: copy.id, kind: 'user', text: told, replyTo: null, reason: null, status: 'queued', byApp: true, at: since };
     // Its marks as they are now: it may have read something since the copy was made.
     for (const mark of ['readOutside', 'heardOutside'] as const) if (chat[mark]) copy[mark] = chat[mark];
     const { log } = first;
     [first.pair, task.pair] = pairs;
     this.deps.taskLog(first, 'info', `The question "${cut(q.question)}"${TWICE}"${here.label}" here, "${there.label}" in "${task.name}".`);
-    this.deps.taskLog(task, 'info', `Began with the files of ${first.worktreePath}, as they were at the question "${cut(q.question)}": "${there.label}" is built here.`);
+    this.deps.taskLog(task, 'info', `Began with the files of ${first.worktreePath}, as they were at ${at}, for the question "${cut(q.question)}": "${there.label}" is built here.`);
     try {
       store.atomic(() => {
         store.appendTranscript(copy.id, since, { type: 'question_answered', requestId: job.requestId, text: there.label });
         store.appendTranscript(copy.id, since, { type: 'note', text: `This chat is a copy of "${chat.name}" from here on. It knows all that stands above.` });
-        store.putSetting(PAIR + task.id, JSON.stringify({ start: x.start, tasks: [first.id, task.id] } satisfies Made));
+        store.putSetting(PAIR + task.id, JSON.stringify({ start, tasks: [first.id, task.id] } satisfies Made));
         store.putMessage(message);
         for (const t of [first, task]) store.putTask({ ...t, pair: { ...t.pair!, changed: undefined } });
         store.putChat(copy);
@@ -508,7 +533,7 @@ export class Both {
         this.write({ ...m, answering: true });
       }, true);
       job.over = true;
-      this.deps.answer(chat, job.requestId, { [q.question]: here.label }, here.label);
+      this.deps.answer(chat, job.requestId, { [q.question]: `${here.label}\n\n${toldFirst(options.indexOf(there.label))}` }, here.label);
     } catch (err) {
       // On a full disk its CLI can have the answer all the same: then it is done.
       if (!job.over || this.deps.asks(chat.id)?.requestId === job.requestId) {
@@ -525,6 +550,8 @@ export class Both {
     this.hidden.delete(copy.id);
     try {
       store.dropSetting(MAKING + task.id);
+      const rules = store.listRules().find((r) => r.scope.level === 'task' && r.scope.taskId === task.id);
+      if (rules) this.deps.emit({ type: 'rules', rules });
       this.deps.saveTask(task);
       this.deps.saveTask(first);
       this.deps.arrived(copy);
@@ -535,6 +562,31 @@ export class Both {
       this.deps.log(`giving the copy of a chat its answer failed: ${appError(err)}`); // its message is kept, and goes with the next one
     }
     return { ...task };
+  }
+
+  // Undoes it, or names what stays: to the user once, with its path. The next start tries again.
+  private async takeBack(m: Making): Promise<string | null> {
+    try {
+      await this.undo(m);
+      return null;
+    } catch (err) {
+      this.deps.log(`taking back a second task failed: ${appError(err)}`);
+      const says = `The folder ${m.place?.path ?? 'of the second task'} could not be taken back (${say(err).replace(/\.$/, '')}). The app tries again when it starts.`;
+      const first = this.deps.known(m.firstTask);
+      if (!m.told && m.place && first) {
+        this.write(Object.assign(m, { told: true }));
+        this.deps.taskLog(first, 'warning', says);
+        this.deps.saveTask(first);
+      }
+      return says;
+    }
+  }
+
+  // The project leaves the app: what is being made in it is taken back first. Null: nothing is.
+  stopIn(projectId: Id): Promise<unknown> | null {
+    const jobs = [...this.jobs.values()].filter((j) => this.deps.chat(j.chatId)?.projectId === projectId);
+    for (const j of jobs) j.stop.abort(new Error('The project was removed from the app.'));
+    return jobs.length ? Promise.all(jobs.map((j) => j.done.catch(() => {}))) : null;
   }
 
   // Takes back all that was made, in the order in which nothing writes any more where something goes.
@@ -557,6 +609,32 @@ export class Both {
   // The one gate of all that brings one of two into the base or to the remote.
   assertAlone(task: Task): void {
     if (task.pair) throw new Error(KEEP_FIRST);
+  }
+
+  // Until he has kept one, nobody brings either of them out, whatever the rules allow. The new one from its first moment.
+  oneOfTwo(taskId: Id): boolean {
+    return this.hides(taskId) || !!this.deps.task(taskId)?.pair;
+  }
+
+  // One lock for the two: while one of them closes, neither can be closed.
+  assertNoneCloses(task: Task): void {
+    const closing = this.closing.get(task.id);
+    if (closing) throw new Error(`"${closing.kept.name}" is being kept, and "${closing.closed.name}" is being closed: wait until that is done.`);
+  }
+
+  // Ends with what it gives back.
+  closes(task: Task): () => void {
+    const kept = task.pair && this.deps.task(task.pair.other);
+    if (!kept) return () => {};
+    for (const t of [task, kept]) this.closing.set(t.id, { kept, closed: task });
+    return () => {
+      for (const t of [task, kept]) this.closing.delete(t.id);
+    };
+  }
+
+  // Again right before something of the other one goes: a merge outside the app, for one, can have ended the pair meanwhile.
+  assertKept(kept: Task, closed: Task): void {
+    if (kept.pair?.other !== closed.id || this.deps.task(kept.id) !== kept || kept.status !== 'open') throw new Error(`"${kept.name}" is not one of two any more, so "${closed.name}" was not closed.`);
   }
 
   other(task: Task): Task {
@@ -597,7 +675,12 @@ export class Both {
     this.counts.set(task.id, entry);
     this.countedAt.set(task.id, Date.now());
     entry.run = this.countNow(task)
-      .catch((err: unknown) => this.deps.log(`counting what one of two tasks changed failed: ${appError(err)}`))
+      .catch((err: unknown) => {
+        this.deps.log(`counting what one of two tasks changed failed: ${appError(err)}`);
+        if (!task.pair?.changed || this.deps.closing()) return;
+        delete task.pair.changed; // it is of before
+        this.deps.emit({ type: 'task', task: { ...task } });
+      })
       .finally(() => {
         this.counts.delete(task.id);
         if (entry.again) this.count(task.id);

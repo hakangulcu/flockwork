@@ -1346,14 +1346,20 @@ it('a copy of a chat that asks on its screen gets the other answer, and the ques
   const file = path.join(claudeConfigRoot(h.account('Claude Work'), h.dataDir), 'projects', realpathSync(first.cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${first.sessionId}.jsonl`);
   const before = readFileSync(file, 'utf8');
   const requestId = first.both!.requestId;
-  const made = (await h.engine.handleCommand({ id: 'x', type: 'go_both', chatId: first.id, requestId, here: 'Yes', there: 'No' }, { send: () => {} } as never)) as { worktreePath: string };
+  const run = h.engine.handleCommand({ id: 'x', type: 'go_both', chatId: first.id, requestId, here: 'Yes', there: 'No' }, { send: () => {} } as never);
+  await h.waitFor(() => h.chat('A').both?.making?.step === 'chat', 'the start of the copy');
+  await h.cmd({ type: 'set_permission_mode', chatId: first.id, mode: 'manual' }); // stricter than the copy began
+  const made = (await run) as { worktreePath: string };
   expect(readFileSync(file, 'utf8').startsWith(before)).toBe(true);
-  await until('the copy', async () => (await said('A (2)')).some((t) => t.startsWith('done: [From the app] The user was asked: "Tea?"')));
-  await answered('allowed: {"Tea?":"Yes"}');
+  await until('the copy', async () => (await said('A (2)')).some((t) => t.startsWith('done: ') && t.includes('For you he chose answer 2')));
+  await until('the first', async () => (await said()).some((t) => t.startsWith('allowed: {"Tea?":"Yes\\n\\n[Note from the app] The user wants to see two of the answers built.')));
   const copy = h.chat('A (2)');
-  expect(copy).toMatchObject({ cwd: made.worktreePath, runs: 'screen' });
+  expect(copy).toMatchObject({ cwd: made.worktreePath, runs: 'screen', permissionMode: 'manual' });
+  const told = records().find((r) => r.kind === 'prompt' && r.prompt.includes('For you he chose answer'));
+  const { args } = starts().find((r) => r.pid === told.pid);
+  expect(args[args.indexOf('--permission-mode') + 1]).toBe('manual'); // no word reached it in the looser one
   expect(copy.sessionId).not.toBe(first.sessionId);
   await h.waitFor(() => h.chat('A (2)').state === 'finished_unread', 'the end of its turn');
   expect((await items('A (2)')).filter(({ item }) => item.type === 'question')).toHaveLength(1); // it does not ask again
-  expect(prompts().filter((p) => p.startsWith('[From the app]'))).toHaveLength(1);
+  expect(prompts().filter((p) => p.includes('For you he chose answer'))).toHaveLength(1);
 });

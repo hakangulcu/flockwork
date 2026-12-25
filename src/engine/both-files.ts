@@ -2,7 +2,7 @@
 // and what each of the two changed since. The first folder is only read. Git looks at it through a copy of its index, so that what
 // is staged there stays as it is, and what git writes goes into the repository's store (or beside it), never into the folder.
 import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync } from 'node:fs';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { TaskPair } from '../shared/protocol.js';
@@ -10,6 +10,7 @@ import { git, GIT_LIMITS, hiddenIn, inProgress, inside, nestedWorktrees, onDisk,
 import { lookInto } from './within-reach.js';
 
 const SHOWN_LEFT = 20;
+const MOST_LOOKED = 300_000; // names that are compared below ignored folders
 const SHOWN_CHANGED = 200;
 // The user's own answers to a chat there, "always allow" among them, when git does not have the file: they were given to the first chat.
 const LOCAL_SETTINGS = '.claude/settings.local.json';
@@ -26,7 +27,7 @@ const need = (r: GitResult, what: string): GitResult => {
   return r;
 };
 const list = (paths: string[]): string => paths.map((p) => `${p}\0`).join('');
-const names = (raw: string): string[] => raw.split('\0').filter(Boolean);
+const split = (raw: string): string[] => raw.split('\0').filter(Boolean);
 
 interface Open {
   tree: string; // all files that git does not ignore
@@ -43,7 +44,7 @@ async function openIn(folder: string, skip: ReadonlySet<string>, opts: GitOption
   const status = need(await (await lookInto(folder, opts))(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']), 'look into the folder');
   if (status.raw.includes('\ufffd')) throw new CannotCopy('A file there has a name that cannot be read.');
   const hidden = (await hiddenIn(folder, GIT_LIMITS.write)).filter((f) => !skip.has(f));
-  const found = names(status.raw).map((l) => ({ code: l.slice(0, 2), file: l.slice(3) }));
+  const found = split(status.raw).map((l) => ({ code: l.slice(0, 2), file: l.slice(3) }));
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-index-'));
   try {
     const index = path.join(tmp, 'index');
@@ -92,7 +93,9 @@ async function notToCopy(folder: string, project: string, signal?: AbortSignal):
 
 export interface SameFiles {
   start: string; // a commit of all as it was, on no branch
-  left: string[]; // what the second folder does not have (TaskPair.left)
+  left?: string[]; // what the second folder does not have, as in TaskPair
+  leftMore?: number;
+  leftUnknown?: true;
 }
 
 // Makes the files of `to`, a new worktree at the last commit of `from`, those of `from`: changed, new and deleted ones, staged or not,
@@ -118,8 +121,47 @@ export async function sameFiles(from: string, to: string, head: string, project:
   if (commit !== head || again.tree !== was.tree || made.tree !== was.tree) throw new CannotCopy('Files changed in its folder meanwhile.');
   const start = need(await git(to, ['commit-tree', '-p', head, '-m', 'The files at the question', was.tree], { ...opts, env: byApp }), 'keep how it began').out;
   const copies = readCopies(to);
-  const left = [...first.ignored.filter((f) => copies[f] !== undefined || !onDisk(path.join(to, f))), ...was.nested.filter((f) => !first.ignored.includes(f)), ...(first.settings && !first.ignored.some((f) => LOCAL_SETTINGS.startsWith(f)) ? [LOCAL_SETTINGS] : [])];
-  return { start, left: left.sort().slice(0, SHOWN_LEFT) };
+  const lacks = await lacking(from, to, opts);
+  // A file that the app copied is there, but as the project has it and not as it was changed in the first folder.
+  const all = [...new Set([...lacks.names, ...first.ignored.filter((f) => copies[f] !== undefined), ...was.nested, ...(first.settings ? [LOCAL_SETTINGS] : [])])].sort();
+  const left = all.filter((f) => !all.some((dir) => dir !== f && dir.endsWith('/') && f.startsWith(dir)));
+  return {
+    start,
+    ...(left.length ? { left: left.slice(0, SHOWN_LEFT) } : {}),
+    ...(left.length > SHOWN_LEFT ? { leftMore: left.length - SHOWN_LEFT } : {}),
+    ...(lacks.unknown ? { leftUnknown: true } : {}),
+  };
+}
+
+// What git ignores in `from` and `to` does not have: also caches, which a project without a setup command misses most, and a folder
+// that is there but lacks something. Only names are compared. A look that fails keeps nobody from working: it says that it did.
+async function lacking(from: string, to: string, opts: GitOptions): Promise<{ names: string[]; unknown: boolean }> {
+  const names: string[] = [];
+  let [looked, unknown] = [0, false];
+  const lacks = async (folder: string): Promise<boolean> => {
+    const [mine, there] = await Promise.all([readdir(path.join(from, folder), { withFileTypes: true }), readdir(path.join(to, folder))]);
+    opts.signal?.throwIfAborted();
+    const has = new Set(there);
+    if (mine.some((e) => !has.has(e.name))) return true;
+    looked += mine.length;
+    if (looked > MOST_LOOKED) throw new Error('there are too many files');
+    for (const e of mine) if (e.isDirectory() && (await lacks(path.join(folder, e.name)))) return true;
+    return false;
+  };
+  const status = await (await lookInto(from, opts))(['status', '--porcelain', '-z', '--ignored', '--untracked-files=normal']);
+  if (!status.ok) unknown = true;
+  for (const line of split(status.raw)) {
+    if (!line.startsWith('!! ')) continue;
+    const file = line.slice(3);
+    try {
+      const at = onDisk(path.join(to, file));
+      if (!at || (file.endsWith('/') && (!at.isDirectory() || (await lacks(file))))) names.push(file);
+    } catch {
+      opts.signal?.throwIfAborted();
+      unknown = true;
+    }
+  }
+  return { names, unknown };
 }
 
 function remove(to: string, file: string): void {
@@ -167,7 +209,7 @@ async function sameIndex(from: string, to: string, opts: GitOptions): Promise<vo
   await git(to, [...QUIET, 'update-index', '-q', '--refresh'], opts); // says 1 for each file that is changed
 }
 
-// What the folder's files changed since `start`, counted by git. It asks git to keep that commit too: git's own clean-up takes one
+// What the folder's files changed since `start`, counted by git. It asks git to keep that commit too: git cleans up one
 // that no branch holds after two weeks, and that is counted anew here.
 export async function changedSince(folder: string, start: string, project: string, signal?: AbortSignal): Promise<TaskPair['changed'] | null> {
   const opts: GitOptions = { limitMs: GIT_LIMITS.write, signal };
@@ -178,7 +220,7 @@ export async function changedSince(folder: string, start: string, project: strin
     const { skip } = await notToCopy(folder, project, signal);
     const { tree } = await openIn(folder, skip, there);
     const r = need(await git(folder, ['diff-tree', '-r', '--no-renames', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', start, tree], there), 'count the changes');
-    const files = names(r.raw).map((line) => {
+    const files = split(r.raw).map((line) => {
       const [, added, removed, file] = /^(\S+)\t(\S+)\t([^]+)$/.exec(line)!;
       return { path: file!, added: Number(added) || 0, removed: Number(removed) || 0 };
     });

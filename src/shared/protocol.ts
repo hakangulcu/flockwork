@@ -317,7 +317,6 @@ export interface Task {
 
 export interface TaskPair {
   other: Id; // the other task
-  chatId: Id; // the chat that writes the code of this one
   question: string; // as it was asked, whole
   here: string; // the answer that this one builds: its label, as the chat wrote it
   there: string; // the one that the other task builds
@@ -326,11 +325,14 @@ export interface TaskPair {
   made: boolean; // this is the one that was made then; the other one asked
   // Only of the one that was made: files of the first folder that git ignores and that are not in its own, as nothing makes them
   // there (a folder ends in /), and what the app leaves out: a repository of its own in there, and the CLI's own file with what he
-  // allowed the first chat there. The first 20. Missing: none.
+  // allowed the first chat there. A folder that is there, but lacks something that is in the first one's, is named too. By name, the
+  // first 20. Missing: none, unless leftUnknown says else.
   left?: string[];
+  leftMore?: number; // so many more than those
+  leftUnknown?: true; // not all could be looked at: there can be others
   // What it changed since the question, committed or not: from the first folder as it was then to its own as it is now, counted by
   // git. The first 200 by path, and how many more there are; a file that is no text counts no lines. Not kept on disk. Missing: not
-  // counted yet.
+  // counted yet, or it could not be counted now.
   changed?: { files: { path: string; added: number; removed: number }[]; more?: number };
 }
 

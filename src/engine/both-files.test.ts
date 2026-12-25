@@ -26,7 +26,7 @@ beforeEach(() => {
   git(repo, 'config', 'user.name', 'Test');
   git(repo, 'config', 'user.email', 'test@localhost');
   for (const f of ['staged', 'both', 'unstaged', 'gone', 'gone-staged', 'mode', 'to-link', 'file-to-folder', 'folder-to-file/x', 'assumed', 'skipped', 'same', 'lock']) put(repo, f, `${f}\n`);
-  put(repo, '.gitignore', 'dist/\n*.log\n.env\n');
+  put(repo, '.gitignore', 'dist/\n*.log\n.env\nnode_modules/\ndata/\n.venv/\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-qm', 'first');
   git(repo, 'worktree', 'add', '-q', '-b', 'task/first', first);
@@ -71,6 +71,9 @@ describe('the files of a second folder', () => {
     git(first, 'add', '-N', 'meant');
     put(first, 'dist/out.js', 'built\n');
     put(first, 'debug.log', 'l\n');
+    put(first, 'node_modules/a/index.js', 'a\n');
+    put(first, 'new/its.log', 'l\n');
+    for (const f of ['.venv/bin/python', 'data/deep/a', 'data/deep/b']) put(first, f, 'x\n');
     put(first, '.claude/settings.local.json', '{"permissions":{"allow":["Bash(rm:*)"]}}');
     const before = [allIn(first), allIn(ownGitDir(first)!), git(repo, 'stash', 'list'), git(repo, 'for-each-ref')];
 
@@ -79,11 +82,12 @@ describe('the files of a second folder', () => {
     put(second, 'lock', 'the setup command wrote this\n');
     put(second, 'made-by-setup', 'x\n');
     put(second, 'dist/out.js', 'built here\n');
+    for (const f of ['.venv/bin/python', 'data/deep/a']) put(second, f, 'x\n');
     const { start, left } = await sameFiles(first, second, head, repo);
 
     expect([allIn(first), allIn(ownGitDir(first)!), git(repo, 'stash', 'list')]).toEqual(before.slice(0, 3));
     expect(git(repo, 'for-each-ref')).toBe(`${before[3]}${git(repo, 'for-each-ref', 'refs/heads/task/second')}`); // the new branch alone
-    expect(left).toEqual(['.claude/settings.local.json', 'debug.log']);
+    expect(left).toEqual(['.claude/settings.local.json', 'data/', 'debug.log', 'new/its.log', 'node_modules/']); // not .venv/ and dist/: they are whole
     for (const args of [['status', '--porcelain', '-z'], ['ls-files', '-v', '-s', '-z'], ['diff'], ['diff', '--cached']]) {
       const [a, b] = [first, second].map((f) => git(f, ...args).replace('?? .claude/\0', ''));
       expect(b, args.join(' ')).toBe(a);

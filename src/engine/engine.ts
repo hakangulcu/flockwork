@@ -1072,6 +1072,7 @@ export class Engine {
       log: (line) => this.log(line),
       chat: (id) => this.chats.get(id),
       task: (id) => this.tasks.get(id),
+      known: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
       tasks: () => this.tasks.values(),
       project: (id) => this.projects.get(id),
       asks: (chatId) => {
@@ -1091,7 +1092,21 @@ export class Engine {
       startCopy: (first, task, id, name, fork) => this.startCopy(first, task, id, name, fork),
       begun: (chatId) => this.copyBegun(chatId),
       dropCopy: (chatId, taskId) => this.dropCopy(chatId, taskId),
-      answer: (chat, requestId, answers, text) => this.answerUserQuestion(chat, this.runtime(chat.id), requestId, answers, text),
+      sameRules: (from, to) => {
+        const own = this.rules.get(scopeKey({ level: 'task', taskId: from }));
+        if (!own) return null;
+        const rules: RuleSet = { ...structuredClone(own), scope: { level: 'task', taskId: to } };
+        this.store.putRules(rules);
+        this.rules.set(scopeKey(rules.scope), rules);
+        return rules;
+      },
+      setMode: (copy, mode) => this.changeSetting(copy, { type: 'set_permission_mode', chatId: copy.id, mode }),
+      freeName: (chat, wanted) => this.freeName(chat.projectId, wanted, chat),
+      clock: (iso) => this.clock(iso),
+      answer: (chat, requestId, answers, text) => {
+        this.answerUserQuestion(chat, this.runtime(chat.id), requestId, answers, text);
+        this.store.putToldRules(chat.id, RULES_UNSURE); // the answer told it another rule than its last turn
+      },
       tell: (chat, message, text) => void this.deliver(chat, { text, from: 'user', waiter: null, messageId: message.id, byApp: true }),
       arrived: (chat) => this.words.catchUp(chat),
       taskLog: (task, level, text) => this.taskLog(task, level, text),
@@ -1126,7 +1141,7 @@ export class Engine {
     );
     this.onEvent((event) => this.sameWork.saw(event));
     // Of all accounts, also those kept separate: only the user searches.
-    this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].map((c) => c.id), log: (line) => this.log(line) });
+    this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].flatMap((c) => (this.both.hides(c.id) ? [] : c.id)), log: (line) => this.log(line) });
     this.whoHeard = new WhoHeardIt({
       store: this.store,
       ownServer: MCP_SERVER_NAME,
@@ -1628,6 +1643,7 @@ export class Engine {
     if (event.type === 'task') return this.both.hides(event.task.id);
     if (event.type === 'transcript') return this.both.hides(event.event.chatId);
     if (event.type === 'live') return this.both.hides(event.live.chatId);
+    if (event.type === 'rules') return event.rules.scope.level === 'task' && this.both.hides(event.rules.scope.taskId);
     return 'chatId' in event && this.both.hides(event.chatId);
   }
 
@@ -2522,7 +2538,7 @@ export class Engine {
       messages,
       messagesHidden: Math.max(0, this.store.countMessages() - messages.length),
       pairs: this.links.list(),
-      rules: [...this.rules.values()],
+      rules: [...this.rules.values()].filter((r) => r.scope.level !== 'task' || !this.both.hides(r.scope.taskId)),
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
       grokOn: this.grok.on,
@@ -3190,6 +3206,7 @@ export class Engine {
       this.rules.get(`project:${projectId}`),
       taskId ? this.rules.get(`task:${taskId}`) : undefined,
     ]);
+    if (taskId && this.both?.oneOfTwo(taskId)) merged.mayPublish = false; // before the user has kept one of the two
     const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects), codex: this.codex.refusal(projectId, this.projects) } };
     const policy = this.policy.at(projectId, taskId, ...cwds);
     return policy ? { ...rules, policy, mayPublish: rules.mayPublish && this.policy.mayPush(policy) } : rules;
@@ -3341,7 +3358,7 @@ export class Engine {
     const rules = this.rulesOf(chat);
     const canReachLocal = [...this.accounts.values()].some((a) => a.provider === 'local' && this.canChatsTalk(chat.accountId, a.id));
     const localFirst = rules.localFirst && canReachLocal && !this.onlyAnswers(chat);
-    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, localFirst, rulesText: rules.text };
+    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, ...(chat.taskId && this.both.oneOfTwo(chat.taskId) ? { oneOfTwo: true } : {}), localFirst, rulesText: rules.text };
   }
 
   // What the chat's next turn has to hear of the user's rules, or null: they are as it was told last. From here until the
@@ -4518,7 +4535,7 @@ export class Engine {
       ...(this.ranLocal(first) ? { ranLocal: true } : {}),
     });
     Object.assign(copy, { contextTokens: first.contextTokens, contextWindow: first.contextWindow });
-    this.keepFrom(copy, this.cameFrom(first));
+    this.keepFrom(copy, [first.cwd, ...this.cameFrom(first)]);
     this.store.putHandoff(id, { fork });
     this.ensureProcess(copy);
   }
@@ -4543,6 +4560,7 @@ export class Engine {
     this.runtimes.delete(chatId);
     this.atLimit.forget(chatId);
     this.tasks.delete(taskId);
+    this.rules.delete(scopeKey({ level: 'task', taskId }));
     this.knownNested.delete(taskId);
     this.store.forgetMade(chatId, taskId);
   }
@@ -6273,9 +6291,9 @@ export class Engine {
 
   // A chat is named by id or by name; a name is looked up in the caller's project first.
   private findChat(caller: Chat, ref: string): Chat {
-    const byId = this.chats.get(ref);
+    const byId = this.both.hides(ref) ? undefined : this.chats.get(ref);
     if (byId && !byId.found) return byId;
-    const namedAll = [...this.chats.values()].filter((c) => !c.found && nameKey(c.name) === nameKey(ref));
+    const namedAll = [...this.chats.values()].filter((c) => !c.found && !this.both.hides(c.id) && nameKey(c.name) === nameKey(ref));
     const named = namedAll.filter((c) => this.canChatsTalk(caller.accountId, c.accountId));
     const local = named.filter((c) => c.projectId === caller.projectId);
     const pick = local.length ? local : named;
@@ -6410,7 +6428,7 @@ export class Engine {
     try {
       const asks = [...r.turnWaiters, ...r.questions, ...r.during.map((x) => x.rec), ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)];
       const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
-      const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()]];
+      const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()].filter((t) => !this.both.hides(t.id))];
       const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
       const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits });
       more?.then((now) => {
@@ -6670,7 +6688,7 @@ export class Engine {
     const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};
     // The project's tasks a chat can be opened in (open_chat with taskId), and the ones that are waiting or closed.
     const tasks = [...this.tasks.values()]
-      .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
+      .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed' && !this.both.hides(t.id))
       // What another chat only suggested is still that chat's text.
       .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !(this.chats.has(t.suggestedBy) || this.removed.has(t.suggestedBy)) || !!this.visiblePeer(caller.accountId, t.suggestedBy))
       // A suggestion from a local model is for the user alone.
@@ -7442,7 +7460,7 @@ export class Engine {
         throw new ToolError(err instanceof Error ? err.message : String(err));
       }
     }
-    const same = [...this.chats.values()].filter((c) => c.projectId === caller.projectId && nameKey(c.name) === nameKey(args.name)).sort((a, b) => Number(!!a.found) - Number(!!b.found))[0];
+    const same = [...this.chats.values()].filter((c) => c.projectId === caller.projectId && !this.both.hides(c.id) && nameKey(c.name) === nameKey(args.name)).sort((a, b) => Number(!!a.found) - Number(!!b.found))[0];
     if (same) {
       const only = same.found && this.visiblePeer(caller.accountId, same);
       throw new ToolError(`A chat named "${args.name}" already exists in this project. ${only ? `${this.foundText(same)} Pick another name.` : 'Ask it, or pick another name.'}`);
@@ -7513,7 +7531,7 @@ export class Engine {
 
   private findTask(caller: Chat, ref: string): Task {
     const wanted = nameKey(ref);
-    const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId);
+    const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId && !this.both.hides(t.id));
     const task = mine.find((t) => t.id === ref.trim()) ?? mine.find((t) => nameKey(t.name) === wanted);
     if (!task) throw new ToolError(`No task "${ref}" in your project. list_chats lists the tasks.`);
     if (task.status === 'suggested') throw new ToolError(`Task "${task.name}" is not started yet: the user starts it from the map.`);
@@ -7916,15 +7934,19 @@ export class Engine {
 
   // Finish: checks that nothing would be lost, and only then stops the task's chats, removes its worktree and marks it
   // done. Anything in the way leaves the task and its chats as they are. `anyway` closes it with its worktree kept.
-  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>, forOther = false): Promise<FinishResult> {
+  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>, kept: Task | null = null): Promise<FinishResult> {
+    this.both.assertNoneCloses(task);
     this.assertNotFinishing(task);
     if (task.status === 'suggested') throw new Error('Start or dismiss a suggested task; there is nothing to finish.');
     if (task.status === 'dismissed') throw new Error(`Task "${task.name}" was dismissed; there is nothing to finish.`);
     // A done task whose worktree was kept can be finished again, e.g. once its branch is pushed.
     if (task.status === 'done' && (!task.worktreePath || opts.anyway)) throw new Error(`Task "${task.name}" is already done.`);
     this.checking.add(task.id);
+    const closed = this.both.closes(task);
+    const forOther = !!kept;
     try {
       const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true, forOther });
+      if (kept) this.both.assertKept(kept, task);
       if (check?.blockers.length) return this.keptOpen(task, check, 'Its chats go on.');
       this.finishing.add(task.id); // from here on nothing starts in it
       const setup = this.setups.get(task.id);
@@ -7938,6 +7960,7 @@ export class Engine {
       const goesOn = (c: Chat) => !!check && c.openElsewhere && c.state === 'working';
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && !c.found && !goesOn(c)).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
       if (this.closing) throw new Error('The app is closing.');
+      if (kept) this.both.assertKept(kept, task);
       // Checked again: a chat may have written something until it stopped.
       const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true, forOther }));
       if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
@@ -7965,6 +7988,7 @@ export class Engine {
       this.mixes.glance(task.projectId);
       return { task: { ...task }, removed: !!out?.removed, text, blockers: [], ignored: [], checkedAt: out?.checkedAt ?? this.iso() };
     } finally {
+      closed();
       this.checking.delete(task.id);
       this.finishing.delete(task.id);
     }
@@ -9497,6 +9521,8 @@ export class Engine {
   // Takes a project out of the app with its tasks and chats. Nothing on disk changes, and no task is finished: the
   // worktrees, with whatever is uncommitted in them, wait for returnProject().
   private async removeProject(project: Project): Promise<void> {
+    // While all of it is still where it was. Nothing is awaited between this and the leaving, so no other press comes in.
+    for (let ends; (ends = this.both.stopIn(project.id)); ) await ends;
     const tasks = [...this.tasks.values()].filter((t) => t.projectId === project.id);
     const finishing = tasks.find((t) => this.finishing.has(t.id));
     if (finishing) throw new Error(`Task "${finishing.name}" is finishing: remove the project when that is done.`);
@@ -10125,7 +10151,7 @@ export class Engine {
         return this.reopenTask(this.task(cmd.taskId));
       case 'keep_one':
         if (!from) throw new Error('Only the user can do that, in the window.');
-        return this.finishTask(this.both.other(this.task(cmd.taskId)), cmd, true);
+        return this.finishTask(this.both.other(this.task(cmd.taskId)), cmd, this.task(cmd.taskId));
       case 'get_merge':
         this.both.glance(cmd.taskId);
         return this.lookAtMerge(this.task(cmd.taskId));

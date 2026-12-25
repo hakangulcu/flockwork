@@ -505,6 +505,7 @@ export class Store {
         this.db.prepare('DELETE FROM told_rules WHERE chat_id = ?').run(chatId);
       }
       this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
+      this.db.prepare('DELETE FROM rules WHERE scope = ?').run(scopeKey({ level: 'task', taskId }));
     });
   }
 

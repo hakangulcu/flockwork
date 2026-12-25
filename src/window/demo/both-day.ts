@@ -81,7 +81,7 @@ export function withBothDay(data: DemoData, which: string, now = Date.now()): De
   const lead = chat('b-lead', 'Lead', 'b-cart', first, two && !works ? {} : { state: 'waiting_for_chat', waitingFor: one.id }, [[asked + 30, { type: 'user_text', text: 'Let people open the cart from the header on every page.', from: 'user' }], [asked + 29, says('I gave the work to Implementer.')]]);
   const width = 'The panel is 420 px wide. Shall people be able to drag it wider?';
   const twin = chat('b-two', 'Implementer 2', 'b-cart2', second, { isCoder: true, createdAt: ago(asked), ...(which === 'work' || which === 'half' ? doing('Running npm test -- cart') : which === 'again' ? { state: 'asked_you', openRequests: [{ requestId: 'both-q2', question: width }], both: { requestId: 'both-q2', can: false, why: 'pair', says: WHY.pair } } : {}) }, [
-    [asked, { type: 'user_text', text: toldTwin({ question: ASKED, here: OPTIONS[1]!.label, there: OPTIONS[0]!.label, folder: second, branch: 'task/cart-from-the-header-side-panel', first }), from: 'app' }],
+    [asked, { type: 'user_text', text: toldTwin({ question: ASKED, options: OPTIONS.map((o) => o.label), here: 1, there: 0, folder: second, branch: 'task/cart-from-the-header-side-panel', first, at: '10:42' }), from: 'app' }],
     [9, says('The panel stands. The header has a fixed width that is in its way: I take it out on all pages.')],
     ...((which === 'again' ? [[4, { type: 'question', requestId: 'both-q2', questions: [{ header: 'Width', question: width, multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }]] : which === 'rest' || which === 'bad' ? [[8, says('The cart slides in at the right, and the page stays in use beside it. I did not open the help pages.')], [8, over]] : []) as [number, TranscriptItem][]),
   ]);
@@ -89,7 +89,7 @@ export function withBothDay(data: DemoData, which: string, now = Date.now()): De
     const branch = `task/${cwd.split('/').at(-1)}`;
     return { id, projectId: project.id, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch, codeBranch: branch, codeWorktreePath: cwd, coderChatId: coder, suggestedBy: null, reason: null, log: [{ at: ago(asked + 30), level: 'info', text: `Made the worktree at ${cwd} on ${branch}.` }], createdAt: ago(pair?.made ? asked : asked + 30), ...(pair ? { pair } : {}) };
   };
-  const [pairOne, pairTwo] = demoPair({ first: 'b-cart', second: 'b-cart2', one: one.id, two: twin.id, question: ASKED, here: OPTIONS[0]!, there: OPTIONS[1]!, since: ago(asked) });
+  const [pairOne, pairTwo] = demoPair({ first: 'b-cart', second: 'b-cart2', question: ASKED, here: OPTIONS[0]!, there: OPTIONS[1]!, since: ago(asked) });
   const file = (path: string, added: number, removed: number) => ({ path, added, removed });
   pairOne.changed = { files: [file('src/cart/CartDialog.tsx', 118, 0), file('src/cart/useCart.ts', 6, 1), file('src/header/Header.tsx', 9, 2), file('test/cart-dialog.test.tsx', 64, 0)] };
   pairTwo.changed = { files: [file('src/cart/CartPanel.tsx', 141, 0), file('src/checkout/Checkout.tsx', 12, 8), file('src/header/Header.tsx', 31, 24), file('src/header/header.css', 40, 31), file('test/cart-panel.test.tsx', 71, 0)], more: 3 };
@@ -101,11 +101,11 @@ export function withBothDay(data: DemoData, which: string, now = Date.now()): De
 }
 
 type Option = { label: string; description: string };
-export function demoPair(x: { first: Id; second: Id; one: Id; two: Id; question: string; here: Option; there: Option; since: IsoTime }): [TaskPair, TaskPair] {
+export function demoPair(x: { first: Id; second: Id; question: string; here: Option; there: Option; since: IsoTime }): [TaskPair, TaskPair] {
   const { question, here, there, since } = x;
   return [
-    { other: x.second, chatId: x.one, question, here: here.label, there: there.label, about: { here: here.description, there: there.description }, since, made: false },
-    { other: x.first, chatId: x.two, question, here: there.label, there: here.label, about: { here: there.description, there: here.description }, since, made: true, left: ['.env.local', 'data/cart.sqlite'] },
+    { other: x.second, question, here: here.label, there: there.label, about: { here: here.description, there: there.description }, since, made: false },
+    { other: x.first, question, here: there.label, there: here.label, about: { here: there.description, there: here.description }, since, made: true, left: ['.env.local', 'data/', 'node_modules/'] },
   ];
 }
 
@@ -116,7 +116,7 @@ export function demoGoesBoth(chat: Chat, task: Task, q: UserQuestion, here: stri
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const [folder, branch, id] = [`${task.worktreePath}-${slug}`, `${task.branch}-${slug}`, `${task.id}-${slug}`];
   const copy: Chat = { ...chat, id: `${chat.id}-${slug}`, name: `${chat.name} 2`, taskId: id, parentId: null, cwd: folder, state: 'working', step: { text: 'Thinking', since: now }, openRequests: undefined, both: undefined, createdAt: now };
-  const [one, two] = demoPair({ first: task.id, second: id, one: chat.id, two: copy.id, question: q.question, here: mine, there: others, since: now });
+  const [one, two] = demoPair({ first: task.id, second: id, question: q.question, here: mine, there: others, since: now });
   const second: Task = { ...task, id, name: `${task.name}: ${name}`, worktreePath: folder, codeWorktreePath: folder, branch, codeBranch: branch, coderChatId: copy.id, log: [], createdAt: now, pair: two };
-  return { tasks: [{ ...task, pair: one }, second], chat: copy, told: toldTwin({ question: q.question, here: there, there: here, folder, branch, first: task.worktreePath! }) };
+  return { tasks: [{ ...task, pair: one }, second], chat: copy, told: toldTwin({ question: q.question, options: [here, there], here: 1, there: 0, folder, branch, first: task.worktreePath!, at: '10:42' }) };
 }
