@@ -3,7 +3,7 @@ import type { AppState, Chat, ChatBoth, FinishBlocker, TrailSummary, UserQuestio
 import { QUESTION, withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
-import { askedOf, called, closes, howBoth, keyOf, lastOf, leftWords, orOther, otherOf, pairOf, pairOfWho, refusal, rowOf, sinceThen, standsOf, turned, type Asked, type RowSays } from './words';
+import { askedOf, called, closes, howBoth, keyOf, lastOf, leftWords, orOther, otherOf, pairOf, pairOfWho, refusal, rowOf, saidSince, sinceThen, standsOf, turned, type Asked, type RowSays } from './words';
 
 const NOW = Date.parse('2026-12-24T20:00:00Z');
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -100,9 +100,11 @@ it('says of the two together first what needs him', () => {
   expect(['work', 'half', 'again', 'bad', 'rest'].map(how)).toEqual(['both at work', 'one at work', 'one asks you', 'one failed', 'Look at both']);
 });
 
-it('counts only checks from after the question, and names what did not come along', () => {
+it('counts only checks and words from after the question, and names what did not come along', () => {
   const s = { checks: [{ at: at(9) }, { at: at(1) }] } as TrailSummary;
   expect(sinceThen(s, at(5)).checks).toEqual([{ at: at(1) }]);
+  const said = (min: number) => saidSince({ words: { said: { text: 'It stands.', at: at(min) } } } as Chat, at(5));
+  expect([said(9), said(1)]).toEqual(['', 'It stands.']);
   const lacks = (left: string[], x = {}) => leftWords({ left, ...x });
   expect([lacks([]), lacks(['.env']), lacks(['.env', 'a', 'data/'], { leftMore: 17 })]).toEqual(['', '.env is not in its folder: git ignores it, or the app leaves it out.', '.env and 19 more are not in its folder, or not whole: git ignores them, or the app leaves them out.']);
   expect([lacks([], { leftUnknown: true }), lacks(['.env'], { leftUnknown: true })]).toEqual([expect.stringMatching(/^The app could not see whether/), expect.stringMatching(/There can be others/)]);

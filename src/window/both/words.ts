@@ -142,6 +142,8 @@ export function saysBoth(two: readonly { name: string; is: Stands }[]): string {
 export function sinceThen(s: TrailSummary, since: IsoTime): TrailSummary {
   return { ...s, checks: s.checks.filter((c) => Date.parse(c.at) >= Date.parse(since)) };
 }
+// Nor do its words from before it.
+export const saidSince = (c: Chat, since: IsoTime): string => (c.words?.said && Date.parse(c.words.said.at) >= Date.parse(since) ? literal(c.words.said.text) : '');
 export const NO_RUN = 'No test ran since the question.';
 
 export interface Other {

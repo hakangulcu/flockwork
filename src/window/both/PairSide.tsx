@@ -21,7 +21,7 @@ import type { Model } from '../model';
 import { Body, Frame, Named, type SideProps } from '../side/parts';
 import type { Thing } from '../side/thing';
 import { BothDoing, type Keeps } from './acts';
-import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, sinceThen, standsOf, whoBuilds, type Stands } from './words';
+import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, saidSince, sinceThen, standsOf, whoBuilds, type Stands } from './words';
 import './both.css';
 
 type Half = Task & { pair: TaskPair };
@@ -285,7 +285,7 @@ function Came({ s, t, trail }: { s: SideProps; t: Half; trail: Trail | null }) {
   const step = is === 'rests' ? trail?.steps.findLast((x) => (x.kind === 'order' || x.kind === 'ask') && x.chatId === whoBuilds(t) && ['done', 'failed', 'stopped'].includes(x.state)) : undefined;
   const { got } = useDetail(s.conn, of, trail, step?.id);
   if (!c) return <p className="t-quiet">{whoBuilds(t) ? 'Its chat is gone.' : 'No chat writes its code now.'}</p>;
-  const said = literal(c.words?.said?.text ?? '');
+  const said = saidSince(c, t.pair.since);
   if (is === 'failed')
     return (
       <>
@@ -309,7 +309,7 @@ function Came({ s, t, trail }: { s: SideProps; t: Half; trail: Trail | null }) {
         {said && <p className="b-now literal">{said}</p>}
       </>
     );
-  const text = got?.answer || c.words?.said?.text;
+  const text = got?.answer || said;
   return text ? (
     <Long id={`${t.id}/both`} height={264}>
       <Markdown text={text} />
