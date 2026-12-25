@@ -2,6 +2,7 @@
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id, Project } from '../shared/protocol';
 import { fold } from '../shared/text';
+import { called, pairOf } from './both/words';
 import type { Section } from './components/Settings';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
@@ -13,6 +14,7 @@ export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
 export type PaletteAction =
   | { type: 'chat'; chatId: Id }
   | { type: 'task'; projectId: Id; taskId: Id }
+  | { type: 'both'; first: Id; other: Id }
   | { type: 'home' }
   | { type: 'project'; view: string }
   | { type: 'new_chat' }
@@ -107,6 +109,17 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       inView: t.projectId === view,
       action: { type: 'task', projectId: t.projectId, taskId: t.id },
     });
+    const two = t.pair?.made ? null : pairOf(model, t);
+    if (two)
+      items.push({
+        id: 'both:' + t.id,
+        kind: 'task',
+        label: `Side by side: ${t.name}`,
+        sub: [p?.name, ...two.map((x) => called(x.pair.here))].filter(Boolean).join(' · '),
+        keywords: `${t.name} both two answers task`,
+        inView: t.projectId === view,
+        action: { type: 'both', first: two[0].id, other: two[1].id },
+      });
   }
 
   // Projects (including All projects).

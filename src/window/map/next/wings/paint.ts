@@ -4,7 +4,8 @@ import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { usedAccount } from '../../../../shared/protocol';
-import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
+import { LOOK } from '../../../both/words';
+import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
@@ -435,14 +436,15 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if ((top - above) * k < size + 5) continue; // no room for it above the card
       // From far it may be longer than the card is wide, up to what stands next to it at that height.
       const next = Math.min(b.frame.x + Math.max(w, 260 / k), ...others.filter((c) => c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / k));
-      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * k), 1)[0]!;
+      const pair = isPair(b.id) && near > 0.5; // what the two do is never cut off by the question
+      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * k - (pair ? 14 + widthAt(m, howMany(m, b), Math.max(least, grown(m, small) * k)) : 0)), 1)[0]!;
       const [sx, sy] = [X(x), Y(top) - Math.max(5, 14 * k)];
       const long = widthAt(m, s, size, 600);
       if (!shown(sy, size) || beside(sx, long)) continue;
       const few = Math.max(least, grown(m, small) * k);
       const count = howMany(m, b);
       const ends = long + 12 + widthAt(m, count, few);
-      const both = near > 0.5 && !!count && s === b.name && ends <= 2 * H * k;
+      const both = near > 0.5 && !!count && (pair || s === b.name) && ends <= 2 * H * k + 1;
       const all = both ? ends : long;
       if (alpha > 0.5) {
         g.globalAlpha = 1; // a line that comes by stops at it
@@ -458,8 +460,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.fillText(s, px(sx), px(sy));
       if (both) {
         g.font = font(few);
-        g.fillStyle = C.ink2;
+        const look = count === LOOK;
+        g.fillStyle = look ? C.ink : C.ink2;
         g.fillText(count, px(sx + long + 12), px(sy));
+        if (look) {
+          g.fillStyle = C.ink3;
+          g.fillRect(px(sx + long + 12), px(sy) + 3, widthAt(m, count, few), 1);
+        }
       }
       const high = Math.max(28 * k, 26);
       hit(id, x - 8 / k, top - high / k, (all + 16) / k, high / k);
@@ -560,8 +567,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     unit(yy + 10 * Z, yy + t.name.length * 24 * Z);
     for (const s of t.name) text(s, L, (yy += 24 * Z), one(m, 'type-name'), 600, C.ink, 'left', a);
     unit();
-    for (const s of c.shut?.about ?? t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);
-    yy = y + 47 + (t.name.length * 24 + t.about.length * 20) * Z;
+    for (const s of c.shut?.about ?? t.about) text(s, L, (yy += (c.builds ? 23 : 20) * Z), words, c.builds ? 500 : 400, c.builds ? C.ink : C.ink2, 'left', a);
+    yy = y + 47 + (t.name.length * 24 + t.about.length * (c.builds ? 23 : 20)) * Z;
     c.askY = yy + t.say.length * 21 * Z + 14 - c.y;
     const say = c.shut?.say ?? t.say;
     unit(yy + 7 * Z, yy + say.length * 21 * Z);
@@ -591,7 +598,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const top = n ? f2 * 1.35 : 0;
     // In px of the screen, because the letters are as large as they are whatever the map is.
     const room = Math.floor((2 * H - 24) * k);
-    const name = c.twin ? c.name : c.name.split(': ')[0]!;
+    const name = c.builds || (c.twin ? c.name : c.name.split(': ')[0]!);
     const most = Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22)));
     let lines = name.split(' ').every((w) => widthAt(m, w, p, 600) <= room) ? wrapAt(m, name, p, 600, room, most) : [];
     const whole = lines.length > 0 && !lines.at(-1)!.endsWith('…');
@@ -682,7 +689,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         const [size, few, room] = [13 * z, Math.max(12, 12 * z), 2 * H * k];
         const all = howMany(m, b);
         const own = widthAt(m, b.name, size, 600) + 12;
-        const count = own + widthAt(m, all, few) <= room ? all : all.split(',')[0]!;
+        const count = own + widthAt(m, all, few) <= room ? all : isPair(b.id) ? '' : all.split(',')[0]!;
         const s = wrapAt(m, b.name, size, 600, room - (count ? 12 + widthAt(m, count, few) : 0), 1)[0]!;
         const long = widthAt(m, s, size, 600);
         g.globalAlpha = c.vis * lit(c.id);

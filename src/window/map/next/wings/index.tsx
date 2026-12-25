@@ -5,6 +5,7 @@
 //   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
+import { whoBuilds } from '../../../both/words';
 import { NOBODY_WAITS } from '../../../counts';
 import { isValidElement, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
@@ -16,7 +17,7 @@ import { literal } from '../../../literal';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
 import { isLate, isLong, useInFront, useLooks, type Looked } from '../../../state/looks';
-import { BUNCH, carry, type Arranged, type Held } from '../hands/places';
+import { BUNCH, PAIR, carry, type Arranged, type Held } from '../hands/places';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
@@ -93,7 +94,11 @@ export const Wings = memo(function Wings(props: WingsProps) {
 });
 
 // A task has no place of its own: its lead is lit, with all it is joined to.
+// One of two that build two answers to one question has one: the chat that builds it.
 function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
+  const one = app.tasks.find((t) => t.id === taskId);
+  const builds = one?.pair && whoBuilds(one);
+  if (builds) return { kind: 'chat', id: builds };
   const its = app.chats.filter((c) => c.taskId === taskId);
   const lead = its.find((c) => !its.some((x) => x.id === c.parentId));
   return lead ? { kind: 'chat', id: lead.id } : null;
@@ -105,6 +110,7 @@ function idOf(t: Thing | null): string | null {
   if (t.kind === 'heard') return null;
   if (t.kind === 'agent') return t.agentId;
   if (t.kind === 'talk') return t.a < t.b ? `${t.a}|${t.b}` : `${t.b}|${t.a}`;
+  if (t.kind === 'pair') return BUNCH + PAIR + t.id;
   return t.kind === 'team' ? `done:${t.chatId}` : t.kind;
 }
 function thingOf(m: Model, id: string): Thing | null {

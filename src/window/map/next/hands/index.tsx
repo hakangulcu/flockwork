@@ -19,7 +19,9 @@ import { Loose } from './Loose';
 import { Offer, offersBy, type Offers } from './Offer';
 import { taskAsk } from '../../../trust';
 import { Ready } from './Ready';
+import { pairOf, pairThing } from '../../../both/words';
 import { leadOf, menuOf, type MenuOf } from './menu';
+import { PAIR, isPair } from './places';
 import { useHands } from './useHands';
 import './hands.css';
 
@@ -101,6 +103,10 @@ export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, 
     if (m) show(m);
   };
   const onGroup = (id: Id, at: { x: number; y: number }, from: HTMLElement | null) => {
+    if (isPair(id)) {
+      const two = pairOf(model, model.task(id.slice(PAIR.length)));
+      return two ? onOpen(pairThing(two[0])) : undefined;
+    }
     const m = hands.ofGroup(id);
     if (m) setMenu({ ...m, ...at, from });
   };

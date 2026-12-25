@@ -764,7 +764,7 @@ function Resting({ r, whole, now, opened, act }: { r: Rest; whole?: boolean; now
         </svg>
       )}
       {says && <Said lines={2}>{says}</Said>}
-      <span className="pj-rest-name">{r.name}</span>
+      <span className="pj-rest-name">{[r.name, r.about].filter(Boolean).join(' · ')}</span>
       {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{dayOf(r.at, now, clock)}</Time>}
     </button>
   );

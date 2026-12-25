@@ -30,6 +30,7 @@ export interface SideProps {
   onWhole(on: boolean): void;
   far: Thing | null; // where Esc goes back to; null: it shuts
   onGo(t: Thing): void; // one further
+  onTurn(t: Thing): void; // in the place of this one
   onBack(): void;
   onShut(): void;
   onMap?(t: Thing): void; // missing: the map shows it already
@@ -129,7 +130,7 @@ export function Body({ thing, children }: { thing: Thing; children: ReactNode })
     box.current!.scrollTop = topIn(thing);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!document.activeElement?.matches('input, textarea, select, [contenteditable]')) box.current?.focus({ preventScroll: true });
+    if (!document.activeElement?.matches('input, textarea, select, [contenteditable], [role=tab]')) box.current?.focus({ preventScroll: true });
   }, []);
   return (
     <div className="c-side-body scroll" tabIndex={0} ref={box} onScroll={(e) => keepTop(thing, e.currentTarget.scrollTop)}>

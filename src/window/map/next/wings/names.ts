@@ -2,9 +2,9 @@
 // size of reading: it asks where the chats stand there and writes nothing into it. In px of the map, NAMES of them on the screen for each.
 import type { Arrange } from '../../../../shared/arranged';
 import type { Id } from '../../../../shared/protocol';
-import { BUNCH, dropped, intoGroup, lift, type Bunch, type Held } from '../hands/places';
+import { BUNCH, dropped, intoGroup, isPair, lift, type Bunch, type Held } from '../hands/places';
 import { ROOM } from '../hands/column';
-import { layout } from './layout';
+import { buildsIn, layout } from './layout';
 import { NAMES, clamp, countOf, ease, mix, talkOf, type Chat, type Look, type Model, type NamesView } from './model';
 import { half } from './paths';
 import { asIfStill } from './rows';
@@ -26,7 +26,11 @@ export function wordOf(c: Chat): [string, 'waits' | 'failed' | 'vendor'] | null 
 }
 // A dot stands behind the name of one at work.
 export const hasDot = (c: Chat): boolean => c.t.st.k === 'works';
-export const nameOf = (m: Model, c: Chat): string[] => nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, mix(m, 176, 212) - 24 - (hasDot(c) ? 10 : 0), 2));
+export const nameOf = (m: Model, c: Chat): string[] => {
+  const room = mix(m, 176, 212) - 24 - (hasDot(c) ? 10 : 0);
+  if (c.builds) return [wrapAt(m, c.name.replace(/ · [^·]*$/, ''), 13, 600, room, 1)[0]!, ...buildsIn(m, c, 13, 600, room, wrapAt)]; // else both of the two would read the same
+  return nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, room, 2));
+};
 export const wordsHigh = (m: Model, c: Chat): number => nameOf(m, c).length * LINE + (wordOf(c) || m.heard?.chats.has(c.id) ? WORD : 0);
 
 // Where each stands in the size of reading. Asked again when somebody came or went, or he moved something.
@@ -59,6 +63,9 @@ function inOrder(m: Model, all: readonly Chat[]): Chat[] {
   for (const [key, [first]] of of) if ('frame' in key) m.byName!.heads.set(first!.id, key.id);
   return [...of.values()].flat();
 }
+// Of two that build both answers of a question, the copy stands with the one that asked, whoever leads that one.
+const withFirst = (m: Model, c: Chat): Chat | undefined => m.bunches.find((b) => isPair(b.id) && b.chats[1] === c && b.chats[0]!.parent !== c.parent)?.chats[0];
+const rowOf = (m: Model, parent: Chat | null): Chat[] => [...(parent ? parent.kids : m.roots).filter((c) => !withFirst(m, c)), ...m.chats.filter((c) => { const first = withFirst(m, c); return first && first.parent === parent; })];
 const gapOf = (m: Model, a: Chat, b: Chat): number => (talkOf(m, a, b) ? TALKED : NEAR) / NAMES;
 // One below the other, each as high as what stands above it lets it. least: so far one may stand to the left.
 function stack(m: Model, all: readonly Chat[], least = -Infinity): Card[] {
@@ -80,10 +87,11 @@ function stack(m: Model, all: readonly Chat[], least = -Infinity): Card[] {
 function treeOf(m: Model, c: Chat): Card[] {
   const [H, h] = [half(m), (wordsHigh(m, c) + PAD) / NAMES / 2];
   const own: Card = { c, x0: -H, x1: H, y0: -h - (m.byName!.heads.has(c.id) ? NAME / NAMES : 0), y1: h };
-  if (!c.kids.length) return [own];
+  const row = rowOf(m, c);
+  if (!row.length) return [own];
   const x = 2 * H + mix(m, 76, 120) / NAMES;
-  const kids = stack(m, c.kids, 2 * H + NEAR / NAMES - x); // never on their lead
-  const its = kids.filter((k) => k.c.parent === c);
+  const kids = stack(m, row, 2 * H + NEAR / NAMES - x); // never on their lead
+  const its = kids.filter((k) => row.includes(k.c));
   const mid = (Math.min(...its.map((k) => k.y0)) + Math.max(...its.map((k) => k.y1))) / 2;
   return [own, ...kids.map((k) => ({ ...k, x0: k.x0 + x, x1: k.x1 + x, y0: k.y0 - mid, y1: k.y1 - mid }))];
 }
@@ -108,7 +116,7 @@ export function layNames(m: Model): void {
   }
   if (m.held) return;
   view.heads = new Map();
-  const all = stack(m, m.roots);
+  const all = stack(m, rowOf(m, null));
   if (!all.length) return;
   for (const a of all) [a.c.X, a.c.Y] = [(a.x0 + a.x1) / 2, a.y1 - a.c.D];
   const [left, ys] = [Math.min(...m.roots.map((c) => c.X)) - H, m.roots.map((c) => c.Y)];

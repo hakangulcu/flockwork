@@ -12,6 +12,7 @@ export type Thing =
   | { kind: 'team'; chatId: Id; name: string; agentIds: readonly Id[] } // agents that a chat called for one purpose
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
   | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
+  | { kind: 'pair'; id: Id; other: Id } // two tasks that build two answers to one question, the first one's id first: both/PairSide.tsx
   | { kind: 'heard'; of: HeardOf } // who heard words of that line: HeardSide.tsx, and the map
   | { kind: 'you' } // what he asked for, the newest first
   | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
@@ -23,7 +24,8 @@ export function keyOf(t: Thing): string {
     case 'chat':
       return `chat ${t.id}`;
     case 'task':
-      return `task ${t.id}`;
+    case 'pair':
+      return `${t.kind} ${t.id}`;
     case 'agent':
       return `agent ${t.chatId} ${t.agentId}`;
     case 'team':
@@ -47,12 +49,25 @@ export function chatsOf(model: Model, t: Thing): Chat[] {
   return ids.flatMap((id) => model.named(id) ?? []);
 }
 // The project whose map shows it. A task has one also without a chat.
-export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' ? model.task(t.id) : chatsOf(model, t)[0])?.projectId;
+export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' || t.kind === 'pair' ? model.task(t.id) : chatsOf(model, t)[0])?.projectId;
+
+// Once one of two tasks was kept, finished, merged or removed, the other one stands in the place of both.
+export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
+  if (t.kind !== 'pair') return t;
+  const [a, b] = [model.task(t.id), model.task(t.other)];
+  if (a?.pair && b?.pair) return t;
+  // The engine takes the pair from both before it says which one is closed. Until then nobody knows who stays.
+  const open = [a, b].filter((x) => x?.status === 'open' && !x.merged);
+  if (open.length > 1) return t;
+  const left = open[0] ?? a ?? b;
+  return left ? { kind: 'task', id: left.id } : t;
+}
 
 // Still there to be shown. An agent goes with its chat's next message; what he reads of it stays (AgentSide.tsx).
 export function isThere(model: Pick<Model, 'chat' | 'named' | 'task'>, t: Thing): boolean {
   if (t.kind === 'chat') return !!model.chat(t.id);
   if (t.kind === 'task') return !!model.task(t.id);
+  if (t.kind === 'pair') return !!model.task(t.id) && !!model.task(t.other);
   if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
   return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
 }

@@ -489,6 +489,8 @@ export class DemoEngine implements Connection {
           this.taskLeft(next);
           return { task: next, removed: true, text, blockers: [], ignored: [], checkedAt: now };
         }
+        const lost = this.data.keeps?.[t.id];
+        if (lost) return { task: t, removed: false, text: `Kept the worktree at ${t.worktreePath}: ${lost.text}.`, blockers: [lost], ignored: [], checkedAt: now };
         const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted. The task stays open. Its chats go on.`;
         const next: Task = { ...t, log: [...t.log, { at: now, level: 'warning', text }] };
         this.emit({ type: 'task', task: next });
@@ -669,7 +671,7 @@ export class DemoEngine implements Connection {
       case 'answer_question': {
         this.addTranscript(body.chatId, { type: 'question_answered', requestId: body.requestId, text: body.answers ? Object.values(body.answers).join('; ') : 'Skipped.' });
         this.addTranscript(body.chatId, { type: 'assistant_text', text: body.answers ? 'Thanks, going on with that.' : 'Going on without it.' });
-        this.updateChat(body.chatId, { state: 'working' });
+        this.updateChat(body.chatId, { state: 'working', both: undefined });
         return null;
       }
       case 'go_both':

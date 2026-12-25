@@ -8,8 +8,8 @@ import { canHave, focusBack, keysInto } from '../focus';
 import { shutMenus } from '../escape';
 import { NEXT } from '../state/pages';
 import { openedByHim } from '../state/opened';
-import { asked, back, begin, further, shownOf, still, unlit, type Path } from './path';
-import { isThere, keyOf, type Thing } from './thing';
+import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit, type Path } from './path';
+import { isThere, keyOf, nowOf, type Thing } from './thing';
 
 export const SIDE = 700; // 80 columns of a terminal, or a good line of text
 export const HEARD = 420; // who heard a sentence: a list and a field, so that the map keeps its room
@@ -29,7 +29,8 @@ const NOWHERE: Record<string, Path> = {};
 function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
   const chats = new Map(app.chats.filter((c) => !hidden?.has(c.id)).map((c) => [c.id, c]));
   const named = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
-  return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) }, t));
+  const model = { chat: (id: Id | null | undefined) => chats.get(id!), named: (id: Id | null | undefined) => named.get(id!), task: (id: Id | null | undefined) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) };
+  return still(nowIn(path, (t) => nowOf(model, t)), (t) => isThere(model, t));
 }
 
 // Shown again, or on another page: the keys go to what had them, or stay where they came to by themselves. Not onto a button of what
@@ -118,6 +119,8 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     },
     [go],
   );
+  // Another face of the same place: the way back stays.
+  const onTurn = useCallback((t: Thing) => go(instead(now.current.path, t)), [go]);
   // The same thing, on another page.
   const carry = useCallback(
     (t: Thing, to: string) => {
@@ -192,5 +195,5 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const room = slim ? { min: Math.min(380, window), max: Math.max(Math.min(380, window), window - PAGE) } : sideRoom(window);
   const width = slim ? clampSize(heardSize, HEARD, room) : clampSize(size, SIDE, room);
   // thing: also while it is hidden. shown: only what he sees. lost: it was hidden, and is gone.
-  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
+  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onTurn, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
 }

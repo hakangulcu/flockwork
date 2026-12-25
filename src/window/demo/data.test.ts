@@ -109,11 +109,12 @@ describe('demo engine, both answers of a question', () => {
     await Promise.resolve();
     try {
       const made = (await engine.send({ type: 'go_both', chatId: 'b-one', requestId: 'both-q', here: 'Dialog (Recommended)', there: 'Side panel' })) as Task;
-      expect(state.app!.tasks.map((t) => [t.name, t.pair?.other, t.pair?.here])).toEqual([['Cart from the header', made.id, 'Dialog (Recommended)'], ['Cart from the header: Side panel', 'b-cart', 'Side panel']]);
+      const two = () => state.app!.tasks.filter((t) => t.id.startsWith('b-cart'));
+      expect(two().map((t) => [t.name, t.pair?.other, t.pair?.here])).toEqual([['Cart from the header', made.id, 'Dialog (Recommended)'], ['Cart from the header: Side panel', 'b-cart', 'Side panel']]);
       const refused = (await engine.send({ type: 'keep_one', taskId: 'b-cart' })) as FinishResult;
-      expect(state.app!.tasks.every((t) => t.pair)).toBe(true);
+      expect(two().every((t) => t.pair)).toBe(true);
       await engine.send({ type: 'keep_one', taskId: 'b-cart', deleteIgnored: { entries: refused.ignored, listedAt: refused.checkedAt } });
-      expect(state.app!.tasks.map((t) => [t.status, t.pair])).toEqual([['open', undefined], ['done', undefined]]);
+      expect(two().map((t) => [t.status, t.pair])).toEqual([['open', undefined], ['done', undefined]]);
     } finally {
       engine.close();
     }

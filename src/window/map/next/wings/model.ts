@@ -133,6 +133,7 @@ export interface Chat {
   now: MapChat;
   name: string; // of one in a task: "Search filters · Coder"
   role: string; // without its task
+  builds: string; // Builds “Dialog”: of one of two that build two answers to one question
   twin: boolean; // another one here begins with the same name: "Fault hunt: find", "Fault hunt: write the tests"
   vendor: Provider | null;
   account: string;

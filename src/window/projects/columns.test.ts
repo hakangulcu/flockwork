@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
+import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -226,4 +227,11 @@ it('names in the head of a column who asks, failed or is silent; how many wait f
   expect(head('harbor').sort()).toEqual([`${a} waits for you`, `${b} waits for you`].sort());
   change(c!, { state: 'asked_you' });
   expect(head('harbor')).toEqual(['3 chats wait for you']);
+});
+
+it('says of each of two that build both answers which one it builds', () => {
+  const first = withBothDay(makeDemo(NOW), 'half', NOW).events[0]!;
+  if (first.type === 'snapshot') state = first.state;
+  const { pieces, rests } = col('p-shop');
+  expect([...flat(pieces), ...rests].filter((x) => x.about).map((x) => [x.name, x.about]).sort()).toEqual([['Cart from the header · Implementer', 'Builds “Dialog”'], ['Cart from the header: Side panel · Implementer 2', 'Builds “Side panel”']]);
 });

@@ -5,7 +5,11 @@ import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
 import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
+import { withBothDay } from '../../../demo/both-day';
+import { makeDemo } from '../../../demo/data';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
+import { Model as ChatModel } from '../../../model';
+import { arrangedOf } from '../hands/arranged';
 import { onMapOf, type OnMap } from '../../../heard';
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
@@ -3500,6 +3504,33 @@ it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut a
     sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW + (i + 1) * 5000);
     rest(m);
     expect([work, view(m)]).toEqual([work, was]);
+  }
+});
+
+it('shows the two that build both answers in one column below the question, the one that asked first, also when somebody leads it, from near and by names', () => {
+  for (const led of [true, false]) {
+    const first = withBothDay(makeDemo(NOW), 'half', NOW, { led }).events[0]!;
+    if (first.type !== 'snapshot') throw new Error('no state');
+    const app = first.state;
+    const project = app.projects.find((p) => p.id === 'p-shop')!;
+    const m = newModel(values, measure, NOW);
+    m.top = { right: 460, bottom: 80 };
+    const put = (p: Project) => sync(m, { app, transcripts: {}, project: p.id, arranged: arrangedOf(new ChatModel(app, {}, new Set(), NOW), p, app.tasks) }, NOW);
+    put(project);
+    sized(m, 1054, 560);
+    settle(m);
+    const two = () => ['b-one', 'b-two'].map((id) => m.byId.get(id) as Chat);
+    const stand = () => {
+      const [a, b] = two() as [Chat, Chat];
+      return [Math.round(a.X - b.X), a.Y < b.Y];
+    };
+    expect(stand()).toEqual([0, true]);
+    fit(m);
+    settle(m);
+    expect([!!m.byName, stand(), [...m.byName!.heads.values()], two().map((c) => nameOf(m, c).at(-1))]).toEqual([true, [0, true], ['pair:b-cart'], ['Builds “Dialog”', 'Builds “Side panel”']]);
+    // As soon as he puts one of the two somewhere himself, his order counts.
+    put({ ...project, places: { [CHAT + 'b-two']: { x: 900, y: 400 }, 'b-cart2': { x: 900, y: 400 } } });
+    expect(m.bunches).toEqual([]);
   }
 });
 

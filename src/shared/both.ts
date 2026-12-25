@@ -2,8 +2,8 @@
 import { othersName } from './others.js';
 import { cutTo } from './text.js';
 
-// The label of an answer without the mark that a chat puts at the one it would take.
-export const answerName = (label: string): string => label.replace(/\s*\(recommended\)\s*$/i, '').trim() || label.trim();
+// The label of an answer without the mark that a chat puts at the one it would take, also in Turkish.
+export const answerName = (label: string): string => label.replace(/\s*\((?:recommended|önerilen)\)\s*$/i, '').trim() || label.trim();
 
 // What nobody can do with one of two tasks while both are there.
 export const KEEP_FIRST = 'Keep one of the two first.';

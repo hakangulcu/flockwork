@@ -28,3 +28,10 @@ export const back = (path: Path): Path => path.slice(0, -1);
 export const unlit = (path: Path): Path => path.slice(0, path.findIndex((x) => x.kind === 'heard'));
 // Without what is gone, so that Esc never leads to an empty place.
 export const still = (path: Path, there: (t: Thing) => boolean): Path => (path.every(there) ? path : path.filter(there));
+// In the place of the one that shows.
+export const instead = (path: Path, t: Thing): Path => [...path.slice(0, -1).filter((x) => !sameThing(x, t)), t];
+// Each as it stands now. What became the same as the one before it is no step.
+export function nowIn(path: Path, now: (t: Thing) => Thing): Path {
+  const all = path.map(now);
+  return all.every((t, i) => t === path[i]) ? path : all.filter((t, i) => !sameThing(t, all[i + 1] ?? null));
+}

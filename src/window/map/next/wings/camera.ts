@@ -7,7 +7,7 @@ import { isBare, isCut, isWhole, rests, those, type Edge } from './edge';
 import type { OnMap } from '../../../heard';
 import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
-import { HEAD } from '../hands/places';
+import { BUNCH, HEAD, isPair } from '../hands/places';
 import { lookAtNames, newNames } from './names';
 import { half, winged } from './paths';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
@@ -565,6 +565,12 @@ function follow(m: Model): void {
     reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
   }
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
+  const two = m.bunches.find((g) => isPair(g.id) && (id === BUNCH + g.id || g.chats.some((c) => c.id === id))); // both stay in sight
+  if (two) {
+    const [ys, xs] = [two.chats.map((c) => c.Y), two.chats.map((c) => c.X)];
+    const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+    reveal(m, Math.max(...xs), (y0 + y1) / 2 - 10, half(m), covered, (y1 - y0) / 2 + 80);
+  }
   const far = m.beyond.find((f) => farKey(f) === id);
   if (far) reveal(m, far.here.X, farY(far), half(m), covered);
 }
