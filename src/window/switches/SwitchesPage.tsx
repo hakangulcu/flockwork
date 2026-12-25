@@ -9,6 +9,7 @@ import type { Run } from '../components/chat';
 import { IconButton } from '../components/parts';
 import { TaskTrust } from '../components/Trust';
 import { useEscape } from '../escape';
+import { called } from '../both/words';
 import { literal } from '../literal';
 import { awaitsAnswer, clock, type Model } from '../model';
 import type { Connection } from '../state/client';
@@ -17,20 +18,26 @@ import { About } from './About';
 import { Parts, Say, switchOf } from './parts';
 import { Product } from './Product';
 import { NOTHING, Row, type Said } from './Row';
-import { Presses, foldedTo, placesOf, staysOut, type Places } from './rows';
+import { Presses, foldedTo, placesOf, seesAlone, staysOut, type Places } from './rows';
 import { TakeAway } from './TakeAway';
-import { footOf, headOf, lineOf, wordsOf, type Facts, type Foot, type Line } from './words';
+import { footOf, headOf, isReady, lineOf, wordsOf, type Facts, type Foot, type Line } from './words';
 
 const WIDE = 1000; // from here the product stands beside the list
 const LATE_MS = 600; // a switch that is on its way for longer says so
 const SOON_MS = 400;
 
+export interface Sees {
+  id: Id;
+  other: Id;
+}
 export interface SwitchesPageProps {
   model: Model;
   conn: Connection;
   run: Run;
   projectId: Id;
   covered: number; // the width that what is open at the right takes
+  sees?: Sees | null; // he came to see this one of two running
+  onSees?(): void; // that is taken up, and is not done a second time
   onOpen(task: Id): void;
   onBack(task: Id): void; // to where he sends it back
   onMap(): void;
@@ -176,6 +183,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
       product,
       name: (id) => literal(model.task(id)?.name ?? gone.get(id) ?? 'a task that is gone'),
       asked: (id) => says.get(id)?.asked || model.task(id)?.reason || says.get(id)?.given || '',
+      pair: (id) => called(model.task(id)?.pair?.here ?? ''),
       asks: (id) => literal(model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? ''),
       failed: (id) => says.get(id)?.failed ?? '',
       comments: (id) => says.get(id)?.comments ?? 0,
@@ -187,7 +195,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
 
   // A row stays where it is, with what it was, until the page opens anew.
   const places = useRef<Places | null>(null);
-  places.current = placesOf(places.current, mix.tasks);
+  places.current = placesOf(places.current, mix.tasks, (t) => isReady(t, facts));
   const { ready, not } = places.current;
   const taskOf = (id: Id): MixTask | undefined => mix.tasks.find((t) => t.taskId === id);
   // The tick stands while nothing of the task is new. Until a merge is over the engine lists what is in already.
@@ -263,6 +271,37 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
     });
   };
 
+  /* he came to see one of two */
+  const { sees, onSees } = props;
+  const [goTo, setGoTo] = useState<Id | null>(null);
+  const onNow = useRef('');
+  onNow.current = JSON.stringify(mix.tasks.flatMap((t) => (t.on ? [t.taskId] : [])));
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
+  useEffect(() => {
+    if (!sees) return;
+    onSees?.();
+    setGoTo(sees.id);
+    // By what git says now: what the page knew before can be old. When he moved a switch himself meanwhile, his hand counts.
+    const was = onNow.current;
+    conn.send({ type: 'get_mix', projectId }).then(
+      (m) => {
+        if (!here.current || presses.any || onNow.current !== was) return;
+        for (const p of seesAlone(m as MixState, sees.id, sees.other)) presses.press(p.ids, p.on, Date.now());
+      },
+      () => {}, // nothing is switched, and he has the switch before him
+    );
+  }, [sees]); // eslint-disable-line react-hooks/exhaustive-deps
+  const listed = !!goTo && !!taskOf(goTo);
+  useEffect(() => {
+    if (!listed) return;
+    toSwitch(goTo!);
+    setGoTo(null);
+  }, [listed]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const row = (id: Id) => {
     const t = taskOf(id);
     const press = presses.of(id);
@@ -297,7 +336,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
 
   const on = mix.tasks.filter((t) => t.on);
   const first = ready.flatMap((id) => (merged.current.has(id) ? [] : (taskOf(id) ?? [])));
-  const toPut = first.filter((t) => !t.on && t.is !== 'not_ready' && !presses.of(t.taskId) && !staysOut(t, mix)).map((t) => t.taskId);
+  const toPut = first.filter((t) => !t.on && isReady(t, facts) && !presses.of(t.taskId) && !staysOut(t, mix)).map((t) => t.taskId);
   const all = toPut.length ? { words: 'Switch all on', ids: toPut, on: true } : on.length > 1 ? { words: 'Switch all off', ids: on.map((t) => t.taskId), on: false } : null;
   const head = headOf(facts, now, true);
   const foot = footOf(facts, now, stopping);

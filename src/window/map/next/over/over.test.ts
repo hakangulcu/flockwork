@@ -148,3 +148,11 @@ it('a suggested task stands on the card of the chat that suggested it, the oldes
   expect(card('s', { chat: { state: 'working', step: null, asksTrust: { since: '', first: false } } })).toBe('');
   expect(card('s', { chat: rests, ready: 'one' })).not.toContain('Suggests');
 });
+
+it('gives no answer while both are being made: a press would end that, and the card does not say so', () => {
+  const day = stateDay('asks', NOW);
+  const { over } = actsOf(day);
+  const { requestId } = over('q').ask!;
+  day.app.chats = day.app.chats.map((c): Chat => (c.id === 'q' ? { ...c, both: { requestId, can: true, making: { since: new Date(NOW).toISOString(), step: 'task' } } } : c));
+  expect(actsOf(day).over('q')).toMatchObject({ tone: 'asks', notes: ['Making the second task…'], presses: [], cut: [] });
+});

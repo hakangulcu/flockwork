@@ -73,9 +73,9 @@ export function inTurn(show: (now: Asked | null) => void): (ask: TrustAsk) => Pr
 }
 
 // What he presses that lets git work in a project: the question comes first, and what he pressed goes on after it (App's run).
-const GIT_WORKS: readonly WindowCommandBody['type'][] = ['create_task', 'start_suggested_task', 'finish_task', 'merge_task', 'push_task', 'cancel_merge', 'ask_coder'];
+const GIT_WORKS: readonly WindowCommandBody['type'][] = ['create_task', 'start_suggested_task', 'finish_task', 'keep_one', 'merge_task', 'push_task', 'cancel_merge', 'ask_coder'];
 export function askBefore(model: Model, body: WindowCommandBody): TrustAsk | null {
-  if (!GIT_WORKS.includes(body.type) || (body.type === 'finish_task' && body.anyway)) return null;
+  if (!GIT_WORKS.includes(body.type) || ((body.type === 'finish_task' || body.type === 'keep_one') && body.anyway)) return null;
   const task = 'taskId' in body && body.taskId ? model.task(body.taskId) : undefined;
   return taskAsk(model, model.project(task?.projectId ?? ('projectId' in body ? body.projectId : undefined)));
 }

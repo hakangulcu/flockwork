@@ -51,7 +51,7 @@
 .t-end{--at:var(--c-card);--low:16px;display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:16px var(--c-side-pad) var(--low)}
 .t-end+.t-end{border-top:1px solid var(--c-line)}
 /* the tint of what waits, solid: words pass behind the buttons */
-.t-end[data-waits]{--at:color-mix(in srgb,var(--c-card),rgb(from var(--c-waits-tint) r g b/1) 5%);background:var(--at)}
+.t-end[data-waits]{--at:var(--c-waits-card);background:var(--at)}
 .t-where{flex:9999 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
 /* one or two buttons stand beside the name alone, and the words take the whole width below: beside them all, the words would wrap at
    half of it. More buttons, or less room, stand as above. The name stays with its buttons when the words scroll. */

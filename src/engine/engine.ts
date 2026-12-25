@@ -133,6 +133,7 @@ import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
+import { usedUp } from '../shared/says.js';
 import { FROM_OUTSIDE, buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit, type Refusal } from './limits.js';
@@ -181,7 +182,7 @@ import { Night } from './night.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
-import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
+import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser, waitsForStart, withoutWait } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { fileIn } from '../shared/request.js';
 import { leadOf } from '../shared/lead.js';
@@ -212,12 +213,14 @@ import { OnlyChatsBelow } from './only-chats-below.js';
 import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, commitWords, onGitHub, ownHead, pushTask, pushedLink, seeRemote, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
+import { chatsUseGit, type ChatsGit } from './git-config.js';
 import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, type Pushed, type Seen } from './github.js';
 import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
 import { UnheardLook } from './unheard.js';
@@ -253,6 +256,7 @@ import {
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
+const OWN_REASON = 'own-reason:'; // in front of a task's id: why the chat suggested it, without what the app said before that
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
@@ -507,7 +511,9 @@ export interface EngineOptions {
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   onlyChatsBelow?: string; // the real test: of the chats outside the app only those that work below this folder (only-chats-below.ts)
+  chatsGit?: ChatsGit; // what decides how it tidies up; without it nothing is set for it
   home?: string; // where repositories are looked for; default the user's home folder
+  bothQuietMs?: number; // how long one without a screen has to run when it says nothing by itself
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
   addAccountEntry?: (entry: AccountEntry) => void; // writes a newly added account to accounts.json
@@ -675,6 +681,7 @@ export class Engine {
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
   private readonly mixes: Mixes;
+  private readonly both: Both;
   private readonly meanwhile: MeanwhileWatch | null;
   private readonly unheard: UnheardLook;
   private readonly search: ChatSearcher;
@@ -719,6 +726,7 @@ export class Engine {
       this.notKept(err);
       this.held.fails();
     };
+    chatsUseGit(options.chatsGit);
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     closeToOthers(this.worktreesDir);
     this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => (this.lookAtFolder(p), reaches(p, folder, this.home))));
@@ -1038,7 +1046,7 @@ export class Engine {
       signal: this.quitting.signal,
       now: () => this.iso(),
       project: (id) => this.projects.get(id),
-      tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch),
+      tasks: (project) => [...this.tasks.values()].filter((t) => t.projectId === project.id && t.status === 'open' && t.worktreePath && t.branch && t.baseBranch === project.baseBranch && !this.both.hides(t.id)),
       busy: (task) => this.coderBusy(task) ?? (this.setups.has(task.id) ? 'its setup command still runs' : null),
       chatName: (id) => plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'),
       look: (task) => this.lookAtMerge(task),
@@ -1057,6 +1065,60 @@ export class Engine {
       gone: (projectId) => this.emit({ type: 'mix_off', projectId }),
       log: (line) => this.log(line),
     });
+    this.both = new Both({
+      store: this.store,
+      home: this.home,
+      root: this.worktreesDir,
+      signal: this.quitting.signal,
+      quietMs: options.bothQuietMs,
+      now: () => this.iso(),
+      log: (line) => this.log(line),
+      chat: (id) => this.chats.get(id),
+      task: (id) => this.tasks.get(id),
+      known: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
+      tasks: () => this.tasks.values(),
+      project: (id) => this.projects.get(id),
+      asks: (chatId) => {
+        const [first] = this.runtimes.get(chatId)?.userQuestions ?? [];
+        return first ? { requestId: first[0], questions: first[1] } : null;
+      },
+      around: (chat, task) => this.aroundQuestion(chat, task),
+      closing: () => this.closing,
+      trusted: (project, run) => this.inTrusted(project, run),
+      inRepo: (project, run) => {
+        this.making.add(project.id);
+        return this.inTrusted(project, () => this.endLook().then(run)).finally(() => this.making.delete(project.id));
+      },
+      remember: (id, pid, runs) => void this.rememberPid(id, pid, runs),
+      forget: (pid) => this.forgetPid(pid),
+      newTask: (project, name, { baseBranch, groupId, merged, toldMerge }) => ({ ...this.taskRecord(project, name, baseBranch, 'open', null, null), ...(groupId ? { groupId } : {}), ...(merged ? { merged } : {}), ...(toldMerge ? { toldMerge } : {}) }),
+      startCopy: (first, task, id, name, fork) => this.startCopy(first, task, id, name, fork),
+      begun: (chatId) => this.copyBegun(chatId),
+      dropCopy: (chatId, taskId) => this.dropCopy(chatId, taskId),
+      sameRules: (from, to) => {
+        const own = this.rules.get(scopeKey({ level: 'task', taskId: from }));
+        if (!own) return null;
+        const rules: RuleSet = { ...structuredClone(own), scope: { level: 'task', taskId: to } };
+        this.store.putRules(rules);
+        this.rules.set(scopeKey(rules.scope), rules);
+        return rules;
+      },
+      setMode: (copy, mode) => this.changeSetting(copy, { type: 'set_permission_mode', chatId: copy.id, mode }),
+      freeName: (chat, wanted) => this.freeName(chat.projectId, wanted, chat),
+      clock: (iso) => this.clock(iso),
+      answer: (chat, requestId, answers, text) => {
+        this.answerUserQuestion(chat, this.runtime(chat.id), requestId, answers, text);
+        this.store.putToldRules(chat.id, RULES_UNSURE); // the answer told it another rule than its last turn
+      },
+      tell: (chat, message, text) => void this.deliver(chat, { text, from: 'user', waiter: null, messageId: message.id, byApp: true }),
+      arrived: (chat) => this.words.catchUp(chat),
+      taskLog: (task, level, text) => this.taskLog(task, level, text),
+      saveTask: (task) => this.saveTask(task),
+      saveChat: (chat) => this.saveChat(chat),
+      saveMessage: (message) => void this.saveMessage(message),
+      emit: (event) => this.emit(event),
+    });
+    this.onEvent((e) => this.both.hears(e));
     this.sameWork = new SameWorkWatch(
       {
         store: this.store,
@@ -1082,7 +1144,7 @@ export class Engine {
     );
     this.onEvent((event) => this.sameWork.saw(event));
     // Of all accounts, also those kept separate: only the user searches.
-    this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].map((c) => c.id), log: (line) => this.log(line) });
+    this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].flatMap((c) => (this.both.hides(c.id) ? [] : c.id)), log: (line) => this.log(line) });
     this.whoHeard = new WhoHeardIt({
       store: this.store,
       ownServer: MCP_SERVER_NAME,
@@ -1299,13 +1361,14 @@ export class Engine {
         this.log(`sharing recovery failed for ${acc.id} (${acc.provider}): ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    const unborn = Both.forget(this.store);
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, this.sized(p));
     for (const p of this.projects.values()) this.dropOldTrust(p);
     const { unreadable } = this.store; // what belongs to one of these is out of sight with it, and is not written
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
       const project = this.projects.get(t.projectId);
-      (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
+      (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, ...(t.status === 'suggested' ? {} : { reason: withoutWait(t.reason) }), baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     this.unheard.start();
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
@@ -1408,7 +1471,9 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    const [left, ofMixes] = [false, true].map((mix) => this.store.listProcesses().filter((p) => p.chatId.startsWith(OF_MIX) === mix)) as [ChatPid[], ChatPid[]];
+    const [left, ofMixes, ofBoth]: [ChatPid[], ChatPid[], ChatPid[]] = [[], [], []];
+    for (const p of this.store.listProcesses()) (p.chatId.startsWith(OF_MIX) ? ofMixes : p.chatId.startsWith(OF_BOTH) || unborn.has(p.chatId) ? ofBoth : left).push(p);
+    this.both.start(Promise.all(ofBoth.map((p) => this.endLeftover(p))));
     for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
     // One that was turned off while its folder was on its way out when the last engine ended.
     for (const p of this.projects.values()) this.switchesOff(p);
@@ -1575,7 +1640,18 @@ export class Engine {
     this.emitNow({ type: 'commands', chatId: chat.id, commands });
   }
 
+  // Of a chat or a task that is only being made nothing goes out (both.ts).
+  private isHidden(event: EngineEvent): boolean {
+    if (event.type === 'chat') return this.both.hides(event.chat.id);
+    if (event.type === 'task') return this.both.hides(event.task.id);
+    if (event.type === 'transcript') return this.both.hides(event.event.chatId);
+    if (event.type === 'live') return this.both.hides(event.live.chatId);
+    if (event.type === 'rules') return event.rules.scope.level === 'task' && this.both.hides(event.rules.scope.taskId);
+    return 'chatId' in event && this.both.hides(event.chatId);
+  }
+
   private emitNow(event: EngineEvent): void {
+    if (this.both && this.isHidden(event)) return;
     for (const l of this.listeners) {
       try {
         l(event);
@@ -1768,7 +1844,7 @@ export class Engine {
   private visiblePeer(viewerAccountId: Id, peer: Chat | Id | null | undefined): Chat | undefined {
     if (!peer) return undefined;
     const chat = typeof peer === 'string' ? (this.chats.get(peer) ?? this.removed.get(peer)) : peer;
-    if (!chat) return undefined;
+    if (!chat || this.both.hides(chat.id)) return undefined;
     return this.wallBetween(viewerAccountId, chat) ? undefined : chat;
   }
 
@@ -2458,14 +2534,14 @@ export class Engine {
       removedAccounts: [...this.removedAccounts.values()],
       limits: this.allLimits(),
       projects: [...this.projects.values()],
-      tasks: [...this.tasks.values()],
-      chats: [...this.chats.values()],
+      tasks: [...this.tasks.values()].filter((t) => !this.both.hides(t.id)),
+      chats: [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
       // A found one whose project the user removed only names old messages: the window lists the others as closed.
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages,
       messagesHidden: Math.max(0, this.store.countMessages() - messages.length),
       pairs: this.links.list(),
-      rules: [...this.rules.values()],
+      rules: [...this.rules.values()].filter((r) => r.scope.level !== 'task' || !this.both.hides(r.scope.taskId)),
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
       grokOn: this.grok.on,
@@ -2506,6 +2582,7 @@ export class Engine {
     this.links.shutdown();
     const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown()]);
     this.lostEnds.shutdown();
+    const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
     this.policy.stop();
@@ -2515,6 +2592,7 @@ export class Engine {
     const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown(), recordEnds(this.store)]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
+        if (this.both.hides(id)) return;
         // Open asks keep their status: the next start fails them and leaves their askers a note.
         for (const rec of r.outgoing) {
           rec.done = true;
@@ -2540,7 +2618,7 @@ export class Engine {
         await Promise.all([this.within(r.killed), proc && this.end(id, proc)]);
       }),
     );
-    await Promise.all([setupsStopped, looked]);
+    await Promise.all([setupsStopped, looked, both]);
     this.gitUnguarded();
   }
 
@@ -2658,8 +2736,8 @@ export class Engine {
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
     const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
-    const { waitsFor: _now, pullNews: _said, meanwhile: _others, ...kept } = task;
-    this.store.putTask(kept);
+    const { waitsFor: _now, pullNews: _said, meanwhile: _others, pair, ...kept } = task;
+    this.store.putTask({ ...kept, ...(pair ? { pair: { ...pair, changed: undefined } } : {}) });
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
     if (left) this.saveMap(project);
   }
@@ -3131,6 +3209,7 @@ export class Engine {
       this.rules.get(`project:${projectId}`),
       taskId ? this.rules.get(`task:${taskId}`) : undefined,
     ]);
+    if (taskId && this.both?.oneOfTwo(taskId)) merged.mayPublish = false; // before the user has kept one of the two
     const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects), codex: this.codex.refusal(projectId, this.projects) } };
     const policy = this.policy.at(projectId, taskId, ...cwds);
     return policy ? { ...rules, policy, mayPublish: rules.mayPublish && this.policy.mayPush(policy) } : rules;
@@ -3282,7 +3361,7 @@ export class Engine {
     const rules = this.rulesOf(chat);
     const canReachLocal = [...this.accounts.values()].some((a) => a.provider === 'local' && this.canChatsTalk(chat.accountId, a.id));
     const localFirst = rules.localFirst && canReachLocal && !this.onlyAnswers(chat);
-    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, localFirst, rulesText: rules.text };
+    return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, ...(chat.taskId && this.both.oneOfTwo(chat.taskId) ? { oneOfTwo: true } : {}), localFirst, rulesText: rules.text };
   }
 
   // What the chat's next turn has to hear of the user's rules, or null: they are as it was told last. From here until the
@@ -3401,7 +3480,7 @@ export class Engine {
         trusted: [...this.projects.values()].some((p) => p.id === chat.projectId && trusts(p)),
         ...runs,
         readOnly: !chat.isCoder,
-        ...(chat.isCoder ? { noEdits: [mixesIn(this.worktreesDir)] } : {}),
+        ...(chat.isCoder ? { noEdits: [mixesIn(this.worktreesDir), ...this.both.notIts(chat)] } : {}),
         ...(this.policy.on ? { forbids } : {}),
         ...(account.provider === 'codex' ? { closed: this.codex.closed({ projects: this.projects.values(), tasks: this.tasks.values(), accounts: this.accounts.values() }) } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
@@ -3590,7 +3669,7 @@ export class Engine {
       case 'request_closed': {
         if (r.userQuestions.delete(event.requestId)) {
           if (event.answer) this.userSpoke(chat, r);
-          this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || 'Closed on its screen.' });
+          this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || CLOSED_THERE });
         }
         if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId, ...(event.allow === undefined ? {} : { allow: event.allow }) });
         this.afterAnswer(chat, r);
@@ -4312,7 +4391,7 @@ export class Engine {
     for (const requestId of r.userQuestions.keys()) {
       if (stays?.includes(requestId)) continue;
       r.userQuestions.delete(requestId);
-      if (!stays && chatId) this.transcript(chatId, { type: 'question_answered', requestId, text: 'Closed: the chat waits for no answer any more.' });
+      if (!stays && chatId) this.transcript(chatId, { type: 'question_answered', requestId, text: CLOSED });
     }
   }
 
@@ -4402,6 +4481,91 @@ export class Engine {
     if (answers || note) this.userSpoke(chat, r);
     this.transcript(chat.id, { type: 'question_answered', requestId, text });
     this.afterAnswer(chat, r);
+  }
+
+  /* ---------- both answers of a question (both.ts) ---------- */
+
+  // What stands around a question: out of memory only, as it is asked with each change.
+  private aroundQuestion(chat: Chat, task: Task | undefined): Around {
+    const account = this.accounts.get(chat.accountId);
+    const r = this.runtime(chat.id);
+    const n = r.agents.working;
+    const helper = n === 1 ? chat.agents?.find((a) => a.state === 'working')?.name : undefined;
+    const beside = [...r.calls.keys()].filter((id) => !['AskUserQuestion', undefined].includes(r.toolNames.get(id)));
+    const closed = account && (this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider] ?? (this.policy.broken || this.policy.refusal(chat) || accountRefusal(this.rulesOf(chat), account)));
+    const full = this.readings.accountFull(chat.accountId);
+    const model = full.full ? full : this.readings.modelFull(chat.accountId, chat.model);
+    const cannot = account && this.cannotRun(account);
+    return {
+      account,
+      agents: n ? (helper ? `Its agent "${plainName(helper)}" is still at work.` : n === 1 ? 'One of its agents is still at work.' : `${n} of its agents are still at work.`) : beside.length ? 'Something else that it runs is not done yet.' : null,
+      busy: task ? this.busyBeside(chat, task) : null,
+      cannot: cannot ? { says: cannot } : model.full ? { says: `${full.full ? account!.name : `${modelLimitLabel(chat.model)} on ${account!.name}`} is ${usedUp(model.resetsAt ? this.clock(model.resetsAt) : '')}.`, until: model.resetsAt } : null,
+      refused: closed || null,
+    };
+  }
+
+  // Who else can write in the task's folder now, or waits for nobody but goes on by itself. One that waits for a chat, as the lead
+  // does for this one, writes nothing.
+  private busyBeside(chat: Chat, task: Task): string | null {
+    const setup = this.setups.get(task.id);
+    if (setup) return 'The setup command of this task still runs.';
+    if (this.landing.has(task.id) || this.checking.has(task.id) || this.finishing.has(task.id)) return 'This task is being merged, pushed or finished.';
+    const dir = task.worktreePath!;
+    for (const c of this.chats.values()) {
+      if (c.taskId !== task.id && !inside(c.cwd, dir)) continue;
+      if (c.shell) return 'Your own command still runs in this task.';
+      if (c === chat) continue;
+      const r = this.runtimes.get(c.id);
+      const works = c.openElsewhere || c.found ? c.state === 'working' : !!r && (r.agents.working > 0 || r.aside || r.starting || r.interrupting || !!c.stopping || (r.inTurn && c.state !== 'waiting_for_chat'));
+      if (works) return `"${plainName(c.name)}" is still at work in this task.`;
+    }
+    return null;
+  }
+
+  // The copy as it stands until both have their answer: no word went to it, and nobody hears of it. What the user allowed the first
+  // one alone (givesWorkTo, givesOutsideTo, its open requests) is not its.
+  private startCopy(first: Chat, task: Task, id: Id, name: string, fork: ForkHandoff): void {
+    this.tasks.set(task.id, task);
+    this.knownNested.set(task.id, []);
+    const { accountId, projectId, model, effort, effortByUser, permissionMode, readOutside, heardOutside } = first;
+    const copy = this.createChat({
+      ...{ id, name: this.freeName(projectId, name), accountId, projectId, taskId: task.id, parentId: null, isCoder: true, model, effort, permissionMode },
+      ...{ cwd: task.worktreePath!, sessionId: null, card: structuredClone(first.card), openReason: null },
+      ...(effortByUser ? { effortByUser } : {}),
+      ...(readOutside ? { readOutside } : {}),
+      ...(heardOutside ? { heardOutside } : {}),
+      ...(this.ranLocal(first) ? { ranLocal: true } : {}),
+    });
+    Object.assign(copy, { contextTokens: first.contextTokens, contextWindow: first.contextWindow });
+    this.keepFrom(copy, [first.cwd, ...this.cameFrom(first)]);
+    this.store.putHandoff(id, { fork });
+    this.ensureProcess(copy);
+  }
+
+  // Whether its CLI is there and took the session: one without a screen names its commands before the first message, but for an old
+  // one, which is quiet.
+  private copyBegun(id: Id): boolean | 'quiet' | { failed: string } {
+    const chat = this.chats.get(id);
+    const r = this.runtimes.get(id);
+    if (!chat || !r) return { failed: 'it is gone.' };
+    if (chat.asksTrust) return { failed: 'its folder is not trusted.' };
+    if (chat.state === 'crashed' || (!r.proc && !r.starting)) return { failed: this.store.lastTranscriptItem(id, 'error')?.text.split('\n')[0] ?? 'its CLI ended.' };
+    if (!r.proc || r.starting) return false;
+    return r.proc.screen ? this.begun(r) || !!chat.screenWaits : chat.commands.length > 0 || 'quiet';
+  }
+
+  private async dropCopy(chatId: Id, taskId: Id): Promise<void> {
+    const chat = this.chats.get(chatId);
+    // One whose start hangs is ended when it comes after all (stopChat).
+    if (chat) await this.within(this.stopChat(chat, 'The copy was not needed.'), this.stopTimeoutMs + 1_000);
+    this.chats.delete(chatId);
+    this.runtimes.delete(chatId);
+    this.atLimit.forget(chatId);
+    this.tasks.delete(taskId);
+    this.rules.delete(scopeKey({ level: 'task', taskId }));
+    this.knownNested.delete(taskId);
+    this.store.forgetMade(chatId, taskId);
   }
 
   /* ---------- what a chat does, and for how long ---------- */
@@ -6130,9 +6294,9 @@ export class Engine {
 
   // A chat is named by id or by name; a name is looked up in the caller's project first.
   private findChat(caller: Chat, ref: string): Chat {
-    const byId = this.chats.get(ref);
+    const byId = this.both.hides(ref) ? undefined : this.chats.get(ref);
     if (byId && !byId.found) return byId;
-    const namedAll = [...this.chats.values()].filter((c) => !c.found && nameKey(c.name) === nameKey(ref));
+    const namedAll = [...this.chats.values()].filter((c) => !c.found && !this.both.hides(c.id) && nameKey(c.name) === nameKey(ref));
     const named = namedAll.filter((c) => this.canChatsTalk(caller.accountId, c.accountId));
     const local = named.filter((c) => c.projectId === caller.projectId);
     const pick = local.length ? local : named;
@@ -6267,7 +6431,7 @@ export class Engine {
     try {
       const asks = [...r.turnWaiters, ...r.questions, ...r.during.map((x) => x.rec), ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)];
       const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
-      const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()]];
+      const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()].filter((t) => !this.both.hides(t.id))];
       const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
       const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits });
       more?.then((now) => {
@@ -6527,7 +6691,7 @@ export class Engine {
     const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};
     // The project's tasks a chat can be opened in (open_chat with taskId), and the ones that are waiting or closed.
     const tasks = [...this.tasks.values()]
-      .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
+      .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed' && !this.both.hides(t.id))
       // What another chat only suggested is still that chat's text.
       .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !(this.chats.has(t.suggestedBy) || this.removed.has(t.suggestedBy)) || !!this.visiblePeer(caller.accountId, t.suggestedBy))
       // A suggestion from a local model is for the user alone.
@@ -7299,7 +7463,7 @@ export class Engine {
         throw new ToolError(err instanceof Error ? err.message : String(err));
       }
     }
-    const same = [...this.chats.values()].filter((c) => c.projectId === caller.projectId && nameKey(c.name) === nameKey(args.name)).sort((a, b) => Number(!!a.found) - Number(!!b.found))[0];
+    const same = [...this.chats.values()].filter((c) => c.projectId === caller.projectId && !this.both.hides(c.id) && nameKey(c.name) === nameKey(args.name)).sort((a, b) => Number(!!a.found) - Number(!!b.found))[0];
     if (same) {
       const only = same.found && this.visiblePeer(caller.accountId, same);
       throw new ToolError(`A chat named "${args.name}" already exists in this project. ${only ? `${this.foundText(same)} Pick another name.` : 'Ask it, or pick another name.'}`);
@@ -7370,7 +7534,7 @@ export class Engine {
 
   private findTask(caller: Chat, ref: string): Task {
     const wanted = nameKey(ref);
-    const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId);
+    const mine = [...this.tasks.values()].filter((t) => t.projectId === caller.projectId && !this.both.hides(t.id));
     const task = mine.find((t) => t.id === ref.trim()) ?? mine.find((t) => nameKey(t.name) === wanted);
     if (!task) throw new ToolError(`No task "${ref}" in your project. list_chats lists the tasks.`);
     if (task.status === 'suggested') throw new ToolError(`Task "${task.name}" is not started yet: the user starts it from the map.`);
@@ -7435,8 +7599,10 @@ export class Engine {
       }
     }
     // The user asked for a start and gets a suggestion: they read why.
-    const reason = args.startNow && !r.userSpokeLast && caller.readOutside ? `Waits for your Start: the chat has read text from outside since you wrote (${caller.readOutside.what}). ${args.reason}` : args.reason;
+    const waits = args.startNow && !r.userSpokeLast && !!caller.readOutside;
+    const reason = waits ? waitsForStart(caller.readOutside!, args.reason) : args.reason;
     const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, reason);
+    if (waits) this.store.putSetting(OWN_REASON + task.id, args.reason);
     this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: reason, status: 'delivered' });
     if (this.night.on) {
       const started = await this.startByNight(caller, task);
@@ -7773,15 +7939,19 @@ export class Engine {
 
   // Finish: checks that nothing would be lost, and only then stops the task's chats, removes its worktree and marks it
   // done. Anything in the way leaves the task and its chats as they are. `anyway` closes it with its worktree kept.
-  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>): Promise<FinishResult> {
+  private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>, kept: Task | null = null): Promise<FinishResult> {
+    this.both.assertNoneCloses(task);
     this.assertNotFinishing(task);
     if (task.status === 'suggested') throw new Error('Start or dismiss a suggested task; there is nothing to finish.');
     if (task.status === 'dismissed') throw new Error(`Task "${task.name}" was dismissed; there is nothing to finish.`);
     // A done task whose worktree was kept can be finished again, e.g. once its branch is pushed.
     if (task.status === 'done' && (!task.worktreePath || opts.anyway)) throw new Error(`Task "${task.name}" is already done.`);
     this.checking.add(task.id);
+    const closed = this.both.closes(task);
+    const forOther = !!kept;
     try {
-      const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true });
+      const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true, forOther });
+      if (kept) this.both.assertKept(kept, task);
       if (check?.blockers.length) return this.keptOpen(task, check, 'Its chats go on.');
       this.finishing.add(task.id); // from here on nothing starts in it
       const setup = this.setups.get(task.id);
@@ -7795,11 +7965,12 @@ export class Engine {
       const goesOn = (c: Chat) => !!check && c.openElsewhere && c.state === 'working';
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && !c.found && !goesOn(c)).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
       if (this.closing) throw new Error('The app is closing.');
+      if (kept) this.both.assertKept(kept, task);
       // Checked again: a chat may have written something until it stopped.
-      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
+      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true, forOther }));
       if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
       await this.noteMerge(task); // Finish has fetched: who waits for the merge goes on, if it is there
-      const text = out?.text ?? `Finished anyway. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
+      const text = out?.text ?? `${forOther ? 'Closed' : 'Finished anyway'}. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
       if (out?.removed) {
         task.worktreePath = null;
         task.codeWorktreePath = null;
@@ -7810,6 +7981,7 @@ export class Engine {
         this.saveChat(c);
       }
       this.store.atomic(() => {
+        this.both.ends(task);
         task.status = 'done';
         this.taskLog(task, 'info', text);
         this.saveTask(task);
@@ -7821,6 +7993,7 @@ export class Engine {
       this.mixes.glance(task.projectId);
       return { task: { ...task }, removed: !!out?.removed, text, blockers: [], ignored: [], checkedAt: out?.checkedAt ?? this.iso() };
     } finally {
+      closed();
       this.checking.delete(task.id);
       this.finishing.delete(task.id);
     }
@@ -7845,7 +8018,7 @@ export class Engine {
   }
 
   // One look at the task's worktree, or its removal.
-  private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched'>): Promise<FinishOutcome> {
+  private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched' | 'forOther'>): Promise<FinishOutcome> {
     await this.codeChecks.get(task.id);
     const project = this.project(task.projectId);
     const { worktreePath } = task;
@@ -8072,6 +8245,7 @@ export class Engine {
 
   // The user's press in the window; a second one of the same while it runs gets the answer of the first.
   private async openPull(task: Task, shown: PullPlan, title: string, text: string): Promise<PullOpened> {
+    this.both.assertAlone(task);
     const asked = JSON.stringify([shown, title, text]);
     const runs = this.openingPulls.get(task.id);
     if (runs?.asked === asked) return runs.run;
@@ -8238,6 +8412,7 @@ export class Engine {
     task.toldMerge = head;
     this.taskLog(task, 'info', said);
     this.saveTask(task);
+    this.both.ends(task);
     const waited = this.closeMergeNeeds(task);
     for (const { chat, what } of waited) this.wake(chat, `${said} "${plainName(what)}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
@@ -8421,7 +8596,8 @@ export class Engine {
     return `${branch} was not ${way === 'push' ? 'pushed' : 'merged'}: ${shown.head === at.head ? base : branch} changed after the panel showed it. Look at it again.`;
   }
 
-  private mergeBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+  private async mergeBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+    this.both.assertAlone(task);
     return this.land(task, 'merge', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'merge' || state.step !== 'ready') return null;
@@ -8441,7 +8617,8 @@ export class Engine {
     if (said) this.taskLog(task, 'warning', said);
   }
 
-  private pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+  private async pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
+    this.both.assertAlone(task);
     return this.land(task, 'push', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'push' || state.step !== 'ready') return null;
@@ -9350,6 +9527,8 @@ export class Engine {
   // Takes a project out of the app with its tasks and chats. Nothing on disk changes, and no task is finished: the
   // worktrees, with whatever is uncommitted in them, wait for returnProject().
   private async removeProject(project: Project): Promise<void> {
+    // While all of it is still where it was. Nothing is awaited between this and the leaving, so no other press comes in.
+    for (let ends; (ends = this.both.stopIn(project.id)); ) await ends;
     const tasks = [...this.tasks.values()].filter((t) => t.projectId === project.id);
     const finishing = tasks.find((t) => this.finishing.has(t.id));
     if (finishing) throw new Error(`Task "${finishing.name}" is finishing: remove the project when that is done.`);
@@ -9942,7 +10121,8 @@ export class Engine {
         try {
           // A failure leaves it suggested, with nothing made.
           const { night: _not, ...his } = task; // the user started it after all
-          const started = await this.startTask({ ...his, log: [...task.log] });
+          const own = this.store.setting(OWN_REASON + task.id) || withoutWait(task.reason);
+          const started = await this.startTask({ ...his, reason: own, log: [...task.log] });
           const by = started.suggestedBy ? this.chats.get(started.suggestedBy) : undefined;
           if (by && !this.onlyAnswers(by)) {
             // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it.
@@ -9976,7 +10156,11 @@ export class Engine {
       }
       case 'reopen_task':
         return this.reopenTask(this.task(cmd.taskId));
+      case 'keep_one':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.finishTask(this.both.other(this.task(cmd.taskId)), cmd, this.task(cmd.taskId));
       case 'get_merge':
+        this.both.glance(cmd.taskId);
         return this.lookAtMerge(this.task(cmd.taskId));
       case 'get_merge_changes':
         return mergeChanges(this.branchOf(this.task(cmd.taskId)), cmd.at);
@@ -10129,6 +10313,12 @@ export class Engine {
         this.answerUserQuestion(this.chat(cmd.chatId), this.runtime(cmd.chatId), cmd.requestId, cmd.answers, text);
         return null;
       }
+      case 'go_both':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        return this.both.go(cmd.chatId, cmd.requestId, cmd.here, cmd.there).then((made) => {
+          this.mixes.glance(made.projectId); // the first one can be on in Switches
+          return made;
+        });
       case 'restart_chat': {
         const chat = this.chat(cmd.chatId);
         const r = this.runtime(chat.id);

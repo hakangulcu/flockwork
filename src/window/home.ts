@@ -284,13 +284,15 @@ export function quietChats(model: Model, chats: readonly Chat[]): { rows: WorkRo
 
 // Tasks whose branch may be ready, and that no other chat is still at, each with a key that changes whenever git could say something else about it.
 export function mergeAsks(model: Model): { taskId: Id; key: string }[] {
-  return model.tasks.flatMap((t) => {
-    if (t.status !== 'open' || !t.branch || !t.worktreePath || t.merged || t.waitsFor?.length || model.offline) return [];
-    const own = model.chats.filter((c) => c.taskId === t.id);
-    const coder = own.find((c) => c.id === t.coderChatId);
-    if (!coder?.lastTurnAt || !atRest(coder) || own.some(isWorking)) return [];
-    return [{ taskId: t.id, key: [t.id, coder.lastTurnAt, coder.state, t.codeBranch, t.log.length].join(' ') }];
-  });
+  return model.tasks.flatMap((t) => (t.pair ? [] : mergeAsk(model, t)));
+}
+// The same of one task, also of one of two: that is never ready to merge, but it can be all committed.
+export function mergeAsk(model: Model, t: Task): { taskId: Id; key: string }[] {
+  if (t.status !== 'open' || !t.branch || !t.worktreePath || t.merged || t.waitsFor?.length || model.offline) return [];
+  const own = model.chats.filter((c) => c.taskId === t.id);
+  const coder = own.find((c) => c.id === t.coderChatId);
+  if (!coder?.lastTurnAt || !atRest(coder) || own.some(isWorking)) return [];
+  return [{ taskId: t.id, key: [t.id, coder.lastTurnAt, coder.state, t.codeBranch, t.log.length].join(' ') }];
 }
 export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & { again?: number }>; // by the key above; again: git could not say, ask once more at that time
 

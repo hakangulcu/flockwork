@@ -19,7 +19,9 @@ import { Loose } from './Loose';
 import { Offer, offersBy, type Offers } from './Offer';
 import { taskAsk } from '../../../trust';
 import { Ready } from './Ready';
+import { pairOf, pairThing } from '../../../both/words';
 import { leadOf, menuOf, type MenuOf } from './menu';
+import { PAIR, isPair } from './places';
 import { useHands } from './useHands';
 import './hands.css';
 
@@ -73,7 +75,7 @@ export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, 
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: () => now().fit(), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
+    return { fit: () => now().fit(), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
   }, []);
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<At | null>(null);
@@ -101,6 +103,10 @@ export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, 
     if (m) show(m);
   };
   const onGroup = (id: Id, at: { x: number; y: number }, from: HTMLElement | null) => {
+    if (isPair(id)) {
+      const two = pairOf(model, model.task(id.slice(PAIR.length)));
+      return two ? onOpen(pairThing(two[0])) : undefined;
+    }
     const m = hands.ofGroup(id);
     if (m) setMenu({ ...m, ...at, from });
   };

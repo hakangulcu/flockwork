@@ -43,7 +43,8 @@ export const withOpen = (items: readonly MenuItem[], opens: readonly MenuItem[])
 // the focus: a chat or the user may have pushed it.
 export function useLink(run: Run, t: Task | undefined, again: unknown): string | null {
   const [link, setLink] = useState<string | null>(null);
-  const id = t?.branch ? t.id : null;
+  // Of one of two only the page of a pull request that is open already: the other page starts a new one.
+  const id = t?.branch && (!t.pair || (t.pull && !t.pull.merged)) ? t.id : null;
   useEffect(() => {
     if (!id) return setLink(null);
     let gone = false;

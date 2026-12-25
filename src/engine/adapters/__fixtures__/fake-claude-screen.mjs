@@ -100,6 +100,19 @@ async function screen() {
       { type: 'session-owner', sessionId: session },
       { type: 'permission-mode', sessionId: session, permissionMode: 'default' },
       ...copied,
+      ...cutCalls(copied),
+    ];
+  };
+  // A call without a result, as a question that is still open in the first session: 2.1.358 closes it in the copy, says a word to
+  // that and waits. It does not ask again (seen on 24 December 2026).
+  const cutCalls = (lines) => {
+    const blocks = lines.flatMap((l) => (Array.isArray(l.message?.content) ? l.message.content : []));
+    const open = blocks.filter((b) => b.type === 'tool_use' && !blocks.some((r) => r.type === 'tool_result' && r.tool_use_id === b.id));
+    const line = (l) => ({ isSidechain: false, uuid: randomUUID(), timestamp: new Date().toISOString(), sessionId: session, ...l });
+    if (open.length) process.stdout.write("Interrupted · no answers saved for Claude's questions\r\n");
+    return !open.length ? [] : [
+      line({ type: 'user', message: { role: 'user', content: open.map((b) => ({ type: 'tool_result', tool_use_id: b.id, is_error: true, content: "[Tool call interrupted: the session ended before this call's result was recorded]" })) } }),
+      line({ type: 'assistant', message: { id: `msg_${randomUUID()}`, model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }], usage: { input_tokens: 0, output_tokens: 0 } } }),
     ];
   };
   const write = (l) => {

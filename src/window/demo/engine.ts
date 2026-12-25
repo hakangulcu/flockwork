@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, FinishResult, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { wordsKey } from '../../shared/pull-words';
@@ -18,6 +18,7 @@ import { makeDemo, type DemoData } from './data';
 import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
+import { demoGoesBoth } from './both-day';
 import { demoChanges, demoDiff } from './merge';
 import { demoMix, demoMixSteps, demoOutput } from './mix';
 import { toldOf } from './meanwhile-day';
@@ -121,6 +122,37 @@ export class DemoEngine implements Connection {
     this.emit({ type: 'project', project });
     return out;
   }
+  private async goBoth(body: Extract<WindowCommandBody, { type: 'go_both' }>): Promise<Task> {
+    const chat = this.chat(body.chatId);
+    const task = this.app.tasks.find((t) => t.id === chat?.taskId);
+    const asked = this.state.transcripts[body.chatId]?.findLast((e) => e.item.type === 'question' && e.item.requestId === body.requestId)?.item;
+    if (!chat?.both?.can || !task || asked?.type !== 'question') throw new Error(chat?.both?.says ?? 'This question is not open any more.');
+    const since = new Date().toISOString();
+    for (const step of ['task', 'files', 'chat', 'answer'] as const) {
+      this.updateChat(chat.id, { both: { requestId: body.requestId, can: true, making: { since, step } } });
+      await new Promise((done) => setTimeout(done, this.stepMs / 4));
+      if (this.chat(chat.id)?.state !== 'asked_you') throw new Error('You answered it, so no second task was made.');
+    }
+    const made = demoGoesBoth(chat, task, asked.questions[0]!, body.here, body.there, new Date().toISOString());
+    this.addTranscript(chat.id, { type: 'question_answered', requestId: body.requestId, text: body.here });
+    this.updateChat(chat.id, { state: 'working', openRequests: undefined, both: undefined });
+    for (const t of made.tasks) this.emit({ type: 'task', task: t });
+    this.emit({ type: 'chat', chat: made.chat });
+    this.addTranscript(made.chat.id, { type: 'user_text', text: made.told, from: 'app' });
+    return made.tasks[1];
+  }
+
+  private async keepOne(body: Extract<WindowCommandBody, { type: 'keep_one' }>): Promise<FinishResult> {
+    const kept = this.app.tasks.find((t) => t.id === body.taskId);
+    if (!kept?.pair) throw new Error('This task is not one of two.');
+    const out = (await this.send({ ...body, type: 'finish_task', taskId: kept.pair.other })) as FinishResult;
+    if (out.task.status !== 'done') return out;
+    const { pair: _, ...alone } = this.app.tasks.find((t) => t.id === kept.id)!;
+    const { pair: _other, ...other } = out.task;
+    for (const t of [alone, other]) this.emit({ type: 'task', task: t });
+    return { ...out, task: other };
+  }
+
   private taskLeft(task: Task): Task {
     this.arrange(task.projectId, (p, tasks) => leaveMap(p, tasks.filter((t) => t.id !== task.id), task));
     this.emit({ type: 'task', task });
@@ -457,6 +489,8 @@ export class DemoEngine implements Connection {
           this.taskLeft(next);
           return { task: next, removed: true, text, blockers: [], ignored: [], checkedAt: now };
         }
+        const lost = this.data.keeps?.[t.id];
+        if (lost) return { task: t, removed: false, text: `Kept the worktree at ${t.worktreePath}: ${lost.text}.`, blockers: [lost], ignored: [], checkedAt: now };
         const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted. The task stays open. Its chats go on.`;
         const next: Task = { ...t, log: [...t.log, { at: now, level: 'warning', text }] };
         this.emit({ type: 'task', task: next });
@@ -637,9 +671,13 @@ export class DemoEngine implements Connection {
       case 'answer_question': {
         this.addTranscript(body.chatId, { type: 'question_answered', requestId: body.requestId, text: body.answers ? Object.values(body.answers).join('; ') : 'Skipped.' });
         this.addTranscript(body.chatId, { type: 'assistant_text', text: body.answers ? 'Thanks, going on with that.' : 'Going on without it.' });
-        this.updateChat(body.chatId, { state: 'working' });
+        this.updateChat(body.chatId, { state: 'working', both: undefined });
         return null;
       }
+      case 'go_both':
+        return this.goBoth(body);
+      case 'keep_one':
+        return this.keepOne(body);
       case 'open_chat': {
         const account = this.app.accounts.find((a) => a.id === body.accountId);
         const model = account?.models.find((m) => m.id === body.model);
@@ -934,8 +972,13 @@ export class DemoEngine implements Connection {
         }
         return { ...found.list(), unread: 0 };
       }
-      case 'who_heard':
-        return demoHeard(this.state, body.of);
+      case 'who_heard': {
+        const all = demoHeard(this.state, body.of);
+        const { looksMs } = this.data;
+        if (!looksMs) return all;
+        if (body.whole) return new Promise((r) => setTimeout(() => r(all), looksMs));
+        return { ...all, chats: all.chats.slice(0, 3), work: [], looked: { chats: 9, lines: 2_100, left: 32 }, whole: false };
+      }
       case 'tell_heard': {
         const { told, send } = demoTell(this.state, body.of, body.text, body.to);
         for (const { chatId, message, started } of send) {

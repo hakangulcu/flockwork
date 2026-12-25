@@ -5,12 +5,13 @@ import type { Id, MixRun, MixSince, MixState, MixTask, MixUnfit } from '../../sh
 import { literal } from '../literal';
 import { clock } from '../model';
 
-export type Part = string | { b: string; bad?: true } | { code: string } | { to: Id; name: string } | { open: Id; name: string }; // to: the way to its switch; open: to the task itself
+export type Part = string | { b: string; bad?: true } | { code: string } | { to: Id; name: string } | { open: Id; name: string; keeps?: true }; // to: the way to its switch; open: to the task itself, keeps: where he keeps one of two
 export interface Facts {
   mix: MixState;
   product: string; // the name of the project
   name(id: Id): string;
   asked(id: Id): string; // what he wanted with it, else what it was made for
+  pair(id: Id): string; // one of two that build two answers to one question: the answer that it builds. '': it is not
   asks(id: Id): string; // who of it asks him now
   failed(id: Id): string; // "npm test failed"
   comments(id: Id): number; // his, that are not sent
@@ -18,6 +19,9 @@ export interface Facts {
   tests(id: Id): 'reading' | 'read' | 'unknown'; // whether `failed` is known
   compared(id: Id): string; // that its reports were not compared with what he was told, in the words of the end of the task. '': they were
 }
+
+// One of two is never ready, whatever git says of it: he keeps one first.
+export const isReady = (t: MixTask, { pair }: Pick<Facts, 'pair'>): boolean => t.is !== 'not_ready' && !pair(t.taskId);
 
 export const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 export const listed = (words: readonly string[], and = 'and'): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${and} ${words.at(-1)}`);
@@ -109,12 +113,13 @@ export function lineOf(t: MixTask, f: Facts, going: 'in' | 'out' | null = null):
   const keeps = t.on ? keepsOut(t, f) : '';
   if (keeps) return { is: 'says', lead: 'Stays on.', text: ` ${keeps}` };
   if (t.newer === 'commits') return { is: 'says', text: 'Has newer commits than you see here' };
-  if (t.waits) return { is: t.on ? 'says' : 'quiet', text: `${said(t.waits)}${t.files.length ? `: ${inFiles(t.files)}` : ''}`, title: t.files.map(literal).join('\n') || undefined };
-  const asked = f.asked(t.taskId);
+  const pair = f.pair(t.taskId);
+  if (t.waits && !(pair && t.on)) return { is: t.on ? 'says' : 'quiet', text: `${said(t.waits)}${t.files.length ? `: ${inFiles(t.files)}` : ''}`, title: t.files.map(literal).join('\n') || undefined };
+  const asked = pair ? `One of two: “${cut(pair, 40)}”. Keep one before you ${mix.way}.` : f.asked(t.taskId);
   const failed = f.failed(t.taskId);
   if (failed) return { is: 'asked', lead: `${failed}.`, bad: true, text: ` ${asked}` };
   if (t.is === 'pushed') return { is: 'asked', lead: 'Pushed.', text: ` ${asked}` };
-  return { is: 'asked', text: asked };
+  return { is: pair ? 'says' : 'asked', text: asked };
 }
 export const wordsOf = (l: Line): string => `${l.lead ?? ''}${l.text}`.trim();
 
@@ -180,13 +185,13 @@ export function footOf(f: Facts, now: number, stopping = false): Foot {
 
   const newer = go.filter((t) => t.newer === 'commits');
   const behind = newer.length > 0 || (!push && (mix.baseNewer || mix.gone.length > 0));
-  const others = (n: number) => (n === 1 ? 'the other one' : `the other ${n}`);
-  const free = go.filter((t) => t.is !== 'not_ready' && !t.newer);
+  const rest = (n: number) => (n === 1 ? 'the other one' : `the other ${n}`);
+  const free = go.filter((t) => isReady(t, f) && !t.newer);
   // What he can do about those that hold the rest back.
   const instead = (held: number) => {
     const [it, are] = held === 1 ? ['it', 'it is'] : ['them', 'they are'];
     if (go.length === held) return `The button comes when ${are} ready.`;
-    return free.length === go.length - held && !behind ? `Switch ${it} off to ${verb} ${others(free.length)} now, or wait for ${it}.` : `Switch ${it} off, or wait for ${it}.`;
+    return free.length === go.length - held && !behind ? `Switch ${it} off to ${verb} ${rest(free.length)} now, or wait for ${it}.` : `Switch ${it} off, or wait for ${it}.`;
   };
   const why = (id: Id, text: string): Part[] => [to(id), `: ${said(text)}.`];
 
@@ -198,6 +203,14 @@ export function footOf(f: Facts, now: number, stopping = false): Foot {
       lines: [why(stop.taskId, stop.why)],
       quiet: stuck.is === 'not_ready' ? instead(1) : `Press Update, and look again: only what you saw here gets ${did}.`,
     });
+  const twos = (go.length ? go : on).filter((t) => f.pair(t.taskId)); // one that is pushed already holds no other one back
+  if (twos.length) {
+    const [it, single] = [twos.length === 1 ? 'it' : 'them', go.filter((t) => !twos.includes(t))];
+    return foot(`Keep one before you ${verb}`, {
+      lines: twos.slice(0, MOST).map((t) => [{ open: t.taskId, name: cut(f.name(t.taskId), 40), keeps: true }, ` builds “${cut(f.pair(t.taskId), 40)}”, one of two.`]),
+      quiet: !single.length ? '' : free.length === single.length && !behind ? `Or switch ${it} off to ${verb} ${rest(single.length)} now.` : `Or switch ${it} off.`,
+    });
+  }
   if (!go.length) {
     if (m && !stop && m.done.length) return foot(`${count(m.done.length, push ? 'branch' : 'task')} ${did} at ${asOf(m.at, now)}`, { quiet: push ? 'Open their pull requests in each task.' : 'They stay open until you finish them.' });
     if (on.length) return foot('All that is on is pushed', { quiet: 'Open their pull requests in each task.' });

@@ -85,7 +85,9 @@ To update: `git pull && npm install && npm run open`. It builds the app, opens i
 - **`flockwork claude`** or **`flockwork agy`** opens a chat in your terminal and in the app at once. You install the command in **Settings > Chats**.
 - **Keep it separate from the other accounts** walls an account off, for example your work account from your private one.
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
+- **Build both, then choose**: a chat asks "A or B?" and you do not know. It builds the one, and a copy of it builds the other in a second task. You look at the two side by side and keep one.
 - **Search** (`⌘K`) finds chats, agents, tasks and any word in them.
+- **Who heard this?**, on any sentence, shows on the map which chats have it and by which way it came. You correct it once for all of them.
 
 ## What it does not do
 

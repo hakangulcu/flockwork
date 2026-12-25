@@ -1,6 +1,7 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { KEEP_FIRST } from '../../shared/both';
 import type { Chat, CoderJob, FileDiff, Id, MergeChanges, MergeCommits, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
 import { fileLine, type OpenLine } from '../openIn';
 import type { Model } from '../model';
@@ -39,6 +40,7 @@ export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onCha
     </Button>
   );
 
+  if (t.pair) return <Box same={same} title={KEEP_FIRST} text="It is one of two that build both answers of a question. The buttons to keep one are in the new look." />;
   if (!m && trust) return <TaskTrust ask={trust} run={run} />;
   if (!m) return error ? <p className="note">{error}</p> : null;
   const running = doing === 'merge' || doing === 'push' ? doing : m.running;

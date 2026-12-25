@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppState } from '../../../shared/protocol';
+import { withBothDay } from '../../demo/both-day';
 import { makeDemo } from '../../demo/data';
 import { withSideDay } from '../../demo/side-day';
 import { Model } from '../../model';
@@ -31,6 +32,12 @@ describe('the search', () => {
 
   it('finds a chat of his own terminal by that word', () => {
     expect(find(all, 'terminals').find((g) => g.is === 'chat')?.rows.map((x) => x.name)).toEqual(['Find the 214 missing returns']);
+  });
+
+  it('finds the two that build both answers side by side', () => {
+    const day = withBothDay(makeDemo(), 'rest').events[0]!;
+    const rows = find(listOf(modelOf(day.type === 'snapshot' ? day.state : (undefined as never))), 'side by side').flatMap((g) => g.rows);
+    expect(rows.map((x) => [x.name, x.action])).toEqual([['Side by side: Cart from the header', { type: 'both', first: 'b-cart', other: 'b-cart2' }]]);
   });
 
   it('opens what it found, and answers nothing', () => {
