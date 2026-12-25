@@ -33,9 +33,9 @@ export function LeftFolders({ model, rules, run }: { model: Model; rules: RuleDr
     .filter((p) => scope.level === 'app' || (scope.level === 'project' && scope.projectId === p.id))
     .map((p) => {
       const mix = model.app.mixes?.find((m) => m.projectId === p.id);
-      const left = mix && leftOf(mix, p.name, effectiveRules(model.app.rules, p.id, null).switches, effectiveRules(drafted, p.id, null).switches);
+      const left = mix && leftOf(mix, literal(p.name), effectiveRules(model.app.rules, p.id, null).switches, effectiveRules(drafted, p.id, null).switches);
       if (!left) return null;
-      if (left.stays) return <Stays key={p.id} mix={mix} product={p.name} words={left.words} run={run} />;
+      if (left.stays) return <Stays key={p.id} mix={mix} product={literal(p.name)} words={left.words} run={run} />;
       return (
         <p key={p.id} className="mx-then">
           <Parts of={left.words} />

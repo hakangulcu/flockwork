@@ -1,6 +1,7 @@
 // What an agent of the task warned of and the user may not have heard: a line or two in its end (End.tsx), beside Merge or Push, and
 // the section that they lead to, with the words whole and what he can do. Nothing here sends: words go into a field, and he sends them.
 import { useRef, useState, type ReactNode } from 'react';
+import { outsideSaid } from '../../../shared/describe';
 import { literal } from '../../../shared/literal';
 import type { Chat, Id, Task, UnheardFinding } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
@@ -144,6 +145,7 @@ export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<
             <p className="literal">
               “<Words text={f.text} />”
             </p>
+            {f.outside && <p className="t-quiet">{outsideSaid(f.outside)}</p>}
             {!old && (
               <p className="t-quiet">
                 {!told && !leadId ? <span>No chat</span> : who(told?.chatId ?? leadId)}

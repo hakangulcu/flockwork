@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findGit, gitCommand } from '../../src/engine/git-command.js';
-import { copyIntoWorktree, finishWorktree, listWorktrees, makeWorktree, repoProblem, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
+import { copyIntoWorktree, finishWorktree, git as engineGit, listWorktrees, makeWorktree, repoProblem, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
 import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
 
@@ -586,6 +586,20 @@ it('branch names: plain letters for Turkish ones, a steady name for other script
   expect(t.notes.at(-1)!.text).toContain('This repository has a branch called "task"');
 });
 
+it('git never tidies up by itself for the engine, whatever else is set for it, and what is set stays', async () => {
+  git(repo, 'config', 'maintenance.auto', 'true');
+  for (const [key, value] of [['COUNT', '1'], ['KEY_0', 'user.name'], ['VALUE_0', 'Theirs']] as const) vi.stubEnv(`GIT_CONFIG_${key}`, value);
+  try {
+    const says = async (key: string, env?: NodeJS.ProcessEnv) => (await engineGit(repo, ['config', '--get', key], { env })).out;
+    const asked = ['maintenance.auto', 'gc.auto', 'user.name'];
+    expect(await Promise.all(asked.map((key) => says(key)))).toEqual(['false', '0', 'Theirs']);
+    const own = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_1: 'merge.renormalize', GIT_CONFIG_VALUE_1: 'no' };
+    expect(await Promise.all([...asked, 'merge.renormalize'].map((key) => says(key, own)))).toEqual(['false', '0', 'Theirs', 'no']);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it.runIf(process.platform === 'darwin')("runs the git that /usr/bin/git stands in for, with the same git for its hooks; another git of the user's stays", async () => {
   const file = (dir: string, text = '#!/bin/sh\n') => {
     mkdirSync(path.join(root, dir, 'usr/bin'), { recursive: true });
@@ -593,17 +607,26 @@ it.runIf(process.platform === 'darwin')("runs the git that /usr/bin/git stands i
     return path.join(root, dir, 'usr/bin/git');
   };
   const PATH = '/usr/bin:/bin';
-  const tools = file('tools');
+  const config = path.join(root, 'gitconfig'); // of the user
+  vi.stubEnv('GIT_CONFIG_COUNT', '0');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+  const says = (version: string) => `#!/bin/sh\n[ "$1" = --version ] || exec /usr/bin/git "$@"\necho 'git version ${version}'\n`;
+  const tools = file('tools', says('2.54.0 (Apple Git-157)'));
   try {
-    await findGit(PATH, async () => path.join(root, 'tools'));
+    expect(await findGit(PATH, async () => path.join(root, 'tools'))).toEqual({ version: '2.54.0', userSays: false });
     expect(gitCommand()).toBe(tools);
     rmSync(tools); // taken away later
     expect(gitCommand()).toBe('git');
-    file('tools');
-    await findGit(PATH, async () => null); // no tools
+    file('tools', says('2.54.0'));
+    expect(await findGit(PATH, async () => null)).toEqual({ version: null, userSays: false }); // no tools: to ask would open the window that offers them
     expect(gitCommand()).toBe('git');
-    await findGit(`${path.dirname(file('brew'))}:${PATH}`, async () => path.join(root, 'tools'));
+    expect(await findGit(`${path.dirname(file('brew', says('2.55.0')))}:${PATH}`, async () => path.join(root, 'tools'))).toEqual({ version: '2.55.0', userSays: false });
     expect(gitCommand()).toBe('git');
+    for (const [key, own] of [['maintenance.autoDetach', true], ['gc.autoDetach', true], ['maintenance.auto', true], ['gc.auto', false]] as const) {
+      writeFileSync(config, '');
+      git(root, 'config', '--file', config, key, 'true');
+      expect((await findGit(PATH, async () => path.join(root, 'tools'))).userSays, key).toBe(own);
+    }
 
     await findGit(PATH);
     const seen = path.join(root, 'seen');
@@ -614,6 +637,7 @@ it.runIf(process.platform === 'darwin')("runs the git that /usr/bin/git stands i
     await make('x');
     expect(readFileSync(seen, 'utf8')).toBe(before);
   } finally {
+    vi.unstubAllEnvs();
     await findGit('');
   }
 });

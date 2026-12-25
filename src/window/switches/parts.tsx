@@ -19,12 +19,16 @@ export function Say({ name, bad, children, acts }: { name: ReactNode; bad?: bool
   );
 }
 
-export const Parts = ({ of, onTo }: { of: readonly Part[]; onTo?(id: Id): void }) =>
+export const Parts = ({ of, onTo, onOpen }: { of: readonly Part[]; onTo?(id: Id): void; onOpen?(id: Id): void }) =>
   of.map((x, i) =>
     typeof x === 'string' ? (
       x
     ) : 'to' in x ? (
       <button key={i} type="button" className="mx-to" title="To its switch" onClick={() => onTo?.(x.to)}>
+        {x.name}
+      </button>
+    ) : 'open' in x ? (
+      <button key={i} type="button" className="mx-to" title="Opens the task: the words stand there" onClick={() => onOpen?.(x.open)}>
         {x.name}
       </button>
     ) : 'b' in x ? (

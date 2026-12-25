@@ -45,6 +45,8 @@ export class SayingsIn {
       between: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? AND item NOT LIKE '{\"type\":\"thinking\"%' ORDER BY seq LIMIT 400"),
       before: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 100'),
       answers: db.prepare("SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND json_extract(data, '$.kind') = 'answer'"),
+      // In the words of the index transcript_turns (store.ts).
+      turn: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND seq < ? ORDER BY seq DESC LIMIT 1"),
       time: db.prepare('SELECT seq, at FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1'),
       result: db.prepare(`SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq BETWEEN ? AND ? AND item LIKE '{"type":"tool_result"%'`),
       sent: db.prepare(`SELECT data FROM messages WHERE ${FROM} = ? AND ${AT} >= ? ORDER BY ${AT}, seq`),
@@ -129,6 +131,13 @@ export class SayingsIn {
       const e = this.event(chatId, r);
       if (e) yield e;
     }
+  }
+
+  // Whom it works for at this line: who wrote to it last, also into its running turn. Null: that turn is over, or nobody did.
+  worksFor(chatId: Id, seq: number): Id | 'user' | 'app' | null {
+    const r = this.sql.turn.get(chatId, seq) as Row | undefined;
+    const item = r && this.event(chatId, r)?.item;
+    return item?.type === 'user_text' ? item.from : null;
   }
 
   answersTo(chatId: Id): number {

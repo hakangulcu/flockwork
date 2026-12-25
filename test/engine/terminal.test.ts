@@ -1,14 +1,17 @@
 // What the terminal view adds to the engine: the user's own shell commands ("!command"), and text shown while it is written.
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION, type EngineEvent, type LiveText, type TranscriptEvent, type TranscriptItem } from '../../src/shared/protocol.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { localEnv } from '../../src/engine/adapters/local.js';
 import { ENGINE_MARK } from '../../src/engine/adapters/own-group.js';
 import { Store } from '../../src/engine/store.js';
-import { gate, startHarness, type Harness } from './harness.js';
+import { gate, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -32,6 +35,41 @@ const prompts = (name: string) => h.turns.filter((t) => t.chat === name).map((t)
 const rest = (name: string) => h.waitFor(() => ['finished_unread', 'idle'].includes(h.chat(name).state), `${name} at rest`);
 const pids = (dir: string, ...files: string[]) =>
   h.waitFor(() => files.every((f) => existsSync(path.join(dir, f)) && readFileSync(path.join(dir, f), 'utf8').trim()) && files.map((f) => Number(readFileSync(path.join(dir, f), 'utf8'))), 'the command started its children');
+
+it.each([
+  { version: '2.54.0', userSays: false, inFront: 'false' },
+  { version: '2.54.0', userSays: true, inFront: '' },
+  { version: '2.53.0', userSays: false, inFront: '' },
+  { version: '2.55.0', userSays: false, inFront: '' },
+])('the git of a chat, on a screen or not, and of a shell command tidies up in the foreground with 2.54 alone, unless the user set that: $version, $userSays; other entries of his stay', async ({ inFront, ...chatsGit }) => {
+  for (const [key, value] of [['GLOBAL', '/dev/null'], ['COUNT', '1'], ['KEY_0', 'user.name'], ['VALUE_0', 'Theirs']] as const) vi.stubEnv(`GIT_CONFIG_${key}`, value);
+  try {
+    h = await startHarness({ chatsGit });
+    await h.setup({ Alpha: 'Claude Work', Gem: 'Gemini' });
+    const ask = 'git config --get user.name; git config --get maintenance.autoDetach';
+    await run('Alpha', ask);
+    await over('Alpha');
+    expect((await transcript('Alpha')).at(-1)).toMatchObject({ type: 'shell_end', text: `Theirs\n${inFront}`.trim() });
+
+    // A CLI that only asks its git, started by the real adapters with what the engine gives them.
+    const home = path.join(h.dataDir, 'home');
+    mkdirSync(home);
+    for (const [make, fake] of [[createClaudeAdapter, h.claude], [createGeminiAdapter, h.gemini]] as const) {
+      for (const screen of [null, { cols: 80, rows: 24 }]) {
+        const command = path.join(home, `${fake.provider}${screen ? '-screen' : ''}`);
+        writeFileSync(command, `#!/bin/sh\n{ ${ask}; } > '${command}'.$$\nmv '${command}'.$$ '${command}.said'\n`, { mode: 0o755 });
+        const { options } = fake.started.at(-1)!;
+        void make({ command, home, configDir: path.join(home, 'chats') }).start({ ...options, screen }).catch(() => {});
+        await h.waitFor(() => existsSync(`${command}.said`), command);
+        expect(readFileSync(`${command}.said`, 'utf8').trim(), command).toBe(`Theirs\n${inFront}`.trim());
+      }
+    }
+    const { configDir, local } = WITH_OLLAMA.at(-1)!;
+    expect(localEnv({ configDir, local }, 'qwen', home).GIT_CONFIG_KEY_0).toBe(inFront ? 'maintenance.autoDetach' : undefined); // of the user's it gets nothing
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 describe('a shell command of the user', () => {
   it('runs in the chat\'s folder with the user\'s environment, wakes nobody, and is read once, in front of the next turn', async () => {
