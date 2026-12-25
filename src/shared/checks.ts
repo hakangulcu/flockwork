@@ -12,6 +12,8 @@ interface Part {
   group: string; // which brackets it stands in: "/1/3"
   writes: string[]; // the files its output goes to
   adds?: true; // to one of them behind what is there
+  own: number; // so many of its first words are the shell's own, as "if" and "{": in quotes they are not
+  names?: true; // it names a function, whose body stands behind it
 }
 
 export interface Step {
@@ -30,7 +32,7 @@ export interface Step {
 export interface Reading {
   steps: Step[]; // all of it, one after the other
   leaves: string[] | null; // the folders that the shell went to and may stay in
-  loose: boolean; // loops, conditions, functions, or far too long: what ran, and how often, is not known
+  loose: boolean; // loops, conditions, functions, or far too long: how it ended is not known. A step has a kind only where it ran for certain
 }
 
 /* ---------- reading a command ---------- */
@@ -45,18 +47,26 @@ function partsOf(command: string): Part[] {
   let word: string | null = null;
   let before = '';
   let adds = false;
+  let [own, quoted, names] = [0, false, false];
   let [group, groups, target] = ['', 0, false]; // target: the next word is a file that it prints to
   const push = () => {
-    if (word !== null) target ? writes.push(word) : words.push(word);
-    if (word !== null) target = false;
-    word = null;
+    if (word !== null) {
+      if (!target && !quoted && own === words.length && LOOSE.has(word)) own++;
+      target ? writes.push(word) : words.push(word);
+      target = false;
+    }
+    [word, quoted] = [null, false];
+  };
+  const take = (sign: string) => {
+    if (words.length) parts.push({ words, before, after: sign, group, writes, own, ...(adds ? { adds } : {}), ...(names ? { names } : {}) });
+    [words, writes, own, names] = [[], [], 0, false];
   };
   const cut = (sign: string) => {
     push();
-    if (words.length) parts.push({ words, before, after: sign, group, writes, ...(adds ? { adds } : {}) });
-    else if (parts.length && sign.trim() && [')', '\n', ''].includes(parts.at(-1)!.after)) parts.at(-1)!.after = sign;
-    if (words.length || sign.trim() || before === ')') before = sign;
-    [words, writes, target, adds] = [[], [], false, false];
+    if (!words.length && parts.length && sign.trim() && [')', '\n', ''].includes(parts.at(-1)!.after)) parts.at(-1)!.after = sign;
+    const next = words.length || sign.trim() || before === ')' ? sign : before;
+    take(sign);
+    [before, target, adds] = [next, false, false];
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
@@ -64,8 +74,12 @@ function partsOf(command: string): Part[] {
       let end = i + 1;
       while (end < text.length && text[end] !== ch) end += ch === '"' && text[end] === '\\' ? 2 : 1;
       word = (word ?? '') + text.slice(i + 1, end);
+      quoted = true;
       i = end;
-    } else if (ch === '\\') word = (word ?? '') + (text[++i] ?? '');
+    } else if (ch === '\\') {
+      word = (word ?? '') + (text[++i] ?? '');
+      quoted = true;
+    }
     else if (ch === '#' && word === null) while (i + 1 < text.length && text[i + 1] !== '\n') i++;
     else if ((ch === '$' && text[i + 1] === '(') || ch === '`') {
       const from = i;
@@ -91,11 +105,11 @@ function partsOf(command: string): Part[] {
       cut(sign === '|&' ? '|' : sign);
     } else if (ch === '(') {
       push();
+      if (words.length && !words.at(-1)!.endsWith('=') && /^\(\s*\)/.test(text.slice(i, i + 20))) names = true; // a=() is a list
       group += `/${++groups}`;
     } else if (ch === ')') {
       push();
-      if (words.length) parts.push({ words, before, after: ')', group, writes });
-      [words, writes] = [[], []];
+      take(')');
       group = group.slice(0, Math.max(0, group.lastIndexOf('/')));
       before = ')';
     } else if (/\s/.test(ch)) push();
@@ -136,6 +150,30 @@ function bare(words: readonly string[]): string[] {
   return w;
 }
 const nameOf = (word = ''): string => word.split('/').at(-1)!;
+
+// Which parts ran for certain, with loops, conditions and functions among them: what stands beside these, and the first command of a
+// condition. Whether a body ran, or how often, nobody knows.
+function ranAnyway(parts: readonly Part[]): boolean[] {
+  const open: boolean[] = []; // for each block that is open: whether this place in it ran
+  let named = false;
+  let stops = false; // something in front of it can end all
+  return parts.map((p, i) => {
+    const reached = !stops && (['', ';', '\n'].includes(p.before) || (p.before === '&&' && parts.slice(0, i).every((x) => FREE.has(x.words[0]!))));
+    const does = p.words[p.own];
+    stops ||= does === 'exit' || does === 'return' || does === 'exec' || (does === 'set' && p.words.some((w) => /^-[a-z]*e|^errexit$/.test(w)));
+    const words = p.words.slice(0, p.own);
+    if (named && words[0] !== '{') open.push(false); // a body in round brackets: nobody follows where it ends
+    for (const w of words) {
+      if (['if', 'while', 'until', '{'].includes(w)) open.push(reached && !named);
+      else if (['for', 'select', 'case', 'function'].includes(w)) open.push(false);
+      else if (['then', 'elif', 'else', 'do'].includes(w)) open.splice(-1, 1, false);
+      else if (['fi', 'done', 'esac', '}'].includes(w)) open.pop();
+      named = false;
+    }
+    named = !!p.names;
+    return reached && !p.names && open.every(Boolean);
+  });
+}
 
 /* ---------- which are checks ---------- */
 
@@ -295,10 +333,11 @@ export function readCommand(command: string, cut = false): Reading {
   const has = key && known.get(key);
   if (has) return has;
   const parts = cut ? [] : partsOf(command);
-  const loose = cut || parts.length > MANY || parts.some((p) => p.words.some((w, i) => LOOSE.has(w) && p.words.slice(0, i).every((x) => LOOSE.has(x)))) || /(?:^|\s)[\w-]+\s*\(\)\s*[{(]/.test(command);
+  const loose = cut || parts.length > MANY || parts.some((p) => p.own > 0 || p.names);
+  const ran = loose && parts.length <= MANY ? ranAnyway(parts) : [];
   const cds: { to: string | null; group: string }[] = [];
   const steps: Step[] = [];
-  for (const p of parts) {
+  for (const [i, p] of parts.entries()) {
     const [first, to] = bare(p.words);
     if (first === 'cd' || first === 'pushd' || first === 'popd') {
       const plain = first === 'cd' && p.words.length <= 2 && to !== undefined && !/^[-~]|[$`*?]/.test(to) && p.before !== '||' && p.before !== '|' && p.after !== '|' && p.after !== '&';
@@ -307,7 +346,7 @@ export function readCommand(command: string, cut = false): Reading {
       continue;
     }
     const at = cds.filter((c) => p.group.startsWith(c.group)).map((c) => c.to);
-    const check = loose ? null : checkOf(p.words);
+    const check = !loose ? checkOf(p.words) : ran[i] ? checkOf(p.words.slice(p.own)) : null;
     const words = p.words.filter((w) => !PRINTS_ONLY.test(w));
     if (check?.folder) at.push(/^[-~]|[$`*?]/.test(check.folder) ? null : check.folder);
     steps.push({
@@ -315,7 +354,7 @@ export function readCommand(command: string, cut = false): Reading {
       kind: check?.kind ?? null,
       name: check?.name ?? '',
       whole: check?.picks ? words.filter((w) => !check.chosen.includes(w)) : null,
-      cds: loose || at.includes(null) ? null : (at as string[]),
+      cds: (loose && (!check || cds.length > 0)) || at.includes(null) ? null : (at as string[]),
       changes: loose || (check && check.kind !== 'build' ? writesHere(p) || p.words.some((w) => /^(?:-u|--update.*|--snapshot-update)$/.test(w)) : mayChange(p)),
       sure: !!check?.sure,
       sums: !!check?.sums,

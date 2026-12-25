@@ -83,9 +83,23 @@ it('says "passed" only where the command proves it, and else that it is not know
     ['make build', true, 'cc -o a a.c', 'build passed'],
     ['pnpm --filter webb build', true, 'No projects matched the filters in "/r"', 'build (--filter webb) unknown'],
   ] as const) expect([command, output, says(command, ok, output)]).toEqual([command, output, expected]);
-  // Of a loop or a condition nobody knows what ran, and of a command that is not here whole neither.
-  for (const c of ['if npm test; then echo ok; fi', 'for d in a b; do (cd $d && npm test); done']) expect(says(c)).toBe('');
+  // Of what stands in a loop, behind a condition or in a function nobody knows whether it ran, and of a command that is not here whole neither.
+  for (const c of ['for d in a b; do (cd $d && npm test); done', 'if [ -f a ]; then npm test; fi', 't() { npm test; }; t', 't () (npm test)\nt', 'function t { npm test; }; t', 'lint || { npm test; }', 'if [ ! -f a ]; then exit 1; fi; npm test', 'set -e; for d in a b; do lint $d; done; npm test', 'cat list | while read d; do npm test; done']) expect([c, says(c)]).toEqual([c, '']);
+  // Beside them it ran, and how it went is not known.
+  for (const c of ['if npm test; then echo ok; fi', 'cd web && while ! npm test; do sleep 1; done', '{ npm test; } 2>&1 | tail -3', 'for d in a b; do mkdir $d; done; npm test', 'say() { echo "$1"; }\nnpm test']) expect([c, says(c)]).toEqual([c, 'test unknown']);
   expect(readCommand('npm test && npx vitest ru', true)).toMatchObject({ steps: [], leaves: null });
+});
+
+it('takes only words of the shell for a function, a loop or a condition, not what a file or a script holds', () => {
+  const page = "function thanksPage() {\n  if (!card) {\n    return 'Thanks';\n  }\n}\nconst show = () => { thanksPage() }";
+  for (const c of [
+    `cat > src/thanks.js <<'EOF'\n${page}\nEOF\nnode -e "const fs = require('fs');\nfunction put() { fs.appendFileSync('a.test.js', 'x') }\nput()" && npm test`,
+    `cat > src/thanks.js <<'EOF' && npm test\n${page}\nEOF`,
+    `node -e "${page}" && npm test`,
+    `node -e '\nif (a) { b() {} }' && npm test`,
+    `# say() { it }\nnpm test`,
+    `git commit -m "$(cat <<'EOF'\nAdd thanks() { }\nEOF\n)" && npm test`,
+  ]) expect([c, says(c)]).toEqual([c, 'test passed']);
 });
 
 it('says "passed" of tests only when the output shows that at least one ran and passed', () => {
