@@ -70,12 +70,12 @@ it('types a message exactly as it was written, brings back what was half typed, 
   expect(records().some((r) => r.secret)).toBe(false); // the chat's commands get its environment
 
   await keys('half ty');
-  await send('from the map');
-  await answered('done: from the map');
+  await send('\n\nfrom the map\n'); // no key of the app's reaches Claude beside a line break
+  await answered('done: \n\nfrom the map');
   await keys('ped\r');
   await answered('done: half typed');
-  expect(prompts().slice(2)).toEqual(['from the map', 'half typed']);
-  expect(await orders()).toEqual([odd, '!ls', 'from the map', 'half typed']);
+  expect(prompts().slice(2)).toEqual(['\n\nfrom the map', 'half typed']);
+  expect(await orders()).toEqual([odd, '!ls', '\n\nfrom the map\n', 'half typed']);
   expect(status('half typed')).toBe('delivered');
   await keys('<div> is not centred\r'); // the CLI writes some of its own news in tags
   await answered('done: <div> is not centred');

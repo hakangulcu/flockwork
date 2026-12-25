@@ -73,14 +73,16 @@ const HALF_TYPED = 'A message waits: something may be half typed in its terminal
 const MENU_OPEN = 'A message waits: a menu is open in its terminal.';
 const GIVEN_BACK = 'The turn was stopped before Claude took this message. The app sends it again if it still has to be read.'; // on its screen
 const NOT_TAKEN = 'The app typed a message in its terminal, and Claude did not take it. Look there: press Enter if it still stands in the line, or clear the line with Ctrl+C, and the app types it again.';
-// The keys that put a text into the line as it is, and send it. An empty line is no paste: that can cost the Enter.
+// The keys that put a text into the line as it is, and send it. An empty line is no paste: that can cost the Enter. But a
+// line break beside another key, with no paste between, makes Claude read both as text: the Enter then only breaks the line,
+// and Ctrl+S puts no draft away. So line breaks at the end go off, and one at the start is a paste.
 export function typed(text: string): string {
   // A sign that means something at the start of the line does not after a space.
-  let safe = plain(text);
+  let safe = plain(text).replace(/[\r\n]+$/, '');
   if (/^[!?#]/.test(safe)) safe = ` ${safe}`;
   if (safe.endsWith('\\')) safe += ' ';
   const lines = safe.split(/\r\n|\r|\n/);
-  return `${lines.map((l) => (l.match(PIECE) ?? []).map(paste).join('')).join('\n')}\r`;
+  return `${lines.map((l) => (l.match(PIECE) ?? []).map(paste).join('')).join('\n').replace(/^\n/, paste('\n'))}\r`;
 }
 
 interface Request {
