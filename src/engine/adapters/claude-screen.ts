@@ -19,6 +19,8 @@
 //   command of it runs on behind the turn.
 // - A paste of four lines or more, or of some 800 signs, reaches the model in a <pasted_content> tag; line by line it
 //   does not. A line that ends in "\" makes Enter a new line. Control signs, zero-width signs and the like are dropped.
+// - An empty paste makes it look for something else to paste ("Pasting…"). Just after its start, on a busy Mac, it can lose
+//   the Enter behind one, and the message stands in the line (2.1.358: 20 of 140; without an empty paste 0 of 188).
 // - Ctrl+S puts a draft away, and the CLI brings it back after the next message; not one that starts with "/" or "!".
 // - It asks for a permission only once every PreToolUse hook has answered, the user's own too: PermissionRequest comes
 //   10-80 ms after the last answer (2.1.353), and the dialog is drawn 5-13 ms after that. Until they have answered it still
@@ -71,14 +73,16 @@ const HALF_TYPED = 'A message waits: something may be half typed in its terminal
 const MENU_OPEN = 'A message waits: a menu is open in its terminal.';
 const GIVEN_BACK = 'The turn was stopped before Claude took this message. The app sends it again if it still has to be read.'; // on its screen
 const NOT_TAKEN = 'The app typed a message in its terminal, and Claude did not take it. Look there: press Enter if it still stands in the line, or clear the line with Ctrl+C, and the app types it again.';
-// The keys that put a text into the line as it is, and send it.
+// The keys that put a text into the line as it is, and send it. An empty line is no paste: that can cost the Enter. But a
+// line break beside another key, with no paste between, makes Claude read both as text: the Enter then only breaks the line,
+// and Ctrl+S puts no draft away. So line breaks at the end go off, and one at the start is a paste.
 export function typed(text: string): string {
   // A sign that means something at the start of the line does not after a space.
-  let safe = plain(text);
+  let safe = plain(text).replace(/[\r\n]+$/, '');
   if (/^[!?#]/.test(safe)) safe = ` ${safe}`;
   if (safe.endsWith('\\')) safe += ' ';
   const lines = safe.split(/\r\n|\r|\n/);
-  return `${lines.map((l) => (l.match(PIECE) ?? ['']).map(paste).join('')).join('\n')}\r`;
+  return `${lines.map((l) => (l.match(PIECE) ?? []).map(paste).join('')).join('\n').replace(/^\n/, paste('\n'))}\r`;
 }
 
 interface Request {

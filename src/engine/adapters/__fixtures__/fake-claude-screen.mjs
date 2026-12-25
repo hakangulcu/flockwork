@@ -715,11 +715,14 @@ async function screen() {
     return take(text);
   }
 
+  let pasting = 0; // until when it looks what an empty paste brought
   async function key(k) {
     if (dialog) return dialog(k);
-    if (k.endsWith('.png\x1b[201~')) line += '[Image #1] ';
+    if (k === '\x1b[200~\x1b[201~') pasting = Date.now() + 300; // "Pasting…": the real one can lose an Enter then (2.1.358), this one always does
+    else if (k.endsWith('.png\x1b[201~')) line += '[Image #1] ';
     else if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
-    else if (k === '\r' && !mounted) return;
+    else if (k.length > 1 && /[\r\x13]/.test(k)) line += k.replace('\x13', '').replace('\r', '\n'); // as the real one (2.1.358): a line break and a key in one run are text
+    else if (k === '\r' && (!mounted || Date.now() < pasting)) return;
     else if (k === '\r' && line && (scenario.losesEnter === 'turn' ? turn : scenario.losesEnter)) scenario.losesEnter = false;
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
@@ -793,7 +796,7 @@ async function screen() {
     if (pending.includes('\x1b[200~') && /\x1b(\[(2(0[01]?)?)?)?$/.test(pending)) return; // cut inside the mark of the next one
     const all = pending.replaceAll('\x1b[27u', '\x1b').replaceAll('\x1b[99;5u', '\x03'); // Esc and Ctrl+C as newer terminals send them
     pending = '';
-    for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void (scenario.slowKeys ? setTimeout(() => key(k), scenario.slowKeys) : key(k));
+    for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\n+\r|\x13\n+|[\s\S]/gu) ?? []) void (scenario.slowKeys ? setTimeout(() => key(k), scenario.slowKeys) : key(k));
   });
   await trusted;
   for (const name of scenario.menus ?? []) {
