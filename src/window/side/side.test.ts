@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
-import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
 import { openedByHim } from '../state/opened';
@@ -10,8 +10,8 @@ import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
-import { back, begin, further, shownOf, still } from './path';
-import { projectOf, type Thing } from './thing';
+import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
+import { nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
@@ -37,6 +37,17 @@ test('a press on the page begins the way anew, one inside goes further, and Esc 
   // What is gone meanwhile is no step of the way.
   expect(still(path, (t) => t !== TALK)).toEqual([A, B]);
   expect(back(back(back(path)))).toEqual([]);
+});
+
+test('who heard a sentence stays behind what he opens on its map, and Esc leads back to the chat at that line', () => {
+  const heard = { kind: 'heard', of: { chatId: 'a', seq: 4, text: 'x' } } as const;
+  let path = begin(asked([TALK, A], heard), B);
+  path = begin(path, { kind: 'chat', id: 'c' });
+  const way = [];
+  for (; path.length; path = back(path)) way.push(shownOf(path));
+  expect(way).toEqual([{ kind: 'chat', id: 'c' }, heard, { ...A, seq: 4 }, TALK]);
+  // While the side is hidden he sees no steps: one leads out of the lit map.
+  expect(shownOf(unlit(begin(asked([TALK, A], heard), B)))).toEqual({ ...A, seq: 4 });
 });
 
 test('the words under a name say whom it leads, how its agents stand and with whom it writes, and lead there', () => {
@@ -140,4 +151,19 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
   expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
   vi.unstubAllGlobals();
+});
+
+test('side by side becomes the page of the one that is left, and going to another face is no step of the way', () => {
+  const pair = (other: string, made: boolean) => ({ other, here: 'Dialog', there: 'Side panel', question: '', about: { here: '', there: '' }, since: ago(9), made });
+  const task = (id: string, x: object): Task => ({ id, projectId: 'p', name: id, status: 'open', ...x }) as Task;
+  const both = modelOf({ tasks: [task('t1', { coderChatId: 'one', pair: pair('t2', false) }), task('t2', { coderChatId: 'two', pair: pair('t1', true) })], chats: [chat('one', { taskId: 't1' }), chat('two', { taskId: 't2' })] });
+  const [pairOf, t1]: Thing[] = [{ kind: 'pair', id: 't1', other: 't2' }, { kind: 'task', id: 't1' }] as [Thing, Thing];
+  const path = instead(further([A], pairOf!), t1!);
+  expect(path).toEqual([A, t1]);
+  expect(nowIn([A, pairOf!], (t) => nowOf(both, t))).toEqual([A, pairOf]);
+  for (const gone of [{ status: 'done' }, { merged: { at: ago(1) } }]) {
+    const kept = modelOf({ tasks: [task('t1', gone), task('t2', {})] });
+    expect(nowIn([A, pairOf!], (t) => nowOf(kept, t))).toEqual([A, { kind: 'task', id: 't2' }]);
+  }
+  expect(aroundOf(both, both.chat('two')!).map((w) => [w.text, w.to])).toEqual([['Builds “Dialog”', { kind: 'task', id: 't2' }], ['Side by side', pairOf]]);
 });

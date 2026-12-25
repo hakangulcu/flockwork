@@ -98,3 +98,10 @@ export function readIncoming(text: string, sender?: string): Incoming {
     text: rest.trim().replace(MATERIAL, '$2'),
   };
 }
+// What its sender wrote, in one piece as it stands in the record: without the header and the notes of the app.
+export function writtenIn(text: string, m: Incoming): string {
+  const to = m.text ? text.lastIndexOf(m.text) : -1;
+  const from = m.summary && to >= 0 ? text.lastIndexOf(m.summary, to) : -1;
+  if (from >= 0 && !text.slice(from + m.summary!.length, to).trim()) return text.slice(from, to + m.text.length);
+  return m.text || m.summary || '';
+}

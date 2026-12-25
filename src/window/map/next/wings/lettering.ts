@@ -8,7 +8,8 @@ import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, longOf, meets, over, pla
 import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
-import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
+import { isOnWay, orderOf, waysOf } from './heard';
+import { NAMES, calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
 import { elsewhere, half, inLine, hisX, hisY, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
@@ -76,6 +77,7 @@ export interface Known {
   forms: Map<string, { is: string; all: (Form | null)[] }>;
   reads: boolean; // near enough to read
   came: boolean; // since this frame
+  heard: Model['heard']; // whose ways they keep clear of
 }
 interface Form {
   size: Size;
@@ -154,6 +156,7 @@ function wiresOf(m: Model, known: Known, talks: readonly TalkLine[]): Map<string
   const out = new Map<string, Line>();
   const put = (id: string, way: readonly Curve[]) => out.set(id, lineOf(id, way, known.lines.get(id)));
   for (const c of m.chats) if ((c.parent || c.his) && !m.loud.has(c.id)) put(c.parent ? pair(c, c.parent) : `you|${c.id}`, leadCurves(m, c));
+  for (const { id, way } of waysOf(m)) put(`heard ${id}`, way); // no words stand on a way
   for (const l of talks) if (l.t.now || l.hot || !l.lead) put(l.t.key, l.from ? headed(l.way, thick(m, { t: l.t, hot: false }), 1).line : l.way);
   return (known.lines = out);
 }
@@ -308,16 +311,16 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     out.push({ ...item, id: t.key, beside: [t.a, t.b], line, forms, own: below ? () => between(m, known, t, last, s) : () => [] });
   }
   for (const c of m.roots) {
-    if (!c.order || !c.his || c.vis < 0.05) continue;
-    const { order } = c;
+    const order = orderOf(m, c);
+    if (!order || !c.his || c.vis < 0.05) continue;
     const id = `you|${c.id}`;
     const lines = kept(id, [order.at, order.text, Z, m.KF].join('|'), () => formsOf(m, order.text, 400, `You, ${when(m, order.at)}`, true, 'ink', ''));
-    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c) });
+    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c, order) });
   }
-  return out.sort((p, q) => q.rank - p.rank || q.at - p.at);
+  return out.filter((o) => !m.heard || isOnWay(m, o.of === 'you' ? o.id : o.of)).sort((p, q) => q.rank - p.rank || q.at - p.at);
 
   // What he told it last, on the level part of the line before its card.
-  function* beforeCard(m: Model, c: Chat): Iterable<Way> {
+  function* beforeCard(m: Model, c: Chat, order: Say): Iterable<Way> {
     const [wing, y, way] = [winged(m, c, 'L'), lineY(c), leadCurves(m, c)];
     const right = wing ? c.x - c.bow.L - 14 : c.x - H - 26;
     const [from, end] = [way[lastBend(way)]![0], way.at(-1)!];
@@ -325,13 +328,13 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14), right - from - 14);
     if (w < 100) return;
     const words = one(m, 'type-words');
-    const lines = wrap(m, c.order!.text, words, 400, w, level(m, 'order'));
-    const said = `You, ${when(m, c.order!.at)}`;
+    const lines = wrap(m, order.text, words, 400, w, level(m, 'order'));
+    const said = `You, ${when(m, order.at)}`;
     const top = y - 28 - lines.length * 20 * Z;
     const box: Box = [right - w, top, right - w + Math.max(small(m, said), ...lines.map((l) => width(m, l, words))), y - 11];
     const rows = [oneRow(m, said), ...lines.map((s, i): Row => ({ s, y: 14 + (i + 1) * 20 * Z, size: words, weight: 400, colour: 'ink' }))];
     const room: Box = m.cut ? [box[0], top, right, box[3]] : box;
-    yield { place: { form: 0, side: 'own', u: 0 }, room, blocks: [{ to: right, id: `you|${c.id}`, key: `${c.order!.at}|own`, of: 'you', who: [c], box, right: false, rows, whole: true, newest: true }] };
+    yield { place: { form: 0, side: 'own', u: 0 }, room, blocks: [{ to: right, id: `you|${c.id}`, key: `${order.at}|own`, of: 'you', who: [c], box, right: false, rows, whole: true, newest: true }] };
   }
 }
 
@@ -468,7 +471,7 @@ const farthest = (a: readonly number[], b: readonly number[]): number => {
   for (let i = 0; i < a.length; i++) most = Math.max(most, Math.abs(a[i]! - b[i]!));
   return most;
 };
-const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), titles: new Map(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false });
+const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), titles: new Map(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false, heard: null });
 
 // Called once in each frame, before anything is drawn. By hand he slides along the left edge while the map moves: the words stand beside
 // his lines as they are without that, and paint.ts leaves out those that a line of his meets then.
@@ -480,8 +483,8 @@ export function lettering(m: Model): Lettering {
   return out;
 }
 function letters(m: Model): Lettering {
-  // By names no words stand there, he only points at the lines: the places in the size of reading wait for him.
-  const known = ((m.byName ?? m).lettering ??= begin());
+  const known = (viewOf(m).lettering ??= begin());
+  if (known.heard !== m.heard) [known.heard, known.now, known.looked] = [m.heard, null, null];
   const at = numbers(m);
   const by = Math.max(farthest(at.cards, known.at.cards), farthest(at.wings, known.at.wings), farthest(at.lines, known.at.lines));
   known.at = at;
@@ -612,7 +615,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     const who = last && lies(known, last);
     const had = known.titles.get(t.key);
     known.titles.delete(t.key);
-    if (!line || !who || (lead && !t.now && !hot) || blocks.some((b) => b.of === t.key && inSight(m, b.box, goal))) continue;
+    if (!line || !who || (m.heard && !isOnWay(m, t.key)) || (lead && !t.now && !hot) || blocks.some((b) => b.of === t.key && inSight(m, b.box, goal))) continue;
     const at = since(m, t, last);
     const forms = [Infinity, 150].map((room) => titleOf(m, who, at, room)).filter((s) => isAll(s, who, at)).map((s) => ({ s, size: [Math.max(...s.map((l) => small(m, l, 500))), s.length * 17 * m.Z] as const }));
     const there = { boxes: taken, lines: lasting.filter((l) => l.id !== t.key) };

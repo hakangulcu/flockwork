@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppState, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
+import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock } from '../model';
@@ -10,6 +11,7 @@ import { passedOn } from '../trust';
 import { answered, around, besides, fitting, homeNow, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
+import { mergeAsks } from '../home';
 import { countOf } from '../counts';
 import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
 
@@ -529,4 +531,22 @@ it('the first box says what its button does', () => {
   const { s, since } = day('calm');
   const button = (names: string[]) => /class="hn-go">([^<]*)</.exec(drawn({ ...s, app: { ...s.app!, chats: [], projects: names.map((name, i) => ({ ...s.app!.projects[0]!, id: `p${i}`, name })) } }, since))![1];
   expect([[], ['Parcel rates'], ['A project whose name does not end'], ['a', 'b']].map(button)).toEqual(['Choose the folder', 'New chat in Parcel rates', 'New chat in A project whose name doe…', 'New chat']);
+});
+
+it('has the two that build both answers of a question as one piece, that opens both and is never ready to merge', () => {
+  const both = (which: string) => {
+    const s = withBothDay(makeDemo(NOW), which, NOW).events.reduce(reduce, initialState);
+    const two = (m: Model) => mergeAsks(m).filter((a) => a.taskId.startsWith('b-cart')).length;
+    if (which === 'rest') expect([two(modelOf(s)), two(modelOf({ ...s, app: { ...s.app!, tasks: s.app!.tasks.map(({ pair: _, ...t }) => t) } }))]).toEqual([0, 2]);
+    const list = piecesOf(modelOf(s));
+    const its = list.filter((p) => p.taskId?.startsWith('b-cart'));
+    expect(its.map((p) => [p.name, p.pair, p.ready])).toEqual([['Cart from the header', { kind: 'pair', id: 'b-cart', other: 'b-cart2' }, null]]);
+    return its[0]!;
+  };
+  const [work, half, rest, bad, again] = ['work', 'half', 'rest', 'bad', 'again'].map(both) as [Piece, Piece, Piece, Piece, Piece];
+  expect([work.leads, work.says]).toEqual(['Builds “Dialog” and “Side panel”', expect.stringMatching(/^(Dialog|Side panel): /)]);
+  expect([half.is, half.says]).toEqual(['works', 'Dialog is built. Side panel is still at work.']);
+  expect(rest.out).toMatchObject({ is: 'came', text: 'Both are built: Dialog and Side panel.', thing: rest.pair, ready: null });
+  expect([bad.failed, bad.waits.map((w) => w.who), bad.says]).toEqual([expect.anything(), ['Dialog'], 'Dialog failed. Side panel is built.']);
+  expect(again.waits).toMatchObject([{ who: 'Side panel', card: { id: 'b-two' } }]);
 });

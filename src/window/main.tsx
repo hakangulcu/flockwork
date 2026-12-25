@@ -6,9 +6,11 @@ import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { Empty } from './components/parts';
 import { withAccounts, type AccountsDay } from './demo/accounts-day';
 import { HOME, makeDemo } from './demo/data';
+import { HEARD_DAYS, withHeardDay } from './demo/heard-day';
 import type { Day } from './demo/days';
 import { HOME_DAYS, withHomeDay } from './demo/home-days';
 import { SMALL_DAYS, withSmallDay } from './demo/small-days';
+import { BOTH_DAYS, openBothDay, withBothDay } from './demo/both-day';
 import { openTaskDay, withTaskDay } from './demo/task-days';
 import { withProjects, type ProjectsDay } from './demo/projects-day';
 import { openSwitchesDay, withSwitchesDay } from './demo/switches-day';
@@ -82,7 +84,10 @@ async function start() {
   const day = params.get('day');
   const homeDay = HOME_DAYS.find((d) => d === params.get('home'));
   const smallDay = SMALL_DAYS.find((d) => d === params.get('small'));
+  const heardDay = HEARD_DAYS.find((d) => d === (params.get('heard') || 'usual'));
   if (info.mode === 'demo' && params.has('task')) openTaskDay(params.get('task')!);
+  const bothDay = BOTH_DAYS.find((d) => d === params.get('both'));
+  if (info.mode === 'demo' && bothDay) openBothDay(params.get('on') ?? '');
   if (info.mode === 'demo' && params.has('switches')) openSwitchesDay();
   const conn: Connection =
     info.mode === 'engine'
@@ -90,7 +95,7 @@ async function start() {
       : new DemoEngine(
           params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),
-          params.has('switches') ? withSwitchesDay(makeDemo(), params.get('switches')!) : params.has('task') ? withTaskDay(makeDemo()) : params.has('accounts') ? withAccounts(makeDemo(), params.get('accounts') as AccountsDay) : homeDay ? withHomeDay(makeDemo(), homeDay) : smallDay ? withSmallDay(makeDemo(), smallDay) : params.has('projects') ? withProjects(makeDemo(), (params.get('projects') || 'five') as ProjectsDay) : day !== null ? (day === 'few' || day === 'quiet' || day === 'side' || day === 'side-long' ? day : Number(day)) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          bothDay ? withBothDay(makeDemo(), bothDay, Date.now(), { led: params.get('led') !== '0' }) : params.has('switches') ? withSwitchesDay(makeDemo(), params.get('switches')!) : params.has('task') ? withTaskDay(makeDemo()) : params.has('heard') && heardDay ? withHeardDay(makeDemo(), heardDay) : params.has('accounts') ? withAccounts(makeDemo(), params.get('accounts') as AccountsDay) : homeDay ? withHomeDay(makeDemo(), homeDay) : smallDay ? withSmallDay(makeDemo(), smallDay) : params.has('projects') ? withProjects(makeDemo(), (params.get('projects') || 'five') as ProjectsDay) : day !== null ? (day === 'few' || day === 'quiet' || day === 'side' || day === 'side-long' ? day : Number(day)) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
           (params.get('swarm') || undefined) as Day | undefined,
         );
   render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} lookedAt={conn instanceof DemoEngine ? conn.lookedAt : undefined} />);

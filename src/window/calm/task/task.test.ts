@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Chat, MergeState, Message, Task, Trail, TrailOf, TrailStep, TrailSummary, TranscriptItem } from '../../../shared/protocol';
+import type { Chat, MergeState, Message, Task, TaskPair, Trail, TrailOf, TrailStep, TrailSummary, TranscriptItem } from '../../../shared/protocol';
 import { cameOf, claimOf, leadOf, takerOf, testsOf, wayOf } from './words';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -165,7 +165,9 @@ describe('what was wanted and what came of it, at the top of a task', () => {
   const MERGE = 'main went on since this task started. Merge it on branch task/gift, resolve each conflict in keeping with what both sides wanted, and run the tests.';
   // [when it came, who gave it, its words, when it ended, the answer]: all to the implementer. The lead is a chat outside the task.
   type Given = [at: number, by: 'user' | 'lead', text: string, ended?: number, answer?: string];
-  const page = (...all: Given[]) => {
+  const page = (...all: Given[]) => drawn(all);
+  // twin: he let both answers to a question be built then, and this is the page of the second task. What stands in `all` is of the first.
+  const drawn = (all: Given[], twin?: number) => {
     const demo = makeDemo(T0).events.reduce(reduce, initialState);
     const goes = all.some((x) => x[3] === undefined);
     const base = { ...demo.app!.chats[0]!, agents: [], step: null, openRequests: undefined, quietSince: null, parentId: null, words: undefined, state: 'idle' as const, cwd: '/shop' };
@@ -185,12 +187,19 @@ describe('what was wanted and what came of it, at the top of a task', () => {
       if (ended !== undefined) lines.coder.push([ended, { type: 'assistant_text', text: answer! }], [ended, { type: 'turn_end', costUsd: null, inputTokens: 1, outputTokens: 1 }]);
     });
     const transcripts = Object.fromEntries(Object.entries(lines).map(([chatId, list]) => [chatId, list.map(([min, item], i) => ({ chatId, seq: i + 1, at: time(min), item }))]));
-    const app = { ...demo.app!, chats: [lead, coder], tasks: [task], messages, removedChats: [] };
+    const pair: TaskPair = { other: 'both', question: 'How?', here: 'Dialog', there: 'Side panel', about: { here: '', there: '' }, since: time(twin ?? 0), made: false };
+    const both: Task = { ...task, id: 'both', name: 'Gift cards: Side panel', worktreePath: '/wt2', codeWorktreePath: '/wt2', coderChatId: 'copy', pair: { ...pair, other: 'gift', here: 'Side panel', there: 'Dialog', made: true } };
+    if (twin !== undefined) {
+      const told: [number, TranscriptItem][] = [[twin, { type: 'user_text', text: 'You are a copy of that chat now.', from: 'app' }], [twin + 6, { type: 'assistant_text', text: 'The panel is built.' }], [twin + 6, { type: 'turn_end', costUsd: null, inputTokens: 1, outputTokens: 1 }]];
+      transcripts.copy = told.map(([min, item], i) => ({ chatId: 'copy', seq: i + 1, at: time(min), item }));
+    }
+    const chats = [lead, coder, ...(twin === undefined ? [] : [{ ...coder, id: 'copy', name: 'Builder 2', taskId: 'both', cwd: '/wt2', state: 'idle' as const }])];
+    const app = { ...demo.app!, chats, tasks: twin === undefined ? [task] : [{ ...task, pair }, both], messages, removedChats: [] };
     read.state = { ...demo, app, transcripts };
     merging.m = null;
     const model = new Model(app, {}, new Set(), T0 + 3_600_000, demo.answered);
     const s = { model, run: async () => {}, conn: {}, whole: false, width: 400, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
-    const html = renderToStaticMarkup(createElement(TaskSide, { s, thing: { kind: 'task', id: 'gift' }, t: task }));
+    const html = renderToStaticMarkup(createElement(TaskSide, twin === undefined ? { s, thing: { kind: 'task', id: 'gift' }, t: task } : { s, thing: { kind: 'task', id: 'both' }, t: both }));
     const parts = html.split('<section>').slice(1).map((x) => x.replace(/<\/section>.*$/s, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
     return { asked: parts.find((x) => / asked, /.test(x)) ?? '', came: parts.find((x) => x.startsWith('What came out')) ?? '', now: parts.some((x) => x.startsWith('Now ')) };
   };
@@ -218,5 +227,11 @@ describe('what was wanted and what came of it, at the top of a task', () => {
     const { came, now } = page([1, 'user', 'Sell gift cards.', 5, 'Gift cards are for sale.'], [10, 'lead', 'Let people choose the amount.']);
     expect(came).toBe(`What came out, ${clock(time(5))}, after 4 min Gift cards are for sale.`);
     expect(now).toBe(true);
+  });
+
+  it('is what the first of two that build both answers is for, on the page of the second too, with its own result', () => {
+    const { asked, came } = drawn([[1, 'user', MERGE, 2, 'Merged.'], [3, 'lead', 'Sell gift cards.', 5, 'Dialog or side panel?'], [20, 'user', 'Make the dialog wider.', 22, 'It is wider.']], 6);
+    expect(asked).toBe(`Shop lead asked, ${clock(time(3))} Sell gift cards. At ${clock(time(6))} you let both be built. This one got the answer “Side panel”.`);
+    expect(came).toBe('What came out, after 6 min The panel is built.');
   });
 });

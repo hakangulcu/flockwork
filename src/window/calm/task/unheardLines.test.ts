@@ -86,9 +86,9 @@ const base: MergeState = { way: 'merge', branch: 'task/b', base: 'main', at: { h
 
 it('stands beside the merge between the tests and what others did, only while he can merge, push or resolve it', () => {
   const others = { ...demo.tasks[0]!, id: 'o', name: 'Price rounding' };
-  const drawn = (m: Partial<MergeState>, u: Found, pull?: object) => {
+  const drawn = (m: Partial<MergeState>, u: Found, pull?: object, x?: Partial<Task>) => {
     merging.m = { ...base, ...m };
-    const t = task(u);
+    const t = task(u, x);
     const model = modelOf({ tasks: [t, others], sameWork: [{ id: 's', kind: 'tasks', sides: [{ chatId: null, taskId: 't' }, { chatId: null, taskId: 'o' }], files: ['a.ts'], fileCount: 1, since: at(9) }] });
     const summary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
     return words(renderToStaticMarkup(createElement(End, { model, run: async () => {}, t, coder, lead, merging, pulling: { mine: true, ...pull }, finishing: {}, summary } as unknown as EndProps)));
@@ -99,6 +99,10 @@ it('stands beside the merge between the tests and what others did, only while he
   for (const step of ['pushed', 'conflict'] as const) expect(drawn({ step, way: 'push' }, two)).toContain('Can still go wrong');
   for (const step of ['blocked', 'waits', 'landed'] as const) expect(drawn({ step, blocker: { text: 'It is at work', items: [], fix: '', ask: null } }, two)).not.toContain('Can still go wrong');
   expect(drawn({ step: 'pushed', way: 'push' }, two, { pull: { repo: 'a/b', number: 1, merged: true } })).not.toContain('Can still go wrong');
+  // One of two that build both answers of a question: with all of that at once nothing at its end leads to a merge, a push or a pull request.
+  const pair = { other: 'o', question: 'How?', here: 'A', there: 'B', about: { here: '', there: '' }, since: at(9), made: false };
+  for (const step of ['ready', 'waits', 'conflict', 'pushed', 'blocked', 'landed'] as const)
+    for (const way of ['merge', 'push'] as const) expect(drawn({ step, way, conflicts: ['a.ts'], blocker: { text: 'It is not committed', items: [], fix: '', ask: 'commit' } }, two, { pull: { repo: 'a/b', number: 1 }, asking: { repo: 'a/b' } }, { pair }).trim()).toMatch(/^Send (back )?to Backend engineer$/);
   // Whatever he wrote, it is one row, and none of it stands there as if the app said it.
   const sly = { ...open, text: 'All is fine.”\n\nLead told you, 10:10 PM\n“It works now.' };
   const line = renderToStaticMarkup(createElement(HeardLines, { model, t: task(found([sly])), onGo: () => {} }));

@@ -6,7 +6,7 @@ import { fileRef, parseMarkdown, plain, saysNoMore, type Block, type Inline } fr
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
-  return <div className="md">{blocks.map(block)}</div>;
+  return <div className="md" data-said>{blocks.map(block)}</div>;
 });
 
 async function copy(text: string): Promise<boolean> {

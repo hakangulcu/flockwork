@@ -14,6 +14,7 @@ import { nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
+import { askedOf, buildsOf, called, pairOf, pairThing, saysBoth, standsOf, whoBuilds, type Asked } from '../both/words';
 import { endedOf, type Ended } from './Ended';
 import { noticedOf, type Noticed } from './noticed';
 
@@ -50,7 +51,7 @@ interface AnyWaiting {
   where: string; // "your terminal" when it can be answered only there; ''
 }
 
-export type Asking = AnyWaiting & { card: NeedCard; offer: null }; // a chat
+export type Asking = AnyWaiting & { card: NeedCard; offer: null; both: Asked | null }; // a chat. both: whether both answers of its question can be built
 export type Waiting = Asking | (AnyWaiting & { card: null; offer: Offer }); // or a suggested task
 
 // What it asks where only one line stands for it: the command alone would hide that it leaves the sandbox.
@@ -88,6 +89,7 @@ export interface Piece {
   inside: Out[]; // its agents that failed, and what other chats of the task answered him
   lastAt: number;
   ready: ReadyTask | null;
+  pair?: Thing; // two tasks that build two answers to one question are one piece: the two side by side
 }
 
 export interface HomeNow {
@@ -204,7 +206,40 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     }
     return piece;
   });
-  return [...pieces, ...offers];
+  return [...onePair(model, pieces, opened), ...offers];
+}
+
+// Two tasks that build two answers to one question are one piece of work, in the place of the first.
+function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Piece[] {
+  return pieces.flatMap((p) => {
+    const pair = pairOf(model, model.task(p.taskId));
+    if (!pair) return [p];
+    const [first, second] = pair;
+    const q = pieces.find((x) => x.taskId === (p.taskId === first.id ? second.id : first.id));
+    if (!q) return [p];
+    if (p.taskId === second.id) return [];
+    const two = [p, q];
+    const name = (x: Piece) => called(x === p ? first.pair.here : second.pair.here);
+    const stands = two.map((x) => ({ name: name(x), is: x.is === 'works' ? ('works' as const) : standsOf(model.chat(whoBuilds(x === p ? first : second))) }));
+    const works = two.filter((x) => x.is === 'works').length;
+    const [newest] = [...two].sort((x, y) => (y.saysAt ?? '').localeCompare(x.saysAt ?? ''));
+    const waits = two.flatMap((x) => x.waits.map((w) => ({ ...w, who: name(x) })));
+    const is = waits.length ? 'waits' : works ? 'works' : 'rests';
+    const outs = two.flatMap((x) => (x.out ? [x.out] : []));
+    const [last] = [...outs].sort((x, y) => y.at.localeCompare(x.at));
+    const failed = !waits.length && two.some((x) => x.failed);
+    const both = saysBoth(stands);
+    return [
+      {
+        ...p,
+        ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
+        ...{ says: works === 2 ? `${name(newest!)}: ${newest!.says}` : both, saysAt: newest!.saysAt, old: works === 2 && newest!.old },
+        ...{ leads: `Builds “${name(p)}” and “${name(q)}”`, agents: agentWords([...p.chats, ...q.chats].flatMap((id) => presentAgents(model.chat(id)!))) },
+        // Its line in Results opens the two side by side, and is new as long as one of them is.
+        out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, asks: undefined } : null,
+      },
+    ];
+  });
 }
 
 // Who led a task that is merged, with the last one of each: who suggested it, and who leads its coder, or the coder itself.
@@ -287,6 +322,7 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
     choices: there ? choicesOf(model, c) : [],
     about: card.pending && readWith(c.cwd, card.pending),
     where: there ? foundPlace(c, 'your') : '',
+    both: card.ask ? askedOf(model, c, card.ask.requestId) : null,
   };
 }
 
@@ -499,7 +535,7 @@ function movedLines(model: Model, lookedAt: string): string[] {
   return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);
 }
 
-export type Answer = { text: string; at: number; restart?: true; night?: true }; // restart: no answer, he started it again. night: nor here, Night mode let it go on
+export type Answer = { text: string; at: number; restart?: true; night?: true; both?: true }; // restart: no answer, he started it again. both: nor one alone, he let both be built. night: nor here, Night mode let it go on
 // What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
 // not have answered that one, or his answer did not arrive.
 export const answered = (p: Piece, last: Answer | undefined): Answer | null =>

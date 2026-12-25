@@ -24,6 +24,7 @@ export interface Unit extends Kin {
 export interface Bunched {
   id: Id;
   chats: readonly Id[];
+  fixed?: true; // they stand in this order, at the place of the first
 }
 export interface Plan {
   roots: readonly Unit[];
@@ -63,7 +64,7 @@ export function rowsOf(roots: readonly Kin[], mid: Id | null, his: { has(id: Id)
     });
   walk(roots);
   const nearer = (a: Id, b: Id): number => rank.get(a)!.map((v, i) => v - rank.get(b)![i]!).find((d) => d) ?? 0;
-  const all = groups.filter((g) => g.chats.length).map((g) => ({ id: g.id, at: [...g.chats].sort(nearer)[0]!, chats: [...g.chats].sort((a, b) => rank.get(a)![3]! - rank.get(b)![3]!) }));
+  const all = groups.filter((g) => g.chats.length).map((g) => (g.fixed ? { id: g.id, at: g.chats[0]!, chats: [...g.chats] } : { id: g.id, at: [...g.chats].sort(nearer)[0]!, chats: [...g.chats].sort((a, b) => rank.get(a)![3]! - rank.get(b)![3]!) }));
   const there = new Set<Id>(); // groups that stand somewhere: none stands twice
   const block = (g: (typeof all)[number]): Entry[] => {
     if (there.has(g.id)) return [];
@@ -526,7 +527,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   // The groups in which he placed nothing. Those that he took from a column have their rooms there, not each chat in its own.
   const loose = p.groups.filter((g) => g.chats.length && !his.has(g.chats[0]!));
   const old = (before?.blocks ?? []).map((g) => ({ id: g.id, chats: g.chats.filter((id) => his.has(id) && units.has(id)) }));
-  const blocks: Bunched[] = [...loose.map((g) => ({ id: g.id, chats: [...g.chats, ...(old.find((o) => o.id === g.id)?.chats ?? [])] })), ...old.filter((o) => o.chats.length && !loose.some((g) => g.id === o.id))];
+  const blocks: Bunched[] = [...loose.map((g) => ({ ...g, chats: [...g.chats, ...(old.find((o) => o.id === g.id)?.chats ?? [])] })), ...old.filter((o) => o.chats.length && !loose.some((g) => g.id === o.id))];
 
   // What he put down, each group as one.
   const inOne = new Set(p.groups.flatMap((g) => g.chats));

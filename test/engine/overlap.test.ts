@@ -15,6 +15,11 @@ describe('which work is the same', () => {
   const main = (files: Record<string, Changed>): Copy => ({ repo: 'r', dir: '/r', task: null, files: new Map(Object.entries(files)) });
   const both = (a: string[], b: string[]): Together => ({ dir: '/r', chats: ['x', 'y'], files: [new Set(a), new Set(b)], since: at(3) });
 
+  const paired = (id: string, other: string): Copy => {
+    const copy = task(id, { p: wrote(id, 1) });
+    return { ...copy, task: { ...copy.task!, pair: { other } as Task['pair'] } };
+  };
+
   const cases: [string, Copy[], Together[], string[]][] = [
     ['two tasks changed a file, one committed it', [task('a', { 'src/x.ts': wrote('x', 1) }), task('b', { 'src/x.ts': wrote('y', 5, ['c1']) })], [], ['tasks a b: src/x.ts since 5']],
     ['of several files, since the first that both had', [task('b', { p: wrote('y', 9), q: wrote('y', 2), r: wrote('y', 1) }), task('a', { p: wrote('x', 1), q: wrote('x', 4) })], [], ['tasks a b: p,q since 4']],
@@ -26,6 +31,7 @@ describe('which work is the same', () => {
     ['the same, but then the other went on too', [task('a', { p: wrote('x', 1, ['c3', 'c1']) }), task('b', { p: wrote('y', 2, ['c2', 'c1']) })], [], ['tasks a b: p since 2']],
     ['a chat in the main folder, on what a task changed', [task('a', { p: wrote('x', 1, ['c1']) }), main({ p: wrote('m', 6), q: wrote('m', 6) })], [], ['main m a: p since 6']],
     ["the task's own chat in the main folder", [task('a', { p: wrote('x', 1, ['c1']) }), main({ p: wrote('x', 6, [], 'a') })], [], []],
+    ['two tasks that build both answers of a question', [paired('a', 'b'), paired('b', 'a')], [], []],
     ['two tasks whose code is in one folder', [task('a', { p: wrote('x', 1) }, 'main', 'r', '/w/one'), task('b', { p: wrote('x', 1) }, 'main', 'r', '/w/one')], [], []],
     ['two chats that wrote in one folder at the same time', [main({ p: wrote('x', 1), q: wrote('y', 3) })], [both(['p'], ['q'])], ['folder x y: p,q since 3']],
     ['the same, once one of them took its part back', [main({ p: wrote('x', 1) })], [both(['p'], ['q'])], []],

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Message } from '../shared/protocol';
 import { inHeader } from '../engine/provenance';
 import { asMaterial } from '../engine/ranks';
-import { appWords, exchanges, gist, readIncoming, senderOf } from './exchanges';
+import { appWords, exchanges, gist, readIncoming, senderOf, writtenIn } from './exchanges';
 
 const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message> = {}): Message => ({
   id,
@@ -63,6 +63,12 @@ describe('a message as a chat got it', () => {
     expect(readIncoming('[Answer to your ask, ticket 1a2b] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming('[Reply to your message] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming(`[Answer to your ask, ticket 1a2b] From chat "Qwen", project Demo, account Ollama\n${asMaterial('Qwen', 'Two errors.\n\nBoth old.')}`)).toMatchObject({ text: 'Two errors.\n\nBoth old.' });
+  });
+
+  it('what its sender wrote stands in one piece in the record, without a word of the app', () => {
+    const written = (text: string) => writtenIn(text, readIncoming(text));
+    expect(written(`[Note from the app] You have a new master.\n\n${head}For the user: Check the parser\nRead it.\n\nThen report.\n`)).toBe('Check the parser\nRead it.\n\nThen report.');
+    expect([written(`${head}Go on.`), written(`${head}For the user: Only this`)]).toEqual(['Go on.', 'Only this']);
   });
 
   it('says to the user that its sender had read text from outside', () => {
