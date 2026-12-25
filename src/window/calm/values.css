@@ -37,6 +37,7 @@
   /* what calls him: broken; a word, an edge and a breath of yellow; the one filled button and the words on it */
   --c-failed:light-dark(#c4262b,#ff6a6a);
   --c-waits:light-dark(#7d5800,#f3c44b);--c-waits-edge:light-dark(#b38000,#f3c44b);--c-waits-tint:light-dark(rgb(240 185 40/.05),rgb(243 196 75/.05));
+  --c-waits-card:light-dark(#fefbf4,#262623); /* that breath on a card, solid: words pass behind it */
   --c-waits-fill:light-dark(#efb73b,#f3c44b);--c-on-waits:#1b1602;
   /* the lines that a change adds and removes */
   --c-added:light-dark(#e7f1ea,#1a2f25);--c-removed:light-dark(#f8e9e8,#382325);
