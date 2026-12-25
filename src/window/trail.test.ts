@@ -65,7 +65,7 @@ it('says in two to four lines whether the tests passed, what changed, what is op
   };
   expect(checkRows(full).map((c) => c.words)).toEqual(['Build failed', 'Tests and types passed', 'src/a.test.ts failed']);
   expect(sumLines(full).map((l) => `${l.text} > ${l.step}`)).toEqual(['Tests passed, 1 file changed after it > s', '2 files changed, +5 −1 > a', '1 problem is open > open', 'You answered 1 question and refused 1 command > no']);
-  expect(sumLines(summary).map((l) => l.text)).toEqual(['No test was run', 'No file was changed with an edit tool']);
+  expect(sumLines(summary).map((l) => l.text)).toEqual(['No test run was seen', 'No file was changed with an edit tool']);
   expect(sumLines({ ...full, counts: { open: 0, maybe: 0, settled: 1 }, decisions: [{ ...of, kind: 'waiting', text: 'Which?' }] }).slice(2).map((l) => l.text)).toEqual(['1 problem, settled', 'It waits for your answer']);
   // What was not read can hold a test or a problem all the same.
   expect(sumLines({ ...summary, partial: true }).map((l) => l.text)).toEqual(['No test run was seen, but not all of the work was read', 'No file was changed with an edit tool', 'Not all of the work was read']);

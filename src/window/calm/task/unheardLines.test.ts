@@ -95,7 +95,7 @@ it('stands beside the merge between the tests and what others did, only while he
   };
   const two = found([real, open]);
   // In one line, without the signs of Markdown; a link stays the text that it is.
-  expect(drawn({}, two)).toMatch(/No test was run Never tried for real: “ Not tried for real: see split\.ts and \[this\]\(https:\/\/example\.com\)\. No card was charged\.” Can still go wrong: “Two people can refund it twice\.” Your task Price rounding changed a\.ts too 2 commits\./);
+  expect(drawn({}, two)).toMatch(/No test run was seen Never tried for real: “ Not tried for real: see split\.ts and \[this\]\(https:\/\/example\.com\)\. No card was charged\.” Can still go wrong: “Two people can refund it twice\.” Your task Price rounding changed a\.ts too 2 commits\./);
   for (const step of ['pushed', 'conflict'] as const) expect(drawn({ step, way: 'push' }, two)).toContain('Can still go wrong');
   for (const step of ['blocked', 'waits', 'landed'] as const) expect(drawn({ step, blocker: { text: 'It is at work', items: [], fix: '', ask: null } }, two)).not.toContain('Can still go wrong');
   expect(drawn({ step: 'pushed', way: 'push' }, two, { pull: { repo: 'a/b', number: 1, merged: true } })).not.toContain('Can still go wrong');

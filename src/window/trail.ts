@@ -290,7 +290,7 @@ export function decisionText(d: TrailSummary['decisions'][number]): string {
   return { question: 'The app does not know your answer', allowed: 'You allowed it', refused: 'You refused it', unknown: 'The app does not know your answer', waiting: 'It waits for you' }[d.kind];
 }
 
-export const noTest = (s: TrailSummary): string => (s.partial ? 'No test run was seen, but not all of the work was read' : 'No test was run');
+export const noTest = (s: TrailSummary): string => `No test run was seen${s.partial ? ', but not all of the work was read' : ''}`;
 
 // The same in two to four lines. step: where a click on it leads; title: what the line has no room for.
 export function sumLines(s: TrailSummary): { text: string; title?: string; is?: Shape; step?: string }[] {

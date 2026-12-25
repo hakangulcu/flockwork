@@ -42,7 +42,7 @@ it('says beside the merge that the tests passed only when all of them did and no
   expect(says([check()], { partial: true })).toMatchObject({ text: 'Tests passed, but not all of the work was read', is: 'open' });
   expect(says([check({ name: 'src/a.test.ts' })])).toMatchObject({ text: 'src/a.test.ts passed, but no run of all tests was seen', is: 'open' });
   expect(says([check({ end: 'unknown' })])).toMatchObject({ is: 'unknown' });
-  expect(says([])).toEqual({ text: 'No test was run', is: 'open' });
+  expect(says([])).toEqual({ text: 'No test run was seen', is: 'open' });
   // What failed counts more than what passed elsewhere, unless all tests of its folder passed later.
   const part = check({ name: 'src/a.test.ts', end: 'failed', step: 'a' });
   expect(says([check(), part])).toMatchObject({ is: 'bad', step: 'a' });
