@@ -224,7 +224,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
       </Body>
       <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
         {two && <KeepFoot s={s} two={two} t={t} />}
-        <End inPair={!!two} {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );

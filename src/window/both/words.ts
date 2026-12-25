@@ -5,7 +5,7 @@ import type { Chat, ChatBoth, FinishBlocker, Id, IsoTime, Task, TaskPair, TrailS
 import { sentencesIn } from '../../shared/sentence';
 import { atWork, asksHim } from '../../shared/map-data';
 import { literal } from '../literal';
-import type { Model } from '../model';
+import { tok, type Model } from '../model';
 import type { Thing } from '../side/thing';
 import { took } from '../trail';
 
@@ -24,7 +24,8 @@ export const lastOf = (question: string): string => inLine(sentencesIn(question)
 
 /* ---------- the row at the question ---------- */
 
-const WILL = 'A copy of this chat builds the other one, in a second task. Both use your limits.';
+// Both halves of the cost: what the copy reads at once, with its size when the app knows it, and that two are at work from then on.
+const will = (tokens: number | null): string => `A copy of this chat reads ${tokens && tokens >= 1000 ? `about ${tok(tokens)} tokens` : 'the whole talk'} again, then two chats use your limits.`;
 const LATER = 'and you choose when you have seen them.';
 const ENDS = 'An answer above ends this.';
 export const MAKING = 'Making the second task…';
@@ -34,6 +35,7 @@ export interface Asked {
   both: ChatBoth | null;
   writes: boolean; // a chat of Claude that writes the code of a task that is not one of two: the engine will say more
   setup: string; // the command that prepares a folder; ''
+  tokens: number | null; // what the chat holds, which its copy reads again
 }
 export function askedOf(model: Pick<Model, 'project' | 'task' | 'account' | 'offline'>, c: Chat, requestId: string): Asked {
   const t = model.task(c.taskId);
@@ -41,6 +43,7 @@ export function askedOf(model: Pick<Model, 'project' | 'task' | 'account' | 'off
     both: c.both?.requestId === requestId ? c.both : null,
     writes: !model.offline && c.isCoder && t?.status === 'open' && !t.pair && model.account(c.accountId).provider === 'claude',
     setup: model.project(c.projectId)?.setupCommand?.trim() ?? '',
+    tokens: c.contextTokens,
   };
 }
 
@@ -59,7 +62,7 @@ export interface RowSays {
 const PASSES: readonly ChatBoth['why'][] = ['busy', 'agents', 'account'];
 
 // picks: the labels that he ticked, null: he does not choose. pressed: he pressed, and the engine has not said anything yet.
-export function rowOf(questions: readonly UserQuestion[], { both, writes, setup }: Asked, picks: readonly string[] | null, pressed = false): RowSays | null {
+export function rowOf(questions: readonly UserQuestion[], { both, writes, setup, tokens }: Asked, picks: readonly string[] | null, pressed = false): RowSays | null {
   const [q, ...more] = questions;
   if (!q || more.length || q.multiSelect || q.options.length < 2) return null;
   const many = q.options.length > 2;
@@ -83,11 +86,11 @@ export function rowOf(questions: readonly UserQuestion[], { both, writes, setup 
   if (picks && many) {
     const names = two?.map(called) ?? (here !== undefined ? [called(here)] : []);
     const says = (of: (name: string) => string) => (names.length > 1 ? `Build “${of(names[0]!)}” and “${of(names[1]!)}”` : names.length ? `“${of(names[0]!)}” and one more` : 'Choose two answers');
-    return { is: 'picks', title: says(cut), whole: says((x) => x), line: two ? WILL : `Both get built, ${LATER}`, press: two && 'go', two };
+    return { is: 'picks', title: says(cut), whole: says((x) => x), line: two ? will(tokens) : `Both get built, ${LATER}`, press: two && 'go', two };
   }
   const press = many ? 'choose' : 'go';
-  if (both.failed) return { is: 'failed', title, bad: 'Not made, and nothing was answered:', line: inLine(both.failed.says), ...(many ? {} : { cost: WILL }), press, two };
-  return { is: 'ask', title, line: many ? `You say which two. Both get built, ${LATER}` : WILL, press, two };
+  if (both.failed) return { is: 'failed', title, bad: 'Not made, and nothing was answered:', line: inLine(both.failed.says), ...(many ? {} : { cost: will(tokens) }), press, two };
+  return { is: 'ask', title, line: many ? `You say which two. Both get built, ${LATER}` : will(tokens), press, two };
 }
 // What a press on the row is about: one that was meant for another state, or for other answers, never counts.
 export const keyOf = (row: RowSays): string => JSON.stringify([row.is, row.press, row.two, row.bad, row.line]);

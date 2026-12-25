@@ -38,7 +38,6 @@ export interface EndProps {
   finishing: Finishing;
   summary: TrailSummary | null;
   held?: boolean; // he points at the end
-  inPair?: boolean; // one of two that build two answers to one question: he keeps one before anything is merged
   onOthers(key: string): void; // leads to what others did at the same files
   onHeard(finding: string): void; // leads to what he may not have heard
   writing?: boolean; // words were put into the field below: it takes the keys
@@ -53,8 +52,8 @@ export function End(p: EndProps) {
   return (
     <>
       <Where {...p} onGive={() => setGiving(true)} />
-      {giving && pulling.said && coder && <GivePull t={t} to={coder} said={pulling.said} run={p.run} onClose={() => setGiving(false)} />}
-      {pulling.asking && <OpenPull taskId={t.id} first={pulling.asking} onOpen={pulling.open} onClose={() => pulling.setAsking(null)} />}
+      {giving && !t.pair && pulling.said && coder && <GivePull t={t} to={coder} said={pulling.said} run={p.run} onClose={() => setGiving(false)} />}
+      {pulling.asking && !t.pair && <OpenPull taskId={t.id} first={pulling.asking} onOpen={pulling.open} onClose={() => pulling.setAsking(null)} />}
     </>
   );
 }
@@ -62,7 +61,7 @@ export function End(p: EndProps) {
 function Where(p: EndProps & { onGive(): void }) {
   const { t, finishing: f } = p;
   if (t.status === 'done') return <Done {...p} />;
-  if (p.inPair) return <SendBack {...p} />;
+  if (t.pair) return <SendBack {...p} />; // he keeps one of the two before anything is merged, and Keep stands above this (both/PairSide.tsx)
   if (f.asking && !f.kept) return <AskFinish {...p} />;
   // What kept it says to commit, merge or push: the buttons for that stay below it.
   return (

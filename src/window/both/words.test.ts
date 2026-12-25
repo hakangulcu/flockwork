@@ -17,12 +17,14 @@ const change = (state: AppState, id: string, x: Partial<Chat>): AppState => ({ .
 const ask = (...labels: string[]): UserQuestion[] => [{ header: '', question: 'How?', multiSelect: false, options: labels.map((label) => ({ label, description: '' })) }];
 const TWO = ask('Dialog (Recommended)', 'Side panel');
 const FOUR = ask('Dialog (Recommended)', 'Side panel', 'A small list under the icon', 'Nothing');
-const has = (x: Omit<ChatBoth, 'requestId'> | null, setup = 'npm ci'): Asked => ({ both: x && { requestId: QUESTION, ...x }, writes: true, setup });
+const has = (x: Omit<ChatBoth, 'requestId'> | null, setup = 'npm ci'): Asked => ({ both: x && { requestId: QUESTION, ...x }, writes: true, setup, tokens: 119_600 });
 const making = (step: NonNullable<ChatBoth['making']>['step'], setup?: string) => rowOf(TWO, has({ can: true, making: { since: at(1), step } }, setup), null)!;
-const COST = 'A copy of this chat builds the other one, in a second task. Both use your limits.';
+const COST = 'A copy of this chat reads about 120k tokens again, then two chats use your limits.';
 
 it('says what both answers cost before every press that builds, and builds the upper one here', () => {
   expect(rowOf(TWO, has({ can: true }), null)).toMatchObject({ title: 'Build both, then choose', line: COST, press: 'go', two: ['Dialog (Recommended)', 'Side panel'] });
+  // Not known, or so few that it would be 0k: no number.
+  for (const tokens of [null, 0, 400]) expect(rowOf(TWO, { ...has({ can: true }), tokens }, null)!.line).toBe('A copy of this chat reads the whole talk again, then two chats use your limits.');
   // Of more than two the first press builds nothing: he says which two, and the names stand there once he did.
   expect(rowOf(FOUR, has({ can: true }), null)).toMatchObject({ title: 'Build two of them, then choose', press: 'choose', two: null });
   const picked = (...labels: string[]) => rowOf(FOUR, has({ can: true }), labels)!;
