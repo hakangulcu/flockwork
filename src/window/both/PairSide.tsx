@@ -1,12 +1,14 @@
 // Two tasks that build two answers to one question, as one place with three faces: each one is the page of its task, and here both
 // stand side by side. Four rows go through both columns, so that the same thing stands at the same height. Nothing here says which
 // one is better. In the foot he keeps one: what that closes stands there before the press.
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { FinishResult, Id, Task, TaskPair, Trail } from '../../shared/protocol';
 import { clockOf, lasted } from '../calm/parts';
 import { Mark } from '../calm/task/Mark';
+import type { Going } from '../calm/task/Meanwhile';
 import { useDetail } from '../calm/task/Proof';
 import { useComments } from '../calm/task/useComments';
+import { openOf } from '../calm/task/unheardLines';
 import { testsOf } from '../calm/task/words';
 import { RequestButton } from '../components/AllowButton';
 import { Markdown } from '../components/Markdown';
@@ -15,6 +17,7 @@ import { useOpenTrail } from '../components/TrailButton';
 import { Long } from '../components/chat';
 import { Button, IconButton } from '../components/parts';
 import { mergeAsk, needCards } from '../home';
+import { endedAsking } from '../../shared/says';
 import { literal } from '../literal';
 import { saysOf } from '../map/scene';
 import type { Model } from '../model';
@@ -22,8 +25,9 @@ import { Body, Frame, Named, type SideProps } from '../side/parts';
 import type { Thing } from '../side/thing';
 import { useMerges } from '../state/merges';
 import { switchesOn } from '../switches/on';
-import { BothDoing, type Keeps } from './acts';
-import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, saidSince, sinceThen, standsOf, whoBuilds, type Stands } from './words';
+import { took } from '../trail';
+import { BothDoing, inSight, type Keeps } from './acts';
+import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, saidSince, sinceThen, standsOf, stoppedToo, warned, whoBuilds, type Stands } from './words';
 import './both.css';
 
 type Half = Task & { pair: TaskPair };
@@ -109,20 +113,22 @@ interface Keeping {
   refused: { id: Id; result: FinishResult } | null;
   keep(id: Id, how?: Keeps): void;
   cancel(): void;
+  foot: RefObject<HTMLDivElement | null>; // where he pressed, and where it says why nothing was closed
 }
 function useKeep(): Keeping {
   const does = useContext(BothDoing);
   const [busy, setBusy] = useState<Id | null>(null);
   const [refused, setRefused] = useState<Keeping['refused']>(null);
-  const keep = (id: Id, how?: Keeps) => {
+  const foot = useRef<HTMLDivElement>(null);
+  const keep = (id: Id, how: Keeps = {}) => {
     if (busy) return;
     setBusy(id);
     void does
-      .keep(id, how)
+      .keep(id, how, () => inSight(foot.current))
       .then((result) => result && setRefused(result.blockers.length ? { id, result } : null))
       .finally(() => setBusy(null));
   };
-  return { busy, refused, keep, cancel: () => setRefused(null) };
+  return { busy, refused, keep, cancel: () => setRefused(null), foot };
 }
 
 // The buttons stand at the left: Merge comes at the right afterwards, never under the pointer.
@@ -134,7 +140,7 @@ function Keep({ s, t, other, keeping, onOver }: { s: SideProps; t: Half; other: 
   return (
     <>
       <span className="b-keep" onPointerEnter={() => onOver?.(t.id)} onPointerLeave={() => onOver?.(null)} onFocus={() => onOver?.(t.id)} onBlur={() => onOver?.(null)}>
-        <RequestButton requestKey={`keep:${t.id}:${words}`} label={`Keep ${called(t.pair.here)}`} disabled={!!busy || model.offline} onPress={() => keep(t.id)}>
+        <RequestButton requestKey={`keep:${t.id}:${words}:${[t, other].flatMap((x) => openOf(x.unheard)).map((f) => f.id)}`} label={`Keep ${called(t.pair.here)}`} disabled={!!busy || model.offline} onPress={() => keep(t.id)}>
           Keep this one
         </RequestButton>
       </span>
@@ -150,7 +156,7 @@ function Keep({ s, t, other, keeping, onOver }: { s: SideProps; t: Half; other: 
 function SeeRunning({ s: { model, conn }, t }: { s: SideProps; t: Half }) {
   const { see } = useContext(BothDoing);
   const project = model.project(t.projectId);
-  const may = !!project?.trusted && !!t.pair.changed?.files.length && switchesOn(model, t.projectId) && standsOf(model.chat(whoBuilds(t))) === 'rests';
+  const may = !!project?.trusted && !!t.pair.changed?.files.length && switchesOn(model, t.projectId) && t.baseBranch === project.baseBranch && standsOf(model.chat(whoBuilds(t))) === 'rests';
   const asks = useMemo(() => (may ? mergeAsk(model, t) : []), [may, model, t]);
   const merges = useMerges(conn, asks, may && !model.offline, '');
   if (!asks.some((a) => ['ready', 'pushed'].includes(merges.get(a.key)?.step ?? ''))) return null;
@@ -193,6 +199,7 @@ function Refused({ model, two, keeping }: { model: Model; two: Two; keeping: Kee
             <p className="t-quiet">{literal(b.fix)}</p>
           </div>
         ))}
+        {stoppedToo(result) && <p>{stoppedToo(result)}</p>}
         <p className="t-quiet">{busy ? closing(its.name) : says.says}</p>
       </div>
       <div className="t-do">
@@ -216,15 +223,47 @@ function Refused({ model, two, keeping }: { model: Model; two: Two; keeping: Kee
 }
 
 // In the foot of one of the two, where Merge and Finish stand for any other task.
-export function KeepFoot({ s, two, t }: { s: SideProps; two: Two; t: Task }) {
+export function KeepFoot({ s, two, t, onHeard }: { s: SideProps; two: Two; t: Task; onHeard(to: Going): void }) {
   const keeping = useKeep();
   const [mine, other] = two[0].id === t.id ? two : [two[1], two[0]];
-  if (keeping.refused) return <Refused key={keeping.refused.result.checkedAt} model={s.model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />;
   return (
-    <section className="t-end b-keepfoot">
-      <Keep s={s} t={mine} other={other} keeping={keeping} />
-    </section>
+    <div ref={keeping.foot}>
+      {keeping.refused ? (
+        <Refused key={keeping.refused.result.checkedAt} model={s.model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />
+      ) : (
+        <section className="t-end b-keepfoot">
+          <Warned s={s} two={two} here={t.id} onHeard={onHeard} />
+          <Keep s={s} t={mine} other={other} keeping={keeping} />
+        </section>
+      )}
+    </div>
   );
+}
+
+// What an agent warned of in one of the two stands on the page of that one. Who keeps the other one has to know of it too.
+let toHeard: { id: Id; to: Going } | null = null;
+export function takeHeard(id: Id): Going | null {
+  const to = toHeard?.id === id ? toHeard.to : null;
+  toHeard = null;
+  return to;
+}
+function Warned({ s, two, here, onHeard }: { s: SideProps; two: Two; here?: Id; onHeard?(to: Going): void }) {
+  return two.map((t) => {
+    const found = openOf(t.unheard);
+    if (!found.length) return null;
+    const go = () => {
+      const to = { key: found[0]!.id };
+      if (t.id === here) return onHeard!(to);
+      toHeard = { id: t.id, to };
+      s.onTurn({ kind: 'task', id: t.id });
+    };
+    return (
+      <button key={t.id} type="button" className="t-tests t-un b-warned" title="See it whole, and what you were told" onClick={go}>
+        <Mark is="open" />
+        <span className="literal">{warned(called(t.pair.here), found, t.pair.since)}</span>
+      </button>
+    );
+  });
 }
 
 /* ---------- side by side ---------- */
@@ -261,11 +300,14 @@ export function PairSide({ s, thing, two }: { s: SideProps; thing: Thing; two: T
           {cells((t, no) => <Changed s={s} t={t} trail={trails[no]!.trail} counted={counted} />)}
         </div>
       </Body>
-      <div className="t-foot b-foot">
+      <div className="t-foot b-foot" ref={keeping.foot}>
         {keeping.refused ? (
           <Refused key={keeping.refused.result.checkedAt} model={model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />
         ) : (
-          <div className="b-two">{cells((t, no) => <Keep s={s} t={t} other={two[1 - no]!} keeping={keeping} onOver={setOver} />)}</div>
+          <div className="b-two">
+            <Warned s={s} two={two} />
+            {cells((t, no) => <Keep s={s} t={t} other={two[1 - no]!} keeping={keeping} onOver={setOver} />)}
+          </div>
         )}
       </div>
     </Frame>
@@ -278,7 +320,9 @@ function Head({ s, t }: { s: SideProps; t: Half }) {
   const is = standsOf(c);
   const from = Date.parse(t.pair.since);
   const end = Math.max(from, Date.parse((is === 'failed' && c?.words?.failed?.at) || c?.lastTurnAt || t.pair.since));
-  const says = model.offline || !c ? 'Not known' : { asks: 'Asks you', failed: `Failed ${clockOf(end)}`, works: `At work for ${lasted(model.now - from)}`, rests: `Finished ${clockOf(end)}, after ${lasted(end - from)}`, limit: '', stopped: '' }[is] || saysOf(model, c);
+  const long = end - from;
+  const after = long < 1000 ? '' : `, after ${long < 60_000 ? took(long) : lasted(long)}`;
+  const says = model.offline || !c ? 'Not known' : { asks: 'Asks you', failed: `Failed ${clockOf(end)}`, works: `At work${model.now - from < 60_000 ? '' : ` for ${lasted(model.now - from)}`}`, rests: endedAsking(c) ? `Ended with a question, ${clockOf(end)}` : `Finished ${clockOf(end)}${after}`, limit: '', stopped: '' }[is] || saysOf(model, c);
   const name = called(t.pair.here);
   return (
     <>

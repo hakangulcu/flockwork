@@ -4,6 +4,7 @@ import type { Chat, Id, Provider } from '../../shared/protocol';
 import { usedAccount } from '../../shared/protocol';
 import { FAILED, nameOf, SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
+import { BOTH, LOOK } from '../both/words';
 import { countOf, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
@@ -138,7 +139,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
       const bad = shown.is === 'failed' ? FAILED : shown.is === 'stopped' ? 'Stopped' : '';
-      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? 'Both are built' : '';
+      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({

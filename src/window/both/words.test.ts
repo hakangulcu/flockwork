@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
-import type { AppState, Chat, ChatBoth, FinishBlocker, TrailSummary, UserQuestion } from '../../shared/protocol';
+import type { AppState, Chat, ChatBoth, FinishBlocker, TaskPair, TrailSummary, UserQuestion } from '../../shared/protocol';
 import { QUESTION, withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
-import { askedOf, called, closes, howBoth, keyOf, lastOf, leftWords, orOther, otherOf, pairOf, pairOfWho, refusal, rowOf, saidSince, sinceThen, standsOf, turned, type Asked, type RowSays } from './words';
+import { askedOf, called, closes, howBoth, keyOf, lastOf, leftWords, orOther, otherOf, pairOf, pairOfWho, refusal, rowOf, saidSince, saysBoth, sinceThen, standing, standsOf, turned, warned, type Asked, type RowSays } from './words';
 
 const NOW = Date.parse('2026-12-24T20:00:00Z');
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -56,6 +56,9 @@ it('says each step while the second task is made, and lets an answer end it unti
   expect(making('answer').line).toBe('Both get their answer now.');
   expect(rowOf(TWO, has({ can: true }), null, true)).toMatchObject({ is: 'making', press: null }); // he pressed, and the engine did not say anything yet
   expect(rowOf(TWO, has({ can: true, failed: { at: at(1), says: 'npm ci ended with code 1 in its folder.' } }), null)).toMatchObject({ bad: 'Not made, and nothing was answered:', line: 'npm ci ended with code 1 in its folder.', cost: COST, press: 'go' });
+  // The reason stays there also when it cannot be done now, or not any more.
+  const failed = { at: at(1), says: 'npm ci ended.' };
+  for (const [why, cost] of [['busy', 'Not yet: Busy.'], ['session', undefined]] as const) expect(rowOf(TWO, has({ can: false, why, says: 'Busy.', failed }), null)).toMatchObject({ line: 'npm ci ended.', cost, press: null });
 });
 
 it('takes no press that was meant for another state or for other answers', () => {
@@ -77,6 +80,11 @@ it('calls an answer by its own words, in one line, and shows what is hidden in t
   expect(lastOf('The cart opens from the header now. Dialog or side panel?')).toBe('Dialog or side panel?');
 });
 
+it('says of a warning in one of the two that it is from before the question, where it is', () => {
+  const by = (min: number, agent?: string) => ({ by: { chatId: 'c', agent }, at: at(min) });
+  expect([warned('Dialog', [by(9, 'Review')], at(5)), warned('Dialog', [by(9), by(1)], at(5))]).toEqual(['You may not have heard: a warning of an agent of Dialog, from before the question', 'You may not have heard: 2 warnings in Dialog']);
+});
+
 it('goes with whoever writes the code now, also when another chat took over', () => {
   const over = { ...dayOf('rest').tasks.find((t) => t.id === 'b-cart')!, coderChatId: 'b-lead' };
   expect([pairOfWho(over, 'b-one'), pairOfWho(over, 'b-lead')?.here]).toEqual([null, 'Dialog (Recommended)']);
@@ -88,6 +96,10 @@ it('says before the press on Keep what stops with the other one, in each of its 
   expect(says(dayOf('rest'), 0)).toBe('Closes Dialog: its 2 chats stop and its folder goes. Its branch stays. Nothing is merged.');
   expect(says(dayOf('half'), 1)).toBe('Side panel is still at work: it is stopped, and its folder goes. Its branch stays. Nothing is merged.');
   expect(says(dayOf('turkish'), 1)).toMatch(/^Closes the other one: its chat stops/);
+  // Of three chats one was stopped before and one is open elsewhere: Finish stops the third.
+  const first = dayOf('rest');
+  const more = first.chats.find((c) => c.id === 'b-lead')!;
+  expect(says({ ...change(first, 'b-one', { state: 'stopped' }), chats: [...change(first, 'b-one', { state: 'stopped' }).chats, { ...more, id: 'x', found: 'terminal' }] }, 0)).toMatch(/^Closes Dialog: its chat stops and/);
   // What names files or commits is work that would be lost.
   const b = (items: string[]): FinishBlocker => ({ text: 'x', items, fix: '' });
   const other = { name: 'Side panel', works: false, chats: 1 };
@@ -100,6 +112,16 @@ it('says of the two together first what needs him', () => {
     return howBoth(pairOf(m, m.task('b-cart2'))!.map((t) => standsOf(m.chat(t.coderChatId))));
   };
   expect(['work', 'half', 'again', 'bad', 'rest'].map(how)).toEqual(['both at work', 'one at work', 'one asks you', 'one failed', 'Look at both']);
+});
+
+it('says "Both are finished" only when neither asks and git knows of no half that changed nothing, else each half by itself', () => {
+  const [a, b] = dayOf('rest').tasks.filter((t) => t.pair) as { pair: TaskPair }[];
+  const says = (changed: TaskPair['changed'], asks = false) => saysBoth([{ name: 'Dialog', is: standing(a!, 'rests', false) }, { name: 'Side panel', is: standing({ pair: { ...b!.pair, changed } }, 'rests', asks) }]);
+  const some = b!.pair.changed;
+  expect([says(some), says(undefined)]).toEqual(Array(2).fill('Both are finished: Dialog and Side panel.')); // git has not said anything yet
+  expect(says(some, true)).toBe('Dialog is finished. Side panel ended with a question.');
+  expect(says({ files: [] })).toBe('Dialog is finished. Side panel changed nothing.');
+  expect(standing({ pair: { ...b!.pair, changed: { files: [] } } }, 'works', false)).toBe('works');
 });
 
 it('counts only checks and words from after the question, and names what did not come along', () => {

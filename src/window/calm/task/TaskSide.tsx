@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
-import { KeepFoot, pairHead } from '../../both/PairSide';
+import { KeepFoot, pairHead, takeHeard } from '../../both/PairSide';
 import { called, leftWords, pairOf } from '../../both/words';
 import { Changes } from '../../components/MergeBox';
 import { RecordDialog } from '../../components/Record';
@@ -152,6 +152,11 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   }, [thing, run, t.id]);
   const [going, setGoing] = useState<Going | null>(null);
   const [heard, setHeard] = useState<Going | null>(null);
+  // He comes from the line above Keep of the other one.
+  useEffect(() => {
+    const to = takeHeard(t.id);
+    if (to) setHeard(to);
+  }, [t.id]);
   const [writing, setWriting] = useState(false);
   const written = useCallback(() => setWriting(false), []);
   const [atEnd, setAtEnd] = useState(false);
@@ -223,7 +228,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         </div>
       </Body>
       <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
-        {two && <KeepFoot s={s} two={two} t={t} />}
+        {two && <KeepFoot s={s} two={two} t={t} onHeard={setHeard} />}
         <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>

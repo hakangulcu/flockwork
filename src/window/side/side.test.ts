@@ -160,7 +160,8 @@ test('side by side becomes the page of the one that is left, and going to anothe
   const [pairOf, t1]: Thing[] = [{ kind: 'pair', id: 't1', other: 't2' }, { kind: 'task', id: 't1' }] as [Thing, Thing];
   const path = instead(further([A], pairOf!), t1!);
   expect(path).toEqual([A, t1]);
-  expect(nowIn([A, pairOf!], (t) => nowOf(both, t))).toEqual([A, pairOf]);
+  // Between two events of the engine no one is a pair and both are open: it goes to neither before it knows which one stays.
+  for (const m of [both, modelOf({ tasks: [task('t1', { pair: undefined }), task('t2', {})] })]) expect(nowIn([A, pairOf!], (t) => nowOf(m, t))).toEqual([A, pairOf]);
   for (const gone of [{ status: 'done' }, { merged: { at: ago(1) } }]) {
     const kept = modelOf({ tasks: [task('t1', gone), task('t2', {})] });
     expect(nowIn([A, pairOf!], (t) => nowOf(kept, t))).toEqual([A, { kind: 'task', id: 't2' }]);

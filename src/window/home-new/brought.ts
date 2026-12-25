@@ -5,7 +5,7 @@ import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } 
 import { toolArgs } from '../../shared/describe';
 import { startsNow } from '../../shared/map-data';
 import { leavesSandbox } from '../../shared/request';
-import { BEHIND, chatSays, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
+import { BEHIND, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
@@ -14,7 +14,7 @@ import { nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
-import { askedOf, buildsOf, called, pairOf, pairThing, saysBoth, standsOf, whoBuilds, type Asked } from '../both/words';
+import { askedOf, buildsOf, called, pairOf, pairThing, saysBoth, standing, standsOf, whoBuilds, type Asked } from '../both/words';
 import { endedOf, type Ended } from './Ended';
 import { noticedOf, type Noticed } from './noticed';
 
@@ -220,7 +220,11 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     if (p.taskId === second.id) return [];
     const two = [p, q];
     const name = (x: Piece) => called(x === p ? first.pair.here : second.pair.here);
-    const stands = two.map((x) => ({ name: name(x), is: x.is === 'works' ? ('works' as const) : standsOf(model.chat(whoBuilds(x === p ? first : second))) }));
+    const stands = two.map((x) => {
+      const t = x === p ? first : second;
+      const asks = x.chats.some((id) => endedAsking(model.chat(id)!));
+      return { name: name(x), is: standing(t, x.is === 'works' ? 'works' : standsOf(model.chat(whoBuilds(t))), asks) };
+    });
     const works = two.filter((x) => x.is === 'works').length;
     const [newest] = [...two].sort((x, y) => (y.saysAt ?? '').localeCompare(x.saysAt ?? ''));
     const waits = two.flatMap((x) => x.waits.map((w) => ({ ...w, who: name(x) })));
@@ -236,7 +240,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
         ...{ says: works === 2 ? `${name(newest!)}: ${newest!.says}` : both, saysAt: newest!.saysAt, old: works === 2 && newest!.old },
         ...{ leads: `Builds “${name(p)}” and “${name(q)}”`, agents: agentWords([...p.chats, ...q.chats].flatMap((id) => presentAgents(model.chat(id)!))) },
         // Its line in Results opens the two side by side, and is new as long as one of them is.
-        out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, asks: undefined } : null,
+        out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, asks: stands.some((x) => x.is === 'ended') || undefined } : null,
       },
     ];
   });
