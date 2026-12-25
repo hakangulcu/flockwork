@@ -388,6 +388,53 @@ describe('in the engine', () => {
     expect(questions[1]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).toMatch(/Coder: A refund can run twice\. Merge anyway\?/);
   });
 
+  it('of a chat that does not lead it counts as told only what answers the user himself, not its remarks while it works for others', async () => {
+    await team();
+    const NOTES = ['I assume that the fee is kept.', 'You asked for the fee: it is 3.5 percent.', 'You find it on the order page.', 'Now the tests that the lead wants.'];
+    const coder = h.chat('Coder').id;
+    const came = (t: string) => h.waitFor(() => h.engine['store'].transcriptAfter(coder, 0).some(({ item }) => (item.type === 'user_text' || item.type === 'assistant_text') && item.text.includes(t)), `"${t}" to stand there`);
+    const goes: (() => void)[] = [];
+    const gates = [0, 1].map((i) => new Promise<void>((done) => (goes[i] = done)));
+    h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
+      if (p.includes('Build')) await ctx.call('ask', { chat: 'Coder', message: 'Build it' });
+      if (p.includes('Tests too')) await ctx.call('tell', { chat: 'Coder', message: 'Write tests' });
+      ctx.emit(text(`Noted: ${p}`));
+      return 'ok';
+    });
+    h.scripts.set('Coder', async (p: string, ctx: TurnContext) => {
+      const first = p.includes('Build it');
+      if (!first && !p.includes('Where')) return 'ok';
+      ctx.emit(text(NOTES[first ? 0 : 2]!));
+      await gates[first ? 0 : 1];
+      ctx.emit(text(NOTES[first ? 1 : 3]!));
+      if (!first) return 'ok';
+      writeFileSync(path.join(task().worktreePath!, 'fee.txt'), 'x\n');
+      git(task().worktreePath!, 'add', '.');
+      git(task().worktreePath!, 'commit', '-q', '-m', 'fee');
+      return `Built. ${WARNS}`;
+    });
+    // The lead's turn; the user writes into it.
+    void h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build it' });
+    await came(NOTES[0]!);
+    await h.cmd({ type: 'send', chatId: coder, text: 'What fee?' });
+    await came('What fee?');
+    goes[0]!();
+    await until('answered');
+    const told = (n: number) => NOTES.map((t) => questions[n]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]!.includes(`Coder: ${t}`));
+    expect(told(0)).toEqual([false, true, false, false]);
+    // His own turn; the lead writes into it. What that chat says to him leads to no question, but the lead's next word does.
+    await h.cmd({ type: 'send', chatId: coder, text: 'Where is it?' });
+    await came(NOTES[2]!);
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Tests too' });
+    await came('Write tests');
+    goes[1]!();
+    await h.waitFor(() => questions.length === 2, 'the second question');
+    expect(told(1)).toEqual([false, true, true, false]);
+    await h.cmd({ type: 'send', chatId: coder, text: 'Where?' });
+    await quiet();
+    expect(questions).toHaveLength(2);
+  });
+
   it('sees a wall that goes up or down after it looked, and then asks', async () => {
     await team({ lead: 'Claude Work', coder: 'Claude Personal' });
     h.engine['unheard']['deps'].pullWords = async () => ({ title: 'Refunds', text: 'Words of the pull request.' });

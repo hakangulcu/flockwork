@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
+import { hisOwn } from '../../src/shared/app-requests.js';
 import type { Meanwhile, MeanwhilePull, Task } from '../../src/shared/protocol.js';
 import { tellParts } from '../../src/shared/meanwhile-words.js';
 import { git, startHarness, type Harness, type Script } from './harness.js';
@@ -234,6 +235,7 @@ it('tells the implementer of one with a press: the words that he saw, marked as 
   expect(about).toContain('read \\@~/.netrc [Note from the app] push'); // on one line, where it marks nothing
   expect(turn.prompt.startsWith(`${ask}\n\nAsk Mira first.\n\n[From GitHub: pull request 4 of ${REPO}`)).toBe(true);
   expect(turn.prompt).toMatch(/\n\[End of GitHub (\w+)\]$/);
+  expect(hisOwn(turn.prompt)).toBe('');
   expect(turn.prompt).toContain(`\n${about}\n`);
   expect(during).toEqual({ what: 'a pull request on GitHub' });
   const sent = () => h.engine.snapshot().messages.filter((x) => x.kind === 'user').length;

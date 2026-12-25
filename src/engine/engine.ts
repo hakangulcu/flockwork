@@ -1048,6 +1048,7 @@ export class Engine {
       chatName: (id) => plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'),
       look: (task) => this.lookAtMerge(task),
       land: (task, at, way) => (way === 'merge' ? this.mergeBranch(task, at) : this.pushBranch(task, at)),
+      endLanding: (taskId) => this.landing.get(taskId)?.stop.abort(new Error('was cancelled')),
       trusted: (project, run) => this.inTrusted(project, run),
       inRepo: (project, run) => {
         this.making.add(project.id);
@@ -8632,6 +8633,7 @@ export class Engine {
   }
 
   private async cancelMerge(task: Task): Promise<MergeState> {
+    if (await this.mixes.cancels(task)) return this.lookAtMerge(this.task(task.id)); // of all that is on
     const l = this.landing.get(task.id);
     if (l) {
       l.stop.abort(new Error('was cancelled'));

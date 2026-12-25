@@ -117,6 +117,8 @@ it('shows the words whole with what he was told, says "told you nothing" only wh
   expect(html).toContain('<strong>Not tried for real:</strong> see <code>split.ts</code> and [this](https://example.com).\nNo card was charged.');
   expect(text).toMatch(/Never tried for real Backend engineer wrote .* Lead told you, [\d:]+( [AP]M)? “Refunds work now\.” Send back… Ask Lead… I know The whole report/);
   expect(text).toMatch(/For you to decide Review, an agent of Lead wrote .* Lead told you nothing of it, as far as the app can see Decide… Ask Lead… I know/);
+  // As at a message: its words can come from a page.
+  expect(drawn(found([{ ...open, outside: { what: 'the web' } }]))[0]).toMatch(/“Two people can refund it twice\.” Its sender had read text from outside before: the web\. Lead told you nothing/);
   const [since] = drawn(found([open], { toldSince: at(1) }));
   expect(since).toContain(`Lead told you more at ${clock(at(1))}, and that was not compared`);
   expect(since).not.toContain('nothing of it');

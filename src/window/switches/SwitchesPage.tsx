@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Id, MixState, MixTask, WindowCommandBody } from '../../shared/protocol';
 import type { ProductPlace } from '../../main/bridge';
-import { openOf } from '../calm/task/unheardLines';
+import { footLine, openOf } from '../calm/task/unheardLines';
 import { RequestButton } from '../components/AllowButton';
 import type { Run } from '../components/chat';
 import { IconButton } from '../components/parts';
 import { TaskTrust } from '../components/Trust';
 import { useEscape } from '../escape';
+import { literal } from '../literal';
 import { awaitsAnswer, clock, type Model } from '../model';
 import type { Connection } from '../state/client';
 import { taskAsk } from '../trust';
@@ -16,7 +17,7 @@ import { About } from './About';
 import { Parts, Say, switchOf } from './parts';
 import { Product } from './Product';
 import { NOTHING, Row, type Said } from './Row';
-import { Presses, foldedTo, placesOf, type Places } from './rows';
+import { Presses, foldedTo, placesOf, staysOut, type Places } from './rows';
 import { TakeAway } from './TakeAway';
 import { footOf, headOf, lineOf, wordsOf, type Facts, type Foot, type Line } from './words';
 
@@ -44,17 +45,24 @@ export function SwitchesPage(props: SwitchesPageProps) {
   const ask = taskAsk(model, project, 'its tasks');
   const mix = model.app.mixes?.find((m) => m.projectId === projectId && !m.off) ?? null;
   const asked = useAsked(props, !ask);
+  const shown = useRef(false); // from then on no answer of git moves a row, or shuts what he opened
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), SOON_MS);
+    return () => clearTimeout(t);
+  }, []);
   if (!project) return null;
-  if (ask || !mix || (!asked.done && !mix.at))
+  shown.current ||= asked.done || ((late || model.offline || !!asked.error) && !!mix?.at);
+  if (ask || !mix || !shown.current)
     return (
-      <Frame {...props} title="Nothing is on yet" line={ask ? `The app reads no branch of ${ask.name} before you trust it` : asked.error ? '' : 'Asking git what is there…'}>
+      <Frame {...props} title={ask ? 'Switches wait for your trust' : 'Switches'} line={ask ? `The app reads no branch of ${literal(ask.name)} before you trust it` : asked.error ? '' : 'Asking git what is there…'}>
         <div className="mx-list mx-trust">
           {ask && <TaskTrust ask={ask} run={run} />}
           {!ask && asked.error && <p className="mx-none">{asked.error}</p>}
         </div>
       </Frame>
     );
-  return <Page key={`${projectId} ${asked.done}`} {...props} mix={mix} product={project.name} />; // the rows take their places by git's first answer
+  return <Page key={projectId} {...props} mix={mix} product={project.name} />;
 }
 
 // Git is asked when the page opens, when a task of the project changes, and when he comes back to the window.
@@ -148,15 +156,17 @@ function What({ onSetting }: { onSetting(): void }) {
   );
 }
 
-function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
-  const { model, conn, run, projectId, mix, product, onOpen, onBack, onPlace, onMap, onSetting, covered, children } = props;
+export function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
+  const { model, conn, run, projectId, onOpen, onBack, onPlace, onMap, onSetting, covered, children } = props;
   const now = model.now;
+  const product = literal(props.product);
+  const mix = useMemo(() => ({ ...props.mix, base: literal(props.mix.base) }), [props.mix]); // both only stand in words here
   const [says, setSays] = useState<ReadonlyMap<Id, Said>>(new Map());
   const onSaid = useCallback((id: Id, of: Partial<Said>) => {
     setSays((all) => {
       const was = all.get(id) ?? NOTHING;
       const next = { ...was, ...of };
-      return next.asked === was.asked && next.failed === was.failed && next.comments === was.comments ? all : new Map(all).set(id, next);
+      return (Object.keys(next) as (keyof Said)[]).every((k) => next[k] === was[k]) ? all : new Map(all).set(id, next);
     });
   }, []);
   const facts = useMemo<Facts>(() => {
@@ -164,12 +174,14 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
     return {
       mix,
       product,
-      name: (id) => model.task(id)?.name ?? gone.get(id) ?? 'a task that is gone',
-      asked: (id) => says.get(id)?.asked || model.task(id)?.reason || '',
-      asks: (id) => model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? '',
+      name: (id) => literal(model.task(id)?.name ?? gone.get(id) ?? 'a task that is gone'),
+      asked: (id) => says.get(id)?.asked || model.task(id)?.reason || says.get(id)?.given || '',
+      asks: (id) => literal(model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? ''),
       failed: (id) => says.get(id)?.failed ?? '',
       comments: (id) => says.get(id)?.comments ?? 0,
       unheard: (id) => openOf(model.task(id)?.unheard).length,
+      tests: (id) => says.get(id)?.tests ?? 'reading',
+      compared: (id) => footLine(model.task(id)?.unheard, model) ?? '',
     };
   }, [mix, product, model, says]);
 
@@ -177,9 +189,17 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
   const places = useRef<Places | null>(null);
   places.current = placesOf(places.current, mix.tasks);
   const { ready, not } = places.current;
-  const merged = useRef(new Map<Id, string>());
-  if (mix.merged?.way === 'merge') for (const id of mix.merged.done) if (!merged.current.has(id)) merged.current.set(id, `Merged into ${mix.base} at ${clock(mix.merged.at, now)}`);
   const taskOf = (id: Id): MixTask | undefined => mix.tasks.find((t) => t.taskId === id);
+  // The tick stands while nothing of the task is new. Until a merge is over the engine lists what is in already.
+  const merged = useRef(new Map<Id, { at: string; words: string }>());
+  const back = useRef(new Set<string>());
+  if (mix.merged?.way === 'merge') for (const id of mix.merged.done) if (!back.current.has(`${id} ${mix.merged.at}`)) merged.current.set(id, { at: mix.merged.at, words: `Merged into ${mix.base} at ${clock(mix.merged.at, now)}` });
+  if (mix.doing !== 'merge')
+    for (const [id, { at }] of merged.current)
+      if (taskOf(id)) {
+        merged.current.delete(id);
+        back.current.add(`${id} ${at}`);
+      }
 
   /* what he does */
   const [, drawn] = useState(0);
@@ -215,6 +235,8 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
   const off = held || presses.any || model.offline;
   const still = !!mix.problem || mix.doing === 'merge' || model.offline; // no switch moves
   const [away, setAway] = useState(false);
+  const [stopping, setStopping] = useState(false); // his Cancel is on its way
+  useEffect(() => void (mix.doing !== 'merge' && setStopping(false)), [mix.doing]);
 
   /* the keyboard: the list is one stop */
   const [stop, setStop] = useState<Id | null>(null);
@@ -245,7 +267,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
     const t = taskOf(id);
     const press = presses.of(id);
     const task = model.task(id);
-    const isMerged = merged.current.get(id);
+    const isMerged = merged.current.get(id)?.words;
     const line: Line = isMerged
       ? { is: 'over', text: isMerged }
       : t
@@ -255,6 +277,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
       <Row
         key={id}
         id={id}
+        coder={model.task(id)?.coderChatId ?? null}
         name={facts.name(id)}
         on={!!t?.on && !isMerged}
         line={line}
@@ -274,10 +297,10 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
 
   const on = mix.tasks.filter((t) => t.on);
   const first = ready.flatMap((id) => (merged.current.has(id) ? [] : (taskOf(id) ?? [])));
-  const toPut = first.filter((t) => !t.on && t.is !== 'not_ready' && !presses.of(t.taskId)).map((t) => t.taskId);
+  const toPut = first.filter((t) => !t.on && t.is !== 'not_ready' && !presses.of(t.taskId) && !staysOut(t, mix)).map((t) => t.taskId);
   const all = toPut.length ? { words: 'Switch all on', ids: toPut, on: true } : on.length > 1 ? { words: 'Switch all off', ids: on.map((t) => t.taskId), on: false } : null;
   const head = headOf(facts, now, true);
-  const foot = footOf(facts, now);
+  const foot = footOf(facts, now, stopping);
   const spoken = !answer || presses.any ? [] : answer.ids.flatMap((id) => {
     const t = taskOf(id);
     return t?.unfit && t.on !== answer.on ? [`${facts.name(id)}: ${wordsOf(lineOf(t, facts))}`] : [];
@@ -299,16 +322,20 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
       onKeyDown={keys}
       below={
         <>
-          {mix.run && <Product mix={mix} run={mix.run} product={product} name={facts.name} busy={off || !!mix.problem} act={act} conn={conn} now={now} onPlace={onPlace} onAway={() => setAway(true)} />}
+          {mix.run && <Product mix={mix} run={mix.run} product={product} name={facts.name} busy={off || !!mix.problem} act={act} conn={conn} now={now} setupCommand={model.project(projectId)?.setupCommand?.trim() ?? ''} onPlace={onPlace} onAway={() => setAway(true)} />}
           {ready.length + not.length > 0 && (
             <End
               foot={foot}
               busy={off}
-              requestKey={`mix:${mix.way}:${mix.commit}:${on.flatMap((t) => [t.taskId, ...openOf(model.task(t.taskId)?.unheard).map((f) => f.id)]).join(' ')}`}
+              requestKey={JSON.stringify(['mix', mix.way, mix.commit, on.map((t) => [t.taskId, ...openOf(model.task(t.taskId)?.unheard).map((f) => f.id)]), foot.lines, foot.quiet, foot.also])} // all that stands beside it
               onTo={toSwitch}
+              onOpen={onOpen}
               onDo={(what) => {
                 if (what === 'away') setAway(true);
-                else if (what === 'cancel') void run({ type: 'cancel_merge', taskId: foot.act!.now! }).catch(() => {});
+                else if (what === 'cancel') {
+                  setStopping(true);
+                  run({ type: 'cancel_merge', taskId: foot.act!.now! }).catch(() => setStopping(false)); // it goes on, and run said why
+                }
                 else if (mix.commit) void act({ type: 'merge_mix', projectId, commit: mix.commit });
               }}
             />
@@ -327,9 +354,9 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
             <div className="mx-h">
               <h2>{ready.length > 1 ? 'Ready, joined in this order' : 'Ready'}</h2>
               {all && first.length > 1 && !still && (
-                <button type="button" className="s-link" onClick={() => presses.press(all.ids, all.on, Date.now())}>
+                <RequestButton className="mx-inline mx-all" requestKey={`mix:all:${all.on}:${all.ids.join(' ')}`} onPress={() => presses.press(all.ids, all.on, Date.now())}>
                   {all.words}
-                </button>
+                </RequestButton>
               )}
             </div>
             <ul>{ready.map(row)}</ul>
@@ -360,7 +387,7 @@ function Page(props: SwitchesPageProps & { mix: MixState; product: string }) {
 
 /* ---------- merge what is on ---------- */
 
-function End({ foot, busy, requestKey, onTo, onDo }: { foot: Foot; busy: boolean; requestKey: string; onTo(id: Id): void; onDo(what: 'away' | 'cancel' | 'merge'): void }) {
+function End({ foot, busy, requestKey, onTo, onOpen, onDo }: { foot: Foot; busy: boolean; requestKey: string; onTo(id: Id): void; onOpen(id: Id): void; onDo(what: 'away' | 'cancel' | 'merge'): void }) {
   const { act } = foot;
   return (
     <section className="mx-end" aria-label="Merge what is on">
@@ -376,10 +403,15 @@ function End({ foot, busy, requestKey, onTo, onDo }: { foot: Foot; busy: boolean
       >
         {foot.lines.map((l, i) => (
           <p key={i}>
-            <Parts of={l} onTo={onTo} />
+            <Parts of={l} onTo={onTo} onOpen={onOpen} />
           </p>
         ))}
         {foot.quiet && <p className="mx-quiet">{foot.quiet}</p>}
+        {foot.also.map((l, i) => (
+          <p key={i} className="mx-quiet">
+            <Parts of={l} onTo={onTo} onOpen={onOpen} />
+          </p>
+        ))}
       </Say>
     </section>
   );

@@ -1,19 +1,22 @@
 // What the page of Switches says, in every state of the engine's MixState. Pure. It claims only what the app knows: git found no
 // conflict, so it "fits"; whether it works is for him to see.
+import { CANCELLED } from '../../shared/mix-words';
 import type { Id, MixRun, MixSince, MixState, MixTask, MixUnfit } from '../../shared/protocol';
 import { literal } from '../literal';
 import { clock } from '../model';
 
-export type Part = string | { b: string; bad?: true } | { code: string } | { to: Id; name: string }; // to: the way to its switch
+export type Part = string | { b: string; bad?: true } | { code: string } | { to: Id; name: string } | { open: Id; name: string }; // to: the way to its switch; open: to the task itself
 export interface Facts {
   mix: MixState;
   product: string; // the name of the project
   name(id: Id): string;
-  asked(id: Id): string; // what he asked for with it
+  asked(id: Id): string; // what he wanted with it, else what it was made for
   asks(id: Id): string; // who of it asks him now
   failed(id: Id): string; // "npm test failed"
   comments(id: Id): number; // his, that are not sent
   unheard(id: Id): number; // what an agent of it warned of and he may not have heard: the words stand in the task
+  tests(id: Id): 'reading' | 'read' | 'unknown'; // whether `failed` is known
+  compared(id: Id): string; // that its reports were not compared with what he was told, in the words of the end of the task. '': they were
 }
 
 export const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -42,7 +45,7 @@ export function headOf({ mix }: Facts, now: number, trusted: boolean): { title: 
   if (!mix.folder || !mix.baseAt) return { title, line: mix.tasks.length ? [`Switch on what you want to see together with ${mix.base}`] : [], update: false };
   const went = on.filter((t) => t.newer === 'commits').length;
   const newer = [mix.baseNewer && mix.base, went > 0 && count(went, 'task')].filter((x): x is string => !!x);
-  const gone = mix.gone.map((g) => cut(g.name, 24));
+  const gone = mix.gone.map((g) => cut(literal(g.name), 24));
   const at = asOf(mix.baseAt, now);
   return {
     title,
@@ -142,15 +145,26 @@ export interface Foot {
   title: string;
   lines: Part[][];
   quiet: string;
+  also: Part[][]; // quiet too: what the app does not know yet
   act: { does: 'away' | 'cancel' | 'merge'; label: string; now?: Id; quiet?: true } | null; // quiet: outlined, not the first thing to do
 }
 
-export function footOf(f: Facts, now: number): Foot {
+const MOST = 4; // lines above the quiet one
+// "Dark mode, Small cart and 2 more", each name a way.
+function names(all: readonly Part[], most = Infinity): Part[] {
+  const shown = all.length > most ? all.slice(0, most - 1) : all;
+  const words: Part[] = shown.length < all.length ? [...shown, `${all.length - shown.length} more`] : [...shown];
+  return words.flatMap((x, i): Part[] => (!i ? [x] : [i === words.length - 1 ? ' and ' : ', ', x]));
+}
+const things = (n: number) => `${n === 1 ? '1 thing' : `${n} things`} that you may not have heard`;
+
+// stopping: he pressed Cancel, and the engine has not ended it yet.
+export function footOf(f: Facts, now: number, stopping = false): Foot {
   const { mix, product } = f;
   const push = mix.way === 'push';
   const [verb, did] = push ? ['push', 'pushed'] : ['merge', 'merged'];
   const to = (id: Id): Part => ({ to: id, name: cut(f.name(id), 40) });
-  const foot = (title: string, more: Partial<Foot> = {}): Foot => ({ title, lines: [], quiet: '', act: null, ...more });
+  const foot = (title: string, more: Partial<Foot> = {}): Foot => ({ title, lines: [], quiet: '', also: [], act: null, ...more });
   const m = mix.merged;
   const done = new Set(m?.done);
   const on = mix.tasks.filter((t) => t.on);
@@ -160,6 +174,7 @@ export function footOf(f: Facts, now: number): Foot {
   if (mix.doing === 'merge') {
     const next = go[0]?.taskId;
     const line = `${done.size} of ${done.size + go.length} ${done.size === 1 ? 'is' : 'are'} in.`;
+    if (stopping) return foot('Stopping…', { lines: [[push ? line.replace(/ in\.$/, ' there.') : line]], quiet: `The one that goes now may still get ${push ? 'there' : 'in'}, and no other one does.` });
     return foot(push ? 'Pushing…' : `Merging into ${mix.base}…`, { lines: [[next ? `${push ? line.replace(/ in\.$/, ' there.') : line} Now: ${cut(f.name(next), 40)}` : line]], act: next ? { does: 'cancel', label: 'Cancel', now: next } : null });
   }
 
@@ -175,7 +190,8 @@ export function footOf(f: Facts, now: number): Foot {
   };
   const why = (id: Id, text: string): Part[] => [to(id), `: ${said(text)}.`];
 
-  const stop = m?.stopped ?? null;
+  const cancelled = m?.stopped?.why === CANCELLED;
+  const stop = cancelled ? null : (m?.stopped ?? null);
   const stuck = stop && go.find((t) => t.taskId === stop.taskId);
   if (stop && stuck && (stuck.is === 'not_ready' || stuck.newer === 'commits'))
     return foot(m!.done.length ? `${large(did!)} ${m!.done.length} of ${m!.done.length + go.length}, then it stopped` : `Nothing was ${did}`, {
@@ -195,23 +211,38 @@ export function footOf(f: Facts, now: number): Foot {
   if (behind) return foot('Update first, and look again', { quiet: `Only what you saw here gets ${did}, and there is something newer.` });
 
   const n = go.length;
-  const failed = go.flatMap((t): Part[][] => (f.failed(t.taskId) ? [[to(t.taskId), `: ${f.failed(t.taskId)}.`]] : []));
-  const unsent = go.flatMap((t): Part[][] => {
-    const c = f.comments(t.taskId);
-    return c ? [[to(t.taskId), `: your ${c === 1 ? 'comment is' : `${c} comments are`} not sent.`]] : [];
-  });
-  const unheard = go.flatMap((t): Part[][] => {
-    const c = f.unheard(t.taskId);
-    return c ? [[to(t.taskId), `: ${c === 1 ? '1 thing' : `${c} things`} that you may not have heard.`]] : [];
-  });
-  const first = [...(stop && stuck ? [why(stop.taskId, stop.why)] : []), ...failed, ...unheard, ...unsent];
+  const bad = go.filter((t) => f.failed(t.taskId));
+  let failed = bad.map((t): Part[] => [to(t.taskId), `: ${f.failed(t.taskId)}.`]);
+  const wrote = go.filter((t) => f.comments(t.taskId));
+  let unsent = wrote.map((t): Part[] => [to(t.taskId), `: your ${f.comments(t.taskId) === 1 ? 'comment is' : `${f.comments(t.taskId)} comments are`} not sent.`]);
+  const warned = go.filter((t) => f.unheard(t.taskId));
+  const its = (t: MixTask): Part => ({ open: t.taskId, name: cut(f.name(t.taskId), 40) });
+  let unheard = warned.map((t): Part[] => [its(t), `: ${things(f.unheard(t.taskId))}.`]);
+  const top = stop && stuck ? [why(stop.taskId, stop.why)] : cancelled ? [[`Not ${did}: `, ...names(go.map((t) => to(t.taskId)), 3), '.']] : [];
+  // Too many: each kind folds by itself, and what an agent warned of last, with a way to each of the tasks.
+  const many = () => top.length + failed.length + unheard.length + unsent.length > MOST;
+  const ways = (of: readonly MixTask[]) => names(of.map((t) => to(t.taskId)), 3);
+  if (many() && failed.length > 1) failed = [[`${new Set(bad.map((t) => f.failed(t.taskId))).size === 1 ? f.failed(bad[0]!.taskId) : 'Checks failed'} in ${bad.length} tasks: `, ...ways(bad), '.']];
+  if (many() && unsent.length > 1) unsent = [[`Your comments in ${wrote.length} tasks are not sent: `, ...ways(wrote), '.']];
+  if (many() && unheard.length > 1) unheard = [[`${things(warned.reduce((c, t) => c + f.unheard(t.taskId), 0))}, in ${warned.length} tasks: `, ...names(warned.map(its)), '.']];
+
+  // What the app does not know yet says so: an empty place would read as "all is well".
+  const reading = go.some((t) => f.tests(t.taskId) === 'reading');
+  const words = [...new Set(go.map((t) => f.compared(t.taskId)).filter(Boolean))];
+  const also: Part[][] = [
+    ...(reading ? [['Still reading how the tests went…']] : []),
+    ...go.filter((t) => f.tests(t.taskId) === 'unknown').map((t): Part[] => [to(t.taskId), ': the app could not read how its tests went.']),
+    ...words.map((w): Part[] => [...names(go.filter((t) => f.compared(t.taskId) === w).map(its), 3), `: ${w}`]),
+  ];
   const goes = 'Each branch goes to the remote';
   const these = n === 1 ? 'it' : `these ${n}`;
   // A merge brings the other script into the base, and he may have looked only at the switches.
   const other = mix.run?.confirm?.was ? `${literal(mix.run.command ?? '')} runs something else with ${these}.` : '';
   const never = other || `${product} never started with ${these}${n === 1 ? '' : ' together'}.`;
-  return foot(n === 1 ? `${cut(f.name(go[0]!.taskId), 40)} fits with ${mix.base}` : `These ${n} fit together with ${mix.base}`, {
-    lines: first.length > 4 ? [...first.slice(0, 3), [`And ${first.length - 3} more like these.`]] : first,
+  const fits = n === 1 ? `${cut(f.name(go[0]!.taskId), 40)} fits with ${mix.base}` : `These ${n} fit together with ${mix.base}`;
+  return foot(!cancelled ? fits : m!.done.length ? `${large(did!)} ${m!.done.length} of ${m!.done.length + n}, then you cancelled` : `You cancelled, so nothing was ${did}`, {
+    lines: [...top, ...failed, ...unheard, ...unsent],
+    also,
     quiet: push ? (mix.ran && !other ? `Git found no conflict. ${goes}, and nothing is merged.` : `${goes}. ${never}`) : `Git found no conflict. ${mix.ran && !other ? 'Whether it works is for you to see.' : never}`,
     act: {
       does: 'merge',

@@ -9,7 +9,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { appError } from '../shared/clean.js';
+import { CANCELLED } from '../shared/mix-words.js';
 import type { Id, IsoTime, MergeCommits, MergeState, MixDoing, MixRun, MixState, MixTask, MixUnfit, Project, Task, WindowCommandBody } from '../shared/protocol.js';
 import { baseOf, commitOf, foresee, hasLanded, holds, inTheWay, moveFolder, tail } from './merge.js';
 import { MixRuns, readPackage, type Runs, type StartedWith } from './mix-run.js';
@@ -131,6 +133,7 @@ export interface MixDeps {
   chatName(id: Id): string;
   look(task: Task): Promise<MergeState>;
   land(task: Task, at: MergeCommits, way: MergeState['way']): Promise<MergeState>; // what the user's press on Merge or Push does
+  endLanding(taskId: Id): void; // ends the one of this task that goes now
   trusts(project: Project): boolean; // the user, now
   // Lets git work there; throws where the user does not trust the project. inRepo: while no look at the remotes goes on.
   trusted<T>(project: Project, run: () => Promise<T>): Promise<T>;
@@ -162,6 +165,7 @@ interface Mix {
   next: Lies | null; // is being put in: after a crash the folder says whether it is
   order: Id[]; // of the tasks as they became ready
   tried: Record<Id, { commit: string; why: MixUnfit }>; // did not fit
+  merging: { stop: AbortController; now: Id | null; over: Promise<unknown> } | null; // a merge or push of what is on, from the press to its end. now: the task that it is at
   setup: { run: SetupRun; key: string; over: Promise<void>; ended: boolean } | null; // ended: by the app, for what comes next
   ofBase: { commit: string; text: string | null; files: string[] } | null; // package.json there, while there is no folder
   queue: Promise<unknown>;
@@ -499,7 +503,12 @@ export class Mixes {
 
   // One after the other, as the user would press it on each task. commit: what he has seen in the folder; nothing else is merged.
   private merge(project: Project, commit: string): Promise<MixState> {
-    return this.command(project, 'merge', async (mix) => {
+    const going = this.of(project.id);
+    if (going.state.doing) return this.command(project, 'merge', async () => {}); // it says why not
+    const merging: NonNullable<Mix['merging']> = { stop: new AbortController(), now: null, over: Promise.resolve() };
+    const cancelled = () => merging.stop.signal.aborted;
+    going.merging = merging;
+    const run = this.command(project, 'merge', async (mix) => {
       if (!mix.folder) throw new Error(NOT_THERE);
       this.assertNoProblem(await this.problem(project, mix));
       if (!mix.folder) throw new Error(NOT_THERE);
@@ -521,8 +530,11 @@ export class Mixes {
       if (newer) return void ended({ taskId: newer.taskId, why: `${newer.branch} has newer commits than the folder, so nothing was ${WENT[way]}. Update first, and look at it again.` });
       let seen = true; // the base is what he saw, with those that went
       for (const part of parts) {
-        const why = seen ? await this.goes(project, part, way, at, base) : wentOn(base);
-        if (why !== null) return void ended({ taskId: part.taskId, why });
+        if (cancelled()) return void ended({ taskId: part.taskId, why: CANCELLED });
+        merging.now = part.taskId;
+        const why = seen ? await this.goes(project, part, way, at, base, cancelled) : wentOn(base);
+        merging.now = null;
+        if (why !== null) return void ended({ taskId: part.taskId, why: cancelled() ? CANCELLED : why });
         done.push(part.taskId);
         ended(null);
         this.changed(mix);
@@ -532,7 +544,21 @@ export class Mixes {
         seen = [at, part.commit].includes(now) || parents === `${at}\n${part.commit}`;
         at = now;
       }
-    });
+    }).finally(() => (going.merging = null));
+    merging.over = run.catch(() => {});
+    return run;
+  }
+
+  // The user cancels the merge or push of a task that is on, while all that is on goes: then all of it ends. What went before stays,
+  // and nothing goes after the answer. False: no such run goes.
+  async cancels(task: Task): Promise<boolean> {
+    const mix = this.mixes.get(task.projectId);
+    const merging = mix?.merging;
+    if (!merging || !mix.folder?.parts.some((p) => p.taskId === task.id)) return false;
+    merging.stop.abort();
+    if (merging.now) this.deps.endLanding(merging.now);
+    await merging.over;
+    return true;
   }
 
   // loses: what he saw that would be lost, and may be.
@@ -621,7 +647,7 @@ export class Mixes {
     let mix = this.mixes.get(projectId);
     if (!mix) {
       const state: MixState = { projectId, at: null, way: 'merge', base: '', folder: null, commit: null, baseAt: null, tasks: [], baseNewer: false, gone: [], changed: [], notes: [], problem: null, doing: null, setup: null, merged: null, loses: [], ran: false };
-      mix = { state, folder: null, next: null, order: [], tried: {}, setup: null, queue: Promise.resolve(), asked: null, followed: '', tips: '', listedAt: 0, ofBase: null };
+      mix = { state, folder: null, next: null, order: [], tried: {}, merging: null, setup: null, queue: Promise.resolve(), asked: null, followed: '', tips: '', listedAt: 0, ofBase: null };
       this.mixes.set(projectId, mix);
     }
     return mix;
@@ -904,7 +930,7 @@ export class Mixes {
       ([{ ok, text }]) => {
         mix.setup = null;
         if (ok) folder.setupKey = key;
-        mix.state.setup = { command, is: ok ? 'done' : 'failed', at: this.deps.now(), text };
+        mix.state.setup = { command, is: ok ? 'done' : 'failed', at: this.deps.now(), text: stripVTControlCharacters(text) };
         this.changed(mix);
         if (setup.ended) return; // what comes next says how the product goes on
         if (ok) this.goesOn(project, mix);
@@ -970,7 +996,7 @@ export class Mixes {
   /* ---------- merging ---------- */
 
   // Merges or pushes this part. Null: it is in the base, or on the remote. Else why not.
-  private async goes(project: Project, part: Part, way: MergeState['way'], base: string, baseName: string): Promise<string | null> {
+  private async goes(project: Project, part: Part, way: MergeState['way'], base: string, baseName: string, cancelled: () => boolean): Promise<string | null> {
     const task = this.deps.tasks(project).find((t) => t.id === part.taskId);
     if (!task) return 'The task is not open any more.';
     const why = (s: MergeState): string | null => {
@@ -983,6 +1009,7 @@ export class Mixes {
       if (way === 'push' && state.step === 'pushed' && state.at.head === part.commit) return null;
       const not = why(state);
       if (not !== null) return not;
+      if (cancelled()) return CANCELLED; // from here on endLanding ends it
       const after = await this.deps.land(task, { head: part.commit, base: state.at.base }, way);
       if (way === 'push' ? after.step === 'pushed' : await holds(project.repoPath, `refs/heads/${task.baseBranch}`, part.commit)) return null;
       return why(after) ?? `It was not ${WENT[way]}: the log of the task says why.`;
