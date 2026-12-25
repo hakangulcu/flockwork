@@ -55,7 +55,7 @@ export function SwitchesPage(props: SwitchesPageProps) {
   shown.current ||= asked.done || ((late || model.offline || !!asked.error) && !!mix?.at);
   if (ask || !mix || !shown.current)
     return (
-      <Frame {...props} title="Nothing is on yet" line={ask ? `The app reads no branch of ${literal(ask.name)} before you trust it` : asked.error ? '' : 'Asking git what is there…'}>
+      <Frame {...props} title={ask ? 'Switches wait for your trust' : 'Switches'} line={ask ? `The app reads no branch of ${literal(ask.name)} before you trust it` : asked.error ? '' : 'Asking git what is there…'}>
         <div className="mx-list mx-trust">
           {ask && <TaskTrust ask={ask} run={run} />}
           {!ask && asked.error && <p className="mx-none">{asked.error}</p>}

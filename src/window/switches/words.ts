@@ -174,7 +174,7 @@ export function footOf(f: Facts, now: number, stopping = false): Foot {
   if (mix.doing === 'merge') {
     const next = go[0]?.taskId;
     const line = `${done.size} of ${done.size + go.length} ${done.size === 1 ? 'is' : 'are'} in.`;
-    if (stopping) return foot('Stopping…', { lines: [[push ? line.replace(/ in\.$/, ' there.') : line]], quiet: `What is not ${push ? 'there' : 'in'} yet stays out.` });
+    if (stopping) return foot('Stopping…', { lines: [[push ? line.replace(/ in\.$/, ' there.') : line]], quiet: `The one that goes now may still get ${push ? 'there' : 'in'}, and no other one does.` });
     return foot(push ? 'Pushing…' : `Merging into ${mix.base}…`, { lines: [[next ? `${push ? line.replace(/ in\.$/, ' there.') : line} Now: ${cut(f.name(next), 40)}` : line]], act: next ? { does: 'cancel', label: 'Cancel', now: next } : null });
   }
 

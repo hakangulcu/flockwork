@@ -187,7 +187,7 @@ describe('the foot', () => {
   it('says that he cancelled, how many went, and which did not', () => {
     const merged = { at: AT, way: 'merge' as const, done: ['dark'], stopped: { taskId: 'cart', why: CANCELLED } };
     const rest = [task('cart', true), task('search', true)];
-    expect(foot(mix(two, { doing: 'merge', merged: { ...merged, stopped: null } }), {}, true)).toEqual(['Stopping…', '1 of 2 is in.', 'What is not in yet stays out.', undefined]);
+    expect(foot(mix(two, { doing: 'merge', merged: { ...merged, stopped: null } }), {}, true)).toEqual(['Stopping…', '1 of 2 is in.', 'The one that goes now may still get in, and no other one does.', undefined]);
     expect(foot(mix(rest, { merged }))).toEqual(['Merged 1 of 3, then you cancelled', 'Not merged: Small cart and Search.', 'Git found no conflict. Whether it works is for you to see.', 'Merge 2 into main']);
     expect(foot(mix(rest, { merged: { ...merged, done: [] } }))[0]).toBe('You cancelled, so nothing was merged');
   });

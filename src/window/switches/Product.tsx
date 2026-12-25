@@ -147,9 +147,13 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
             </button>
           </p>
           {!run.address && <p className="mx-quiet">It has not named an address yet.</p>}
-          {since && <p className="mx-since">{since}</p>}
-          {since && <p className="mx-quiet">{run.since ? 'It may show the change already. Start again makes sure.' : <>Start again takes {command}.</>}</p>}
-          {other && blind === run.command && <p className="mx-quiet">{notShown(run.command)}</p>}
+          {since && (
+            <div className="mx-under">
+              <p className="mx-since">{since}</p>
+              <p className="mx-quiet">{run.since ? 'It may show the change already. Start again makes sure.' : <>Start again takes {command}.</>}</p>
+              {other && blind === run.command && <p className="mx-quiet">{notShown(run.command)}</p>}
+            </div>
+          )}
         </Say>
         {put}
         {out && <Output conn={conn} projectId={projectId} />}
