@@ -19,13 +19,13 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 
 ## Is it for you?
 
-**Yes, if** you keep five, ten or more chats open; if your chats start agents, and those start more; if you work with several accounts, or with Claude and Gemini side by side; or if you keep finding a chat that waited an hour for one "yes".
+**Yes, if** you keep five, ten or more chats open, if your chats start agents, if you work with several accounts, or if you keep finding a chat that waited an hour for one "yes".
 
 **Not yet, if** you work with one chat at a time (a terminal is all you need), if you are not on a Mac, or if you want an installer.
 
 ## What you see
 
-**The map** shows one project, live. Here four tasks go on at once: each has a lead and a small team, and nearly every chat has agents of its own. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed.
+**The map** shows one project, live. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed.
 
 ![The map of the project Mosstrail: you, a code guide and four tasks, each with a lead and its team; 11 of 13 chats and 54 agents at work, with the words they write to each other on the lines](docs/flock-map.png)
 
@@ -58,9 +58,9 @@ Beside **Merge** stands what you could miss:
 
 ![Switches: four of six ready tasks are on, and Small cart does not fit while Dark mode is on; beside them the product runs at localhost:5173; below them Merge 4 into main](docs/look-switches.png)
 
-**Build both, then choose**: the Claude chat that writes a task's code asks "A or B?", and you do not know. It builds the one, and a copy of it builds the other. You look at both side by side and keep one ([more](docs/chats-and-tasks.md#both-answers-of-a-question)).
+**Build both, then choose**: the Claude chat that writes a task's code asks "A or B?", and you do not know. It builds the one, and a copy of it builds the other. Both use your limits. You look at both side by side and keep one ([more](docs/chats-and-tasks.md#both-answers-of-a-question)).
 
-**The small window** (`⌘B`) is a narrow list beside your editor, in front of the other windows if you like: who needs you, what is finished, who is at work.
+**The small window** (`⌘B`) is a narrow list beside your editor: who needs you, what is finished, who is at work.
 
 <img src="docs/look-small.png" width="300" alt="The small window: two chats need you, four results, four chats at work">
 
@@ -68,9 +68,9 @@ Beside **Merge** stands what you could miss:
 
 ![A chat with 85 agents at work in two teams; only the agents that went silent have their names](docs/look-agents.png)
 
-- **You see every agent**, also the agents of agents: what each one does now, what it brought back, and which ones went silent.
+- **You see every agent**, also the agents of agents, and which ones went silent.
 - **It asks before it gets out of hand.** When one turn of a Claude chat is about to start its 100th agent, or chats write to each other in circles, the app asks you once before it goes on.
-- **Chats ask each other**, also across projects and accounts, as far as your settings allow. A chat that knows the code can answer for several tasks, so nobody reads the same files again.
+- **Chats ask each other**, also across projects and accounts, as far as your settings allow. A chat that knows the code can answer for several tasks.
 - **Several accounts** work side by side. You see what is left of each limit, and the app can move a chat to another account when one is used up.
 - **Night mode** lets the chats go on while you sleep. It does not stop to ask whether a swarm may go on, takes up work that a limit cut, starts up to 20 tasks that your chats suggest, and keeps the Mac awake. It presses no **Allow** and merges nothing. In the morning Home says what it did.
 
@@ -95,7 +95,7 @@ To update: `git pull && npm install && npm run open`. If the app was open, press
 ## What else it does
 
 - **Chats from your terminals** and from the Claude app show by themselves, read only: you answer them where they are open. **Continue here** goes on with one in the app. It then runs in **Auto**: it does not ask you before each command.
-- **`flockwork claude`** or **`flockwork agy`** opens a chat in your terminal and in the app at once. You install the command in **Settings > Chats**.
+- **`flockwork claude`** or **`flockwork agy`** opens a chat in your terminal and in the app at once ([more](docs/interface.md#the-flockwork-command-a-chat-in-your-own-terminal)).
 - **Keep it separate from the other accounts** walls an account off, for example your work account from your private one.
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
 - **Search** (`⌘K`) finds chats, agents, tasks and any word in them.
@@ -105,13 +105,13 @@ To update: `git pull && npm install && npm run open`. If the app was open, press
 - It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, but their shell commands and your own MCP servers can still change files. Chats are told not to push unless you allow it in Settings.
 - It does not install `claude` or `agy`, does not store passwords or tokens, and does not handle billing.
 - Codex and Grok are not supported. The code has groundwork for both, and it is switched off.
-- Some things of the map are still missing: folding areas, and groups without a chat. **Settings > Look > Earlier look** brings back the earlier pages, which have them.
+- The map does not fold areas and has no groups without a chat. **Settings > Look > Earlier look** has both.
 
 ## Your data
 
 All of it stays on your Mac. Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal. The app asks your project's remote and GitHub about new commits and pull requests, with your own `git` and `gh`. By itself it asks a model only for what you may not have heard: Sonnet, on the account of the Claude chat that leads the task. You can switch that off in **Settings > Chats**.
 
-Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
+Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. [One exception](docs/setup-and-accounts.md#accounts): safety files of extra Gemini accounts. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
 
 ## Docs
 
