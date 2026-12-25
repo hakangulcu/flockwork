@@ -478,7 +478,6 @@ export async function startHarness(
     gh?: EngineOptions['gh']; // a fake one: without it GitHub is never asked
     sameWorkMs?: number;
     unheardMs?: number;
-    bothStartMs?: number;
     log?: (line: string) => void;
     now?: () => number;
     allowedOrigins?: string[];
@@ -549,7 +548,6 @@ export async function startHarness(
     gh: opts.gh,
     sameWorkMs: opts.sameWorkMs,
     unheardMs: opts.unheardMs,
-    bothStartMs: opts.bothStartMs,
     bothQuietMs: 20, // these CLIs say nothing before their first message
     log: opts.log,
     now: opts.now,
