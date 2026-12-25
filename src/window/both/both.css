@@ -1,0 +1,47 @@
+/* Two answers to one question, both built. */
+
+/* one more way to answer: below the answers, with a sign in the place of a number. As high as it is in all its states */
+.b-row.b-row,.s-chat .k-ask .b-row.b-row{display:flex;align-items:flex-start;justify-content:flex-start;gap:12px;width:100%;height:auto;flex:none;margin-top:12px;padding:9px 15px;border:1px solid var(--c-line);border-radius:10px;background:transparent;color:var(--c-ink);font:var(--c-words);text-align:left;white-space:normal}
+.s-chat .k-ask button.b-row.b-row:hover:enabled{border-color:var(--c-ink3)}
+.b-row .b-fork{flex:none;margin:4px -2px 0 -3px;color:var(--c-ink2)}
+.b-row>span{flex:1;min-width:0}.b-row b{display:block;width:auto;font-weight:500;color:var(--c-ink);text-align:left}
+.b-row small{display:block;min-height:1lh;color:var(--c-ink2);font:var(--c-small)}.b-row em{font-style:normal;font-weight:500;color:var(--c-failed)}
+.b-row time{flex:none;color:var(--c-ink3);font:var(--c-small);line-height:21px;font-variant-numeric:tabular-nums}
+.b-row.b-row:disabled{opacity:1}.b-row.b-row:disabled :is(b,.b-fork){color:var(--c-off)}
+.b-both[data-is=picks] b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hn-ask .b-row.b-row{margin:0;border-color:var(--c-line);border-radius:var(--c-r-control);padding:10px 14px}.hn-ask .b-row small{min-height:2lh}
+
+/* choosing two: the answers stay where they are, a box takes the place of the number, and two buttons that of his own answer */
+.b-box{flex:none;display:grid;place-items:center;align-self:flex-start;width:15px;height:15px;margin:3px -3px 0 -3px;border:1.5px solid var(--c-ink3);border-radius:4px}.b-box svg{width:9px;height:9px;color:var(--c-card)}
+[aria-pressed=true]>.b-box{border-color:var(--c-ink);background:var(--c-ink)}
+.s-chat .k-ops .b-tick[aria-pressed=true]{border-color:var(--c-ink)}.s-chat .k-ops .b-tick:disabled{opacity:.45}
+.hn-ask .ui-button.opt.b-tick{display:flex;gap:13px;align-items:flex-start;width:100%;text-align:left}.hn-ask .ui-button.opt.b-tick[aria-pressed=true]{border-color:var(--c-ink);background:var(--c-card)}.hn-ask .ui-button.opt.b-tick:disabled{opacity:.45}
+.k-own.b-last{justify-content:flex-end;align-items:center;min-height:34px}.s-chat .k-own.b-last .ui-button:first-child{border-color:transparent;background:none}.s-chat .k-own.b-last .ui-button:disabled{opacity:.4}
+
+/* the head of both: a name, the question, three faces */
+.b-asked{margin-top:4px;color:var(--c-ink1);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.b-faces button{display:flex;align-items:center;gap:7px;min-width:0;max-width:240px}.b-faces button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.b-faces [aria-selected=true]{color:var(--c-ink);font-weight:600}.b-faces [aria-selected=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--c-ink)}
+.b-faces i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--c-ink2)}.b-faces i[data-is=asks]{background:var(--c-waits)}.b-faces i[data-is=failed]{background:var(--c-failed)}
+
+/* side by side: four rows through two columns */
+.c-side[data-kind=pair] .c-side-body{padding:20px var(--c-side-pad) 32px;scrollbar-gutter:stable}
+.b-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 36px;max-width:1560px}
+.c-side .b-two>h3{grid-column:1/-1;margin:18px 0 6px;padding-top:15px;border-top:1px solid var(--c-line)}
+.b-cell{min-width:0;overflow-wrap:anywhere;transition:opacity .12s}.b-cell[data-goes]{opacity:.45}
+.b-cell h4{margin:0;font:var(--c-name);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.b-state,.b-by{margin-top:2px;color:var(--c-ink2);font:var(--c-small)}.b-state[data-is=failed]{color:var(--c-failed);font-weight:500}.b-state[data-is=asks]{color:var(--c-waits);font-weight:600}.b-state:is([data-is=limit],[data-is=stopped]){color:var(--c-ink1)}
+.c-side .b-cell .md{font:var(--c-words);color:var(--c-ink)}
+.b-now{color:var(--c-ink1)}.b-bad{color:var(--c-failed)}.b-q{margin-bottom:10px;font-weight:500}
+.c-side .b-answer.ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink)}
+.b-sum{margin-bottom:4px;color:var(--c-ink)}.b-sum b{font-weight:500}.b-lines{margin-left:6px;color:var(--c-ink2);font:var(--c-small);font-variant-numeric:tabular-nums;white-space:nowrap}
+.b-file{display:flex;align-items:baseline;gap:10px;width:100%;padding:2px 0;color:var(--c-ink1);text-align:left}.b-file>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.b-file:hover>span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+
+/* its foot, and that of one of the two */
+.b-foot>.b-two{max-width:calc(1560px + 2*var(--c-side-pad));padding:16px var(--c-side-pad) 18px;box-sizing:border-box}.b-foot .b-two p,.b-keepfoot p{margin-top:8px}
+.b-foot:has(>.b-two){overflow:hidden;scrollbar-gutter:stable} /* below its columns, also beside a bar */
+.t-end.b-keepfoot{display:block}.c-side .b-got{margin-top:8px}
+
+/* a low window: the answers have the room. Of more than two the press only asks which two, so its second line may go, but not before the one that builds; the names are enough while he chooses */
+@media (max-height:620px){aside.c-side>header .b-faces{margin-bottom:-10px}}
+@media (max-height:560px){.b-both[data-many] small,.k-read[data-two] small{display:none}.s-chat .k-ask .b-row.b-row{margin-top:8px;padding:6px 14px}.k-read[data-two] .k-ops{gap:4px}.c-side:has(.b-faces)>header{padding-top:8px}.b-foot>.b-two{padding:10px var(--c-side-pad)}}

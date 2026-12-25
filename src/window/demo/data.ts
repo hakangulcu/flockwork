@@ -12,6 +12,7 @@ import {
   type Effort,
   type EngineEvent,
   type ExistingChat,
+  type FinishBlocker,
   type FileDiff,
   type Id,
   type MergeState, PullSaid,
@@ -51,6 +52,7 @@ export interface DemoData {
   lookedAt?: string; // when its user last looked
   ready?: Id[]; // the only tasks with work to merge; missing: every one has some
   pulls?: Record<Id, PullSaid>; // what GitHub says of the pull requests of tasks (pull-day.ts)
+  keeps?: Record<Id, FinishBlocker>; // what Finish finds in a task that would be lost (both-day.ts)
   merges?: Record<Id, Partial<MergeState>>; // where the branches of tasks stand, when a day says so (task-days.ts)
 }
 

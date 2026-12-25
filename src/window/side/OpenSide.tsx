@@ -2,6 +2,8 @@
 // off: it is hidden, and stays drawn as it is (side.css).
 import type { KeyboardEvent } from 'react';
 import { TaskSide } from '../calm/task/TaskSide';
+import { PairSide } from '../both/PairSide';
+import { pairOf } from '../both/words';
 import { AgentSide } from './AgentSide';
 import { ChatSide } from './ChatSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
@@ -30,6 +32,10 @@ function Shown({ s, thing }: { s: SideProps; thing: Thing }) {
     case 'task': {
       const t = s.model.task(thing.id);
       return t && <TaskSide s={s} thing={thing} t={t} />;
+    }
+    case 'pair': {
+      const two = pairOf(s.model, s.model.task(thing.id));
+      return two && <PairSide s={s} thing={thing} two={two} />;
     }
     case 'agent':
       return c && <AgentSide s={s} thing={thing} c={c} />;

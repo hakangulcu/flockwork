@@ -36,6 +36,7 @@ export interface EndProps {
   finishing: Finishing;
   summary: TrailSummary | null;
   held?: boolean; // he points at the end
+  inPair?: boolean; // one of two that build two answers to one question: he keeps one before anything is merged
   onOthers(key: string): void; // leads to what others did at the same files
   onStep(step: string): void;
   onChat(id: Id): void;
@@ -56,6 +57,7 @@ export function End(p: EndProps) {
 function Where(p: EndProps & { onGive(): void }) {
   const { t, finishing: f } = p;
   if (t.status === 'done') return <Done {...p} />;
+  if (p.inPair) return <SendBack {...p} />;
   if (f.asking && !f.kept) return <AskFinish {...p} />;
   // What kept it says to commit, merge or push: the buttons for that stay below it.
   return (

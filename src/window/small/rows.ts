@@ -117,7 +117,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
   const working = (p: Piece): Row => {
     const word = limited(p) ? 'At its limit' : '';
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
-    return row(p, { key: p.key, is: 'works', word, time, thing: { kind: 'chat', id: p.chatId }, more: [], says: [(word || 'At work').toLowerCase(), time] });
+    return row(p, { key: p.key, is: 'works', word, time, thing: p.pair ?? { kind: 'chat', id: p.chatId }, more: [], says: [(word || 'At work').toLowerCase(), time] });
   };
 
   const rows: Small['rows'] = { waits: [], done: [], work: [], seen: [] };
@@ -138,7 +138,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
       const bad = shown.is === 'failed' ? FAILED : shown.is === 'stopped' ? 'Stopped' : '';
-      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Left a question' : '';
+      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? 'Both are built' : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({
@@ -150,7 +150,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
           marks: [...new Set(news.flatMap((x) => x.marks))],
           // The side of a task shows the one result of the task, not that of each of its chats.
           opens: (p.ready ? [p.out] : [shown]).flatMap((x) => (x.isNew ? x.marks : [])),
-          more: [asks ? ended.get(asks)! : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`],
+          more: [asks ? ended.get(asks)! : p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`],
           says: [bad ? bad.toLowerCase() : 'finished', news.length ? 'new' : '', left.toLowerCase(), left ? '' : when],
         }),
       });

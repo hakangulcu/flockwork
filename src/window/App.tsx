@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
+import type { Chat, FinishResult, Id, Message, RuleScope, TakenOver, Task, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
 import { taken } from './allowGuard';
@@ -30,6 +30,9 @@ import type { MapHandle } from './map/next/hands';
 import { OpenSide } from './side/OpenSide';
 import { projectOf, sameThing, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
+import { literal } from './literal';
+import { BothDoing, type BothDoes } from './both/acts';
+import { called, keptWords, onlyOne, pairOf, pairThing } from './both/words';
 import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
@@ -86,6 +89,7 @@ interface OpenTrail {
 interface Toast {
   id: number;
   text: string;
+  way?: { label: string; to: Thing }; // where it leads
   undo?: () => void;
   pause?: () => void;
   resume?: () => void;
@@ -215,9 +219,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (demo === null) void bridge?.lastRun().then((text) => text && setLastRun(text));
   }, [bridge, demo, setLastRun]);
 
-  const say = useCallback((text: string) => {
+  const say = useCallback((text: string, way?: Toast['way']) => {
     clearTimeout(toastTimer.current);
-    setToast({ id: ++toastId.current, text: asSettings(text) });
+    setToast({ id: ++toastId.current, text: asSettings(text), way });
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
@@ -508,6 +512,50 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => {
     if (NEXT && panel) side.onShut(); // a task or History opened in its place
   }, [panel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Two answers to one question, both built (both/).
+  const kept = useRef(new Set<Id>()); // he pressed Keep there: a message of its own says what became of the two
+  const both = useMemo<BothDoes>(
+    () => ({
+      go: async (x, inSight) => {
+        try {
+          const made = (await run({ type: 'go_both', ...x }, false)) as Task;
+          say(`A second task builds ${called(x.there)}.`, made.pair && { label: 'Side by side', to: pairThing({ ...made, pair: made.pair }) });
+          return true;
+        } catch (e) {
+          const why = e instanceof Error ? e.message : String(e);
+          await new Promise((r) => setTimeout(r, 250)); // the row says it too, once the state is here
+          const now = latest.current?.chat(x.chatId)?.both;
+          if (now?.requestId !== x.requestId) say(literal(why)); // he answered it, or it is gone
+          else if (!now.failed || !inSight()) say(`Not made, and nothing was answered: ${literal(now.failed?.says ?? why)}`);
+          return false;
+        }
+      },
+      keep: async (taskId, how = {}) => {
+        const m = latest.current;
+        const two = m && pairOf(m, m.task(taskId));
+        if (!two) return null;
+        const [mine, other] = two[0].id === taskId ? two : [two[1], two[0]];
+        for (const t of two) kept.current.add(t.id);
+        const r = (await run({ type: 'keep_one', taskId, ...how }).catch(() => null)) as FinishResult | null;
+        if (r && !r.blockers.length) say(keptWords(called(mine.pair.here), called(other.pair.here), other.branch));
+        else for (const t of two) kept.current.delete(t.id);
+        return r;
+      },
+    }),
+    [run, say],
+  );
+  // One of the two went by another way while he looked at both: the other one stands there now, and he hears why.
+  const wasBoth = useRef<Extract<Thing, { kind: 'pair' }> | null>(null);
+  const [seenNames, shownThing] = [useRef<Record<Id, string>>({}), side.shown];
+  useEffect(() => {
+    const was = wasBoth.current;
+    wasBoth.current = shownThing?.kind === 'pair' ? shownThing : null;
+    if (shownThing?.kind === 'pair' && latest.current) for (const t of pairOf(latest.current, latest.current.task(shownThing.id)) ?? []) seenNames.current[t.id] = called(t.pair.here);
+    if (!was || shownThing?.kind !== 'task' || !latest.current || latest.current.task(was.id)?.pair || kept.current.has(was.id)) return;
+    const gone = shownThing.id === was.id ? was.other : was.id;
+    say(onlyOne(seenNames.current[gone] ?? 'The other one', latest.current.task(gone)));
+  }, [shownThing, say, seenNames]);
 
   const open = useCallback(
     (id: Id) => {
@@ -1325,6 +1373,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {toast && (
         <div key={toast.id} className="toast" role="status">
           <span>{toast.text}</span>
+          {toast.way && (
+            <RequestButton small requestKey={`way:${toast.id}`} onPress={() => (setToast(null), openThing(toast.way!.to))}>
+              {toast.way.label}
+            </RequestButton>
+          )}
         </div>
       )}
       <div className="undos">
@@ -1379,6 +1432,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return;
       case 'task':
         goTask(a.projectId, a.taskId);
+        return;
+      case 'both':
+        openThing({ kind: 'pair', id: a.first, other: a.other });
         return;
       case 'home':
         go('home');
@@ -1631,6 +1687,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   behind.current = (
     <OpenTrail value={openTrail}>
+    <BothDoing value={both}>
     <LoadLines value={lines}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
@@ -1992,6 +2049,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         />
       )}
     </LoadLines>
+    </BothDoing>
     </OpenTrail>
   );
   return around(behind.current);

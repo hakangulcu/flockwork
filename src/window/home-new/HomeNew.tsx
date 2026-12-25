@@ -24,6 +24,8 @@ import { type Answer, answered, around, type Asking, type Beside, besides, fitti
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
 import { LET_GO_ON } from '../night';
+import { BothDoing, type BothDoes } from '../both/acts';
+import { MAKING } from '../both/words';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -231,6 +233,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] .hn-open`)?.focus({ preventScroll: true });
   }, [came]);
 
+  const goBoth = useContext(BothDoing);
   const minute = Math.floor(model.now / 30_000) * 30_000;
   const now: Does = {
     now: minute,
@@ -241,7 +244,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     },
     result: (x) => {
       markOpened(x.key);
-      if (x.thing.kind === 'chat') for (const chatId of x.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
+      if (x.thing.kind === 'chat' || x.thing.kind === 'pair') for (const chatId of x.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
       leave();
       onOpen(x.thing);
     },
@@ -263,6 +266,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     answer: async (p, said, a) => {
       const ok = (await onAct(a)) !== false;
       if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
+      return ok;
+    },
+    both: async (p, ...x) => {
+      const ok = await goBoth.go(...x);
+      if (ok) setAnswers((all) => ({ ...all, [p.key]: { text: '', at: Date.now(), both: true } }));
       return ok;
     },
     restart: (p, a) => {
@@ -334,6 +342,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       all: () => to.current.all(),
       act: (a) => to.current.act(a),
       answer: (p, said, a) => to.current.answer(p, said, a),
+      both: (p, x, inSight) => to.current.both(p, x, inSight),
       restart: (p, a) => to.current.restart(p, a),
       wide: (p, w) => to.current.wide(p, w),
       seen: (x) => to.current.seen(x),
@@ -435,6 +444,7 @@ interface Does {
   all(): void;
   act(a: HomeAct): void;
   answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
+  both(p: Piece, ...x: Parameters<BothDoes['go']>): Promise<boolean>;
   restart(p: Piece, a: HomeAct): void;
   wide(p: Piece, w: Waiting): void;
   seen(x: Ended): void;
@@ -528,7 +538,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
-  const thing: Thing = w ? (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id }) : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
+  const thing: Thing = w ? (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id }) : (p.out?.thing ?? p.pair ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
   const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.card && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
@@ -552,6 +562,8 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
             LET_GO_ON
           ) : said.restart ? (
             'You restarted it.'
+          ) : said.both ? (
+            'You let both be built.'
           ) : (
             <>
               You answered: <b>{said.text}</b>
@@ -566,7 +578,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
           <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
             {p.out && !said && <Mark is={p.out.is} />}
             <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
-              {said ? (said.restart && p.is === 'rests' ? 'It is open again. Write to it to go on.' : 'It goes on.') : p.out ? p.out.text : p.says}
+              {said ? (said.restart && p.is === 'rests' ? 'It is open again. Write to it to go on.' : said.both ? 'Both go on.' : 'It goes on.') : p.out ? p.out.text : p.says}
             </Said>
           </div>
           {p.leads && !p.out && (
@@ -644,7 +656,10 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Asking; wide: boolean; does: 
           {card.waits && <p className="hn-small">{card.waits}</p>}
         </>
       ) : (
-        <p className={card.pending ? 'hn-command' : 'hn-question'}>{w.question}</p>
+        <>
+          <p className={card.pending ? 'hn-command' : 'hn-question'}>{w.question}</p>
+          {w.both?.both?.making && <p className="hn-small">{MAKING}</p>}
+        </>
       )}
     </>
   );
@@ -656,10 +671,14 @@ function Ask({ p, w, does }: { p: Piece; w: Asking; does: Does }) {
   const { ask, pending } = card;
   const about = w.about ?? undefined;
   const reading = useRead(pending && { ...pending, about });
+  const outer = useContext(BothDoing);
+  const both = useMemo<BothDoes>(() => ({ ...outer, go: (...x) => does.both(p, ...x) }), [outer, does, p]);
   if (ask)
     return (
       <div className="hn-ask">
-        <QuestionCard atOnce id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
+        <BothDoing value={both}>
+        <QuestionCard atOnce both={w.both} id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
+        </BothDoing>
       </div>
     );
   if (pending) {

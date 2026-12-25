@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
-import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
 import { aroundOf, isSilent, standsOf } from './around';
@@ -9,8 +9,8 @@ import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
-import { back, begin, further, shownOf, still } from './path';
-import { projectOf, type Thing } from './thing';
+import { back, begin, further, instead, nowIn, shownOf, still } from './path';
+import { nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
@@ -135,4 +135,17 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
   expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
   vi.unstubAllGlobals();
+});
+
+test('side by side becomes the page of the one that is left, and going to another face is no step of the way', () => {
+  const pair = (other: string, made: boolean) => ({ other, chatId: other === 't2' ? 'one' : 'two', here: 'Dialog', there: 'Side panel', question: '', about: { here: '', there: '' }, since: ago(9), made });
+  const task = (id: string, x: object): Task => ({ id, projectId: 'p', name: id, status: 'open', ...x }) as Task;
+  const both = modelOf({ tasks: [task('t1', { pair: pair('t2', false) }), task('t2', { pair: pair('t1', true) })], chats: [chat('one', { taskId: 't1' }), chat('two', { taskId: 't2' })] });
+  const [pairOf, t1]: Thing[] = [{ kind: 'pair', id: 't1', other: 't2' }, { kind: 'task', id: 't1' }] as [Thing, Thing];
+  const path = instead(further([A], pairOf!), t1!);
+  expect(path).toEqual([A, t1]);
+  expect(nowIn([A, pairOf!], (t) => nowOf(both, t))).toEqual([A, pairOf]);
+  const kept = modelOf({ tasks: [task('t1', { status: 'done' }), task('t2', {})] });
+  expect(nowIn([A, pairOf!], (t) => nowOf(kept, t))).toEqual([A, { kind: 'task', id: 't2' }]);
+  expect(aroundOf(both, both.chat('two')!).map((w) => [w.text, w.to])).toEqual([['Builds “Dialog”', { kind: 'task', id: 't2' }], ['Side by side', pairOf]]);
 });

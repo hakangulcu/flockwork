@@ -5,6 +5,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
+import { KeepFoot, pairHead } from '../../both/PairSide';
+import { called, leftWords, pairOf } from '../../both/words';
 import { Changes } from '../../components/MergeBox';
 import { RecordDialog } from '../../components/Record';
 import { useTrail } from '../../components/Trail';
@@ -14,6 +16,7 @@ import { Long } from '../../components/chat';
 import { Markdown } from '../../components/Markdown';
 import { Button, IconButton, MenuButton, type MenuItem } from '../../components/parts';
 import { needCards } from '../../home';
+import { literal } from '../../literal';
 import { saysOf } from '../../map/scene';
 import { clock, shortPath } from '../../model';
 import { notStarted } from '../../night';
@@ -50,12 +53,13 @@ export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) 
   const [recording, setRecording] = useState(false);
   const link = useLink(run, t, coder?.state);
   const finishing = useFinish(t, run);
+  const two = pairOf(model, t); // it is one of two: Keep ends that before it is merged or finished
   const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
   const own: MenuItem[] = [
     ...(t.status === 'open'
       ? [
           { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !chats.some((c) => !['stopped', 'idle', 'finished_unread', 'crashed'].includes(c.state)), onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
-          { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: finishing.asking || !!finishing.kept, onPick: () => finishing.setAsking(true) },
+          ...(two ? [] : [{ label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: finishing.asking || !!finishing.kept, onPick: () => finishing.setAsking(true) }]),
           'line' as const,
         ]
       : []),
@@ -63,12 +67,12 @@ export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) 
   ];
   const items = withOpen(own, opens);
   const kind = { open: 'Task', done: 'Finished task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status];
+  const head = two ? pairHead(s, two, t.pair!.made ? 'two' : 'one') : { name: t.name, who: <span className="t-kind">{`${kind} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}</span> };
   return (
     <Frame
       s={s}
       thing={thing}
-      name={t.name}
-      who={<span className="t-kind">{`${kind} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}</span>}
+      {...head}
       ways={
         <>
           {items.length > 0 && <MenuButton icon="more" label={`More of ${t.name}`} items={items} />}
@@ -126,6 +130,7 @@ interface Work {
 
 function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: SideProps['conn']; finishing: ReturnType<typeof useFinish> }) {
   const { model, run } = s;
+  const two = pairOf(model, t);
   const of = useMemo(() => ({ taskId: t.id }), [t.id]);
   // Its summary counts what others did in the same folder too.
   const inIt = (id: Id) => {
@@ -170,7 +175,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         <div className="t-two">
           <div>
             {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
-            {r && <Asked r={r} />}
+            {r && <Asked r={r} s={s} t={t} />}
             {live && <Now s={s} chats={chats} />}
             {came}
             {r && !empty && <Checked r={r} s={s} />}
@@ -197,7 +202,8 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         </div>
       </Body>
       <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
-        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+        {two && <KeepFoot s={s} two={two} t={t} />}
+        <End inPair={!!two} {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );
@@ -239,19 +245,39 @@ function ByNight({ s, t, at }: { s: SideProps; t: Task; at: string }) {
   );
 }
 
-// His orders to the task: the first one whole, for it says what the task is, and what he added after.
-function Asked({ r }: { r: Read }) {
-  const his = r.trail.steps.filter((x) => x.kind === 'order' && x.by === 'user' && Date.parse(x.at) > 0);
-  const [first, ...more] = his.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const { got } = useDetail(r.conn, r.of, r.trail, first?.id);
-  if (!first) return null;
+// His orders to the task: the first one whole, for it says what the task is, and what he added after. A task that builds the other
+// answer to a question began with a message of the app: there his order to the first one stands.
+function Asked({ r, s, t }: { r: Read; s: SideProps; t: Task }) {
+  const first = t.pair?.made ? t.pair.other : null;
+  const from = useMemo(() => ({ taskId: first ?? t.id }), [first, t.id]);
+  return first ? <AskedFirst s={s} t={t} of={from} onStep={r.onStep} /> : <Orders s={s} t={t} of={r.of} trail={r.trail} onStep={r.onStep} />;
+}
+function AskedFirst({ s, t, of, onStep }: { s: SideProps; t: Task; of: { taskId: Id }; onStep: Read['onStep'] }) {
+  const { trail } = useTrail(s.conn, of, { brief: true });
+  return <Orders s={s} t={t} of={of} trail={trail} onStep={onStep} />;
+}
+function Orders({ s, t, of, trail, onStep }: { s: SideProps; t: Task; of: Read['of']; trail: Read['trail'] | null; onStep: Read['onStep'] }) {
+  const { pair } = t;
+  const until = pair?.made ? Date.parse(pair.since) : Infinity; // what he wrote to the other one afterwards is not about this one
+  const [first, ...more] = (trail?.steps ?? []).filter((x) => x.kind === 'order' && x.by === 'user' && Date.parse(x.at) > 0 && Date.parse(x.at) <= until).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const { got } = useDetail(s.conn, of, trail, first?.id);
+  if (!first && !pair) return null;
+  const left = pair?.left ?? [];
   return (
-    <Part title={`You asked, ${clock(first.at)}`}>
-      <Long id={`${first.id}/asked`} height={132}>
-        <p className="t-order">{got?.order?.text ?? first.text}</p>
-      </Long>
-      {more.length > 0 && (
-        <button className="s-link t-more" onClick={() => r.onStep(more.at(-1)!.id)}>
+    <Part title={first ? `You asked, ${clock(first.at)}` : 'You asked'}>
+      {first && (
+        <Long id={`${first.id}/asked`} height={132}>
+          <p className="t-order">{got?.order?.text ?? first.text}</p>
+        </Long>
+      )}
+      {pair && <p className="t-quiet b-got literal">{`At ${clock(pair.since)} you let both be built. This one got the answer “${called(pair.here)}”.`}</p>}
+      {left.length > 0 && (
+        <p className="t-quiet literal" title={left.map((x) => literal(x)).join('\n')}>
+          {leftWords(left)}
+        </p>
+      )}
+      {more.length > 0 && !pair?.made && (
+        <button className="s-link t-more" onClick={() => onStep(more.at(-1)!.id)}>
           and {more.length} more, the last at {clock(more.at(-1)!.at)}
         </button>
       )}

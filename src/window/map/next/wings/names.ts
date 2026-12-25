@@ -4,7 +4,7 @@ import type { Arrange } from '../../../../shared/arranged';
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, dropped, intoGroup, lift, type Bunch, type Held } from '../hands/places';
 import { ROOM } from '../hands/column';
-import { layout } from './layout';
+import { buildsIn, layout } from './layout';
 import { NAMES, clamp, countOf, ease, mix, talkOf, type Chat, type Look, type Model, type NamesView } from './model';
 import { half } from './paths';
 import { asIfStill } from './rows';
@@ -26,7 +26,11 @@ export function wordOf(c: Chat): [string, 'waits' | 'failed' | 'vendor'] | null 
 }
 // A dot stands behind the name of one at work.
 export const hasDot = (c: Chat): boolean => c.t.st.k === 'works';
-export const nameOf = (m: Model, c: Chat): string[] => nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, mix(m, 176, 212) - 24 - (hasDot(c) ? 10 : 0), 2));
+export const nameOf = (m: Model, c: Chat): string[] => {
+  const room = mix(m, 176, 212) - 24 - (hasDot(c) ? 10 : 0);
+  if (c.builds) return [wrapAt(m, c.name.replace(/ · [^·]*$/, ''), 13, 600, room, 1)[0]!, ...buildsIn(m, c, 13, 600, room, wrapAt)]; // else both of the two would read the same
+  return nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, room, 2));
+};
 export const wordsHigh = (m: Model, c: Chat): number => nameOf(m, c).length * LINE + (wordOf(c) ? WORD : 0);
 
 // Where each stands in the size of reading. Asked again when somebody came or went, or he moved something.

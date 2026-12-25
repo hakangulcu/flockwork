@@ -1,6 +1,8 @@
 // Parts of a chat that its views share: the composer (with the "/" menu and images), permission and question cards, who sent
 // a message, images and diffs.
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BothActs, BothRow, Ticks, useBoth } from '../both/Both';
+import type { Asked } from '../both/words';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type RequestAbout, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { isTold, readRequest } from '../../shared/request';
@@ -650,6 +652,7 @@ interface QuestionProps {
   raw: string | null;
   of?: number; // so many wait, this one first
   field?: boolean; // the text field below takes an own answer to a question that comes alone
+  both?: Asked | null; // what is known of building both answers of it: then a row for that stands below them
   atOnce?: boolean; // a press on a choice of a single question is the answer; Answer is there for several and for own words
   onAnswer(answers: Record<string, string> | null): void | Promise<boolean>; // whether the engine took it
 }
@@ -657,7 +660,11 @@ interface QuestionProps {
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
 
 function Question(props: QuestionProps) {
-  const { id, questions, raw, of = 1, field, atOnce, onAnswer } = props;
+  const { id, questions, raw, of = 1, field, atOnce, both = null, onAnswer } = props;
+  const card = useRef<HTMLDivElement>(null);
+  const cut = id.indexOf(':');
+  const way = useBoth(id.slice(0, cut), id.slice(cut + 1), questions, both, card);
+  const shut = !!way.row?.shut;
   const [picked, setPickedState] = useState<Record<number, string[]>>(() => choices.get(id) ?? {});
   const [own, setOwn] = useDraft<Record<number, string>>(ownWords(id.slice(0, id.indexOf(':')), questions), {});
   const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
@@ -670,7 +677,7 @@ function Question(props: QuestionProps) {
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
   // What he picked goes only when it arrived; App does the same with his own words.
-  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && choices.delete(id));
+  const send = (answers: Record<string, string> | null) => void (!shut && Promise.resolve(onAnswer(answers)).then((ok) => ok && choices.delete(id)));
   const one = questions.length === 1;
   const press = !!atOnce && one && !questions[0]!.multiSelect;
   const [below] = useState(() => !!field && one && !own[0]); // what was typed into its own field stays there
@@ -683,7 +690,7 @@ function Question(props: QuestionProps) {
     });
   };
   return (
-    <div className="permit" role="group" aria-label="Question for you">
+    <div className="permit" role="group" aria-label="Question for you" ref={card}>
       <div className="ask-top">
         <Chip is="waiting">Asks you</Chip>
         {one && <small>{questions[0]!.header}</small>}
@@ -695,7 +702,7 @@ function Question(props: QuestionProps) {
             {!one && q.header && <small>{q.header}</small>}
             <h3>{q.question}</h3>
             <div className="opts">
-              {q.options.map((o) => {
+              {way.chooses ? <Ticks way={way} options={q.options} className="opt" /> : q.options.map((o) => {
                 const words = (
                   <>
                     {o.label}
@@ -703,7 +710,7 @@ function Question(props: QuestionProps) {
                   </>
                 );
                 return press ? (
-                  <RequestButton key={o.label} className="opt" requestKey={`${id}:${o.label}`} onPress={() => send({ [q.question]: o.label })}>
+                  <RequestButton key={o.label} className="opt" requestKey={`${id}:${o.label}`} disabled={shut} onPress={() => send({ [q.question]: o.label })}>
                     {words}
                   </RequestButton>
                 ) : (
@@ -713,6 +720,7 @@ function Question(props: QuestionProps) {
                 );
               })}
             </div>
+            <BothRow way={way} />
             {!below && (
               <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
             )}
@@ -726,14 +734,20 @@ function Question(props: QuestionProps) {
         )}
       </div>
       <Actions>
-        {questions.length > 0 && (!press || ready) && (
-          <RequestButton requestKey={`${id}:own`} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
-            Answer
-          </RequestButton>
+        {way.chooses ? (
+          <BothActs way={way} />
+        ) : (
+          <>
+            {questions.length > 0 && (!press || ready) && (
+              <RequestButton requestKey={`${id}:own`} kind="filled" disabled={!ready || shut} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+                Answer
+              </RequestButton>
+            )}
+            <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" disabled={shut} onPress={() => send(null)}>
+              Skip
+            </RequestButton>
+          </>
         )}
-        <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" onPress={() => send(null)}>
-          Skip
-        </RequestButton>
       </Actions>
     </div>
   );
