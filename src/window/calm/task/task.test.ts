@@ -1,19 +1,32 @@
-import { expect, it, vi } from 'vitest';
-import type { Chat, MergeState, Task, TrailStep, TrailSummary } from '../../../shared/protocol';
+import { describe, expect, it, vi } from 'vitest';
+import type { Chat, MergeState, Message, Task, Trail, TrailOf, TrailStep, TrailSummary, TranscriptItem } from '../../../shared/protocol';
 import { cameOf, claimOf, leadOf, takerOf, testsOf, wayOf } from './words';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MergeBox } from '../../components/MergeBox';
 import { makeDemo } from '../../demo/data';
+import { demoTrail } from '../../demo/trail';
 import { Model, clock, resetTime } from '../../model';
-import { initialState, reduce } from '../../state/reducer';
+import { initialState, reduce, type ClientState } from '../../state/reducer';
+import type { SideProps } from '../../side/parts';
 import { End, type EndProps } from './End';
+import { TaskSide } from './TaskSide';
 import type { Merging } from './useMerge';
 import { commentOn, picked, rowsOf } from './comments';
 import { setDraft } from '../../state/drafts';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
 vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
+// The trail and each step in full, made at once from the lines in `read`: a page that is only drawn asks nobody.
+const read = vi.hoisted(() => ({}) as { state: ClientState });
+vi.mock('../../components/Trail', async (real) => ({ ...(await real<typeof import('../../components/Trail')>()), useTrail: (_: unknown, of: TrailOf) => ({ trail: demoTrail(read.state, of, {}), error: '', now: 0 }) }));
+vi.mock('./Proof', async (real) => ({
+  ...(await real<typeof import('./Proof')>()),
+  useDetail: (_: unknown, of: TrailOf, trail: Trail | null, step?: string) => {
+    const rows = trail?.steps.find((x) => x.id === step)?.rows;
+    return { got: rows ? demoTrail(read.state, of, { rows }) : null, error: '' };
+  },
+}));
 
 const at = '2026-12-22T10:00:00Z';
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -144,4 +157,66 @@ it('shows no button while another chat is at it, says who and what he can do, an
   setDraft('task:comments:t', null);
   expect(button(drawn({ step: 'pushed', way: 'push', link: 'x' })[2], 'Open on GitHub')).toContain('filled');
   expect(drawn({ step: 'landed' })[2]).toContain('More to change?');
+});
+
+describe('what was wanted and what came of it, at the top of a task', () => {
+  const T0 = new Date().setHours(0, 0, 0, 0) - 12 * 3_600_000;
+  const time = (min: number) => new Date(T0 + min * 60_000).toISOString();
+  const MERGE = 'main went on since this task started. Merge it on branch task/gift, resolve each conflict in keeping with what both sides wanted, and run the tests.';
+  // [when it came, who gave it, its words, when it ended, the answer]: all to the implementer. The lead is a chat outside the task.
+  type Given = [at: number, by: 'user' | 'lead', text: string, ended?: number, answer?: string];
+  const page = (...all: Given[]) => {
+    const demo = makeDemo(T0).events.reduce(reduce, initialState);
+    const goes = all.some((x) => x[3] === undefined);
+    const base = { ...demo.app!.chats[0]!, agents: [], step: null, openRequests: undefined, quietSince: null, parentId: null, words: undefined, state: 'idle' as const, cwd: '/shop' };
+    const lead: Chat = { ...base, id: 'lead', name: 'Shop lead', taskId: null, isCoder: false };
+    const coder: Chat = { ...base, id: 'coder', name: 'Builder', taskId: 'gift', isCoder: true, cwd: '/wt', state: goes ? 'working' : 'idle' };
+    const task = { id: 'gift', projectId: base.projectId, name: 'Gift cards', status: 'open', worktreePath: '/wt', branch: 'task/gift', codeBranch: 'task/gift', codeWorktreePath: '/wt', baseBranch: 'main', coderChatId: 'coder', suggestedBy: null, reason: null, log: [], createdAt: time(0) } as unknown as Task;
+    const messages: Message[] = [];
+    const lines = { lead: [] as [number, TranscriptItem][], coder: [] as [number, TranscriptItem][] };
+    all.forEach(([at, by, text, ended, answer], i) => {
+      const id = `m${i}`;
+      if (by === 'lead') {
+        const m = { id, from: 'lead', to: 'coder', kind: 'ask', text, replyTo: null, reason: null, status: answer ? 'answered' : 'delivered', at: time(at) } as Message;
+        messages.push(m, ...(answer ? [{ ...m, id: `${id}-answer`, from: 'coder', to: 'lead', kind: 'answer', text: answer, replyTo: id, status: 'delivered', at: time(ended!) } as Message] : []));
+        lines.lead.push([at, { type: 'user_text', text: 'Get the shop ready.', from: 'user' }], [at, { type: 'tool_call', callId: id, name: 'mcp__orchestrator__ask', input: { chat: 'Builder', message: text }, subagentOf: null }]);
+      }
+      lines.coder.push([at, by === 'lead' ? { type: 'user_text', text: `[From chat "Shop lead"]\n${text}`, from: 'lead', messageId: id } : { type: 'user_text', text, from: 'user' }]);
+      if (ended !== undefined) lines.coder.push([ended, { type: 'assistant_text', text: answer! }], [ended, { type: 'turn_end', costUsd: null, inputTokens: 1, outputTokens: 1 }]);
+    });
+    const transcripts = Object.fromEntries(Object.entries(lines).map(([chatId, list]) => [chatId, list.map(([min, item], i) => ({ chatId, seq: i + 1, at: time(min), item }))]));
+    const app = { ...demo.app!, chats: [lead, coder], tasks: [task], messages, removedChats: [] };
+    read.state = { ...demo, app, transcripts };
+    merging.m = null;
+    const model = new Model(app, {}, new Set(), T0 + 3_600_000, demo.answered);
+    const s = { model, run: async () => {}, conn: {}, whole: false, width: 400, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
+    const html = renderToStaticMarkup(createElement(TaskSide, { s, thing: { kind: 'task', id: 'gift' }, t: task }));
+    const parts = html.split('<section>').slice(1).map((x) => x.replace(/<\/section>.*$/s, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    return { asked: parts.find((x) => / asked, /.test(x)) ?? '', came: parts.find((x) => x.startsWith('What came out')) ?? '', now: parts.some((x) => x.startsWith('Now ')) };
+  };
+
+  it('is the answer to what a lead outside the task asked last, not to his own order before', () => {
+    const { asked, came } = page([1, 'user', 'Sell gift cards.', 5, 'Gift cards are for sale.'], [10, 'lead', 'Let people choose the amount.', 14, 'The amount is free now.'], [20, 'lead', 'Print them too.', 23, 'They can be printed.']);
+    expect(came).toBe('What came out, after 3 min Builder They can be printed.');
+    expect(asked).toBe(`You asked, ${clock(time(1))} Sell gift cards.`);
+  });
+
+  it('is for what the lead asked first when the app wrote all that he ordered', () => {
+    const { asked } = page([2, 'lead', 'Sell gift cards.', 5, 'Gift cards are for sale.'], [8, 'user', MERGE, 9, 'Merged.'], [10, 'lead', 'Let people choose the amount.', 14, 'The amount is free now.'], [20, 'lead', 'Print them too.', 23, 'They can be printed.']);
+    expect(asked).toBe(`Shop lead asked, ${clock(time(2))} Sell gift cards. and 2 more, the last at ${clock(time(20))}`);
+    // Pressed before he wrote anything himself: his own words are what it is for.
+    expect(page([1, 'user', MERGE, 2, 'Merged.'], [3, 'user', 'Sell gift cards.', 5, 'Gift cards are for sale.']).asked).toBe(`You asked, ${clock(time(3))} Sell gift cards.`);
+  });
+
+  it('is the answer to his own order when that ended after the one of the lead', () => {
+    const { asked, came } = page([2, 'lead', 'Sell gift cards.', 5, 'Gift cards are for sale.'], [10, 'user', 'Make the button larger.', 12, 'It is larger.']);
+    expect(came).toBe('What came out, after 2 min It is larger.');
+    expect(asked).toBe(`You asked, ${clock(time(10))} Make the button larger.`);
+  });
+
+  it('has its time while newer work goes on, for it is not the newest any more', () => {
+    const { came, now } = page([1, 'user', 'Sell gift cards.', 5, 'Gift cards are for sale.'], [10, 'lead', 'Let people choose the amount.']);
+    expect(came).toBe(`What came out, ${clock(time(5))}, after 4 min Gift cards are for sale.`);
+    expect(now).toBe(true);
+  });
 });
