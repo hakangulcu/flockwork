@@ -297,7 +297,9 @@ export function PairSide({ s, thing, two }: { s: SideProps; thing: Thing; two: T
       </Body>
       <div className="t-foot b-foot" ref={keeping.foot}>
         {keeping.refused ? (
-          <Refused key={keeping.refused.result.checkedAt} model={model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />
+          <div className="t-ends">
+            <Refused key={keeping.refused.result.checkedAt} model={model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />
+          </div>
         ) : (
           <div className="b-two">
             <Warned s={s} two={two} />

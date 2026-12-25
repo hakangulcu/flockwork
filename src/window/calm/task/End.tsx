@@ -1,5 +1,6 @@
 // The end of a task, in the foot of its side: where it stands, the claim about its tests, the one button that is next, and a
-// field to send it back with a sentence. All of it stays in one place while what is above it scrolls.
+// field to send it back with a sentence. All of it stays in one place while what is above it scrolls. When it is too high for that,
+// only its words scroll: the buttons and the field stay in sight.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, CoderJob, Id, Task, TrailSummary } from '../../../shared/protocol';
 import { RequestButton } from '../../components/AllowButton';
@@ -60,21 +61,30 @@ export function End(p: EndProps) {
 
 function Where(p: EndProps & { onGive(): void }) {
   const { t, finishing: f } = p;
-  if (t.status === 'done') return <Done {...p} />;
-  if (t.pair) return <SendBack {...p} />; // he keeps one of the two before anything is merged, and Keep stands above this (both/PairSide.tsx)
-  if (f.asking && !f.kept) return <AskFinish {...p} />;
+  if (t.pair && t.status !== 'done') return <SendBack {...p} />; // he keeps one of the two before anything is merged, and Keep stands above this (both/PairSide.tsx)
+  const asks = t.status !== 'done' && f.asking && !f.kept;
   // What kept it says to commit, merge or push: the buttons for that stay below it.
   return (
     <>
-      {f.kept && <Kept {...p} />}
-      {hasMerge(t) ? (
-        <Merge {...p} />
-      ) : f.kept ? null : (
-        <Say name="It has no branch" text="There is nothing to merge. Finish it when you are done.">
-          <FinishButton {...p} />
-        </Say>
-      )}
-      <SendBack {...p} />
+      <div className="t-ends">
+        {t.status === 'done' ? (
+          <Done {...p} />
+        ) : asks ? (
+          <AskFinish {...p} />
+        ) : (
+          <>
+            {f.kept && <Kept {...p} />}
+            {hasMerge(t) ? (
+              <Merge {...p} />
+            ) : f.kept ? null : (
+              <Say name="It has no branch" text="There is nothing to merge. Finish it when you are done.">
+                <FinishButton {...p} />
+              </Say>
+            )}
+          </>
+        )}
+      </div>
+      {t.status !== 'done' && !asks && <SendBack {...p} />}
     </>
   );
 }
@@ -96,10 +106,12 @@ function Say({ name, text, files = [], note, waits, below, children }: { name: R
     <section className="t-end" data-waits={waits || undefined} role="status">
       <div className="t-where">
         <p className="t-name">{name}</p>
-        {text && <div>{text}</div>}
-        <Files files={files} />
-        {note && <p className="t-quiet">{note}</p>}
-        {below}
+        <div className="t-words">
+          {text && <div>{text}</div>}
+          <Files files={files} />
+          {note && <p className="t-quiet">{note}</p>}
+          {below}
+        </div>
       </div>
       {children && <div className="t-do">{children}</div>}
     </section>

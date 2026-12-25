@@ -104,20 +104,24 @@ function Suggested({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
       </Body>
       {t.status === 'suggested' && (
         <div className="t-foot">
-          <section className="t-end">
-            <div className="t-where">
-              <p className="t-name">Start it?</p>
-              <p className="t-quiet">{notStarted(t) || `It gets its own copy of the code, on a new branch from the newest ${t.baseBranch}.`}</p>
-            </div>
-            <div className="t-do">
-              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
-                Dismiss
-              </RequestButton>
-              <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starts} onPress={() => s.tasks.onStart(t.id)}>
-                {starts ? 'Starting…' : 'Start'}
-              </RequestButton>
-            </div>
-          </section>
+          <div className="t-ends">
+            <section className="t-end">
+              <div className="t-where">
+                <p className="t-name">Start it?</p>
+                <div className="t-words">
+                  <p className="t-quiet">{notStarted(t) || `It gets its own copy of the code, on a new branch from the newest ${t.baseBranch}.`}</p>
+                </div>
+              </div>
+              <div className="t-do">
+                <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
+                  Dismiss
+                </RequestButton>
+                <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starts} onPress={() => s.tasks.onStart(t.id)}>
+                  {starts ? 'Starting…' : 'Start'}
+                </RequestButton>
+              </div>
+            </section>
+          </div>
         </div>
       )}
     </>
@@ -229,7 +233,11 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         </div>
       </Body>
       <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
-        {two && <KeepFoot s={s} two={two} t={t} onHeard={setHeard} />}
+        {two && (
+          <div className="t-ends">
+            <KeepFoot s={s} two={two} t={t} onHeard={setHeard} />
+          </div>
+        )}
         <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
