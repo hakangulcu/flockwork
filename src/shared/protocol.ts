@@ -325,7 +325,8 @@ export interface TaskPair {
   since: IsoTime; // when both got their answer
   made: boolean; // this is the one that was made then; the other one asked
   // Only of the one that was made: files of the first folder that git ignores and that are not in its own, as nothing makes them
-  // there (a folder ends in /). The first 20. Missing: none.
+  // there (a folder ends in /), and what the app leaves out: a repository of its own in there, and the CLI's own file with what he
+  // allowed the first chat there. The first 20. Missing: none.
   left?: string[];
   // What it changed since the question, committed or not: from the first folder as it was then to its own as it is now, counted by
   // git. The first 200 by path, and how many more there are; a file that is no text counts no lines. Not kept on disk. Missing: not
@@ -895,7 +896,8 @@ export interface ChatBoth {
   why?: BothWhy; // only when it cannot
   says?: string; // the same in one plain sentence. Missing: `why` says all
   // He pressed, and this is being made: the second folder with its setup command, the open changes in it, the copy of the chat, the
-  // two answers. The question stays open until both have theirs, and an answer that he gives meanwhile ends this.
+  // two answers, which go in one stroke, so that this last one shows only when it goes wrong. The question stays open until both
+  // have theirs, and an answer that he gives meanwhile ends this.
   making?: { since: IsoTime; step: 'task' | 'files' | 'chat' | 'answer' };
   // The last press made nothing, and the question is still open. says: why, in one short sentence. Until the next press.
   failed?: { at: IsoTime; says: string };

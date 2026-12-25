@@ -20,6 +20,8 @@ import { copyIntoWorktree, inside, makeWorktree, real, runSetup, unmakeWorktree 
 const START_MS = 60_000; // for the copy's CLI to begin
 const QUIET_MS = 5_000;
 const LOOK_MS = 50;
+const GLANCE_MS = 10_000; // between two counts for a window that looks
+const TWICE = ' is built twice: ';
 const NAME = 40; // letters of an answer in the name of the second task
 export const OF_BOTH = 'both:'; // in front of the new task's id, where the store keeps whose process a setup command is
 const MAKING = 'both-making:'; // setting: what is being made (Making), by the id of the new task
@@ -58,6 +60,7 @@ interface Job {
   there: string;
   since: IsoTime;
   step: Step;
+  copyId: Id | null;
   stop: AbortController;
   over: boolean; // both have their answer
   done: Promise<Task>;
@@ -68,6 +71,7 @@ interface Asking {
   requestId: string;
   session: boolean;
   trusted: boolean;
+  folder: string; // the real path of the task's worktree
 }
 
 // What the engine says of a chat out of its memory.
@@ -137,6 +141,7 @@ export class Both {
   private readonly failed = new Map<Id, { requestId: string; at: IsoTime; says: string }>();
   private readonly hidden = new Set<Id>(); // chats and tasks that are being made
   private readonly counts = new Map<Id, { run: Promise<void>; again: boolean }>();
+  private readonly countedAt = new Map<Id, number>();
   private readonly undoing = new Set<Id>(); // what a dead engine left, on its way out
   private left: Promise<unknown> = Promise.resolve(); // the processes of that engine
   private soon = false;
@@ -160,7 +165,7 @@ export class Both {
         if (forked && m.session) store.putSetting(key, JSON.stringify({ ...m, session: { ...m.session, forked } }));
         gone.add(m.copyId);
         store.forgetMade(m.copyId, m.taskId);
-        for (const t of store.listTasks()) if (t.pair?.other === m.taskId) store.putTask({ ...t, pair: undefined });
+        for (const t of store.listTasks()) if (t.pair?.other === m.taskId) store.putTask({ ...t, pair: undefined, log: t.log.filter((l) => !l.text.includes(TWICE)) });
       });
     }
     return gone;
@@ -201,6 +206,14 @@ export class Both {
     return !!id && this.hidden.has(id);
   }
 
+  // The folder of the chat that asked, for its copy: it knows the paths of that one, and its edit tools do not write there.
+  notIts({ taskId }: Chat): string[] {
+    const task = taskId ? this.deps.task(taskId) : undefined;
+    const first = [...this.jobs.values()].find((j) => j.copyId === task?.coderChatId && j.copyId)?.chatId;
+    const folder = first ? this.deps.chat(first)?.cwd : task?.pair?.made ? this.deps.task(task.pair.other)?.worktreePath : null;
+    return folder ? [...new Set([folder, real(folder)])] : [];
+  }
+
   // All that the engine tells. While no question is open this costs a look at a map.
   hears(event: EngineEvent): void {
     if (event.type === 'live' || event.type === 'notify') return;
@@ -232,7 +245,7 @@ export class Both {
     const project = chat && this.deps.project(chat.projectId);
     const account = chat && this.deps.around(chat, undefined).account;
     const session = !!chat?.sessionId && account?.provider === 'claude' && hasTranscript(claudeConfigRoot(account, this.deps.home), chat.sessionId);
-    this.asking.set(chatId, { requestId, session, trusted: !!project && trusts(project) });
+    this.asking.set(chatId, { requestId, session, trusted: !!project && trusts(project), folder: real(chat?.cwd ?? '') });
   }
 
   private closed(chatId: Id, item: Extract<TranscriptItem, { type: 'question_answered' }>): void {
@@ -298,7 +311,7 @@ export class Both {
     const { account, agents, busy, cannot, refused } = this.deps.around(chat, task);
     if (account?.provider !== 'claude') return plain('provider');
     if (!task || task.status !== 'open' || !chat.isCoder || task.coderChatId !== chat.id || !task.worktreePath || !task.branch) return plain('coder');
-    if (chat.cwd !== task.worktreePath || (task.codeWorktreePath && task.codeWorktreePath !== task.worktreePath && task.codeWorktreePath !== real(task.worktreePath))) return { why: 'coder', says: "Its code lies in another folder than the task's." };
+    if (chat.cwd !== task.worktreePath || (task.codeWorktreePath && task.codeWorktreePath !== task.worktreePath && task.codeWorktreePath !== a.folder)) return { why: 'coder', says: "Its code lies in another folder than the task's." };
     const questions = this.deps.asks(chat.id)?.questions ?? [];
     if (questions.length !== 1 || questions[0]!.multiSelect) return questions.length === 1 ? { why: 'parts', says: 'More than one of its answers can be chosen.' } : plain('parts');
     if (new Set(questions[0]!.options.map((o) => o.label)).size < 2) return plain('options');
@@ -326,7 +339,7 @@ export class Both {
     if (no) throw new Error(no.says);
     const [mine, other] = [here, there].map((label) => open.questions[0]!.options.find((o) => o.label === label));
     if (!mine || !other || mine.label === other.label) throw new Error('Choose two different answers of the question.');
-    const job: Job = { chatId, requestId, here, there, since: this.deps.now(), step: 'task', stop: new AbortController(), over: false, done: undefined as never };
+    const job: Job = { chatId, requestId, here, there, since: this.deps.now(), step: 'task', copyId: null, stop: new AbortController(), over: false, done: undefined as never };
     this.jobs.set(chatId, job);
     this.failed.delete(chatId);
     const project = this.deps.project(chat.projectId)!;
@@ -355,7 +368,7 @@ export class Both {
       const made = await this.deps.inRepo(project, () =>
         makeWorktree({
           repoPath: project.repoPath, projectName: project.name, taskName: task.name, baseBranch: first.baseBranch, root: this.deps.root, signal,
-          start: { commit: head, name: first.branch! },
+          start: { commit: head, name: `${first.branch} at ${head.slice(0, 7)}` },
           chose: (place) => this.write(Object.assign(m, { place: { ...place, start: head } })),
         }),
       );
@@ -366,7 +379,7 @@ export class Both {
       this.steps(job, 'files');
       const { start, left } = await sameFiles(first.worktreePath!, made.path, head, project.repoPath, signal);
       this.steps(job, 'chat');
-      await this.copyChat(m, chat, task, signal);
+      await this.copyChat(job, m, chat, task, signal);
       this.steps(job, 'answer');
       return this.answerBoth(job, m, chat, first, task, q, { mine, other, start, left });
     } catch (err) {
@@ -423,7 +436,7 @@ export class Both {
     return text;
   }
 
-  private async copyChat(m: Making, first: Chat, task: Task, signal: AbortSignal): Promise<void> {
+  private async copyChat(job: Job, m: Making, first: Chat, task: Task, signal: AbortSignal): Promise<void> {
     const { account } = this.deps.around(first, undefined);
     const root = claudeConfigRoot(account!, this.deps.home);
     const session = first.sessionId!;
@@ -444,7 +457,7 @@ export class Both {
     this.write(Object.assign(m, { session: { staged, stagedWas: existsSync(staged), dir, dirWas: existsSync(dir) } }));
     const fork = prepareFork({ srcConfigRoot: root, dstConfigRoot: root, sessionId: session, srcCwd: first.cwd, dstCwd: task.worktreePath! });
     if (!fork?.stagedPath) throw new CannotCopy('Its session file could not be copied.');
-    task.coderChatId = m.copyId;
+    task.coderChatId = job.copyId = m.copyId;
     this.deps.startCopy(first, task, m.copyId, first.name, { sourceAccountId: account!.id, sourceSessionId: session, sourcePath: fork.sourcePath, stagedPath: fork.stagedPath });
     const until = Date.now() + (this.deps.startMs ?? START_MS);
     let quiet: number | null = null; // since when it runs and says nothing
@@ -481,7 +494,7 @@ export class Both {
     for (const mark of ['readOutside', 'heardOutside'] as const) if (chat[mark]) copy[mark] = chat[mark];
     const { log } = first;
     [first.pair, task.pair] = pairs;
-    this.deps.taskLog(first, 'info', `The question "${cut(q.question)}" is built twice: "${here.label}" here, "${there.label}" in "${task.name}".`);
+    this.deps.taskLog(first, 'info', `The question "${cut(q.question)}"${TWICE}"${here.label}" here, "${there.label}" in "${task.name}".`);
     this.deps.taskLog(task, 'info', `Began with the files of ${first.worktreePath}, as they were at the question "${cut(q.question)}": "${there.label}" is built here.`);
     try {
       store.atomic(() => {
@@ -569,6 +582,11 @@ export class Both {
     this.deps.saveTask(task);
   }
 
+  // The same for a window that asks where the task stands, which it does often.
+  glance(taskId: Id): void {
+    if (Date.now() - (this.countedAt.get(taskId) ?? 0) >= GLANCE_MS) this.count(taskId);
+  }
+
   // Counts what a task of a pair changed since the question, one count at a time for each.
   count(taskId: Id | null | undefined): void {
     const task = taskId ? this.deps.task(taskId) : undefined;
@@ -577,6 +595,7 @@ export class Both {
     if (running) return void (running.again = true);
     const entry = { run: Promise.resolve(), again: false };
     this.counts.set(task.id, entry);
+    this.countedAt.set(task.id, Date.now());
     entry.run = this.countNow(task)
       .catch((err: unknown) => this.deps.log(`counting what one of two tasks changed failed: ${appError(err)}`))
       .finally(() => {

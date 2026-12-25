@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
-import { CLOSED } from '../../src/engine/both.js';
+import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
+import type { Store } from '../../src/engine/store.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
-import type { Chat, FinishResult, Id, MergeState, Task, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Chat, EngineEvent, FinishResult, Id, MergeState, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import { allIn } from './folder.js';
-import { gate, git, startHarness, type Harness } from './harness.js';
+import { gate, git, startHarness, type FakeProcess, type Harness } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -58,10 +60,11 @@ async function asked(opts: HarnessOptions = {}, more: { setup?: string; question
   return { taskId: taskId!, folder, chat: h.chat('Coder') };
 }
 
+const storeOf = (): Store => (h.engine as unknown as { store: Store }).store;
+
 // What there is of chats, tasks, folders, branches, session files and lines in the store: two of these are equal when nothing was left behind.
 function traces() {
-  const { store } = h.engine as unknown as { store: { db: { prepare(sql: string): { all(): Record<string, unknown>[] } } } };
-  const ids = (sql: string) => store.db.prepare(sql).all().map((r) => String(r.id)).sort();
+  const ids = (sql: string) => storeOf().db.prepare(sql).all().map((r) => String(r.id)).sort();
   return {
     tasks: tasks().map((t) => [t.id, t.pair]),
     chats: h.chats().map((c) => [c.id, c.name]),
@@ -101,14 +104,14 @@ describe('both answers of a question', () => {
     expect(git(two.worktreePath!, 'status', '--porcelain')).toBe(git(folder, 'status', '--porcelain'));
 
     // The copy is that chat at that point: its session, its settings, what it read from outside. Not what he allowed the first alone.
-    expect(h.claude.started.at(-1)!.options).toMatchObject({ cwd: two.worktreePath, resumeSessionId: chat.sessionId, forkSession: true, model: 'sonnet', effort: 'high', permissionMode: 'auto', readOnly: false });
+    expect(h.claude.started.at(-1)!.options).toMatchObject({ cwd: two.worktreePath, resumeSessionId: chat.sessionId, forkSession: true, model: 'sonnet', effort: 'high', permissionMode: 'auto', readOnly: false, noEdits: expect.arrayContaining([folder]) });
     expect(copy).toMatchObject({ accountId: chat.accountId, isCoder: true, parentId: null, heardOutside: { what: 'the web' } });
     expect(copy.givesWorkTo).toBeUndefined();
     const turn = await h.waitFor(() => h.turns.find((t) => t.chat === 'Coder (2)' && t.result), 'the turn of the copy');
     for (const said of ['Dialog or side panel?', '"Side panel"', '"Dialog"', two.worktreePath!, folder, two.branch!]) expect(turn.prompt).toContain(said);
     await h.waitFor(() => h.turns.find((t) => t.chat === 'Coder' && t.result), 'the turn of the first');
     expect(h.proc('Coder').answers).toEqual([{ requestId: 'q', answers: { [question.question]: options[0]!.label } }]);
-    const lines = (h.engine as unknown as { store: { transcriptAfter(id: Id, n: number): { item: { type: string; text?: string; from?: string } }[] } }).store.transcriptAfter(copy.id, 0).map((e) => e.item);
+    const lines = storeOf().transcriptAfter(copy.id, 0).map((e) => e.item);
     expect(lines.map((i) => i.type).slice(0, 6)).toEqual(['user_text', 'assistant_text', 'question', 'question_answered', 'note', 'user_text']);
     // While it was made nobody heard of it, and the chat went on asking.
     const told = h.events.slice(from).flatMap((e) => (e.type === 'chat' ? [e.chat] : []));
@@ -131,7 +134,7 @@ describe('both answers of a question', () => {
     const { taskId, chat } = await asked();
     const why = async () => (await offer())?.why ?? null;
     const r = (h.engine as unknown as { runtimes: Map<Id, { userQuestions: Map<string, unknown> }> }).runtimes.get(chat.id)!;
-    const say = () => h.engine['emit' as never]({ type: 'chat', chat: { ...chat } } as never);
+    const say = () => (h.engine as unknown as { emit(e: EngineEvent): void }).emit({ type: 'chat', chat: { ...chat } });
     const asks = async (questions: unknown[]) => (r.userQuestions.set('q', questions), say(), why());
     expect(await asks([question, question])).toBe('parts');
     expect(await asks([{ ...question, multiSelect: true }])).toBe('parts');
@@ -222,7 +225,7 @@ describe('a press that cannot be done', () => {
     await failed(/did not start: Could not start: spawn failed/);
     h.claude.start = async (o) => {
       const p = await start(o);
-      setTimeout(() => p.kill && (p as unknown as { emit(e: unknown): void }).emit({ type: 'exit', code: 1, error: 'No conversation found' }), 5);
+      setTimeout(() => (p as FakeProcess).emit({ type: 'exit', code: 1, error: 'No conversation found' }), 5);
       return p;
     };
     await failed(/did not start: .*No conversation found/);
@@ -275,7 +278,7 @@ describe('a press that cannot be done', () => {
   });
 
   it('of a chat that is stopped meanwhile is taken back too', async () => {
-    const { chat } = await asked();
+    const { chat } = await asked({ stopTimeoutMs: 200 });
     h.claude.startGate = new Promise(() => {});
     const run = goBoth();
     run.catch(() => {});
@@ -283,7 +286,22 @@ describe('a press that cannot be done', () => {
     await h.cmd({ type: 'stop_chat', chatId: chat.id });
     await expect(run).rejects.toThrow('The question was closed, so no second task was made.');
     expect([tasks().length, h.chats().length, readdirSync(path.join(h.worktrees, 'demo')).length]).toEqual([1, 1, 1]);
-    expect(CLOSED).toContain('Closed');
+  });
+
+  it('is taken back before the app has closed, with its setup command', async () => {
+    const pid = () => path.join(h.dataDir, 'setup-pid');
+    await asked({ stopTimeoutMs: 1_000 }, { setup: `echo $$ > '${path.join('..', '..', '..', 'setup-pid')}'; sleep 60` });
+    const { stored: _, ...before } = traces();
+    const run = goBoth();
+    run.catch(() => {});
+    await h.waitFor(() => existsSync(pid()) && readFileSync(pid(), 'utf8').trim(), 'the setup command');
+    await h.close(true);
+    await expect(run).rejects.toThrow('The app is closing.');
+    expect(isPidAlive(Number(readFileSync(pid(), 'utf8')))).toBe(false);
+    expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(before.folders);
+    expect(git(h.repo, 'for-each-ref')).toBe(before.refs);
+    h = await startHarness({ dataDir: h.dataDir });
+    expect(traces().stored[3]).toEqual([]);
   });
 
   it.each(['files', 'chat', 'answer'] as const)('is taken back by the next start when the app died at the step "%s"', async (step) => {
@@ -300,9 +318,14 @@ describe('a press that cannot be done', () => {
     await until(step);
     if (step !== 'files') await h.waitFor(() => readdirSync(sessions()).length === 2);
     await new Promise((r) => setTimeout(r, 50));
+    // What its setup command left running ends before the folder goes.
+    const runs = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    const made = traces().stored[3]!.find((k) => k.startsWith('both-making:'))!.slice('both-making:'.length);
+    storeOf().putProcess({ chatId: `both:${made}`, pid: runs.pid!, startedAt: (await processStart(runs.pid!))!, engine: { pid: 99_999_999, startedAt: 'Thu Jan  1 00:00:00 2026' } });
     await h.close(true);
     expect(readdirSync(path.join(h.worktrees, 'demo'))).toHaveLength(2);
     h = await startHarness({ dataDir: h.dataDir });
+    await h.waitFor(() => runs.signalCode, 'the end of what ran');
     await h.waitFor(() => readdirSync(path.join(h.worktrees, 'demo')).length === 1 && !traces().stored[3]!.length, 'all of it gone');
     const { stored, ...now } = traces();
     const { stored: was, ...then } = before;

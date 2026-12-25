@@ -2563,7 +2563,7 @@ export class Engine {
     this.links.shutdown();
     const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown()]);
     this.lostEnds.shutdown();
-    const both = this.within(this.both.shutdown(), 2 * this.stopTimeoutMs); // before the CLIs: it ends that of a copy itself
+    const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
     this.policy.stop();
@@ -3460,7 +3460,7 @@ export class Engine {
         trusted: [...this.projects.values()].some((p) => p.id === chat.projectId && trusts(p)),
         ...runs,
         readOnly: !chat.isCoder,
-        ...(chat.isCoder ? { noEdits: [mixesIn(this.worktreesDir)] } : {}),
+        ...(chat.isCoder ? { noEdits: [mixesIn(this.worktreesDir), ...this.both.notIts(chat)] } : {}),
         ...(this.policy.on ? { forbids } : {}),
         ...(account.provider === 'codex' ? { closed: this.codex.closed({ projects: this.projects.values(), tasks: this.tasks.values(), accounts: this.accounts.values() }) } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
@@ -4538,7 +4538,7 @@ export class Engine {
   private async dropCopy(chatId: Id, taskId: Id): Promise<void> {
     const chat = this.chats.get(chatId);
     // One whose start hangs is ended when it comes after all (stopChat).
-    if (chat) await this.within(this.stopChat(chat, 'The copy was not needed.'), 2 * this.stopTimeoutMs);
+    if (chat) await this.within(this.stopChat(chat, 'The copy was not needed.'), this.stopTimeoutMs + 1_000);
     this.chats.delete(chatId);
     this.runtimes.delete(chatId);
     this.atLimit.forget(chatId);
@@ -10127,7 +10127,7 @@ export class Engine {
         if (!from) throw new Error('Only the user can do that, in the window.');
         return this.finishTask(this.both.other(this.task(cmd.taskId)), cmd, true);
       case 'get_merge':
-        this.both.count(cmd.taskId);
+        this.both.glance(cmd.taskId);
         return this.lookAtMerge(this.task(cmd.taskId));
       case 'get_merge_changes':
         return mergeChanges(this.branchOf(this.task(cmd.taskId)), cmd.at);
