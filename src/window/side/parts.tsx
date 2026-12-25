@@ -12,6 +12,7 @@ import type { Model } from '../model';
 import type { Connection } from '../state/client';
 import type { Limits } from '../state/sizes';
 import type { Word } from './around';
+import type { HeardProps } from './HeardSide';
 import { keepTop, topIn } from './places';
 import type { Thing } from './thing';
 
@@ -40,6 +41,7 @@ export interface SideProps {
   onRemove(chatId: Id): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   onOlder(): Promise<void>; // older letters of all chats
+  heard: HeardProps;
   tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onDismiss(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
 }
 

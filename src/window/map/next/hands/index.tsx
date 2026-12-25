@@ -75,7 +75,7 @@ export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, 
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: () => now().fit(), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
+    return { fit: () => now().fit(), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
   }, []);
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<At | null>(null);

@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { AppState } from '../../shared/protocol';
 
 export interface Spot {
-  page: 'home' | 'map';
+  page: 'home' | 'map' | 'switches';
   view: string | null; // a project, or 'all'
 }
 export interface Way {

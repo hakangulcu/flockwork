@@ -19,7 +19,7 @@ import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoGoesBoth } from './both-day';
 import { demoChanges, demoDiff } from './merge';
-import { DEMO_OUTPUT, demoMix, demoMixDoes } from './mix';
+import { demoMix, demoMixSteps, demoOutput } from './mix';
 import { toldOf } from './meanwhile-day';
 import { doneWith, sentWith } from './unheard-day';
 import { withSwarm } from './swarm';
@@ -232,6 +232,15 @@ export class DemoEngine implements Connection {
     if (!id) return;
     this.updateChat(chatId, { shell: null });
     this.addTranscript(chatId, { type: 'shell_end', id, exitCode: ended ? null : 0, ended, text });
+  }
+
+  // The folder of Switches: each state for its while. The last one is the answer.
+  private async steps(all: ReturnType<typeof demoMixSteps>): Promise<unknown> {
+    for (const { mix, ms } of all) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      this.emit({ type: 'mix', mix });
+    }
+    return all.at(-1)!.mix;
   }
 
   // One live step: messages get fresh ids and times, chats keep what the user changed.
@@ -546,12 +555,10 @@ export class DemoEngine implements Connection {
       case 'start_mix':
       case 'stop_mix':
       case 'remove_mix': {
-        const mix = demoMixDoes(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now);
-        this.emit({ type: 'mix', mix });
-        return mix;
+        return this.steps(demoMixSteps(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now));
       }
       case 'get_mix_output':
-        return { text: DEMO_OUTPUT };
+        return { text: demoOutput(this.app.projects.find((p) => p.id === body.projectId)?.name ?? '') };
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);
@@ -954,8 +961,13 @@ export class DemoEngine implements Connection {
         }
         return { ...found.list(), unread: 0 };
       }
-      case 'who_heard':
-        return demoHeard(this.state, body.of);
+      case 'who_heard': {
+        const all = demoHeard(this.state, body.of);
+        const { looksMs } = this.data;
+        if (!looksMs) return all;
+        if (body.whole) return new Promise((r) => setTimeout(() => r(all), looksMs));
+        return { ...all, chats: all.chats.slice(0, 3), work: [], looked: { chats: 9, lines: 2_100, left: 32 }, whole: false };
+      }
       case 'tell_heard': {
         const { told, send } = demoTell(this.state, body.of, body.text, body.to);
         for (const { chatId, message, started } of send) {

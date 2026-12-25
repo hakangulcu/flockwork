@@ -1,7 +1,7 @@
 // One task, near, for the one who has to judge it in a minute: what he asked for, what came out, what was checked and how it
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
@@ -23,6 +23,7 @@ import { notStarted } from '../../night';
 import { openLines, useLink, withOpen } from '../../openIn';
 import { Body, Frame, Named, type SideProps } from '../../side/parts';
 import type { Thing } from '../../side/thing';
+import { isOpened } from '../../state/opened';
 import { chatUrgency } from '../../taskFold';
 import { progressText, useText } from '../../taskUse';
 import { checkRows, inFolder, noTest, took } from '../../trail';
@@ -32,6 +33,8 @@ import { End } from './End';
 import { Mark } from './Mark';
 import { Meanwhile, useMeanwhile, type Going } from './Meanwhile';
 import { lookedLine } from './meanwhileLines';
+import { Unheard } from './Unheard';
+import { foldLine } from './unheardLines';
 import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
@@ -39,7 +42,7 @@ import { Loose } from './Note';
 import { useComments } from './useComments';
 import { hasMerge, useMerge, type Merging } from './useMerge';
 import { usePull } from './usePull';
-import { cameOf, leadOf, type Is } from './words';
+import { cameOf, leadOf, takerOf, type Is } from './words';
 import './task.css';
 
 type Of = Extract<Thing, { kind: 'task' }>;
@@ -143,13 +146,21 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const trusted = !taskAsk(model, model.project(t.projectId));
   const merging = useMerge(t, coder, run, trusted);
   useMeanwhile(t, run, trusted);
+  // `thing` is another one with each press. One that only stands there again after a restart asks no model.
+  useEffect(() => {
+    if (isOpened(t.id)) void run({ type: 'unheard_open', taskId: t.id }, false).catch(() => {});
+  }, [thing, run, t.id]);
   const [going, setGoing] = useState<Going | null>(null);
+  const [heard, setHeard] = useState<Going | null>(null);
+  const [writing, setWriting] = useState(false);
+  const written = useCallback(() => setWriting(false), []);
   const [atEnd, setAtEnd] = useState(false);
   const pulling = usePull(t, merging.m, run);
   const openTrail = useOpenTrail();
   const onStep = (step?: string) => openTrail(of, step || undefined);
   const r: Read | null = trail && { conn, run, of, trail, onStep };
   const lead = leadOf(chats);
+  const taker = coder ?? lead; // as in the field of the end
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
   const asks = chats.filter((c) => model.live(c) && model.needsYou(c));
   const came = <Came s={s} r={r} live={live} t={t} />;
@@ -178,6 +189,16 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             {r && <Asked r={r} s={s} t={t} />}
             {live && <Now s={s} chats={chats} />}
             {came}
+            <Unheard
+              {...{ model, t, coder, run, r }}
+              back={t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null}
+              going={heard}
+              onBack={() => {
+                finishing.setAsking(false); // while that asks, the field is not there
+                setWriting(true);
+              }}
+              onGo={s.onGo}
+            />
             {r && !empty && <Checked r={r} s={s} />}
             {r && !empty && <Wrong r={r} s={s} />}
             <Meanwhile {...{ model, t, coder, run, going }} m={merging.m} onGo={s.onGo} />
@@ -197,13 +218,13 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
               </section>
             )}
             <Who s={s} t={t} chats={chats} />
-            <Where s={s} t={t} coder={coder} />
+            <Where s={s} t={t} coder={coder} hasLead={!!lead} />
           </div>
         </div>
       </Body>
       <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
         {two && <KeepFoot s={s} two={two} t={t} />}
-        <End inPair={!!two} {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+        <End inPair={!!two} {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );
@@ -464,11 +485,12 @@ function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] })
   );
 }
 
-function Where({ s, t, coder }: { s: SideProps; t: Task; coder: Chat | undefined }) {
+function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean }) {
   const { model } = s;
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const other = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
+  const compared = foldLine(t.unheard, model, t.status === 'open' && !t.merged && hasLead);
   const [use, progress] = [useText(model, t.id), t.status === 'open' ? progressText(model, t.id) : null];
   return (
     <>
@@ -500,6 +522,12 @@ function Where({ s, t, coder }: { s: SideProps; t: Task; coder: Chat | undefined
             <>
               <dt>Open pull requests</dt>
               <dd>{lookedLine(t.meanwhile)}</dd>
+            </>
+          )}
+          {compared && (
+            <>
+              <dt>Reports compared</dt>
+              <dd>{compared}</dd>
             </>
           )}
           {use && (

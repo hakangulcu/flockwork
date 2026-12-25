@@ -8,16 +8,20 @@ import { canHave, focusBack, keysInto } from '../focus';
 import { shutMenus } from '../escape';
 import { NEXT } from '../state/pages';
 import { openedByHim } from '../state/opened';
-import { back, begin, further, instead, nowIn, shownOf, still, type Path } from './path';
+import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit, type Path } from './path';
 import { isThere, keyOf, nowOf, type Thing } from './thing';
 
 export const SIDE = 700; // 80 columns of a terminal, or a good line of text
+export const HEARD = 420; // who heard a sentence: a list and a field, so that the map keeps its room
 const PAGE = 320; // beside it, so much of the page stays in sight
 
 export const sideRoom = (window: number): Limits => {
   const min = Math.min(SIDE, window);
   return { min, max: Math.max(min, window - PAGE) };
 };
+
+// What he comes to by a press, not what stands there again after a restart.
+const pressed = (t: Thing | null) => (t?.kind === 'chat' || t?.kind === 'task') && openedByHim(t.id);
 
 const NONE: Path = [];
 const NOWHERE: Record<string, Path> = {};
@@ -68,8 +72,11 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     if (off && gone) setLost(page);
     if (!left.length) setWhole(false);
   }, [there, kept, gone, off, page, setPaths, setWhole]);
-  const now = useRef({ path, page });
-  now.current = { path, page };
+  // Who heard a sentence stands beside the map, which is the answer: so do the chats that he opens from there.
+  const heard = path.findLast((t): t is Extract<Thing, { kind: 'heard' }> => t.kind === 'heard') ?? null;
+  const all = whole && !!thing && !heard;
+  const now = useRef({ path, page, whole: all, off });
+  now.current = { path, page, whole: all, off };
   const card = useRef(toCard);
   card.current = toCard;
   const keys = useRef<Element | null>(null); // what he pressed on the page
@@ -97,7 +104,7 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const open = useCallback(
     (t: Thing, after?: () => void) => {
       had.current = null; // he goes on with what he pressed
-      if (t.kind === 'chat') openedByHim(t.id);
+      pressed(t);
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
       go(begin(now.current.path, t));
@@ -107,8 +114,8 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   );
   const onGo = useCallback(
     (t: Thing) => {
-      if (t.kind === 'chat') openedByHim(t.id);
-      go(further(now.current.path, t));
+      pressed(t);
+      go(t.kind === 'heard' ? asked(now.current.path, t) : further(now.current.path, t));
     },
     [go],
   );
@@ -117,12 +124,15 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // The same thing, on another page.
   const carry = useCallback(
     (t: Thing, to: string) => {
+      pressed(t);
       go([t], to);
       setWhole(false);
       setAway(false);
     },
     [go, setWhole, setAway],
   );
+  // He asks who heard a line of it, and the answer stands on another page: here the chat stays, at that line.
+  const pin = useCallback((t: Extract<Thing, { kind: 'heard' }>) => go(back(asked(now.current.path, t))), [go]);
   // Nothing is open on that page.
   const clear = useCallback(
     (on: string) => {
@@ -131,12 +141,21 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     },
     [go, setWhole],
   );
-  // One step: out of the whole window, then to the one before, then out.
+  // One step: out of the whole window, then to the one before, then out. Hidden, while the map is lit: out of that.
   const onBack = useCallback(() => {
-    if (whole) setWhole(false);
-    else if (now.current.path.length > 1) go(back(now.current.path));
-    else onShut();
-  }, [whole, setWhole, go, onShut]);
+    const next = now.current.off ? unlit(now.current.path) : back(now.current.path);
+    const to = shownOf(next);
+    if (now.current.whole) setWhole(false);
+    else if (!to) onShut();
+    else {
+      go(next);
+      if (now.current.off) focusBack(keys.current, () => card.current(to));
+      else pressed(to);
+    }
+  }, [setWhole, go, onShut]);
+
+  // The map could not be drawn: it comes back without the question, also the one that was kept over a restart.
+  const onUnlit = useCallback(() => go(unlit(now.current.path)), [go]);
 
   // Out of sight and back, without a word to anything in it. What is drawn stays drawn: a field, a scrolled list, the screen of a CLI.
   const onHide = useCallback(() => {
@@ -150,14 +169,19 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     focusBack(keys.current, () => was && card.current(was));
   }, [setAway]);
   const [shows, setShows] = useState(0); // how often he showed it again
-  const onShow = useCallback(() => (setAway(false), setShows((n) => n + 1)), [setAway]);
-  // After all that is in it took the keys as it came: a terminal that is only drawn now does, also as he comes back to this page.
+  const onShow = useCallback(() => {
+    setAway(false);
+    setShows((n) => n + 1);
+    pressed(shownOf(now.current.path));
+  }, [setAway]);
+  // After all that is in it took the keys as it came: a terminal that is only drawn now does, also as he comes back to this page,
+  // or out of the lit map to the chat that he asked from.
   const known = !!app;
   useEffect(() => {
     if (off || (!shows && !known)) return;
     keysTo(had.current);
     had.current = null;
-  }, [shows, page, known]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shows, page, known, !heard]); // eslint-disable-line react-hooks/exhaustive-deps
   // Only what he has seen is drawn while it is hidden: after a restart, or on another page, no CLI hears of it before he shows it.
   const met = useRef<string | null>(null);
   const key = thing && keyOf(thing);
@@ -166,9 +190,10 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const drawn = off && !met.current ? null : thing;
   const shown = off ? null : thing;
 
-  const room = sideRoom(window);
-  const width = clampSize(size, SIDE, room);
-  const all = whole && !!thing;
+  const [heardSize, onHeardWidth] = usePanelSize('side:heard');
+  const slim = thing?.kind === 'heard';
+  const room = slim ? { min: Math.min(380, window), max: Math.max(Math.min(380, window), window - PAGE) } : sideRoom(window);
+  const width = slim ? clampSize(heardSize, HEARD, room) : clampSize(size, SIDE, room);
   // thing: also while it is hidden. shown: only what he sees. lost: it was hidden, and is gone.
-  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: path.at(-2) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, clear, onGo, onTurn, onBack, onShut, onWhole: setWhole, onWidth };
+  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onTurn, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
 }

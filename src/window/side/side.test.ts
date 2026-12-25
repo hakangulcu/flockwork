@@ -4,12 +4,13 @@ import { expect, test, vi } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
+import { openedByHim } from '../state/opened';
 import { aroundOf, isSilent, standsOf } from './around';
 import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
-import { back, begin, further, instead, nowIn, shownOf, still } from './path';
+import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
 import { nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 
@@ -36,6 +37,17 @@ test('a press on the page begins the way anew, one inside goes further, and Esc 
   // What is gone meanwhile is no step of the way.
   expect(still(path, (t) => t !== TALK)).toEqual([A, B]);
   expect(back(back(back(path)))).toEqual([]);
+});
+
+test('who heard a sentence stays behind what he opens on its map, and Esc leads back to the chat at that line', () => {
+  const heard = { kind: 'heard', of: { chatId: 'a', seq: 4, text: 'x' } } as const;
+  let path = begin(asked([TALK, A], heard), B);
+  path = begin(path, { kind: 'chat', id: 'c' });
+  const way = [];
+  for (; path.length; path = back(path)) way.push(shownOf(path));
+  expect(way).toEqual([{ kind: 'chat', id: 'c' }, heard, { ...A, seq: 4 }, TALK]);
+  // While the side is hidden he sees no steps: one leads out of the lit map.
+  expect(shownOf(unlit(begin(asked([TALK, A], heard), B)))).toEqual({ ...A, seq: 4 });
 });
 
 test('the words under a name say whom it leads, how its agents stand and with whom it writes, and lead there', () => {
@@ -121,9 +133,9 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   const says = 'It has not started yet. It may ask something first; your message goes in after that.';
   const c = chat('waits', { state: 'starting', runs: 'screen', accountId: 'acc', cwd: '/x', screenWaits: says });
   const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
-  const drawn = () => {
+  const drawn = (x: { field?: true } = {}) => {
     const s = { model: modelOf({ chats: [c], accounts, ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] }), room: [300, 900], width: 460, draft: null, tasks: {} } as unknown as SideProps;
-    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id }, c }));
+    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id, ...x }, c }));
     return { text: html.replace(/ (?:title|aria-label)="[^"]*"/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), face: /aria-pressed="true"[^>]*>(Chat|Terminal)/.exec(html)?.[1] };
   };
   const terminal = drawn();
@@ -131,7 +143,11 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   expect(terminal.text).toContain(`Waits for you here. ${says}`);
   setDraft(composerOf(c.id), 'half a sen');
   const written = drawn();
+  // Opened for words that the app put into its field: that shows, but only while they stand there.
+  openedByHim(c.id);
+  const field = drawn({ field: true });
   setDraft(composerOf(c.id), null);
+  expect([field.face, drawn({ field: true }).face]).toEqual(['Chat', 'Terminal']);
   expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
   expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
   vi.unstubAllGlobals();

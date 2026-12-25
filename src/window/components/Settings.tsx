@@ -462,7 +462,7 @@ function Main(props: SettingsProps) {
           ),
           body: (
             <>
-              <Switches {...p} />
+              <Switches {...p} run={run} />
               <Projects model={model} onGo={onGo} />
             </>
           ),
@@ -645,10 +645,22 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
         project.found
           ? { id: 'found', name: 'An open folder', body: <FoundLines p={project} run={run} onRemove={() => props.onRemoveProject(id)} /> }
           : { id: 'new', name: 'New tasks', body: <ProjectLines p={project} draft={draft} run={run} /> },
-        ...(project.found ? [] : [{ id: 'switches', name: 'Switches', body: <Switches {...p} /> }]),
         ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} run={run} /> }]),
         ...ruleCards(p),
-        ...(tasks.length ? [{ id: 'tasks', name: 'Tasks', body: <Tasks model={model} projectId={id} onGo={onGo} /> }] : []),
+        ...(project.found && !tasks.length
+          ? []
+          : [
+              {
+                id: 'tasks',
+                name: 'Tasks',
+                body: (
+                  <>
+                    {!project.found && <Switches {...p} run={run} />}
+                    {tasks.length > 0 && <Tasks model={model} projectId={id} onGo={onGo} />}
+                  </>
+                ),
+              },
+            ]),
       ]}
       foot={
         !project.found && (

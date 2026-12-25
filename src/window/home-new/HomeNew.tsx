@@ -16,6 +16,7 @@ import { answersTo, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
+import { MostReady } from '../switches/ways';
 import { useDraft } from '../state/drafts';
 import { OPENED, openedOnHome, openTerminal } from '../state/opened';
 import { write } from '../state/sizes';
@@ -376,7 +377,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           </svg>
           <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
             <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
-            {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
+            {empty ? <p>What should be done first?</p> : home.lines.map((l, i) => <p key={l}>{l}{!i && <MostReady />}</p>)}
             {home.night && (
               <p>
                 {home.night}{' '}

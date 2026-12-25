@@ -12,6 +12,8 @@ import { flushSync } from 'react-dom';
 import { events, type MapState } from '../../../../shared/map-data';
 import { isStray, type PressAt } from '../../../allowGuard';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
+import { IconButton } from '../../../components/parts';
+import { literal } from '../../../literal';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
 import { isLate, isLong, useInFront, useLooks, type Looked } from '../../../state/looks';
@@ -20,16 +22,19 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, forHim, goTo, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
+import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
+import { litBy } from './heard';
 import { half } from './paths';
 import { recountRows } from './rows';
 import { font, forget } from './text';
 import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { ToSwitches } from '../../../switches/ways';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -43,6 +48,8 @@ export interface WingsProps {
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
+  heard?: OnMap | null; // the answer to "Who heard this?": they are lit, the rest steps back
+  litWithout?: { by: string; onBack(): void; onShow(): void } | null; // so while the answer itself is out of sight: which words, the way out, and the way to it
   onOpen(what: Thing): void;
   onBlank(): void; // the empty ground was pressed
   onBeyond?(chat: Id): void; // a chat of another project was pressed
@@ -64,6 +71,7 @@ export interface WingsHandle {
   show(id: Id): void; // brings a chat or an agent into view
   stay(): void; // he goes on looking where he looks, while the chats go elsewhere
   focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
+  point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
   model(): Model;
   draw(): void; // something in the model is another one now
 }
@@ -99,6 +107,7 @@ function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
 function idOf(t: Thing | null): string | null {
   if (!t) return null;
   if (t.kind === 'chat') return t.id;
+  if (t.kind === 'heard') return null;
   if (t.kind === 'agent') return t.agentId;
   if (t.kind === 'talk') return t.a < t.b ? `${t.a}|${t.b}` : `${t.b}|${t.a}`;
   if (t.kind === 'pair') return BUNCH + PAIR + t.id;
@@ -133,7 +142,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 }
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -208,7 +217,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
       const inHand = m.hand.has(id);
       const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
-      const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near * c.inside; // what he holds lies over it
+      const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, m.heard ? 'dim-heard' : 'dim') : c.vis) * m.near * c.inside; // what he holds lies over it
       const other = isOther(c, box);
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
@@ -327,19 +336,19 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { ...here, offline, keeps, arranged }, now);
+    sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged }, now);
     if (were > m.chats.length) m.seen = null;
-    m.joined = joinedTo(m, m.sel);
+    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && opens(m)))) settle(m);
     drawAgain();
     wake();
-  }, [here, offline, keeps, arranged, wake]);
+  }, [here, offline, keeps, heard?.keeps, arranged, wake]);
   useLayoutEffect(take, [take]);
   // It opens anew only when something would stand elsewhere then: else zoom and place stay too.
   const anew = () => {
-    if (!offline && isPast(model.current!, { ...here, offline, keeps, arranged }, Date.now())) onAnew(project);
+    if (!offline && !model.current!.heard && isPast(model.current!, { ...here, offline, keeps, arranged }, Date.now())) onAnew(project);
   };
   // Out of sight nothing moves under him, so there it does not matter whether somebody asks.
   useLooks(looked, shows, () => {
@@ -451,12 +460,24 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       m.seen = null;
       if (m.alive) recountRows(m); // before it unfolds: who stands in its list never shows beside it
     }
-    m.joined = joinedTo(m, sel);
-    if (!sel) unreveal(m);
-    else if (sideWidth) show(m, sel, sideWidth);
-    if (sideWidth) m.fills = true;
+    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, sel);
+    const asks = opened?.kind === 'heard';
+    if (asks || !sideWidth) m.room = sideWidth; // out of sight it leaves all of the window to them
+    if (sel && sideWidth) show(m, sel, sideWidth);
+    else if (!sel && !(asks && !m.heard)) unreveal(m); // until there is an answer the map stays as it is
+    if (sideWidth && !asks) m.fills = true;
     wake();
-  }, [sel, stands, sideWidth, wake]);
+  }, [sel, stands, sideWidth, opened?.kind === 'heard', wake]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Who heard the sentence that he asked about: all of them in sight, in what the answer leaves free; and back to where he looked.
+  useLayoutEffect(() => {
+    const m = model.current!;
+    if (heard && !m.heard) light(m, heard);
+    else if (heard) m.heard = heard;
+    else unlight(m);
+    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, m.sel);
+    wake();
+  }, [heard, wake]);
 
   useEffect(() => {
     const el = canvas.current!;
@@ -646,6 +667,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         ask({ id });
         wake();
       },
+      point: (id: Id | null) => act((m) => (m.points = id)),
       model: () => model.current!,
       draw: wake,
       names: () => {
@@ -710,6 +732,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
                 {say.silent}
               </button>
             )}
+            <ToSwitches project={project} />
             <LastOut m={m} onOpen={open} />
             {!offers && more}
             {m.farMore > 0 && onMessages && (
@@ -719,11 +742,19 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             )}
           </p>
         )}
+        {litWithout && (
+          <div className="wings-lit">
+            <IconButton icon="back" label="Back" title="Back (Esc)" onClick={litWithout.onBack} />
+            <button className="c-link" title="Show the side (⇧⌘B)" onClick={litWithout.onShow}>
+              Who heard “{literal(litWithout.by)}”?
+            </button>
+          </div>
+        )}
       </div>
       <div className="wings-tools">
         {edges.map(({ edge, n }) => (
           <button key={edge} className="wings-edge" data-edge={edge} onClick={() => tools.slide(edge)}>
-            {plural(n, 'chat')} {edge === 'left' || edge === 'right' ? `to the ${edge}` : edge}
+            {heard ? `${n} of them` : plural(n, 'chat')} {edge === 'left' || edge === 'right' ? `to the ${edge}` : edge}
           </button>
         ))}
         {moreTools}

@@ -50,6 +50,7 @@ export interface DemoData {
   older: Message[]; // what get_messages returns: the messages the snapshot left out
   existing: Record<Id, ExistingChat[]>; // what list_existing_chats returns, per account
   lookedAt?: string; // when its user last looked
+  looksMs?: number; // who_heard has read only some of the chats at first, and all of them after so long (heard-day.ts)
   ready?: Id[]; // the only tasks with work to merge; missing: every one has some
   pulls?: Record<Id, PullSaid>; // what GitHub says of the pull requests of tasks (pull-day.ts)
   keeps?: Record<Id, FinishBlocker>; // what Finish finds in a task that would be lost (both-day.ts)

@@ -4,7 +4,8 @@ import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { isBare, isCut, isWhole, rests, those, type Edge } from './edge';
-import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
+import type { OnMap } from '../../../heard';
+import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, HEAD, isPair } from '../hands/places';
 import { lookAtNames, newNames } from './names';
@@ -139,20 +140,21 @@ function withoutGaps(m: Model, most: Gaps): Look | null {
 }
 
 // spare: px below it that have to be free too.
+const freeOf = (m: Model): number => m.VW - (m.heard ? m.room : 0);
 export function fitted(m: Model, spare = 0): Look {
   const b = bounds(m);
   b[3] += spare;
   const s = m.seen;
   const [x0, y0, x1, y1] = (m.seen = s ? [Math.min(s[0], b[0]), Math.min(s[1], b[1]), Math.max(s[2], b[2]), Math.max(s[3], b[3])] : b);
   const pad = mix(m, 22, 44);
-  const w = m.VW - 2 * pad;
+  const w = freeOf(m) - 2 * pad;
   const below = (top: number): Look => {
     const h = m.VH - top - 60;
     const k = clamp(Math.min(w / (x1 - x0), h / (y1 - y0)), LEAST, 1.12);
     return [k, pad + (w - (x0 + x1) * k) / 2, top + (h - (y0 + y1) * k) / 2];
   };
   const a = below(26);
-  const free = (f: Look) => m.VW - pad - (x1 * f[0] + f[1]);
+  const free = (f: Look) => freeOf(m) - pad - (x1 * f[0] + f[1]);
   const even = (f: Look): Look => {
     if (m.level) f[1] += Math.min(16, Math.max(0, free(f)) * 0.35);
     return f;
@@ -217,7 +219,7 @@ export const anew = (m: Model) => {
 // Height is what is missing, and not width.
 const isTall = (m: Model): boolean => {
   const [x0, y0, x1, y1] = m.seen ?? bounds(m);
-  return (m.VH - 86) / (y1 - y0) < (m.VW - 2 * mix(m, 22, 44)) / (x1 - x0);
+  return (m.VH - 86) / (y1 - y0) < (freeOf(m) - 2 * mix(m, 22, 44)) / (x1 - x0);
 };
 // How large it is when all of it is in the window.
 const measured = (m: Model, lay: () => void): number => {
@@ -247,7 +249,7 @@ function cutIt(m: Model, lay: () => void): void {
       lay();
       const [x0, y0, x1, y1] = bounds(m);
       const high = (y1 - y0) * cutSize(m) <= m.VH - m.top.bottom - ROOF - FOOT;
-      if (!ok((x1 - x0) * cutSize(m) <= m.VW - 2 * EDGE, high)) continue;
+      if (!ok((x1 - x0) * cutSize(m) <= freeOf(m) - 2 * EDGE, high)) continue;
       if (!high && !m.tight) {
         m.tight = true;
         lay();
@@ -266,7 +268,7 @@ export function settle(m: Model, soft = false): void {
   const { byName } = m;
   m.byName = null;
   for (const c of m.chats) c.kept = 0;
-  if (!soft) m.lettering = null;
+  if (!soft) (m.before ?? m).lettering = null;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   m.rows = -1; // its size is chosen without the list and the counts
@@ -303,6 +305,9 @@ export function settle(m: Model, soft = false): void {
   countRows(m, from);
   if (byName && m.cut) {
     m.byName = byName; // another window: he goes on looking at all of it
+    layout(m);
+  } else if (m.heard && m.cut) {
+    m.byName = newNames(); // all who heard it, also on a map that is lit as it opens
     layout(m);
   }
   m.aim = null;
@@ -368,6 +373,10 @@ export function hasButtons(m: Model, c: Chat, high: number, more = 0, fresh = fa
 // One step. Says true while it moves.
 export function look(m: Model): boolean {
   m.swift = Math.max(0, m.swift - m.dt);
+  if (m.returns) {
+    m.moving = true;
+    if ((m.returns.in -= m.dt) <= 0) [m.returns] = [null, Object.assign(m, m.returns.to)];
+  }
   if (!m.held && (m.rowsOf !== m.unfolded || (m.recount && m.auto))) recountRows(m);
   if (m.loose > 0) {
     // A row went, or all is shown in another way: what was in sight before does not hold the map.
@@ -415,7 +424,7 @@ export function byHand(m: Model): void {
   if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = m.fills = false;
-  m.aim = m.back = m.answered = null;
+  m.aim = m.back = m.answered = m.returns = null;
   m.still = 0;
 }
 // It is moved for him, not by him: it ends at the edge as it did before.
@@ -487,6 +496,7 @@ export function goTo(m: Model, x: number, y: number): void {
 }
 // All of it: as it is when it can be read, else by names, and from there back.
 export function fit(m: Model): void {
+  if (m.heard) return anewOf(m);
   if (m.byName && (m.auto || !canRead(m))) {
     turn(m); // back to what he saw, as it was
     [m.byName, m.auto] = [null, true];
@@ -501,6 +511,43 @@ function allOf(m: Model): void {
   }
   if (m.cut) toNames(m);
 }
+
+// Who heard a sentence (m.heard): all of the map beside the answer, as it opens and with Fit.
+function anewOf(m: Model): void {
+  m.auto = false;
+  allOf(m);
+}
+const LOOKS = ['auto', 'chosen', 'byName', 'back', 'k', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills', 'laid', 'rooms', 'stood'] as const satisfies readonly (keyof Before)[];
+// The answer came: so he looked at the map before it.
+export function light(m: Model, heard: OnMap): void {
+  const [k, tx, ty] = (m.returns && m.aim) ?? [m.k, m.tx, m.ty]; // on his way back from the last one
+  m.before ??= { ...(Object.fromEntries(LOOKS.map((x) => [x, m[x]])) as unknown as Before), ...m.returns?.to, k, tx, ty, step: { ...(m.returns?.to ?? m).step }, kept: new Map(m.chats.map((c) => [c.id, c.kept])), unseen: !viewOf(m).lettering, lettering: null };
+  m.returns = null;
+  m.heard = heard;
+  anewOf(m);
+}
+// It went: the map is where it was, and as large, in the same view.
+export function unlight(m: Model): void {
+  const was = m.before;
+  [m.heard, m.points, m.before] = [null, null, null];
+  if (!was) return;
+  const { k, tx, ty, KF, auto, seen, step, kept, unseen, lettering: _, ...look } = was;
+  const { laid, rooms, stood } = look;
+  if (unseen) {
+    // It was lit from its first picture on: now it opens, with the chat that stands at the side in sight.
+    Object.assign(m, look, { auto: true, seen, step });
+    [m.byName, m.answered, m.low] = [null, null, 0];
+    return settle(m, true);
+  }
+  for (const c of m.chats) c.kept = kept.get(c.id) ?? 0;
+  setScale(m, KF);
+  Object.assign(m, look, { auto: false, aim: [k, tx, ty] });
+  [m.shows, m.answered, m.low] = [null, null, 0];
+  [m.still, m.swift, m.moving] = [0, 0.9, true];
+  // How far the map reaches, and who had to make room, is measured again when all stand in their places.
+  m.returns = { in: RETURNS, to: { auto, seen, step, laid, rooms, stood } };
+}
+const RETURNS = 1.6; // seconds
 
 // The map only moves for the side when what was pressed would lie under it. It may move itself while it unfolds, or be off its
 // way in a window of another size: so look() asks until it stands. covered: px at the right.

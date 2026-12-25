@@ -41,7 +41,9 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 
 ![Home: the chat Running coach asks what the plan should do after a missed run, with three answers to choose from; beside it three new results and what is at work, each with how many of its agents finished](docs/flock-home.png)
 
-**A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app. The task then shows its checks, reviews and comments, and you choose which of the failed checks and comments the implementer gets. While its implementer still works it already says who else changes the same files on GitHub, and whether that would conflict.
+**A task** has its own branch and worktree, and one chat that writes its code. The others plan, read and review. The task says what came out, what was checked and what went wrong, and it says so when not all tests were run. You press **Merge**, or **Push** and then open its pull request on GitHub, all in the app. The task then shows its checks, reviews and comments, and you choose which of the failed checks and comments the implementer gets. While its implementer still works it already says who else changes the same files on GitHub, and whether that would conflict. And beside **Merge** you read, in the agent's own words, what an agent warned of and nobody seems to have told you; it can miss things.
+
+**Switches** put the ready tasks of a project together in one running product before anything is merged: each task has a switch, you look at the product in your browser, and one press merges what is on ([how it works](docs/chats-and-tasks.md#tasks-and-git)).
 
 ![The task Add dark mode, open over Home: what you asked, who works on it, the tests that passed, and Merge into main](docs/look-task.png)
 
@@ -85,6 +87,7 @@ To update: `git pull && npm install && npm run open`. It builds the app, opens i
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
 - **Build both, then choose**: a chat asks "A or B?" and you do not know. It builds the one, and a copy of it builds the other in a second task. You look at the two side by side and keep one.
 - **Search** (`⌘K`) finds chats, agents, tasks and any word in them.
+- **Who heard this?**, on any sentence, shows on the map which chats have it and by which way it came. You correct it once for all of them.
 
 ## What it does not do
 

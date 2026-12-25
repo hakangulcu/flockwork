@@ -9,6 +9,7 @@ import { CHANNELS } from './bridge.js';
 const w = vi.hoisted(() => ({ electron: {} as Record<string, unknown>, engine: {} as object }));
 vi.mock('electron', () => new Proxy({} as Record<string, unknown>, { get: (_, k) => w.electron[k as string], has: () => true }));
 vi.mock('./engine.js', () => ({ launchEngine: () => w.engine }));
+vi.mock('./product.js', () => ({ placeOf: async (_: unknown, id: unknown, what: unknown) => `${what} of ${id}, as the engine says` }));
 // The compiled engine that main.ts looks for beside itself.
 vi.mock('node:fs', async (real) => {
   const fs = await real<typeof import('node:fs')>();
@@ -32,6 +33,7 @@ const stop = vi.fn();
 const question = vi.fn();
 const exit = vi.fn();
 const browser = vi.fn();
+const finder = vi.fn();
 const awake: string[] = [];
 
 beforeEach(async () => {
@@ -51,6 +53,7 @@ beforeEach(async () => {
   page = emitter({ session: { flushStorageData() {} }, send() {}, reload() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
   answers = new Map();
   browser.mockReset().mockResolvedValue(undefined);
+  finder.mockReset();
   front = [];
   const ipcMain = emitter({ handle: (channel: string, f: () => unknown) => void answers.set(channel, f) });
   w.electron = {
@@ -72,7 +75,7 @@ beforeEach(async () => {
     },
     Notification: { isSupported: () => false },
     dialog: { showMessageBox: question },
-    shell: { openExternal: browser },
+    shell: { openExternal: browser, showItemInFolder: finder },
     nativeTheme: { shouldUseDarkColors: false },
     systemPreferences: { getUserDefault: () => false },
     screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1800, height: 1100 } }], getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1800, height: 1100 } }) },
@@ -150,6 +153,14 @@ it('of the pages outside the app only the two official ones open, each by its na
   await open('claude');
   await open('antigravity');
   expect(browser.mock.calls.map(([url]) => new URL(url as string).origin)).toEqual(['https://code.claude.com', 'https://antigravity.google']);
+});
+
+it('of the product that runs it opens what the engine says, and only shows its folder', async () => {
+  const open = async (what: unknown, sender: object = page) => answers.get(CHANNELS.openProduct)!({ sender }, 'p1', what);
+  await expect(open('address', {})).rejects.toThrow('Unknown sender');
+  await open('address');
+  await open('folder');
+  expect([browser.mock.calls, finder.mock.calls]).toEqual([[['address of p1, as the engine says']], [['folder of p1, as the engine says']]]);
 });
 
 it('only the page itself makes the window small and sets the pin, and the whole one is never in front', () => {

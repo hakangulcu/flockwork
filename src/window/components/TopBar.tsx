@@ -10,7 +10,7 @@ import './topbar.css';
 import { projectItems } from '../calm/find/ThingMenus';
 import { nightLine } from '../night';
 
-export type Page = 'home' | 'map';
+export type Page = 'home' | 'map' | 'switches';
 
 export interface ProjectTab {
   id: Id;
@@ -59,6 +59,8 @@ export function TopBar(props: {
   onNewProject(): void;
   onProjectSettings(id: Id): void;
   onRecord(id: Id): void;
+  onSwitches(id: Id): void;
+  switches(id: Id): boolean; // on in that project
   onNewChatIn?(id: Id): void;
   onRemoveProject?(id: Id): void;
   list?: boolean; // the list of all chats shows

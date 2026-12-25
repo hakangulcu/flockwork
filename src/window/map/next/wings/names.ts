@@ -31,7 +31,7 @@ export const nameOf = (m: Model, c: Chat): string[] => {
   if (c.builds) return [wrapAt(m, c.name.replace(/ · [^·]*$/, ''), 13, 600, room, 1)[0]!, ...buildsIn(m, c, 13, 600, room, wrapAt)]; // else both of the two would read the same
   return nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, room, 2));
 };
-export const wordsHigh = (m: Model, c: Chat): number => nameOf(m, c).length * LINE + (wordOf(c) ? WORD : 0);
+export const wordsHigh = (m: Model, c: Chat): number => nameOf(m, c).length * LINE + (wordOf(c) || m.heard?.chats.has(c.id) ? WORD : 0);
 
 // Where each stands in the size of reading. Asked again when somebody came or went, or he moved something.
 function readAt(m: Model): void {
@@ -129,9 +129,22 @@ export function layNames(m: Model): void {
 export function lookAtNames(m: Model): Look {
   const [x0, y0, x1, y1] = m.byName!.box;
   const top = m.top.bottom + ABOVE;
-  const [w, h] = [m.VW - 2 * SIDE, m.VH - top - BELOW];
+  const [w, h] = [m.VW - (m.heard ? m.room : 0) - 2 * SIDE, m.VH - top - BELOW];
   const k = clamp(Math.min(w / (x1 - x0), h / (y1 - y0)), 0.93 * NAMES, 1.2 * NAMES);
   m.byName!.over = (x1 - x0) * k > w + 1 || (y1 - y0) * k > h + 1;
+  // Who heard a sentence: all of them if they fit, else the one to whom it was said, in the middle.
+  if (m.heard) {
+    const all = m.chats.filter((c) => m.heard!.chats.has(c.id));
+    const first = all.filter((c) => c.id === m.heard!.first);
+    const H = half(m);
+    const box = (l: readonly Chat[]) => [Math.min(...l.map((c) => c.X)) - H, Math.min(...l.map((c) => c.Y - c.U)), Math.max(...l.map((c) => c.X)) + H, Math.max(...l.map((c) => c.Y + c.D))] as const;
+    if (all.length && m.byName!.over) {
+      let [a0, b0, a1, b1] = box(all);
+      if (first.length && ((b1 - b0) * k > h || (a1 - a0) * k > w)) [a0, b0, a1, b1] = box(first);
+      const mid = (lo: number, hi: number, c0: number, c1: number, from: number, long: number) => ((hi - lo) * k <= long + 1 ? from + (long - (lo + hi) * k) / 2 : clamp(from + (long - (c0 + c1) * k) / 2, from + long - hi * k, from - lo * k));
+      return [k, mid(x0, x1, a0, a1, SIDE, w), mid(y0, y1, b0, b1, top, h)];
+    }
+  }
   const [c] = askers(m);
   const put = (lo: number, hi: number, end: number, from: number, long: number) => ((hi - lo) * k <= long + 1 ? from + (long - (lo + hi) * k) / 2 : Math.min(from - lo * k, from + long - end * k));
   return [k, put(x0, x1, c ? c.X + half(m) : x0, SIDE, w), put(y0, y1, c ? c.Y + c.D : y0, top, h)];
