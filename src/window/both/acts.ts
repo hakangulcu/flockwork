@@ -17,5 +17,6 @@ export interface BothDoes {
   go(x: Goes, inSight: () => boolean): Promise<boolean>;
   // What Finish says of the other one. null: nobody knows, and a message says why.
   keep(taskId: Id, how?: Keeps): Promise<FinishResult | null>;
+  see(taskId: Id): void; // on the page of Switches
 }
-export const BothDoing = createContext<BothDoes>({ go: async () => false, keep: async () => null });
+export const BothDoing = createContext<BothDoes>({ go: async () => false, keep: async () => null, see: () => {} });

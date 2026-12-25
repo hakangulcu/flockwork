@@ -1,11 +1,12 @@
 // A question with two answers that the user cannot choose between yet, and the two tasks that came of it (?both=<name>): before the
 // press, each reason why it cannot be done, each step while it is made, and the pair afterwards. &on=<what is open at the right>.
 // &led=0: nobody leads the chat that asked. Every name and word here is made up.
-import type { BothWhy, Chat, ChatAgent, ChatBoth, EngineEvent, FileDiff, FinishBlocker, Id, IsoTime, MergeState, Message, Project, Task, TaskPair, TranscriptItem, UserQuestion } from '../../shared/protocol';
+import type { BothWhy, Chat, ChatAgent, ChatBoth, EngineEvent, FileDiff, FinishBlocker, Id, IsoTime, MergeState, Message, MixState, Project, Task, TaskPair, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { answerName, toldTwin } from '../../shared/both';
 import { heard } from '../../shared/says';
 import type { Thing } from '../side/thing';
 import type { DemoData } from './data';
+import { OFF, demoMix } from './mix';
 
 const MIN = 60_000;
 export const QUESTION = 'both-q';
@@ -55,8 +56,8 @@ export const WHY: Record<BothWhy, string> = {
   rules: "Your company's rules do not allow this model.",
 };
 // Afterwards: how each of the two stands. work: both at work; half: the first is done; rest: both are; bad: the first failed; again: the second asks;
-// turkish: both are done, with long names; loses: the second holds work that is nowhere else.
-export const PAIRS = ['work', 'half', 'rest', 'bad', 'again', 'turkish', 'loses'] as const;
+// more: other tasks are ready beside them; turkish: both are done, with long names; loses: the second holds work that is nowhere else.
+export const PAIRS = ['work', 'half', 'rest', 'bad', 'again', 'more', 'turkish', 'loses'] as const;
 export const BOTH_DAYS = [...Object.keys(BEFORE), ...Object.keys(WHY), ...PAIRS];
 
 type Line = [min: number, item: TranscriptItem];
@@ -149,6 +150,7 @@ export function withBothDay(data: DemoData, which: string, now = Date.now(), { l
     chat('b-dead', 'Find dead code', 'acc-work', { agents, createdAt: ago(12), ...doing('Reading the reports of its agents') }, [[12, orders('Find code that nobody uses.')], [2, says('Three of eight parts are read.')]]),
     chat('b-slow', 'Arama sayfası neden yavaş', 'acc-personal', { createdAt: ago(200) }, [[200, orders('Arama sayfası pazartesiden beri yavaş. Nedenini bul.')], [96, says('Sayfa her satır için veritabanına bir kez soruyordu. Şimdi bir kez soruyor: 310 ms yerine 40 ms.')], [96, over]]),
   ];
+  const others = which === 'more' ? (['Dark mode', 'Related products'] as const).map((name, i) => ({ id: `b-more${i}`, name, chat: chat(`b-more${i}-code`, 'Implementer', 'acc-work', { taskId: `b-more${i}`, isCoder: true, createdAt: ago(300) }, [[300, orders(i ? 'Show four related products below each product.' : 'Follow the light or dark setting of the Mac.')], [250 - i, says('It is done, and every test passes.')], [250 - i, over]]) })) : [];
   const task = (id: Id, name: string, cwd: string, coder: Id, pair?: TaskPair): Task => {
     const branch = `task/${cwd.split('/').at(-1)}`;
     return { id, projectId: project.id, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch, codeBranch: branch, codeWorktreePath: cwd, coderChatId: coder, suggestedBy: null, reason: null, log: [{ at: ago(asked + 30), level: 'info', text: `Made the worktree at ${cwd} on ${branch}.` }], createdAt: ago(pair?.made ? asked : asked + 40), ...(pair ? { pair } : {}) };
@@ -158,15 +160,21 @@ export function withBothDay(data: DemoData, which: string, now = Date.now(), { l
   pairOne.changed = { files: [file('src/cart/CartDialog.tsx', 118, 0), file('src/cart/useCart.ts', 6, 1), file('src/header/Header.tsx', 9, 2), file('test/cart-dialog.test.tsx', 64, 0)] };
   pairTwo.changed = { files: [file('src/cart/CartPanel.tsx', 141, 0), file('src/checkout/Checkout.tsx', 12, 8), file('src/header/Header.tsx', 31, 24), file('src/header/header.css', 40, 31), file('src/layout/Page.tsx', 18, 9), file('src/product/ProductPage.tsx', 7, 5), file('src/search/Results.tsx', 7, 5), file('test/cart-panel.test.tsx', 71, 0), file('test/header.test.tsx', 6, 6)] };
   const name = turkish ? 'Sepet başlıktan açılsın' : 'Cart from the header';
-  const tasks = [task('b-cart', name, first, one.id, two ? pairOne : undefined), ...(two ? [task('b-cart2', `${name}: ${answerName(options[1]!.label)}`, second, twin.id, pairTwo)] : []), task('b-ref', 'Refunds over two cards', folder('refunds'), 'b-refunds2')];
+  const tasks = [task('b-cart', name, first, one.id, two ? pairOne : undefined), ...(two ? [task('b-cart2', `${name}: ${answerName(options[1]!.label)}`, second, twin.id, pairTwo)] : []), task('b-ref', 'Refunds over two cards', folder('refunds'), 'b-refunds2'), ...others.map((o) => task(o.id, o.name, folder(o.id), o.chat.id))];
+  // Nothing is on yet, and none of them conflicts with another one.
+  const mixOf = (all: Task[]): MixState => {
+    const atWork = (t: Task) => (t.id === 'b-ref' || (t.id === 'b-cart' && which === 'work') || (t.id === 'b-cart2' && twin.state !== 'idle') ? '"Implementer" is still at work' : null);
+    const mixed = demoMix(project.id, all, ago(0));
+    return { ...mixed, folder: null, commit: null, baseAt: null, changed: [], setup: null, ran: false, run: OFF, tasks: all.map((t) => ({ taskId: t.id, on: false, is: atWork(t) ? 'not_ready' : 'ready', waits: atWork(t), files: [], commit: null, newer: null, unfit: null })) };
+  };
   const blocked: Partial<MergeState> = { step: 'blocked', blocker: { text: '"Implementer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } };
   const message = (id: Id, to: Id, text: string, min: number): Message => ({ id, from: 'user', to, kind: 'user', text, replyTo: null, status: 'delivered', reason: null, at: ago(min) });
   const messages = [message('b-m1', led ? 'b-lead' : 'b-one', order, asked + 40), ...(two ? [message('b-m2', 'b-two', answerName(options[1]!.label), asked)] : [])];
-  const state = { ...snap.state, projects: [project, bot], tasks, chats: [...(led ? [lead] : []), one, ...(two ? [twin] : []), ...beside], messages, messagesHidden: 0, pairs: [], removedChats: [], sameWork: undefined, mixes: undefined, rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const state = { ...snap.state, projects: [project, bot], tasks, chats: [...(led ? [lead] : []), one, ...(two ? [twin] : []), ...beside, ...others.map((o) => o.chat)], messages, messagesHidden: 0, pairs: [], removedChats: [], sameWork: undefined, mixes: two ? [mixOf(tasks)] : undefined, rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   const lost: FinishBlocker = { text: 'the worktree has uncommitted changes (2)', items: ['src/header/header.css', 'test/cart-panel.test.tsx'], fix: 'Commit them, or ask the implementer to; delete what nobody needs.' };
   return {
     ...{ ...data, events: [{ type: 'snapshot', state }, ...lines], live: [[]], older: [], tick: undefined, lookedAt: ago(two ? 230 : 30) },
-    merges: { 'b-cart': works || !two || which === 'bad' ? blocked : { step: 'ready', commits: 4 }, 'b-cart2': twin.state === 'idle' ? { step: 'ready', commits: 5 } : blocked, 'b-ref': blocked },
+    merges: { 'b-cart': works || !two || which === 'bad' ? blocked : { step: 'ready', commits: 4 }, 'b-cart2': twin.state === 'idle' ? { step: 'ready', commits: 5 } : blocked, 'b-ref': blocked, ...Object.fromEntries(others.map((o) => [o.id, { step: 'ready' as const, commits: 3 }])) },
     ...(which === 'loses' ? { keeps: { 'b-cart2': lost } } : {}),
   };
 }

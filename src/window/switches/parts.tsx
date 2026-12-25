@@ -28,7 +28,7 @@ export const Parts = ({ of, onTo, onOpen }: { of: readonly Part[]; onTo?(id: Id)
         {x.name}
       </button>
     ) : 'open' in x ? (
-      <button key={i} type="button" className="mx-to" title="Opens the task: the words stand there" onClick={() => onOpen?.(x.open)}>
+      <button key={i} type="button" className="mx-to" title={x.keeps ? 'Opens the task: you keep one there' : 'Opens the task: the words stand there'} onClick={() => onOpen?.(x.open)}>
         {x.name}
       </button>
     ) : 'b' in x ? (

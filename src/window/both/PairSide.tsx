@@ -14,12 +14,14 @@ import { useTrail } from '../components/Trail';
 import { useOpenTrail } from '../components/TrailButton';
 import { Long } from '../components/chat';
 import { Button, IconButton } from '../components/parts';
-import { needCards } from '../home';
+import { mergeAsk, needCards } from '../home';
 import { literal } from '../literal';
 import { saysOf } from '../map/scene';
 import type { Model } from '../model';
 import { Body, Frame, Named, type SideProps } from '../side/parts';
 import type { Thing } from '../side/thing';
+import { useMerges } from '../state/merges';
+import { switchesOn } from '../switches/on';
 import { BothDoing, type Keeps } from './acts';
 import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, saidSince, sinceThen, standsOf, whoBuilds, type Stands } from './words';
 import './both.css';
@@ -124,7 +126,8 @@ function useKeep(): Keeping {
 }
 
 // The buttons stand at the left: Merge comes at the right afterwards, never under the pointer.
-function Keep({ model, t, other, keeping, onOver }: { model: Model; t: Half; other: Half; keeping: Keeping; onOver?(id: Id | null): void }) {
+function Keep({ s, t, other, keeping, onOver }: { s: SideProps; t: Half; other: Half; keeping: Keeping; onOver?(id: Id | null): void }) {
+  const { model } = s;
   const its = otherOf(model, other);
   const words = closes(its);
   const { busy, keep } = keeping;
@@ -135,10 +138,26 @@ function Keep({ model, t, other, keeping, onOver }: { model: Model; t: Half; oth
           Keep this one
         </RequestButton>
       </span>
+      <SeeRunning s={s} t={t} />
       <p className="t-quiet literal" role="status">
         {busy === t.id ? closing(its.name) : words}
       </p>
     </>
+  );
+}
+
+// Of one that rests, with all that it changed since the question on its branch: else he would see the product without this answer.
+function SeeRunning({ s: { model, conn }, t }: { s: SideProps; t: Half }) {
+  const { see } = useContext(BothDoing);
+  const project = model.project(t.projectId);
+  const may = !!project?.trusted && !!t.pair.changed?.files.length && switchesOn(model, t.projectId) && standsOf(model.chat(whoBuilds(t))) === 'rests';
+  const asks = useMemo(() => (may ? mergeAsk(model, t) : []), [may, model, t]);
+  const merges = useMerges(conn, asks, may && !model.offline, '');
+  if (!asks.some((a) => ['ready', 'pushed'].includes(merges.get(a.key)?.step ?? ''))) return null;
+  return (
+    <button type="button" className="s-link b-see" title="On the page of Switches" onClick={() => see(t.id)}>
+      See it running
+    </button>
   );
 }
 
@@ -203,7 +222,7 @@ export function KeepFoot({ s, two, t }: { s: SideProps; two: Two; t: Task }) {
   if (keeping.refused) return <Refused key={keeping.refused.result.checkedAt} model={s.model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />;
   return (
     <section className="t-end b-keepfoot">
-      <Keep model={s.model} t={mine} other={other} keeping={keeping} />
+      <Keep s={s} t={mine} other={other} keeping={keeping} />
     </section>
   );
 }
@@ -246,7 +265,7 @@ export function PairSide({ s, thing, two }: { s: SideProps; thing: Thing; two: T
         {keeping.refused ? (
           <Refused key={keeping.refused.result.checkedAt} model={model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />
         ) : (
-          <div className="b-two">{cells((t, no) => <Keep model={model} t={t} other={two[1 - no]!} keeping={keeping} onOver={setOver} />)}</div>
+          <div className="b-two">{cells((t, no) => <Keep s={s} t={t} other={two[1 - no]!} keeping={keeping} onOver={setOver} />)}</div>
         )}
       </div>
     </Frame>

@@ -75,6 +75,7 @@ import { NightDialog } from './components/NightMode';
 import { nightOn, waitsForReset } from './night';
 import { useKept } from './projects/kept';
 import { NEXT } from './state/pages';
+import type { Sees } from './switches/SwitchesPage';
 import { switchOf } from './switches/parts';
 import { switchesOn } from './switches/on';
 import { WaysTo, readyIn, type Ways } from './switches/ways';
@@ -123,7 +124,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [page, setPage] = useSession<Page>('page', 'home', always);
   const [cameFrom, setCameFrom] = useSession<'home' | 'all' | null>('cameFrom', null, always); // what is on the map was opened there: Escape goes back
   const [view, setView] = useSession<string | null>('view', null, always);
-  const [switchesFrom, setSwitchesFrom] = useSession<{ page: Page; view: string | null; cameFrom: 'home' | 'all' | null } | null>('switchesFrom', null, always); // where he was before that page
+  const [switchesFrom, setSwitchesFrom] = useSession<{ page: Page; view: string | null; cameFrom: 'home' | 'all' | null; whole?: boolean } | null>('switchesFrom', null, always); // where he was before that page
   const [sel, setSel] = useSession<string | null>('sel', null, always);
   const [panel, setPanel] = useSession<Panel>('panel', '', always);
   const [full, setFull] = useSession<boolean>('full', false, always); // the chat in the panel shows full size
@@ -540,8 +541,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   // Two answers to one question, both built (both/).
   const kept = useRef(new Set<Id>()); // he pressed Keep there: a message of its own says what became of the two
+  const waysOpen = useRef<(projectId: Id, see?: Sees | null) => void>(() => {});
+  const [sees, setSees] = useState<Sees | null>(null); // the one of two that he goes to see running
   const both = useMemo<BothDoes>(
     () => ({
+      see: (id) => {
+        const t = latest.current?.task(id);
+        if (t?.pair) waysOpen.current(t.projectId, { id, other: t.pair.other });
+      },
       go: async (x, inSight) => {
         try {
           const made = (await run({ type: 'go_both', ...x }, false)) as Task;
@@ -850,14 +857,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     fold(openIds, on);
   };
   // The page of Switches, and back to where he came from.
-  const openSwitches = (projectId: Id) =>
+  const openSwitches = (projectId: Id, see: Sees | null = null) =>
     leaveSettings(() => {
+      setSees(see);
       setTrail(null);
       setSel(null);
       setPanel('');
       setFull(false);
-      if (page !== 'switches') setSwitchesFrom({ page, view, cameFrom });
-      side.clear(`switches ${projectId}`);
+      if (page !== 'switches') setSwitchesFrom({ page, view, cameFrom, ...(see && side.whole ? { whole: true } : {}) });
+      if (!see || page !== 'switches') side.clear(`switches ${projectId}`); // else he looks at the two beside it
       setPage('switches');
       setView(projectId);
     }, 'open Switches');
@@ -866,12 +874,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setPage(to.page);
     setView(to.view);
     setCameFrom(to.cameFrom);
+    if ('whole' in to && to.whole) side.onWhole(true);
   };
   const showsSwitches = page === 'switches' && !!model && switchesOn(model, view);
   useEffect(() => {
     if (model && page === 'switches' && !switchesOn(model, view)) setPage('map'); // they were switched off, or the project is gone
   }, [model, page, view, setPage]);
-  const waysOpen = useRef(openSwitches);
   waysOpen.current = openSwitches;
   const ways = useMemo<Ways | null>(() => model && { model, ready: readyIn(model, merges), at: page === 'switches' ? view : null, open: (id) => waysOpen.current(id) }, [model, merges, page, view]);
   // The task beside the page, with the keys in the field of its Send back, once that is there.
@@ -1938,6 +1946,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   run={run}
                   projectId={shown}
                   covered={side.covers}
+                  sees={sees}
+                  onSees={() => setSees(null)}
                   onOpen={(id) => openThing({ kind: 'task', id })}
                   onBack={sendBack}
                   onMap={() => go(shown)}
