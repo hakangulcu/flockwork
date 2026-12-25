@@ -12,6 +12,7 @@ const CLAUDE_HELP = `Options:
   --allowedTools, --allowed-tools <tools...>
   --append-system-prompt <prompt>
   --bare                  give context by --append-system-prompt[-file]
+  --disable-slash-commands
   --disallowedTools, --disallowed-tools <tools...>
   --effort <level>        (low, medium, high, xhigh, max)
   --fork-session          with --resume
@@ -19,6 +20,7 @@ const CLAUDE_HELP = `Options:
   --input-format <format> (choices: "text", "stream-json")
   --mcp-config <configs...>
   --model <model>
+  --no-chrome
   --no-session-persistence
   --output-format <format>  (choices: "text", "json",
                           "stream-json")
@@ -28,9 +30,12 @@ const CLAUDE_HELP = `Options:
   --replay-user-messages  only with
                           --output-format=stream-json
   -r, --resume [value]
+  --safe-mode
   --session-id <uuid>
   --setting-sources <sources>  (user, project, local).
   --settings <file-or-json>
+  --strict-mcp-config
+  --system-prompt <prompt>
   --tools <tools...>
   --verbose
 

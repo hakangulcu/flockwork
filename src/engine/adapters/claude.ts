@@ -42,7 +42,7 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
+import { UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson, parseLoneAnswer } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, removeDir, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { watchGroup } from './own-group.js';
 import { loadPty } from './pty-screen.js';
@@ -53,6 +53,7 @@ import {
   type ChatProcess,
   type ChatProcessEvent,
   type LimitsRead,
+  type LoneAnswer,
   type PromptImage,
   type StartOptions,
   type TurnUsage,
@@ -296,6 +297,19 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
           return null;
         }
       });
+    },
+
+    async askAlone(account, { model, effort, system, text }, opts): Promise<LoneAnswer> {
+      const command = findCommand();
+      if (!command) return { why: 'cli' };
+      const args = [
+        ...['-p', '--output-format', 'json', '--no-session-persistence', '--model', model, '--effort', effort],
+        ...['--tools', '', '--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--no-chrome', '--system-prompt', system],
+      ];
+      return withEmptyDir((dir) => runCommand(command, [...commandArgs, ...args], { cwd: dir, env: claudeEnv(account, home), timeoutMs: opts?.timeoutMs ?? 120_000, signal: opts?.signal, input: text })).then(
+        (out) => parseLoneAnswer(out),
+        (error: unknown) => parseLoneAnswer(String(error).split(' failed: ').slice(1).join(' failed: '), true),
+      );
     },
 
     async start(wanted) {

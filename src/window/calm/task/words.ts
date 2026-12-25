@@ -122,13 +122,7 @@ export function comesBack(model: Model, m: MergeState): string {
   return `The ${m.way} button comes back by itself when ${one ? 'it is' : 'they are'} done.${hangs ? ` ${nameOf(silent)}: ${hangs.toLowerCase()}. If it hangs, open it and press Stop.` : ''}`;
 }
 
-// Who leads a task: the oldest chat that no other of its chats leads. By age, not by what it does now: what he writes must not
-// change its reader while he writes.
-export function leadOf(chats: readonly Chat[]): Chat | undefined {
-  const its = new Set(chats.map((c) => c.id));
-  const roots = chats.filter((c) => !c.parentId || !its.has(c.parentId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  return roots.find((c) => !c.closedAt) ?? roots[0];
-}
+export { leadOf } from '../../../shared/lead';
 
 // Who goes on with it when he sends it back; null and why, when nobody can take words now.
 export function takerOf(c: Chat | undefined, info: Pick<ChatInfo, 'open' | 'asks'> | null): { to: Chat } | { to: null; why: string } {
