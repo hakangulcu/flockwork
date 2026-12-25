@@ -9,7 +9,7 @@
 .b-row time{flex:none;color:var(--c-ink3);font:var(--c-small);line-height:21px;font-variant-numeric:tabular-nums}
 .b-row.b-row:disabled{opacity:1}.b-row.b-row:disabled :is(b,.b-fork){color:var(--c-off)}
 .b-both[data-is=picks] b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hn-ask .b-row.b-row{margin:0;border-color:var(--c-line);border-radius:var(--c-r-control);padding:10px 14px}.hn-ask .b-row small{min-height:2lh}
+.hn-ask .b-row.b-row{margin:0;border-color:var(--c-line);border-radius:var(--c-r-control);padding:10px 14px}.hn-ask .b-row small{min-height:2lh}.hn-ask [data-is=failed] small{min-height:1lh}
 
 /* choosing two: the answers stay where they are, a box takes the place of the number, and two buttons that of his own answer */
 .b-box{flex:none;display:grid;place-items:center;align-self:flex-start;width:15px;height:15px;margin:3px -3px 0 -3px;border:1.5px solid var(--c-ink3);border-radius:4px}.b-box svg{width:9px;height:9px;color:var(--c-card)}

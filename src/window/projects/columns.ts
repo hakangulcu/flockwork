@@ -4,7 +4,7 @@ import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, t
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { BEHIND, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
-import { buildsOf } from '../both/words';
+import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
 import { countOf, needsHim } from '../counts';
 import { foundPlace, inputText, stepText, wantsTo, type Model } from '../model';
@@ -240,8 +240,8 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
 
 // Of the one that writes the code of one of two (both/).
 const buildsIn = (model: Model, c: Chat): string => {
-  const pair = model.task(c.taskId)?.pair;
-  return pair?.chatId === c.id ? buildsOf(pair) : '';
+  const pair = pairOfWho(model.task(c.taskId), c.id);
+  return pair ? buildsOf(pair) : '';
 };
 const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)); // several tasks stand here, each with its own "Coder"
 

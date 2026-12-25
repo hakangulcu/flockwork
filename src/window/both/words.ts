@@ -1,7 +1,7 @@
 // Two answers to one question, both built: which question offers it and in which words, how each of the two stands, and what
 // stands before the press on Keep. The app says what it knows of each and never which one is better. Pure.
 import { answerName } from '../../shared/both';
-import type { Chat, ChatBoth, FinishBlocker, IsoTime, Task, TaskPair, TrailSummary, UserQuestion } from '../../shared/protocol';
+import type { Chat, ChatBoth, FinishBlocker, Id, IsoTime, Task, TaskPair, TrailSummary, UserQuestion } from '../../shared/protocol';
 import { sentencesIn } from '../../shared/sentence';
 import { atWork, asksHim } from '../../shared/map-data';
 import { literal } from '../literal';
@@ -50,6 +50,7 @@ export interface RowSays {
   whole?: string; // of a title with names that were cut
   bad?: string; // in red before the line
   line: string;
+  cost?: string; // below a line that says something else: it stands before every press that builds
   press: 'go' | 'choose' | null;
   two: readonly [here: string, there: string] | null; // the labels that a press takes, in the order of the question
   shut?: true; // the answers and Skip take no press any more
@@ -85,7 +86,7 @@ export function rowOf(questions: readonly UserQuestion[], { both, writes, setup 
     return { is: 'picks', title: says(cut), whole: says((x) => x), line: two ? WILL : `Both get built, ${LATER}`, press: two && 'go', two };
   }
   const press = many ? 'choose' : 'go';
-  if (both.failed) return { is: 'failed', title, bad: 'Not made, and nothing was answered:', line: inLine(both.failed.says), press, two };
+  if (both.failed) return { is: 'failed', title, bad: 'Not made, and nothing was answered:', line: inLine(both.failed.says), ...(many ? {} : { cost: WILL }), press, two };
   return { is: 'ask', title, line: many ? `You say which two. Both get built, ${LATER}` : WILL, press, two };
 }
 // What a press on the row is about: one that was meant for another state, or for other answers, never counts.
@@ -104,6 +105,10 @@ export function pairOf(model: Pick<Model, 'task'>, t: Task | undefined): [Task &
   return (t.pair.made ? [other, t] : [t, other]) as [Task & { pair: TaskPair }, Task & { pair: TaskPair }];
 }
 export const pairThing = (t: Task & { pair: TaskPair }): Extract<Thing, { kind: 'pair' }> => (t.pair.made ? { kind: 'pair', id: t.pair.other, other: t.id } : { kind: 'pair', id: t.id, other: t.pair.other });
+
+// The one who writes its code now: another chat may have taken over since.
+export const whoBuilds = (t: { coderChatId: Id | null; pair: TaskPair }): Id => t.coderChatId ?? t.pair.chatId;
+export const pairOfWho = (t: Task | undefined, chatId: Id): TaskPair | null => (t?.pair && whoBuilds({ ...t, pair: t.pair }) === chatId ? t.pair : null);
 
 export type Stands = 'asks' | 'failed' | 'works' | 'limit' | 'stopped' | 'rests';
 export function standsOf(c: Chat | undefined): Stands {

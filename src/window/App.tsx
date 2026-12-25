@@ -525,7 +525,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e);
           await new Promise((r) => setTimeout(r, 250)); // the row says it too, once the state is here
-          const now = latest.current?.chat(x.chatId)?.both;
+          const c = latest.current?.chat(x.chatId);
+          const now = c?.state === 'asked_you' ? c.both : undefined;
           if (now?.requestId !== x.requestId) say(literal(why)); // he answered it, or it is gone
           else if (!now.failed || !inSight()) say(`Not made, and nothing was answered: ${literal(now.failed?.says ?? why.replace(/^Not made, and nothing was answered: /, ''))}`);
           return false;
@@ -545,17 +546,18 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }),
     [run, say],
   );
-  // One of the two went by another way while he looked at both: the other one stands there now, and he hears why.
-  const wasBoth = useRef<Extract<Thing, { kind: 'pair' }> | null>(null);
-  const [seenNames, shownThing] = [useRef<Record<Id, string>>({}), side.shown];
+  // One of the two went by another way while he looked at both, or at the one that is left: he hears why Keep is not there any more.
+  const wasTwo = useRef<{ id: Id; name: string }[]>([]);
+  const shownThing = side.shown;
   useEffect(() => {
-    const was = wasBoth.current;
-    wasBoth.current = shownThing?.kind === 'pair' ? shownThing : null;
-    if (shownThing?.kind === 'pair' && latest.current) for (const t of pairOf(latest.current, latest.current.task(shownThing.id)) ?? []) seenNames.current[t.id] = called(t.pair.here);
-    if (!was || shownThing?.kind !== 'task' || !latest.current || latest.current.task(was.id)?.pair || kept.current.has(was.id)) return;
-    const gone = shownThing.id === was.id ? was.other : was.id;
-    say(onlyOne(seenNames.current[gone] ?? 'The other one', latest.current.task(gone)));
-  }, [shownThing, say, seenNames]);
+    if (!model) return;
+    const at = shownThing?.kind === 'pair' || shownThing?.kind === 'task' ? model.task(shownThing.id) : undefined;
+    const was = wasTwo.current;
+    wasTwo.current = pairOf(model, at)?.map((t) => ({ id: t.id, name: called(t.pair.here) })) ?? [];
+    if (!at || at.pair || at.status !== 'open' || at.merged || kept.current.has(at.id) || !was.some((x) => x.id === at.id)) return;
+    const gone = was.find((x) => x.id !== at.id)!;
+    say(onlyOne(gone.name, model.task(gone.id)));
+  }, [shownThing, model, say]);
 
   const open = useCallback(
     (id: Id) => {

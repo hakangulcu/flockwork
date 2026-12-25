@@ -21,7 +21,7 @@ import type { Model } from '../model';
 import { Body, Frame, Named, type SideProps } from '../side/parts';
 import type { Thing } from '../side/thing';
 import { BothDoing, type Keeps } from './acts';
-import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, sinceThen, standsOf, type Stands } from './words';
+import { called, closes, closing, NO_RUN, otherOf, pairThing, refusal, sinceThen, standsOf, whoBuilds, type Stands } from './words';
 import './both.css';
 
 type Half = Task & { pair: TaskPair };
@@ -96,7 +96,7 @@ function Faces({ s, two, face }: { s: SideProps; two: Two; face: Face }) {
 // Which of the two needs him, or is at work, also while he looks at the other one.
 const DOTS: Partial<Record<Stands, { is: string; says: string }>> = { asks: { is: 'asks', says: 'asks you' }, failed: { is: 'failed', says: 'failed' }, works: { is: 'works', says: 'at work' } };
 function Dot({ model, t }: { model: Model; t: Half }) {
-  const dot = !model.offline && DOTS[standsOf(model.chat(t.pair.chatId))];
+  const dot = !model.offline && DOTS[standsOf(model.chat(whoBuilds(t)))];
   return dot ? <i data-is={dot.is} role="img" aria-label={dot.says} /> : null;
 }
 
@@ -255,7 +255,7 @@ export function PairSide({ s, thing, two }: { s: SideProps; thing: Thing; two: T
 
 function Head({ s, t }: { s: SideProps; t: Half }) {
   const { model } = s;
-  const c = model.chat(t.pair.chatId);
+  const c = model.chat(whoBuilds(t));
   const is = standsOf(c);
   const from = Date.parse(t.pair.since);
   const end = Math.max(from, Date.parse((is === 'failed' && c?.words?.failed?.at) || c?.lastTurnAt || t.pair.since));
@@ -279,10 +279,10 @@ function Head({ s, t }: { s: SideProps; t: Half }) {
 // Always from the one who writes the code, on both sides: a lead speaks only for the first.
 function Came({ s, t, trail }: { s: SideProps; t: Half; trail: Trail | null }) {
   const { model } = s;
-  const c = model.chat(t.pair.chatId);
+  const c = model.chat(whoBuilds(t));
   const is = standsOf(c);
   const of = useMemo(() => ({ taskId: t.id }), [t.id]);
-  const step = is === 'rests' ? trail?.steps.findLast((x) => (x.kind === 'order' || x.kind === 'ask') && x.chatId === t.pair.chatId && ['done', 'failed', 'stopped'].includes(x.state)) : undefined;
+  const step = is === 'rests' ? trail?.steps.findLast((x) => (x.kind === 'order' || x.kind === 'ask') && x.chatId === whoBuilds(t) && ['done', 'failed', 'stopped'].includes(x.state)) : undefined;
   const { got } = useDetail(s.conn, of, trail, step?.id);
   if (!c) return <p className="t-quiet">Its chat is gone.</p>;
   const said = literal(c.words?.said?.text ?? '');
@@ -321,7 +321,7 @@ function Came({ s, t, trail }: { s: SideProps; t: Half; trail: Trail | null }) {
 
 function Checked({ model, t, trail, error }: { model: Model; t: Half; trail: Trail | null; error: string }) {
   const open = useOpenTrail();
-  if (standsOf(model.chat(t.pair.chatId)) === 'works') return <p className="t-quiet">It is still at work.</p>;
+  if (standsOf(model.chat(whoBuilds(t))) === 'works') return <p className="t-quiet">It is still at work.</p>;
   if (!trail) return <p className="t-quiet literal">{error ? `The app could not read what happened: ${literal(error)}` : 'Reading what happened…'}</p>;
   const all = sinceThen(trail.summary, t.pair.since);
   const summary = error || model.offline ? { ...all, partial: true as const } : all; // it may have gone on since

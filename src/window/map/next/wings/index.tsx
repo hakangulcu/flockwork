@@ -5,6 +5,7 @@
 //   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
+import { whoBuilds } from '../../../both/words';
 import { NOBODY_WAITS } from '../../../counts';
 import { isValidElement, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
@@ -87,8 +88,8 @@ export const Wings = memo(function Wings(props: WingsProps) {
 // A task has no place of its own: its lead is lit, with all it is joined to.
 // One of two that build two answers to one question has one: the chat that builds it.
 function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
-  const pair = app.tasks.find((t) => t.id === taskId)?.pair;
-  if (pair) return { kind: 'chat', id: pair.chatId };
+  const one = app.tasks.find((t) => t.id === taskId);
+  if (one?.pair) return { kind: 'chat', id: whoBuilds({ ...one, pair: one.pair }) };
   const its = app.chats.filter((c) => c.taskId === taskId);
   const lead = its.find((c) => !its.some((x) => x.id === c.parentId));
   return lead ? { kind: 'chat', id: lead.id } : null;

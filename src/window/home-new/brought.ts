@@ -14,7 +14,7 @@ import { nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
-import { askedOf, buildsOf, called, pairOf, pairThing, saysBoth, standsOf, type Asked } from '../both/words';
+import { askedOf, buildsOf, called, pairOf, pairThing, saysBoth, standsOf, whoBuilds, type Asked } from '../both/words';
 import { endedOf, type Ended } from './Ended';
 import { noticedOf, type Noticed } from './noticed';
 
@@ -220,7 +220,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     if (p.taskId === second.id) return [];
     const two = [p, q];
     const name = (x: Piece) => called(x === p ? first.pair.here : second.pair.here);
-    const stands = two.map((x) => ({ name: name(x), is: x.is === 'works' ? ('works' as const) : standsOf(model.chat((x === p ? first : second).pair.chatId)) }));
+    const stands = two.map((x) => ({ name: name(x), is: x.is === 'works' ? ('works' as const) : standsOf(model.chat(whoBuilds(x === p ? first : second))) }));
     const works = two.filter((x) => x.is === 'works').length;
     const [newest] = [...two].sort((x, y) => (y.saysAt ?? '').localeCompare(x.saysAt ?? ''));
     const waits = two.flatMap((x) => x.waits.map((w) => ({ ...w, who: name(x) })));

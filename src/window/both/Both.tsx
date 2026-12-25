@@ -105,6 +105,7 @@ export function BothRow({ way }: { way: BothWay }) {
           {row.bad && <em>{row.bad} </em>}
           {row.line}
         </small>
+        {row.cost && <small>{row.cost}</small>}
       </span>
     </>
   );

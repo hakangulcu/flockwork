@@ -653,7 +653,7 @@ export class DemoEngine implements Connection {
       case 'answer_question': {
         this.addTranscript(body.chatId, { type: 'question_answered', requestId: body.requestId, text: body.answers ? Object.values(body.answers).join('; ') : 'Skipped.' });
         this.addTranscript(body.chatId, { type: 'assistant_text', text: body.answers ? 'Thanks, going on with that.' : 'Going on without it.' });
-        this.updateChat(body.chatId, { state: 'working' });
+        this.updateChat(body.chatId, { state: 'working', both: undefined });
         return null;
       }
       case 'go_both':

@@ -51,7 +51,7 @@ export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
   if (t.kind !== 'pair') return t;
   const [a, b] = [model.task(t.id), model.task(t.other)];
   if (a?.pair && b?.pair) return t;
-  const left = [a, b].find((x) => x?.status === 'open') ?? a ?? b;
+  const left = [a, b].find((x) => x?.status === 'open' && !x.merged) ?? a ?? b;
   return left ? { kind: 'task', id: left.id } : t;
 }
 

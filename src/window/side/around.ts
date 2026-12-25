@@ -1,7 +1,7 @@
 // The words under the name of what is open: who is around it, and since when. Each that names somebody is a way to go there. Pure.
 import { isPresent, nameOf } from '../../shared/says';
 import type { Chat, ChatAgent, Id, IsoTime } from '../../shared/protocol';
-import { buildsOf, pairOf, pairThing } from '../both/words';
+import { buildsOf, pairOf, pairThing, whoBuilds } from '../both/words';
 import { clockOf, lasted } from '../calm/parts';
 import { foundPlace, type Model } from '../model';
 import type { Thing } from './thing';
@@ -51,7 +51,7 @@ export function aroundOf(model: Model, c: Chat): Word[] {
   const silent = work.filter((a) => isSilent(a, model.now, agents));
   const near = new Set([c.id, ...kids.map((k) => k.id), c.parentId, c.startedBy?.chatId]);
   const talks = lettersWith(model, c.id);
-  const pair = pairOf(model, model.task(c.taskId))?.find((t) => t.pair.chatId === c.id);
+  const pair = pairOf(model, model.task(c.taskId))?.find((t) => whoBuilds(t) === c.id);
   return [
     ...originOf(model, c),
     ...(pair ? [{ key: 'builds', text: buildsOf(pair.pair), to: { kind: 'task' as const, id: pair.id } }, { key: 'pair', text: 'Side by side', to: pairThing(pair) }] : []),

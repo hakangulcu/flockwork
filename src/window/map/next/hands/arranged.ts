@@ -2,7 +2,7 @@
 // where the chat that leads it is, and it is in a group with that one; every other chat has a place of its own by chat:<id>.
 import { CHAT, type Arrange } from '../../../../shared/arranged';
 import type { Id, Project, Task } from '../../../../shared/protocol';
-import { lastOf, pairOf } from '../../../both/words';
+import { lastOf, pairOf, whoBuilds } from '../../../both/words';
 import type { Model } from '../../../model';
 import { REM } from '../../arrange';
 import { leadOf } from './menu';
@@ -25,7 +25,7 @@ const pairsOf = (model: Model, project: Project, inHis: (id: Id) => boolean): Ar
   model.tasks.flatMap((t) => {
     const two = t.projectId === project.id && !t.pair?.made ? pairOf(model, t) : null;
     if (!two) return [];
-    const chats = two.map((x) => x.pair.chatId);
+    const chats = two.map(whoBuilds);
     return chats.every((id, i) => model.chat(id) && !project.places?.[keyOf(model, id)] && !inHis(leadOf(model, two[i]!.id)?.id ?? id)) ? [{ id: PAIR + t.id, name: lastOf(two[0].pair.question), chats }] : [];
   });
 

@@ -145,7 +145,9 @@ test('side by side becomes the page of the one that is left, and going to anothe
   const path = instead(further([A], pairOf!), t1!);
   expect(path).toEqual([A, t1]);
   expect(nowIn([A, pairOf!], (t) => nowOf(both, t))).toEqual([A, pairOf]);
-  const kept = modelOf({ tasks: [task('t1', { status: 'done' }), task('t2', {})] });
-  expect(nowIn([A, pairOf!], (t) => nowOf(kept, t))).toEqual([A, { kind: 'task', id: 't2' }]);
+  for (const gone of [{ status: 'done' }, { merged: { at: ago(1) } }]) {
+    const kept = modelOf({ tasks: [task('t1', gone), task('t2', {})] });
+    expect(nowIn([A, pairOf!], (t) => nowOf(kept, t))).toEqual([A, { kind: 'task', id: 't2' }]);
+  }
   expect(aroundOf(both, both.chat('two')!).map((w) => [w.text, w.to])).toEqual([['Builds “Dialog”', { kind: 'task', id: 't2' }], ['Side by side', pairOf]]);
 });

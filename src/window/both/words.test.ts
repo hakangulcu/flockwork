@@ -3,7 +3,7 @@ import type { AppState, Chat, ChatBoth, FinishBlocker, TrailSummary, UserQuestio
 import { QUESTION, withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
-import { askedOf, called, closes, howBoth, keyOf, lastOf, leftWords, orOther, otherOf, pairOf, refusal, rowOf, sinceThen, standsOf, turned, type Asked, type RowSays } from './words';
+import { askedOf, called, closes, howBoth, keyOf, lastOf, leftWords, orOther, otherOf, pairOf, pairOfWho, refusal, rowOf, sinceThen, standsOf, turned, type Asked, type RowSays } from './words';
 
 const NOW = Date.parse('2026-12-24T20:00:00Z');
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -53,7 +53,7 @@ it('says each step while the second task is made, and lets an answer end it unti
   expect([making('files'), making('chat'), making('answer')].map((r) => [r.press, !!r.shut])).toEqual([[null, false], [null, false], [null, true]]);
   expect(making('answer').line).toBe('Both get their answer now.');
   expect(rowOf(TWO, has({ can: true }), null, true)).toMatchObject({ is: 'making', press: null }); // he pressed, and the engine did not say anything yet
-  expect(rowOf(TWO, has({ can: true, failed: { at: at(1), says: 'npm ci ended with code 1 in its folder.' } }), null)).toMatchObject({ bad: 'Not made, and nothing was answered:', line: 'npm ci ended with code 1 in its folder.', press: 'go' });
+  expect(rowOf(TWO, has({ can: true, failed: { at: at(1), says: 'npm ci ended with code 1 in its folder.' } }), null)).toMatchObject({ bad: 'Not made, and nothing was answered:', line: 'npm ci ended with code 1 in its folder.', cost: COST, press: 'go' });
 });
 
 it('takes no press that was meant for another state or for other answers', () => {
@@ -73,6 +73,11 @@ it('calls an answer by its own words, in one line, and shows what is hidden in t
   expect(called('Side\u202e panel')).not.toContain('\u202e');
   expect(orOther('A name that is much longer than it has room')).toBe('the other one');
   expect(lastOf('The cart opens from the header now. Dialog or side panel?')).toBe('Dialog or side panel?');
+});
+
+it('goes with whoever writes the code now, also when another chat took over', () => {
+  const over = { ...dayOf('rest').tasks.find((t) => t.id === 'b-cart')!, coderChatId: 'b-lead' };
+  expect([pairOfWho(over, 'b-one'), pairOfWho(over, 'b-lead')?.here]).toEqual([null, 'Dialog (Recommended)']);
 });
 
 it('says before the press on Keep what stops with the other one, in each of its states', () => {
