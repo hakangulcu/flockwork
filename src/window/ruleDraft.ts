@@ -14,7 +14,7 @@ export const PROVIDERS: { id: Provider; name: string }[] = [
   { id: 'codex', name: 'Codex' },
 ];
 
-const blank = (scope: RuleScope): RuleSet => ({
+export const blank = (scope: RuleScope): RuleSet => ({
   scope,
   allowedAccounts: null,
   allowedProviders: null,

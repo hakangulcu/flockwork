@@ -27,10 +27,10 @@ export function trustAsk(model: Model, c: Chat): TrustAsk | null {
 }
 
 // The same question at one of the project's tasks. Null: it is answered, or there is none, as in the home folder.
-export function taskAsk(model: Model, project: Project | undefined): TrustAsk | null {
+export function taskAsk(model: Model, project: Project | undefined, those = 'this task'): TrustAsk | null {
   if (!project || project.trusted || project.tooWide || project.found || model.offline) return null;
   const n = waiting(model, project.id);
-  return askOf(project, n, `this task${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''}`);
+  return askOf(project, n, `${those}${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''}`);
 }
 
 export const OTHER_FOLDER = 'This is not the folder that you trusted, as far as the app can tell.';

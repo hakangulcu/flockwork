@@ -1,9 +1,10 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { wordsKey } from '../../shared/pull-words';
+import { CANCELLED } from '../../shared/mix-words';
 import { heard } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { Findings, lineOf, wordsOf } from '../../shared/search';
@@ -18,7 +19,7 @@ import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
-import { DEMO_OUTPUT, demoMix, demoMixDoes } from './mix';
+import { demoMix, demoMixSteps, demoOutput } from './mix';
 import { toldOf } from './meanwhile-day';
 import { doneWith, sentWith } from './unheard-day';
 import { withSwarm } from './swarm';
@@ -200,6 +201,24 @@ export class DemoEngine implements Connection {
     if (!id) return;
     this.updateChat(chatId, { shell: null });
     this.addTranscript(chatId, { type: 'shell_end', id, exitCode: ended ? null : 0, ended, text });
+  }
+
+  private cancelled = false; // the merge of what is on
+  // The folder of Switches: each state for its while. The last one is the answer.
+  private async steps(all: ReturnType<typeof demoMixSteps>): Promise<unknown> {
+    this.cancelled = false;
+    for (const { mix, ms } of all) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      if (this.cancelled) {
+        const was = this.app.mixes!.find((m) => m.projectId === mix.projectId)!;
+        const done = was.merged?.done ?? [];
+        const over: MixState = { ...was, doing: null, tasks: was.tasks.filter((t) => !done.includes(t.taskId)), merged: { at: new Date().toISOString(), way: was.way, done, stopped: { taskId: was.tasks.find((t) => t.on && !done.includes(t.taskId))!.taskId, why: CANCELLED } } };
+        this.emit({ type: 'mix', mix: over });
+        return over;
+      }
+      this.emit({ type: 'mix', mix });
+    }
+    return all.at(-1)!.mix;
   }
 
   // One live step: messages get fresh ids and times, chats keep what the user changed.
@@ -512,12 +531,10 @@ export class DemoEngine implements Connection {
       case 'start_mix':
       case 'stop_mix':
       case 'remove_mix': {
-        const mix = demoMixDoes(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now);
-        this.emit({ type: 'mix', mix });
-        return mix;
+        return this.steps(demoMixSteps(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now));
       }
       case 'get_mix_output':
-        return { text: DEMO_OUTPUT };
+        return { text: demoOutput(this.app.projects.find((p) => p.id === body.projectId)?.name ?? '') };
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);
@@ -526,6 +543,7 @@ export class DemoEngine implements Connection {
         return this.merged(body.taskId, push ? { step: 'pushed', commits: 0, link } : { step: 'landed', commits: 0 }, push ? `Pushed ${m.branch}.` : `Merged ${m.branch} into ${m.base}.`);
       }
       case 'cancel_merge':
+        if (this.app.mixes?.some((m) => m.doing === 'merge' && m.tasks.some((t) => t.taskId === body.taskId))) return void (this.cancelled = true);
         return this.merged(body.taskId, { step: 'conflict', unfinished: false }, 'Cancelled the merge that waited in the worktree.');
       case 'ask_coder':
         // The demo's coder is done at once.

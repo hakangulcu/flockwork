@@ -181,7 +181,7 @@ import { Night } from './night.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
-import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
+import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser, waitsForStart, withoutWait } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { fileIn } from '../shared/request.js';
 import { leadOf } from '../shared/lead.js';
@@ -254,6 +254,7 @@ import {
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
+const OWN_REASON = 'own-reason:'; // in front of a task's id: why the chat suggested it, without what the app said before that
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
@@ -1308,7 +1309,7 @@ export class Engine {
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
       const project = this.projects.get(t.projectId);
-      (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
+      (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, ...(t.status === 'suggested' ? {} : { reason: withoutWait(t.reason) }), baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     this.unheard.start();
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
@@ -7438,8 +7439,10 @@ export class Engine {
       }
     }
     // The user asked for a start and gets a suggestion: they read why.
-    const reason = args.startNow && !r.userSpokeLast && caller.readOutside ? `Waits for your Start: the chat has read text from outside since you wrote (${caller.readOutside.what}). ${args.reason}` : args.reason;
+    const waits = args.startNow && !r.userSpokeLast && !!caller.readOutside;
+    const reason = waits ? waitsForStart(caller.readOutside!, args.reason) : args.reason;
     const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, reason);
+    if (waits) this.store.putSetting(OWN_REASON + task.id, args.reason);
     this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: reason, status: 'delivered' });
     if (this.night.on) {
       const started = await this.startByNight(caller, task);
@@ -9945,7 +9948,8 @@ export class Engine {
         try {
           // A failure leaves it suggested, with nothing made.
           const { night: _not, ...his } = task; // the user started it after all
-          const started = await this.startTask({ ...his, log: [...task.log] });
+          const own = this.store.setting(OWN_REASON + task.id) || withoutWait(task.reason);
+          const started = await this.startTask({ ...his, reason: own, log: [...task.log] });
           const by = started.suggestedBy ? this.chats.get(started.suggestedBy) : undefined;
           if (by && !this.onlyAnswers(by)) {
             // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it.

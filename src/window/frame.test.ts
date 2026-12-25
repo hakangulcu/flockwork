@@ -10,8 +10,10 @@ import { Tree, runningCount } from './components/chrome';
 import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
+import { projectItems } from './calm/find/ThingMenus';
 import { Model } from './model';
 import { buildPaletteItems, filterPalette } from './palette';
+import { blank } from './ruleDraft';
 import { initialState, reduce } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -25,7 +27,7 @@ describe('the tabs', () => {
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];
   const nothing = () => {};
-  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
+  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
   const tabs = (at: string | null) =>
     [...bar(at).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 
@@ -129,6 +131,15 @@ describe('the chats list', () => {
     const sub = (id: string) => items.find((x) => x.id === 'chat:' + id)!.sub;
     expect([sub('mine'), sub('alone'), sub('run')]).toEqual([expect.stringContaining('/ In your terminals'), expect.stringContaining('/ Shared chats'), expect.stringContaining(`/ ${task.name}`)]);
     expect(filterPalette(items, 'terminal').map((x) => x.id)).toContain('chat:mine');
+  });
+
+  it('Cmd+K and the menu of a tab lead to Switches, but not where they are off', () => {
+    const ways = (m: Model) => buildPaletteItems({ model: m, projects: app.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 }).flatMap((x) => (x.action.type === 'switches' ? x.label : []));
+    expect(ways(model)).toEqual(app.projects.filter((p) => !p.found).map((p) => `Switches of ${p.name}`));
+    const off = modelOf({ ...app, rules: [{ ...blank({ level: 'project', projectId: project.id }), switches: false }] });
+    expect(ways(off)).not.toContain(`Switches of ${project.name}`);
+    const menu = (on: boolean) => projectItems({ onGo: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => on }, 'p').flatMap((x) => (x === 'line' ? [] : x.label));
+    expect([menu(true).includes('Switches'), menu(false).includes('Switches')]).toEqual([true, false]);
   });
 });
 
