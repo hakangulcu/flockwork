@@ -144,7 +144,7 @@ export function sinceThen(s: TrailSummary, since: IsoTime): TrailSummary {
 }
 // Nor do its words from before it.
 export const saidSince = (c: Chat, since: IsoTime): string => (c.words?.said && Date.parse(c.words.said.at) >= Date.parse(since) ? literal(c.words.said.text) : '');
-export const NO_RUN = 'No test ran since the question.';
+export const NO_RUN = 'No test run was seen since the question.';
 
 export interface Other {
   name: string;
