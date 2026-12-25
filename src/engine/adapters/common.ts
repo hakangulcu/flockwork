@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { chatGitConfig } from '../git-config.js';
 import { hasEnded, signalGroup, watchGroup, type Leader } from './own-group.js';
 import type { ChatProcessEvent } from './types.js';
 import { shorten } from '../../shared/checks.js';
@@ -77,7 +78,7 @@ export function dropClaudeCodeVars(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // A copy of the engine's environment for a chat or probe.
 export function chatEnv(): NodeJS.ProcessEnv {
-  return dropClaudeCodeVars({ ...process.env });
+  return dropClaudeCodeVars({ ...process.env, ...chatGitConfig(process.env) });
 }
 
 // The CLI's own calls to the app (hooks, MCP) never go through the user's proxy, which would get the chat's secret. Programs read
