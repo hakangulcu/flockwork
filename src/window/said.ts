@@ -106,7 +106,7 @@ function drawnOf(record: string): Drawn | null {
       i += x.to.length;
       if (!skip(LINK_ENDS)) throw new Lost();
     } else if (angle) skip(/>/y);
-    if (file) for (const c of solid(file.text)) put(c, from);
+    if (file) for (const c of solid(file.text)) put(c, file.alone ? from : i - 1);
     out.links.push({ from, to: i, name: file?.alone ? [from, from] : [first, last] });
   };
   const inline = (all: Inline[], signs = SIGN): void => {
@@ -193,11 +193,17 @@ function placesOf(record: string, shown: string): Pick<Drawn, 'at' | 'links'> | 
     if (next < 0) break;
     from = next + 1;
   }
-  // Only the beginning of one of its lines.
+  // Only the beginning of one of its lines, and in a list with a number that number too.
   const all = drawnOf(record);
+  const number = /^\d{1,9}[.)]/.exec(text)?.[0] ?? '';
   for (const n of all?.begins ?? []) {
-    const last = all!.at[n + text.length - 1]!;
-    if (all!.text.startsWith(text, n) && !(LETTER.test(record[last]!) && LETTER.test(record[last + 1] ?? ''))) return { at: all!.at.slice(n, n + text.length), links: all!.links };
+    const { text: drawn, at, links } = all!;
+    const its = drawn.startsWith(text, n) ? '' : number;
+    const [rest, before] = [text.slice(its.length), record.slice(0, at[n]).replace(/[\s*_~`[]+$/, '')];
+    if (!rest || !drawn.startsWith(rest, n) || !before.endsWith(its) || (its && /\d$/.test(before.slice(0, -its.length)))) continue;
+    const last = at[n + rest.length - 1]!;
+    if (LETTER.test(record[last]!) && LETTER.test(record[last + 1] ?? '')) continue;
+    return { at: [...[...its].map((_, i) => before.length - its.length + i), ...at.slice(n, n + rest.length)], links };
   }
   return null;
 }

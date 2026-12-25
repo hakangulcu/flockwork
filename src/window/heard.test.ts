@@ -50,6 +50,9 @@ test('what the window draws in another way is found in the record with its signs
   expect([marked(link, drawn, 'the docs'), marked(link, drawn, 'docs for it')]).toEqual(['the docs', '[the docs](https://shop.test/the/docs) for it']);
   // A file reads as its name: then the link is taken as it was written.
   expect(marked('Look into [src/close.ts](src/close.ts:12) now', 'Look into close.ts:12 now', 'close.ts')).toBe('[src/close.ts](src/close.ts:12)');
+  // Behind a name that says more, the window writes which file it is.
+  const [only, name] = ['Before\n\n- [the parser](src/parse.ts:12)', 'Before\nthe parser parse.ts:12'];
+  expect(['the parser parse.ts:12', 'parse.ts', 'parser'].map((w) => marked(only, name, w))).toEqual(['[the parser](src/parse.ts:12)', '[the parser](src/parse.ts:12)', 'parser']);
   const all = '## Plan\n\n1. Cancel **unpaid** orders\n2. [x] Mail \\*them\\*\n   - after `14 days`\n\n```ts title="a.ts"\nif (a > 1) {\n  go();\n}\n```\n\n| Day | What |\n|:--|--:|\n| 14 | a \\| b |\n\n> Quoted\n> words\n\n---\nThe end';
   const page = 'Plan\nCancel unpaid orders\nMail *them*\nafter 14 days\nif (a > 1) {\n  go();\n}\nDay\nWhat\n14\na | b\nQuoted\nwords\nThe end';
   expect(['Plan', 'unpaid orders', '*them*', '14 days', 'go();', 'a | b', 'Quoted\nwords', 'The end'].map((w) => marked(all, page, w))).toEqual(['Plan', 'unpaid** orders', '*them\\*', '14 days', 'go();', 'a \\| b', 'Quoted\n> words', 'The end']);
@@ -59,6 +62,9 @@ test('a line that shows only the beginning of what was said is found there, and 
   const letter = 'The **reminder** goes out\nIt has to go out before the order is cancelled. Then rest.';
   expect(marked(letter, 'The reminder goes out', 'reminder')).toBe('reminder');
   expect(marked(letter, 'It has to go out before the order is cancelled.', 'to go out')).toBe('to go out');
+  // Folded, the first point of a list shows with its number.
+  const list = 'For you\n1. **Cancel** the orders. Then rest.\n2. Mail them';
+  expect([marked(list, '1. Cancel the orders.', '1. Cancel the orders.'), marked(list, '1. Cancel the orders.', 'Cancel'), marked(list, '3. Cancel the orders.', 'Cancel')]).toEqual(['1. **Cancel** the orders', 'Cancel', null]);
   expect(marked('Took 1.4 days', '4 days', '4 days')).toBeNull();
   expect(marked(letter, 'LeadThe reminder goes out', 'Lead')).toBeNull();
   expect(marked('| a | b |\n|--|--|', 'a · b', 'a · b')).toBeNull();

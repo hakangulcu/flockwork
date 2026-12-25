@@ -15,6 +15,7 @@ import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
 import { hasDot, nameOf, wordOf, wordsHigh } from './names';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
+import { shortName } from '../../../components/icons';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
 import { calls, doing, lasted, overWords, plural, short, since, when, why } from './world';
@@ -535,15 +536,22 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.clip();
     unit(yy - 11, yy);
     if (whole) sign(c, L + 6.5, yy - 4.5, 6.5, a);
-    text(c.account, L + 20, yy, small, 500, vendor(c), 'left', a);
     // Where it runs when that is outside the app, unless that stands in place of an account nobody knows, and for whom it works.
     const by = c.parent ? short(c.parent, c) : c.by;
-    const x1 = L + 28 + widthAt(m, c.account, drawn(small), 500) / k;
     // A long time does not lie on the account; the card says it below.
     const word = m.heard?.words.get(c.id);
     const long = (s: string, w: number) => widthAt(m, s, drawn(small), w) / k;
+    const cut = (s: string, w: number, room: number) => (long(s, w) <= room ? s : room > 0 ? wrapAt(m, s, drawn(small), w, Math.floor(room * k), 1)[0]! : '');
+    const room = R - L - 20;
+    const full = room - 8 - long(c.account, 500); // beside its account
     const wl = word ? long(word.short, 600) + 16 : 0;
-    const st = word ? (long(t.st.text, 600) + wl <= R - x1 - 4 ? t.st.text : asks || t.st.k === 'failed' || t.st.k === 'limit' || t.st.k === 'silent' ? (t.st.short ?? t.st.text) : '') : width(m, t.st.text, small, 600) > R - x1 ? wrap(m, t.st.short ?? t.st.text, small, 600, R - x1, 1)[0]! : t.st.text;
+    const st = word ? (long(t.st.text, 600) + wl <= full - 4 ? t.st.text : asks || t.st.k === 'failed' || t.st.k === 'limit' || t.st.k === 'silent' ? (t.st.short ?? t.st.text) : '') : width(m, t.st.text, small, 600) > full ? wrap(m, t.st.short ?? t.st.text, small, 600, full, 1)[0]! : t.st.text;
+    // What it heard and that it needs him stand whole as long as they can; its account gives way, its sign says whose model it is.
+    const heardOf = word && cut(word.short, 600, room - (st ? long(st, 600) + 16 : 0));
+    const beyond = heardOf === undefined ? 0 : long(heardOf, 600) + (st ? long(st, 600) + 16 : 0) + 12;
+    const account = !beyond ? c.account : ([c.account, shortName({ id: '', name: c.account })].find((s) => long(s, 500) <= room - beyond) ?? '');
+    text(account, L + 20, yy, small, 500, vendor(c), 'left', a);
+    const x1 = L + 28 + long(account, 500);
     const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
     const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - wl - width(m, st, small, 600) - 16 - x1);
     text(beside, x1, yy, small, 400, C.ink2, 'left', a);
@@ -553,7 +561,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const weight = asks || t.st.k === 'failed' || loud ? 600 : 400;
       const x2 = st ? R - long(st, weight) - 8 : R;
       if (st) text('·', x2, yy, small, 400, C.ink3, 'center', a);
-      text(word.short, st ? x2 - 8 : R, yy, small, word.strong ? 600 : 400, word.strong ? C.ink : C.ink2, 'right', a);
+      text(heardOf, st ? x2 - 8 : R, yy, small, word.strong ? 600 : 400, word.strong ? C.ink : C.ink2, 'right', a);
     }
     yy += 6;
     unit(yy + 10 * Z, yy + t.name.length * 24 * Z);

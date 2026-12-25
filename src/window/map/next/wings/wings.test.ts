@@ -21,7 +21,7 @@ import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
 import { hasDot, nameOf } from './names';
-import { COLOURS, NAMES, newModel, valuesOf, viewOf, type Chat, type Model, type Talk } from './model';
+import { COLOURS, NAMES, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
@@ -3624,5 +3624,32 @@ it('lit from its first picture on, with a chat open behind it: without the light
     const c = m.byId.get(id) as Chat;
     const [x, y] = [c.x * m.k + m.tx, c.y * m.k + m.ty];
     expect([id, x > 0 && x < 740 && y > m.top.bottom && y < 900]).toEqual([id, true]);
+  }
+});
+
+it('on the head of a card what a chat has heard, what it does and its account never lie on each other', () => {
+  const day = dayOf('four', NOW);
+  const states: ChatState[] = [
+    { k: 'asks', text: 'Asks you' },
+    { k: 'failed', text: 'Stopped by a fault 9:14 AM', short: 'Stopped by a fault' },
+    { k: 'limit', text: 'Used up until 12:30 PM', short: 'Used up' },
+    { k: 'rests', text: 'Waits for Implementer', short: 'Waits for a chat' },
+  ];
+  for (const w of [1440, 1054]) {
+    const m = open(day, w, 900);
+    const all = heardBy(m, m.chats.map((c) => c.id));
+    for (const short of ['told', 'gets it next turn', 'may get it next turn', '12+ agents may have it']) {
+      light(m, { ...all, words: new Map(m.chats.map((c) => [c.id, { short, text: `${short}, 9:14 AM`, strong: false }])) });
+      rest(m);
+      if (m.byName) zoomTo(m, 1.7);
+      rest(m);
+      m.chats.forEach((c, i) => {
+        [c.account, c.t] = ['Claude Personal', { ...c.t, st: states[i % states.length]! }];
+      });
+      const { words } = drawn(m);
+      expect(words.filter((x) => x.s.startsWith(short.slice(0, 4))).length).toBeGreaterThan(0);
+      const apart = words.filter((x) => x.s !== '·').map((x) => ({ ...x, x1: x.x1 + 4 }));
+      expect([w, short, twice(words), twice(apart)]).toEqual([w, short, [], []]);
+    }
   }
 });
