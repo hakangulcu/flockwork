@@ -78,7 +78,7 @@ The app does not lead your swarm. You and your chats do; it shows you what is go
 
 ## Try it
 
-You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.354`, `2.1.357` and `2.1.358`); `agy` (`1.6.0`–`1.6.4`) is optional, for Gemini.
+You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.358`); `agy` (`1.6.0`–`1.6.4`) is optional, for Gemini. `2.1.355` and `2.1.356` were not tried.
 
 ```sh
 git clone https://github.com/hakangulcu/flockwork.git
