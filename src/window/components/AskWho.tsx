@@ -57,10 +57,13 @@ export function AskWho({ textOf, onAsk, mark, children }: { textOf(key: string):
     const mark = markOf(row);
     const means = mark ?? pointedAt(row, e.clientX, e.clientY);
     if (!means) return;
-    means.show(); // he sees what it is asked with
+    // Words that cannot be found in the record for sure are not asked. Where he only pointed, or marked all that shows of the line, he
+    // means the line: all of it is marked then, and asked.
+    const found = askedIn(record, means.all, means.from, means.to);
+    const line = found === null && (!mark || (means.from === 0 && means.to === means.all.length)) ? lineIn(row) : null;
+    (line ?? means).show(); // he sees what it is asked with
     e.preventDefault();
-    // Words that cannot be found in the record for sure are not asked; where he only pointed, all of the line is what he means.
-    setMenu({ x: e.clientX, y: e.clientY, key: row.dataset.key!, text: askedIn(record, means.all, means.from, means.to) ?? (mark ? null : withoutStop(record)), seen: means.all.slice(means.from, means.to) });
+    setMenu({ x: e.clientX, y: e.clientY, key: row.dataset.key!, text: line ? withoutStop(record) : found, seen: line ? line.seen : means.all.slice(means.from, means.to) });
   };
   const text = menu?.text;
   const few = !!text && !canHear(text);
@@ -118,6 +121,16 @@ function meansOf(part: Element, from: number, to: number): Means {
     getSelection()!.setBaseAndExtent(r.startContainer, r.startOffset, r.endContainer, r.endOffset);
   };
   return { all: text, from, to, show };
+}
+
+// All that shows of what was said in this line.
+function lineIn(row: Element): { seen: string; show(): void } {
+  const parts = partsOf(row).map(textIn).filter((p) => p.text.trim());
+  const show = () => {
+    const [a, b] = [parts[0]!.all[0]!.node, parts.at(-1)!.all.at(-1)!.node];
+    getSelection()!.setBaseAndExtent(a, 0, b, b.length);
+  };
+  return { seen: parts.map((p) => p.text).join('\n'), show };
 }
 
 // With what he marked in this line of the record; null: nothing, or it cannot be found there for sure.
