@@ -168,7 +168,7 @@ function SeeRunning({ s: { model, conn }, t }: { s: SideProps; t: Half }) {
 }
 
 // The other one holds something that would be lost, or cannot go now. Nothing was closed.
-function Refused({ model, two, keeping }: { model: Model; two: Two; keeping: Keeping & { refused: NonNullable<Keeping['refused']> } }) {
+function Refused({ foot, model, two, keeping }: { foot?: Keeping['foot']; model: Model; two: Two; keeping: Keeping & { refused: NonNullable<Keeping['refused']> } }) {
   const { refused: { id, result }, busy, keep, cancel } = keeping;
   const t = two.find((x) => x.id === id)!;
   const its = otherOf(model, two.find((x) => x.id !== id)!);
@@ -178,7 +178,7 @@ function Refused({ model, two, keeping }: { model: Model; two: Two; keeping: Kee
   useEffect(() => words.current?.focus({ preventScroll: true }), []);
   const key = `keep:${id}:${result.checkedAt}`;
   return (
-    <section className="t-end b-refused" data-waits>
+    <section className="t-end b-refused" data-waits ref={foot}>
       <div className="t-where literal" tabIndex={-1} ref={words} role="status">
         <p className="t-name">{says.title}</p>
         {result.blockers.map((b, i) => (
@@ -226,17 +226,12 @@ function Refused({ model, two, keeping }: { model: Model; two: Two; keeping: Kee
 export function KeepFoot({ s, two, t, onHeard }: { s: SideProps; two: Two; t: Task; onHeard(to: Going): void }) {
   const keeping = useKeep();
   const [mine, other] = two[0].id === t.id ? two : [two[1], two[0]];
+  if (keeping.refused) return <Refused key={keeping.refused.result.checkedAt} foot={keeping.foot} model={s.model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />;
   return (
-    <div ref={keeping.foot}>
-      {keeping.refused ? (
-        <Refused key={keeping.refused.result.checkedAt} model={s.model} two={two} keeping={{ ...keeping, refused: keeping.refused }} />
-      ) : (
-        <section className="t-end b-keepfoot">
-          <Warned s={s} two={two} here={t.id} onHeard={onHeard} />
-          <Keep s={s} t={mine} other={other} keeping={keeping} />
-        </section>
-      )}
-    </div>
+    <section className="t-end b-keepfoot" ref={keeping.foot}>
+      <Warned s={s} two={two} here={t.id} onHeard={onHeard} />
+      <Keep s={s} t={mine} other={other} keeping={keeping} />
+    </section>
   );
 }
 
