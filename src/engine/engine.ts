@@ -10306,7 +10306,10 @@ export class Engine {
       }
       case 'go_both':
         if (!from) throw new Error('Only the user can do that, in the window.');
-        return this.both.go(cmd.chatId, cmd.requestId, cmd.here, cmd.there);
+        return this.both.go(cmd.chatId, cmd.requestId, cmd.here, cmd.there).then((made) => {
+          this.mixes.glance(made.projectId); // the first one can be on in Switches
+          return made;
+        });
       case 'restart_chat': {
         const chat = this.chat(cmd.chatId);
         const r = this.runtime(chat.id);

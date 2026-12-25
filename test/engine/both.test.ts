@@ -6,7 +6,7 @@ import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import type { Store } from '../../src/engine/store.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
-import type { Chat, EngineEvent, FinishResult, Id, MergeState, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Chat, EngineEvent, FinishResult, Id, MergeState, MixState, RuleSet, Task, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
 import { allIn } from './folder.js';
 import { gate, git, startHarness, type FakeProcess, type Harness } from './harness.js';
 
@@ -550,6 +550,39 @@ describe('one of two', () => {
     for (const x of no) expect(x).toMatchObject({ status: 'rejected', reason: { message: `"${one.name}" is being kept, and "${two.name}" is being closed: wait until that is done.` } });
     expect([task(one.id).status, task(two.id).status]).toEqual(['open', 'done']);
     expect(existsSync(one.worktreePath!)).toBe(true);
+  });
+
+  it('holds back all that is on in Switches, where each of the two can still be seen running', async () => {
+    const { taskId, chat, folder } = await asked();
+    const { projectId } = chat;
+    const mix = (cmd: object) => window_<MixState>({ projectId, ...cmd } as never);
+    const other = await h.cmd<Task>({ type: 'create_task', projectId, name: 'Other' });
+    put(other.worktreePath!, 'other.txt', 'o\n');
+    git(other.worktreePath!, 'add', '.');
+    git(other.worktreePath!, 'commit', '-qm', 'Other');
+    await mix({ type: 'switch_mix', taskIds: [other.id], on: true }); // it became ready first, so it goes first
+    const made = await goBoth();
+    await h.waitFor(() => h.turns.length === 2 && h.turns.every((t) => t.result) && h.chats().every((c) => c.state !== 'working'));
+    for (const dir of [folder, made.worktreePath!]) {
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-qm', 'All');
+    }
+    const its = (m: MixState, id: Id) => m.tasks.find((t) => t.taskId === id)!;
+    const remote = git(h.repo, 'ls-remote', 'origin');
+    for (const id of [taskId, made.id]) {
+      const on = await mix({ type: 'switch_mix', taskIds: [id], on: true });
+      expect([on.tasks[0]!.taskId, its(on, id)]).toMatchObject([other.id, { on: true, is: 'not_ready', waits: 'it is one of two: keep one first', files: [], newer: null }]);
+      await expect(mix({ type: 'merge_mix', commit: on.commit! })).rejects.toThrow(`"${task(id).name}" is one of two. Keep one before you push what is on.`);
+      const off = await mix({ type: 'switch_mix', taskIds: [id], on: false });
+      expect(its(off, id)).toMatchObject({ on: false, is: 'ready', waits: null });
+    }
+    expect(git(h.repo, 'ls-remote', 'origin')).toBe(remote);
+    // One that is on hears it when he keeps it.
+    await mix({ type: 'switch_mix', taskIds: [taskId], on: true });
+    expect((await window_<FinishResult>({ type: 'keep_one', taskId })).blockers).toEqual([]);
+    await h.waitFor(() => its(h.engine.snapshot().mixes![0]!, taskId).is === 'ready', 'the page to hear of it');
+    const now = h.engine.snapshot().mixes![0]!;
+    expect((await mix({ type: 'merge_mix', commit: now.commit! })).merged).toMatchObject({ done: [other.id, taskId], stopped: null });
   });
 
   it('stays one of two when its project leaves the app and comes back, and says no old number when counting fails', async () => {
