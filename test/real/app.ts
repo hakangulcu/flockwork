@@ -42,6 +42,7 @@ const bridge = (): OrchestratorBridge => {
     useDemo() {},
     pickFolder: async () => null,
     openPage: no,
+    openProduct: no,
     onNewBuild: none,
     orchCommand: no,
     shellLines: no,

@@ -8,6 +8,9 @@ import { Choose, Drop, Switch } from './choose';
 import { Own } from './icons';
 import { Line } from './line';
 import { Button, Check, Field, IconButton, Select, Textarea } from './parts';
+import { About, HINT } from '../switches/About';
+import { LeftFolders } from '../switches/Setting';
+import type { Run } from './chat';
 
 export interface RuleProps {
   model: Model;
@@ -265,13 +268,14 @@ export function AskOutside(p: RuleProps) {
   );
 }
 
-export function Switches(p: RuleProps) {
+export function Switches({ run, ...p }: RuleProps & { run: Run }) {
   return (
     <Line
       setting="switches"
       words="Switches"
-      hint="Try finished tasks together before anything is merged."
-      about="What you switch on lies together in one folder of the project, and its product runs there once. Off ends the product and takes that folder away; when files in it would be lost, it stays."
+      hint={HINT}
+      about={<About />}
+      below={<LeftFolders model={p.model} rules={p.rules} run={run} />}
     >
       <Own_ p={p} of={(r) => r.switches != null} says={(r) => (r.switches ? 'On' : 'Off')} />
       <OnOff p={p} field="switches" above={p.rules.above.switches} nothing />

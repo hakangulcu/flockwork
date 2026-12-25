@@ -21,6 +21,7 @@ import path from 'node:path';
 import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared/local.js';
 import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
+import { chatGitConfig } from '../git-config.js';
 import { GIT_FILE, readPlain } from '../plain-file.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
 import { claudeArgs, claudeConfigRoot, findTranscript, forStart, hasTranscript, type Json, num, ownPids, READER_SUBAGENT_HOOK, writeInstructions } from './claude-common.js';
@@ -86,7 +87,7 @@ export function localEnv(
   }
   env.CLAUDE_CONFIG_DIR = expandHome(account.configDir, home);
   env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);
-  Object.assign(env, localPinnedEnv(checked.baseUrl, localAuthToken(account.local), model));
+  Object.assign(env, localPinnedEnv(checked.baseUrl, localAuthToken(account.local), model), chatGitConfig(env));
   return env;
 }
 

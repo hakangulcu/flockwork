@@ -1,6 +1,7 @@
 // Text from outside that one chat reads goes on to other chats as information, never as an order (provenance.ts).
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { Store } from '../../src/engine/store.js';
 import { OUTSIDE_WORK, type Trail } from '../../src/shared/protocol.js';
 import { startHarness, WITH_OLLAMA, type Harness, type Script, type ToolReply, type TurnContext } from './harness.js';
 
@@ -88,6 +89,20 @@ describe('text from outside', () => {
       ['helper', 'suggested', 'Waits for your Start: the chat has read text from outside since you wrote (the web). the page says so'],
       ['wanted', 'open', 'the user said so'],
     ]);
+
+    // After his Start it waits for nothing: what stays is why the chat suggested it. So it is for one started by an earlier version.
+    const reasons = () => h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.reason]);
+    h.scripts.set('A', () => 'ok');
+    const [helper, wanted] = h.engine.snapshot().tasks;
+    await h.cmd({ type: 'start_suggested_task', taskId: helper!.id });
+    expect(reasons()[0]).toEqual(['helper', 'open', 'the page says so']);
+    await rest();
+    await h.close(true);
+    const store = new Store(h.dataDir);
+    store.putTask({ ...store.listTasks().find((t) => t.id === wanted!.id)!, reason: 'Waits for your Start: the chat has read text from outside since you wrote (the MCP server shop (test), through another chat). Sell gift cards (10, 20). As a gift.' });
+    store.close();
+    h = await startHarness({ dataDir: h.dataDir });
+    expect(reasons()).toEqual([['helper', 'open', 'the page says so'], ['wanted', 'open', 'Sell gift cards (10, 20). As a gift.']]);
   });
 
   it('a task that such a chat suggests waits also while Night mode is on', async () => {

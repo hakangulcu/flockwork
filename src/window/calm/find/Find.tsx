@@ -5,6 +5,8 @@ import type { ChatSearch, FoundPlace, Id } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
 import { Dialog } from '../../components/parts';
 import { Icon } from '../../components/icons';
+import { markedNow } from '../../components/AskWho';
+import { literal } from '../../literal';
 import { ago, type Model } from '../../model';
 import { resolvePaletteSelection, stepPaletteSelection, type PaletteAction, type PaletteContext } from '../../palette';
 import { toolName } from '../../rows';
@@ -43,6 +45,7 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
   const [whole, setWhole] = useState<ReadonlySet<GroupIs>>(new Set());
   const [picked, setPicked] = useState<string | null>(null);
   const got = useSaid(conn, typed, said);
+  const [marked] = useState(first === null ? markedNow : null); // as he opened it: words of a line of a chat
 
   // What there is as it was at the last key: a line never moves while he reads. The first key after a change looks again.
   const now = useRef(ctx);
@@ -108,6 +111,7 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
 
   const body = (
     <>
+      {!said && marked && !typed.trim() && row({ id: 'who heard', does: 'Ask', run: marked.ask }, <span className="cf-more">Who heard “{literal(cut(marked.text))}”?</span>, 'do')}
       {groups.map((g) => (
         <section key={g.is} role="group" aria-label={TITLES[g.is]}>
           <h3 data-is={g.is}>{TITLES[g.is]}</h3>
@@ -324,6 +328,7 @@ function useSaid(conn: Connection, typed: string, only: boolean): Got {
   return got;
 }
 
+const cut = (text: string, most = 40) => (text.length > most ? `${text.slice(0, most).trimEnd()}…` : text);
 const LONG = /[^\s"“”]{3}/; // the engine looks for words of three letters and more
 
 function sayNone(typed: string, got: Got): string {

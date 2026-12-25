@@ -14,7 +14,7 @@ import { Model, answersTo, asksThere, inputText, shortPath, wantsTo, writePrevie
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
-import { composerOf, ownWords, sendDraft, useDraft } from '../state/drafts';
+import { composerOf, forShell, ownWords, sendDraft, useDraft } from '../state/drafts';
 import { LoadLines, present } from '../state/transcript';
 import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
@@ -225,7 +225,7 @@ export function Composer(props: ComposerProps) {
   const menu = typed !== undefined && !menuShut && !list;
   const options = list ? list.choices.length : menu ? matches.length : 0;
   const at = Math.min(pick, Math.max(0, options - 1));
-  const shell = draft.startsWith('!');
+  const shell = forShell(draft);
   useEffect(() => {
     setPick(0);
     if (typed === undefined) setMenuShut(false);
@@ -483,6 +483,8 @@ export function Composer(props: ComposerProps) {
             add(files);
           }}
           onKeyDown={(e) => {
+            // A held Enter sends nothing: it can have begun on the button that put the words here.
+            if (e.key === 'Enter' && e.repeat && !e.shiftKey && !e.nativeEvent.isComposing) return e.preventDefault();
             const arrow = e.key === 'ArrowDown' || e.key === 'ArrowUp';
             if (options) {
               if (arrow) {

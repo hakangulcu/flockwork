@@ -1,6 +1,6 @@
 // What others did meanwhile at the files of a task: a line or two in its end (End.tsx), beside Merge or Push, and the section that they
 // lead to, with the details and the ways out. The app only shows it; the user tells the implementer, in a box of its own (TellOf.tsx).
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Chat, MergeState, Task } from '../../../shared/protocol';
 import type { Run } from '../../components/chat';
 import { clock, type Model } from '../../model';
@@ -80,6 +80,21 @@ export function Clashed({ t, m, before, both, onGo }: { t: Task; m: MergeState; 
 export interface Going {
   key: string; // of the row; another object for each press
 }
+// Once for each press, as soon as the row is there: its section comes to the top, and the row takes the keys. first: what the row
+// needs before that; true: it comes with the next drawing.
+export function useGoing(section: RefObject<HTMLElement | null>, going: Going | null, first?: (key: string, there: boolean) => boolean): void {
+  const taken = useRef<Going | null>(null);
+  useLayoutEffect(() => {
+    if (!going || taken.current === going || !section.current) return;
+    const row = section.current.querySelector<HTMLElement>(`[data-key="${CSS.escape(going.key)}"]`);
+    if (first?.(going.key, !!row)) return;
+    taken.current = going;
+    if (!row) return;
+    section.current.scrollIntoView({ block: 'start', behavior: 'instant' });
+    row.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    row.focus({ preventScroll: true });
+  });
+}
 
 export function Meanwhile({ model, t, coder, m, run, going, onGo }: { model: Model; t: Task; coder: Chat | undefined; m: MergeState | null; run: Run; going: Going | null; onGo(t: Thing): void }) {
   const ref = useRef<HTMLElement>(null);
@@ -98,18 +113,11 @@ export function Meanwhile({ model, t, coder, m, run, going, onGo }: { model: Mod
   const isOpen = (key: string) => opened[key] ?? key === first.current;
   const [telling, setTelling] = useState<{ key: string; to: Chat } | null>(null);
 
-  const taken = useRef<Going | null>(null);
-  useLayoutEffect(() => {
-    if (!going || taken.current === going || !ref.current) return;
-    const row = ref.current.querySelector<HTMLElement>(`[data-key="${CSS.escape(going.key)}"]`);
-    if (!row && !more) return setMore(true); // it is among those that do not show yet
-    taken.current = going;
-    if (!row) return;
-    if (!isOpen(going.key)) setOpened((o) => ({ ...o, [going.key]: true }));
-    ref.current.scrollIntoView({ block: 'start', behavior: 'instant' });
-    row.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-    row.focus({ preventScroll: true });
-  }); // eslint-disable-line react-hooks/exhaustive-deps -- once for each press, as soon as the row is there
+  useGoing(ref, going, (key, there) => {
+    if (there && !isOpen(key)) setOpened((o) => ({ ...o, [key]: true }));
+    if (!there) setMore(true); // it is among those that do not show yet
+    return !there && !more;
+  });
 
   const to = coder && takerOf(coder, model.infoOf(coder)).to;
   return (

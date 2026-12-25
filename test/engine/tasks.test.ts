@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
+import { hisOwn } from '../../src/shared/app-requests.js';
 import type { FinishResult, Id, MergeChanges, MergeState, Task } from '../../src/shared/protocol.js';
 import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
@@ -609,6 +610,13 @@ describe("a task's branch on its way into the base", () => {
     await h.cmd({ type: 'ask_coder', taskId: t.id, job: 'commit' });
     await h.waitFor(() => prompts.length && ['idle', 'finished_unread'].includes(h.chat('Coder').state), 'the stopped coder committed');
     expect(prompts[0]).toContain(`Commit everything that belongs to it on branch task/local in ${t.worktreePath}`);
+    h.scripts.set('Coder', (p) => (prompts.push(p), 'there was nothing to do'));
+    for (const job of ['merge', 'pull'] as const) {
+      const before = prompts.length;
+      await h.cmd({ type: 'ask_coder', taskId: t.id, job });
+      await h.waitFor(() => prompts.length > before && ['idle', 'finished_unread'].includes(h.chat('Coder').state), 'the coder answered');
+    }
+    expect(prompts.map(hisOwn)).toEqual(['', '', '']); // the app wrote them, so none of it stands anywhere as what he wanted
     commitIn(h.repo, 'base.txt');
     const shown = await look();
     expect(shown).toMatchObject({ way: 'merge', step: 'ready', behind: true });

@@ -49,11 +49,29 @@ function show(key: string, value: unknown): void {
   fields.get(key)?.forEach((f) => f());
   if (!fields.get(key)?.size) shown.delete(key);
 }
+// What stands in a field of words now.
+export const draftOf = (key: string): string => {
+  const value = valueOf(key);
+  return typeof value === 'string' ? value : '';
+};
 export function setDraft(key: string, value: unknown): void {
   away.delete(key);
   waits.set(key, value);
   show(key, value);
   later();
+}
+
+// What the field of a chat takes as more than a message: a line for his shell, or a command of the chat's CLI or of the app.
+export const forShell = (draft: string): boolean => draft.startsWith('!');
+export const isCommand = (draft: string): boolean => forShell(draft.trimStart()) || draft.trimStart().startsWith('/');
+
+// Words that the app puts there for him, below what stands there already, and once. They can be those of an agent, so they never go into
+// his shell or behind a command: before one of those they stand first, and all of it is a message.
+export function addToDraft(key: string, words: string): void {
+  const now = valueOf(key);
+  const was = typeof now === 'string' && now.trim() ? now : '';
+  if (was.includes(words.trimEnd()) && !isCommand(was)) return;
+  setDraft(key, !was ? words : isCommand(was) ? `${words.trimEnd()}\n\n${was}` : `${was.trimEnd()}\n\n${words}`);
 }
 
 // It is on its way: the field is empty at once, but the text stays kept until the engine has taken it. Refused: it is in the field

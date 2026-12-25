@@ -1,9 +1,11 @@
 // What an agent warned of and the user may not have heard, in words: the lines beside Merge or Push, the fold, and what goes into a
 // field when he sends it back or asks. The words of an agent are always his own, in quote marks. That nobody told the user is the
 // judgement of a model: no words here say it as a fact, and none say that all is told. Pure.
+import { chatsWords } from '../../../shared/others';
 import type { IsoTime, TrailStep, Unheard, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
 import { clock, resetTime, type Model } from '../../model';
+import { isCommand } from '../../state/drafts';
 
 export const KIND: Record<UnheardFinding['kind'], string> = { 'never real': 'Never tried for real', open: 'Can still go wrong', decision: 'For you to decide' };
 
@@ -92,7 +94,7 @@ const leadName = (u: Unheard, model: Model): string => {
   return lead ? nameOf(lead) : 'the chat that leads it';
 };
 
-// Always one, so that no empty place reads as "all is well". Null: the engine does not look.
+// Always one, so that no empty place reads as "all is well". open: the engine can still look at this task. Null: it looks at none.
 export function foldLine(u: Unheard | undefined, model: Model, open: boolean): string | null {
   const setting = model.app.unheard;
   if (!setting) return null;
@@ -118,10 +120,12 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
 
 const ASKS: Record<UnheardFinding['kind'], string> = { 'never real': 'Try it for real, and tell me what came out.', open: 'Mend this, or tell me why it has to stay.', decision: 'My decision: ' };
 
-// Who wrote it, as the chat that reads this knows him. The quote stays whole and as it was written: by it the engine sees what he sent.
+// Who wrote it, as the chat that reads this knows him. The quote stays whole: by it the engine sees what he sent. He sends it as his own
+// message, so what the CLI would take in it for a wish of his (a file, a way to work) is marked as words of a chat, also in the names.
 const wrote = (f: UnheardFinding, to: string, by: string): string => {
   const own = f.by.chatId === to;
-  return `${f.by.agent ? `${own ? 'Your agent' : `An agent of ${by},`} “${f.by.agent}”${own ? '' : ','}` : own ? 'You' : by} wrote: “${f.text}”`;
+  const name = isCommand(by) ? `“${chatsWords(by)}”` : chatsWords(by);
+  return `${f.by.agent ? `${own ? 'Your agent' : `An agent of ${name},`} “${chatsWords(f.by.agent)}”${own ? '' : ','}` : own ? 'You' : name} wrote: “${chatsWords(f.text)}”`;
 };
 export const backWords = (f: UnheardFinding, to: string, by: string): string => `${wrote(f, to, by)} ${ASKS[f.kind]}`;
 // since: that chat told him something after the answer, so this can be among it.
@@ -134,8 +138,9 @@ export const askWords = (f: UnheardFinding, to: string, by: string, since = fals
 export function reportStep(steps: readonly TrailStep[], { place, by }: UnheardFinding): string | undefined {
   const holds = steps.filter((s) => s.rows?.chatId === place.chatId && s.rows.ranges.some(([from, to]) => place.seq >= from && place.seq <= to));
   const agents = holds.filter((s) => s.kind === 'agent');
+  const ends = (s: TrailStep) => s.rows!.ranges.at(-1)![1] === place.seq;
   const step = by.agent
-    ? (agents.findLast((s) => s.name === by.agent) ?? agents.findLast((s) => s.rows!.ranges.at(-1)![1] === place.seq))
+    ? (agents.findLast((s) => s.name === by.agent && ends(s)) ?? agents.findLast((s) => s.name === by.agent) ?? agents.findLast(ends))
     : holds.findLast((s) => ['order', 'ask', 'tell', 'started'].includes(s.kind));
   return step?.id;
 }

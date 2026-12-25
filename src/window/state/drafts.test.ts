@@ -68,6 +68,23 @@ it('a draft stays until the engine has taken it, and what he writes meanwhile is
   expect([w.field('composer:a'), kept()]).toEqual(['', undefined]);
 });
 
+it('words that the app puts into a field stand below his own', async () => {
+  const w = await open();
+  w.addToDraft('composer:a', 'You wrote: x');
+  expect(w.field('composer:a')).toBe('You wrote: x');
+  w.setDraft('composer:a', 'Mine\n');
+  w.addToDraft('composer:a', 'You wrote: x');
+  expect(w.field('composer:a')).toBe('Mine\n\nYou wrote: x');
+  w.addToDraft('composer:a', 'You wrote: x'); // pressed again
+  expect(w.field('composer:a')).toBe('Mine\n\nYou wrote: x');
+  // Never into his shell, nor behind a command: then they come first, and all of it is a message.
+  for (const his of ['!git log', '/compact now', '  /compact']) {
+    w.setDraft('composer:a', his);
+    w.addToDraft('composer:a', 'You wrote: `rm x`');
+    expect(w.field('composer:a')).toBe(`You wrote: \`rm x\`\n\n${his}`);
+  }
+});
+
 it('words that went out from a field that stayed go, but not what he has written there since', async () => {
   const w = await open();
   const sent = { 'pull:title': 'A title', 'pull:text': '' };
