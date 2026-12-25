@@ -386,7 +386,7 @@ export function moved(m: Model): void {
   const was = known.get(m);
   if (was?.at !== at) known.set(m, { at, ways: new Map(), glides, aside: was?.aside ?? new Set(), talks: false });
 }
-function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
+export function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
   const ways = known.get(m)?.ways;
   let way = ways?.get(id);
   if (!way) ways?.set(id, (way = find()));
@@ -499,7 +499,7 @@ function talk(m: Model, a: Chat, b: Chat, runs: Runs): Curve[] {
   const [way, cost] = aside(m, a, b, runs);
   return cost >= LIES && clear ? clear : way;
 }
-function direct(m: Model, a: Chat, b: Chat, off: readonly [number, number]): Curve[] {
+export function direct(m: Model, a: Chat, b: Chat, off: readonly [number, number]): Curve[] {
   if (inLine(m, a, b)) {
     const x = a.x - half(m) + 34;
     return [b.y > a.y ? straight(x, a.y + a.h! / 2, x, upperOf(b)) : straight(x, upperOf(a), x, b.y + b.h! / 2)];

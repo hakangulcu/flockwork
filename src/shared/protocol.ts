@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 75;
+export const PROTOCOL_VERSION = 76;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -310,6 +310,30 @@ export interface Task {
   unheard?: Unheard;
   // The user opened it (unheard_open): a task from before the app looked for it is asked about like any other then. Only for the engine.
   unheardOpened?: true;
+  // One of the two tasks that go_both made of one question: each builds one of its answers. Until one of them is finished, merged or
+  // gone, or the user keeps one (keep_one). Missing: it is a task like any other.
+  pair?: TaskPair;
+}
+
+export interface TaskPair {
+  other: Id; // the other task
+  question: string; // as it was asked, whole
+  here: string; // the answer that this one builds: its label, as the chat wrote it
+  there: string; // the one that the other task builds
+  about: { here: string; there: string }; // what the chat wrote beside each of the two; '': nothing
+  since: IsoTime; // when both got their answer
+  made: boolean; // this is the one that was made then; the other one asked
+  // Only of the one that was made: files of the first folder that git ignores and that are not in its own, as nothing makes them
+  // there (a folder ends in /), and what the app leaves out: a repository of its own in there, and the CLI's own file with what he
+  // allowed the first chat there. A folder that is there, but lacks something that is in the first one's, is named too. By name, the
+  // first 20. Missing: none, unless leftUnknown says else.
+  left?: string[];
+  leftMore?: number; // so many more than those
+  leftUnknown?: true; // not all could be looked at: there can be others
+  // What it changed since the question, committed or not: from the first folder as it was then to its own as it is now, counted by
+  // git. The first 200 by path, and how many more there are; a file that is no text counts no lines. Not kept on disk. Missing: not
+  // counted yet, or it could not be counted now.
+  changed?: { files: { path: string; added: number; removed: number }[]; more?: number };
 }
 
 // On github.com. repo: "owner/name", where it is open.
@@ -861,6 +885,26 @@ export interface OutsideText {
   what: string; // what brought it, in the app's words: "the web", "a command with curl", "the MCP server gmail"
 }
 
+// Why the app cannot build both answers of a question. provider: it is no chat of Claude. coder: it does not write the code of an
+// open task in that task's own folder. parts: it asks more than one thing, or lets the user choose more than one answer. options:
+// there are no two answers to choose from. agents: an agent of its is still at work. busy: another chat is at work in the task, or
+// the user's own command. pair: the task is one of two already. trust: the project is not trusted. session: there is no session of
+// it to copy. account: its account cannot run a chat now. rules: the company's rules or the user's own do not let it.
+export type BothWhy = 'provider' | 'coder' | 'parts' | 'options' | 'agents' | 'busy' | 'pair' | 'trust' | 'session' | 'account' | 'rules';
+
+export interface ChatBoth {
+  requestId: string; // the question
+  can: boolean;
+  why?: BothWhy; // only when it cannot
+  says?: string; // the same in one plain sentence. Missing: `why` says all
+  // He pressed, and this is being made: the second folder with its setup command, the open changes in it, the copy of the chat, the
+  // two answers, which go in one stroke, so that this last one shows only when it goes wrong. The question stays open until both
+  // have theirs, and an answer that he gives meanwhile ends this.
+  making?: { since: IsoTime; step: 'task' | 'files' | 'chat' | 'answer' };
+  // The last press made nothing, and the question is still open. says: why, in one short sentence. Until the next press.
+  failed?: { at: IsoTime; says: string };
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -888,6 +932,9 @@ export interface Chat {
   // this mark: only an order of the user clears it. Nothing that Night mode would start by itself starts on its word.
   heardOutside?: OutsideText | null;
   givesOutsideTo?: Id[]; // the chats the user let it give work to all the same (RuleSet.askOutside), until their next order to it
+  // Whether the user can have both answers of the question that it asks now (go_both). Not kept on disk. Missing: it asks nothing, or
+  // the engine has not looked yet.
+  both?: ChatBoth;
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
   openRequests?: { requestId: string; question: string; askers?: Id[] }[];
   cwd: string;
@@ -1698,6 +1745,10 @@ export type WindowCommandBody =
   // user agreed to delete, and the checkedAt of the FinishResult that listed them; deleted only when they are all that
   // keeps the worktree and none was written since. anyway: closes the task and keeps its worktree, without a check.
   | { type: 'finish_task'; taskId: Id; deleteIgnored?: { entries: string[]; listedAt: IsoTime }; anyway?: boolean }
+  // Only the user, in the window: keeps this one of two (Task.pair) and finishes the other one as finish_task does. The branch of the
+  // other one stays with its commits, so these do not stop it; all else that would be lost does. Nothing of the one that is kept
+  // changes, and nothing is merged. Reply data: the FinishResult of the other one, whose texts name no button.
+  | { type: 'keep_one'; taskId: Id; deleteIgnored?: { entries: string[]; listedAt: IsoTime }; anyway?: true }
   // Opens a done task again, while its worktree and branch are still there. Its chats stay stopped. Reply data: Task.
   | { type: 'reopen_task'; taskId: Id }
   // An open task's branch. All but the two that say otherwise reply with a MergeState; only the user can send them, no chat can.
@@ -1772,6 +1823,10 @@ export type WindowCommandBody =
   | { type: 'answer_permission'; chatId: Id; requestId: string; allow: boolean }
   // answers: question text -> the chosen label(s), comma separated, or the user's own words; null skips the question
   | { type: 'answer_question'; chatId: Id; requestId: string; answers: Record<string, string> | null }
+  // Only the user, in the window: builds both answers of the one question that the chat asks. here: the label of the one that this
+  // chat gets; there: that of the one that a copy of it gets, in a second task that begins with the same files. Refused with a
+  // sentence when nothing was made (ChatBoth.failed). Reply data: the new Task.
+  | { type: 'go_both'; chatId: Id; requestId: string; here: string; there: string }
   // A chat's own screen (runs: 'screen'). Only the window can read it or type into it. Open it once: 'screen' events come
   // until close_screen, also when its CLI starts later or again. data: keys and pastes as a terminal sends them.
   | { type: 'open_screen'; chatId: Id }

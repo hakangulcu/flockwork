@@ -3,19 +3,25 @@ import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
-import type { Message, Project, Task } from '../../../../shared/protocol';
+import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
+import { withBothDay } from '../../../demo/both-day';
+import { makeDemo } from '../../../demo/data';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
+import { Model as ChatModel } from '../../../model';
+import { arrangedOf } from '../hands/arranged';
+import { onMapOf, type OnMap } from '../../../heard';
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
+import { litBy, orderOf, waysOf } from './heard';
 import { hasDot, nameOf } from './names';
-import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
+import { COLOURS, NAMES, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
@@ -41,7 +47,7 @@ function open(day: Day, w: number, h: number, now = NOW): Model {
   settle(m);
   return m;
 }
-const known = (m: Model) => (m.byName ?? m).lettering!;
+const known = (m: Model) => viewOf(m).lettering!;
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
 // With all words on the lines there that come: they come and go in a few frames.
 function drawn(m: Model) {
@@ -3498,5 +3504,152 @@ it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut a
     sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW + (i + 1) * 5000);
     rest(m);
     expect([work, view(m)]).toEqual([work, was]);
+  }
+});
+
+it('shows the two that build both answers in one column below the question, the one that asked first, also when somebody leads it, from near and by names', () => {
+  for (const led of [true, false]) {
+    const first = withBothDay(makeDemo(NOW), 'half', NOW, { led }).events[0]!;
+    if (first.type !== 'snapshot') throw new Error('no state');
+    const app = first.state;
+    const project = app.projects.find((p) => p.id === 'p-shop')!;
+    const m = newModel(values, measure, NOW);
+    m.top = { right: 460, bottom: 80 };
+    const put = (p: Project) => sync(m, { app, transcripts: {}, project: p.id, arranged: arrangedOf(new ChatModel(app, {}, new Set(), NOW), p, app.tasks) }, NOW);
+    put(project);
+    sized(m, 1054, 560);
+    settle(m);
+    const two = () => ['b-one', 'b-two'].map((id) => m.byId.get(id) as Chat);
+    const stand = () => {
+      const [a, b] = two() as [Chat, Chat];
+      return [Math.round(a.X - b.X), a.Y < b.Y];
+    };
+    expect(stand()).toEqual([0, true]);
+    fit(m);
+    settle(m);
+    expect([!!m.byName, stand(), [...m.byName!.heads.values()], two().map((c) => nameOf(m, c).at(-1))]).toEqual([true, [0, true], ['pair:b-cart'], ['Builds “Dialog”', 'Builds “Side panel”']]);
+    // As soon as he puts one of the two somewhere himself, his order counts.
+    put({ ...project, places: { [CHAT + 'b-two']: { x: 900, y: 400 }, 'b-cart2': { x: 900, y: 400 } } });
+    expect(m.bunches).toEqual([]);
+  }
+});
+
+/* ---------- who heard a sentence ---------- */
+
+const heardBy = (m: Model, of: readonly Id[], keeps: readonly Id[] = []): OnMap => {
+  const chats = of.map((chatId, i): HeardChat => ({ chatId, heard: 'has', at: new Date(NOW).toISOString(), tell: { how: 'now' }, ...(i && { way: { from: of[0]!, kind: 'tell', at: new Date(NOW).toISOString(), text: '', holds: true } }) }));
+  // As the engine answers for words that he typed: no way to the chat where they were said.
+  return { ...onMapOf({ said: { from: 'user', at: new Date(NOW - 90 * 60_000).toISOString() }, chats }, null, { chatId: of[0]!, seq: 1, text: 'Cancel orders after 14 days' }), ...(keeps.length && { keeps: new Set(keeps) }) };
+};
+
+it.each(['swarm', 'many', 'led', 'stress'] as Case[])('%s: when the light of who heard a sentence goes, the map is where it was, as large, and in the same view', (which) => {
+  for (const moves of [() => {}, (m: Model) => (zoomTo(m, m.k * 1.5), rest(m), pan(m, 90, -60)), (m: Model) => byHand(m)]) {
+    const m = open(dayOf(which, NOW), 1440, 900);
+    rest(m);
+    moves(m);
+    rest(m);
+    drawn(m);
+    const now = () => [m.k, m.tx, m.ty, m.him.x, m.him.y, ...m.chats.flatMap((c) => [c.x, c.y])].map((v) => Math.round(v * 10) / 10);
+    const [was, words] = [now(), drawn(m).words.map((w) => w.s).sort()];
+    m.room = 420;
+    light(m, heardBy(m, m.chats.slice(0, 5).map((c) => c.id)));
+    rest(m);
+    drawn(m);
+    zoomTo(m, m.k * 1.7);
+    rest(m);
+    pan(m, -140, 80);
+    rest(m);
+    unlight(m);
+    rest(m);
+    expect(now()).toEqual(was);
+    expect(drawn(m).words.map((w) => w.s).sort()).toEqual(words);
+  }
+});
+
+it('an older chat that has the sentence stands on the map as long as the answer is lit', () => {
+  const day = used({ x: 400, y: 400, w: 0 });
+  const m = open(day, 1440, 900);
+  const here = (guests?: ReadonlySet<Id>) => (sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop', guests }, NOW), m.chats.map((c) => c.id).sort());
+  expect([here(), here(new Set(['x'])), here(new Set(['x'])), here()]).toEqual([['w'], ['w', 'x'], ['w', 'x'], ['w']]);
+});
+
+it('the way from him to the chat where he said the sentence is lit, with those words on it and not with what he told it since', () => {
+  const m = open(dayOf('many', NOW), 1440, 900);
+  const first = m.chats.find((c) => c.his && c.order)!;
+  const last = first.order;
+  light(m, heardBy(m, [first.id]));
+  rest(m);
+  expect(waysOf(m).map((w) => [w.from, w.to.id, w.holds])).toEqual([[null, first.id, true]]);
+  expect([...litBy(m, m.heard!)]).toContain('you');
+  expect([orderOf(m, first), first.order]).toEqual([{ at: NOW - 90 * 60_000, text: 'Cancel orders after 14 days' }, last]);
+  unlight(m);
+  expect(orderOf(m, first)).toBe(last);
+});
+
+// A reload while it is lit, or a question from another page to a map that was not open: the answer is there before the first picture.
+it.each(DAYS)('%s: a map that is lit from its first picture on can be drawn, and without the light it is as it opens', (which) => {
+  const day = dayOf(which, NOW);
+  const is = (m: Model) => (rest(m), { view: view(m), cards: m.chats.map((c) => [c.id, Math.round(c.x), Math.round(c.y)]), words: drawn(m).words.map((w) => w.s).sort() });
+  const opened = open(day, 1440, 900);
+  const as = is(opened);
+  const of = opened.chats.slice(0, 5).map((c) => c.id);
+  // Before it has a size, before it is laid out, and before anything of it was drawn.
+  for (const when of ['size', 'laid', 'drawn']) {
+    const m = newModel(values, measure, NOW);
+    m.top = { right: 460, bottom: 80 };
+    sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW);
+    if (when !== 'size') sized(m, 1440, 900);
+    if (when === 'drawn') settle(m);
+    light(m, heardBy(m, of));
+    if (when === 'size') (sized(m, 1440, 900), resized(m));
+    drawn(m);
+    rest(m);
+    drawn(m);
+    expect([when, m.chats.filter((c) => of.includes(c.id) && c.inside < 0.5).map((c) => c.id)]).toEqual([when, []]);
+    unlight(m);
+    expect([when, is(m)]).toEqual([when, as]);
+  }
+});
+
+it('lit from its first picture on, with a chat open behind it: without the light that card stands beside the side', () => {
+  const day = dayOf('stress', NOW);
+  for (const id of open(day, 1440, 900).chats.map((c) => c.id)) {
+    const m = open(day, 1440, 900);
+    light(m, heardBy(m, [m.chats[0]!.id]));
+    drawn(m);
+    rest(m);
+    show(m, id, 700);
+    unlight(m);
+    rest(m);
+    const c = m.byId.get(id) as Chat;
+    const [x, y] = [c.x * m.k + m.tx, c.y * m.k + m.ty];
+    expect([id, x > 0 && x < 740 && y > m.top.bottom && y < 900]).toEqual([id, true]);
+  }
+});
+
+it('on the head of a card what a chat has heard, what it does and its account never lie on each other', () => {
+  const day = dayOf('four', NOW);
+  const states: ChatState[] = [
+    { k: 'asks', text: 'Asks you' },
+    { k: 'failed', text: 'Stopped by a fault 9:14 AM', short: 'Stopped by a fault' },
+    { k: 'limit', text: 'Used up until 12:30 PM', short: 'Used up' },
+    { k: 'rests', text: 'Waits for Implementer', short: 'Waits for a chat' },
+  ];
+  for (const w of [1440, 1054]) {
+    const m = open(day, w, 900);
+    const all = heardBy(m, m.chats.map((c) => c.id));
+    for (const short of ['told', 'gets it next turn', 'may get it next turn', '12+ agents may have it']) {
+      light(m, { ...all, words: new Map(m.chats.map((c) => [c.id, { short, text: `${short}, 9:14 AM`, strong: false }])) });
+      rest(m);
+      if (m.byName) zoomTo(m, 1.7);
+      rest(m);
+      m.chats.forEach((c, i) => {
+        [c.account, c.t] = ['Claude Personal', { ...c.t, st: states[i % states.length]! }];
+      });
+      const { words } = drawn(m);
+      expect(words.filter((x) => x.s.startsWith(short.slice(0, 4))).length).toBeGreaterThan(0);
+      const apart = words.filter((x) => x.s !== '·').map((x) => ({ ...x, x1: x.x1 + 4 }));
+      expect([w, short, twice(words), twice(apart)]).toEqual([w, short, [], []]);
+    }
   }
 });

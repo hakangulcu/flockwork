@@ -4,6 +4,7 @@ import type { Chat, Id } from '../../../../shared/protocol';
 import { IN_TERMINAL, OPEN_TERMINAL, asksInTerminal } from '../../../chatNow';
 import { openTerminal } from '../../../state/opened';
 import { clockOf } from '../../../calm/parts';
+import { MAKING } from '../../../both/words';
 import { limitWords } from '../../../accountWords';
 import { needCards } from '../../../home';
 import { Model, alternateModel, answersTo, freeMoveAccount, stepText, type OpenQuestion, type Pending } from '../../../model';
@@ -125,6 +126,8 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
   if (card.ask) {
     const { requestId, questions } = card.ask;
     const all: Press = { is: 'main', label: 'Answer', go: () => acts.onOpenChat(c.id) };
+    // It still asks, until both have their answer. A press here would end what is being made, and he has not read that it does.
+    if (c.both?.requestId === requestId && c.both.making) return { ...over, key: requestId, word: '', ask: card.ask, of: asks.length, notes: [MAKING] };
     const short = shortAnswers(card.ask).map(({ label }): Press => ({ is: 'other', label, go: () => acts.onReply(c.id, requestId, { [questions[0]!.question]: label }) }));
     return { ...over, key: requestId, word: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits, presses: short.length ? short : [all], cut: [all] };
   }

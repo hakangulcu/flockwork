@@ -4,10 +4,11 @@ import { IN_CLAUDE_APP, STILL_READING } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
+import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
-import { type Arranged, BUNCH } from '../hands/places';
+import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { gaps } from './camera';
 import { clean, wrap } from './text';
@@ -18,6 +19,7 @@ export interface Input {
   project: Id;
   offline?: boolean;
   keeps?: ReadonlySet<Id>; // chats that never become older ones
+  guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
 }
 
@@ -175,7 +177,7 @@ export function sameHere(was: Input, now: Input): boolean {
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app, transcripts, project, offline = false, keeps, arranged }: Input, at: number): boolean {
+export function sync(m: Model, { app, transcripts, project, offline = false, keeps, guests, arranged }: Input, at: number): boolean {
   const now = offline && m.offline ? m.now : at; // time stands still while nothing is known
   const knew = !m.offline;
   m.now = now;
@@ -188,12 +190,14 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   // Work of long ago is older. Who stands there already stays.
   const all = works(app, project);
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id) || guests?.has(c.id)) && !w.asks.length && !w.chats.some((c) => (m.byId.has(c.id) && !m.guests.has(c.id)) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
   const rested = (w: Work) => now - Date.parse(w.lastAt);
   const older = new Set(rests.filter((w, i) => busy + i > 0 && rested(w) > FRESH && (rested(w) > RECENT || busy + i >= WORKS)));
   const here = all.filter((w) => !older.has(w));
+  // Who comes only because he asked who heard something goes again with the answer.
+  m.guests = new Set(guests ? here.filter((w) => w.chats.some((c) => guests.has(c.id)) && w.chats.every((c) => m.guests.has(c.id) || !m.byId.has(c.id))).flatMap((w) => w.chats.map((c) => c.id)) : []);
   m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '' })));
 
   const orders = new Map<Id, Message>();
@@ -220,6 +224,10 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       if (knew && c.now.state === 'crashed' && ['starting', 'idle'].includes(now1.state) && c.now.moved?.at === now1.moved?.at) c.restarted = now;
       c.now = now1;
       c.name = called(c.id);
+      const pair = pairOfWho(tasks.get(now1.taskId ?? ''), c.id);
+      c.builds = pair ? buildsOf(pair) : '';
+      const first = pair?.made ? tasks.get(pair.other) : undefined;
+      if (first?.coderChatId) c.name = called(first.coderChatId); // the line below it says the rest
       c.role = nameOf(now1);
       c.vendor = accounts.get(now1.accountId)?.provider ?? null;
       c.account = uses ? (accounts.get(uses)?.name ?? '') : IN_CLAUDE_APP.name;
@@ -271,6 +279,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   chats.forEach((c, i) => (c.twin = begins[i] !== '' && begins.indexOf(begins[i]!) !== begins.lastIndexOf(begins[i]!)));
   m.bunches = (arranged?.groups ?? []).flatMap(({ id, name, chats: ids }) => {
     const all = chats.filter((c) => ids.includes(c.id));
+    if (isPair(id)) all.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); // the one that asked stands above, whoever works
     const own = all.filter((c) => {
       for (let p = c.parent; p; p = p.parent) if (all.includes(p)) return m.places.has(c.id);
       return true;
@@ -278,7 +287,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
     for (const c of own) c.bunch = id;
     return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
-  const groups = m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) }));
+  const groups = m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id), ...(isPair(g.id) ? { fixed: true as const } : {}) }));
   const his = hisOf(m.places, groups);
   const rows = rowsOf(m.roots, m.mid?.id ?? null, his, groups.filter((g) => !his.has(g.chats[0]!)));
   const column = (id: Id | '') => (rows.get(id) ?? []).filter((e) => !his.has(e.id)).map((e) => m.byId.get(e.id) as Chat);
@@ -381,7 +390,7 @@ function inOrder(m: Model): void {
 
 // He went to another project and comes back: all stand in the order in which he left them.
 export function asLeft(m: Model, was: Model): void {
-  [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id))];
+  [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id).filter((id) => !was.guests.has(id)))];
 }
 // Whether a map that opens now would show other chats, or the same ones in another order.
 export function isPast(m: Model, input: Input, at: number): boolean {
@@ -391,7 +400,7 @@ export function isPast(m: Model, input: Input, at: number): boolean {
   return JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
 }
 // Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group.
-export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || m.chats.some((c) => c.asks !== null);
+export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || !!m.heard || m.chats.some((c) => c.asks !== null);
 
 const OPENS = 1500; // ms in which it is still opening: what comes later has no movement
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
@@ -402,7 +411,7 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
@@ -680,6 +689,12 @@ export const failedOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) =>
 export function joinedTo(m: Model, id: string | null): Set<string> | null {
   if (!id) return null;
   const on = new Set([id]);
+  if (id.startsWith(BUNCH + PAIR)) {
+    const two = m.bunches.find((b) => id === BUNCH + b.id)?.chats;
+    if (!two) return null;
+    for (const c of two) on.add(c.id).add(c.parent?.id ?? 'you');
+    return on;
+  }
   const o = m.byId.get(id);
   const t = m.talks.get(id);
   const some = id === 'silent' ? silentOnes(m) : id === 'failed' ? failedOnes(m) : null;
@@ -698,6 +713,7 @@ export function joinedTo(m: Model, id: string | null): Set<string> | null {
     for (const s of o.sub) on.add(s.id);
   } else if (o) {
     on.add(`done:${o.id}`).add(o.parent?.id ?? 'you');
+    if (o.is === 'chat' && o.builds) for (const g of m.bunches) if (isPair(g.id) && g.chats.includes(o)) for (const c of g.chats) on.add(c.id);
     for (const x of [...o.agents, ...o.kids]) on.add(x.id);
     for (const x of m.talks.values()) if (x.a === o || x.b === o) on.add(x.a.id).add(x.b.id).add(x.key);
     for (const f of m.beyond) if (f.here === o) on.add(farKey(f));
@@ -771,7 +787,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
 
 // What a screen reader says of each, in reading order: him, leads, chats, talks, teams, agents.
 export function readerOf(m: Model): { id: string; name: string }[] {
-  const chat = (c: Chat) => [`${c.name}, ${stateOf(m, c).text}`, c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.says.at(-1)?.text].filter(Boolean).join('. ');
+  const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.says.at(-1)?.text].filter(Boolean).join('. ');
   const leads = m.chats.filter((c) => c.kids.length || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) out.push({ id: c.id, name: chat(c) });
@@ -785,7 +801,7 @@ export function readerOf(m: Model): { id: string; name: string }[] {
     const is = a.st === 'work' ? (isSilent(m, a) ? `silent for ${lasted(m.now - a.last!)}` : doing(a) || 'at work') : { done: 'finished', stopped: 'stopped', failed: 'failed' }[a.st];
     out.push({ id: a.id, name: `${a.full}, agent of ${a.chat.name}: ${is}` });
   }
-  for (const g of m.bunches) out.push({ id: BUNCH + g.id, name: `Group ${g.name}: ${g.chats.map((c) => c.name).join(', ')}` });
+  for (const g of m.bunches) out.push({ id: BUNCH + g.id, name: isPair(g.id) ? `${g.name} ${g.chats.map((c) => c.builds).join(', ')}. ${howMany(m, g)}` : `Group ${g.name}: ${g.chats.map((c) => c.name).join(', ')}` });
   if (m.older.length) out.push({ id: 'older', name: plural(m.older.length, 'older chat') });
   return out;
 }

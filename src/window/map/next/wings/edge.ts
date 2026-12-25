@@ -124,8 +124,8 @@ export const isWhole = (m: Model, c: Chat): boolean => {
 export function outside(m: Model): { edge: Edge; n: number }[] {
   const out = new Map<Edge, number>([['above', 0], ['below', 0], ['left', 0], ['right', 0]]); // always in this order: a word stands where it stood before a press
   // One of another project that talks with two chats here has two cards: it is outside when both are.
-  const far = (m.byName ? [] : m.far).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
-  const all = [...m.chats.filter((c) => c.vis > 0.5).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
+  const far = (m.byName ? [] : m.far).filter((f) => !m.heard || m.heard.chats.has(f.id)).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
+  const all = [...m.chats.filter((c) => c.vis > 0.5 && (!m.heard || m.heard.chats.has(c.id))).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
   return [...out].filter(([, n]) => n).map(([edge, n]) => ({ edge, n }));
 }
@@ -138,8 +138,8 @@ export function isBare(m: Model, [k, tx, ty]: Look): boolean {
 }
 // Which chats these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
-  ...m.chats.filter((c) => edgeOf(m, c) === edge).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
-  ...(m.byName ? [] : m.far).filter((f) => farEdge(m, f) === edge).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
+  ...m.chats.filter((c) => edgeOf(m, c) === edge && (!m.heard || m.heard.chats.has(c.id))).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
+  ...(m.byName ? [] : m.far).filter((f) => farEdge(m, f) === edge && (!m.heard || m.heard.chats.has(f.id))).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
 ];
 
 // Down to where the band at the top lies over what begins at x0.
