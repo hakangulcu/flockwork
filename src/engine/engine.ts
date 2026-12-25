@@ -510,7 +510,6 @@ export interface EngineOptions {
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   onlyChatsBelow?: string; // the real test: of the chats outside the app only those that work below this folder (only-chats-below.ts)
   home?: string; // where repositories are looked for; default the user's home folder
-  bothStartMs?: number; // how long the copy of a chat may take to begin (both.ts)
   bothQuietMs?: number; // how long one without a screen has to run when it says nothing by itself
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
@@ -1066,7 +1065,6 @@ export class Engine {
       home: this.home,
       root: this.worktreesDir,
       signal: this.quitting.signal,
-      startMs: options.bothStartMs,
       quietMs: options.bothQuietMs,
       now: () => this.iso(),
       log: (line) => this.log(line),

@@ -297,7 +297,7 @@ describe('a press that cannot be done', () => {
   };
 
   it('leaves the question open and nothing behind, at whatever step it failed, and the next press can do it', async () => {
-    const { chat, folder } = await asked({ bothStartMs: 300, stopTimeoutMs: 200 });
+    const { chat, folder } = await asked({ stopTimeoutMs: 200 });
     const project = (setupCommand: string | null) => h.cmd({ type: 'update_project', projectId: chat.projectId, baseBranch: 'main', setupCommand, copyFiles: [] });
     const failed = async (says: RegExp) => {
       await undone(() => goBoth(), says);
@@ -338,9 +338,12 @@ describe('a press that cannot be done', () => {
     };
     await failed(/did not start: .*No conversation found/);
     h.claude.start = start;
+    const { deps } = (h.engine as unknown as { both: { deps: { startMs?: number } } }).both;
+    deps.startMs = 300; // for this step alone: a busy machine needs longer for the others
     h.claude.startGate = new Promise(() => {});
     await failed(/did not start in time/);
     h.claude.startGate = null;
+    delete deps.startMs;
     // answer: the CLI does not take it
     const proc = h.proc('Coder');
     const take = proc.answerQuestion.bind(proc);
@@ -396,7 +399,7 @@ describe('a press that cannot be done', () => {
     expect([tasks().length, h.chats().length, readdirSync(path.join(h.worktrees, 'demo')).length]).toEqual([1, 1, 1]);
   });
 
-  it('is taken back before its project leaves the app, and a pair comes back with the project', async () => {
+  it.each([false, true])('is taken back before its project leaves the app, the chat that asked removed right before: %s', async (alsoChat) => {
     const { chat } = await asked();
     const { stored: _, stash: __, ...before } = traces();
     const start = h.claude.start.bind(h.claude);
@@ -404,8 +407,10 @@ describe('a press that cannot be done', () => {
     const run = goBoth();
     run.catch(() => {});
     await until('chat');
+    const removed = alsoChat ? h.cmd({ type: 'remove_chat', chatId: chat.id }) : null;
     await h.cmd({ type: 'remove_project', projectId: chat.projectId });
-    await expect(run).rejects.toThrow('The project was removed from the app.');
+    await removed;
+    await expect(run).rejects.toThrow(alsoChat ? 'The question was closed' : 'The project was removed from the app.');
     const again = async () => {
       await h.cmd({ type: 'create_project', name: 'demo', repoPath: h.repo, baseBranch: 'main' });
       await h.trust(chat.projectId);
@@ -413,10 +418,10 @@ describe('a press that cannot be done', () => {
     expect(h.engine.snapshot().removedChats.map((c) => c.name)).toEqual(['Coder']);
     await again();
     const { stored: ___, stash: ____, ...now } = traces();
-    expect(now).toEqual(before);
+    expect(now).toEqual(alsoChat ? { ...before, chats: [] } : before);
     await h.close(true);
     h = await startHarness({ dataDir: h.dataDir });
-    expect([tasks().length, h.chats().length]).toEqual([1, 1]);
+    expect([tasks().length, h.chats().length]).toEqual([1, alsoChat ? 0 : 1]);
   });
 
   it('names the folder that cannot be taken back once, and the next start tries again', async () => {

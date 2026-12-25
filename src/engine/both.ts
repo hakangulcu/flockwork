@@ -57,6 +57,7 @@ interface Made {
 
 interface Job {
   chatId: Id;
+  projectId: Id; // kept here, as the chat can be removed before all is taken back
   requestId: string;
   here: string;
   there: string;
@@ -235,7 +236,7 @@ export class Both {
     if (event.type === 'project') {
       for (const [id, a] of this.asking) if (this.deps.chat(id)?.projectId === event.project.id) a.trusted = trusts(event.project);
       if (event.project.trusted) this.undoLeft();
-      else for (const job of this.jobs.values()) if (this.deps.chat(job.chatId)?.projectId === event.project.id) job.stop.abort(new Error('The project is not trusted any more.'));
+      else for (const job of this.jobs.values()) if (job.projectId === event.project.id) job.stop.abort(new Error('The project is not trusted any more.'));
     }
     if (this.asking.size) this.lookSoon();
   }
@@ -348,7 +349,7 @@ export class Both {
     if (chat.taskId && this.closing.has(chat.taskId)) throw new Error('This task is being finished.');
     const [mine, other] = [here, there].map((label) => open.questions[0]!.options.find((o) => o.label === label));
     if (!mine || !other || mine.label === other.label) throw new Error('Choose two different answers of the question.');
-    const job: Job = { chatId, requestId, here, there, since: this.deps.now(), step: 'task', copyId: null, stop: new AbortController(), over: false, done: undefined as never };
+    const job: Job = { chatId, projectId: chat.projectId, requestId, here, there, since: this.deps.now(), step: 'task', copyId: null, stop: new AbortController(), over: false, done: undefined as never };
     this.jobs.set(chatId, job);
     this.failed.delete(chatId);
     const project = this.deps.project(chat.projectId)!;
@@ -584,7 +585,7 @@ export class Both {
 
   // The project leaves the app: what is being made in it is taken back first. Null: nothing is.
   stopIn(projectId: Id): Promise<unknown> | null {
-    const jobs = [...this.jobs.values()].filter((j) => this.deps.chat(j.chatId)?.projectId === projectId);
+    const jobs = [...this.jobs.values()].filter((j) => j.projectId === projectId);
     for (const j of jobs) j.stop.abort(new Error('The project was removed from the app.'));
     return jobs.length ? Promise.all(jobs.map((j) => j.done.catch(() => {}))) : null;
   }
