@@ -324,7 +324,7 @@ export interface NamesView {
 export type Look = [k: number, tx: number, ty: number];
 export type Gaps = [left: number, right: number, top: number, foot: number]; // px of the window
 // All that says how the map is shown.
-export type Before = Pick<Model, 'auto' | 'chosen' | 'byName' | 'back' | 'k' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; lettering: Known | null };
+export type Before = Pick<Model, 'auto' | 'chosen' | 'byName' | 'back' | 'k' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
 export interface Model {
   v: Values;
   measure(text: string, font: string): number;
@@ -431,6 +431,10 @@ export interface Model {
   hits: [id: string, x: number, y: number, w: number, h: number][];
   gone: Model['hits']; // the same of what belongs to a card outside the window
 }
+
+// Whose words show, and have their places (lettering.ts). By names no words stand there, he only points at the lines: the places in the
+// size of reading wait for him, and so do they while the map shows who heard something.
+export const viewOf = (m: Model): { lettering: Known | null } => m.byName ?? m.before ?? m;
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {

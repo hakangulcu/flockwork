@@ -204,8 +204,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     else if (page === 'map' && litOn.current === view) [litOn.current] = [null, heard.show(null)];
   }, [heard, lit, page, view]);
   useEffect(() => {
-    if (lit && client.app) heard.look(client.app);
-  }, [heard, lit, client.app]);
+    if (client.app) heard.look(client.app);
+  }, [heard, client.app]);
   useEffect(() => {
     if (status === 'open') heard.connected();
   }, [heard, status]);
@@ -1756,7 +1756,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onSide={turnSide}
       />
       <div className="body" ref={bodyRef}>
-        <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)}>
+        <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
           {(NEXT || page === 'map') && treeOpen && <Tree
             model={model}
             view={view}

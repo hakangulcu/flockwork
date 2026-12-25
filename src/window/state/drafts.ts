@@ -49,6 +49,11 @@ function show(key: string, value: unknown): void {
   fields.get(key)?.forEach((f) => f());
   if (!fields.get(key)?.size) shown.delete(key);
 }
+// What stands in a field of words now.
+export const draftOf = (key: string): string => {
+  const value = valueOf(key);
+  return typeof value === 'string' ? value : '';
+};
 export function setDraft(key: string, value: unknown): void {
   away.delete(key);
   waits.set(key, value);

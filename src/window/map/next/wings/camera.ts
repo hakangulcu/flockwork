@@ -5,7 +5,7 @@ import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { isBare, isCut, isWhole, rests, those, type Edge } from './edge';
 import type { OnMap } from '../../../heard';
-import { calm, clamp, level, mix, one, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
+import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
 import { lookAtNames, newNames } from './names';
@@ -306,6 +306,9 @@ export function settle(m: Model, soft = false): void {
   if (byName && m.cut) {
     m.byName = byName; // another window: he goes on looking at all of it
     layout(m);
+  } else if (m.heard && m.cut) {
+    m.byName = newNames(); // all who heard it, also on a map that is lit as it opens
+    layout(m);
   }
   m.aim = null;
   m.still = soft ? 0 : 9;
@@ -518,7 +521,7 @@ const LOOKS = ['auto', 'chosen', 'byName', 'back', 'k', 'tx', 'ty', 'cut', 'tigh
 // The answer came: so he looked at the map before it.
 export function light(m: Model, heard: OnMap): void {
   const [k, tx, ty] = (m.returns && m.aim) ?? [m.k, m.tx, m.ty]; // on his way back from the last one
-  m.before ??= { ...(Object.fromEntries(LOOKS.map((x) => [x, m[x]])) as unknown as Before), ...m.returns?.to, k, tx, ty, step: { ...(m.returns?.to ?? m).step }, kept: new Map(m.chats.map((c) => [c.id, c.kept])), lettering: null };
+  m.before ??= { ...(Object.fromEntries(LOOKS.map((x) => [x, m[x]])) as unknown as Before), ...m.returns?.to, k, tx, ty, step: { ...(m.returns?.to ?? m).step }, kept: new Map(m.chats.map((c) => [c.id, c.kept])), unseen: !viewOf(m).lettering, lettering: null };
   m.returns = null;
   m.heard = heard;
   anewOf(m);
@@ -528,8 +531,14 @@ export function unlight(m: Model): void {
   const was = m.before;
   [m.heard, m.points, m.before] = [null, null, null];
   if (!was) return;
-  const { k, tx, ty, KF, auto, seen, step, kept, lettering: _, ...look } = was;
+  const { k, tx, ty, KF, auto, seen, step, kept, unseen, lettering: _, ...look } = was;
   const { laid, rooms, stood } = look;
+  if (unseen) {
+    // It was lit from its first picture on: now it opens, with the chat that stands at the side in sight.
+    Object.assign(m, look, { auto: true, seen, step });
+    [m.byName, m.answered, m.low] = [null, null, 0];
+    return settle(m, true);
+  }
   for (const c of m.chats) c.kept = kept.get(c.id) ?? 0;
   setScale(m, KF);
   Object.assign(m, look, { auto: false, aim: [k, tx, ty] });

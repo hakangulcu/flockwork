@@ -7,7 +7,7 @@ import { usedAccount } from '../../../../shared/protocol';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
-import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
+import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
@@ -233,7 +233,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // Whether the line of such words is drawn, and he sees the part of it at which they stand.
   function hasLine({ of, who, box: b }: Shown['block']): boolean {
     const [c] = who;
-    const line = of === 'you' ? ownPart(m, c) : m.lettering!.lines.get(of);
+    const line = of === 'you' ? ownPart(m, c) : viewOf(m).lettering?.lines.get(of);
     if (!line) return true;
     const led = of === 'you' ? c : leds.get(of);
     if (led && isThere(led, line.way) < 0.5) return false;

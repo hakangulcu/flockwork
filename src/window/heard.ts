@@ -1,52 +1,8 @@
-// "Who heard this?": what the window decides by itself. With which words he asks, the order of the rows, who is ticked, and the words
+// "Who heard this?": what the window decides by itself. The order of the rows, who is ticked, and the words
 // of a card, a row and the button. It says two things only, "has it" and "may have it", and never more than the engine knows. Pure.
 import type { Heard, HeardAgent, HeardChat, HeardCode, HeardOf, HeardTold, HeardWay, HeardWork, Id, IsoTime, WhoHeard } from '../shared/protocol';
 import { clockOf, whenOf } from './calm/parts';
 import { literal } from './literal';
-
-/* ---------- with which words ---------- */
-
-const LETTERS = /[\p{L}\p{N}]/gu;
-const withoutStop = (text: string): string => text.trim().replace(/(?<![.…])[.。]$/u, '');
-
-// The sentence at a place of a text: from where to where, without the white space behind it.
-export function sentenceAt(text: string, at: number): [from: number, to: number] {
-  for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)) {
-    if (at > index + segment.length || (at === index + segment.length && at < text.length)) continue;
-    const from = index + segment.length - segment.trimStart().length;
-    return [from, Math.max(from, index + segment.trimEnd().length)];
-  }
-  return [0, text.length];
-}
-
-// Where words stand in a text, by their letters alone: from the first one to behind the last one.
-export function placeOf(text: string, words: string): [from: number, to: number] | null {
-  const [all, some] = [text, words].map((s) => [...s.matchAll(LETTERS)]) as [RegExpExecArray[], RegExpExecArray[]];
-  const i = some.length ? all.map((m) => m[0]).join('').indexOf(some.map((m) => m[0]).join('')) : -1;
-  if (i < 0) return null;
-  // A letter of two units counts once in the list and twice in the text.
-  let n = 0;
-  const first = all.findIndex((m) => (n += m[0].length) > i);
-  const last = all[first + some.length - 1]!;
-  return [all[first]!.index, last.index + last[0].length];
-}
-
-// The words as they stand in the record, where the window draws them without the signs of Markdown. Not found there: as he sees them.
-export function asWritten(record: string, seen: string): string {
-  const at = placeOf(record, seen);
-  if (!at) return seen.trim();
-  const [from, to] = at;
-  // What he marked in front of the first letter and behind the last one stands there too, if it does so in the record.
-  const letters = [...seen.matchAll(LETTERS)];
-  const [head, tail] = [seen.slice(0, letters[0]!.index).trim(), seen.slice(letters.at(-1)!.index + letters.at(-1)![0].length).trim()];
-  return `${record.slice(0, from).endsWith(head) ? head : ''}${record.slice(from, to)}${record.slice(to).startsWith(tail) ? tail : ''}`;
-}
-
-// marked: what he marked in this line; else the sentence that he points at, or all of the line.
-export const askedWith = (record: string, { marked, sentence }: { marked?: string; sentence?: string }): string => {
-  const seen = marked?.trim() || sentence?.trim();
-  return withoutStop(seen ? asWritten(record, seen) : record);
-};
 
 /* ---------- the answer ---------- */
 

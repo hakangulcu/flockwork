@@ -1,7 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { HeardChat, HeardOf, HeardTold, WhoHeard, WindowCommandBody } from '../shared/protocol';
+import type { AppState, HeardChat, HeardOf, HeardTold, WhoHeard, WindowCommandBody } from '../shared/protocol';
+import { Markdown } from './components/Markdown';
 import { ALLOW_HOLD_MS, mayAllow, standing } from './allowGuard';
-import { FIRST, askedWith, buttonWords, isTicked, leftOut, mapWord, onMapOf, planOf, sentenceAt, settled, ticked, tickedAll, toldWords, woken, type Told } from './heard';
+import { FIRST, buttonWords, isTicked, leftOut, mapWord, onMapOf, planOf, settled, ticked, tickedAll, toldWords, woken, type Told } from './heard';
+import { askedIn, sentenceAt, shownAt, wholeWord, withoutStop } from './said';
 import { LOST } from './state/client';
 import { HeardNow } from './state/heard';
 
@@ -10,15 +15,66 @@ const chat = (chatId: string, x: Partial<HeardChat> = {}): HeardChat => ({ chatI
 const rests = { how: 'next', rests: true } as const;
 const names = (l: readonly HeardChat[]) => l.map((h) => h.chatId);
 
+// What the window asks with when he marks `words` in what it shows of a line; n: which one, when they stand there more than once.
+const marked = (record: string, shown: string, words: string, n = 0) => {
+  let from = shown.indexOf(words);
+  while (n-- > 0) from = shown.indexOf(words, from + 1);
+  return askedIn(record, shown, from, from + words.length);
+};
+
 test('it is asked with the words that he marked, else with the sentence that he points at, as they stand in the record', () => {
   const record = 'Look at **orders.expiry** first. Cancel unpaid orders after 14 days, e.g. in `close.ts`. Then rest.';
-  const drawn = 'Look at orders.expiry first. Cancel unpaid orders after 14 days, e.g. in close.ts. Then rest.';
-  const under = (word: string) => drawn.slice(...sentenceAt(drawn, drawn.indexOf(word)));
-  expect(askedWith(record, { sentence: under('expiry') })).toBe('Look at **orders.expiry** first');
-  expect(askedWith(record, { sentence: under('Then') })).toBe('Then rest');
-  expect(askedWith(record, { marked: 'days, e.g. in close.ts' })).toBe('days, e.g. in `close.ts');
-  expect(askedWith(record, { marked: ' 14 days', sentence: under('Then') })).toBe('14 days');
-  expect(askedWith('Bitti mi? Evet.', {})).toBe('Bitti mi? Evet');
+  const shown = 'Look at orders.expiry first. Cancel unpaid orders after 14 days, e.g. in close.ts. Then rest.';
+  const under = (word: string) => askedIn(record, shown, ...sentenceAt(shown, shown.indexOf(word)));
+  expect(under('expiry')).toBe('Look at **orders.expiry** first');
+  expect(under('Then')).toBe('Then rest');
+  expect(marked(record, shown, 'days, e.g. in close.ts')).toBe('days, e.g. in `close.ts');
+  expect(marked(record, shown, ' 14 days')).toBe('14 days');
+  expect(withoutStop('Bitti mi? Evet.')).toBe('Bitti mi? Evet');
+});
+
+test('the place that he marked counts, not the first that looks like it, and with all of its signs', () => {
+  const asked = (text: string, words: string) => marked(text, text, words);
+  expect(asked('It took 1.4 days. Cancel unpaid orders after 14 days', '14 days')).toBe('14 days');
+  expect(asked('Wait 1.5 seconds, then 15 seconds.', '15 seconds')).toBe('15 seconds');
+  expect(asked('Set x = -1 first and x = 1 then', 'x = 1')).toBe('x = 1');
+  expect(asked('Fill it in form by form and inform me', 'inform')).toBe('inform');
+  expect([asked('Is it so? 👍🏽 now', '👍🏽 now'), asked('Only those > 14 days', '> 14 days')]).toEqual(['👍🏽 now', '> 14 days']);
+  expect(marked('First **14 days**, later 14 days', 'First 14 days, later 14 days', '14 days', 1)).toBe('14 days');
+});
+
+test('what the window draws in another way is found in the record with its signs: links, code, lists, tables, quotes', () => {
+  const link = 'Before it. See [the docs](https://shop.test/the/docs) for it, and then rest.';
+  const drawn = 'Before it. See the docs for it, and then rest.';
+  expect(marked(link, drawn, 'See the docs for it')).toBe('See [the docs](https://shop.test/the/docs) for it');
+  expect([marked(link, drawn, 'the docs'), marked(link, drawn, 'docs for it')]).toEqual(['the docs', '[the docs](https://shop.test/the/docs) for it']);
+  // A file reads as its name: then the link is taken as it was written.
+  expect(marked('Look into [src/close.ts](src/close.ts:12) now', 'Look into close.ts:12 now', 'close.ts')).toBe('[src/close.ts](src/close.ts:12)');
+  const all = '## Plan\n\n1. Cancel **unpaid** orders\n2. [x] Mail \\*them\\*\n   - after `14 days`\n\n```ts title="a.ts"\nif (a > 1) {\n  go();\n}\n```\n\n| Day | What |\n|:--|--:|\n| 14 | a \\| b |\n\n> Quoted\n> words\n\n---\nThe end';
+  const page = 'Plan\nCancel unpaid orders\nMail *them*\nafter 14 days\nif (a > 1) {\n  go();\n}\nDay\nWhat\n14\na | b\nQuoted\nwords\nThe end';
+  expect(['Plan', 'unpaid orders', '*them*', '14 days', 'go();', 'a | b', 'Quoted\nwords', 'The end'].map((w) => marked(all, page, w))).toEqual(['Plan', 'unpaid** orders', '*them\\*', '14 days', 'go();', 'a \\| b', 'Quoted\n> words', 'The end']);
+});
+
+test('a line that shows only the beginning of what was said is found there, and words that do not stand in the record are never asked', () => {
+  const letter = 'The **reminder** goes out\nIt has to go out before the order is cancelled. Then rest.';
+  expect(marked(letter, 'The reminder goes out', 'reminder')).toBe('reminder');
+  expect(marked(letter, 'It has to go out before the order is cancelled.', 'to go out')).toBe('to go out');
+  expect(marked('Took 1.4 days', '4 days', '4 days')).toBeNull();
+  expect(marked(letter, 'LeadThe reminder goes out', 'Lead')).toBeNull();
+  expect(marked('| a | b |\n|--|--|', 'a · b', 'a · b')).toBeNull();
+});
+
+test('a mark that begins or ends in the middle of a word takes all of that word, and no more', () => {
+  const text = 'cancelled after 14 days, not 30';
+  const whole = (at: number) => text.slice(...wholeWord(text, at));
+  expect([whole(text.indexOf('ays')), whole(text.indexOf('days')), whole(text.indexOf(',')), whole(text.length)]).toEqual(['days', '', '', '']);
+});
+
+test('words that he came for are marked where they stand, as whole words', () => {
+  const shown = 'It took 114 days and 1.4 days.\nCancel Unpaid orders\nafter 14 days';
+  const at = (words: string) => ((r) => r && shown.slice(...r))(shownAt(shown, words));
+  expect([at('14 days'), at('cancel **unpaid** orders after 14 days'), at('4 days'), at('30 days')]).toEqual(['14 days', 'Cancel Unpaid orders\nafter 14 days', null, null]);
+  expect(shownAt(shown, '14 days')![0]).toBe(shown.lastIndexOf('14 days'));
 });
 
 test('while the answer is open no row changes its place', () => {
@@ -156,4 +212,61 @@ test('what he wrote stays with the question until it is sent, and nothing goes o
   now.show(OF);
   expect(now.now!.text).toBe('');
   expect(sent.filter((s) => s.body.type === 'tell_heard')).toHaveLength(3);
+});
+
+test('a turn that begins or ends after the answer came is noticed at once, so the button does not go on saying "now"', async () => {
+  const { now, sent, asked } = asking();
+  const app = (state: string) => ({ chats: [{ id: 'a', state }, { id: 'z', state }], tasks: [] }) as unknown as AppState;
+  now.show(OF);
+  now.look(app('working'));
+  await sent[0]!.ok(answer());
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(asked()).toHaveLength(1);
+  now.look(app('idle'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked()).toHaveLength(2);
+});
+
+test('while he asks with a part and no answer is there, the map says of nobody that it has it', async () => {
+  const { now, sent } = asking();
+  now.show(OF);
+  await sent[0]!.ok(answer());
+  expect(now.onMap!.chats.size).toBe(2);
+  now.with('14 days');
+  await sent[1]!.no('Unknown command: who_heard');
+  expect([now.onMap!.chats.size, now.onMap!.words.size, now.onMap!.keeps.has('a')]).toEqual([0, 0, true]);
+  now.with(null);
+  await sent[2]!.ok(answer());
+  expect(now.onMap!.chats.size).toBe(2);
+});
+
+test('what he wrote and did not send stands there again when he asks the same after the window was loaded anew, and is gone once it went out', async () => {
+  const write = (text: string) => {
+    const { now, sent } = asking();
+    now.show(OF);
+    now.write(text);
+    return { now, sent };
+  };
+  write('Not 14 days');
+  const { now, sent } = asking();
+  now.show({ ...OF, text: 'something else' });
+  expect(now.now!.text).toBe('');
+  now.show(OF);
+  expect([now.now!.text, now.now!.chooses]).toEqual(['Not 14 days', true]);
+  await sent[1]!.ok(answer());
+  void now.tell();
+  await sent[2]!.ok({ chats: [] });
+  const after = asking();
+  after.now.show(OF);
+  expect(after.now.now!.text).toBe('');
+});
+
+test('each letter that the window draws of a long text is found in its record, however it is drawn', () => {
+  for (const file of ['README.md', 'docs/interface.md']) {
+    const record = readFileSync(file, 'utf8');
+    const html = renderToStaticMarkup(createElement(Markdown, { text: record })).replace(/<div class="cbh">.*?<\/div>/gs, '');
+    const shown = html.replace(/<[^>]*>/g, ' ').replace(/&(lt|gt|quot|amp|#x27);/g, (_, c: string) => ({ lt: '<', gt: '>', quot: '"', amp: '&' })[c] ?? "'");
+    const from = shown.lastIndexOf('Who heard this?');
+    expect([file, askedIn(record, shown, from, from + 15)]).toEqual([file, 'Who heard this?']);
+  }
 });

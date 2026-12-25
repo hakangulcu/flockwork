@@ -4,6 +4,7 @@
 import type { AppState, HeardOf, HeardTold, Id, WhoHeard } from '../../shared/protocol';
 import { FIRST, onMapOf, planOf, settled, ticked, tickedAll, woken, type OnMap, type Ticks, type Told } from '../heard';
 import { LOST, type Connection } from './client';
+import { draftOf, setDraft } from './drafts';
 
 export interface Question {
   of: HeardOf; // without a part
@@ -24,19 +25,23 @@ export interface Question {
 const LATE = 400; // ms
 const AGAIN = 1_000; // between two questions that he did not ask himself
 const keyOf = (of: HeardOf) => `${of.chatId} ${of.seq} ${of.text}`;
+const fieldOf = (of: HeardOf) => `heard:${keyOf(of)}`; // what he wrote there and did not send is kept as in every other field
 export const sameOf = (a: HeardOf, b: HeardOf): boolean => keyOf(a) === keyOf(b);
 export const fresh = (of: HeardOf): Question => ({ of, part: null, answer: null, answers: null, whole: null, is: 'asks', why: '', chooses: false, text: '', ticks: FIRST, sends: false, unsent: '', told: null });
+
+// He asks with other words now, and no answer to them came: what the map says of the ones before is not true of these.
+const noneYet = (q: Question | null): boolean => !!q && q.answers !== q.part && (q.is === 'late' || q.is === 'failed');
 
 export class HeardNow {
   now: Question | null = null;
   onMap: OnMap | null = null; // the same one until the answer is another, or he told them something
   private readonly listeners = new Set<() => void>();
-  private readonly words = new Map<string, string>(); // that he did not send, by question, as long as the window is open
   private turn = 0; // of the question that counts: an answer to an earlier one is dropped
   private runs = false;
   private again = false; // something changed while it was asked
   private last = 0;
-  private stands = ''; // how the chats of the answer stand
+  private app: AppState | null = null;
+  private stands = ''; // how the chats of the answer stood when it came
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly conn: Pick<Connection, 'send'>) {}
@@ -53,7 +58,8 @@ export class HeardNow {
   }
   private draw(was: Question | null): void {
     const q = this.now;
-    if (q?.answer !== was?.answer || q?.told !== was?.told) this.onMap = q?.answer ? onMapOf(q.answer, q.told, q.of) : null;
+    if (q?.answer !== was?.answer || q?.told !== was?.told || noneYet(q) !== noneYet(was)) this.onMap = q?.answer ? onMapOf(q.answer, q.told, q.of) : null;
+    if (this.onMap && noneYet(q) && this.onMap.chats.size) this.onMap = { ...this.onMap, chats: new Map(), words: new Map() };
     this.listeners.forEach((f) => f());
   }
 
@@ -62,9 +68,8 @@ export class HeardNow {
     if (of && this.now && keyOf(of) === keyOf(this.now.of)) return;
     if (!of && !this.now) return;
     const was = this.now;
-    if (was) this.words.set(keyOf(was.of), was.text);
     this.stop();
-    const text = of ? (this.words.get(keyOf(of)) ?? '') : '';
+    const text = of ? draftOf(fieldOf(of)) : '';
     this.now = of && { ...fresh({ chatId: of.chatId, seq: of.seq, text: of.text }), text, chooses: !!text };
     this.draw(was);
     if (of) void this.ask();
@@ -96,10 +101,13 @@ export class HeardNow {
     const late = setTimeout(() => here() && this.now!.is === 'asks' && this.set({ is: 'late' }), LATE);
     try {
       for (let whole = false, was: WhoHeard | null = same; ; whole = true) {
+        const app = this.app;
         const got = (await this.conn.send({ type: 'who_heard', of: { ...of, ...(part !== null && { part }) }, ...(whole && { whole: true }) })) as WhoHeard;
         if (!here()) return;
         const answer = (was = { ...got, chats: settled(was?.chats ?? [], got.chats) });
         this.set({ answer, answers: part, is: 'there', why: '', ...(part === null && { whole: got.chats.filter((h) => h.heard === 'has' && h.place).length }) });
+        this.stands = this.standing(this.app);
+        if (app && this.standing(app) !== this.stands) this.again = true;
         if (got.whole) break;
         if (whole) await new Promise((r) => (this.timer = setTimeout(r, AGAIN)));
         if (!here()) return;
@@ -135,11 +143,16 @@ export class HeardNow {
 
   // The app as it is now. Begins or ends a chat of the answer a turn, it is told in another way.
   look(app: AppState): void {
-    const ids = new Set(this.now?.answer?.chats.map((h) => h.chatId));
-    const stands = ids.size ? app.chats.filter((c) => ids.has(c.id)).map((c) => `${c.id} ${c.state} ${c.openElsewhere} ${c.closedAt ?? ''} ${app.tasks.find((t) => t.id === c.taskId)?.status ?? ''}`).join('\n') : '';
-    const other = this.stands !== '' && stands !== '' && stands !== this.stands;
+    this.app = app;
+    const stands = this.standing(app);
+    if (stands === this.stands) return;
     this.stands = stands;
-    if (other) this.refresh();
+    if (stands) this.refresh();
+  }
+  private standing(app: AppState | null): string {
+    const ids = new Set(this.now?.answer?.chats.map((h) => h.chatId));
+    if (!app || !ids.size) return '';
+    return app.chats.filter((c) => ids.has(c.id)).map((c) => `${c.id} ${c.state} ${c.openElsewhere} ${c.closedAt ?? ''} ${app.tasks.find((t) => t.id === c.taskId)?.status ?? ''}`).join('\n');
   }
 
   /* ---------- the field ---------- */
@@ -150,6 +163,7 @@ export class HeardNow {
     if (on) this.refresh(); // so that the button says what is true now
   }
   write(text: string): void {
+    if (this.now) setDraft(fieldOf(this.now.of), text);
     this.set({ text, chooses: true, unsent: '' });
   }
   private tick(next: (t: Ticks) => Ticks): void {
@@ -174,7 +188,7 @@ export class HeardNow {
     const sent = new Date().toISOString();
     try {
       const { chats } = (await this.conn.send({ type: 'tell_heard', of: q.of, text: q.text, to })) as HeardTold;
-      this.words.delete(keyOf(q.of));
+      if (draftOf(fieldOf(q.of)) === q.text) setDraft(fieldOf(q.of), null);
       if (here()) this.set({ sends: false, chooses: false, text: '', told: { chats, text: q.text.trim(), sent, at: new Date().toISOString() } });
     } catch (e) {
       if (here()) this.set({ sends: false, unsent: e instanceof Error && e.message === LOST ? 'unknown' : 'not' });

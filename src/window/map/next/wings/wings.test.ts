@@ -17,7 +17,7 @@ import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
 import { hasDot, nameOf } from './names';
-import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
+import { COLOURS, NAMES, newModel, valuesOf, viewOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
@@ -43,7 +43,7 @@ function open(day: Day, w: number, h: number, now = NOW): Model {
   settle(m);
   return m;
 }
-const known = (m: Model) => (m.byName ?? m).lettering!;
+const known = (m: Model) => viewOf(m).lettering!;
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
 // With all words on the lines there that come: they come and go in a few frames.
 function drawn(m: Model) {
@@ -3553,4 +3553,45 @@ it('the way from him to the chat where he said the sentence is lit, with those w
   expect([orderOf(m, first), first.order]).toEqual([{ at: NOW - 90 * 60_000, text: 'Cancel orders after 14 days' }, last]);
   unlight(m);
   expect(orderOf(m, first)).toBe(last);
+});
+
+// A reload while it is lit, or a question from another page to a map that was not open: the answer is there before the first picture.
+it.each(DAYS)('%s: a map that is lit from its first picture on can be drawn, and without the light it is as it opens', (which) => {
+  const day = dayOf(which, NOW);
+  const is = (m: Model) => (rest(m), { view: view(m), cards: m.chats.map((c) => [c.id, Math.round(c.x), Math.round(c.y)]), words: drawn(m).words.map((w) => w.s).sort() });
+  const opened = open(day, 1440, 900);
+  const as = is(opened);
+  const of = opened.chats.slice(0, 5).map((c) => c.id);
+  // Before it has a size, before it is laid out, and before anything of it was drawn.
+  for (const when of ['size', 'laid', 'drawn']) {
+    const m = newModel(values, measure, NOW);
+    m.top = { right: 460, bottom: 80 };
+    sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW);
+    if (when !== 'size') sized(m, 1440, 900);
+    if (when === 'drawn') settle(m);
+    light(m, heardBy(m, of));
+    if (when === 'size') (sized(m, 1440, 900), resized(m));
+    drawn(m);
+    rest(m);
+    drawn(m);
+    expect([when, m.chats.filter((c) => of.includes(c.id) && c.inside < 0.5).map((c) => c.id)]).toEqual([when, []]);
+    unlight(m);
+    expect([when, is(m)]).toEqual([when, as]);
+  }
+});
+
+it('lit from its first picture on, with a chat open behind it: without the light that card stands beside the side', () => {
+  const day = dayOf('stress', NOW);
+  for (const id of open(day, 1440, 900).chats.map((c) => c.id)) {
+    const m = open(day, 1440, 900);
+    light(m, heardBy(m, [m.chats[0]!.id]));
+    drawn(m);
+    rest(m);
+    show(m, id, 700);
+    unlight(m);
+    rest(m);
+    const c = m.byId.get(id) as Chat;
+    const [x, y] = [c.x * m.k + m.tx, c.y * m.k + m.ty];
+    expect([id, x > 0 && x < 740 && y > m.top.bottom && y < 900]).toEqual([id, true]);
+  }
 });

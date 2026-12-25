@@ -9,7 +9,7 @@ import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { isOnWay, orderOf, waysOf } from './heard';
-import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
+import { NAMES, calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
 import { elsewhere, half, inLine, hisX, hisY, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
@@ -483,9 +483,7 @@ export function lettering(m: Model): Lettering {
   return out;
 }
 function letters(m: Model): Lettering {
-  // By names no words stand there, he only points at the lines: the places in the size of reading wait for him, and so do they while the
-  // map shows who heard something.
-  const known = ((m.byName ?? m.before ?? m).lettering ??= begin());
+  const known = (viewOf(m).lettering ??= begin());
   if (known.heard !== m.heard) [known.heard, known.now, known.looked] = [m.heard, null, null];
   const at = numbers(m);
   const by = Math.max(farthest(at.cards, known.at.cards), farthest(at.wings, known.at.wings), farthest(at.lines, known.at.lines));

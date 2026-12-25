@@ -3,8 +3,8 @@
 import { Component, type ReactNode } from 'react';
 import { Actions, Button, Empty } from './parts';
 
-// at: what shows there. Another page or project is tried at once.
-export class Mended extends Component<{ at: string; onBroken(is: boolean): void; children: ReactNode }, { broken: boolean }> {
+// at: what shows there. Another page or project is tried at once. onAgain: he tries it again, so what may have broken it goes first.
+export class Mended extends Component<{ at: string; onBroken(is: boolean): void; onAgain?(): void; children: ReactNode }, { broken: boolean }> {
   override state = { broken: false };
   static getDerivedStateFromError() {
     return { broken: true };
@@ -23,7 +23,7 @@ export class Mended extends Component<{ at: string; onBroken(is: boolean): void;
       <Empty role="alert" title="This part of the window could not be drawn">
         <p>Your chats go on working.</p>
         <Actions>
-          <Button kind="filled" onClick={() => this.setState({ broken: false })}>
+          <Button kind="filled" onClick={() => (this.props.onAgain?.(), this.setState({ broken: false }))}>
             Show it again
           </Button>
         </Actions>

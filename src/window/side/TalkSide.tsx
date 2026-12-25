@@ -133,8 +133,8 @@ function Letter({ model, m, newest, right, asks, onGo }: { model: Model; m: Mess
         <Time at={m.at} />
       </header>
       <button className="s-letter" aria-expanded={long ? open : undefined} disabled={!long} onClick={() => setOpen(!open)}>
-        <b>{head}</b>
-        {!open && all && <span className="s-gist" style={{ WebkitLineClamp: newest ? 6 : 2 }}>{all}</span>}
+        <b data-said>{head}</b>
+        {!open && all && <span className="s-gist" data-said style={{ WebkitLineClamp: newest ? 6 : 2 }}>{all}</span>}
       </button>
       {open && <Markdown text={body} />}
       {m.status === 'failed' && <p className="s-bad">It did not arrive{m.statusReason ? `: ${m.statusReason}` : '.'}</p>}

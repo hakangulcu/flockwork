@@ -151,6 +151,9 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
     }
   }, [setWhole, go, onShut]);
 
+  // The map could not be drawn: it comes back without the question, also the one that was kept over a restart.
+  const onUnlit = useCallback(() => go(unlit(now.current.path)), [go]);
+
   // Out of sight and back, without a word to anything in it. What is drawn stays drawn: a field, a scrolled list, the screen of a CLI.
   const onHide = useCallback(() => {
     shutMenus();
@@ -189,5 +192,5 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   const room = slim ? { min: Math.min(380, window), max: Math.max(Math.min(380, window), window - PAGE) } : sideRoom(window);
   const width = slim ? clampSize(heardSize, HEARD, room) : clampSize(size, SIDE, room);
   // thing: also while it is hidden. shown: only what he sees. lost: it was hidden, and is gone.
-  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onBack, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
+  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
 }
