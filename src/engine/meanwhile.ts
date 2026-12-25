@@ -18,6 +18,7 @@ import { appError } from '../shared/clean.js';
 import { TELL_MAX, tellParts } from '../shared/meanwhile-words.js';
 import { cutTo } from '../shared/text.js';
 import { callKind, editedFile } from '../shared/trail.js';
+import { gitConfig } from './git-config.js';
 import { type Gh, githubRepo, PLAIN, pullPage, type Repo } from './github.js';
 import { quoteMarkers } from './letters.js';
 import { baseOf, foresee, holds } from './merge.js';
@@ -530,13 +531,11 @@ export class MeanwhileWatch {
     const usual = (await git(repo, ['config', '--get', 'merge.default'], this.reads)).out;
     if (usual && drivers.includes(`merge.${usual}.driver`)) return null; // it is for every file
     // By the environment, as a name can hold what `-c` would cut it at. `false`: its files stay in conflict.
-    const own = [...drivers.map((d) => [d, 'false']), ['merge.renormalize', 'false']];
-    const first = Number(process.env.GIT_CONFIG_COUNT) || 0;
-    const config = Object.fromEntries(own.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${first + i}`, k!], [`GIT_CONFIG_VALUE_${first + i}`, v!]]));
+    const config = gitConfig([...drivers.map((d) => [d, 'false'] as const), ['merge.renormalize', 'false']], process.env);
     const objects = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-objects-'));
     try {
       const all = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'objects'], this.reads)).out);
-      const env = { ...HERE, ...config, GIT_CONFIG_COUNT: String(first + own.length), GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(all) }; // quoted: it may hold a colon
+      const env = { ...HERE, ...config, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(all) }; // quoted: it may hold a colon
       const said = await foresee(repo, ours, theirs, FETCH_MS, this.stop.signal, env);
       this.stop.signal.throwIfAborted();
       if (said.error) return null;

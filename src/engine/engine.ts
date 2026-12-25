@@ -212,6 +212,7 @@ import { OnlyChatsBelow } from './only-chats-below.js';
 import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, commitWords, onGitHub, ownHead, pushTask, pushedLink, seeRemote, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
+import { chatsUseGit, type ChatsGit } from './git-config.js';
 import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, type Pushed, type Seen } from './github.js';
 import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
@@ -507,6 +508,7 @@ export interface EngineOptions {
   log?: (line: string) => void;
   worktreesDir?: string; // where task worktrees go; default ORCHESTRATOR_WORKTREES_DIR or ~/.orchestrator/worktrees
   onlyChatsBelow?: string; // the real test: of the chats outside the app only those that work below this folder (only-chats-below.ts)
+  chatsGit?: ChatsGit; // what decides how it tidies up; without it nothing is set for it
   home?: string; // where repositories are looked for; default the user's home folder
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
@@ -719,6 +721,7 @@ export class Engine {
       this.notKept(err);
       this.held.fails();
     };
+    chatsUseGit(options.chatsGit);
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     closeToOthers(this.worktreesDir);
     this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => (this.lookAtFolder(p), reaches(p, folder, this.home))));
