@@ -547,7 +547,7 @@ export class Mixes {
         seen = [at, part.commit].includes(now) || parents === `${at}\n${part.commit}`;
         at = now;
       }
-    }).finally(() => (going.merging = null));
+    }).finally(() => void (going.merging === merging && (going.merging = null))); // another one can have begun
     merging.over = run.catch(() => {});
     return run;
   }
@@ -918,9 +918,9 @@ export class Mixes {
   // The product ends before it, and starts again after it.
   private async startSetup(project: Project, mix: Mix, command: string, key: string): Promise<void> {
     if (this.runs.startedWith(project.id)) {
-      const turn = this.runs.turn(project.id);
+      const [turn, wanted] = [this.runs.turn(project.id), this.runs.isWanted(project.id)];
       await this.runs.makeRoom(project.id, 'The setup command runs first.');
-      this.runs.waits(project.id, turn);
+      if (wanted) this.runs.waits(project.id, turn);
     }
     if (!this.may(project)) return;
     const folder = mix.folder!;

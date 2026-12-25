@@ -38,6 +38,8 @@ async function asked(opts: HarnessOptions = {}, more: { setup?: string; question
   h = await startHarness({ goesOnMs: 20, ...opts });
   h.scripts.set('Coder', async (prompt, ctx) => {
     if (prompt !== 'go') return `did: ${prompt}`;
+    const { sessionId, cwd } = await h.waitFor(() => (h.chat('Coder').sessionId ? h.chat('Coder') : null), 'its session');
+    put(path.join(sessions(), encodeClaudeFolder(cwd)), `${sessionId}.jsonl`, '{"type":"user","message":{"role":"user","content":"go"}}\n'); // the app looks for it when the question comes
     ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'The icon stands. What opens?' } });
     ctx.emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: (more.questions ?? [question]) as never } });
     const proc = h.proc('Coder');
@@ -55,8 +57,7 @@ async function asked(opts: HarnessOptions = {}, more: { setup?: string; question
   put(folder, 'new/file.txt', 'n\n');
   await h.waitFor(() => h.chat('Coder').state === 'idle');
   await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'go' });
-  await h.waitFor(() => h.chat('Coder').sessionId);
-  put(path.join(sessions(), encodeClaudeFolder(folder)), `${h.chat('Coder').sessionId}.jsonl`, '{"type":"user","message":{"role":"user","content":"go"}}\n');
+  await h.waitFor(() => h.chat('Coder').both, 'the look at the question');
   return { taskId: taskId!, folder, chat: h.chat('Coder') };
 }
 

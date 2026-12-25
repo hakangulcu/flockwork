@@ -251,7 +251,7 @@ it('only pushes where the project has a remote', async () => {
 it.each(['merge', 'push'] as const)('stops a whole %s when the user cancels it, at whatever moment, and says what went before', async (way) => {
   await begin({}, way === 'push');
   tasks.clear();
-  const names = ['A', 'B', 'C', 'D'];
+  const names = ['A', 'B', 'C'];
   for (const n of names) await task(n, { [`${n}.ts`]: '0\n' });
   const there = (n: string) => {
     const ref = way === 'push' ? `refs/remotes/origin/${taskOf(n).branch}` : 'refs/heads/main';
@@ -262,28 +262,34 @@ it.each(['merge', 'push'] as const)('stops a whole %s when the user cancels it, 
       return false;
     }
   };
+  await moveAll(names, true);
+  const state = () => h.engine.snapshot().mixes![0]!;
+  const isIn = (n: number) => h.waitFor(() => (state().merged?.done.length ?? 0) >= n || !state().doing, `${n} went`);
   let took = 0;
-  const ROUNDS = 9;
-  for (let round = 0; round < ROUNDS; round++) {
-    if (round) for (const n of names) commit(dirOf(n), { [`${n}.ts`]: `${round}\n` });
-    await moveAll(names, true);
-    const seen = await mix({ type: 'update_mix' });
+  // First all of it, for the time that it takes. Then a press at once, while the first one is looked at, and between two.
+  const moments = [null, () => pause(0), () => pause(took / 6), () => isIn(1), () => isIn(2)];
+  for (const [round, moment] of moments.entries()) {
+    const went = names.filter(there);
+    for (const n of went) commit(dirOf(n), { [`${n}.ts`]: `${round}\n` });
+    if (went.length) await (way === 'push' ? mix({ type: 'update_mix' }) : moveAll(went, true));
+    const seen = await look();
+    const ids = seen.tasks.map((t) => t.taskId); // in the order in which they go
     const began = Date.now();
-    const run = mix({ type: 'merge_mix', commit: seen.commit! });
-    if (!round) {
-      expect((await run).merged).toMatchObject({ done: names.map((n) => tasks.get(n)), stopped: null });
+    const goes = mix({ type: 'merge_mix', commit: seen.commit! });
+    if (!moment) {
+      expect((await goes).merged).toMatchObject({ done: ids, stopped: null });
       took = Date.now() - began;
       continue;
     }
-    await pause((took * (round - 1)) / (ROUNDS - 2));
-    if (!h.engine.snapshot().mixes![0]!.doing && round > 1) continue; // it was quicker than the first one
-    await h.cmd({ type: 'cancel_merge', taskId: tasks.get(names[round % 4]!)! });
+    await moment();
+    await h.cmd({ type: 'cancel_merge', taskId: ids[round % 3]! });
     const then = names.filter(there);
-    const { merged } = await run;
+    const { merged } = await goes;
     await pause(150);
     expect([round, names.filter(there)]).toEqual([round, then]); // nothing goes on after the answer
-    expect([round, merged!.done]).toEqual([round, then.map((n) => tasks.get(n))]);
-    expect([round, merged!.stopped]).toEqual([round, then.length === 4 ? null : { taskId: tasks.get(names[then.length]!), why: CANCELLED }]);
+    expect([round, merged!.done]).toEqual([round, ids.slice(0, then.length)]);
+    expect([round, [...merged!.done].sort()]).toEqual([round, then.map((n) => tasks.get(n)).sort()]);
+    expect([round, merged!.stopped]).toEqual([round, then.length === 3 ? null : { taskId: ids[then.length], why: CANCELLED }]);
   }
 });
 
@@ -891,12 +897,17 @@ it('starts nothing after it was turned off, or its project removed, while the fo
 });
 
 it('starts nothing after Stop, also when a start or a setup was on its way', async () => {
-  const slow = SERVER.replace("console.log('API", "process.on('SIGTERM', () => setTimeout(() => process.exit(), 700));\nconsole.log('API");
+  const slow = SERVER.replace("console.log('API", "process.on('SIGTERM', () => setTimeout(() => setInterval(() => require('fs').existsSync('stay') || process.exit(), 20), 700));\nconsole.log('API");
   await begin({ ...PRODUCT, 'server.cjs': slow });
   await setupCommand('true');
   tasks.clear();
   await task('Lock', { 'package-lock.json': '2' });
   await mix({ type: 'set_mix_command', command });
+  const over = async () => {
+    await h.waitFor(() => h.engine.snapshot().mixes![0]!.setup?.is === 'done', 'the setup is over');
+    await pause(300);
+    expect(run().is).toBe('off');
+  };
   for (const goes of [() => mix({ type: 'start_mix' }), () => move('Lock', true)]) {
     await mix({ type: 'start_mix' });
     await answers();
@@ -904,10 +915,27 @@ it('starts nothing after Stop, also when a start or a setup was on its way', asy
     await pause(400); // the product is on its way out
     expect((await mix({ type: 'stop_mix' })).run!.is).toBe('off');
     await went;
-    await h.waitFor(() => h.engine.snapshot().mixes![0]!.setup?.is === 'done', 'the setup is over');
-    await pause(300);
-    expect(run().is).toBe('off');
+    await over();
   }
+  // Stop comes first, and the switch needs a setup while the product is still on its way out
+  await mix({ type: 'start_mix' });
+  await answers();
+  const folder = h.engine.snapshot().mixes![0]!.folder!;
+  write(folder, { stay: '' });
+  const stopped = mix({ type: 'stop_mix' });
+  const went = move('Lock', false);
+  const lock = () => {
+    try {
+      return readFileSync(path.join(folder, 'package-lock.json'), 'utf8');
+    } catch {
+      return null; // git is just writing it
+    }
+  };
+  await h.waitFor(() => lock() === '1', 'the switch wrote its files');
+  await pause(300);
+  rmSync(path.join(folder, 'stay'));
+  await Promise.all([stopped, went]);
+  await over();
 });
 
 it('shows a folder that stayed when its project comes back while it is off', async () => {

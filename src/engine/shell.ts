@@ -4,8 +4,9 @@
 import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
 import { ask } from '../main/shell-lines.js';
-import { chatEnv, killTree } from './adapters/common.js';
+import { dropClaudeCodeVars, killTree } from './adapters/common.js';
 import { ENGINE_MARK, signalGroup, watchGroup } from './adapters/own-group.js';
+import { chatGitConfig } from './git-config.js';
 import { quoteMarkers } from './letters.js';
 
 const KILL_GRACE_MS = 3_000;
@@ -33,7 +34,7 @@ export interface ShellRun {
 
 // The user's own environment: without what the app and a Claude Code session around it set for their own processes.
 export function userEnv(): NodeJS.ProcessEnv {
-  const env = chatEnv();
+  const env = dropClaudeCodeVars({ ...process.env });
   for (const key of Object.keys(env)) if (key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('ORCHESTRATOR_')) delete env[key];
   return env;
 }
@@ -48,7 +49,8 @@ export async function addShellPath(env: NodeJS.ProcessEnv): Promise<void> {
 }
 
 export function runShell(command: string, cwd: string, onOutput: (text: string) => void): ShellRun {
-  const child = spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd, env: { ...userEnv(), [ENGINE_MARK]: process.env[ENGINE_MARK] }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const env = userEnv();
+  const child = spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd, env: { ...env, ...chatGitConfig(env), [ENGINE_MARK]: process.env[ENGINE_MARK] }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const group = child.pid;
   let ended: string | null = null;
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', onOutput);

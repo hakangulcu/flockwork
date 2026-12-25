@@ -11,6 +11,7 @@ import path from 'node:path';
 import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { gitCommand } from './git-command.js';
+import { gitConfig, NEVER_TIDIES } from './git-config.js';
 import { gitFolderAt } from './linked.js';
 import { readPlain } from './plain-file.js';
 import { runShell, type ShellRun } from './shell.js';
@@ -91,11 +92,12 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
   return new Promise((resolve) => {
     const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-git-')) : null;
     const file = dir ? openSync(path.join(dir, 'out'), 'w') : null;
+    const given = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env, ...(trusted ? {} : NO_REMOTE) };
     const child = spawn(gitCommand(), args, {
       cwd,
       detached: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', file ?? 'pipe', file ?? 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env, ...(trusted ? {} : NO_REMOTE) },
+      env: { ...given, ...gitConfig(NEVER_TIDIES, given) },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];

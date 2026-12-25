@@ -484,6 +484,7 @@ export async function startHarness(
     accounts?: AccountEntry[];
     processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
     onlyChatsBelow?: string;
+    chatsGit?: EngineOptions['chatsGit'];
     home?: string;
     authTimeoutMs?: number;
     policyCheckMs?: number;
@@ -555,6 +556,7 @@ export async function startHarness(
     processes: (open) => (listings.asked++, table(open)),
     worktreesDir: worktrees,
     onlyChatsBelow: opts.onlyChatsBelow,
+    chatsGit: opts.chatsGit,
     home,
     authTimeoutMs: opts.authTimeoutMs,
     policyFile: path.join(dataDir, 'policy.json'),
