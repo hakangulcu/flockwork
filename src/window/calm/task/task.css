@@ -46,13 +46,25 @@
 .t-foot{flex:none;display:flex;flex-direction:column;max-height:60%;border-top:1px solid var(--c-line)}
 /* too high: the words scroll, up to the buttons and never behind them. Beside the words these stay at the top, below them at the
    bottom, over the whole line. Not where he trusts a project: that button comes with the last of its words. */
-.t-ends{flex:0 1 auto;min-height:0;overflow:hidden auto;scroll-padding:16px 0 60px}
+.t-ends{flex:0 1 auto;min-height:0;overflow:hidden auto;scroll-padding:52px 0 60px}
 .t-end:not(.trust-panel)>.t-do{flex:1 1 auto;justify-content:flex-start;position:sticky;top:16px;bottom:var(--low);background:var(--at);box-shadow:0 16px var(--at),0 -8px var(--at)}
 .t-end{--at:var(--c-card);--low:16px;display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:16px var(--c-side-pad) var(--low)}
 .t-end+.t-end{border-top:1px solid var(--c-line)}
 /* the tint of what waits, solid: words pass behind the buttons */
 .t-end[data-waits]{--at:color-mix(in srgb,var(--c-card),rgb(from var(--c-waits-tint) r g b/1) 5%);background:var(--at)}
 .t-where{flex:9999 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
+/* one or two buttons stand beside the name alone, and the words take the whole width below: beside them all, the words would wrap at
+   half of it. More buttons, or less room, stand as above. The name stays with its buttons when the words scroll. */
+.t-ends{container-type:inline-size;isolation:isolate}
+@container (min-width:640px){
+  .t-end:has(>.t-do>:first-child):not(.trust-panel,:has(>.t-do>:nth-child(3))){
+    row-gap:0;
+    &>.t-where{display:contents}
+    &>.t-where>.t-name{order:0;flex:9999 1 180px;align-self:stretch;min-width:0;z-index:1;position:sticky;top:16px;bottom:var(--low);background:var(--at);box-shadow:0 -16px var(--at),20px -16px var(--at),20px 3px var(--at),0 3px var(--at)}
+    &>.t-do{order:1;z-index:1;box-shadow:0 -16px var(--at),0 3px var(--at)}
+    &>.t-where>.t-words{order:2;flex:0 0 100%;min-width:0}
+  }
+}
 .t-name{font-size:16px;line-height:23px;font-weight:600}
 .t-tests{display:flex;align-items:flex-start;gap:8px;margin:2px 0;color:var(--c-ink);text-align:left}:where(button).t-tests:not(:disabled):hover span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}.t-tests[data-is=bad]{color:var(--c-failed)}
 .t-look{margin:2px 0 6px}.t-look>div{display:flex;align-items:baseline;gap:7px}.t-look>div>*{flex:none}.t-look .c-who{display:block;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-look .c-sign{margin-right:7px}.t-look span:not(.c-who){flex:0 1 auto;min-width:0}.t-look .t-word{color:var(--c-waits);font-weight:600}.t-look .s-link{margin-left:auto;padding-left:8px;font:var(--c-small)}.t-look>p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

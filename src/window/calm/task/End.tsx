@@ -105,10 +105,12 @@ function Say({ name, text, files = [], note, waits, below, children }: { name: R
     <section className="t-end" data-waits={waits || undefined} role="status">
       <div className="t-where">
         <p className="t-name">{name}</p>
-        {text && <div>{text}</div>}
-        <Files files={files} />
-        {note && <p className="t-quiet">{note}</p>}
-        {below}
+        <div className="t-words">
+          {text && <div>{text}</div>}
+          <Files files={files} />
+          {note && <p className="t-quiet">{note}</p>}
+          {below}
+        </div>
       </div>
       {children && <div className="t-do">{children}</div>}
     </section>
