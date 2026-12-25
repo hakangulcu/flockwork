@@ -56,8 +56,9 @@ export const WHY: Record<BothWhy, string> = {
   rules: "Your company's rules do not allow this model.",
 };
 // Afterwards: how each of the two stands. work: both at work; half: the first is done; rest: both are; bad: the first failed; again: the second asks;
-// more: other tasks are ready beside them; turkish: both are done, with long names; loses: the second holds work that is nowhere else.
-export const PAIRS = ['work', 'half', 'rest', 'bad', 'again', 'more', 'turkish', 'loses'] as const;
+// more: other tasks are ready beside them; turkish: both are done, with long names; loses: the second holds work that is nowhere else;
+// left: an agent of the first warned of something before the question, and the second ended with a question; none: the second changed nothing.
+export const PAIRS = ['work', 'half', 'rest', 'bad', 'again', 'more', 'turkish', 'loses', 'left', 'none'] as const;
 export const BOTH_DAYS = [...Object.keys(BEFORE), ...Object.keys(WHY), ...PAIRS];
 
 type Line = [min: number, item: TranscriptItem];
@@ -139,7 +140,7 @@ export function withBothDay(data: DemoData, which: string, now = Date.now(), { l
     [asked, orders(toldTwin({ question, options: options.map((o) => o.label), here: 1, there: 0, folder: second, branch: 'task/cart-from-the-header-side-panel', first, at: '10:42' }), 'app')],
     ...((which === 'work' || which === 'half' || which === 'again'
       ? [...edit(30, `${second}/src/cart/CartPanel.tsx`, 60), [9, says('The panel stands. The header has a fixed width that is in its way: I take it out on all pages.')], ...(which === 'again' ? [[4, asks('both-q2', 'Width', width, [{ label: 'Yes', description: '' }, { label: 'No', description: '' }])]] : [])]
-      : builds(second, 'CartPanel', 8, came[1]!, true)) as Line[]),
+      : builds(second, 'CartPanel', 8, `${came[1]!}${which === 'left' ? '\n\nShall I open the help pages too?' : ''}`, true)) as Line[]),
   ]);
   // Others at work beside them, so that the map and Home are what they are on a day.
   const agents = Array.from({ length: 8 }, (_, i) => ({ id: `b-part${i}`, parentId: null, callId: `b-part${i}`, name: `Read part ${i + 1}`, kind: 'Explore', state: i < 3 ? 'done' : 'working', step: i < 3 ? null : 'Searching the code', result: i < 3 ? 'Two files that nobody imports' : undefined, startedAt: ago(9), endedAt: i < 3 ? ago(3) : null, lastAt: ago(1) }) as ChatAgent);
@@ -159,8 +160,14 @@ export function withBothDay(data: DemoData, which: string, now = Date.now(), { l
   const file = (path: string, added: number, removed: number) => ({ path, added, removed });
   pairOne.changed = { files: [file('src/cart/CartDialog.tsx', 118, 0), file('src/cart/useCart.ts', 6, 1), file('src/header/Header.tsx', 9, 2), file('test/cart-dialog.test.tsx', 64, 0)] };
   pairTwo.changed = { files: [file('src/cart/CartPanel.tsx', 141, 0), file('src/checkout/Checkout.tsx', 12, 8), file('src/header/Header.tsx', 31, 24), file('src/header/header.css', 40, 31), file('src/layout/Page.tsx', 18, 9), file('src/product/ProductPage.tsx', 7, 5), file('src/search/Results.tsx', 7, 5), file('test/cart-panel.test.tsx', 71, 0), file('test/header.test.tsx', 6, 6)] };
+  if (which === 'none') pairTwo.changed = { files: [] };
   const name = turkish ? 'Sepet başlıktan açılsın' : 'Cart from the header';
   const tasks = [task('b-cart', name, first, one.id, two ? pairOne : undefined), ...(two ? [task('b-cart2', `${name}: ${answerName(options[1]!.label)}`, second, twin.id, pairTwo)] : []), task('b-ref', 'Refunds over two cards', folder('refunds'), 'b-refunds2'), ...others.map((o) => task(o.id, o.name, folder(o.id), o.chat.id))];
+  if (which === 'left') {
+    const [at, place] = [ago(asked + 6), { chatId: 'b-one', seq: 6 }];
+    const text = 'The count beside the icon is read once: a second tab goes on showing the old number.';
+    tasks[0]!.unheard = { state: 'answered', at, leadId: 'b-lead', asked: at, newer: null, toldSince: null, earlier: [], answer: { at, model: 'Sonnet', reports: 2, leftOut: 0, findings: [{ id: 'b-tab', kind: 'open', by: { chatId: 'b-one', agent: 'Review the header' }, at, text, place, told: null }] } };
+  }
   // Nothing is on yet, and none of them conflicts with another one.
   const mixOf = (all: Task[]): MixState => {
     const atWork = (t: Task) => (t.id === 'b-ref' || (t.id === 'b-cart' && which === 'work') || (t.id === 'b-cart2' && twin.state !== 'idle') ? '"Implementer" is still at work' : null);

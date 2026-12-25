@@ -274,6 +274,8 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
   /* he came to see one of two */
   const { sees, onSees } = props;
   const [goTo, setGoTo] = useState<Id | null>(null);
+  const onNow = useRef('');
+  onNow.current = JSON.stringify(mix.tasks.flatMap((t) => (t.on ? [t.taskId] : [])));
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -283,9 +285,13 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
     if (!sees) return;
     onSees?.();
     setGoTo(sees.id);
-    // By what git says now: what the page knew before can be old.
+    // By what git says now: what the page knew before can be old. When he moved a switch himself meanwhile, his hand counts.
+    const was = onNow.current;
     conn.send({ type: 'get_mix', projectId }).then(
-      (m) => here.current && seesAlone(m as MixState, sees.id, sees.other).forEach((p) => presses.press(p.ids, p.on, Date.now())),
+      (m) => {
+        if (!here.current || presses.any || onNow.current !== was) return;
+        for (const p of seesAlone(m as MixState, sees.id, sees.other)) presses.press(p.ids, p.on, Date.now());
+      },
       () => {}, // nothing is switched, and he has the switch before him
     );
   }, [sees]); // eslint-disable-line react-hooks/exhaustive-deps

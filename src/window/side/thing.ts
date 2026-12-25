@@ -56,7 +56,10 @@ export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
   if (t.kind !== 'pair') return t;
   const [a, b] = [model.task(t.id), model.task(t.other)];
   if (a?.pair && b?.pair) return t;
-  const left = [a, b].find((x) => x?.status === 'open' && !x.merged) ?? a ?? b;
+  // The engine takes the pair from both before it says which one is closed. Until then nobody knows who stays.
+  const open = [a, b].filter((x) => x?.status === 'open' && !x.merged);
+  if (open.length > 1) return t;
+  const left = open[0] ?? a ?? b;
   return left ? { kind: 'task', id: left.id } : t;
 }
 
@@ -64,7 +67,7 @@ export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
 export function isThere(model: Pick<Model, 'chat' | 'named' | 'task'>, t: Thing): boolean {
   if (t.kind === 'chat') return !!model.chat(t.id);
   if (t.kind === 'task') return !!model.task(t.id);
-  if (t.kind === 'pair') return !!model.task(t.id)?.pair && !!model.task(t.other)?.pair;
+  if (t.kind === 'pair') return !!model.task(t.id) && !!model.task(t.other);
   if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
   return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
 }

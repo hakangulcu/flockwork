@@ -38,6 +38,7 @@
 .b-file{display:flex;align-items:baseline;gap:10px;width:100%;padding:2px 0;color:var(--c-ink1);text-align:left}.b-file>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.b-file:hover>span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 
 /* its foot, and that of one of the two */
+.b-two>.b-warned{grid-column:1/-1;justify-self:start}.t-tests.b-warned{margin-bottom:12px}.t-tests.b-warned>.literal{color:var(--c-ink1)}
 .b-foot>.b-two{max-width:calc(1560px + 2*var(--c-side-pad));padding:16px var(--c-side-pad) 18px;box-sizing:border-box}.b-foot .b-two p,.b-keepfoot p{margin-top:8px}
 .b-foot:has(>.b-two){overflow:hidden;scrollbar-gutter:stable} /* below its columns, also beside a bar */
 .b-see{margin-left:16px;color:var(--c-ink1);font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
