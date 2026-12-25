@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
+import { CANCELLED } from '../../src/shared/mix-words.js';
 import type { Id, MixRun, MixState, MixTask, RuleScope, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
@@ -245,6 +246,45 @@ it('only pushes where the project has a remote', async () => {
   const after = await mix({ type: 'merge_mix', commit: both.commit! });
   expect(after).toMatchObject({ commit: both.commit, merged: { way: 'push', done: [tasks.get('A'), tasks.get('B')], stopped: null }, tasks: [{ on: true, is: 'pushed' }, { on: true, is: 'pushed' }] });
   expect([at('main'), at('origin/main'), git(h.origin, 'rev-parse', 'task/a', 'task/b')]).toEqual([...main, `${at('task/a')}\n${at('task/b')}`]);
+});
+
+it.each(['merge', 'push'] as const)('stops a whole %s when the user cancels it, at whatever moment, and says what went before', async (way) => {
+  await begin({}, way === 'push');
+  tasks.clear();
+  const names = ['A', 'B', 'C', 'D'];
+  for (const n of names) await task(n, { [`${n}.ts`]: '0\n' });
+  const there = (n: string) => {
+    const ref = way === 'push' ? `refs/remotes/origin/${taskOf(n).branch}` : 'refs/heads/main';
+    try {
+      git(h.repo, 'merge-base', '--is-ancestor', at(taskOf(n).branch!), ref);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let took = 0;
+  const ROUNDS = 9;
+  for (let round = 0; round < ROUNDS; round++) {
+    if (round) for (const n of names) commit(dirOf(n), { [`${n}.ts`]: `${round}\n` });
+    await moveAll(names, true);
+    const seen = await mix({ type: 'update_mix' });
+    const began = Date.now();
+    const run = mix({ type: 'merge_mix', commit: seen.commit! });
+    if (!round) {
+      expect((await run).merged).toMatchObject({ done: names.map((n) => tasks.get(n)), stopped: null });
+      took = Date.now() - began;
+      continue;
+    }
+    await pause((took * (round - 1)) / (ROUNDS - 2));
+    if (!h.engine.snapshot().mixes![0]!.doing && round > 1) continue; // it was quicker than the first one
+    await h.cmd({ type: 'cancel_merge', taskId: tasks.get(names[round % 4]!)! });
+    const then = names.filter(there);
+    const { merged } = await run;
+    await pause(150);
+    expect([round, names.filter(there)]).toEqual([round, then]); // nothing goes on after the answer
+    expect([round, merged!.done]).toEqual([round, then.map((n) => tasks.get(n))]);
+    expect([round, merged!.stopped]).toEqual([round, then.length === 4 ? null : { taskId: tasks.get(names[then.length]!), why: CANCELLED }]);
+  }
 });
 
 it('is as it was after a restart, says what a closed task left in it, and goes with its project', async () => {
