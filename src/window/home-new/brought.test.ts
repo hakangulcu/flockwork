@@ -534,8 +534,8 @@ it('the first box says what its button does', () => {
 });
 
 it('has the two that build both answers of a question as one piece, that opens both and is never ready to merge', () => {
-  const both = (which: string) => {
-    const s = withBothDay(makeDemo(NOW), which, NOW).events.reduce(reduce, initialState);
+  const dayOf = (which: string) => withBothDay(makeDemo(NOW), which, NOW).events.reduce(reduce, initialState);
+  const both = (which: string, s = dayOf(which)) => {
     const two = (m: Model) => mergeAsks(m).filter((a) => a.taskId.startsWith('b-cart')).length;
     if (which === 'rest') expect([two(modelOf(s)), two(modelOf({ ...s, app: { ...s.app!, tasks: s.app!.tasks.map(({ pair: _, ...t }) => t) } }))]).toEqual([0, 2]);
     const list = piecesOf(modelOf(s));
@@ -543,10 +543,20 @@ it('has the two that build both answers of a question as one piece, that opens b
     expect(its.map((p) => [p.name, p.pair, p.ready])).toEqual([['Cart from the header', { kind: 'pair', id: 'b-cart', other: 'b-cart2' }, null]]);
     return its[0]!;
   };
-  const [work, half, rest, bad, again] = ['work', 'half', 'rest', 'bad', 'again'].map(both) as [Piece, Piece, Piece, Piece, Piece];
+  const [work, half, rest, bad, again] = ['work', 'half', 'rest', 'bad', 'again'].map((which) => both(which)) as [Piece, Piece, Piece, Piece, Piece];
   expect([work.leads, work.says]).toEqual(['Builds “Dialog” and “Side panel”', expect.stringMatching(/^(Dialog|Side panel): /)]);
-  expect([half.is, half.says]).toEqual(['works', 'Dialog is built. Side panel is still at work.']);
-  expect(rest.out).toMatchObject({ is: 'came', text: 'Both are built: Dialog and Side panel.', thing: rest.pair, ready: null });
-  expect([bad.failed, bad.waits.map((w) => w.who), bad.says]).toEqual([expect.anything(), ['Dialog'], 'Dialog failed. Side panel is built.']);
+  expect([half.is, half.says]).toEqual(['works', 'Dialog is finished. Side panel is still at work.']);
+  expect(rest.out).toMatchObject({ is: 'came', text: 'Both are finished: Dialog and Side panel.', thing: rest.pair, ready: null });
+  expect([bad.failed, bad.waits.map((w) => w.who), bad.says]).toEqual([expect.anything(), ['Dialog'], 'Dialog failed. Side panel is finished.']);
   expect(again.waits).toMatchObject([{ who: 'Side panel', card: { id: 'b-two' } }]);
+  // One that ended with a question is no result: it stands where the chats stand that ended so.
+  const at = ago(1);
+  const s = dayOf('rest');
+  const asks = change(s, 'b-two', {}, { answeredAt: at, ends: { id: 'e', text: 'Shall it stay open?', at } });
+  expect(both('rest', asks).out).toMatchObject({ asks: true, text: 'Dialog is finished. Side panel ended with a question.' });
+  const now = (x: ClientState) => {
+    const pieces = piecesOf(modelOf(x));
+    return [homeNow(modelOf(x), pieces, ago(300)).ended.map((e) => e.chatId), besides(pieces, [], null, NOW).out.filter((o) => o.thing.kind === 'pair').length];
+  };
+  expect([now(s), now(asks)]).toEqual([[[], 1], [['b-two'], 0]]);
 });

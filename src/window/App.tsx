@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
-import type { Chat, FinishResult, Id, Message, RuleScope, TakenOver, Task, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
 import { taken } from './allowGuard';
@@ -31,8 +31,8 @@ import { OpenSide } from './side/OpenSide';
 import { projectOf, sameThing, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
 import { literal } from './literal';
-import { BothDoing, type BothDoes } from './both/acts';
-import { called, keptWords, onlyOne, pairOf, pairThing } from './both/words';
+import { bothDoes, BothDoing } from './both/acts';
+import { called, onlyOne, pairOf } from './both/words';
 import { lineOf } from './heard';
 import { HeardNow } from './state/heard';
 import { Find } from './calm/find/Find';
@@ -543,42 +543,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const kept = useRef(new Set<Id>()); // he pressed Keep there: a message of its own says what became of the two
   const waysOpen = useRef<(projectId: Id, see?: Sees | null) => void>(() => {});
   const [sees, setSees] = useState<Sees | null>(null); // the one of two that he goes to see running
-  const both = useMemo<BothDoes>(
-    () => ({
-      see: (id) => {
-        const t = latest.current?.task(id);
-        if (t?.pair) waysOpen.current(t.projectId, { id, other: t.pair.other });
-      },
-      go: async (x, inSight) => {
-        try {
-          const made = (await run({ type: 'go_both', ...x }, false)) as Task;
-          say(`A second task builds ${called(x.there)}.`, made.pair && { label: 'Side by side', to: pairThing({ ...made, pair: made.pair }) });
-          return true;
-        } catch (e) {
-          const why = e instanceof Error ? e.message : String(e);
-          await new Promise((r) => setTimeout(r, 250)); // the row says it too, once the state is here
-          const c = latest.current?.chat(x.chatId);
-          const now = c?.state === 'asked_you' ? c.both : undefined;
-          if (now?.requestId !== x.requestId) say(literal(why)); // he answered it, or it is gone
-          else if (!now.failed || !inSight()) say(`Not made, and nothing was answered: ${literal(now.failed?.says ?? why.replace(/^Not made, and nothing was answered: /, ''))}`);
-          return false;
-        }
-      },
-      keep: async (taskId, how = {}) => {
-        const m = latest.current;
-        const two = m && pairOf(m, m.task(taskId));
-        if (!two) return null;
-        const [mine, other] = two[0].id === taskId ? two : [two[1], two[0]];
-        const mark = two.filter((t) => !kept.current.has(t.id)); // else another press is at it already, and this one is refused
-        for (const t of mark) kept.current.add(t.id);
-        const r = (await run({ type: 'keep_one', taskId, ...how }).catch(() => null)) as FinishResult | null;
-        if (r && !r.blockers.length) say(keptWords(called(mine.pair.here), called(other.pair.here), other.branch));
-        else for (const t of mark) kept.current.delete(t.id);
-        return r;
-      },
-    }),
-    [run, say],
-  );
+  const both = useMemo(() => bothDoes({ model: () => latest.current, run, say, see: (projectId, id, other) => waysOpen.current(projectId, { id, other }), kept: kept.current }), [run, say]);
   // One of the two went by another way while he looked at both, or at the one that is left: he hears why Keep is not there any more.
   const wasTwo = useRef<{ id: Id; name: string }[]>([]);
   const shownThing = side.shown;

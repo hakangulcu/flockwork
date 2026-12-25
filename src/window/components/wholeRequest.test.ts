@@ -5,9 +5,12 @@ import { act, createElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { TranscriptItem } from '../../shared/protocol';
 import { ALLOW_HOLD_MS, markAllowAt } from '../allowGuard';
+import { QUESTION, withBothDay } from '../demo/both-day';
+import { makeDemo } from '../demo/data';
 import { stateDay } from '../demo/map-states';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
+import { initialState, reduce } from '../state/reducer';
 
 // Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it something hides above.
 const page = { full: 0, cut: 0 };
@@ -52,7 +55,7 @@ class El {
   get props() { return (this as unknown as Record<string, Record<string, (e?: object) => void>>)[Object.keys(this).find((k) => k.startsWith('__reactProps'))!]!; }
   checkVisibility() { return true; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 80, bottom: 800, height: 800 }; }
-  querySelector() { return null; }
+  querySelector(): El | null { return this; }
   querySelectorAll() { return []; }
   setAttribute() {}
   removeAttribute() {}
@@ -378,4 +381,73 @@ it('a held Enter sends nothing from the field of a chat, whoever put the words t
   expect(run).not.toHaveBeenCalled();
   await key(false);
   expect(run).toHaveBeenCalledWith({ type: 'send', chatId: 'u', text: 'Is it still so?' }, undefined);
+});
+
+/* two answers to one question, both built (both/) */
+
+const bothDay = (which: string) => {
+  const first = withBothDay(makeDemo(Date.now()), which, Date.now()).events.reduce(reduce, initialState);
+  const projects = first.app!.projects.map((p) => ({ ...p, trusted: { at: '', folder: p.repoPath } }));
+  return new Model({ ...first.app!, projects }, first.transcripts, new Set(), Date.now());
+};
+// says: what the engine answers. What it is not asked for here never gets an answer.
+const drawBoth = async (model: Model, drawn: (run: (x: { type: string }) => unknown) => ReactNode, says: Record<string, (x: { type: string }) => unknown> = {}) => {
+  const { bothDoes, BothDoing } = await import('../both/acts');
+  const went: object[] = [];
+  const say = vi.fn();
+  const run = (x: { type: string }) => {
+    if (['go_both', 'keep_one'].includes(x.type)) went.push(x);
+    return says[x.type] ? Promise.resolve(says[x.type]!(x)) : new Promise(() => {});
+  };
+  const does = bothDoes({ model: () => model, run: run as never, say, see() {}, kept: new Set() });
+  await act(async () => root.render(createElement(BothDoing, { value: does }, drawn(run))));
+  await later();
+  return { went, say };
+};
+const sideOf = (model: Model, run: unknown) => ({ model, run, conn: { send: () => new Promise(() => {}), subscribe: () => () => {} }, project: 'all', width: 900, room: { min: 700, max: 1100 }, whole: false, far: null, tasks: { starting: new Set() }, heard: {}, onGo() {}, onTurn() {}, onWhole() {} });
+const lost = { blockers: [{ text: 'the worktree has uncommitted changes (1)', items: ['a.css'], fix: 'Commit them.' }], ignored: [], checkedAt: 'now', text: 'The worktree was kept. The task stays open. Its chats were stopped; write to one to go on.' };
+
+it('the page of one of two has Keep and nothing that merges or finishes it, and Keep keeps that one', async () => {
+  const model = bothDay('rest');
+  const t = model.task('b-cart')!;
+  const { TaskSide } = await import('../calm/task/TaskSide');
+  const ready = { way: 'merge', base: 'main', branch: t.branch, step: 'ready', at: { head: 'h', base: 'b' }, commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
+  const { went, say } = await drawBoth(model, (run) => createElement(TaskSide, { s: sideOf(model, run), thing: { kind: 'task', id: t.id }, t } as never), { get_merge: () => ready, keep_one: () => lost });
+  await click(body.all().find((x) => x.props?.['aria-label'] === (`More of ${t.name}` as never))!);
+  const names = body.all().flatMap((x) => (x.nodeName === 'BUTTON' ? [x.textContent] : []));
+  expect(names).toEqual(expect.arrayContaining(['Keep this one', 'Stop everyone']));
+  expect(names.filter((x) => /finish|merge|push/i.test(x))).toEqual([]);
+  await press('Keep this one');
+  expect(went).toEqual([{ type: 'keep_one', taskId: 'b-cart' }]);
+  // Refused, with its foot out of sight as everything is on this page: the app says it, and that its chats were stopped.
+  expect(say).toHaveBeenCalledWith('Nothing was closed: Side panel has work that is nowhere else. Its chats were stopped; write to one to go on.', expect.objectContaining({ label: 'Side by side' }));
+  expect(body.textContent).toContain('Its chats were stopped; write to one to go on.');
+  await later();
+  await press('Keep Dialog anyway');
+  expect(went[1]).toEqual({ type: 'keep_one', taskId: 'b-cart', anyway: true });
+});
+
+it('side by side: each Keep keeps the one that stands above it', async () => {
+  const model = bothDay('rest');
+  const { PairSide } = await import('../both/PairSide');
+  const { pairOf, pairThing } = await import('../both/words');
+  const two = pairOf(model, model.task('b-cart'))!;
+  const { went } = await drawBoth(model, (run) => createElement(PairSide, { s: sideOf(model, run), thing: pairThing(two[0]), two } as never), { keep_one: () => lost });
+  const second = body.all().filter((x) => x.nodeName === 'BUTTON' && x.textContent === 'Keep this one')[1]!;
+  second.props.onPointerDown!();
+  await click(second);
+  expect(went).toEqual([{ type: 'keep_one', taskId: 'b-cart2' }]);
+});
+
+it.each(['the open chat', 'Home'])('%s: Build both gives the upper answer to this chat and the lower one to the copy', async (place) => {
+  const model = bothDay('ask');
+  const [{ ChatFoot }, { HomeNew }] = [await import('../calm/chat/ChatFoot'), await import('../home-new/HomeNew')];
+  const none = () => {};
+  const { went } = await drawBoth(model, (run) => place === 'Home'
+    ? createElement(HomeNew, { model, conn: { send: async () => null } as never, since: new Date(0).toISOString(), noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none })
+    : createElement(ChatFoot, { model, c: model.chat('b-one')!, run, own: false, draft: null, onAnswered: none } as never));
+  const row = body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent.startsWith('Build both, then choose'))!;
+  row.props.onPointerDown!();
+  await click(row);
+  expect(went).toEqual([{ type: 'go_both', chatId: 'b-one', requestId: QUESTION, here: 'Dialog (Recommended)', there: 'Side panel' }]);
 });
