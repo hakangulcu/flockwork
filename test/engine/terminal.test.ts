@@ -9,6 +9,7 @@ import { PROTOCOL_VERSION, type EngineEvent, type LiveText, type TranscriptEvent
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { localEnv } from '../../src/engine/adapters/local.js';
+import type { ChatProcess } from '../../src/engine/adapters/types.js';
 import { ENGINE_MARK } from '../../src/engine/adapters/own-group.js';
 import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
@@ -43,6 +44,7 @@ it.each([
   { version: '2.55.0', userSays: false, inFront: '' },
 ])('the git of a chat, on a screen or not, and of a shell command tidies up in the foreground with 2.54 alone, unless the user set that: $version, $userSays; other entries of his stay', async ({ inFront, ...chatsGit }) => {
   for (const [key, value] of [['GLOBAL', '/dev/null'], ['COUNT', '1'], ['KEY_0', 'user.name'], ['VALUE_0', 'Theirs']] as const) vi.stubEnv(`GIT_CONFIG_${key}`, value);
+  const started: Promise<ChatProcess | null>[] = [];
   try {
     h = await startHarness({ chatsGit });
     await h.setup({ Alpha: 'Claude Work', Gem: 'Gemini' });
@@ -59,7 +61,7 @@ it.each([
         const command = path.join(home, `${fake.provider}${screen ? '-screen' : ''}`);
         writeFileSync(command, `#!/bin/sh\n{ ${ask}; } > '${command}'.$$\nmv '${command}'.$$ '${command}.said'\n`, { mode: 0o755 });
         const { options } = fake.started.at(-1)!;
-        void make({ command, home, configDir: path.join(home, 'chats') }).start({ ...options, screen }).catch(() => {});
+        started.push(make({ command, home, configDir: path.join(home, 'chats') }).start({ ...options, screen }).catch(() => null));
         await h.waitFor(() => existsSync(`${command}.said`), command);
         expect(readFileSync(`${command}.said`, 'utf8').trim(), command).toBe(`Theirs\n${inFront}`.trim());
       }
@@ -68,6 +70,7 @@ it.each([
     expect(localEnv({ configDir, local }, 'qwen', home).GIT_CONFIG_KEY_0).toBe(inFront ? 'maintenance.autoDetach' : undefined); // of the user's it gets nothing
   } finally {
     vi.unstubAllEnvs();
+    await Promise.all(started.map(async (chat) => (await chat)?.stop())); // they write into its folder, which goes as the test ends
   }
 });
 
