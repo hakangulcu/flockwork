@@ -25,8 +25,8 @@ const pairsOf = (model: Model, project: Project, inHis: (id: Id) => boolean): Ar
   model.tasks.flatMap((t) => {
     const two = t.projectId === project.id && !t.pair?.made ? pairOf(model, t) : null;
     if (!two) return [];
-    const chats = two.map(whoBuilds);
-    return chats.every((id, i) => model.chat(id) && !project.places?.[keyOf(model, id)] && !inHis(leadOf(model, two[i]!.id)?.id ?? id)) ? [{ id: PAIR + t.id, name: lastOf(two[0].pair.question), chats }] : [];
+    const chats = two.flatMap((x) => whoBuilds(x) ?? []);
+    return chats.length === 2 && chats.every((id, i) => model.chat(id) && !project.places?.[keyOf(model, id)] && !inHis(leadOf(model, two[i]!.id)?.id ?? id)) ? [{ id: PAIR + t.id, name: lastOf(two[0].pair.question), chats }] : [];
   });
 
 export function arrangedOf(model: Model, project: Project, tasks: readonly Task[]): Arranged {

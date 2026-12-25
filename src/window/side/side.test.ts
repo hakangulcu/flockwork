@@ -138,9 +138,9 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
 });
 
 test('side by side becomes the page of the one that is left, and going to another face is no step of the way', () => {
-  const pair = (other: string, made: boolean) => ({ other, chatId: other === 't2' ? 'one' : 'two', here: 'Dialog', there: 'Side panel', question: '', about: { here: '', there: '' }, since: ago(9), made });
+  const pair = (other: string, made: boolean) => ({ other, here: 'Dialog', there: 'Side panel', question: '', about: { here: '', there: '' }, since: ago(9), made });
   const task = (id: string, x: object): Task => ({ id, projectId: 'p', name: id, status: 'open', ...x }) as Task;
-  const both = modelOf({ tasks: [task('t1', { pair: pair('t2', false) }), task('t2', { pair: pair('t1', true) })], chats: [chat('one', { taskId: 't1' }), chat('two', { taskId: 't2' })] });
+  const both = modelOf({ tasks: [task('t1', { coderChatId: 'one', pair: pair('t2', false) }), task('t2', { coderChatId: 'two', pair: pair('t1', true) })], chats: [chat('one', { taskId: 't1' }), chat('two', { taskId: 't2' })] });
   const [pairOf, t1]: Thing[] = [{ kind: 'pair', id: 't1', other: 't2' }, { kind: 'task', id: 't1' }] as [Thing, Thing];
   const path = instead(further([A], pairOf!), t1!);
   expect(path).toEqual([A, t1]);

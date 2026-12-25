@@ -106,9 +106,9 @@ export function pairOf(model: Pick<Model, 'task'>, t: Task | undefined): [Task &
 }
 export const pairThing = (t: Task & { pair: TaskPair }): Extract<Thing, { kind: 'pair' }> => (t.pair.made ? { kind: 'pair', id: t.pair.other, other: t.id } : { kind: 'pair', id: t.id, other: t.pair.other });
 
-// The one who writes its code now: another chat may have taken over since.
-export const whoBuilds = (t: { coderChatId: Id | null; pair: TaskPair }): Id => t.coderChatId ?? t.pair.chatId;
-export const pairOfWho = (t: Task | undefined, chatId: Id): TaskPair | null => (t?.pair && whoBuilds({ ...t, pair: t.pair }) === chatId ? t.pair : null);
+// The one who writes its code now: another chat may have taken over since. null: nobody does.
+export const whoBuilds = (t: Pick<Task, 'coderChatId'>): Id | null => t.coderChatId;
+export const pairOfWho = (t: Task | undefined, chatId: Id): TaskPair | null => (t?.pair && whoBuilds(t) === chatId ? t.pair : null);
 
 export type Stands = 'asks' | 'failed' | 'works' | 'limit' | 'stopped' | 'rests';
 export function standsOf(c: Chat | undefined): Stands {
@@ -177,10 +177,12 @@ export const keptWords = (kept: string, other: string, branch: string | null): s
 // One of the two went by another way than Keep.
 export const onlyOne = (other: string, t: Task | undefined): string => `${upper(orOther(other))} ${!t ? 'is gone' : t.merged ? 'was merged' : 'was finished'}, so there is only one now.`;
 
-// What did not come along: ignored by git, or left out by the app (TaskPair.left does not say which). At most 20 are named.
-export function leftWords(left: readonly string[]): string {
+// What the folder of the copy lacks: ignored by git, or left out by the app (TaskPair.left does not say which). Of a folder it can be
+// a part. '' when it lacks nothing.
+export function leftWords({ left = [], leftMore = 0, leftUnknown }: Pick<TaskPair, 'left' | 'leftMore' | 'leftUnknown'>): string {
   const [first, ...more] = left;
-  if (!first) return '';
-  const n = more.length;
-  return `${inLine(first)}${n ? ` and ${left.length >= 20 ? `at least ${n}` : n} more` : ''} did not come along: git ignores ${n ? 'them' : 'it'}, or the app leaves ${n ? 'them' : 'it'} out.`;
+  if (!first) return leftUnknown ? 'The app could not see whether files that git ignores are missing in its folder.' : '';
+  const n = more.length + leftMore;
+  const it = n ? 'them' : 'it';
+  return `${inLine(first)}${n ? ` and ${n.toLocaleString('en')} more are` : ' is'} not in its folder${left.some((x) => x.endsWith('/')) || leftMore ? ', or not whole' : ''}: git ignores ${it}, or the app leaves ${it} out.${leftUnknown ? ' There can be others: the app could not look at all.' : ''}`;
 }

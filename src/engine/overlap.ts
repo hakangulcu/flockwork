@@ -47,7 +47,7 @@ export interface Changed {
 export interface Copy {
   repo: string;
   dir: string;
-  task: Pick<Task, 'id' | 'branch' | 'baseBranch'> | null;
+  task: Pick<Task, 'id' | 'branch' | 'baseBranch' | 'pair'> | null;
   files: ReadonlyMap<string, Changed>;
 }
 
@@ -101,7 +101,7 @@ export function sameWork(copies: readonly Copy[], together: readonly Together[],
         // The main folder first, else in an order that stays.
         const [a, b] = !there[k]!.task || (there[i]!.task && there[k]!.task!.id < there[i]!.task!.id) ? [there[k]!, there[i]!] : [there[i]!, there[k]!];
         const [x, y] = [a.files.get(file)!, b.files.get(file)!];
-        if (a.dir === b.dir || !b.task) continue;
+        if (a.dir === b.dir || !b.task || a.task?.pair?.other === b.task.id) continue; // two answers of one question: the user keeps one
         const since = x.since > y.since ? x.since : y.since;
         if (a.task) {
           if (alone(x, y) && alone(y, x) && !buildsOn(a, b) && !buildsOn(b, a)) {

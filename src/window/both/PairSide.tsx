@@ -284,7 +284,7 @@ function Came({ s, t, trail }: { s: SideProps; t: Half; trail: Trail | null }) {
   const of = useMemo(() => ({ taskId: t.id }), [t.id]);
   const step = is === 'rests' ? trail?.steps.findLast((x) => (x.kind === 'order' || x.kind === 'ask') && x.chatId === whoBuilds(t) && ['done', 'failed', 'stopped'].includes(x.state)) : undefined;
   const { got } = useDetail(s.conn, of, trail, step?.id);
-  if (!c) return <p className="t-quiet">Its chat is gone.</p>;
+  if (!c) return <p className="t-quiet">{whoBuilds(t) ? 'Its chat is gone.' : 'No chat writes its code now.'}</p>;
   const said = literal(c.words?.said?.text ?? '');
   if (is === 'failed')
     return (

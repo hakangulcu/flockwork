@@ -95,7 +95,7 @@ it('says before the press on Keep what stops with the other one, in each of its 
 it('says of the two together first what needs him', () => {
   const how = (which: string) => {
     const m = modelOf(dayOf(which));
-    return howBoth(pairOf(m, m.task('b-cart2'))!.map((t) => standsOf(m.chat(t.pair.chatId))));
+    return howBoth(pairOf(m, m.task('b-cart2'))!.map((t) => standsOf(m.chat(t.coderChatId))));
   };
   expect(['work', 'half', 'again', 'bad', 'rest'].map(how)).toEqual(['both at work', 'one at work', 'one asks you', 'one failed', 'Look at both']);
 });
@@ -103,5 +103,7 @@ it('says of the two together first what needs him', () => {
 it('counts only checks from after the question, and names what did not come along', () => {
   const s = { checks: [{ at: at(9) }, { at: at(1) }] } as TrailSummary;
   expect(sinceThen(s, at(5)).checks).toEqual([{ at: at(1) }]);
-  expect([['.env'], ['.env', 'a', 'b'], Array.from({ length: 20 }, (_, i) => `f${i}`)].map(leftWords)).toEqual(['.env did not come along: git ignores it, or the app leaves it out.', '.env and 2 more did not come along: git ignores them, or the app leaves them out.', 'f0 and at least 19 more did not come along: git ignores them, or the app leaves them out.']);
+  const lacks = (left: string[], x = {}) => leftWords({ left, ...x });
+  expect([lacks([]), lacks(['.env']), lacks(['.env', 'a', 'data/'], { leftMore: 17 })]).toEqual(['', '.env is not in its folder: git ignores it, or the app leaves it out.', '.env and 19 more are not in its folder, or not whole: git ignores them, or the app leaves them out.']);
+  expect([lacks([], { leftUnknown: true }), lacks(['.env'], { leftUnknown: true })]).toEqual([expect.stringMatching(/^The app could not see whether/), expect.stringMatching(/There can be others/)]);
 });

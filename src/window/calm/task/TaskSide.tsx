@@ -262,7 +262,7 @@ function Orders({ s, t, of, trail, onStep }: { s: SideProps; t: Task; of: Read['
   const [first, ...more] = (trail?.steps ?? []).filter((x) => x.kind === 'order' && x.by === 'user' && Date.parse(x.at) > 0 && Date.parse(x.at) <= until).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const { got } = useDetail(s.conn, of, trail, first?.id);
   if (!first && !pair) return null;
-  const left = pair?.left ?? [];
+  const left = pair ? leftWords(pair) : '';
   return (
     <Part title={first ? `You asked, ${clock(first.at)}` : 'You asked'}>
       {first && (
@@ -271,9 +271,9 @@ function Orders({ s, t, of, trail, onStep }: { s: SideProps; t: Task; of: Read['
         </Long>
       )}
       {pair && <p className="t-quiet b-got literal">{`At ${clock(pair.since)} you let both be built. This one got the answer “${called(pair.here)}”.`}</p>}
-      {left.length > 0 && (
-        <p className="t-quiet literal" title={left.map((x) => literal(x)).join('\n')}>
-          {leftWords(left)}
+      {left && (
+        <p className="t-quiet literal" title={[...(pair!.left ?? []).map((x) => literal(x)), ...(pair!.leftMore ? [`and ${pair!.leftMore} more`] : [])].join('\n') || undefined}>
+          {left}
         </p>
       )}
       {more.length > 0 && !pair?.made && (

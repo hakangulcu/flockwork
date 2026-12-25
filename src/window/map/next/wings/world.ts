@@ -4,7 +4,7 @@ import { IN_CLAUDE_APP, STILL_READING } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
-import { pairOfWho, buildsOf, whoBuilds } from '../../../both/words';
+import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
@@ -224,7 +224,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const pair = pairOfWho(tasks.get(now1.taskId ?? ''), c.id);
       c.builds = pair ? buildsOf(pair) : '';
       const first = pair?.made ? tasks.get(pair.other) : undefined;
-      if (first?.pair) c.name = called(whoBuilds({ ...first, pair: first.pair })); // the line below it says the rest
+      if (first?.coderChatId) c.name = called(first.coderChatId); // the line below it says the rest
       c.role = nameOf(now1);
       c.vendor = accounts.get(now1.accountId)?.provider ?? null;
       c.account = uses ? (accounts.get(uses)?.name ?? '') : IN_CLAUDE_APP.name;

@@ -537,10 +537,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         const two = m && pairOf(m, m.task(taskId));
         if (!two) return null;
         const [mine, other] = two[0].id === taskId ? two : [two[1], two[0]];
-        for (const t of two) kept.current.add(t.id);
+        const mark = two.filter((t) => !kept.current.has(t.id)); // else another press is at it already, and this one is refused
+        for (const t of mark) kept.current.add(t.id);
         const r = (await run({ type: 'keep_one', taskId, ...how }).catch(() => null)) as FinishResult | null;
         if (r && !r.blockers.length) say(keptWords(called(mine.pair.here), called(other.pair.here), other.branch));
-        else for (const t of two) kept.current.delete(t.id);
+        else for (const t of mark) kept.current.delete(t.id);
         return r;
       },
     }),

@@ -89,7 +89,8 @@ export const Wings = memo(function Wings(props: WingsProps) {
 // One of two that build two answers to one question has one: the chat that builds it.
 function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
   const one = app.tasks.find((t) => t.id === taskId);
-  if (one?.pair) return { kind: 'chat', id: whoBuilds({ ...one, pair: one.pair }) };
+  const builds = one?.pair && whoBuilds(one);
+  if (builds) return { kind: 'chat', id: builds };
   const its = app.chats.filter((c) => c.taskId === taskId);
   const lead = its.find((c) => !its.some((x) => x.id === c.parentId));
   return lead ? { kind: 'chat', id: lead.id } : null;
