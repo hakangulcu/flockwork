@@ -52,7 +52,7 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 Beside **Merge** stands what you could miss:
 
 - **Meanwhile**: who else changes the same files, on GitHub or in another task, what came into the base, and whether that would conflict. You see it while the work still goes on ([more](docs/chats-and-tasks.md#tasks-and-git)).
-- **You may not have heard**: what an agent warned of and nobody seems to have told you, in the agent's own words. The app asks Sonnet for this, at most 20 times a day. It is on by default and uses a little of your limits. It misses some, so no line here does not mean that nobody warned ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-and-you-may-not-have-heard)).
+- **You may not have heard**: what an agent warned of and nobody seems to have told you, in the agent's own words. The app asks Sonnet for this, at most 20 times a day. It is on by default and uses a little of your limits. It misses some: when no line stands here, an agent may still have warned ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-and-you-may-not-have-heard)).
 
 **Switches** put the ready tasks of a project together in one running product, before anything is merged. You look at it in your browser and switch off what you do not like. One press then merges, or pushes, exactly what is on ([more](docs/chats-and-tasks.md#tasks-and-git)).
 
