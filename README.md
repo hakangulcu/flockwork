@@ -52,9 +52,9 @@ I use it every day for my own development, on my own Mac. Nothing is hosted: the
 Beside **Merge** stands what you could miss:
 
 - **Meanwhile**: who else changes the same files, on GitHub or in another task, what came into the base, and whether that would conflict. You see it while the work still goes on ([more](docs/chats-and-tasks.md#tasks-and-git)).
-- **You may not have heard**: what an agent warned of and nobody seems to have told you, in the agent's own words. The app asks Sonnet for this, at most 20 times a day. It is on by default, uses a little of your limits, and can miss things ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-and-you-may-not-have-heard)).
+- **You may not have heard**: what an agent warned of and nobody seems to have told you, in the agent's own words. The app asks Sonnet for this, at most 20 times a day. It is on by default and uses a little of your limits. It misses some, so no line here does not mean that nobody warned ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-and-you-may-not-have-heard)).
 
-**Switches** put the ready tasks of a project together in one running product, before anything is merged. You look at it in your browser and switch off what you do not like. One press then merges, or pushes, exactly what you saw ([more](docs/chats-and-tasks.md#tasks-and-git)).
+**Switches** put the ready tasks of a project together in one running product, before anything is merged. You look at it in your browser and switch off what you do not like. One press then merges, or pushes, exactly what is on ([more](docs/chats-and-tasks.md#tasks-and-git)).
 
 ![Switches: four of six ready tasks are on, and Small cart does not fit while Dark mode is on; beside them the product runs at localhost:5173; below them Merge 4 into main](docs/look-switches.png)
 
@@ -111,7 +111,7 @@ To update: `git pull && npm install && npm run open`. If the app was open, press
 
 All of it stays on your Mac. Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal. The app asks your project's remote and GitHub about new commits and pull requests, with your own `git` and `gh`. By itself it asks a model only for what you may not have heard: Sonnet, on the account of the Claude chat that leads the task. You can switch that off in **Settings > Chats**.
 
-Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. [One exception](docs/setup-and-accounts.md#accounts): safety files of extra Gemini accounts. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
+Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account the app brings that account's [safety files](docs/setup-and-accounts.md#accounts) up to date by itself. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
 
 ## Docs
 
