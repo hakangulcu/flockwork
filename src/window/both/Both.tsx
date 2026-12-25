@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObjec
 import type { Id, IsoTime, UserQuestion } from '../../shared/protocol';
 import { RequestButton } from '../components/AllowButton';
 import { literal } from '../literal';
-import { BothDoing } from './acts';
+import { BothDoing, inSight } from './acts';
 import { keyOf, rowOf, secondsOf, turned, type Asked, type RowSays } from './words';
 import './both.css';
 
@@ -52,7 +52,7 @@ export function useBoth(chatId: Id, requestId: string, questions: readonly UserQ
     }
     setPressed(new Date().toISOString());
     setPicks(null);
-    void does.go({ chatId, requestId, here, there }, () => !!card.current?.checkVisibility({ visibilityProperty: true })).finally(() => setPressed(null));
+    void does.go({ chatId, requestId, here, there }, () => inSight(card.current)).finally(() => setPressed(null));
   };
   // Esc takes back that he chooses, before it shuts what is open. Also when a press beside the answers took the keys away.
   const back = useRef(choose);

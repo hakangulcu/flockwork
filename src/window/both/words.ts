@@ -1,7 +1,7 @@
 // Two answers to one question, both built: which question offers it and in which words, how each of the two stands, and what
 // stands before the press on Keep. The app says what it knows of each and never which one is better. Pure.
 import { answerName } from '../../shared/both';
-import type { Chat, ChatBoth, FinishBlocker, Id, IsoTime, Task, TaskPair, TrailSummary, UserQuestion } from '../../shared/protocol';
+import type { Chat, ChatBoth, FinishBlocker, FinishResult, Id, IsoTime, Task, TaskPair, TrailSummary, UnheardFinding, UserQuestion } from '../../shared/protocol';
 import { sentencesIn } from '../../shared/sentence';
 import { atWork, asksHim } from '../../shared/map-data';
 import { literal } from '../literal';
@@ -53,7 +53,7 @@ export interface RowSays {
   whole?: string; // of a title with names that were cut
   bad?: string; // in red before the line
   line: string;
-  cost?: string; // below a line that says something else: it stands before every press that builds
+  cost?: string; // below a line that says something else: it stands before every press that builds. Or why there is no press now
   press: 'go' | 'choose' | null;
   two: readonly [here: string, there: string] | null; // the labels that a press takes, in the order of the question
   shut?: true; // the answers and Skip take no press any more
@@ -82,14 +82,17 @@ export function rowOf(questions: readonly UserQuestion[], { both, writes, setup,
     }[step];
     return { is: 'making', title: MAKING, line: step === 'answer' ? does : `${does} ${ENDS}`, press: null, two: null, ...(step === 'answer' ? { shut: true } : {}) };
   }
-  if (!both.can) return PASSES.includes(both.why) ? { is: 'off', title, line: `Not yet: ${inLine(both.says ?? '')}`, press: null, two: null } : null;
+  const notYet = !both.can && PASSES.includes(both.why) ? `Not yet: ${inLine(both.says ?? '')}` : undefined;
+  // Why none was made stands there until he answers, also when it cannot be done any more.
+  const failed = both.failed && { is: 'failed' as const, title, bad: 'Not made, and nothing was answered:', line: inLine(both.failed.says) };
+  if (!both.can) return failed ? { ...failed, cost: notYet, press: null, two: null } : notYet ? { is: 'off', title, line: notYet, press: null, two: null } : null;
   if (picks && many) {
     const names = two?.map(called) ?? (here !== undefined ? [called(here)] : []);
     const says = (of: (name: string) => string) => (names.length > 1 ? `Build “${of(names[0]!)}” and “${of(names[1]!)}”` : names.length ? `“${of(names[0]!)}” and one more` : 'Choose two answers');
     return { is: 'picks', title: says(cut), whole: says((x) => x), line: two ? will(tokens) : `Both get built, ${LATER}`, press: two && 'go', two };
   }
   const press = many ? 'choose' : 'go';
-  if (both.failed) return { is: 'failed', title, bad: 'Not made, and nothing was answered:', line: inLine(both.failed.says), ...(many ? {} : { cost: will(tokens) }), press, two };
+  if (failed) return { ...failed, ...(many ? {} : { cost: will(tokens) }), press, two };
   return { is: 'ask', title, line: many ? `You say which two. Both get built, ${LATER}` : will(tokens), press, two };
 }
 // What a press on the row is about: one that was meant for another state, or for other answers, never counts.
@@ -131,11 +134,19 @@ export function howBoth(two: readonly Stands[]): string {
   return n('works') === 2 ? 'both at work' : n('works') ? 'one at work' : LOOK;
 }
 
-// The sentence of Home for the two, where not both are at work: "Dialog is built. Side panel is still at work."
-export function saysBoth(two: readonly { name: string; is: Stands }[]): string {
-  if (two.every((x) => x.is === 'rests')) return `Both are built: ${two.map((x) => x.name).join(' and ')}.`;
-  const says: Record<Stands, string> = { rests: 'is built', works: 'is still at work', asks: 'asks you', failed: 'failed', limit: 'is at its limit', stopped: 'was stopped' };
-  const first = (is: Stands) => ['failed', 'limit', 'stopped', 'rests', 'works', 'asks'].indexOf(is);
+// ended: with a question that keeps nothing standing still. same: git says that it changed nothing since the question.
+export type Half = Stands | 'ended' | 'same';
+export function standing({ pair }: { pair: TaskPair }, is: Stands, endedAsking: boolean): Half {
+  if (is !== 'rests') return is;
+  return endedAsking ? 'ended' : pair.changed && !pair.changed.files.length && !pair.changed.more ? 'same' : 'rests';
+}
+// The sentence of Home for the two, where not both are at work: "Dialog is finished. Side panel is still at work." The app knows that
+// a chat rests, never that its answer is built.
+export const BOTH = 'Both are finished';
+export function saysBoth(two: readonly { name: string; is: Half }[]): string {
+  if (two.every((x) => x.is === 'rests')) return `${BOTH}: ${two.map((x) => x.name).join(' and ')}.`;
+  const says: Record<Half, string> = { rests: 'is finished', ended: 'ended with a question', same: 'changed nothing', works: 'is still at work', asks: 'asks you', failed: 'failed', limit: 'is at its limit', stopped: 'was stopped' };
+  const first = (is: Half) => ['failed', 'limit', 'stopped', 'rests', 'ended', 'same', 'works', 'asks'].indexOf(is);
   return [...two].sort((a, b) => first(a.is) - first(b.is)).map((x) => `${x.name} ${says[x.is]}.`).join(' ');
 }
 
@@ -155,7 +166,7 @@ export interface Other {
   chats: number; // that stop with it
 }
 export const otherOf = (model: Pick<Model, 'chats'>, t: Task & { pair: TaskPair }): Other => {
-  const its = model.chats.filter((c) => c.taskId === t.id && !c.closedAt);
+  const its = model.chats.filter((c) => c.taskId === t.id && !c.closedAt && !c.found && !['stopped', 'crashed'].includes(c.state));
   return { name: called(t.pair.here), works: its.some((c) => standsOf(c) === 'works'), chats: its.length };
 };
 // What Keep does with the other one. It stands there before the press.
@@ -177,6 +188,16 @@ export function refusal(kept: { name: string }, other: Other, blockers: readonly
     deletes: `Delete these and keep ${mine}`,
     says: `Keep ${mine} anyway ${other.chats ? `stops the ${other.chats > 1 ? `${other.chats} chats` : 'chat'} of ${its} and closes its task` : `closes the task of ${its}`}. Its folder and its branch stay on this Mac, and you can reopen it.`,
   };
+}
+// Finish stops the chats and looks again, and that second look can refuse too. The engine says it only in its sentence.
+export const stoppedToo = ({ text }: Pick<FinishResult, 'text'>): string => /Its chats were stopped[^.]*\./.exec(text)?.[0] ?? '';
+export const refusedWords = (kept: string, other: Other, result: FinishResult): string => [`${refusal({ name: kept }, other, result.blockers).title.replace('is closed yet', 'was closed')}.`, stoppedToo(result)].filter(Boolean).join(' ');
+// What an agent warned of in one of the two, above Keep: a report from before the question is about both answers, and stands only on
+// the page of the first. Without its words: they stand there.
+export function warned(name: string, findings: readonly Pick<UnheardFinding, 'by' | 'at'>[], since: IsoTime): string {
+  const [one, ...more] = findings;
+  const before = findings.every((f) => Date.parse(f.at) < Date.parse(since)) ? ', from before the question' : '';
+  return `You may not have heard: ${more.length ? `${findings.length} warnings in` : `a warning of ${one!.by.agent ? 'an agent' : 'a chat'} of`} ${name}${before}`;
 }
 export const keptWords = (kept: string, other: string, branch: string | null): string => `Kept ${kept}. ${upper(orOther(other))} is finished${branch ? `, its branch ${inLine(branch)} stays` : ''}.`;
 // One of the two went by another way than Keep.
