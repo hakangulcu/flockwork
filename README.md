@@ -86,6 +86,7 @@ To update: `git pull && npm install && npm run open`. It builds the app, opens i
 - **Keep it separate from the other accounts** walls an account off, for example your work account from your private one.
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
 - **Search** (`⌘K`) finds chats, agents, tasks and any word in them.
+- **Who heard this?**, on any sentence, shows on the map which chats have it and by which way it came. You correct it once for all of them.
 
 ## What it does not do
 

@@ -1,0 +1,39 @@
+/* Who heard a sentence, beside the map (HeardSide.tsx). Values: calm/values.css */
+.h-side{--c-side-pad:28px}
+.c-side.h-side>header h2{font:600 18px/25px var(--c-font);letter-spacing:0;-webkit-line-clamp:3;outline:0}
+.h-part{color:var(--c-ink3)}.h-part b{font-weight:600;color:var(--c-ink)}
+.h-parts{gap:22px;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}.h-parts button{flex:none;white-space:nowrap}.h-parts i{margin-left:3px;font-style:normal;font-weight:400;color:var(--c-ink3)}
+.c-side.h-side .c-side-body{padding-top:0;padding-bottom:20px}
+.h-sum{margin-top:16px;font-weight:500;color:var(--c-ink)}.h-sum .s-link{color:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+.h-side .t-h{height:20px;margin:18px 0 2px}.h-side .t-h>h3{font-weight:600}
+.h-all{color:var(--c-ink2);font:var(--c-small)}
+.h-row{display:grid;grid-template-columns:13px minmax(0,1fr) auto;align-items:center;gap:0 10px;margin:0 -10px;padding:7px 10px 8px;border-radius:8px}
+.h-row:hover{background:var(--c-hover)}
+.h-name{display:flex;min-width:0;white-space:nowrap;text-align:left;font-weight:500;color:var(--c-ink)}.h-name>span{overflow:hidden;text-overflow:ellipsis}.h-name>i{flex:none}.h-name:hover:not(:disabled){text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+.h-name i{margin-left:8px;font-style:normal;font-weight:400;color:var(--c-ink3)}
+.h-row[data-is=may] .h-name{font-weight:400;color:var(--c-ink1)}
+.h-row time,.h-did{font:var(--c-small);color:var(--c-ink3);font-variant-numeric:tabular-nums}
+.h-did{color:var(--c-ink1)}
+.h-says,.h-agents{grid-column:2/-1;font:var(--c-small);color:var(--c-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h-says b{font-weight:600;color:var(--c-ink)}
+.h-side .h-row .s-link{color:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.h-side .h-row .s-link:hover{color:var(--c-ink);text-decoration-color:currentColor}
+.h-tick{display:flex;align-items:center;gap:9px;font:var(--c-small);color:var(--c-ink1);cursor:default}
+.h-tick input{appearance:none;width:16px;height:16px;margin:0;border:1px solid var(--c-ink3);border-radius:4px;display:grid;place-items:center}
+.h-tick input:checked{border-color:var(--c-ink);background:var(--c-ink)}.h-tick input:checked::after{content:"";width:8px;height:4px;margin-top:-2px;border:solid var(--c-card);border-width:0 0 1.8px 1.8px;transform:rotate(-45deg)}
+.h-tick input:disabled{opacity:.35}
+.h-more{margin:4px 0 0 23px;color:var(--c-ink2);font:var(--c-small)}
+.h-looks{font-style:normal;font-weight:400;color:var(--c-ink2)}
+.h-was{margin:6px 0 0;color:var(--c-ink2);font:var(--c-small)}
+.h-was .s-link{color:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+.h-looked{margin-top:22px;font:var(--c-small);color:var(--c-ink3)}
+.h-foot{flex:none;padding:14px var(--c-side-pad) 18px;border-top:1px solid var(--c-line)}
+.h-letter{padding:7px 14px 8px;border:1px solid var(--c-edge);border-radius:10px;background:var(--c-ground)}.h-letter:focus-within{border-color:var(--c-ink3)}
+.h-letter p,.h-his,.h-was{overflow-wrap:anywhere}
+.h-letter p{margin-bottom:5px;font:var(--c-small);color:var(--c-ink2)}
+.h-letter textarea{display:block;width:100%;max-height:120px;padding:0;border:0;background:none;color:var(--c-ink);font:var(--c-words);outline:0;resize:none;field-sizing:content}.h-letter textarea::placeholder{color:var(--c-ink3)}
+.h-do{display:flex;flex-direction:column;gap:10px;margin-top:10px}.h-do p{font:var(--c-small);color:var(--c-ink2)}.h-do p:empty{display:none}
+.h-side .h-do .ui-button{align-self:flex-end;height:32px;padding:0 14px;border-radius:var(--c-r-control);font:var(--c-words);font-weight:500}
+.h-side .h-do .h-unsent{color:var(--c-ink1)}
+.h-done{font-weight:500;outline:0}.h-his{margin:3px 0 8px;color:var(--c-ink2)}.h-foot>.s-link{color:var(--c-ink2);font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+/* a low window: while he corrects, the sentence stands whole in the field, so the head keeps one line of it */
+@media (max-height:640px){.h-side:has(.h-foot[data-open]) .h-parts,.h-side:has(.h-foot[data-open]) .h-sum{display:none}.c-side.h-side:has(.h-foot[data-open])>header h2{-webkit-line-clamp:1}.c-side.h-side:has(.h-foot[data-open])>header{padding-bottom:12px}.h-foot{padding-top:10px;padding-bottom:12px}.h-letter textarea{max-height:48px}.h-side .h-do{gap:6px;margin-top:6px}}

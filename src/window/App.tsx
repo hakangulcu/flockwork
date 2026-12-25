@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
@@ -30,6 +30,8 @@ import type { MapHandle } from './map/next/hands';
 import { OpenSide } from './side/OpenSide';
 import { projectOf, sameThing, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
+import { lineOf } from './heard';
+import { HeardNow } from './state/heard';
 import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
@@ -190,8 +192,26 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), width, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t)));
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), width, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)));
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
+  // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
+  const heard = useMemo(() => new HeardNow(conn), [conn]);
+  const onMapNow = useSyncExternalStore(heard.subscribe, heard.getMap, heard.getMap);
+  const litOn = useRef<string | null>(null); // the project where the question stands: on another page it waits
+  const { lit } = side;
+  useLayoutEffect(() => {
+    if (lit) [litOn.current] = [view ?? 'all', heard.show(lit.of)];
+    else if (page === 'map' && litOn.current === view) [litOn.current] = [null, heard.show(null)];
+  }, [heard, lit, page, view]);
+  useEffect(() => {
+    if (client.app) heard.look(client.app);
+  }, [heard, client.app]);
+  useEffect(() => {
+    if (status === 'open') heard.connected();
+  }, [heard, status]);
+  // Asked on another page: one Escape leads back there, to the chat at that line.
+  const [askedOn, setAskedOn] = useSession<{ at: { page: Page; view: string | null; cameFrom: 'home' | 'all' | null; whole: boolean }; on: string } | null>('heard:from', null, always);
+  const backTo = (side.off ? lit : side.shown?.kind === 'heard') && !side.far && askedOn?.on === view && page === 'map' ? askedOn.at : null;
   // A chat opens on the tab the user chose last, at first on its CLI's screen.
   const [chosenTab, setChosenTab] = useSession<Tab>('chat:tab', 'terminal');
   const [withoutAgents, setWithoutAgents] = useState<Id | null>(null);
@@ -731,6 +751,29 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       side.carry(t, to);
     }, 'show that on the map');
   };
+  const goSide = (t: Thing) => {
+    const to = t.kind === 'heard' && model ? projectOf(model, t) : undefined;
+    const here = !to || (page === 'map' && view === to);
+    if (t.kind === 'heard') setAskedOn(here ? null : { at: { page, view, cameFrom, whole: side.whole }, on: to });
+    if (here || t.kind !== 'heard') return side.onGo(t);
+    side.pin(t);
+    toItsMap(t);
+  };
+  const sideBack = () => {
+    if (!backTo) return side.onBack();
+    side.clear(view!);
+    if (!side.off) openedByHim(lit!.of.chatId);
+    setAskedOn(null);
+    setPage(backTo.page);
+    setView(backTo.view);
+    setCameFrom(backTo.cameFrom);
+    side.onWhole(backTo.whole);
+  };
+  // A chat of the answer opens where it has the words, or got the message by which they may have come.
+  const openLit = (t: Thing) => {
+    const h = lit && t.kind === 'chat' && t.seq === undefined ? onMapNow?.chats.get(t.id) : undefined;
+    openThing(h ? { kind: 'chat', id: h.chatId, ...lineOf(h) } : t);
+  };
   const openTask = (taskId: Id) => {
     if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
@@ -951,9 +994,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         const shuts = whatShuts({ settings: !!settings, trail: !!trailOf, tree: !!tree, panel: side.off ? '' : panel, sel, full: !!fullChat, fromHome: page === 'map' && !!cameFrom });
         if (shuts === 'settings') backInSettings();
         else if (shuts === 'trail') closeTrail();
-        else if (NEXT && side.shown) {
+        else if (NEXT && (side.shown || (side.off && lit && page === 'map'))) {
           e.preventDefault();
-          side.onBack();
+          sideBack();
         }
         else if (NEXT && treeOpen) setTreeOpen(false); // it lies over the page
         else if (shuts === 'tree') tree!.shut();
@@ -1628,7 +1671,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             offline={offline}
             opened={page === 'map' ? side.shown : null}
             sideWidth={side.covers}
-            onOpen={openThing}
+            heard={lit && onMapNow}
+            litWithout={lit && side.off && page === 'map' ? { by: heard.now?.part ?? lit.of.text, onBack: sideBack, onShow: side.onShow } : null}
+            onOpen={openLit}
             onBlank={() => (side.shown ? side.onShut() : panel && !side.off && shutAll())}
             onBeyond={(id) => toItsMap({ kind: 'chat', id })}
             onMessages={() => showLog(true)}
@@ -1711,7 +1756,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onSide={turnSide}
       />
       <div className="body" ref={bodyRef}>
-        <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)}>
+        <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
           {(NEXT || page === 'map') && treeOpen && <Tree
             model={model}
             view={view}
@@ -1899,6 +1944,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             <OpenSide
               {...side}
               thing={side.drawn}
+              far={side.far ?? (backTo && { kind: 'chat', id: lit!.of.chatId })}
+              onGo={goSide}
+              onBack={sideBack}
+              heard={{ now: heard, onPoint: (id) => nextMap.current?.point(id), isOlder: (id) => page === 'map' && !!nextMap.current?.model().older.some((c) => c.id === id), ready }}
               model={model}
               conn={conn}
               tasks={{
