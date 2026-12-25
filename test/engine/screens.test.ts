@@ -1062,10 +1062,10 @@ it('a permission that opens around the Enter of the app is not answered by it, a
   await send('SOON rm y');
   await h.waitFor(() => prompts().includes('SOON rm y'), 'the turn');
   await new Promise((r) => setTimeout(r, 450));
-  await send('before the tool');
+  await send('before\n\nthe tool');
   await refuses();
-  await answered('done: before the tool');
-  expect(prompts()).toEqual(['SOON rm x', 'after the tool', 'SOON rm y', 'before the tool']);
+  await answered('done: before\n\nthe tool');
+  expect(prompts()).toEqual(['SOON rm x', 'after the tool', 'SOON rm y', 'before\n\nthe tool']);
 });
 
 it('a message goes into a chat whose command runs at once, and a tool held meanwhile is let go, whatever happens', async () => {

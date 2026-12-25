@@ -1,7 +1,9 @@
 // What a task says of itself, for the one who judges it: the claim about its tests, and what happened on the way. Pure.
+import { hisOwn } from '../../../shared/app-requests';
 import { span } from '../../../shared/describe';
 import type { Chat, Id, MergeLook, MergeState, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
 import { chatSays, nameOf, onlyReady, silentFor } from '../../../shared/says';
+import { orderOf } from '../../../shared/sentence';
 import { workingAgents } from '../../agents';
 import { answerTo } from '../../chatNow';
 import { awaitsAnswer, clock, isQuiet, resetTime, stepText, type ChatInfo, type Model } from '../../model';
@@ -34,6 +36,31 @@ export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string 
 export const claimOf = (tests: ReturnType<typeof testsOf> | null): string => (tests?.is === 'good' ? `${tests.text.replace(/ in [~/].*$/, '')}.` : '');
 
 const but = ({ words, after }: CheckRow) => (after ? `${words}, but ${after[0]!.toLowerCase()}${after.slice(1)}` : words);
+
+const timed = (steps: readonly TrailStep[]) => steps.filter((s) => Date.parse(s.at) > 0).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+// What a task is for, oldest first. own: his orders with words of his own, without what the app wrote for him; a bare "yes" says
+// nothing of the task and is not among them. given: what the chat that first gave its implementer work asked of it.
+export function wantedOf(steps: readonly TrailStep[], coder: Id | null): { own: { step: TrailStep; text: string }[]; given: TrailStep[] } {
+  const all = timed(steps);
+  const own = all.flatMap((step) => {
+    const text = step.kind === 'order' && step.by === 'user' ? hisOwn(step.text) : '';
+    return text && orderOf(text)?.kind === 'tells' ? [{ step, text }] : [];
+  });
+  const asked = all.filter((s) => (s.kind === 'ask' || s.kind === 'tell') && s.by !== 'user' && s.by !== 'app' && s.chatId === coder);
+  return { own, given: asked.filter((s) => s.by === asked[0]!.by) };
+}
+
+// The work whose end came last: an order of his, or what a chat from outside the task gave its implementer. newer: other work
+// began after it and goes on, so what came of this one is not the newest any more.
+export function lastWork(steps: readonly TrailStep[], coder: Id | null, inTask: (id: Id) => boolean): { last: TrailStep; newer: boolean } | null {
+  const work = timed(steps).filter((s) => !s.parentId && (s.kind === 'order' || ((s.kind === 'ask' || s.kind === 'tell') && s.chatId === coder && !inTask(s.by))));
+  const over = (s: TrailStep) => ['done', 'failed', 'stopped'].includes(s.state);
+  const end = (s: TrailStep) => Date.parse(s.at) + (s.ms ?? 0);
+  // What another chat sent has no time when the implementer never began it, or read it in the middle of other work.
+  const last = work.filter((s) => over(s) && (s.kind === 'order' || s.ms !== null)).reduce<TrailStep | null>((a, b) => (a && end(a) > end(b) ? a : b), null);
+  return last && { last, newer: work.some((s) => !over(s) && s.at > last.at) };
+}
 
 // What came out: the answer of the lead, and that of the one who wrote the code. Home shows the same (taskSays).
 export const cameOf = (lead: string, coder: string): { lead: string; coder: string } => ({ lead: coder && onlyReady(lead) ? '' : lead, coder });
