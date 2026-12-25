@@ -702,11 +702,13 @@ async function screen() {
     return take(text);
   }
 
+  let pasting = 0; // until when it looks what an empty paste brought
   async function key(k) {
     if (dialog) return dialog(k);
-    if (k.endsWith('.png\x1b[201~')) line += '[Image #1] ';
+    if (k === '\x1b[200~\x1b[201~') pasting = Date.now() + 300; // "Pasting…": the real one can lose an Enter then (2.1.358), this one always does
+    else if (k.endsWith('.png\x1b[201~')) line += '[Image #1] ';
     else if (k.startsWith('\x1b[200~')) line += k.slice(6, -6);
-    else if (k === '\r' && !mounted) return;
+    else if (k === '\r' && (!mounted || Date.now() < pasting)) return;
     else if (k === '\r' && line && (scenario.losesEnter === 'turn' ? turn : scenario.losesEnter)) scenario.losesEnter = false;
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
