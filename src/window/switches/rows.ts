@@ -1,6 +1,6 @@
 // Which row stands where, and what he pressed. While the page is open no row changes its place or its group, so that no switch
 // moves under the pointer; and the presses go one after the other, as the engine takes them.
-import type { Id, MixTask } from '../../shared/protocol';
+import type { Id, MixState, MixTask } from '../../shared/protocol';
 
 export interface Places {
   ready: readonly Id[];
@@ -13,6 +13,15 @@ export function placesOf(was: Places | null, tasks: readonly MixTask[]): Places 
   if (was && !come.length) return was;
   const of = (not: boolean) => come.filter((t) => (t.is === 'not_ready') === not).map((t) => t.taskId);
   return { ready: [...(was?.ready ?? []), ...of(false)], not: [...(was?.not ?? []), ...of(true)] };
+}
+
+// Whether git has said that it does not go in with what is on now: "Switch all on" does not try it again.
+export function staysOut({ unfit }: MixTask, { tasks, changed }: Pick<MixState, 'tasks' | 'changed'>): boolean {
+  if (!unfit) return false;
+  if (unfit.with === 'base') return true;
+  if (unfit.with === 'files') return changed.length > 0;
+  const on = unfit.others.filter((o) => tasks.some((t) => t.on && t.taskId === o.taskId)).length;
+  return unfit.with === 'together' ? on === unfit.others.length : on > 0;
 }
 
 const FIRST = 3;

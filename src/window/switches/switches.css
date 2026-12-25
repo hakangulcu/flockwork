@@ -43,8 +43,9 @@ ul+.mx-h{margin-top:26px}
 .mx-acts{display:flex;flex-wrap:wrap;gap:8px}.mx-acts .ui-icon-button{color:var(--c-ink2)}
 .mx-run>.mx-quiet{flex:1 0 100%}
 .mx .mx-inline{display:inline;height:auto;padding:0;color:var(--c-ink1);font:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.mx .mx-inline:hover{background:none;color:var(--c-ink)}
-.mx-field{flex:1 0 100%;min-height:36px;max-height:88px;padding:7px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:13px/20px var(--mono);resize:none;field-sizing:content;overflow-wrap:anywhere}.mx-field:focus{outline:0;border-color:var(--c-ink3)}
-.mx-since{color:var(--c-ink1);font:var(--c-small)}
+.mx-field{flex:1 0 100%;min-height:36px;padding:7px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:13px/20px var(--mono);resize:none;field-sizing:content;overflow-wrap:anywhere}.mx-field:focus{outline:0;border-color:var(--c-ink3)}
+.mx-since{color:var(--c-ink1);font:var(--c-small)}.mx-since b{font-weight:500}.mx-since b[data-bad]{color:var(--c-failed)}.mx-run>.mx-since{flex:1 0 100%}
+.mx .mx-all{color:var(--c-ink2);font:var(--c-small)}.mx .mx-all.cooling{opacity:1}
 .mx-two{flex:1 0 100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:10px 14px;border:1px solid var(--c-line);border-radius:var(--c-r-control);color:var(--c-ink2);font:var(--c-small);max-height:140px;overflow:auto}.mx .mx-two code{color:var(--c-ink2);white-space:pre-wrap;overflow-wrap:anywhere}.mx .mx-two .mx-now{color:var(--c-ink)}
 .mx-from{flex-basis:160px}.mx-to{font:inherit;color:var(--c-ink);font-weight:500;text-align:left}.mx-to:hover{text-decoration:underline;text-underline-offset:3px}
 .mx-out{flex:1 0 100%;width:100%;margin:0;max-height:min(220px,28vh);padding:12px 14px;border:1px solid var(--c-line);border-radius:var(--c-r-control);background:none;color:var(--c-ink1);font:12.5px/19px var(--mono);white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere}
@@ -69,6 +70,8 @@ ul+.mx-h{margin-top:26px}
 .mx-reads{max-height:140px;overflow:auto;overflow-wrap:anywhere}.mx-reads code{white-space:pre-wrap;color:var(--c-ink)}.mx-reads code[data-block]{display:block;margin:4px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control)}
 .mx-files{margin:0 0 12px;padding:0;list-style:none;max-height:min(320px,40vh);overflow:auto;overflow-wrap:anywhere}
 .mx button:disabled{transition:opacity .15s .6s} /* the app is at it: for a moment nothing goes pale */
+/* one line more in the foot does not move what stands above it */
+@media (min-height:641px){.mx-end{min-height:97px;align-content:flex-start}}
 /* a low window: how what runs differs from what is on takes the place of its command */
 @media (max-height:640px){.mx:not([data-wide]) .mx-cmd[data-under]{display:none}}
 .mx-see{font:inherit;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}

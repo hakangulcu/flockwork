@@ -1,6 +1,6 @@
 // Days for the page of Switches, with an invented shop: ?switches=usual, or another one of DAYS, opens it. Its switches, Start and
 // Merge work, as mix.ts plays them; Dark mode and Small cart changed the same lines.
-import type { Chat, EngineEvent, Id, MergeState, Message, MixRun, MixState, MixTask, Project, Task } from '../../shared/protocol';
+import type { Chat, EngineEvent, Id, MergeState, Message, MixRun, MixState, MixTask, Project, Task, Unheard } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 import { finishedStory, type Finished } from './trail';
@@ -58,12 +58,23 @@ export function withSwitchesDay(data: DemoData, day: string, now = Date.now()): 
     chats.push(lead, coder);
     messages.push(...story.messages);
     events.push(...story.events);
-    tasks.push({ id, projectId: PROJECT, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: cwd, coderChatId: coder.id, suggestedBy: null, reason: null, log: [], createdAt: ago(300) });
+    tasks.push({ id, projectId: PROJECT, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: cwd, coderChatId: coder.id, suggestedBy: null, reason: null, log: [], createdAt: ago(300), ...(day === 'warned' && WARNS[id] ? { unheard: warned(WARNS[id], coder.id, lead.id, ago(5)) } : {}) });
     merges[id] = looked ? { step: 'blocked', blocker: { text: '"Reviewer" is still at it', items: [], fix: 'It can be merged once it is done.', ask: null } } : busy ? { step: 'blocked', blocker: { text: '"Implementer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } : push ? { way: 'push', base: 'origin/main', step: 'ready' } : { step: 'ready' };
   });
   const state = { ...snap.state, projects: [project(PROJECT, 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], mixes: DAYS[day] ? [then ? DAYS.merging! : DAYS[day]!] : [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app').map((r) => (day === 'stays' ? { ...r, switches: false } : r)) };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, ...(then ? { stream: { everyMs: 2000, next: (app, n) => ({ type: 'mix', mix: n ? app.mixes![0]! : then }) } } : {}) };
 }
+
+// What agents warned of, and one task whose reports are still compared.
+const WARNS: Record<Id, string[]> = {
+  dark: ['I tried it only with the demo page, not in the shop itself.', 'The old theme still shows for a moment when the page loads.'],
+  related: ['Products without a picture were not tried.'],
+  search: [],
+};
+const warned = (texts: string[], chatId: Id, leadId: Id, at: string): Unheard => ({
+  state: texts.length ? 'answered' : 'asking', at, leadId, asked: at, newer: null, toldSince: null, earlier: [],
+  answer: texts.length ? { at, model: 'Sonnet', reports: 2, leftOut: 0, findings: texts.map((text, i) => ({ id: `${chatId}-${i}`, kind: i ? 'open' : 'never real', by: { chatId }, at, text, place: { chatId, seq: 1 }, told: null })) } : null,
+});
 
 // Always the same time of day in the pictures.
 const at = (h: number, m: number) => {
@@ -111,6 +122,8 @@ const DAYS: Record<string, MixState> = {
   push: { ...usual, way: 'push', base: 'origin/main' },
   pushed: { ...put({ dark: { is: 'pushed' }, related: { is: 'pushed' }, search: { is: 'pushed' }, cargo: { is: 'pushed' } }), way: 'push', base: 'origin/main', merged: { at: at(14, 31), way: 'push', done: ['dark', 'related', 'search', 'cargo'], stopped: null } },
   first: { ...usual, folder: null, commit: null, baseAt: null, tasks: off, setup: null, run: { ...RUNS, command: null, offer: OFFER, is: 'off', at: null, address: null } },
+  warned: usual,
+  installs: { ...usual, tasks: usual.tasks.map((t, i) => (i ? { ...t, on: false, commit: null } : t)), setup: { command: 'npm ci', is: 'running', at: at(14, 19), text: '' }, ran: false, run: { ...RUNS, command: null, is: 'off', at: null, address: null } },
   signs: put({ cargo: { on: false, is: 'not_ready', waits: '"Implementer" is still at work' } }),
   off: { ...usual, run: { ...RUNS, is: 'off', at: null, address: null } },
   waits: { ...usual, setup: { command: 'npm ci', is: 'running', at: at(14, 19), text: '' }, run: { ...RUNS, is: 'waits', address: null } },
@@ -124,7 +137,6 @@ const DAYS: Record<string, MixState> = {
   problem: { ...usual, problem: 'Another commit (1a2b3c4) is checked out in the folder. Keep what you need of it on a branch (`git branch <name> 1a2b3c4`), then take the folder away and switch the tasks on again.' },
   stays: { ...usual, off: true, run: { ...RUNS, is: 'off', at: null, address: null }, loses: ['uploads/a.png', 'data/shop.sqlite'] }, // see Settings
   loses: { ...usual, loses: ['uploads/a.png', 'data/shop.sqlite'] },
-  
 };
 
 // The window opens on the page, unless he went on since.

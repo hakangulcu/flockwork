@@ -14,8 +14,9 @@ export interface Said {
   given: string; // the first order of a chat to the implementer
   failed: string; // "npm test failed"
   comments: number; // that are not sent
+  tests: 'reading' | 'read' | 'unknown'; // whether `failed` is known
 }
-export const NOTHING: Said = { asked: '', given: '', failed: '', comments: 0 };
+export const NOTHING: Said = { asked: '', given: '', failed: '', comments: 0, tests: 'reading' };
 
 export function saidOf(trail: Pick<Trail, 'steps' | 'summary'>, coder: Id | null): Pick<Said, 'asked' | 'given' | 'failed'> {
   const steps = [...trail.steps].sort((a, b) => a.at.localeCompare(b.at));
@@ -43,8 +44,9 @@ export function Row({ id, coder, name, on, line, over, waits, still, stop, conn,
   onOpen(): void;
   onBack(): void;
 }) {
-  const onRead = useCallback((trail: Trail) => onSaid(id, saidOf(trail, coder)), [id, coder, onSaid]);
-  useTrail(conn, useMemo(() => ({ taskId: id }), [id]), { brief: true, onRead });
+  const onRead = useCallback((trail: Trail) => onSaid(id, { ...saidOf(trail, coder), tests: 'read' }), [id, coder, onSaid]);
+  const { trail, error } = useTrail(conn, useMemo(() => ({ taskId: id }), [id]), { brief: true, onRead });
+  useEffect(() => void (error && !trail && onSaid(id, { tests: 'unknown' })), [id, error, trail, onSaid]);
   const comments = useComments(id).all.length;
   useEffect(() => onSaid(id, { comments }), [id, comments, onSaid]);
   return (

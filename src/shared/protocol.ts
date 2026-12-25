@@ -1751,7 +1751,7 @@ export type WindowCommandBody =
   | { type: 'stop_mix'; projectId: Id } // with all that it started
   | { type: 'get_mix_output'; projectId: Id } // what it wrote, how it began and how it ended, without secrets. Reply data: { text }
   // Merges or pushes each task that is on, with the commit that is in the folder, as merge_task or push_task does it. Refused when
-  // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge ends the one that goes now.
+  // the folder is not at `commit` any more, and none goes while one that is on has newer commits. MixState.merged says how it ended; cancel_merge of a task that is on ends all of it: what is in stays, and nothing goes after its answer.
   | { type: 'merge_mix'; projectId: Id; commit: string }
   | { type: 'remove_mix'; projectId: Id; loses?: string[] } // takes the folder away. loses: MixState.loses as he saw it, which may go with it. What was written into an ignored folder since then is named first
   | {

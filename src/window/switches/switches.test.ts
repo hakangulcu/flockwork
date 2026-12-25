@@ -1,16 +1,22 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { CANCELLED } from '../../shared/mix-words';
 import { giveWords } from '../../shared/pull-words';
 import type { Id, MixState, MixTask, MixUnfit, TrailStep, UnheardFinding } from '../../shared/protocol';
 import { messageOf, type Comment } from '../calm/task/comments';
 import { backWords } from '../calm/task/unheardLines';
+import { makeDemo } from '../demo/data';
 import { OFF } from '../demo/mix';
+import { withSwitchesDay } from '../demo/switches-day';
+import { Model } from '../model';
 import type { Connection } from '../state/client';
+import { initialState, reduce } from '../state/reducer';
 import { Product } from './Product';
 import { foldedTo, placesOf, Presses, type Press } from './rows';
 import { saidOf } from './Row';
 import { leftOf } from './Setting';
+import { Page } from './SwitchesPage';
 import { footOf, headOf, lineOf, sinceOf, wordsOf, type Facts, type Foot, type Part } from './words';
 
 const NAMES: Record<Id, string> = { dark: 'Dark mode', cart: 'Small cart', search: 'Search', cargo: 'Kargo sayfası', old: 'Old banner' };
@@ -23,8 +29,8 @@ const unfit = (with_: MixUnfit['with'], by: MixUnfit['by'], others: Id[] = [], f
 const mix = (tasks: MixTask[], more: Partial<MixState> = {}): MixState => ({
   projectId: 'p', at: AT, way: 'merge', base: 'main', folder: '/w/_mixes/shop', commit: 'x', baseAt: AT, tasks, baseNewer: false, gone: [], changed: [], notes: [], problem: null, doing: null, setup: null, merged: null, loses: [], ran: true, run: OFF, ...more,
 });
-const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, ...more });
-const plain = (parts: readonly Part[]) => parts.map((x) => (typeof x === 'string' ? x : 'b' in x ? x.b : 'to' in x ? x.name : x.code)).join('');
+const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, tests: () => 'read', compared: () => '', ...more });
+const plain = (parts: readonly Part[]) => parts.map((x) => (typeof x === 'string' ? x : 'b' in x ? x.b : 'code' in x ? x.code : x.name)).join('');
 
 describe('what he wanted with a task', () => {
   const HERE = 'on branch task/gift-cards in /w/gift-cards';
@@ -129,8 +135,8 @@ describe('what runs is not what is on', () => {
 });
 
 describe('the foot', () => {
-  const foot = (m: MixState, more?: Partial<Facts>): (string | boolean | undefined)[] => {
-    const f: Foot = footOf(facts(m, more), NOW);
+  const foot = (m: MixState, more?: Partial<Facts>, stopping?: boolean): (string | boolean | undefined)[] => {
+    const f: Foot = footOf(facts(m, more), NOW, stopping);
     return [f.title, f.lines.map(plain).join(' / '), f.quiet, f.act?.label, ...(f.act?.quiet ? [true] : [])];
   };
   const two = [task('dark', true), task('cart', true), task('search')];
@@ -154,6 +160,36 @@ describe('the foot', () => {
     expect(foot(mix(two, { ran: false }))[2]).toBe('Git found no conflict. shop never started with these 2 together.');
     const confirm = { file: 'package.json', was: 'vite', runs: 'seed && vite', unclear: false };
     expect(foot(mix(two, { ran: false, run: { ...OFF, confirm } }))[2]).toBe('Git found no conflict. npm run dev runs something else with these 2.');
+  });
+
+  it('folds away no warning, and counts nothing of one kind as another', () => {
+    const four = ['dark', 'cart', 'search', 'cargo'].map((id) => task(id, true));
+    const lines = (more: Partial<Facts>, tasks = four) => foot(mix(tasks), more)[1]!.toString().split(' / ');
+    const failed = (id: string) => (id === 'cargo' ? '' : 'npm test failed');
+    const unheard = (id: string) => ({ dark: 1, cargo: 2 })[id] ?? 0;
+    expect(lines({ failed, unheard })).toEqual(['npm test failed in 3 tasks: Dark mode, Small cart and Search.', 'Dark mode: 1 thing that you may not have heard.', 'Kargo sayfası: 2 things that you may not have heard.']);
+    expect(lines({ failed: (id) => (id === 'dark' ? 'npx vitest failed' : failed(id)), unheard, comments: () => 1 })).toEqual([
+      'Checks failed in 3 tasks: Dark mode, Small cart and Search.', 'Dark mode: 1 thing that you may not have heard.', 'Kargo sayfası: 2 things that you may not have heard.', 'Your comments in 4 tasks are not sent: Dark mode, Small cart and 2 more.',
+    ]);
+    // more warnings than fit: one line, with a way to each of the tasks, for the words stand there
+    const all = footOf(facts(mix([...four, task('old', true)]), { failed: () => 'npm test failed', unheard: () => 2 }), NOW).lines;
+    expect(all.map(plain)).toEqual(['npm test failed in 5 tasks: Dark mode, Small cart and 3 more.', '10 things that you may not have heard, in 5 tasks: Dark mode, Small cart, Search, Kargo sayfası and Old banner.']);
+    expect(all[1]!.flatMap((x) => (typeof x === 'object' && 'open' in x ? [x.open] : []))).toEqual(['dark', 'cart', 'search', 'cargo', 'old']);
+  });
+
+  it('says what the app does not know yet: how the tests went, and what was not compared', () => {
+    const also = (more: Partial<Facts>) => footOf(facts(mix(two), more), NOW).also.map(plain);
+    expect(also({ tests: (id) => (id === 'dark' ? 'reading' : 'read') })).toEqual(['Still reading how the tests went…']);
+    expect(also({ tests: (id) => (id === 'dark' ? 'unknown' : 'read') })).toEqual(['Dark mode: the app could not read how its tests went.']);
+    expect(also({ compared: () => 'Comparing the reports with what you were told…' })).toEqual(['Dark mode and Small cart: Comparing the reports with what you were told…']);
+  });
+
+  it('says that he cancelled, how many went, and which did not', () => {
+    const merged = { at: AT, way: 'merge' as const, done: ['dark'], stopped: { taskId: 'cart', why: CANCELLED } };
+    const rest = [task('cart', true), task('search', true)];
+    expect(foot(mix(two, { doing: 'merge', merged: { ...merged, stopped: null } }), {}, true)).toEqual(['Stopping…', '1 of 2 is in.', 'What is not in yet stays out.', undefined]);
+    expect(foot(mix(rest, { merged }))).toEqual(['Merged 1 of 3, then you cancelled', 'Not merged: Small cart and Search.', 'Git found no conflict. Whether it works is for you to see.', 'Merge 2 into main']);
+    expect(foot(mix(rest, { merged: { ...merged, done: [] } }))[0]).toBe('You cancelled, so nothing was merged');
   });
 
   it('counts while it goes, and keeps what was merged and why it stopped', () => {
@@ -207,9 +243,37 @@ describe('the rows and the presses', () => {
   });
 });
 
+describe('the page', () => {
+  const page = (m: MixState) => {
+    const { app } = withSwitchesDay(makeDemo(), 'usual').events.reduce(reduce, initialState);
+    const model = new Model({ ...app!, mixes: [m] }, {}, new Set(), NOW);
+    vi.stubGlobal('innerWidth', 1440);
+    return renderToStaticMarkup(createElement(Page, { model, conn: {} as Connection, run: async () => null, projectId: 'p-shop', covered: 0, onOpen() {}, onBack() {}, onMap() {}, onSetting() {}, mix: m, product: 'shop' }));
+  };
+  const merged = { at: AT, way: 'merge' as const, done: ['dark'], stopped: null };
+  const ticks = (html: string) => html.split('class="mx-tick"').length - 1;
+
+  it('has a tick for what is merged, and a switch again when the task has something new', () => {
+    // while it goes the engine still lists it
+    const goes = page(mix([task('dark', true), task('cart', true)], { doing: 'merge', merged }));
+    expect([ticks(goes), goes.includes('data-switch="dark"')]).toEqual([1, false]);
+    // sent back, and committed since; the page opens anew
+    const back = page(mix([task('dark'), task('cart')], { merged }));
+    expect([ticks(back), back.includes('data-switch="dark"'), back.includes('Switch all on')]).toEqual([0, true, true]);
+  });
+
+  it('has "Switch all on" only while one more could go in', () => {
+    const cart = task('cart', false, unfit('tasks', 'on', ['dark']));
+    const words = (tasks: MixTask[]) => /Switch all (on|off)/.exec(page(mix(tasks)))?.[0];
+    expect(words([task('dark', true), cart])).toBeUndefined();
+    expect(words([task('dark', true), task('search', true), cart])).toBe('Switch all off');
+    expect(words([task('dark'), cart])).toBe('Switch all on');
+  });
+});
+
 describe('how the product starts', () => {
-  const shown = (m: Partial<MixState>) =>
-    renderToStaticMarkup(createElement(Product, { mix: mix([], m), run: m.run!, product: 'shop', name: String, busy: false, act: async () => null, conn: {} as Connection, onAway() {}, onPlace() {}, now: NOW }));
+  const shown = (m: Partial<MixState>, setupCommand = '') =>
+    renderToStaticMarkup(createElement(Product, { mix: mix([], m), run: m.run!, product: 'shop', name: String, busy: false, act: async () => null, conn: {} as Connection, onAway() {}, onPlace() {}, setupCommand, now: NOW }));
   const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   const offer = { command: 'npm run dev', runs: 'vite', unclear: false, file: 'package.json' };
 
@@ -219,9 +283,20 @@ describe('how the product starts', () => {
     expect(first).toMatch(/<button[^>]*disabled=""[^>]*>Start it like this/); // nothing of it was in sight yet
     expect(text(shown({ run: { ...OFF, command: null, offer: { ...offer, runs: '', unclear: true } } }))).toContain('The app cannot tell what this runs.');
     const changed = shown({ run: { ...OFF, is: 'running', confirm: { file: 'package.json', was: 'vite', runs: 'seed && vite', unclear: false } } });
-    expect(text(changed)).toContain('npm run dev would run something else now In package.json, with what is on. What runs is still the earlier one, and nothing runs before you press. Now seed &amp;&amp; vite Before vite');
+    expect(text(changed)).toContain('npm run dev would run something else now In package.json, with what is on. What runs is still the earlier one, and this does not start before you press. Now seed &amp;&amp; vite Before vite');
     expect(changed).toMatch(/<button[^>]*disabled=""[^>]*>Start it like this/);
     expect(changed).toContain('>Stop<');
+  });
+
+  it('says what the setup command does, also before a start command is there', () => {
+    const run = { ...OFF, command: null, offer: null };
+    const setup = (is: 'running' | 'failed') => ({ command: 'npm ci', is, at: AT, text: 'npm error ERESOLVE' });
+    expect(text(shown({ run, folder: null }))).toContain('Nothing runs before you press.');
+    const first = text(shown({ run, folder: null }, 'npm ci'));
+    expect(first).toContain('Your setup command npm ci runs with the first switch.');
+    expect(first).not.toContain('Nothing runs');
+    expect(text(shown({ run, setup: setup('running') }, 'npm ci'))).toMatch(/Your setup command npm ci runs, since/);
+    expect(text(shown({ run, setup: setup('failed') }, 'npm ci'))).toMatch(/The setup failed , at .*npm ci .*The next switch runs it again\. npm error ERESOLVE/);
   });
 
   it('can be stopped while it only waits for the setup, and an address that is not of this Mac is no way', () => {

@@ -10,7 +10,7 @@ import { useRead } from '../components/WholeRequest';
 import { literal } from '../literal';
 import type { Connection } from '../state/client';
 import { Say } from './parts';
-import { asOf, inFiles, sinceOf } from './words';
+import { asOf, cut, inFiles, sinceOf } from './words';
 
 export type Act = (body: WindowCommandBody) => Promise<MixState | null>; // null: it did not go, and he was told why
 
@@ -20,7 +20,7 @@ const maybeScript = (command: string) => /(^|[\s;&|(/])(npm|npx|pnpm|pnpx|yarn|b
 // It opens only a page of this Mac (main/product.ts); any other address stands there as words.
 export const opens = (address: string): boolean => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(address);
 
-export function Product({ mix, run, product, name, busy, act, conn, onAway, onPlace, now }: {
+export function Product({ mix, run, product, name, busy, act, conn, onAway, onPlace, setupCommand, now }: {
   mix: MixState;
   run: MixRun;
   product: string;
@@ -30,6 +30,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
   conn: Connection;
   onAway(): void;
   onPlace?(what: ProductPlace): void; // missing: outside the app
+  setupCommand: string; // of the project; '': it has none
   now: number;
 }) {
   const [changing, setChanging] = useState(false);
@@ -61,11 +62,12 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
     </p>
   );
   const setup = mix.setup;
+  const setsUp = <Setup mix={mix} command={setupCommand} now={now} />;
   let body: ReactNode;
   if (!run.command || changing)
-    body = <How run={run} product={product} projectId={projectId} busy={busy} act={act} onBlind={setBlind} onDone={() => setChanging(false)} onCancel={changing ? () => setChanging(false) : undefined} more={!changing && mix.folder ? more : null} />;
+    body = <How setsUp={setsUp} hasSetup={!!setupCommand} run={run} product={product} projectId={projectId} busy={busy} act={act} onBlind={setBlind} onDone={() => setChanging(false)} onCancel={changing ? () => setChanging(false) : undefined} more={!changing && mix.folder ? more : null} />;
   else if (run.confirm)
-    body = <Changed key={`${run.command}\n${run.confirm.runs}`} run={run} confirm={run.confirm} projectId={projectId} busy={busy} act={act} acts={<>{run.is === 'running' || run.is === 'waits' ? stop : null}{more}</>} />;
+    body = <Changed setsUp={setsUp} key={`${run.command}\n${run.confirm.runs}`} run={run} confirm={run.confirm} projectId={projectId} busy={busy} act={act} acts={<>{run.is === 'running' || run.is === 'waits' ? stop : null}{more}</>} />;
   else if (setup?.is === 'failed' && run.is !== 'running')
     body = (
       <>
@@ -94,6 +96,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
           <p className="mx-quiet">{command}</p>
           {blind === run.command && <p className="mx-quiet">{notShown(run.command)}</p>}
         </Say>
+        {setsUp}
         {put}
       </>
     );
@@ -108,6 +111,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
           {!run.code && run.why && <p className="mx-quiet">{literal(run.why)}</p>}
         </Say>
         {run.last && <Last text={run.last} />}
+        {setsUp}
         {put}
       </>
     );
@@ -184,23 +188,48 @@ function More({ items }: { items: readonly MenuItem[] }) {
   );
 }
 
+// The setup command of the project runs with a switch, so also before he said how the product starts, and before any Start.
+function Setup({ mix: { setup, folder }, command, now }: { mix: MixState; command: string; now: number }) {
+  if (setup?.is === 'running')
+    return (
+      <p className="mx-quiet">
+        Your setup command <code>{literal(setup.command)}</code> runs, since {asOf(setup.at, now)}.
+      </p>
+    );
+  if (setup?.is === 'failed')
+    return (
+      <>
+        <p className="mx-since">
+          <b data-bad="">The setup failed</b>, at {asOf(setup.at, now)}: <code>{literal(setup.command)}</code>. The next switch runs it again.
+        </p>
+        {setup.text && <Last text={setup.text} />}
+      </>
+    );
+  if (!command || setup) return null;
+  return (
+    <p className="mx-quiet">
+      Your setup command <code>{literal(command)}</code> runs with the {folder ? 'next' : 'first'} switch.
+    </p>
+  );
+}
+
 const notShown = (command: string) => (
   <>
-    What <code>{literal(command)}</code> runs is not shown here.
+    What <code>{literal(cut(command, 80))}</code> runs is not shown here.
   </>
 );
 
 /* ---------- how it starts ---------- */
 
 // The command is his own word. What it stands for in package.json is whole in sight before he starts it.
-function How({ run, product, projectId, busy, act, onBlind, onDone, onCancel, more }: { run: MixRun; product: string; projectId: string; busy: boolean; act: Act; onBlind(command: string): void; onDone(): void; onCancel?(): void; more: ReactNode }) {
+function How({ setsUp, hasSetup, run, product, projectId, busy, act, onBlind, onDone, onCancel, more }: { setsUp: ReactNode; hasSetup: boolean; run: MixRun; product: string; projectId: string; busy: boolean; act: Act; onBlind(command: string): void; onDone(): void; onCancel?(): void; more: ReactNode }) {
   const { offer } = run;
   const [typed, setTyped] = useState<string | null>(run.command);
   const words = (typed ?? offer?.command ?? '').trim();
-  const [field, cut] = useCut<HTMLTextAreaElement>(typed ?? offer?.command ?? '');
+  const [field, hides] = useCut<HTMLTextAreaElement>(typed ?? offer?.command ?? '');
   const offered = offer && words === offer.command ? offer : null;
   const reading = useRead(offered ? { tool: 'switches', input: { command: offered.command, runs: offered.runs, unclear: offered.unclear } } : null);
-  const may = !!words && !cut && (!offered || isRead(reading.read));
+  const may = !!words && !hides && (!offered || isRead(reading.read));
   const go = async () => {
     if (offered && !reading.look()) return;
     const saw = offered ? { runs: offered.runs, unclear: offered.unclear } : {};
@@ -218,8 +247,9 @@ function How({ run, product, projectId, busy, act, onBlind, onDone, onCancel, mo
     <>
       <div className="mx-say">
         <p className="mx-title">How does {product} start?</p>
-        <p className="mx-quiet">It runs in a folder of its own, with what is on. Nothing runs before you press.</p>
+        <p className="mx-quiet">It runs in a folder of its own, with what is on. {hasSetup ? 'It does not start before you press.' : 'Nothing runs before you press.'}</p>
       </div>
+      {setsUp}
       <textarea
         ref={field}
         className="mx-field"
@@ -265,7 +295,7 @@ function How({ run, product, projectId, busy, act, onBlind, onDone, onCancel, mo
 }
 
 // package.json says something else for his command than he confirmed, or he has not seen it yet. All of it is read before it counts.
-function Changed({ run, confirm, projectId, busy, act, acts }: { run: MixRun; confirm: MixConfirm; projectId: string; busy: boolean; act: Act; acts: ReactNode }) {
+function Changed({ setsUp, run, confirm, projectId, busy, act, acts }: { setsUp: ReactNode; run: MixRun; confirm: MixConfirm; projectId: string; busy: boolean; act: Act; acts: ReactNode }) {
   const { runs, was, unclear, file } = confirm;
   const reading = useRead({ tool: 'switches', input: { command: run.command, runs, was, unclear } });
   const runsNow = run.is === 'running';
@@ -274,9 +304,10 @@ function Changed({ run, confirm, projectId, busy, act, acts }: { run: MixRun; co
       <div className="mx-say">
         <p className="mx-title">{was ? <>{literal(run.command!)} would run something else now</> : <>This is what {literal(run.command!)} runs</>}</p>
         <p className="mx-quiet">
-          In {literal(file)}, with what is on. {runsNow ? 'What runs is still the earlier one' : 'It has not started'}, and nothing runs before you press.
+          In {literal(file)}, with what is on. {runsNow ? 'What runs is still the earlier one' : 'It has not started'}, and this does not start before you press.
         </p>
       </div>
+      {setsUp}
       <div className="mx-two" ref={reading.box} onScroll={reading.look} tabIndex={0} role="region" aria-label="What it runs">
         <span>Now</span>
         <div>
@@ -306,7 +337,7 @@ function Changed({ run, confirm, projectId, busy, act, acts }: { run: MixRun; co
 
 const Last = ({ text }: { text: string }) => (
   <pre className="mx-out" data-last="" tabIndex={0} aria-label="Its last lines">
-    {text}
+    {literal(text)}
   </pre>
 );
 
@@ -333,7 +364,7 @@ function Output({ conn, projectId }: { conn: Connection; projectId: string }) {
   }, []);
   return (
     <pre className="mx-out" ref={box} onScroll={onScroll} tabIndex={0} aria-label="Output">
-      {text === null ? '' : text || 'It has written nothing yet.'}
+      {text === null ? '' : literal(text) || 'It has written nothing yet.'}
     </pre>
   );
 }
