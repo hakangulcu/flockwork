@@ -72,6 +72,7 @@ const READS = /^Read$|^(?:view|read)_(?!url)/;
 const SEARCHES = /^(?:Grep|Glob|LS)$|^(?:grep|find|list|search|glob|codebase)_(?!web)/;
 const PAGES = /^Web(?:Fetch|Search)$|^(?:read_url|search_web)/;
 const ONLY_LOOKS = /^(?:get|list|read|search|find|query|fetch|describe)(?:_|$)/i; // tools of other servers
+const ONE_BY_ONE = new Set(['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']); // of Claude: what changes something it does one at a time
 const QUIET = /^(?:ToolSearch|Todo\w*|Task[A-Z]\w*|AskUserQuestion|ask_question|SubagentHandback|SendMessage|send_message|E(?:nter|xit)PlanMode|Skill|BashOutput|KillShell|command_status|task_boundary|notify_user|\w*__update_plan)$/;
 // Agents of these kinds begin where their chat works. Of the user's own kinds the app cannot see it: they can have a worktree.
 const OWN_KINDS = new Set(['general-purpose', 'claude', 'Explore', 'Plan', 'claude-code-guide', 'statusline-setup']);
@@ -1674,11 +1675,12 @@ class Builder {
   private count(c: Call, owner: TrailStep, live: boolean, own = false): boolean {
     const { chatId } = owner;
     const step = stepId(chatId, c.seq);
+    const line = owner.kind !== 'agent' && ONE_BY_ONE.has(c.name) ? { line: { seq: c.seq, answer: c.end && c.last } } : {};
     if (isShell(c.name)) {
       const command = ranIn(c.name, c.input);
       const cwd = folderIn(c.name, c.input);
       return this.facts.command({
-        chatId, by: chatId, agent: owner.kind === 'agent' ? owner.id : null, seq: c.seq, at: c.at, text: command, said: script(command.replace(GOES_THERE, '')), live, step, own: own || c.kind === 'look',
+        chatId, by: chatId, agent: owner.kind === 'agent' ? owner.id : null, seq: c.seq, at: c.at, text: command, said: script(command.replace(GOES_THERE, '')), live, step, ...line, own: own || c.kind === 'look',
         ...(cwd ? { cwd } : {}),
         // A command of agy that does not say how it ended is not known to have worked.
         end: c.end && { ms: c.end.ms, ok: c.end.ok && !exitCode(c.end.text), text: c.end.text, behind: goesOn(c.name, c.input) || wentOn(c.end.text) || (c.name === 'run_command' && c.end.ok && exitCode(c.end.text) === null) },
@@ -1691,7 +1693,7 @@ class Builder {
     const like = path ? `f ${plainPath(path)}` : `t ${chatId} ${c.name}`;
     // What an edit was for, another one of the same file does not say.
     this.facts.try({ key: `${like} ${JSON.stringify(c.input)}`, like, other: path ? 'The file was changed later' : 'It worked later with another input', ms: c.end.ms, ok, kind: path ? 'file' : 'tool', text: path || wants(c.name, c.input), why: failLine(text), chatId, step });
-    if (path && ok) this.facts.edit(chatId, path, c.end.ms, c.end.diffs, step);
+    if (path && ok) this.facts.edit(chatId, path, c.end.ms, c.end.diffs, step, line.line);
     return !ok;
   }
 
