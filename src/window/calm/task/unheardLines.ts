@@ -123,21 +123,27 @@ export function footLine(u: Unheard | undefined, model: Model): string | null {
   if (!u) return null;
   if (u.state === 'asking') return 'Comparing the reports with what you were told…';
   if (u.why === 'before') return `The reports were ${NOT} yet`;
-  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? both(more(u), later(u, model, true)) : null;
+  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? both(more(u), later(saysTold(u) ? u : { ...u, toldSince: null }, model, true, true)) : null;
   if (u.why === 'none') return apart(u, model);
   return u.state !== 'not' || QUIET.includes(u.why!) ? null : `The reports were ${NOT}${because(u, model, true)}`;
 }
+// What the lead told him since matters there only to a finding of the reports that is still open. The change has its own look (changeLine).
+const saysTold = (u: Unheard): boolean => u.state !== 'asking' && !!u.answer && !!u.toldSince && openOf(u).some((f) => !isDone(f));
 const both = (...said: (string | null)[]): string | null => said.filter(Boolean).join('. ') || null;
 // The model counted more than the two that it may give: a number, as far as it says so.
 const more = ({ answer }: Unheard): string | null => (answer?.more ? `And ${answer.more} more in the reports` : null);
 // Agents that a lead with other tasks too started itself, and of which nobody can tell whether they worked for this one.
 const apart = (u: Unheard, model: Model): string | null =>
   !u.apart ? null : u.apart === 1 ? `An agent of ${leadName(u, model)} reported too, and was not compared` : `${u.apart} agents of ${leadName(u, model)} reported too, and were not compared`;
-// What came after the answer and was not compared; null: nothing did.
-function later(u: Unheard, model: Model, open: boolean): string | null {
+// What came after the answer and was not compared; null: nothing did. beside: the button, right below the finding that it is about; elsewhere it
+// says that this holds for the reports, as the look at the change can have had these words.
+function later(u: Unheard, model: Model, open: boolean, beside = false): string | null {
   const [report, told] = [u.newer && `he report of ${clock(u.newer, model.now)}`, u.toldSince && toldAt(u.toldSince, u, model)];
   if (!report && !told) return null;
-  const what = report && told ? `T${report} and w${told} were not compared` : report ? `T${report} was ${NOT}` : `W${told} was not compared`;
+  const what =
+    report && told
+      ? beside ? `T${report} and w${told} were not compared` : `T${report} was not compared, and no report with w${told}`
+      : report ? `T${report} was ${NOT}` : beside ? `W${told} was not compared` : `The reports were not compared with w${told}`;
   return `${what}${u.state === 'not' ? because(u, model, open) : ''}`;
 }
 const toldAt = (iso: IsoTime, u: Unheard, model: Model): string => `hat ${leadName(u, model)} told you ${at(iso, model.now)}`;
@@ -184,7 +190,7 @@ export function footLines(u: Unheard | undefined, model: Model): string[] {
   const d = u?.done;
   if (!d) return reports ? [reports] : [];
   if (u.state === 'asking' && d.state === 'asking') return ['Comparing the reports and the change with what you were told…'];
-  const change = changeLine(u, model, !u.toldSince || !reports);
+  const change = changeLine(u, model, !saysTold(u));
   const once = reports && change && u.state === 'not' && d.state === 'not' && !u.answer && !d.answer && u.why === d.why && u.says === d.says && !['big', 'refused'].includes(d.why!);
   if (once) return [`The reports were ${NOT}, and t${notLooked(u, d, model)}`];
   return [reports, change].filter((x) => x !== null);

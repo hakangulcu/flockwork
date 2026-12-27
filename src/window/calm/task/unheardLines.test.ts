@@ -77,7 +77,7 @@ it('says what came after the answer and was not compared, with the reason', () =
   expect(footLine(found([real], { ...late, toldSince: at(1) }), model)).toBe(`What Lead told you at ${clock(at(1))} was not compared: today's 20 are used up`);
   const both = found([real], { ...late, newer: at(2), toldSince: at(1) });
   expect(footLine(both, model)).toBe(`The report of ${clock(at(2))} and what Lead told you at ${clock(at(1))} were not compared: today's 20 are used up`);
-  expect(underIt(both, model, true)).toBe(`Sonnet compared 4 reports with what you were told, at ${clock(at(26))}. It can miss things. ${footLine(both, model)}.`);
+  expect(underIt(both, model, true)).toBe(`Sonnet compared 4 reports with what you were told, at ${clock(at(26))}. It can miss things. The report of ${clock(at(2))} was not compared, and no report with what Lead told you at ${clock(at(1))}: today's 20 are used up.`);
   expect(foldLine(found([], { ...late, newer: at(2) }), model, true)).toContain('was not compared');
   // Switched off since: only where a finding still stands there.
   expect(footLine(found([real], { ...late, why: 'off', newer: at(2) }), model)).toContain('switched off in Settings');
@@ -91,6 +91,28 @@ it('says what came after the answer and was not compared, with the reason', () =
   expect([footLine(not('none', { apart: 2 }), model), foldLine(not('none', { apart: 2 }), model, true)]).toEqual([`2 ${apart}`, `No: no report that the app can read. 2 ${apart}`]);
   // Nothing came: the answer holds, whatever stops the next question.
   expect(footLine(found([real], late), model)).toBeNull();
+});
+
+it('says that his words of the lead were not compared only for a finding that is still open, of the reports or of the change, each by its own look', () => {
+  const told = `What Lead told you at ${clock(at(1))} was not compared`;
+  const says = (reports: UnheardFinding[], change: DoneFinding[], since: { reports?: string; change?: string }, x: Partial<Found> = {}) =>
+    footLines(found(reports, { toldSince: since.reports ?? null, done: done(change, { toldSince: since.change ?? null }), ...x }), model);
+  // The change was looked at again, with these words, for its own finding; the reports were not.
+  expect(says([], [left], { reports: at(1) })).toEqual([]);
+  expect(says([did(real, 'known')], [left], { reports: at(1) })).toEqual([]);
+  expect(says([], [left], { reports: at(1), change: at(1) })).toEqual([told]);
+  expect(says([real], [], { reports: at(1), change: at(1) })).toEqual([told]);
+  expect(says([real], [left], { reports: at(1), change: at(1) })).toEqual([told]); // once
+  expect(says([], [], { reports: at(1), change: at(1) })).toEqual([]);
+  // A report that came later is said as before, and hides nothing of the change.
+  const late = `The report of ${clock(at(2))} was not compared with what you were told`;
+  expect(says([], [left], { reports: at(1) }, { newer: at(2) })).toEqual([late]);
+  expect(says([], [left], { reports: at(1), change: at(1) }, { newer: at(2) })).toEqual([late, told]);
+  // Further down it is said of the reports, not as if nobody had read these words.
+  const u = found([], { toldSince: at(1), done: done([left]) });
+  const reports = `The reports were not compared with what Lead told you at ${clock(at(1))}`;
+  expect(foldLine(u, model, true)).toBe(`Nothing found in 4 reports at ${clock(at(26))}. ${reports}`);
+  expect(underIt(u, model, true)).toContain(`${reports}.`);
 });
 
 const task = (unheard: Found | undefined, x: Partial<Task> = {}): Task => ({ ...demo.tasks[0]!, id: 't', name: 'Refunds', status: 'open', worktreePath: '/wt', branch: 'task/b', baseBranch: 'main', coderChatId: 'coder', log: [], meanwhile: undefined, merged: undefined, unheard, ...x }) as Task;
