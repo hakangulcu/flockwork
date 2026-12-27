@@ -342,7 +342,7 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
   const came = alone ? { lead: '', coder: text } : cameOf(text, coder ? his!.answer! : '');
   const comes = !!from && !his && !none && onlyReady(text); // the words of the coder are on their way: "ready" does not stand there before them
   return (
-    <Part title={['What came out', newer && clock(new Date(Date.parse(last.at) + (last.ms ?? 0)).toISOString()), last.ms ? `after ${took(last.ms)}` : ''].filter(Boolean).join(', ')}>
+    <Part title={['What came out', newer && clock(new Date(Date.parse(last.at) + (last.ms ?? 0)).toISOString()), took(last.ms) && `after ${took(last.ms)}`].filter(Boolean).join(', ')}>
       {last.state !== 'done' && (
         <p className={`t-line ${last.state === 'failed' ? 't-bad' : 't-none'}`}>
           <Mark is={last.state === 'failed' ? 'bad' : 'open'} />
