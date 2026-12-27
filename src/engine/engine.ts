@@ -8327,9 +8327,23 @@ export class Engine {
     return task.status === 'open' && !!task.coderChatId && !!task.branch && !this.landing.has(task.id) && !this.setups.has(task.id) && !this.coderBusy(task) && !lookersOf(task, this.lookSource()).length;
   }
 
+  // Which of these chats gave this one work, without those that it gave work to first or that are below it.
+  private workFrom(chat: Chat, among: readonly Chat[]): Chat[] {
+    const below = (c: Chat | undefined, n = 0): boolean => !!c && n < 50 && (c.id === chat.id || below(this.chats.get(c.parentId ?? ''), n + 1));
+    return among.filter((c) => {
+      if (below(c)) return false;
+      const [got, gave] = [this.store.firstWork(c.id, chat.id), this.store.firstWork(chat.id, c.id)];
+      return !!got && !(gave && gave < got);
+    });
+  }
+
   // The chat that the task's own chats work for: one of them, or the one outside the task that opened the first of them.
+  // One that writes the code and gets its work from another chat there does not lead it, also when it was opened first (leadOf goes by
+  // age, for who reads what he writes).
   private whoLeads(task: Task): { chat: Chat; from: IsoTime | null } | null {
-    const chat = leadOf([...this.chats.values()].filter((c) => c.taskId === task.id));
+    const its = [...this.chats.values()].filter((c) => c.taskId === task.id);
+    const first = leadOf(its);
+    const chat = (first?.isCoder && leadOf(this.workFrom(first, its))) || first;
     const above = chat && this.masterOf(chat.accountId, chat);
     if (!above || above.taskId === task.id || !this.chats.has(above.id)) return chat ? { chat, from: null } : null;
     return { chat: above, from: chat.tasks?.findLast((t) => t.id === task.id)?.from ?? chat.createdAt };

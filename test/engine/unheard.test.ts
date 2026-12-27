@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
-import { findingsIn, type HeardReport, materialOf, type ToldWords, wordsIn } from '../../src/engine/unheard.js';
+import { findingsIn, type HeardReport, materialOf, moreIn, type ToldWords, wordsIn } from '../../src/engine/unheard.js';
+import { leadOf } from '../../src/shared/lead.js';
 import { chatsWords } from '../../src/shared/others.js';
 import type { Account, Id, Task, TranscriptItem, Unheard, WindowCommandBody } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
@@ -36,6 +37,13 @@ describe('what of the answer counts', () => {
     expect(found(answer(says('A refund can run twice.'), says('A refund can run twice.'), says('All tests pass.')))).toEqual(['A refund can run twice.']); // the first two, each once
   });
 
+  it('says how many more there are only as far as the model says so', () => {
+    const more = (n: unknown, ...unheard: object[]) => moreIn(JSON.stringify({ unheard, more: n }));
+    const two = [says('A refund can run twice.'), says('All tests pass.')];
+    expect([more(3, ...two), more(0, ...two), more(1, ...two, says('No card was charged.'))]).toEqual([3, 0, 2]);
+    expect([more(4, two[0]!), more('many', ...two), more(-1, ...two), more(1e9, ...two), moreIn('Nothing.')]).toEqual([0, 0, 0, 0, 0]);
+  });
+
   it('knows an empty answer from one that cannot be read', () => {
     expect(found(answer())).toEqual([]);
     for (const text of ['', 'Nothing is wrong.', '{"unheard": "none"}', '{"unheard": [']) expect(found(text), text).toBeNull();
@@ -43,7 +51,7 @@ describe('what of the answer counts', () => {
 });
 
 describe('the material', () => {
-  it('has every report whole, and all that was told; of a long talk the first words after each report and the newest', () => {
+  it('has every report whole, and all that was told; of a long talk what speaks of the task, the first words after each report and the newest', () => {
     const reports = [report('One', 5), report('Two', 7, 'Reviewer')];
     const told = [word('Early.', 0), word('I look at it.', 6), word('The tests pass.', 6), word('Now the diff.', 6), word('Careful: it can run twice.', 6), word('I look too.', 9, 'Reviewer')];
     const all = materialOf({ title: 'Refunds', reports, told, pull: null })!;
@@ -53,11 +61,17 @@ describe('the material', () => {
     expect(all.text).toContain('(no pull request)');
     expect(told.every((w) => all.text.includes(w.text))).toBe(true);
 
-    const long = materialOf({ title: 'Refunds', reports, told: [...told.slice(0, 5), word('x'.repeat(9_000), 6), word('y'.repeat(9_000), 8), word('Done, but a refund can fail.', 9)], pull: null })!.text;
+    const long = materialOf({ title: 'Refunds', reports, told: [...told.slice(0, 5), word('x'.repeat(25_000), 6), word('y'.repeat(25_000), 8), word('Done, but a refund can fail.', 9)], pull: null })!.text;
     expect(['Early.', 'I look at it.', 'Now the diff.', 'xxx', 'yyy', 'Done, but'].map((t) => long.includes(t))).toEqual([true, true, true, false, true, true]);
 
+    // A lead of many tasks talks of the others all day: what speaks of this one stays.
+    const talk = Array.from({ length: 30 }, (_, i) => word(`Other ${i} ${'z'.repeat(2_000)}`, 10 + i));
+    const cut = materialOf({ title: 'Refunds', reports, told: [{ ...word('Refunds can run twice.', 6), about: true }, ...talk, ...talk.map((w, i) => ({ ...w, at: at(50 + i) }))], pull: null })!.text;
+    expect(cut).toContain('Refunds can run twice.');
+    expect(cut.length).toBeLessThan(50_000);
+
     // What he was told last is always in it, also when the first words after the reports fill the room.
-    const [many, notes] = [[1, 2, 3, 4, 5].map((n) => report(`Part ${n}`, n * 10)), [1, 2, 3, 4, 5].flatMap((n) => [1, 2, 3].map((k) => word('n'.repeat(962), n * 10 + k)))];
+    const [many, notes] = [[1, 2, 3, 4, 5].map((n) => report(`Part ${n}`, n * 10)), [1, 2, 3, 4, 5].flatMap((n) => [1, 2, 3].map((k) => word('n'.repeat(2_700), n * 10 + k)))];
     expect(materialOf({ title: 'Refunds', reports: many, told: [...notes, word('No. It can still run twice.', 60)], pull: null })!.text).toContain('No. It can still run twice.');
     expect(materialOf({ title: 'Refunds', reports: many, told: [...notes, word('m'.repeat(5_000), 60)], pull: null })!.text).toContain('mmm');
   });
@@ -346,6 +360,145 @@ describe('in the engine', () => {
     await h.waitFor(() => unheard()!.toldSince, 'that it said something since');
     await quiet();
     expect(questions).toHaveLength(1);
+  });
+
+  // A lead outside the tasks, which gives each of them to a chat of its own there.
+  const boss = async (names: string[], says_: (ctx: TurnContext) => void) => {
+    const { projectId } = await h.setup({ Boss: 'Claude Work' });
+    const ids: Id[] = [];
+    for (const name of names) {
+      ids.push((taskId = (await h.cmd<Task>({ type: 'create_task', projectId, name })).id));
+      await open(`${name} coder`, { parentId: h.chat('Boss').id, coder: true });
+      const folder = task().worktreePath!;
+      h.scripts.set(`${name} coder`, () => {
+        writeFileSync(path.join(folder, 'a.txt'), 'x\n');
+        git(folder, 'add', '.');
+        git(folder, 'commit', '-q', '-m', 'a');
+        return WARNS;
+      });
+    }
+    h.scripts.set('Boss', async (p: string, ctx: TurnContext) => {
+      if (p !== 'Build') return ctx.emit(text(p)), 'ok';
+      for (const name of names) await ctx.call('ask', { chat: `${name} coder`, message: 'Build it' });
+      says_(ctx);
+      return 'ok';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'Build' });
+    const each = <T>(of: (u: Unheard | undefined) => T) => ids.map((id) => ((taskId = id), of(unheard())));
+    await h.waitFor(() => each((u) => u?.state === 'answered').every(Boolean), 'an answer for each');
+    // It says to the user what he writes to it.
+    const hears = async (t: string) => {
+      const n = h.turns.length;
+      await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: t });
+      await h.waitFor(() => h.turns.slice(n).some((x) => x.chat === 'Boss' && x.result), t);
+      await quiet();
+    };
+    return { ids, each, hears };
+  };
+  const MINUTES = 60_000;
+
+  it('compares again when a lead outside the task tells him something of this task later, and when he opens it', async () => {
+    const { ids, hears } = await boss(['Refund rules', 'Opening hours'], () => {});
+    expect(questions).toHaveLength(2);
+    taskId = ids[0]!;
+    shift += 11 * MINUTES;
+    await hears('The weather is fine.');
+    expect([questions.length, !!unheard()!.toldSince]).toEqual([2, true]);
+    gives = () => ({ text: answer(), usage });
+    await hears('Refund rules: two people can refund it twice.');
+    expect(questions).toHaveLength(3);
+    expect(questions[2]!.text).toContain('TASK: Refund rules');
+    expect(unheard()).toMatchObject({ state: 'answered', toldSince: null, answer: { findings: [] } });
+    // Nothing is left that he may not have heard: more words of it lead to no question.
+    shift += 11 * MINUTES;
+    await hears('Refund rules is really done.');
+    expect(questions).toHaveLength(3);
+
+    // The other one: it said something, but not that it is of this task. He opens it, within ten minutes of the last question at first.
+    taskId = ids[1]!;
+    h.engine['unheard']['deps'].store.putSetting(`unheardAgain ${taskId}`, JSON.stringify({ at: Date.now() + shift - 5 * MINUTES, n: 1, report: null }));
+    await window({ type: 'unheard_open', taskId });
+    await quiet();
+    expect(questions).toHaveLength(3);
+    shift += 6 * MINUTES;
+    await h.waitFor(() => questions.length === 4, 'the one that waited');
+    expect(questions[3]!.text).toContain('TASK: Opening hours');
+    await window({ type: 'unheard_open', taskId });
+    await quiet();
+    expect(questions).toHaveLength(4);
+  });
+
+  it('does not ask again and again when a lead talks all day about ten tasks', async () => {
+    const names = Array.from({ length: 10 }, (_, i) => `Part number ${String.fromCharCode(65 + i)}`);
+    await window({ type: 'set_unheard', most: 50 });
+    const { each, hears } = await boss(names, () => {});
+    expect(questions).toHaveLength(10);
+    const all = `Still at work on ${names.join(', ')}.`;
+    await hears(all); // too soon after the first question
+    expect(questions).toHaveLength(10);
+    for (let i = 0; i < 8; i++) {
+      shift += 11 * MINUTES;
+      await hears(all);
+      await h.waitFor(() => each((u) => u!.state !== 'asking').every(Boolean), 'all to rest');
+    }
+    // Twice each by such words alone, until an agent reports again or he opens the task.
+    await h.waitFor(() => questions.length >= 30, 'the last ones');
+    shift += 11 * MINUTES;
+    await hears(all);
+    expect(questions).toHaveLength(30);
+    expect(each((u) => [u!.state, u!.answer!.findings.length, !!u!.toldSince])).toEqual(names.map(() => ['answered', 1, true]));
+  }, 90_000);
+
+  it("counts the agents of a lead outside the task by what their order names, and says of which it cannot tell", async () => {
+    const agent = (ctx: TurnContext, callId: string, prompt: string, report: string) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId, name: 'Agent', input: { description: `Agent ${callId}`, prompt }, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'subagent', callId, status: 'started', description: `Agent ${callId}`, agentId: `id-${callId}` } });
+      ctx.emit({ type: 'item', item: { type: 'subagent', callId, status: 'done', description: `Agent ${callId}`, text: report } });
+    };
+    const { ids } = await boss(['Refund rules', 'Opening hours'], (ctx) => {
+      const [refund, hours] = ['Refund rules', 'Opening hours'].map((name) => h.engine.snapshot().tasks.find((t) => t.name === name)!);
+      agent(ctx, 'folder', `Review the code in ${refund!.worktreePath} well.`, 'Found by folder.');
+      agent(ctx, 'other', `Review ${hours!.worktreePath}, not Refund rules.`, 'Of the hours.');
+      agent(ctx, 'none', 'Read the news.', 'Nothing in the news.');
+      agent(ctx, 'both', 'Compare Refund rules with Opening hours.', 'They fit.');
+      agent(ctx, 'name', 'Review Refund rules.', 'Found by name.');
+      ctx.emit(text('Both are done.'));
+    });
+    const got = questions.find((q) => q.text.includes('TASK: Refund rules'))!.text;
+    expect(['Found by folder.', 'Found by name.', 'Of the hours.', 'Nothing in the news.', 'They fit.'].map((t) => got.includes(t))).toEqual([true, true, false, false, false]);
+    taskId = ids[0]!;
+    expect(unheard()).toMatchObject({ apart: 2, answer: { reports: 3 } });
+
+    // An app from before that did not count these agents, and asked about the implementer's report alone: an update asks nothing by itself.
+    const asked = (id: Id) => h.engine['store'].transcriptAfter(h.chat(id === ids[0] ? 'Refund rules coder' : 'Opening hours coder').id, 0).at(-1)!.at;
+    for (const t of h.engine['tasks'].values()) {
+      t.unheard = { ...t.unheard!, asked: asked(t.id), toldSince: null };
+      h.engine['store'].putTask(t);
+    }
+    h.engine['store'].db.exec("DELETE FROM settings WHERE key = 'unheardWider' OR key LIKE 'unheardAgain%'");
+    questions = [];
+    await h.close(true);
+    await begin(h.dataDir);
+    for (const id of ids) h.engine['unheard'].soon(id);
+    await quiet();
+    expect(questions).toEqual([]);
+    h.scripts.set('Boss', (p: string, ctx: TurnContext) => (ctx.emit(text(p)), 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'Refund rules: it can run twice.' });
+    await h.waitFor(() => questions.length, 'what is new since');
+    await quiet();
+    expect(questions).toHaveLength(1);
+  });
+
+  it('takes the chat that gives the work for the one that leads, also when the one that writes the code was opened first', async () => {
+    taskId = (await h.setup({}, { task: true })).taskId!;
+    await open('Coder', { coder: true }, 'Gemini');
+    await open('Lead');
+    await round(WARNS, 'Refunds work now.');
+    await until('answered');
+    expect(questions).toMatchObject([{ account: 'Claude Work' }]);
+    expect(unheard()).toMatchObject({ leadId: h.chat('Lead').id, answer: { findings: [{ by: { chatId: h.chat('Coder').id } }] } });
+    // Who reads what the implementer writes is another matter, and stays.
+    expect(leadOf(h.engine.snapshot().chats.filter((c) => c.taskId === taskId))!.name).toBe('Coder');
   });
 
   it('counts what the lead told the user since it gave the work with `tell`, and what it showed him with need_user', async () => {

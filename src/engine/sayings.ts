@@ -188,11 +188,12 @@ interface Known {
 }
 
 // Who said what to whom, oldest first. All of it is held at once: ask for a chat or a task, or for a short time.
-export async function sayings(store: Store, known: Known, { of, from = EVER, to, calls = false }: SayingsAsk): Promise<Said[]> {
-  return (await collect(store, known, { of, from, to, calls })).said;
+export async function sayings(store: Store, known: Known, ask: SayingsAsk): Promise<Said[]> {
+  return (await collect(store, known, ask)).said;
 }
 
-async function collect(store: Store, known: Known, { of, from = EVER, to, calls }: SayingsAsk): Promise<{ said: Said[]; agents: Map<Id, ReadonlyMap<string, AgentOf>>; lines: Map<Id, { chatId: Id; seq: number }> }> {
+// With the agents of each chat, by the call that started them.
+export async function collect(store: Store, known: Known, { of, from = EVER, to, calls = false }: SayingsAsk): Promise<{ said: Said[]; agents: Map<Id, ReadonlyMap<string, AgentOf>>; lines: Map<Id, { chatId: Id; seq: number }> }> {
   const source = new SayingsIn(store);
   const pause = pauses();
   const said: Said[] = [];
@@ -256,6 +257,20 @@ export interface Reports {
   mark: string; // for reportsChanged
 }
 
+// For the sayings in their order: is this the report of an agent, and not the same once more? Its end says again what it handed over before.
+export function newReports(): (s: Said) => boolean {
+  const last = new Map<string, { text: string; handed: boolean }>(); // of an agent, since it got its last order
+  return (s) => {
+    if (s.kind === 'order' && s.to && typeof s.to !== 'string' && s.to.agent) last.delete(`${s.to.chatId} ${s.to.agent}`);
+    if (s.kind !== 'report' || typeof s.from === 'string' || !s.from.agent) return false;
+    const [key, handed] = [`${s.from.chatId} ${s.from.agent}`, s.tool === HANDS_OVER];
+    const before = last.get(key);
+    if (before && ((before.handed && !s.tool) || before.text === s.text)) return false;
+    last.set(key, { text: s.text, handed });
+    return true;
+  };
+}
+
 // What the agents of a task reported, and the chats that were asked for it, and what the chats of the task told the user since the
 // first of them was opened; all of it up to a moment. Whether he was told of a report is not said here: only what he was told, and when.
 export async function reportsOf(store: Store, known: Known, taskId: Id, until?: IsoTime): Promise<Reports> {
@@ -264,23 +279,18 @@ export async function reportsOf(store: Store, known: Known, taskId: Id, until?: 
   const mine = new Set(chatsOf(known, taskId).map((c) => c.id));
   const source = new SayingsIn(store);
   const reports: Report[] = [];
-  const last = new Map<string, { text: string; handed: boolean }>(); // of an agent, since it got its last order
+  const isNew = newReports();
   const told: Reports['told'] = [];
   let since: IsoTime | null = null;
   for (const s of said) {
     const to = s.to && typeof s.to !== 'string' ? s.to : null;
     if ((s.kind === 'order' && to?.agent) || ((s.kind === 'ask' || s.kind === 'tell') && s.from !== 'user' && s.from !== 'app' && mine.has(s.from.chatId))) since ??= s.at;
-    if (s.kind === 'order' && to?.agent) last.delete(`${to.chatId} ${to.agent}`);
+    const reported = isNew(s);
     if (typeof s.from === 'string') continue;
     const { chatId, agent } = s.from;
     if (s.kind === 'words') {
       if (since) told.push({ chatId, at: s.at, seq: s.seq!, text: s.text });
-    } else if (s.kind === 'report' && agent) {
-      // Its end says once more what it handed over before.
-      const [key, handed] = [`${chatId} ${agent}`, s.tool === HANDS_OVER];
-      const before = last.get(key);
-      if (before && ((before.handed && !s.tool) || before.text === s.text)) continue;
-      last.set(key, { text: s.text, handed });
+    } else if (reported && agent) {
       const a = agents.get(chatId)?.get(agent);
       reports.push({ by: { chatId, agent: { callId: agent, name: a?.name ?? 'Subagent', under: a?.by ?? null } }, to: s.to!, at: s.at, text: s.text, place: { chatId, seq: s.seq! } });
     } else if (s.kind === 'answer' && to && mine.has(to.chatId)) {
@@ -300,26 +310,31 @@ function markOf(store: Store, known: Known, taskId: Id): string {
   return JSON.stringify(Object.fromEntries(chatsOf(known, taskId).map((c) => [c.id, [store.lastSeq(c.id), source.answersTo(c.id)]])));
 }
 
+// Did an agent of this chat report, or did it tell the user something, behind this line?
+export async function saysMore(store: Store, chatId: Id, seq: number): Promise<boolean> {
+  const source = new SayingsIn(store);
+  const pause = pauses();
+  const reader = source.reader(chatId);
+  for (let after: number | null = seq; after !== null; await pause()) {
+    const page = source.page(chatId, after, EVER);
+    for (const e of page.events) {
+      const kind = reader.read(e)?.kind;
+      if (kind === 'words' || kind === 'report' || (e.item.type === 'subagent' && e.item.status === 'done')) return true;
+    }
+    after = page.to;
+  }
+  return false;
+}
+
 // Did an agent report, or was the user told something, since the mark of the last look? Reads only the lines behind it. mark: for the
 // next look.
 export async function reportsChanged(store: Store, known: Known, taskId: Id, mark: string): Promise<{ changed: boolean; mark: string }> {
   const now = markOf(store, known, taskId);
   if (now === mark) return { changed: false, mark };
-  const source = new SayingsIn(store);
-  const pause = pauses();
   const was = JSON.parse(mark) as Record<Id, [number, number]>;
   for (const [id, [, answers]] of Object.entries(JSON.parse(now) as typeof was)) {
     const [seq, had] = was[id] ?? [0, 0];
-    if (answers !== had) return { changed: true, mark: now };
-    const reader = source.reader(id);
-    for (let after: number | null = seq; after !== null; await pause()) {
-      const page = source.page(id, after, EVER);
-      for (const e of page.events) {
-        const kind = reader.read(e)?.kind;
-        if (kind === 'words' || kind === 'report' || (e.item.type === 'subagent' && e.item.status === 'done')) return { changed: true, mark: now };
-      }
-      after = page.to;
-    }
+    if (answers !== had || (await saysMore(store, id, seq))) return { changed: true, mark: now };
   }
   return { changed: false, mark: now };
 }

@@ -562,6 +562,12 @@ export class Store {
     return parse<Message>(this.every('SELECT data FROM messages WHERE id = ?').get(id) as Row | undefined);
   }
 
+  // When a chat first gave another one work, and that one got it.
+  firstWork(from: Id, to: Id): IsoTime | null {
+    const r = this.every("SELECT MIN(json_extract(data, '$.at')) AS at FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND json_extract(data, '$.from') = ? AND json_extract(data, '$.kind') IN ('ask', 'tell')").get(to, from) as Row;
+    return r.at === null ? null : String(r.at);
+  }
+
   // The newest `limit` messages before `beforeId` (or the newest overall), oldest first. Not a shell command's output: the
   // window shows that in its chat only.
   messagesBefore(beforeId: Id | null, limit: number): Message[] {
