@@ -72,7 +72,7 @@ const WARNS: Record<Id, string[]> = {
   search: [],
 };
 const DID: Record<Id, (at: string) => UnheardDone> = {
-  dark: (at) => ({ state: 'looked', at, toldSince: null, earlier: [], answer: { at, model: 'Sonnet', commit: 'demo', letters: { read: 9_000, of: 9_000 }, findings: [{ id: 'dark-left', kind: 'left out', what: 'The page for paying keeps the light theme.', line: "if (page === 'checkout') return light;", place: { file: 'src/theme.ts', line: 18, gone: false }, at }] } }),
+  dark: (at) => ({ state: 'looked', at, toldSince: null, earlier: [], answer: { at, model: 'Sonnet', commit: 'demo', letters: { read: 9_000, of: 9_000 }, commands: { read: 9, of: 9 }, findings: [{ id: 'dark-left', kind: 'left out', what: 'The page for paying keeps the light theme.', line: "if (page === 'checkout') return light;", place: { file: 'src/theme.ts', line: 18, gone: false }, at }] } }),
   related: (at) => ({ state: 'not', why: 'refused', at, toldSince: null, earlier: [], answer: null }),
 };
 const warned = (texts: string[], chatId: Id, leadId: Id, at: string): Unheard => ({

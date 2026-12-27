@@ -18,7 +18,7 @@ import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import { useGoing, type Going } from './Meanwhile';
 import type { Read } from './Proof';
-import { askDone, askWords, backDone, backWords, DONE, footLines, isDone, isOld, KIND, knownOf, openOf, proofOf, reportStep, rowsOf, underIt, type Finding } from './unheardLines';
+import { askDone, askWords, backDone, backWords, DONE, footLines, isDone, isOld, KIND, knownOf, lineOf, openOf, proofOf, quietOf, reportStep, rowsOf, smaller, underIt, whyQuiet, type Finding } from './unheardLines';
 import { useComments } from './useComments';
 import { backDraft, takerOf } from './words';
 import './unheard.css';
@@ -86,15 +86,18 @@ interface HeardProps {
 export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, onGo }: HeardProps) {
   const ref = useRef<HTMLElement>(null);
   const [all, setAll] = useState(false);
+  const [less, setLess] = useState(false);
   const known = knownOf(t.unheard);
-  const rows = rowsOf(t.unheard);
+  const quiet = quietOf(t.unheard);
+  const opens = quiet.length < 2 || less; // one stands there by itself
+  const rows = [...rowsOf(t.unheard), ...(opens ? quiet : [])];
   useGoing(ref, going);
   // The row that he pressed in goes, or moves: the keys go on with the next one, or with the head.
   const next = (id: Id) => {
     const after = rows[rows.findIndex((f) => f.id === id) + 1];
     ref.current?.querySelector<HTMLElement>(after ? `[data-key="${CSS.escape(after.id)}"]` : 'h3')?.focus({ preventScroll: true });
   };
-  if (!rows.length && !known.length) return null;
+  if (!rows.length && !quiet.length && !known.length && !t.unheard?.done?.answer?.unplaced) return null;
   const row = (f: Finding) => (
     <Row
       key={f.id}
@@ -110,7 +113,13 @@ export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, o
       <div className="t-h">
         <h3 tabIndex={-1}>You may not have heard</h3>
       </div>
-      {rows.map(row)}
+      {rowsOf(t.unheard).map(row)}
+      {quiet.length > 1 && (
+        <button className="s-link t-more" aria-expanded={less} onClick={() => setLess(!less)}>
+          {less ? 'Show fewer' : `${smaller(quiet.length)} that were done`}
+        </button>
+      )}
+      {opens && quiet.map(row)}
       {known.length > 0 && (
         <button className="s-link t-more" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `${known.length} that you know`}
@@ -138,15 +147,16 @@ function By({ model, id, agent }: { model: Model; id: Id | null | undefined; age
 
 // The line that shows it, with where it stands. A line can be a whole file.
 function Proves({ model, f }: { model: Model; f: DoneFinding }) {
-  const { place, line } = f;
+  const { place } = f;
+  const line = lineOf(f);
   return (
     <>
       {'file' in place ? (
         <p className="t-quiet">
           <span>
-            {place.gone && 'Taken out of '}
+            {line !== null && place.gone && 'Taken out of '}
             <code className="literal">{literal(place.file)}</code>
-            {place.line !== null && (place.gone ? `, where it was line ${place.line}` : `, line ${place.line}`)}
+            {line === null ? (place.gone ? ', deleted as a whole' : ', no line to show') : place.line !== null && (place.gone ? `, where it was line ${place.line}` : `, line ${place.line}`)}
           </span>
         </p>
       ) : (
@@ -155,20 +165,26 @@ function Proves({ model, f }: { model: Model; f: DoneFinding }) {
           <By model={model} id={place.chatId} agent={place.agent} />
         </p>
       )}
-      <Long id={`${f.id}/line`} height={100}>
-        <p className="t-un-line">
-          <code className="literal">{literal(line.trim())}</code>
-        </p>
-      </Long>
+      {line !== null && (
+        <Long id={`${f.id}/line`} height={100}>
+          <p className="t-un-line">
+            <code className="literal">{literal(line)}</code>
+          </p>
+        </Long>
+      )}
     </>
   );
 }
 
-// To the file among the changed ones, which opens. When it is not there any more, to the list of them.
+// To the file among the changed ones, which opens. When it is not there any more, to the list of them. A line that was taken out names a
+// file as it was called before.
 function goToFile(page: Element | null | undefined, file: string): void {
-  const to = page?.querySelector<HTMLElement>(`[data-path="${CSS.escape(file)}"]`) ?? page?.querySelector<HTMLElement>('.brings');
-  to?.scrollIntoView({ block: to.dataset.path ? 'start' : 'nearest', behavior: 'instant' });
-  to?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  const at = (what: string) => page?.querySelector<HTMLElement>(`[data-${what}="${CSS.escape(file)}"]`);
+  const to = at('path') ?? at('from');
+  const name = to?.querySelector<HTMLElement>('button');
+  if (name?.ariaExpanded === 'false') name.click();
+  (to ?? page?.querySelector('.brings'))?.scrollIntoView({ block: to ? 'start' : 'nearest', behavior: 'instant' });
+  name?.focus({ preventScroll: true });
 }
 
 export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: Finding; onKnow(on: boolean): void }) {
@@ -193,14 +209,14 @@ export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }
   const words = (how: 'back' | 'ask', to: Id): string => {
     if (!isDone(f)) return how === 'back' ? backWords(f, to, name(f.by.chatId)) : askWords(f, to, name(f.by.chatId), !!since);
     const ran = name('chatId' in f.place ? f.place.chatId : null);
-    return how === 'back' ? backDone(f, read, to, ran) : askDone(f, read, to, ran, !!since);
+    return how === 'back' ? backDone(f, read, to, ran) : askDone(f, read, to, ran, !!since || !!f.quiet?.told);
   };
   const key = (what: string) => `${t.id}:${f.id}:${what}`;
   const way = 'file' in place ? shown && { says: 'See it in the change', go: () => (acts.show(place.file, true), requestAnimationFrame(() => goToFile(row.current?.closest('.t-two'), place.file))) }
     : step ? { says: 'The whole report', go: () => r!.onStep(step) }
     : model.chat(place.chatId) && { says: isDone(f) ? 'See it in the chat' : 'The whole report', go: () => onGo({ kind: 'chat', id: place.chatId, seq: place.seq }) };
   return (
-    <div ref={row} className="t-claim" data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
+    <div ref={row} className="t-claim" data-quiet={(isDone(f) && !!f.quiet) || undefined} data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
       <div className="c-row">
         <time className="c-time" dateTime={f.at} title={when(f.at)}>
           {whenOf(f.at)}
@@ -213,8 +229,9 @@ export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }
             {isDone(f) ? (
               <>
                 <p className="literal">{literal(f.what)}</p>
-                <p className="t-quiet">{`${read} read it so.${old ? '' : since ? ` ${upper(name(leadId))} told you more at ${clock(since, model.now)}, and that was not compared.` : ' Nobody told you, as far as it can see.'}`}</p>
+                <p className="t-quiet">{`${read} read it so.${old || f.quiet ? '' : since ? ` ${upper(name(leadId))} told you more at ${clock(since, model.now)}, and that was not compared.` : ' Nobody told you, as far as it can see.'}`}</p>
                 <Proves model={model} f={f} />
+                {f.quiet && <p className="t-quiet t-un-why literal">{whyQuiet(f, read)}</p>}
               </>
             ) : (
               <>

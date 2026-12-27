@@ -2,6 +2,7 @@
 // into a field when he sends it back or asks. The words of an agent are always his own, in quote marks. What was done is said in a
 // sentence of the model that read the change, and it is called so. That nobody told the user is the judgement of that model too: no
 // words here say it as a fact, and none say that all is told. Pure.
+import { literal } from '../../../shared/literal';
 import { chatsWords } from '../../../shared/others';
 import type { DoneAnswer, DoneFinding, IsoTime, TrailStep, Unheard, UnheardDone, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
@@ -21,12 +22,13 @@ export const DONE = 'Done, and perhaps not told';
 // What was done comes first: it goes in with the press. The answers have the most important one first.
 const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.findings.filter((f) => !toldIn(u, f)) ?? []), ...(u.answer?.findings ?? [])] : []);
 // Does it stand beside the button, above Keep, in Switches and in the count on the map, and take a press back that began before it came? One
-// that does not stands only in the section. This alone decides it.
-const isLoud = (_: Finding): boolean => true;
+// that does not stands only in the section, below the others. This alone decides it.
+const isLoud = (f: Finding): boolean => !(isDone(f) && f.quiet);
 // The loud ones that he has done nothing with yet. While somebody works on the task again the end hides them (End.tsx).
 export const openOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => !f.did && isLoud(f));
 // The rows of the section, and behind a number what he said that he knows, also of answers before this one.
-export const rowsOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => f.did?.what !== 'known');
+export const rowsOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => f.did?.what !== 'known' && isLoud(f));
+export const quietOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => f.did?.what !== 'known' && !isLoud(f));
 export const knownOf = (u: Unheard | undefined): Finding[] => [...all(u), ...(u?.done?.earlier ?? []), ...(u?.earlier ?? [])].filter((f) => f.did?.what === 'known');
 // Of an answer before this one.
 export const isOld = (u: Unheard, f: Finding): boolean => ![...(u.answer?.findings ?? []), ...(u.done?.answer?.findings ?? [])].some((x) => x.id === f.id);
@@ -67,7 +69,6 @@ const WHY: Record<Exclude<UnheardWhy | UnheardDoneWhy, Said>, string> = {
   night: 'Night mode is on',
   big: 'what the chat told you is too long for it',
   cli: 'Claude Code on this Mac does not have a switch that the question needs',
-  refused: 'the model would not read it',
   unreadable: 'the answer could not be read',
   failed: 'the question failed',
   walls: 'a chat of the task is on an account that you keep separate',
@@ -152,6 +153,10 @@ function partOf({ letters: { read, of } }: DoneAnswer): string | null {
   const [a, b] = [thousands(read), thousands(of)];
   return a === b || a === '0' ? `${read.toLocaleString('en')} of ${of.toLocaleString('en')} letters` : `${a} of ${b} thousand letters`;
 }
+// Things that the model named without words that stand anywhere: no findings, and no "nothing found" either.
+const named = ({ model, unplaced: n, findings }: DoneAnswer, when = ''): string => `${model} named ${n} ${findings.length ? 'more ' : ''}${n === 1 ? 'thing' : 'things'}${when}, but the app did not find the words that it copied as proof`;
+const commandsOf = ({ commands: { read, of } }: DoneAnswer): string | null => (read < of ? `${read.toLocaleString('en')} of ${of.toLocaleString('en')} commands` : null);
+export const smaller = (n: number): string => `${n} smaller ${n === 1 ? 'thing' : 'things'}`;
 // Why nobody looked at the change. Of a limit the app knows only when it ends, not whether it asks again.
 function whyNot(u: Unheard, d: UnheardDone, model: Model): string {
   if (d.why === 'refused') return refused(model, 'it');
@@ -207,11 +212,19 @@ export function foldChange(u: Unheard | undefined, model: Model, open: boolean):
   if (!d) return notAsked(model, open);
   if (d.why === 'before') return 'Not yet';
   const { answer } = d;
-  const part = answer && partOf(answer);
-  const found = answer && `${answer.findings.length || 'Nothing'} found in ${part ? `${part} of it` : 'it'} ${at(answer.at, model.now)}`;
+  const found = answer && foundIn(answer, model);
   if (d.state === 'asking') return found ? `${found}. Reading it again now` : 'Reading it now';
   if (d.state === 'not') return found ? `${found}. T${notLooked(u, d, model)}` : `No${d.why === 'rules' || d.why === 'account' ? '.' : ':'} ${whyNot(u, d, model)}`;
-  return answer!.findings.length ? found! : `${found}. ${CAN_MISS}`;
+  return answer!.findings.length || answer!.unplaced ? found! : `${found}. ${CAN_MISS}`;
+}
+function foundIn(a: DoneAnswer, model: Model): string {
+  const [part, commands, when] = [partOf(a), commandsOf(a), at(a.at, model.now)];
+  const loud = a.findings.filter(isLoud).length;
+  const small = a.findings.length - loud;
+  if (!a.findings.length && a.unplaced) return named(a, ` ${when}`);
+  const where = `${part ? `${part} of it` : 'it'}${commands ? ` and in ${commands}` : ''}`;
+  const says = !loud && small ? `Nothing that you would stop for, as far as ${a.model} can see, ${when}` : `${loud || 'Nothing'} found in ${where} ${when}`;
+  return `${says}${small ? `; ${smaller(small)}` : ''}${a.unplaced ? `. ${named(a)}` : ''}`;
 }
 
 // The last line of the section: who read what and when, and what was not read.
@@ -219,12 +232,12 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
   const { answer, done: d } = u;
   const read = [
     answer && `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}`,
-    d?.answer && `${d.answer.model} read ${((part) => (part ? `${part} of the change` : 'the change'))(partOf(d.answer))} ${at(d.answer.at, model.now)}`,
+    d?.answer && `${d.answer.model} read ${[((part) => (part ? `${part} of the change` : 'the change'))(partOf(d.answer)), commandsOf(d.answer)].filter(Boolean).join(' and ')} ${at(d.answer.at, model.now)}`,
   ].filter(Boolean);
   if (!read.length) return '';
   const since = answer ? both(more(u), u.state === 'asking' ? 'It compares them again now' : later(u, model, open), apart(u, model)) : footLine(u, model);
   const change = d?.state === 'asking' ? 'It reads the change now.' : d?.state === 'not' && !HIS.includes(d.why!) ? `T${notLooked(u, d, model)}` : null;
-  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[since, change].filter((x) => !!x).map((x) => sentence(x!))].join(' ');
+  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[d?.answer?.unplaced && named(d.answer), since, change].filter((x) => !!x).map((x) => sentence(x!))].join(' ');
 }
 
 /* ---------- words for a field ---------- */
@@ -251,21 +264,29 @@ export const askWords = (f: UnheardFinding, to: string, by: string, since = fals
 // of a model by that sentence, so it stands whole; the line can be a whole file.
 const FIELD = 300;
 const quoted = (text: string): string => `“${chatsWords(text)}”`;
-const shows = ({ place, line: whole }: DoneFinding, to: string, ran: string): string => {
-  const line = whole.trim();
+const shows = (f: DoneFinding, to: string, ran: string): string => {
+  const { place } = f;
+  const line = lineOf(f);
   const own = 'chatId' in place && place.chatId === to;
   const where =
     'file' in place
-      ? `${quoted(place.file)}${place.line === null ? '' : `, line ${place.line}`}${place.gone ? ' before the change' : ''}`
+      ? `${quoted(place.file)}${place.line === null ? '' : `, line ${place.line}`}${place.gone && place.line !== null ? ' before the change' : ''}`
       : place.agent
         ? `a command of ${own ? 'your agent' : `an agent of ${quoted(ran)},`} ${quoted(place.agent)}`
         : `a command of ${own ? 'yours' : quoted(ran)}`;
+  if (line === null) return `It shows in ${where}, which ${'file' in place && place.gone ? 'was deleted as a whole' : 'has no line to show'}.`;
   return `It shows in ${where}: ${quoted(line.length > FIELD ? `${line.slice(0, FIELD)}…` : line)}`;
 };
 const read = (f: DoneFinding, model: string, to: string, ran: string): string => `${model} read the change and says: ${quoted(f.what)} ${shows(f, to, ran)}`;
 // ran: the name of the chat that has the command.
 export const backDone = (f: DoneFinding, model: string, to: string, ran: string): string => `${read(f, model, to, ran)} ${ASKS[f.kind]}`;
 export const askDone = (f: DoneFinding, model: string, to: string, ran: string, since = false): string => `${read(f, model, to, ran)} ${since ? '' : 'I did not read that from you. '}Is it so, and what does it mean for me?`;
+
+// Why a quiet one is quiet, by the model: words that told him, as they stand there, or that he would not mind. And what he wrote of it.
+export const whyQuiet = ({ quiet: q }: DoneFinding, model: string): string =>
+  literal(`${model} thinks that ${q!.told ? `these words told you: “${q!.told}”` : `you would not mind${q!.why ? `: ${sentence(q!.why)}` : '.'}`}${q!.asked ? ` You wrote: “${q!.asked}”` : ''}`);
+// Of a file that went as a whole, or that is no text, the engine has no line: only its own head for the model.
+export const lineOf = ({ place, line }: DoneFinding): string | null => ('file' in place && place.line === null && line.startsWith('--- FILE ') ? null : line.trim());
 
 /* ---------- where it stands ---------- */
 

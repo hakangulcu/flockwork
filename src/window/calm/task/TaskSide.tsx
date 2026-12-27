@@ -556,7 +556,7 @@ function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | 
           )}
           {read && (
             <>
-              <dt>Change read</dt>
+              <dt>Change looked at</dt>
               <dd>{read}</dd>
             </>
           )}

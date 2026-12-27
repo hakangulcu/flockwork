@@ -171,7 +171,7 @@ export function withBothDay(data: DemoData, which: string, now = Date.now(), { l
       const now = ago(3); // when it was looked at
       const line = "it.skip('keeps the count when a product is taken out', () => {";
       const findings = [{ id: 'b-skip', kind: 'test' as const, what: 'A test of the header is skipped since the panel is there.', line, place: { file: 'test/header.test.tsx', line: 24, gone: false }, at: now }];
-      tasks[1].unheard = { state: 'not', why: 'none', at: now, leadId: 'b-lead', asked: null, newer: null, toldSince: null, earlier: [], answer: null, done: { state: 'looked', at: now, toldSince: null, earlier: [], answer: { at: now, model: 'Sonnet', commit: 'demo', letters: { read: 21_000, of: 21_000 }, findings } } };
+      tasks[1].unheard = { state: 'not', why: 'none', at: now, leadId: 'b-lead', asked: null, newer: null, toldSince: null, earlier: [], answer: null, done: { state: 'looked', at: now, toldSince: null, earlier: [], answer: { at: now, model: 'Sonnet', commit: 'demo', letters: { read: 21_000, of: 21_000 }, commands: { read: 9, of: 9 }, findings } } };
     }
   }
   // Nothing is on yet, and none of them conflicts with another one.

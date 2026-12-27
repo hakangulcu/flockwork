@@ -11,6 +11,8 @@
 .t-pair .t-quiet{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-top:0}.t-pair p+.t-quiet{margin-top:8px}
 .t-pair .t-told{color:var(--c-ink2)}
 .t-pair .t-un-line{margin-top:2px}.t-unheard .t-pair .t-un-line code{color:var(--c-ink)}
+.t-pair .t-un-why{margin-top:8px}
+.t-unheard [data-quiet] b{font-weight:400}.t-unheard [data-quiet] :is(b,.t-pair>.literal,.t-un-line code){color:var(--c-ink2)}
 .t-unheard .t-ways{margin-top:10px}.t-unheard .t-ways>*{color:var(--c-ink2);font:var(--c-small)}
 .t-unheard .t-ways .s-link{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-unheard .t-ways .s-link:hover{color:var(--c-ink);text-decoration-color:currentColor}
 .t-un-all{margin-left:auto}

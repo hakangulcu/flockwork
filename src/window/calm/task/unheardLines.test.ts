@@ -34,7 +34,7 @@ const not = (why: Found['why'], x: Partial<Found> = {}): Found => ({ ...found([]
 const did = <F extends UnheardFinding | DoneFinding>(f: F, what: 'known' | 'back' | 'asked', chatId?: string): F => ({ ...f, did: { what, at: at(5), chatId } });
 const left: DoneFinding = { id: 'd1', kind: 'left out', what: 'The rest is dropped when the cards cannot take it all.', line: 'if (back <= 0) continue;', place: { file: 'src/split.ts', line: 13, gone: false }, at: at(26) };
 const lost: DoneFinding = { id: 'd2', kind: 'lost', what: 'It deleted the old orders.', line: 'rm -rf data/orders', place: { chatId: 'coder', seq: 5, agent: 'Clean up' }, at: at(31) };
-const done = (findings: DoneFinding[], x: Partial<UnheardDone> = {}): UnheardDone => ({ state: 'looked', at: at(26), toldSince: null, earlier: [], answer: { at: at(26), model: 'Sonnet', commit: 'c', letters: { read: 900, of: 900 }, findings }, ...x });
+const done = (findings: DoneFinding[], x: Partial<UnheardDone> = {}): UnheardDone => ({ state: 'looked', at: at(26), toldSince: null, earlier: [], answer: { at: at(26), model: 'Sonnet', commit: 'c', letters: { read: 900, of: 900 }, commands: { read: 3, of: 3 }, findings }, ...x });
 const unseen = (why: UnheardDone['why'], x: Partial<UnheardDone> = {}): UnheardDone => ({ ...done([]), state: 'not', why, answer: null, ...x });
 const words = (html: string) => html.replaceAll('&#x27;', "'").replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
@@ -234,11 +234,45 @@ it('shows what was done with whose sentence it is, the line that proves it and t
   const [was] = drawn({ ...not('none'), done: done([gone]) }, { shown: false });
   expect(was).toMatch(/Taken out of src\/split\.ts , where it was line 9 if/);
   expect(was).not.toContain('See it in the change');
+  // A file that is gone as a whole: the app's own head of it is no line of the file.
+  const file = { ...left, line: '--- FILE data/a.csv (+0 -90) DELETED', place: { file: 'data/a.csv', line: null, gone: true } };
+  expect(drawn({ ...not('none'), done: done([file]) })[0]).toMatch(/data\/a\.csv , deleted as a whole Send back/);
   expect(drawn({ ...not('none'), done: done([left], { toldSince: at(1) }) })[0]).toMatch(/Sonnet read it so\. Lead told you more at .*, and that was not compared/);
   const [acted] = drawn({ ...not('none'), done: done([did(left, 'back', 'coder')], { earlier: [did({ ...lost, id: 'old' }, 'known')] }) });
   expect(acted).toMatch(/You sent it back at .* 1 that you know/);
   // A change that nobody looked at is no finding: the section stands only for those.
   expect(drawn({ ...not('none'), done: unseen('refused') })[1]).toBe('');
+});
+
+it('keeps what he would not stop for out of sight of the button, and below the others in the section, with the reason', () => {
+  const small: DoneFinding = { ...lost, id: 'q1', quiet: { why: 'The old orders were a copy.', asked: 'Clean up.' } };
+  const told: DoneFinding = { ...left, id: 'q2', quiet: { why: 'He was told.', told: 'The rest is dropped.' } };
+  const u = { ...not('none'), done: done([small, told]) };
+  expect([openOf(u), footLines(u, model)]).toEqual([[], []]);
+  expect(foldChange(u, model, true)).toBe(`Nothing that you would stop for, as far as Sonnet can see, at ${clock(at(26))}; 2 smaller things`);
+  expect(foldChange({ ...u, done: done([left, small]) }, model, true)).toBe(`1 found in it at ${clock(at(26))}; 1 smaller thing`);
+
+  const drawn = (u: Found) => words(renderToStaticMarkup(createElement(Unheard, { model, t: task(u), coder, back: coder, shown: true, run: async () => {}, r: null, going: null, onBack: () => {}, onGo: () => {} })));
+  // Two of them are one line that opens; one stands there by itself, behind what is loud.
+  expect(drawn(u)).toMatch(/You may not have heard 2 smaller things that were done Sonnet read/);
+  const one = drawn({ ...found([real]), done: done([small]) });
+  expect(one).toMatch(/Never tried for real .* Deleted or overwritten It deleted the old orders\. Sonnet read it so\. From a command .* rm -rf data\/orders Sonnet thinks that you would not mind: The old orders were a copy\. You wrote: “Clean up\.” Send back/);
+  expect(one).not.toContain('Nobody told you');
+  expect(drawn({ ...not('none'), done: done([told]) })).toMatch(/Sonnet thinks that these words told you: “The rest is dropped\.” Send back/);
+  expect(drawn({ ...not('none'), done: done([did(told, 'known')]) })).toMatch(/1 that you know/);
+});
+
+it('never says that all was read, or that nothing was found, when commands or things without a place were left out', () => {
+  const cut = (findings: DoneFinding[], x: object) => ({ ...not('none'), done: { ...done(findings), answer: { ...done(findings).answer!, ...x } } });
+  const part = { commands: { read: 12, of: 40 } };
+  expect(underIt(cut([left], part), model, true)).toBe(`Sonnet read the change and 12 of 40 commands at ${clock(at(26))}. It can miss things.`);
+  expect(foldChange(cut([], part), model, true)).toBe(`Nothing found in it and in 12 of 40 commands at ${clock(at(26))}. It can miss things`);
+  const NAMED = 'Sonnet named 1 more thing, but the app did not find the words that it copied as proof';
+  expect(underIt(cut([left], { unplaced: 1 }), model, true)).toContain(`It can miss things. ${NAMED}.`);
+  const none = cut([], { unplaced: 2 });
+  expect(foldChange(none, model, true)).toBe(`Sonnet named 2 things at ${clock(at(26))}, but the app did not find the words that it copied as proof`);
+  expect(footLines(none, model)).toEqual([]);
+  expect(renderToStaticMarkup(createElement(Unheard, { model, t: task(none), coder, back: coder, shown: true, run: async () => {}, r: null, going: null, onBack: () => {}, onGo: () => {} }))).toContain('Sonnet named 2 things');
 });
 
 it("sends back the model's sentence as a model's, and nothing in it or in the line becomes a command, a file or a wish of his", () => {

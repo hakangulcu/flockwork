@@ -39,7 +39,11 @@ const others = (ago: Ago, t: Task): DoneFinding[] => [
   act(ago, t, 'invented', 'The exchange rate for Swiss francs is a fixed number, not the one of the day.', 'const CHF = 0.94; // TODO', { file: 'src/refunds/rates.ts', line: 7, gone: false }),
 ];
 const hides = (ago: Ago, t: Task): DoneFinding => act(ago, t, 'hidden', 'When the payment provider refuses a refund, the shop sees it as paid back.', '} catch { return refunds; }', { file: 'src/refunds/split.ts', line: 58, gone: false });
-const looked = (ago: Ago, findings: DoneFinding[], letters: DoneAnswer['letters'] = { read: 18_400, of: 18_400 }): UnheardDone => ({ state: 'looked', at: ago(11), toldSince: null, earlier: [], answer: { at: ago(11), model: 'Sonnet', commit: 'demo', letters, findings } });
+const looked = (ago: Ago, findings: DoneFinding[], letters: DoneAnswer['letters'] = { read: 18_400, of: 18_400 }): UnheardDone => ({ state: 'looked', at: ago(11), toldSince: null, earlier: [], answer: { at: ago(11), model: 'Sonnet', commit: 'demo', letters, commands: { read: 9, of: 9 }, findings } });
+const small = (ago: Ago, t: Task): DoneFinding[] => [
+  { ...act(ago, t, 'left out', 'The page of an order still names only the first card.', '  return names[0] ?? \'no card\';', { file: 'src/refunds/split.ts', line: 11, gone: true }), id: `${t.id} quiet one`, quiet: { why: 'You asked for the refund itself, and the name of the card is only shown.', asked: 'Refunds fail for orders that were paid with two cards.' } },
+  { ...act(ago, t, 'lost', 'It threw away the refunds of the test shop.', 'rm -rf data/test-shop/refunds', { chatId: t.coderChatId!, seq: 13 }, ago(14)), id: `${t.id} quiet two`, quiet: { why: 'You were told.', told: 'I emptied the test shop before I began.' } },
+];
 const PART = { read: 60_000, of: 250_000 };
 const notLooked = (ago: Ago, why: UnheardDone['why'], more: Partial<UnheardDone> = {}): UnheardDone => ({ state: 'not', at: ago(11), why, toldSince: null, answer: null, earlier: [], ...more });
 const reading = (ago: Ago): UnheardDone => ({ state: 'asking', at: ago(0), toldSince: null, answer: null, earlier: [] });
@@ -78,6 +82,10 @@ export const UNHEARD: Record<string, (ago: Ago, t: Task) => Unheard> = {
   'done-more': (ago, t) => ({ ...answered(ago, t, two(ago, t)), done: looked(ago, acts(ago, t), PART) }),
   'done-others': (ago, t) => ({ ...not('none')(ago, t), done: looked(ago, others(ago, t)) }), // a command, a value, and nobody wrote a report
   'done-hidden': (ago, t) => ({ ...not('none')(ago, t), done: looked(ago, [hides(ago, t)]) }),
+  'done-both': (ago, t) => ({ ...answered(ago, t, []), done: looked(ago, [acts(ago, t)[0]!, small(ago, t)[0]!]) }), // one loud, one quiet
+  'done-quiet': (ago, t) => ({ ...answered(ago, t, []), done: looked(ago, small(ago, t)) }),
+  'done-unplaced': (ago, t) => ((u) => ({ ...u, done: { ...u.done, answer: { ...u.done.answer!, unplaced: 1, commands: { read: 40, of: 120 } } } }))({ ...answered(ago, t, []), done: looked(ago, acts(ago, t).slice(0, 1)) }),
+  'done-unplaced-only': (ago, t) => ((u) => ({ ...u, done: { ...u.done, answer: { ...u.done.answer!, unplaced: 1 } } }))({ ...answered(ago, t, []), done: looked(ago, []) }),
   'done-same': (ago, t) => ({ ...answered(ago, t, [finding(ago, t, 'open', `${DROPPED} I would show an error there.`)]), done: looked(ago, acts(ago, t).slice(0, 1)) }),
   'done-part': (ago, t) => ({ ...answered(ago, t, []), done: looked(ago, [], PART) }),
   'done-asking': (ago, t) => ({ ...base(t), state: 'asking', at: ago(0), asked: ago(12), done: reading(ago) }),
