@@ -44,7 +44,7 @@ export class SayingsIn {
       line: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?'),
       between: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? AND item NOT LIKE '{\"type\":\"thinking\"%' ORDER BY seq LIMIT 400"),
       before: db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 100'),
-      answers: db.prepare("SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND json_extract(data, '$.kind') = 'answer'"),
+      answers: db.prepare("SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND json_extract(data, '$.kind') = 'answer'"),
       // In the words of the index transcript_turns (store.ts).
       turn: db.prepare("SELECT seq, at, item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND seq < ? ORDER BY seq DESC LIMIT 1"),
       time: db.prepare('SELECT seq, at FROM transcript WHERE chat_id = ? AND seq <= ? ORDER BY seq DESC LIMIT 1'),
