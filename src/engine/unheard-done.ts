@@ -238,8 +238,8 @@ function lineOf(quote: unknown, lines: readonly ShownLine[]): { shown: ShownLine
 }
 
 // What of the model's answer counts: at most two, each with a line that stands in what it got, and with words of the user or to him that it
-// goes against, which stand there too. Null: it cannot be read.
-export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, { asked, told }: Pick<Parts, 'asked' | 'told'>, at: IsoTime): Found[] | null {
+// goes against, which stand there too. `unplaced`: how many others it named. Null: it cannot be read.
+export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, { asked, told }: Pick<Parts, 'asked' | 'told'>, at: IsoTime): { found: Found[]; unplaced: number } | null {
   const list = listIn(answer, 'silent');
   if (!list) return null;
   const out: Found[] = [];
@@ -254,7 +254,7 @@ export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'chan
     if (!kind || !what || !stands || !line || out.some((f) => f.shown === line.shown)) continue;
     out.push({ finding: { kind, what, line: line.text, place: line.shown.place, at: line.shown.at ?? at }, shown: line.shown });
   }
-  return out;
+  return { found: out, unplaced: list.length - out.length };
 }
 
 // The words of the text that the model copied; null: they do not stand there.
