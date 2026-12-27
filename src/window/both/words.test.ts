@@ -83,6 +83,8 @@ it('calls an answer by its own words, in one line, and shows what is hidden in t
 it('says of a warning in one of the two that it is from before the question, where it is', () => {
   const by = (min: number, agent?: string) => ({ by: { chatId: 'c', agent }, at: at(min) });
   expect([warned('Dialog', [by(9, 'Review')], at(5)), warned('Dialog', [by(9), by(1)], at(5))]).toEqual(['You may not have heard: a warning of an agent of Dialog, from before the question', 'You may not have heard: 2 warnings in Dialog']);
+  const did = { what: 'It took out a test.', at: at(1) };
+  expect([warned('Dialog', [did], at(5)), warned('Dialog', [did, by(9)], at(5))]).toEqual(['You may not have heard: something that was done in Dialog', 'You may not have heard: 2 things in Dialog']);
 });
 
 it('goes with whoever writes the code now, also when another chat took over', () => {

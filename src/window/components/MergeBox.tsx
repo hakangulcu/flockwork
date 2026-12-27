@@ -264,7 +264,7 @@ function File({ f, id, open: opens, at, into, diff, talk, own }: FileProps) {
   const said = own.filter((c) => c.text.trim()).length;
   const d = none ? null : got?.d;
   return (
-    <li>
+    <li data-path={f.path}>
       <button className="mf" aria-expanded={open} title={f.from ? `${f.from} → ${f.path}` : f.path} onClick={() => (talk ? talk.acts.show(f.path, !open) : setMine(!open))}>
         <span className="p">
           <span>

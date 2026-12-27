@@ -1,12 +1,13 @@
-// What an agent of the task warned of and the user may not have heard: a line or two in its end (End.tsx), beside Merge or Push, and
-// the section that they lead to, with the words whole and what he can do. Nothing here sends: words go into a field, and he sends them.
+// What an agent of the task warned of, or did, and the user may not have heard: a few lines in its end (End.tsx), beside Merge or Push,
+// and the section that they lead to, with the words whole, the line that shows it and what he can do. Nothing here sends: words go into a
+// field, and he sends them.
 import { useRef, useState, type ReactNode } from 'react';
 import { outsideSaid } from '../../../shared/describe';
 import { literal } from '../../../shared/literal';
-import type { Chat, Id, Task, UnheardFinding } from '../../../shared/protocol';
+import type { Chat, DoneFinding, Id, Task, UnheardFinding } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
-import type { Run } from '../../components/chat';
+import { Long, type Run } from '../../components/chat';
 import { parseInline, type Inline } from '../../markdown';
 import { clock, type Model } from '../../model';
 import { Named } from '../../side/parts';
@@ -17,7 +18,8 @@ import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import { useGoing, type Going } from './Meanwhile';
 import type { Read } from './Proof';
-import { askWords, backWords, footLine, KIND, knownOf, openOf, reportStep, rowsOf, underIt } from './unheardLines';
+import { askDone, askWords, backDone, backWords, DONE, footLines, isDone, isOld, KIND, knownOf, openOf, proofOf, reportStep, rowsOf, underIt, type Finding } from './unheardLines';
+import { useComments } from './useComments';
 import { backDraft, takerOf } from './words';
 import './unheard.css';
 
@@ -31,24 +33,39 @@ function drawn(x: Inline, key: number): ReactNode {
   return <Tag key={key}>{x.c.map(drawn)}</Tag>;
 }
 
+const MOST = 3; // beside the button: so many lines, and a way to the rest
+
 // One row for each, and his words lighter than those of the app: whatever he wrote, none of it reads as a line of the app.
 export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(finding: string): void }) {
   const open = openOf(t.unheard);
-  const says = footLine(t.unheard, model);
+  const rest = open.slice(MOST);
   return (
     <>
-      {open.map((f) => (
-        <button key={f.id} className="t-tests t-un" data-one={open.length > 1 || undefined} title="See it whole, and what you were told" onClick={() => onGo(f.id)}>
+      {open.slice(0, MOST).map((f) => (
+        <button key={f.id} className="t-tests t-un" data-one={open.length > 1 || undefined} title={isDone(f) ? 'See it whole, and the line that shows it' : 'See it whole, and what you were told'} onClick={() => onGo(f.id)}>
           <Mark is="open" />
           <span>
-            <b>{KIND[f.kind]}:</b>{' '}
-            <span className="literal">
-              “<Words text={f.text.replace(/\s+/g, ' ')} />”
-            </span>
+            <b>{isDone(f) ? DONE : KIND[f.kind]}:</b>{' '}
+            {isDone(f) ? (
+              <span className="literal">{literal(f.what.replace(/\s+/g, ' '))}</span>
+            ) : (
+              <span className="literal">
+                “<Words text={f.text.replace(/\s+/g, ' ')} />”
+              </span>
+            )}
           </span>
         </button>
       ))}
-      {says && <p className="t-quiet t-un-by">{says}</p>}
+      {rest.length > 0 && (
+        <button className="s-link t-un-more" onClick={() => onGo(rest[0]!.id)}>
+          and {rest.length} more
+        </button>
+      )}
+      {footLines(t.unheard, model).map((says) => (
+        <p key={says} className="t-quiet t-un-by">
+          {says}
+        </p>
+      ))}
     </>
   );
 }
@@ -58,6 +75,7 @@ interface HeardProps {
   t: Task;
   coder: Chat | undefined;
   back: Chat | null; // who has the field below; null: nobody can take words now
+  shown: boolean; // what git says of the change stands on this page, with a line for each file
   run: Run;
   r: Read | null;
   going: Going | null;
@@ -65,7 +83,7 @@ interface HeardProps {
   onGo(t: Thing): void;
 }
 
-export function Unheard({ model, t, coder, back, run, r, going, onBack, onGo }: HeardProps) {
+export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, onGo }: HeardProps) {
   const ref = useRef<HTMLElement>(null);
   const [all, setAll] = useState(false);
   const known = knownOf(t.unheard);
@@ -77,10 +95,10 @@ export function Unheard({ model, t, coder, back, run, r, going, onBack, onGo }: 
     ref.current?.querySelector<HTMLElement>(after ? `[data-key="${CSS.escape(after.id)}"]` : 'h3')?.focus({ preventScroll: true });
   };
   if (!rows.length && !known.length) return null;
-  const row = (f: UnheardFinding) => (
+  const row = (f: Finding) => (
     <Row
       key={f.id}
-      {...{ f, model, t, coder, back, r, onBack, onGo }}
+      {...{ f, model, t, coder, back, shown, r, onBack, onGo }}
       onKnow={(on) => {
         next(f.id);
         void run({ type: 'unheard_known', taskId: t.id, finding: f.id, on }).catch(() => {});
@@ -107,27 +125,82 @@ export function Unheard({ model, t, coder, back, run, r, going, onBack, onGo }: 
 // A finding goes when he is told of it, and the next one comes into its place: a press that began on the one never counts for the other.
 const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
 
-export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: UnheardFinding; onKnow(on: boolean): void }) {
-  const { by, told, did, place } = f;
+// Who ran it, or wrote it: a chat, or an agent of it.
+function By({ model, id, agent }: { model: Model; id: Id | null | undefined; agent?: string }) {
+  const c = model.named(id ?? null);
+  return (
+    <>
+      {agent && <span className="literal">{literal(agent)}, an agent of</span>}
+      {c ? <Named model={model} c={c} /> : <span>{agent ? 'a closed chat' : 'A closed chat'}</span>}
+    </>
+  );
+}
+
+// The line that shows it, with where it stands. A line can be a whole file.
+function Proves({ model, f }: { model: Model; f: DoneFinding }) {
+  const { place, line } = f;
+  return (
+    <>
+      {'file' in place ? (
+        <p className="t-quiet">
+          <span>
+            {place.gone && 'Taken out of '}
+            <code className="literal">{literal(place.file)}</code>
+            {place.line !== null && (place.gone ? `, where it was line ${place.line}` : `, line ${place.line}`)}
+          </span>
+        </p>
+      ) : (
+        <p className="t-quiet">
+          <span>From a command of</span>
+          <By model={model} id={place.chatId} agent={place.agent} />
+        </p>
+      )}
+      <Long id={`${f.id}/line`} height={100}>
+        <p className="t-un-line">
+          <code className="literal">{literal(line.trim())}</code>
+        </p>
+      </Long>
+    </>
+  );
+}
+
+// To the file among the changed ones, which opens. When it is not there any more, to the list of them.
+function goToFile(page: Element | null | undefined, file: string): void {
+  const to = page?.querySelector<HTMLElement>(`[data-path="${CSS.escape(file)}"]`) ?? page?.querySelector<HTMLElement>('.brings');
+  to?.scrollIntoView({ block: to.dataset.path ? 'start' : 'nearest', behavior: 'instant' });
+  to?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+}
+
+export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: Finding; onKnow(on: boolean): void }) {
+  const { did, place } = f;
+  const row = useRef<HTMLDivElement>(null);
+  const { acts } = useComments(t.id);
   const name = (id: Id | null | undefined) => {
     const c = model.named(id ?? null);
     return c ? nameOf(c) : 'a closed chat';
   };
-  const who = (id: Id | null | undefined) => {
-    const c = model.named(id ?? null);
-    return c ? <Named model={model} c={c} /> : <span>A closed chat</span>;
-  };
-  const { leadId, toldSince, answer } = t.unheard!;
+  const { leadId, done } = t.unheard!;
+  const told = isDone(f) ? null : f.told;
+  const since = (isDone(f) ? done?.toldSince : t.unheard!.toldSince) ?? null;
   // Of an earlier answer: the engine could not put it back, and nobody knows what the lead told him of it since.
-  const old = !answer?.findings.some((x) => x.id === f.id);
+  const old = isOld(t.unheard!, f);
+  const read = done?.answer?.model ?? 'The model';
+  const proof = isDone(f) ? undefined : proofOf(t.unheard!, f);
   // Who told him, else who leads it, else the one who writes the code; and only one that takes the words as his.
   const asked = model.chat(told?.chatId ?? null) ?? model.chat(leadId ?? null) ?? coder;
   const ask = takerOf(asked, asked ? model.infoOf(asked) : null).to;
-  const step = r && reportStep(r.trail.steps, f);
-  const there = model.chat(place.chatId);
+  const step = r && !isDone(f) && reportStep(r.trail.steps, f);
+  const words = (how: 'back' | 'ask', to: Id): string => {
+    if (!isDone(f)) return how === 'back' ? backWords(f, to, name(f.by.chatId)) : askWords(f, to, name(f.by.chatId), !!since);
+    const ran = name('chatId' in f.place ? f.place.chatId : null);
+    return how === 'back' ? backDone(f, read, to, ran) : askDone(f, read, to, ran, !!since);
+  };
   const key = (what: string) => `${t.id}:${f.id}:${what}`;
+  const way = 'file' in place ? shown && { says: 'See it in the change', go: () => (acts.show(place.file, true), requestAnimationFrame(() => goToFile(row.current?.closest('.t-two'), place.file))) }
+    : step ? { says: 'The whole report', go: () => r!.onStep(step) }
+    : model.chat(place.chatId) && { says: isDone(f) ? 'See it in the chat' : 'The whole report', go: () => onGo({ kind: 'chat', id: place.chatId, seq: place.seq }) };
   return (
-    <div className="t-claim" data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
+    <div ref={row} className="t-claim" data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
       <div className="c-row">
         <time className="c-time" dateTime={f.at} title={when(f.at)}>
           {whenOf(f.at)}
@@ -137,25 +210,35 @@ export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<
             <b>{KIND[f.kind]}</b>
           </p>
           <div className="t-pair">
-            <p className="t-quiet">
-              {by.agent && <span className="literal">{literal(by.agent)}, an agent of</span>}
-              {who(by.chatId)}
-              <span>wrote</span>
-            </p>
-            <p className="literal">
-              “<Words text={f.text} />”
-            </p>
-            {f.outside && <p className="t-quiet">{outsideSaid(f.outside)}</p>}
-            {!old && (
-              <p className="t-quiet">
-                {!told && !leadId ? <span>No chat</span> : who(told?.chatId ?? leadId)}
-                <span>{told ? `told you, ${clock(told.at, model.now)}` : toldSince ? `told you more at ${clock(toldSince, model.now)}, and that was not compared` : 'told you nothing of it, as far as the app can see'}</span>
-              </p>
-            )}
-            {told && !old && (
-              <p className="literal t-told">
-                “<Words text={told.text} />”
-              </p>
+            {isDone(f) ? (
+              <>
+                <p className="literal">{literal(f.what)}</p>
+                <p className="t-quiet">{`${read} read it so.${old ? '' : since ? ` ${upper(name(leadId))} told you more at ${clock(since, model.now)}, and that was not compared.` : ' Nobody told you, as far as it can see.'}`}</p>
+                <Proves model={model} f={f} />
+              </>
+            ) : (
+              <>
+                <p className="t-quiet">
+                  <By model={model} id={f.by.chatId} agent={f.by.agent} />
+                  <span>wrote</span>
+                </p>
+                <p className="literal">
+                  “<Words text={f.text} />”
+                </p>
+                {f.outside && <p className="t-quiet">{outsideSaid(f.outside)}</p>}
+                {!old && (
+                  <p className="t-quiet">
+                    {!told && !leadId ? <span>No chat</span> : <By model={model} id={told?.chatId ?? leadId} />}
+                    <span>{told ? `told you, ${clock(told.at, model.now)}` : since ? `told you more at ${clock(since, model.now)}, and that was not compared` : 'told you nothing of it, as far as the app can see'}</span>
+                  </p>
+                )}
+                {told && !old && (
+                  <p className="literal t-told">
+                    “<Words text={told.text} />”
+                  </p>
+                )}
+                {proof && <Proves model={model} f={proof} />}
+              </>
             )}
           </div>
           <div className="t-ways">
@@ -168,7 +251,7 @@ export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<
                     of={key('back')}
                     title={`Puts it into the field below, to ${back.name}. You send it.`}
                     onPress={() => {
-                      addToDraft(backDraft(t.id, back.id), backWords(f, back.id, name(by.chatId)));
+                      addToDraft(backDraft(t.id, back.id), words('back', back.id));
                       onBack();
                     }}
                   >
@@ -180,7 +263,7 @@ export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<
                     of={key('ask')}
                     title={`Opens ${ask.name} with the question in its field. You send it.`}
                     onPress={() => {
-                      addToDraft(composerOf(ask.id), askWords(f, ask.id, name(by.chatId), !!toldSince));
+                      addToDraft(composerOf(ask.id), words('ask', ask.id));
                       onGo({ kind: 'chat', id: ask.id, field: true });
                     }}
                   >
@@ -194,9 +277,9 @@ export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<
                 {did ? 'Take that back' : 'I know'}
               </Act>
             )}
-            {(step || there) && (
-              <button className="s-link t-un-all" onClick={() => (step ? r!.onStep(step) : onGo({ kind: 'chat', id: place.chatId, seq: place.seq }))}>
-                The whole report
+            {way && (
+              <button className="s-link t-un-all" onClick={way.go}>
+                {way.says}
               </button>
             )}
           </div>
@@ -205,3 +288,4 @@ export function Row({ f, model, t, coder, back, r, onBack, onGo, onKnow }: Omit<
     </div>
   );
 }
+const upper = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}`;

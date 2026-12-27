@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Id, MixState, MixTask, WindowCommandBody } from '../../shared/protocol';
 import type { ProductPlace } from '../../main/bridge';
-import { footLine, openOf } from '../calm/task/unheardLines';
+import { footLines, openOf } from '../calm/task/unheardLines';
 import { RequestButton } from '../components/AllowButton';
 import type { Run } from '../components/chat';
 import { IconButton } from '../components/parts';
@@ -189,7 +189,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
       comments: (id) => says.get(id)?.comments ?? 0,
       unheard: (id) => openOf(model.task(id)?.unheard).length,
       tests: (id) => says.get(id)?.tests ?? 'reading',
-      compared: (id) => footLine(model.task(id)?.unheard, model) ?? '',
+      compared: (id) => footLines(model.task(id)?.unheard, model).join('. ').replace('….', '…'),
     };
   }, [mix, product, model, says]);
 
