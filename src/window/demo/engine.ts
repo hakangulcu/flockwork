@@ -567,8 +567,11 @@ export class DemoEngine implements Connection {
       case 'remove_mix': {
         return this.steps(demoMixSteps(this.app.mixes?.find((m) => m.projectId === body.projectId) ?? demoMix(body.projectId, this.app.tasks, now), body, now));
       }
-      case 'get_mix_output':
+      case 'get_mix_output': {
+        const run = this.app.mixes?.find((m) => m.projectId === body.projectId)?.run;
+        if (run?.is === 'ended') return { text: run.last };
         return { text: demoOutput(this.app.projects.find((p) => p.id === body.projectId)?.name ?? '') };
+      }
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);

@@ -251,7 +251,7 @@ export function footOf(f: Facts, now: number, stopping = false): Foot {
   const these = n === 1 ? 'it' : `these ${n}`;
   // A merge brings the other script into the base, and he may have looked only at the switches.
   const other = mix.run?.confirm?.was ? `${literal(mix.run.command ?? '')} runs something else with ${these}.` : '';
-  const never = other || `${product} never started with ${these}${n === 1 ? '' : ' together'}.`;
+  const never = other || `The app has not seen ${product} run with ${these}${n === 1 ? '' : ' together'}.`;
   const fits = n === 1 ? `${cut(f.name(go[0]!.taskId), 40)} fits with ${mix.base}` : `These ${n} fit together with ${mix.base}`;
   return foot(!cancelled ? fits : m!.done.length ? `${large(did!)} ${m!.done.length} of ${m!.done.length + n}, then you cancelled` : `You cancelled, so nothing was ${did}`, {
     lines: [...top, ...failed, ...unheard, ...unsent],
