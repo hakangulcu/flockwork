@@ -2,7 +2,7 @@
 // what stands in front of his words when he sends a task back. Such a request is no wish for the task. Pure.
 // The words themselves: askCoder in engine.ts, pull-words.ts, meanwhile-words.ts, comments.ts and unheardLines.ts of the window.
 const REQUESTS = [
-  /^I want to bring this task's work into \S+ Commit everything that belongs to it on branch /,
+  /^I want to bring this task's work into \S+ Commit (?:what belongs to this task and is not committed yet|everything that belongs to it) on branch /,
   /^\S+ went on since this task started\. Merge it on branch /,
   /^A merge of \S+ is unfinished on branch /,
   /^\S+ has commits on the remote that are not here\. Fetch them and merge them on branch /,

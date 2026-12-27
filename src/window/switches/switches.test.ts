@@ -39,6 +39,7 @@ describe('what he wanted with a task', () => {
   const back = (kind: UnheardFinding['kind'], agent?: string) => backWords({ kind, text: 'Two people can refund it twice.', by: { chatId: 'x', agent } } as UnheardFinding, 'coder', 'Lead');
   const APPS = [
     `I want to bring this task's work into main. Commit everything that belongs to it ${HERE}, also work that is on another branch`,
+    `I want to bring this task's work into main. Commit what belongs to this task and is not committed yet ${HERE}, and leave nothing of it uncommitted there.`,
     `origin/main went on since this task started. Merge it ${HERE} (git fetch, then git merge origin/main): resolve every conflict`,
     `A merge of main is unfinished ${HERE}. Finish it: resolve every conflict`,
     `task/gift-cards has commits on the remote that are not here. Fetch them and merge them ${HERE} (no rebase, no force)`,

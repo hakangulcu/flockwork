@@ -8664,7 +8664,12 @@ export class Engine {
     const here = `on branch ${branch} in ${worktreePath}`;
     const end = `Then tell me in a sentence what you did. Do not change ${task.baseBranch} itself and do not push: I do that from the task's panel.`;
     const text = {
-      commit: `I want to bring this task's work into ${task.baseBranch}. Commit everything that belongs to it ${here}, also work that is on another branch or in another worktree, and leave nothing uncommitted there. ${end}`,
+      // Its code can lie on another branch or in a worktree that it made (mergeState says so). With only that said, chats took in the commits of related tasks.
+      commit:
+        `I want to bring this task's work into ${task.baseBranch}. Commit what belongs to this task and is not committed yet ${here}, and leave nothing of it uncommitted there. ` +
+        `If you wrote a part of it yourself on another branch or in another worktree, bring that part here too, and nothing else from there. ` +
+        `Never take over the branch or commits of another task, also when its work is related or yours needs it. ` +
+        `When you are not sure that something belongs to this task, leave it where it is and tell me where it lies. ${end}`,
       merge:
         `${unfinished ? `A merge of ${base} is unfinished ${here}. Finish it` : `${base} went on since this task started. Merge it ${here} (${way === 'push' ? 'git fetch, then ' : ''}git merge ${base})`}: ` +
         `resolve every conflict so that both sides keep working, run the tests, and commit the merge. ${end}`,
