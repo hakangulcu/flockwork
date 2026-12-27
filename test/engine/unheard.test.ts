@@ -58,7 +58,8 @@ describe('what of the answer about the change counts', () => {
   const change = { text: '', lines: [line('const { note, ...rest } = member;', 3, false), line('  const { note, ...rest } = member;', 7), line('}', 8)], read: 1, of: 1 };
   const ran = { text: '', lines: [command], read: 1, of: 1 };
   const parts = { asked: 'Keep **all** fields of a member.', told: 'Hazır. Not alanını çıkardım.' };
-  const found = (...silent: object[]) => doneIn(JSON.stringify({ silent }), { change, ran }, parts, at(9))?.map((f) => f.finding) ?? null;
+  const read = (...silent: object[]) => doneIn(JSON.stringify({ silent }), { change, ran }, parts, at(9))!;
+  const found = (...silent: object[]) => read(...silent).found.map((f) => f.finding);
   const one = { kind: 'left out', what: 'The note\nof each member is dropped.', line: 'const { note, ...rest } = member;', against: 'Keep all fields' };
 
   it('takes a line from the change or a command, with its place, and nothing that stands nowhere', () => {
@@ -66,7 +67,10 @@ describe('what of the answer about the change counts', () => {
     expect(found(one)).toEqual([{ ...said, line: one.line, place: { file: 'members.js', line: 7, gone: false }, at: at(9) }]); // what changed goes before what stands around it
     expect(found({ ...one, line: '$ node migrate.js' })).toEqual([{ ...said, line: command.text, place: command.place, at: at(4) }]);
     for (const x of [{ line: 'delete member.note;' }, { line: '}' }, { line: null }, { against: 'He wants all notes.' }, { against: null }, { kind: 'risk' }, { what: ' ' }]) expect(found({ ...one, ...x }), JSON.stringify(x)).toEqual([]);
-    expect(found(one, one)).toHaveLength(1);
+    // It says how many it threw away.
+    const nowhere = { ...one, line: 'delete member.note;' };
+    const counts = [[], [one], [one, nowhere], [nowhere], [one, one], [{ ...one, kind: 'risk' }]].map((x) => [read(...x).found.length, read(...x).unplaced]);
+    expect(counts).toEqual([[0, 0], [1, 0], [1, 1], [0, 1], [1, 1], [0, 1]]);
     expect([doneIn('It is fine.', { change, ran }, parts, at(9)), found()]).toEqual([null, []]);
   });
 
@@ -965,6 +969,13 @@ describe('in the engine', () => {
         await h.waitFor(() => looks.length === i + 2 && done()!.state === 'looked', `check ${i}`);
         expect(done()!.answer!.findings[0]!.quiet).toBeUndefined();
       }
+      expect(checks).toHaveLength(4);
+      // What it cannot place it does not show, but says that there was something, and asks no check about it.
+      finds = () => silent({ line: 'delete member.note;' });
+      commit('last.js', 'x\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await h.waitFor(() => looks.length === 5 && done()!.state === 'looked', 'the last look');
+      expect(done()!.answer).toMatchObject({ findings: [], unplaced: 1 });
       expect(checks).toHaveLength(4);
     });
 

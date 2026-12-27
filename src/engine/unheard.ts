@@ -942,8 +942,9 @@ export class UnheardLook {
     const got = await ask(DONE_SYSTEM, DONE_QUESTIONS[way.done.question], doneText(parts));
     if (this.stop.signal.aborted) return;
     if ('why' in got) return failed(got);
-    const found = doneIn(got.text, material, parts, this.iso());
-    if (!found) return none({ why: 'unreadable' });
+    const read = doneIn(got.text, material, parts, this.iso());
+    if (!read) return none({ why: 'unreadable' });
+    const { found, unplaced } = read;
     if (found.length) {
       // Without an answer that can be read each of them is loud: in doubt he hears of it.
       const check = await ask(DONE_SYSTEM, DONE_CHECKS[way.done.check], checkText(parts, found, material));
@@ -956,7 +957,7 @@ export class UnheardLook {
       const at = this.iso();
       const earlier = this.keptOf(task.id, findings, was.answer?.findings, was.earlier, sameDone, (f) => ({ text: f.what, outside: MODEL_READ }));
       const { change, ran } = material;
-      const answer = { at, model: way.name, commit: tried.commit, letters: { read: change.read, of: change.of }, commands: { read: ran.read, of: ran.of }, findings };
+      const answer = { at, model: way.name, commit: tried.commit, letters: { read: change.read, of: change.of }, commands: { read: ran.read, of: ran.of }, findings, ...(unplaced ? { unplaced } : {}) };
       return { state: 'looked', at, toldSince: null, answer, earlier };
     });
   }

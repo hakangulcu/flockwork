@@ -527,6 +527,9 @@ export interface DoneAnswer {
   letters: { read: number; of: number }; // of the change: it read all of it when both are the same, else say so
   commands: { read: number; of: number }; // of those that ran and do more than read, how many it got. It read all that was done only when both of both are the same
   findings: DoneFinding[]; // none, one or two, the most important first
+  // So many more the model named, but the app did not find the words that it copied, or could not use what it named. No finding, and it counts
+  // nowhere: a quiet sentence in the task, so that no finding does not read as nothing named. Missing: none.
+  unplaced?: number;
 }
 
 export interface DoneFinding {
