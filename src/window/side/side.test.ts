@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent } from '../../shared/protocol';
+import { ChatView, type ChatViewProps } from '../components/ChatView';
+import type { Screen } from '../components/Screen';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
 import { openedByHim } from '../state/opened';
@@ -13,6 +15,10 @@ import type { SideProps } from './parts';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
 import { nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
+
+// What an open chat hands to its terminal, which is not drawn here.
+let given: Parameters<typeof Screen>[0];
+vi.mock('../components/Screen', async (real) => ({ ...(await real<object>()), Screen: (props: typeof given) => ((given = props), null) }));
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -140,7 +146,7 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   };
   const terminal = drawn();
   expect([terminal.face, terminal.text.split(says).length - 1]).toEqual(['Terminal', 1]);
-  expect(terminal.text).toContain(`Waits for you here. ${says}`);
+  expect(terminal.text).toContain(`Waits for you here. Click the terminal to answer. ${says}`);
   setDraft(composerOf(c.id), 'half a sen');
   const written = drawn();
   // Opened for words that the app put into its field: that shows, but only while they stand there.
@@ -150,6 +156,32 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   expect([field.face, drawn({ field: true }).face]).toEqual(['Chat', 'Terminal']);
   expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
   expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
+  vi.unstubAllGlobals();
+});
+
+test('a chat that waits for him opens on its terminal without giving it the keys or a text of the app, and says how to answer; any other gives both', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('ResizeObserver', class {});
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'side:face' ? '"terminal"' : null) }); // the face that he used last
+  const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
+  const opens = (x: Partial<Chat>) => {
+    const c = chat('one', { runs: 'screen', accountId: 'acc', cwd: '/x', quietSince: null, ...x });
+    const model = modelOf({ chats: [c], accounts, ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] });
+    const side = { model, room: [300, 900], width: 460, draft: { chatId: c.id, text: 'Use the open one.' }, tasks: {} } as unknown as SideProps;
+    const looks = {
+      side: createElement(ChatSide, { s: side, thing: { kind: 'chat', id: c.id }, c }),
+      whole: createElement(ChatSide, { s: { ...side, whole: true }, thing: { kind: 'chat', id: c.id }, c }), // the field takes the text there, and the question has its card
+      earlier: createElement(ChatView, { model, c, full: false, tab: 'terminal', draft: 'Use the open one.', goOn: {} } as unknown as ChatViewProps),
+    };
+    return Object.entries(looks).map(([look, el]) => {
+      const html = renderToStaticMarkup(el);
+      const keys = given.mayTakeKeys?.() ?? true;
+      return look === 'whole' ? [look, keys] : [look, keys, !!given.draft, html.includes('Click the terminal to answer.')];
+    });
+  };
+  for (const x of [{ state: 'asked_you' }, { state: 'needs_permission' }, { state: 'starting', screenWaits: 'It asks first.' }] as Partial<Chat>[])
+    expect([x, opens(x)]).toEqual([x, [['side', false, false, true], ['whole', false], ['earlier', false, false, true]]]);
+  for (const x of [{ state: 'idle' }, { state: 'working' }] as Partial<Chat>[]) expect([x, opens(x)]).toEqual([x, [['side', true, true, false], ['whole', true], ['earlier', true, true, false]]]);
   vi.unstubAllGlobals();
 });
 

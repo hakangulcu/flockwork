@@ -1,9 +1,10 @@
 // One chat, beside the map or full size: the band of its account, its name and where it is, and its tabs. Then what the user must
 // know now, whatever tab is open, the tab, and the foot.
+import { useEffect, useRef } from 'react';
 import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
 import { OPEN_TERMINAL, alertsOf, nowOf } from '../chatNow';
-import { mayAsk } from '../counts';
+import { asksOnScreen, mayAsk } from '../counts';
 import { Model, isWorking } from '../model';
 import { sameWorkOf } from '../sameWork';
 import type { Connection } from '../state/client';
@@ -50,6 +51,21 @@ export interface ChatViewProps {
 export function ChatView(props: ChatViewProps) {
   const { model, c, run, tab, full, place, onAnswered, onDrafted, draft } = props;
   const rests = useFollowed(model, c);
+  // A terminal that may show a question gets no keys as the chat opens: they stand beside it, until he turns to it or clicks it.
+  const may = mayAsk(model, c);
+  const box = useRef<HTMLElement>(null);
+  const state = useRef({ may, keys: false }); // keys: he turned to it, at what it may ask now
+  if (may && !state.current.may) state.current.keys = false;
+  state.current.may = may;
+  const onTab = (to: Tab) => {
+    state.current.keys = to === 'terminal';
+    props.onTab(to);
+  };
+  useEffect(() => {
+    if (!may || tab !== 'terminal' || !hasScreen(model, c)) return;
+    box.current!.tabIndex = -1;
+    box.current!.focus({ preventScroll: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const drawn = () => <Terminal model={model} c={c} run={run} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
   const show = () => {
     switch (tab) {
@@ -61,7 +77,7 @@ export function ChatView(props: ChatViewProps) {
         return <Course model={model} c={c} conn={props.conn} />;
       case 'terminal':
         return hasScreen(model, c) ? (
-          <Screen key={c.id} model={model} c={c} run={run} rests={rests} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered}>
+          <Screen key={c.id} model={model} c={c} run={run} rests={rests} draft={asksOnScreen(c) ? '' : draft} mayTakeKeys={() => state.current.keys || !may} onDrafted={onDrafted} onAnswered={onAnswered}>
             {drawn()}
           </Screen>
         ) : (
@@ -73,12 +89,12 @@ export function ChatView(props: ChatViewProps) {
     }
   };
   return (
-    <section className={full ? 'cp cv' : 'cp'} data-waits={mayAsk(model, c) || undefined} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
+    <section className={full ? 'cp cv' : 'cp'} ref={box} data-waits={may || undefined} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
       <ChatMenu model={model} c={c} run={run} onMerge={props.onMerge} onRemove={props.onRemove} onUnfoldTask={props.onUnfoldTask} />
       <PanelHead
         name={c.name}
         where={[model.project(c.projectId)?.name, model.task(c.taskId)?.name].filter(Boolean).join(', ')}
-        below={<ViewTabs c={c} tab={tab} onTab={props.onTab} />}
+        below={<ViewTabs c={c} tab={tab} onTab={onTab} />}
       >
         {full ? (
           <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to where you were (Esc)'} onClick={() => props.onFull(false)}>
@@ -91,7 +107,7 @@ export function ChatView(props: ChatViewProps) {
           </>
         )}
       </PanelHead>
-      <Know model={model} c={c} run={run} goOn={props.goOn} inTerminal={tab === 'terminal'} onTerminal={() => props.onTab('terminal')} />
+      <Know model={model} c={c} run={run} goOn={props.goOn} inTerminal={tab === 'terminal'} onTerminal={() => onTab('terminal')} />
       {!(tab === 'terminal' && hasScreen(model, c)) && <AsksTrust model={model} c={c} run={run} />}
       <div className="cp-body" role="tabpanel" id={`view-${c.id}`} aria-label={TABS[tab]}>
         {show()}

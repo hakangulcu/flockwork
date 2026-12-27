@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState, Chat } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
+import { useKeysOut } from '../components/Screen';
 import { focusBack } from '../focus';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -249,4 +250,31 @@ it('when the side or the whole window comes back, or a dialog shuts, the keys go
   expect(await keysAfter({})).toEqual(['terminal', 'terminal', 'terminal']);
   for (const x of [{ state: 'needs_permission' }, { state: 'asked_you' }, { needs: [{ id: 'n', what: 'Sign in', at: new Date(START).toISOString() }] }, { screenWaits: 'It asks first' }, { state: 'account_limit' }] as unknown as Partial<Chat>[])
     expect([x, await keysAfter(x)]).toEqual([x, ['beside', 'beside', 'beside']]);
+});
+
+it('a question that opens while the keys are in the terminal by themselves gets them out, beside it, but not once he typed or clicked there', async () => {
+  vi.stubGlobal('HTMLElement', class {});
+  const on = new Map<string, (e: object) => void>();
+  const beside = { name: 'beside', focus: () => void Object.assign(document, { activeElement: beside }) };
+  const terminal = Object.assign(new HTMLElement(), { name: 'terminal', closest: (sel: string) => (sel === '.xterm' ? terminal : beside), focus: () => void Object.assign(document, { activeElement: terminal }) }) as HTMLElement;
+  const box = { current: { contains: (x: unknown) => x === terminal, addEventListener: (type: string, f: (e: object) => void) => on.set(type, f), removeEventListener() {} } as unknown as HTMLElement };
+  const Live = ({ asks }: { asks: boolean }) => (useKeysOut(box, asks), null);
+  const show = (key: string, asks: boolean) => act(async () => root.render(createElement(Live, { key, asks })));
+  const keysAfter = async (key: string, before: () => void) => {
+    await show(key, false);
+    terminal.focus();
+    before();
+    await show(key, true);
+    return (document.activeElement as unknown as { name: string }).name;
+  };
+  const does = (type: string, e = {}) => on.get(type)!(e);
+  expect(await keysAfter('opened', () => {})).toBe('beside');
+  expect(await keysAfter('held', () => does('keydown', { repeat: true }))).toBe('beside'); // the Enter that opened it, still down
+  expect(await keysAfter('typed', () => does('keydown'))).toBe('terminal');
+  expect(await keysAfter('clicked', () => does('pointerdown'))).toBe('terminal');
+  expect(await keysAfter('away', () => (does('keydown'), does('focusout')))).toBe('beside'); // to another app and back
+  await show('there', true); // "Open its terminal", at a question that was there
+  terminal.focus();
+  await show('there', true);
+  expect(document.activeElement).toBe(terminal);
 });
