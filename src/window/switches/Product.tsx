@@ -52,6 +52,11 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
     ...(mix.notes.length ? (['line', { label: 'Not all of the settings went', title: mix.notes.map(literal).join('\n'), disabled: true, onPick: () => {} }] as const) : []),
   ];
   const more = <More key="more" items={items} />;
+  const output = (
+    <button type="button" className="s-link" aria-expanded={out} onClick={() => setOut(!out)}>
+      {out ? 'Hide output' : 'Output'}
+    </button>
+  );
   const command = <code>{literal(run.command ?? '')}</code>;
   const put = mix.changed.length > 0 && (
     <p className="mx-quiet mx-put">
@@ -107,10 +112,11 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
           <p className="mx-quiet">
             {command}
             {run.at && <>, at {asOf(run.at, now)}</>}
+            {run.last && <> · {output}</>}
           </p>
           {!run.code && run.why && <p className="mx-quiet">{literal(run.why)}</p>}
         </Say>
-        {run.last && <Last text={run.last} />}
+        {run.last && (out ? <Output conn={conn} projectId={projectId} /> : <Last text={run.last} />)}
         {setsUp}
         {put}
       </>
@@ -142,9 +148,7 @@ export function Product({ mix, run, product, name, busy, act, conn, onAway, onPl
           <p className="mx-quiet mx-cmd" data-under={!!since || undefined}>
             {!other && command}
             {run.at && ` ${other ? 'Since' : 'since'} ${asOf(run.at, now)}`} ·{' '}
-            <button type="button" className="s-link" aria-expanded={out} onClick={() => setOut(!out)}>
-              {out ? 'Hide output' : 'Output'}
-            </button>
+            {output}
           </p>
           {!run.address && <p className="mx-quiet">It has not named an address yet.</p>}
           {since && (
@@ -340,7 +344,7 @@ function Changed({ setsUp, run, confirm, projectId, busy, act, acts }: { setsUp:
 /* ---------- what it wrote ---------- */
 
 const Last = ({ text }: { text: string }) => (
-  <pre className="mx-out" data-last="" tabIndex={0} aria-label="Its last lines">
+  <pre className="mx-out" data-last="" tabIndex={0} aria-label="What it wrote at the end">
     {literal(text)}
   </pre>
 );

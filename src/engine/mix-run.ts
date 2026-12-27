@@ -163,7 +163,7 @@ export class MixRuns {
       its.now = null;
       if (end.ended !== null) return this.set(projectId, { ...REST, is: 'off' });
       const why = end.error ? `It could not start: ${end.error}` : end.signal ? `Ended by ${end.signal}` : `It ended with exit code ${end.code}`;
-      this.set(projectId, { ...REST, is: 'ended', at: this.deps.now(), code: end.code, why, last: clean(output.text).split('\n').slice(-LAST_LINES).join('\n') });
+      this.set(projectId, { ...REST, is: 'ended', at: this.deps.now(), code: end.code, why, last: whyIn(clean(output.text)) });
     });
     over.catch((err: unknown) => this.deps.log(`the product in the Switches folder: ${String(err)}`));
     its.now = { run, command, files, over };
@@ -256,6 +256,19 @@ export function addressIn(output: string): string | null {
   const m = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/[\w.~%/-]{0,200})?(?=[^\w.~%/:-])/.exec(stripVTControlCharacters(output));
   return m ? m[0].replace(/[.:]+$/, '') : null;
 }
+
+// Of what a product wrote that fell over, the part that says why: its last lines. A Node error says it in its first line, and what
+// follows can be longer than that: then from there on. Not when the product went on after the error: then it says nothing for certain.
+export function whyIn(output: string): string {
+  const lines = output.split('\n');
+  const at = lines.findLastIndex((l) => ERROR.test(l));
+  const stack = lines.slice(at + 1, at + 1 + LAST_LINES).findIndex((l) => /^\s+at /.test(l)); // its words can take more lines than one
+  const all = at >= 0 && lines.length - at > LAST_LINES && lines.slice(at + 1 + Math.max(0, stack)).every((l) => AFTER_ERROR.test(l));
+  return (all ? lines.slice(at, at + LAST_LINES) : lines.slice(-LAST_LINES)).join('\n');
+}
+const ERROR = /^(?:Uncaught )?[\w$.]*(?:Error|Exception|Rejection)(?: \[\w+\])?(?::|$)/;
+// The rest of the error, and the word of npm, yarn, pnpm or bun that the script failed.
+const AFTER_ERROR = /^(?:\s|$|[\])}]|Node\.js v\d|npm (?:error|ERR!)|error Command failed|error: script |info Visit https:\/\/yarnpkg\.com)/;
 
 /* ---------- what package.json says ---------- */
 
