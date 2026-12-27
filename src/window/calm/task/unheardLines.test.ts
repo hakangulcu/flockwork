@@ -267,10 +267,9 @@ it('never says that all was read, or that nothing was found, when commands or th
   const part = { commands: { read: 12, of: 40 } };
   expect(underIt(cut([left], part), model, true)).toBe(`Sonnet read the change and 12 of 40 commands at ${clock(at(26))}. It can miss things.`);
   expect(foldChange(cut([], part), model, true)).toBe(`Nothing found in it and in 12 of 40 commands at ${clock(at(26))}. It can miss things`);
-  const NAMED = 'Sonnet named 1 more thing, but the app did not find the words that it copied as proof';
-  expect(underIt(cut([left], { unplaced: 1 }), model, true)).toContain(`It can miss things. ${NAMED}.`);
+  expect(underIt(cut([left], { unplaced: 1 }), model, true)).toContain('It can miss things. Sonnet named 1 more that the app could not place.');
   const none = cut([], { unplaced: 2 });
-  expect(foldChange(none, model, true)).toBe(`Sonnet named 2 things at ${clock(at(26))}, but the app did not find the words that it copied as proof`);
+  expect(foldChange(none, model, true)).toBe(`Sonnet named 2 things that the app could not place, at ${clock(at(26))}`);
   expect(footLines(none, model)).toEqual([]);
   expect(renderToStaticMarkup(createElement(Unheard, { model, t: task(none), coder, back: coder, shown: true, run: async () => {}, r: null, going: null, onBack: () => {}, onGo: () => {} }))).toContain('Sonnet named 2 things');
 });

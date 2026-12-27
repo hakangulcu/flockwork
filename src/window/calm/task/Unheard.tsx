@@ -86,10 +86,10 @@ interface HeardProps {
 export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, onGo }: HeardProps) {
   const ref = useRef<HTMLElement>(null);
   const [all, setAll] = useState(false);
-  const [less, setLess] = useState(false);
+  const [small, setSmall] = useState(false);
   const known = knownOf(t.unheard);
   const quiet = quietOf(t.unheard);
-  const opens = quiet.length < 2 || less; // one stands there by itself
+  const opens = quiet.length < 2 || small; // one stands there by itself
   const rows = [...rowsOf(t.unheard), ...(opens ? quiet : [])];
   useGoing(ref, going);
   // The row that he pressed in goes, or moves: the keys go on with the next one, or with the head.
@@ -115,8 +115,8 @@ export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, o
       </div>
       {rowsOf(t.unheard).map(row)}
       {quiet.length > 1 && (
-        <button className="s-link t-more" aria-expanded={less} onClick={() => setLess(!less)}>
-          {less ? 'Show fewer' : `${smaller(quiet.length)} that were done`}
+        <button className="s-link t-more" aria-expanded={small} onClick={() => setSmall(!small)}>
+          {small ? 'Show fewer' : `${smaller(quiet.length)} that were done`}
         </button>
       )}
       {opens && quiet.map(row)}

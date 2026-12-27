@@ -153,8 +153,8 @@ function partOf({ letters: { read, of } }: DoneAnswer): string | null {
   const [a, b] = [thousands(read), thousands(of)];
   return a === b || a === '0' ? `${read.toLocaleString('en')} of ${of.toLocaleString('en')} letters` : `${a} of ${b} thousand letters`;
 }
-// Things that the model named without words that stand anywhere: no findings, and no "nothing found" either.
-const named = ({ model, unplaced: n, findings }: DoneAnswer, when = ''): string => `${model} named ${n} ${findings.length ? 'more ' : ''}${n === 1 ? 'thing' : 'things'}${when}, but the app did not find the words that it copied as proof`;
+// What the model named and the app could not use, for whatever reason: no findings, and no "nothing found" either.
+const named = ({ model, unplaced: n, findings }: DoneAnswer): string => `${model} named ${n} ${findings.length ? 'more' : n === 1 ? 'thing' : 'things'} that the app could not place`;
 const commandsOf = ({ commands: { read, of } }: DoneAnswer): string | null => (read < of ? `${read.toLocaleString('en')} of ${of.toLocaleString('en')} commands` : null);
 export const smaller = (n: number): string => `${n} smaller ${n === 1 ? 'thing' : 'things'}`;
 // Why nobody looked at the change. Of a limit the app knows only when it ends, not whether it asks again.
@@ -221,7 +221,7 @@ function foundIn(a: DoneAnswer, model: Model): string {
   const [part, commands, when] = [partOf(a), commandsOf(a), at(a.at, model.now)];
   const loud = a.findings.filter(isLoud).length;
   const small = a.findings.length - loud;
-  if (!a.findings.length && a.unplaced) return named(a, ` ${when}`);
+  if (!a.findings.length && a.unplaced) return `${named(a)}, ${when}`;
   const where = `${part ? `${part} of it` : 'it'}${commands ? ` and in ${commands}` : ''}`;
   const says = !loud && small ? `Nothing that you would stop for, as far as ${a.model} can see, ${when}` : `${loud || 'Nothing'} found in ${where} ${when}`;
   return `${says}${small ? `; ${smaller(small)}` : ''}${a.unplaced ? `. ${named(a)}` : ''}`;
@@ -237,7 +237,7 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
   if (!read.length) return '';
   const since = answer ? both(more(u), u.state === 'asking' ? 'It compares them again now' : later(u, model, open), apart(u, model)) : footLine(u, model);
   const change = d?.state === 'asking' ? 'It reads the change now.' : d?.state === 'not' && !HIS.includes(d.why!) ? `T${notLooked(u, d, model)}` : null;
-  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[d?.answer?.unplaced && named(d.answer), since, change].filter((x) => !!x).map((x) => sentence(x!))].join(' ');
+  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[d?.answer?.unplaced ? named(d.answer) : null, since, change].filter((x) => x !== null).map(sentence)].join(' ');
 }
 
 /* ---------- words for a field ---------- */
