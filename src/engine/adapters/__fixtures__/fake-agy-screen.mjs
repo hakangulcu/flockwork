@@ -259,10 +259,12 @@ async function work(word, text, more) {
       await sleep(Number(text.split(' ')[1]));
       result({ content: 'x', exit_code: 0 });
     }
-    const command = text.slice(word.length + 1);
-    call('run_command', agyRuns(command));
+    // ASK {"IsDaemon":true} x: with these fields too. asks: its question names this command instead.
+    const [, more, command] = /^(\{.*?\} )?([^]*)$/.exec(text.slice(word.length + 1));
+    const { asks: named = command, ...fields } = JSON.parse(more ?? '{}');
+    call('run_command', { ...agyRuns(command), ...fields });
     const yes = new Promise((resolve) => asks((key) => (key === '\x1b' ? turn.stop() : (key === '1' || key === '\r') && resolve())));
-    say('blocked', 'permission', `Approve Bash: ${command}`);
+    say('blocked', 'permission', `Approve Bash: ${named}`);
     if (word === 'ASKFORGE') setTimeout(() => process.stdout.write(signal('working')), 400);
     await yes;
     dialog = null;

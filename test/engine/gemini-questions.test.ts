@@ -37,6 +37,27 @@ it.each([{}, { queuedMessages: 'send-immediately' }])('a permission that opens w
   expect(records().filter((r) => r.kind === 'prompt').map((r) => [r.prompt, r.images])).toEqual([['SOON 900 rm x', 0], ['look', 1]]);
 });
 
+it('a permission says how the command would run, as its call in the log has it, and only when no other call can be meant', async () => {
+  await begin(['A']);
+  const asked = async (fields: object, command: string) => {
+    await send(`ASK ${JSON.stringify(fields)} ${command}`);
+    await waitsFor('It asks for your permission');
+    const says = h.chat('A').screenWaits;
+    await keys('1');
+    await h.waitFor(() => h.chat('A').screenWaits === null && h.chat('A').state !== 'working', 'allowed');
+    return says;
+  };
+  expect(await asked({ IsDaemon: false }, 'npm test')).toBe('It asks for your permission: Bash: npm test. Answer in its terminal.');
+  expect(await asked({ IsDaemon: true }, 'npm start')).toBe('It asks for your permission to run in the background: Bash: npm start. Answer in its terminal.');
+  expect(await asked({ IsDaemon: true, BypassSandbox: true }, `npm start ${'x'.repeat(300)}`)).toMatch(/^It asks for your permission to run outside the sandbox and in the background: Bash: npm start x+\. Answer/);
+  expect(await asked({ IsDaemon: true, asks: 'npm start --open' }, 'npm start')).toBe('It asks for your permission: Bash: npm start --open. Answer in its terminal.');
+  // While an agent of it works, the question can be of that one.
+  await send('AGENTS');
+  await until('its agents', async () => !!h.chat('A').agents?.some((g) => g.state === 'working'));
+  await send('ASK {"IsDaemon":true} npm start');
+  await waitsFor('It asks for your permission: Bash: npm start.');
+});
+
 it('a program that prints "working" over an open permission gets no message typed into it', async () => {
   await begin(['A'], {}, { queuedMessages: 'send-immediately' });
   await send('ASKFORGE rm x');
