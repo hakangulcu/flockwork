@@ -2,7 +2,8 @@
 // commits: no program of the repository runs, and nothing is written. A change can be large, so it is read in parts, and no part of the
 // work takes long: the engine serves the chats in between.
 // - Every file keeps its name and its counts. One that is made of data keeps the head and the end of each piece. Then all files get the
-//   same room, small ones whole; in one that is too long the pieces with taken-away lines come first.
+//   same room, small ones whole; in one that is too long the pieces with taken-away lines come first. When that is too little to show
+//   anything, some files get enough and the others only their name. What is left of the room shows more of the data.
 // - Keys, passwords and environment values that hide.ts knows do not go along, as in the record: `[secret]` and `[value]` stand in their
 //   place. What it finds by its name in any part of the change, also in one that is not shown, it hides in all of it.
 import type { Id, IsoTime } from '../shared/protocol.js';
@@ -19,7 +20,10 @@ const PART = { bytes: 8 * 1024 * 1024, files: 200 }; // read at once
 const LINE = 2_000; // letters
 const DATA = /\.(?:jsonl?|csv|tsv|txt|lock|svg|snap)$/i;
 const DATA_LINES = { from: 60, piece: 40, head: 24, end: 8 };
+const DATA_LETTERS = { whole: 4_000, more: 12_000 }; // so long it stays as it is; and so much of the room that is left goes to longer ones, of all together
 const LEAST = 200; // letters that a piece needs
+const REAL = 1_500; // letters of a file that say something, when there are too many files for each to show some
+const LOST_LINE = 45; // letters of the line that says how much of a file is not shown
 
 // A line as the model got it. Of the change: gone: it was taken out. Of a command, or of what it printed: in which line of a chat it stands.
 export interface ShownLine {
@@ -52,6 +56,7 @@ interface FilePart {
   letters: number; // before anything was left out
   size: number; // with all pieces that it had
   whole: boolean; // nothing is left out yet
+  wide?: { pieces: Piece[]; size: number; whole: boolean }; // of data: as much as there may be room for
   lost: number; // lines
 }
 
@@ -155,8 +160,18 @@ async function split(raw: string, pause: () => Promise<void> | void): Promise<Fi
     part.head = `--- FILE ${f.path} (${text ? `+${plus} -${minus}` : 'not text'})${marks(f.kind, f.from)}`;
     if (DATA.test(f.path) && plus + minus > DATA_LINES.from) {
       const all = part.pieces;
-      part.pieces = all.map(shortened);
-      part.whole = part.pieces.every((p, i) => p === all[i]);
+      const size = (pieces: Piece[]) => part.head.length + 1 + pieces.reduce((n, p) => n + p.size, 0);
+      if (size(all) > DATA_LETTERS.whole) {
+        let room = DATA_LETTERS.more;
+        part.pieces = all.map((p) => shortened(p));
+        const wide = all.map((p, i) => {
+          const w = shortened(p, room);
+          room -= w.size - part.pieces[i]!.size;
+          return w;
+        });
+        part.wide = { pieces: wide, size: size(wide), whole: wide.every((p, i) => p === all[i]) };
+        part.whole = part.pieces.every((p, i) => p === all[i]);
+      }
     }
     part.size = part.head.length + 1 + part.pieces.reduce((n, p) => n + p.size, 0);
     // No file gets more room than there is in all: what cannot come along is not kept.
@@ -167,9 +182,13 @@ async function split(raw: string, pause: () => Promise<void> | void): Promise<Fi
 }
 
 const LEFT_OUT = '\\…'; // the sign in front of a line that git did not write
-function shortened(p: Piece): Piece {
-  const { from: _, piece, head, end } = DATA_LINES;
+// room: letters for more lines behind the head.
+function shortened(p: Piece, room = 0): Piece {
+  const { piece, end } = DATA_LINES;
   if (p.lines.length <= piece) return p;
+  let { head } = DATA_LINES;
+  for (let left = room; head < p.lines.length - end; head++) if ((left -= Math.min(p.lines[head]!.length, LINE) + 1) < 0) break;
+  if (head >= p.lines.length - end) return p;
   const lines = [...p.lines.slice(0, head), `${LEFT_OUT}${p.lines.slice(head, -end).filter((l) => l[0] !== '-').length},${p.lines.slice(head, -end).filter((l) => l[0] !== '+').length}`, ...p.lines.slice(-end)];
   return { ...p, lines, size: lines.reduce((n, l) => n + Math.min(l.length, LINE) + 1, 20) };
 }
@@ -203,6 +222,31 @@ async function join(files: FilePart[], secrets: readonly string[], most: number,
   for (const f of files.toSorted((a, b) => a.size - b.size)) {
     room.set(f, Math.min(Math.max(f.size, f.head.length + 1), Math.floor(left / (files.length - room.size))));
     left -= room.get(f)!;
+  }
+  // Too many files: a share that shows nothing is of no use. Of these some get enough, first those where something was taken away, then the
+  // smaller ones. The others keep their name and their counts.
+  const names = (f: FilePart) => f.head.length + 1;
+  const poor = files.filter((f) => f.size > room.get(f)! && room.get(f)! - names(f) <= LEAST);
+  if (poor.length) {
+    for (const f of poor) {
+      left += room.get(f)! - names(f) - LOST_LINE;
+      room.set(f, names(f));
+    }
+    const isGone = (f: FilePart) => f.pieces.some((p) => p.gone > 0);
+    for (const f of poor.sort((a, b) => Number(isGone(b)) - Number(isGone(a)) || a.size - b.size)) {
+      const gets = Math.min(f.size - names(f), REAL, left);
+      if (gets <= LEAST && gets < f.size - names(f)) break;
+      room.set(f, names(f) + gets);
+      left -= gets;
+    }
+  }
+  let more = Math.max(0, Math.min(left, DATA_LETTERS.more));
+  for (const f of files.filter((x) => x.wide && x.size <= room.get(x)!).sort((a, b) => a.wide!.size - b.wide!.size)) {
+    const grows = f.wide!.size - f.size;
+    if (grows > more) continue;
+    more -= grows;
+    Object.assign(f, f.wide);
+    room.set(f, f.size);
   }
   const text: string[] = [];
   const lines: ShownLine[] = [];

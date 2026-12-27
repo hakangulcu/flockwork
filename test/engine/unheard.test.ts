@@ -437,8 +437,9 @@ describe('in the engine', () => {
         return WARNS;
       });
     }
+    let heard = '';
     h.scripts.set('Boss', async (p: string, ctx: TurnContext) => {
-      if (p !== 'Build') return ctx.emit(text(p)), 'ok';
+      if (p !== 'Build') return ctx.emit(text(heard)), 'ok';
       for (const name of names) await ctx.call('ask', { chat: `${name} coder`, message: 'Build it' });
       says_(ctx);
       return 'ok';
@@ -446,8 +447,9 @@ describe('in the engine', () => {
     await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'Build' });
     const each = <T>(of: (u: Unheard | undefined) => T) => ids.map((id) => ((taskId = id), of(unheard())));
     await h.waitFor(() => each((u) => u?.state === 'answered').every(Boolean), 'an answer for each');
-    // It says to the user what he writes to it.
+    // It says to the user what he writes to it, and not what the app put in front of that.
     const hears = async (t: string) => {
+      heard = t;
       const n = h.turns.length;
       await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: t });
       await h.waitFor(() => h.turns.slice(n).some((x) => x.chat === 'Boss' && x.result), t);
@@ -508,6 +510,108 @@ describe('in the engine', () => {
     expect(questions).toHaveLength(30);
     expect(each((u) => [u!.state, u!.answer!.findings.length, !!u!.toldSince])).toEqual(names.map(() => ['answered', 1, true]));
   }, 90_000);
+
+  it('gives a lead outside the task the time to tell him: the turn that got the report, or ten minutes', async () => {
+    const { hears } = await boss(['Refund rules'], () => {});
+    const send = (t: string) => h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: t });
+    const ends = (n: number) => h.waitFor(() => h.turns.filter((t) => t.chat === 'Boss' && t.result).length > n, 'the end of its turn');
+    const over = () => h.turns.filter((t) => t.chat === 'Boss' && t.result).length;
+    let goOn = () => {};
+    // It gets a report, writes for as long as the test wants, and tells him.
+    const slow = (report: (ctx: TurnContext) => unknown) =>
+      h.scripts.set('Boss', async (p: string, ctx: TurnContext) => {
+        if (p === 'Other') return await new Promise<void>((r) => (goOn = r)), 'ok';
+        await report(ctx);
+        if (p !== 'Quick') await new Promise<void>((r) => (goOn = r));
+        ctx.emit(text(`Refund rules: ${p} is read, they can run twice.`));
+        return 'ok';
+      });
+    let agents = 0;
+    const agent = (ctx: TurnContext) => {
+      const callId = `slow${++agents}`;
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId, name: 'Agent', input: { description: 'Review', prompt: 'Review Refund rules.' }, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'subagent', callId, status: 'started', description: 'Review', agentId: `id-${callId}` } });
+      ctx.emit({ type: 'item', item: { type: 'subagent', callId, status: 'done', description: 'Review', text: WARNS } });
+    };
+    gives = () => ({ text: '{"unheard": []}', usage });
+    let n = questions.length;
+    // The report of its own agent, and then an answer of the implementer.
+    for (const [name, report] of [['Mine', agent], ['Theirs', (ctx: TurnContext) => ctx.call('ask', { chat: 'Refund rules coder', message: 'And now?' })]] as const) {
+      if (name === 'Theirs') h.scripts.set('Refund rules coder', () => `${WARNS} Still.`);
+      slow(report);
+      const was = over();
+      await send(name);
+      await quiet();
+      await quiet();
+      expect(questions.length, name).toBe(n);
+      goOn();
+      await ends(was);
+      await h.waitFor(() => questions.length > n, name);
+      await quiet();
+      expect(questions.length).toBe(++n);
+      expect(questions.at(-1)!.text).toContain(`${name} is read, they can run twice.`);
+    }
+    // One that does not end holds it for ten minutes. What it says at last leads to no other question, as nothing stands there.
+    slow(agent);
+    let was = over();
+    await send('Long');
+    await quiet();
+    expect(questions).toHaveLength(n);
+    shift += 11 * MINUTES;
+    await h.waitFor(() => questions.length > n, 'the ten minutes');
+    goOn();
+    await ends(was);
+    shift += 11 * MINUTES;
+    await quiet();
+    expect(questions).toHaveLength(++n);
+    // It is at something else, and the report is from the turn before: it holds nothing.
+    was = over();
+    await send('Quick');
+    await send('Other');
+    await h.waitFor(() => questions.length > n, 'the quick one');
+    expect([over(), h.chat('Boss').state]).toEqual([was + 1, 'working']);
+    goOn();
+    await hears('Quick');
+  });
+
+  it('waits for a lead outside the task that still has to get the report: one call asked three chats, and one is done first', async () => {
+    const { projectId } = await h.setup({ Boss: 'Claude Work' });
+    const names = ['Refund rules', 'Opening hours', 'Price list'];
+    const ends: (() => void)[] = [];
+    const ids: Id[] = [];
+    for (const name of names) {
+      ids.push((taskId = (await h.cmd<Task>({ type: 'create_task', projectId, name })).id));
+      await open(`${name} coder`, { parentId: h.chat('Boss').id, coder: true });
+      const folder = task().worktreePath!;
+      h.scripts.set(`${name} coder`, async () => {
+        if (name !== names[0]) await new Promise<void>((r) => ends.push(r));
+        writeFileSync(path.join(folder, 'a.txt'), 'x\n');
+        git(folder, 'add', '.');
+        git(folder, 'commit', '-q', '-m', 'a');
+        return `${WARNS} In ${name}.`;
+      });
+    }
+    h.scripts.set('Boss', async (_p, ctx) => {
+      await h.engine.toolAskMany(h.chat('Boss').id, { asks: names.map((name) => ({ chat: `${name} coder`, message: 'Build it', reason: 'Work', summary: 'Build it' })) });
+      ctx.emit(text(`${names.join(', ')}: all can run twice.`));
+      return 'ok';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'Build' });
+    await h.waitFor(() => ends.length === 2 && h.chat('Refund rules coder').state === 'idle', 'the first one');
+    await h.cmd({ type: 'get_merge', taskId: ids[0]! });
+    await quiet();
+    await quiet();
+    taskId = ids[0]!;
+    expect([questions.length, looks.length, unheard()]).toEqual([0, 0, undefined]);
+    for (const end of ends) end();
+    await h.waitFor(() => questions.length === 3 && looks.length === 3, 'one look for each');
+    await quiet();
+    expect([questions.length, looks.length, h.engine.snapshot().unheard!.today]).toEqual([3, 3, 3]);
+    for (const q of [questions.find((x) => x.text.includes('TASK: Refund rules')), looks.find((x) => x.text.includes('TITLE OF THE TASK: Refund rules'))]) {
+      expect(q!.text).toContain(`${WARNS} In Refund rules.`);
+      expect(q!.text).toContain('Price list: all can run twice.');
+    }
+  });
 
   it("counts the agents of a lead outside the task by what their order names, and says of which it cannot tell", async () => {
     const agent = (ctx: TurnContext, callId: string, prompt: string, report: string) => {
@@ -1138,6 +1242,47 @@ describe('in the engine', () => {
       await h.cmd({ type: 'get_merge', taskId });
       await h.waitFor(() => looks.length === 4 && done()!.state === 'looked', 'the fourth look');
       expect(done()!).toMatchObject({ answer: { findings: [] }, earlier: [{ did: { what: 'back' } }] });
+    });
+
+    it('compares the reports again when another chat of the task told him itself: beside a new commit at once, else as seldom as for the lead', async () => {
+      await team();
+      await round(WARNS, 'Refunds work now.');
+      await until('looked');
+      await h.waitFor(() => unheard()!.state === 'answered', 'the first answer');
+      const n = questions.length;
+      const today = () => h.engine.snapshot().unheard!.today;
+      const day = today();
+      const says = (t: string, file?: string) => {
+        h.scripts.set('Coder', (_p, ctx) => {
+          if (file) commit(file, 'x\n');
+          ctx.emit(text(t));
+          return 'ok';
+        });
+        return hears('Mend it.', 'Coder');
+      };
+      // He sent it back, and the one that mended it answers him and not the lead.
+      await says('Mended: a refund cannot run twice any more.', 'mend.js');
+      await h.waitFor(() => questions.length > n && unheard()!.state === 'answered' && done()!.state === 'looked', 'both, beside each other');
+      expect([questions.length, today()]).toEqual([n + 1, day + 1]);
+      expect(questions.at(-1)!.text).toContain('Coder: Mended: a refund cannot run twice any more.');
+      // Without a commit: not within ten minutes, and twice at most.
+      await says('It is really mended.');
+      await quiet();
+      expect(questions).toHaveLength(n + 1);
+      for (let i = 0; i < 4; i++) {
+        shift += 11 * MINUTES;
+        await says(`Mended, I say it ${i} times.`);
+        await quiet();
+      }
+      expect(questions).toHaveLength(n + 3);
+      // Nothing stands there any more: no word of it leads to a question.
+      gives = () => ({ text: answer(), usage });
+      await says('Another file.', 'other.js');
+      await h.waitFor(() => questions.length === n + 4 && unheard()!.answer!.findings.length === 0, 'the last one');
+      shift += 11 * MINUTES;
+      await says('And that.');
+      await quiet();
+      expect(questions).toHaveLength(n + 4);
     });
 
     it('counts both questions as one look, and never looks more often than the day allows', async () => {
