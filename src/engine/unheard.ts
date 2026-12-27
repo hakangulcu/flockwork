@@ -515,20 +515,28 @@ export class UnheardLook {
     // Was all that was done looked at? Git is asked only when something was said since it was, or when another commit was seen.
     const tried = this.tried(id);
     const head = this.heads.get(id);
-    const again = this.saidOf(task, lead, seen, tried);
-    const looks = !tried || again || (!!head && head !== tried.commit) || !this.checked.has(id) || this.checked.get(id) !== seen.last;
+    const fresh = !tried || (!!head && head !== tried.commit) || !this.checked.has(id) || this.checked.get(id) !== seen.last;
+    let again = this.saidOf(task, lead, seen, tried);
+    const looks = fresh || again;
     const notDone = looks ? this.whyNotDone(task, lead, seen, tried) : null;
+    if (again && notDone) {
+      // This change was looked at, and that holds: only his later words wait.
+      again = false;
+      this.later.add(id);
+    }
     const sameDoneNot = () => {
       const d = task.unheard?.done;
       return !!notDone && d?.state === 'not' && d.why === notDone.why && d.until === notDone.until && d.says === notDone.says;
     };
-    if ((compared || same()) && (!looks || sameDoneNot())) return;
+    if ((compared || same()) && (!(fresh || again) || sameDoneNot())) return;
     const at = await this.deps.ready(task);
     if (!at || this.stop.signal.aborted) return;
     this.checked.set(id, seen.last);
     const changed = !tried || again || at.head !== tried.commit;
     if (not && !same()) this.put(task, { ...this.kept(task), ...(not as Not<UnheardWhy>), state: 'not', at: this.iso(), leadId: lead.chat.id, newer, apart: seen.apart });
+    const { done } = task.unheard ?? {};
     if (changed && notDone && !sameDoneNot()) this.putDone(task, { ...notDone, state: 'not', at: this.iso() });
+    else if (!changed && tried?.got === 'answer' && done?.state === 'not' && done.answer) this.putDone(task, { state: 'looked', at: this.iso() }); // back at the commit that it knows
     const [one, two] = [!compared && !not, changed && !notDone];
     if (one || two) await this.ask(id, one, two ? at : null);
   }

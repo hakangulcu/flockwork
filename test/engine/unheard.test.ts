@@ -1057,7 +1057,12 @@ describe('in the engine', () => {
       await hears('What of the notes?');
       await quiet();
       expect([looks.length, !!done()!.toldSince]).toEqual([1, true]);
+      // What stands there holds while Night mode keeps the question back.
+      await window({ type: 'set_night_mode', on: true });
       shift += 11 * MINUTES;
+      await quiet();
+      expect([looks.length, done()!.state]).toEqual([1, 'looked']);
+      await window({ type: 'set_night_mode', on: false });
       await h.waitFor(() => looks.length === 2 && done()!.state === 'looked', 'the second look');
       expect(part(looks[1]!, 'WHAT THE USER WAS TOLD')).toContain('Noted: What of the notes?');
       expect(done()!.toldSince).toBeNull();

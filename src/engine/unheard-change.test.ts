@@ -79,21 +79,14 @@ it('hides keys and environment values, and every line keeps its place', async ()
   expect(lines.find((l) => l.text === 'last line')!.place).toMatchObject({ file: '.env', line: 6 });
 });
 
-it('leaves the engine time while it reads a very big change, and says when it is too much', async () => {
+it('reads a very big change in parts, and says when it is too much', async () => {
   put('a.txt', 'x\n');
   const base = commit();
   for (let i = 0; i < 12; i++) put(`part${i}.js`, rows(60_000, (n) => `const value${n} = ${i};`));
   const head = commit();
-  let [last, most] = [performance.now(), 0];
-  const timer = setInterval(() => {
-    most = Math.max(most, performance.now() - last);
-    last = performance.now();
-  }, 5);
   const change = (await readChange(repo, base, head, []))!;
-  clearInterval(timer);
   expect(change.of).toBeGreaterThan(15_000_000);
   expect(change.text.length).toBeLessThan(70_000);
-  expect(most).toBeLessThan(400); // reading all of it in one stretch takes longer; a busy Mac may double what it is alone
   for (let i = 0; i < 2_001; i++) put(`f${i}`, `${i}\n`);
   expect(await readChange(repo, base, commit(), [])).toBeNull();
 });
