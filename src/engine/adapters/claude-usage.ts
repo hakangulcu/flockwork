@@ -181,7 +181,8 @@ export function parseClaudeLimit(
   return { model: null, resetsAt };
 }
 
-// The model's safeguards, or the provider's, stopped it.
+// The model's safeguards, or the provider's, stopped it. Only the first of these words were seen; the others are a guess. One that is not
+// known here counts as an answer that cannot be read, and is not asked again either.
 const REFUSED = /safeguards? (?:\w+ )?flagged|unable to respond to this request|violates? (?:our|the) usage policy/i;
 
 // What `claude -p --output-format json` printed for one question. failed: it ended with an error, and this can be what it said of it.
