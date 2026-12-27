@@ -15,7 +15,7 @@
 .b-box{flex:none;display:grid;place-items:center;align-self:flex-start;width:15px;height:15px;margin:3px -3px 0 -3px;border:1.5px solid var(--c-ink3);border-radius:4px}.b-box svg{width:9px;height:9px;color:var(--c-card)}
 [aria-pressed=true]>.b-box{border-color:var(--c-ink);background:var(--c-ink)}
 .s-chat .k-ops .b-tick[aria-pressed=true]{border-color:var(--c-ink)}.s-chat .k-ops .b-tick:disabled{opacity:.45}
-.hn-ask .ui-button.opt.b-tick{display:flex;gap:13px;align-items:flex-start;width:100%;text-align:left}.hn-ask .ui-button.opt.b-tick[aria-pressed=true]{border-color:var(--c-ink);background:var(--c-card)}.hn-ask .ui-button.opt.b-tick:disabled{opacity:.45}
+.hn-ask .ui-button.opt.b-tick{display:flex;gap:13px;align-items:flex-start;justify-content:flex-start;width:100%;text-align:left}.hn-ask .ui-button.opt.b-tick[aria-pressed=true]{border-color:var(--c-ink);background:var(--c-card)}.hn-ask .ui-button.opt.b-tick:disabled{opacity:.45}
 .k-own.b-last{justify-content:flex-end;align-items:center;min-height:34px}.s-chat .k-own.b-last .ui-button:first-child{border-color:transparent;background:none}.s-chat .k-own.b-last .ui-button:disabled{opacity:.4}
 
 /* the head of both: a name, the question, three faces */
