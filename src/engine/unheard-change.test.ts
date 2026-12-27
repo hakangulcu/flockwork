@@ -68,6 +68,22 @@ it('cuts a big change so that every file keeps its name, and what went comes fir
   expect([read < 13_000, of > 5_000_000]).toEqual([true, true]);
 });
 
+it('shows data whole when it is short or when there is room, and never fills all the room with it', async () => {
+  put('a.txt', 'x\n');
+  const base = commit();
+  put('labels.json', rows(74, (i) => `cake ${i}: free`)); // 74 lines, about 1,200 letters
+  put('middle.csv', rows(400));
+  put('long.csv', rows(9_000, (i) => `order ${i}`));
+  const open = (await readChange(repo, base, commit(), new Set()))!;
+  for (const line of ['cake 1: free', 'cake 40: free', 'row 200 of the shop', 'order 1', 'order 9000']) expect(open.lines.map((l) => l.text), line).toContain(line);
+  expect(open.lines.map((l) => l.text)).not.toContain('order 5000');
+  expect(open.text.length).toBeLessThan(20_000);
+  // No room is left: the short one is whole all the same.
+  put('code.js', rows(9_000, (i) => `const code${i} = 1;`));
+  const full = (await readChange(repo, base, commit(), new Set()))!;
+  expect(['cake 40: free', 'row 200 of the shop'].map((t) => full.lines.some((l) => l.text === t))).toEqual([true, false]);
+});
+
 it('hides keys and environment values, and every line keeps its place', async () => {
   put('a.txt', 'x\n');
   const base = commit();

@@ -1244,6 +1244,47 @@ describe('in the engine', () => {
       expect(done()!).toMatchObject({ answer: { findings: [] }, earlier: [{ did: { what: 'back' } }] });
     });
 
+    it('compares the reports again when another chat of the task told him itself: beside a new commit at once, else as seldom as for the lead', async () => {
+      await team();
+      await round(WARNS, 'Refunds work now.');
+      await until('looked');
+      await h.waitFor(() => unheard()!.state === 'answered', 'the first answer');
+      const n = questions.length;
+      const today = () => h.engine.snapshot().unheard!.today;
+      const day = today();
+      const says = (t: string, file?: string) => {
+        h.scripts.set('Coder', (_p, ctx) => {
+          if (file) commit(file, 'x\n');
+          ctx.emit(text(t));
+          return 'ok';
+        });
+        return hears('Mend it.', 'Coder');
+      };
+      // He sent it back, and the one that mended it answers him and not the lead.
+      await says('Mended: a refund cannot run twice any more.', 'mend.js');
+      await h.waitFor(() => questions.length > n && unheard()!.state === 'answered' && done()!.state === 'looked', 'both, beside each other');
+      expect([questions.length, today()]).toEqual([n + 1, day + 1]);
+      expect(questions.at(-1)!.text).toContain('Coder: Mended: a refund cannot run twice any more.');
+      // Without a commit: not within ten minutes, and twice at most.
+      await says('It is really mended.');
+      await quiet();
+      expect(questions).toHaveLength(n + 1);
+      for (let i = 0; i < 4; i++) {
+        shift += 11 * MINUTES;
+        await says(`Mended, I say it ${i} times.`);
+        await quiet();
+      }
+      expect(questions).toHaveLength(n + 3);
+      // Nothing stands there any more: no word of it leads to a question.
+      gives = () => ({ text: answer(), usage });
+      await says('Another file.', 'other.js');
+      await h.waitFor(() => questions.length === n + 4 && unheard()!.answer!.findings.length === 0, 'the last one');
+      shift += 11 * MINUTES;
+      await says('And that.');
+      await quiet();
+      expect(questions).toHaveLength(n + 4);
+    });
+
     it('counts both questions as one look, and never looks more often than the day allows', async () => {
       await window({ type: 'set_unheard', most: 5 });
       await team();

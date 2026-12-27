@@ -8,6 +8,7 @@
 //   they could take away, only when they speak of this task, ten minutes after the last question at the soonest, and twice until something
 //   is reported again. When the work ends, that lead may still have to get the report, or be in the turn that got it, about to tell him:
 //   nothing is asked until that turn ends, or for ten minutes. When the user opens the task himself, any words of it do, but no sooner either.
+//   So do words of another chat of the task to him, whoever leads it: he sent a finding back, and the one that mended it answers him.
 // - Nothing by itself about what was written before the app looked for this the first time: an update must not spend anything.
 // - Beside it a second question, by the same rules and in the same moment: was something done that nobody told him (unheard-done.ts)? It gets
 //   the change and the commands, also when nobody reported anything. It is asked once for each last commit of the task, and again when he
@@ -276,6 +277,7 @@ interface Seen {
   got: IsoTime | null; // the newest of those that the lead outside the task got
   agents: ReadonlySet<string>; // TaskRecord.agents
   word: IsoTime | null; // of the lead's words
+  other: IsoTime | null; // of those of another chat of the task that he heard: he wrote to it himself, or it asked him
   about: IsoTime | null; // of those of its words that speak of this task, when it is not in it
   apart: number;
   spoke: IsoTime | null; // the lead's newest word, also from before anybody was given work
@@ -320,7 +322,7 @@ const dayOf = (ms: number): string => {
 const newest = (all: readonly { at: IsoTime }[]): IsoTime | null => all.reduce<IsoTime | null>((n, x) => (n && n > x.at ? n : x.at), null);
 const seenIn = ({ reports, told, apart, agents, words: all }: Pick<TaskRecord, 'reports' | 'told' | 'apart' | 'agents' | 'words'>): Seen => {
   const words = told.filter((w) => w.name === null);
-  return { report: newest(reports), got: newest(reports.filter((r) => r.got)), agents, word: newest(words), about: newest(words.filter((w) => w.about)), apart, spoke: newest(all.filter((w) => w.name === null)), last: newest([...reports, ...all]) };
+  return { report: newest(reports), got: newest(reports.filter((r) => r.got)), agents, word: newest(words), other: newest(told.filter((w) => w.name !== null)), about: newest(words.filter((w) => w.about)), apart, spoke: newest(all.filter((w) => w.name === null)), last: newest([...reports, ...all]) };
 };
 // Is there something left of the last answer that he may not have heard?
 const isOpen = (u: Unheard | undefined): boolean => !!u?.answer?.findings.some((f) => !f.did);
@@ -553,7 +555,9 @@ export class UnheardLook {
     const { done } = task.unheard ?? {};
     if (changed && notDone && !sameDoneNot()) this.putDone(task, { ...notDone, state: 'not', at: this.iso() });
     else if (!changed && tried?.got === 'answer' && done?.state === 'not' && done.answer) this.putDone(task, { state: 'looked', at: this.iso() }); // back at the commit that it knows
-    const [one, two] = [!compared && !not, changed && !notDone];
+    const two = changed && !notDone;
+    const beside = two && compared ? this.newestOf(task, lead, seen, true) : null;
+    const one = compared ? !!beside && beside > task.unheard!.asked! && !this.whyNot(task, lead, beside) : !not;
     if (one || two) await this.ask(id, one, two, at);
   }
 
@@ -590,22 +594,27 @@ export class UnheardLook {
   }
 
   // The newest of what leads to a question. Null: there is no report.
-  private newestOf(task: Task, lead: Lead, seen: Seen): IsoTime | null {
-    const { report, word } = seen;
+  // beside: the change is asked about anyway, so that words that would wait are compared in the same look.
+  private newestOf(task: Task, lead: Lead, seen: Seen, beside = false): IsoTime | null {
+    const { report, word, other } = seen;
     if (!report) return null;
     const { asked, newer, leadId } = task.unheard ?? {};
     // Only this version counts what was there before it: that is nothing new.
     const old = (at: IsoTime) => at <= (this.deps.store.setting(WIDER) ?? '') && !newer && !this.opens.has(task.id);
     if (!lead.from) {
       const last = word && word > report ? word : report;
-      return asked && last > asked && leadId !== lead.chat.id && old(last) ? asked : last;
-    }
-    if (!asked || (report > asked && !old(report))) return report;
+      if (!asked || (last > asked && !(leadId !== lead.chat.id && old(last)))) return last;
+    } else if (!asked || (report > asked && !old(report))) return report;
     if (!isOpen(task.unheard)) return asked;
     const opened = this.opens.has(task.id);
-    const said = opened ? word : seen.about;
+    // The lead's own words were looked at above when it is in the task.
+    // Those of others count since the app asks what was done.
+    const heard = other && (opened || other > (this.deps.store.setting(DONE_SINCE) ?? '')) ? other : null;
+    const said = [heard, lead.from ? (opened ? word : seen.about) : null].reduce((a, b) => (a && b && a > b ? a : (b ?? a)));
     const { at, n } = this.again(task.id, report);
-    if (!said || said <= asked || old(said) || (n >= AGAIN_MOST && !opened)) return asked;
+    if (!said || said <= asked || old(said)) return asked;
+    if (beside) return said;
+    if (n >= AGAIN_MOST && !opened) return asked;
     if (this.deps.now() < at + AGAIN_MS) {
       this.later.add(task.id);
       return asked;
@@ -812,7 +821,7 @@ export class UnheardLook {
     const seen = seenIn(record);
     if (!found || this.stop.signal.aborted) return;
     const { task, lead } = found;
-    const newestNow = this.newestOf(task, lead, seen);
+    const newestNow = this.newestOf(task, lead, seen, two);
     const tried = this.tried(id);
     const again = this.saidOf(task, lead, seen, tried);
     const other =
@@ -827,7 +836,7 @@ export class UnheardLook {
     }
     const { reports: all, told } = record;
     const way = WAYS[deps.account(lead.accountId)!.provider]!;
-    const asked = newest([...all, ...told.filter((w) => w.name === null)]);
+    const asked = newest([...all, ...told]);
     const u = task.unheard;
     const base = { ...this.kept(task), leadId: lead.chat.id, asked, newer: newerThan(u, u?.newer, seen.report), toldSince: newerThan(u, u?.toldSince, seen.word), apart: record.apart };
     const material = one ? materialOf({ title: pull ? compared.pull!.title : compared.title, reports: compared.reports, told: compared.told, pull: pull ? compared.pull!.text : null }) : null;
@@ -836,14 +845,16 @@ export class UnheardLook {
     const did = look && this.whatWas(task, look, seen, tried, again);
     if (!material && !did) return;
     this.opens.delete(id);
-    const n = this.again(id, seen.report).n + (u?.asked && u.asked >= seen.report! ? 1 : 0);
+    // How often only words led to it. A new commit is more than words, and so are those of a lead in the task.
+    const onlyWords = !!u?.asked && u.asked >= seen.report! && !did && (!!lead.from || !(seen.word && seen.word > u.asked));
+    const n = this.again(id, seen.report).n + (onlyWords ? 1 : 0);
     const at = this.iso();
     const was = task.unheard?.done;
     const done: UnheardDone | undefined = did ? { ...emptyDone(was), state: 'asking', at } : was;
     const now: Unheard = { ...(material ? { ...base, state: 'asking' as const, at } : task.unheard!), ...(done ? { done } : {}) };
     deps.store.atomic(() => {
       this.put(task, now);
-      if (material && lead.from) deps.store.putSetting(AGAIN + id, JSON.stringify({ at: deps.now(), n, report: seen.report }));
+      if (material) deps.store.putSetting(AGAIN + id, JSON.stringify({ at: deps.now(), n, report: seen.report }));
       if (did) this.keepTried(id, { ...did.tried, got: 'failed' }); // until there is an answer
       deps.store.putSetting(ASKED, JSON.stringify({ day: dayOf(deps.now()), n: this.today + 1 }));
     });
