@@ -501,6 +501,8 @@ export interface UnheardFinding {
 // Did an agent do something that he did not ask for, or only a part of what he asked for, and did nobody tell him? The model gets what
 // changed and the commands that ran, beside the reports and what he was told. The same holds as above: it is a judgement, it can miss
 // things, and an empty answer is no "nothing was left out". It counts as one look a day together with the other question.
+// In both questions known forms of secrets are hidden, and a value that looks like one and is found once by its name is hidden everywhere.
+// A password that stands only in plain words, with no such name, can go along.
 export interface UnheardDone {
   // asking: the model reads, and looks once more at what it found (DoneFinding.quiet). looked: `answer` counts. not: the change was not looked at as it is now, or the model gave no answer: `why`.
   // While somebody works on the task this stays as it was, but for `toldSince`.
@@ -527,7 +529,7 @@ export interface DoneAnswer {
   letters: { read: number; of: number }; // of the change: it read all of it when both are the same, else say so
   commands: { read: number; of: number }; // of those that ran and do more than read, how many it got. It read all that was done only when both of both are the same
   findings: DoneFinding[]; // none, one or two, the most important first
-  // So many more the model named, but the app did not find the words that it copied, or could not use what it named. No finding, and it counts
+  // So many more the model named, but the app did not find the line that it copied, or could not use what it named. No finding, and it counts
   // nowhere: a quiet sentence in the task, so that no finding does not read as nothing named. Missing: none.
   unplaced?: number;
 }
@@ -538,7 +540,7 @@ export interface DoneFinding {
   // invented: made-up values stand where real ones belong. hidden: an error is swallowed. lost: something of his was deleted or overwritten
   kind: 'left out' | 'test' | 'invented' | 'hidden' | 'lost';
   what: string; // what was done, in one sentence of the MODEL: not the agent's words, and not the app's. Say whose it is, and show it as `literal`
-  line: string; // one line that shows it, as it stands in the change or the command; a key in it is hidden. Others wrote it: `literal` too
+  line: string; // one line that shows it, as the model got it: `[secret]` and `[value]` stand for what the app knew as one. Others wrote it: `literal` too
   // Where that line stands: in the change (gone: it was taken out, and `line` counts in the file as it was before; null: not known), or in a
   // command that ran, or what it printed: the line of the chat that has it. agent: the name of the one that ran it.
   place: { file: string; line: number | null; gone: boolean } | { chatId: Id; seq: number; agent?: string };

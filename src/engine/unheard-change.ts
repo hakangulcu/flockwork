@@ -3,9 +3,10 @@
 // work takes long: the engine serves the chats in between.
 // - Every file keeps its name and its counts. One that is made of data keeps the head and the end of each piece. Then all files get the
 //   same room, small ones whole; in one that is too long the pieces with taken-away lines come first.
-// - Keys, passwords and environment values never go along (hide.ts, as in the record): `[secret]` and `[value]` stand in their place.
+// - Keys, passwords and environment values that hide.ts knows do not go along, as in the record: `[secret]` and `[value]` stand in their
+//   place. What it finds by its name in any part of the change, also in one that is not shown, it hides in all of it.
 import type { Id, IsoTime } from '../shared/protocol.js';
-import { hide } from './hide.js';
+import { hide, listed, secretsIn } from './hide.js';
 import { filesBetween } from './merge.js';
 import { pauses } from './sayings.js';
 import { git, GIT_LIMITS, type GitOptions } from './worktrees.js';
@@ -54,8 +55,8 @@ interface FilePart {
   lost: number; // lines
 }
 
-// Null: it is too much to be read here. Throws when git fails, or at `signal`.
-export async function readChange(repo: string, base: string, head: string, secrets: readonly string[], signal?: AbortSignal, most = CHANGE_LETTERS): Promise<Change | null> {
+// Null: it is too much to be read here. Throws when git fails, or at `signal`. known: values to hide; those of the change come to them.
+export async function readChange(repo: string, base: string, head: string, known: Set<string>, signal?: AbortSignal, most = CHANGE_LETTERS): Promise<Change | null> {
   const opts: GitOptions = { limitMs: GIT_LIMITS.write, signal };
   const fork = await git(repo, ['merge-base', base, head], opts);
   if (!fork.ok || !fork.out) throw new Error('git does not say where the branch began');
@@ -79,6 +80,7 @@ export async function readChange(repo: string, base: string, head: string, secre
     const names = [...new Set(all.flatMap((f) => [f.path, ...(f.from ? [f.from] : [])]))];
     const r = await git(repo, ['--literal-pathspecs', 'diff-tree', '-r', '-M', '--raw', '-z', '-p', '--no-abbrev', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', fork.out, head, '--', ...names], opts);
     if (!r.ok) throw new Error('git could not read the change');
+    await secretsIn(r.raw, known, pause);
     for (const p of await split(r.raw, pause)) if (!parts.has(p.file)) parts.set(p.file, p);
   };
   for (const [i, size] of bytes.entries()) {
@@ -93,7 +95,7 @@ export async function readChange(repo: string, base: string, head: string, secre
   await read();
   // In git's order. What a part did not name, as when it takes a file for renamed that the whole did not, stays named.
   for (const i of files.keys()) if (!parts.has(files[i]!.path)) out(i, 'not shown');
-  return join(files.map((f) => parts.get(f.path)!), secrets, most, pause);
+  return join(files.map((f) => parts.get(f.path)!), listed(known), most, pause);
 }
 
 const marks = (kind: string, from: string | null): string => (kind === 'new' ? ' NEW' : kind === 'deleted' ? ' DELETED' : from ? ` RENAMED from ${from}` : '');

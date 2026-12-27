@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hide, uncut } from '../../src/engine/hide.js';
+import { hide, secretsIn, uncut } from '../../src/engine/hide.js';
 import { RAN_OUTSIDE, TITLED, writeRecord, type RecordAsk, type RecordDeps } from '../../src/engine/record.js';
 import { Store } from '../../src/engine/store.js';
 import { syncedBy } from '../../src/engine/synced.js';
@@ -445,4 +445,27 @@ it('writes through the engine only into the chosen folder, never over a file, an
   } finally {
     await h.close();
   }
+});
+
+describe('the secrets that a text names', () => {
+  const found = async (text: string) => {
+    const known = new Set<string>();
+    await secretsIn(text, known, () => {});
+    return [...known];
+  };
+
+  it('are the values behind such a name, in every form that hides them', async () => {
+    const P = 'Zimt-Stern-2291';
+    for (const text of [`password: '${P}'`, `+  "db_password": "${P}",`, `DB_PASS=${P} node a.js`, `export TOKEN="${P}"`, `The password is ${P}.`, `pwd: ${P} # of the till`, `Şifre: ${P}`, `| user | password |\n|---|---|\n| till | ${P} |`, `postgres://till:${P}@db/x`, `curl -u till:${P} x.org`, `{ name: 'apiKey', value: '${P}' }`, `${'x\n'.repeat(40_000)}token=${P}`, `${'x'.repeat(70_000)} token=${P}`]) {
+      expect((await found(text)).some((v) => v === P || v === `till:${P}`), text.slice(-60)).toBe(true);
+    }
+    expect(await found(`password is ${P}!`)).toEqual([`${P}!`, P]); // the sign may be the sentence's
+    expect(await found("password: 'Sommer2024'")).toEqual(['Sommer2024']);
+  });
+
+  it('are no words and no names of code: these stand all over a change', async () => {
+    for (const text of ['token: string;', 'password: userPassword,', 'const token = await getToken2(user);', 'password: config.auth2.password', 'token = process.env.API_TOKEN_2', "tokenKind: 'type-2-long'", "key: 'row-item-0012'", '<li key="member-2291">', "password: '${user1.password}'", "tokenUrl: 'https://auth.example.com/v2/token'", "keyFile: 'config/keys2.json'", 'password: password1,', "password: 'short1!'", "secret: 'abcdefghij'", "password: '12345678'", 'password: [secret]', 'tokens: 1234567890']) {
+      expect(await found(text), text).toEqual([]);
+    }
+  });
 });

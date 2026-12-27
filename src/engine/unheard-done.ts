@@ -6,7 +6,7 @@ import { flat } from '../shared/quote.js';
 import { isShell, ranIn } from '../shared/request.js';
 import { cutTo } from '../shared/text.js';
 import { callKind, isReading } from '../shared/trail.js';
-import { hide } from './hide.js';
+import { hide, secretsIn } from './hide.js';
 import { isMap, isText } from './saved.js';
 import { pauses, SayingsIn } from './sayings.js';
 import type { Store } from './store.js';
@@ -41,16 +41,18 @@ export interface Whose {
   agents?: ReadonlySet<string>;
 }
 
-interface Command {
+export interface Command {
   chatId: Id;
   seq: number;
   at: IsoTime;
   agent: string | null; // the call that started the one that ran it
+  name?: string; // of that one
   command: string;
   result: number | null; // the line that has its end
 }
 
-export async function commandsOf(store: Store, whose: readonly Whose[], secrets: readonly string[], most = ROOM.commands): Promise<Ran> {
+// All that do more than read, the newest first. What they and their outputs name as a secret comes to `known`.
+export async function commandsIn(store: Store, whose: readonly Whose[], known: Set<string>): Promise<Command[]> {
   const source = new SayingsIn(store);
   const pause = pauses();
   const all = new Map<string, Command>(); // the same one again counts as its last run
@@ -81,14 +83,26 @@ export async function commandsOf(store: Store, whose: readonly Whose[], secrets:
     }
     for (const [callId, a] of reader.agents) names.set(`${chatId} ${callId}`, a.name);
   }
-  const list = [...all.values()].sort((a, b) => b.at.localeCompare(a.at)); // the newest first
+  for (const c of all.values()) {
+    c.name = c.agent ? names.get(`${c.chatId} ${c.agent}`) : undefined;
+    await secretsIn(c.command, known, pause);
+    await secretsIn(outputOf(store, c), known, pause);
+  }
+  return [...all.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
+const outputOf = (store: Store, { chatId, result }: Command): string => {
+  const printed = result === null ? null : new SayingsIn(store).line(chatId, result)?.item;
+  return printed?.type === 'tool_result' ? printed.text : '';
+};
+
+export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands): Promise<Ran> {
+  const pause = pauses();
   const counts = new Map(list.map((c) => [c, readCommand(c.command).steps.some((s) => s.changes || s.kind === 'test')]));
   const got = new Map<Command, string[]>();
   let left = most;
   for (const c of [...list.filter((x) => counts.get(x)), ...list.filter((x) => !counts.get(x))]) {
     if (left < 100) break;
-    const printed = c.result === null ? null : source.line(c.chatId, c.result)?.item;
-    const end = printed?.type === 'tool_result' ? printed.text : '';
+    const end = outputOf(store, c);
     // Hidden before it is cut: half a key is not known as one.
     const long = end.length > LONG ? end.slice(-LONG).replace(/^\S*/, '') : end;
     const command = cutTo(hide(c.command, secrets), counts.get(c) ? COMMAND.changes : COMMAND.other);
@@ -102,7 +116,7 @@ export async function commandsOf(store: Store, whose: readonly Whose[], secrets:
   const text: string[] = got.size < list.length ? [`(${list.length - got.size} more commands not shown)`] : [];
   const lines: ShownLine[] = [];
   for (const c of [...got.keys()].reverse().sort((a, b) => a.at.localeCompare(b.at))) {
-    const agent = c.agent ? names.get(`${c.chatId} ${c.agent}`) : undefined;
+    const agent = c.name;
     for (const [i, line] of got.get(c)!.entries()) {
       lines.push({ text: i ? line : line.slice(2), place: { chatId: c.chatId, seq: c.seq, ...(agent ? { agent } : {}) }, changed: true, at: c.at, index: text.length });
       text.push(line);
@@ -156,16 +170,16 @@ export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
     if (room < 200) break;
     const text = cutTo(clean(r.text), room);
     room -= text.length;
-    reports.unshift(`[${clock(r.at)}, ${clean(r.name.slice(0, 80))}] ${text}`);
+    reports.unshift(`[${clock(r.at)}, ${clean(r.name).slice(0, 80)}] ${text}`);
   }
-  const orders = m.orders.map((o) => `[${clock(o.at)}, to ${clean(o.to.slice(0, 80))}] ${clean(o.text)}`).join('\n\n');
+  const orders = m.orders.map((o) => `[${clock(o.at)}, to ${clean(o.to).slice(0, 80)}] ${clean(o.text)}`).join('\n\n');
   return {
-    asked: [`TITLE OF THE TASK: ${clean(cutTo(m.title.replace(/\s+/g, ' '), 200))}`, ...m.asked.flatMap((a, i) => (kept.has(i) ? [`[${clock(a.at)}] ${asked[i]}`] : []))].join('\n\n'),
+    asked: [`TITLE OF THE TASK: ${cutTo(clean(m.title.replace(/\s+/g, ' ')), 200)}`, ...m.asked.flatMap((a, i) => (kept.has(i) ? [`[${clock(a.at)}] ${asked[i]}`] : []))].join('\n\n'),
     orders: orders.length > ROOM.orders ? `${cutTo(orders, ROOM.orders)} … (cut)` : orders || '(none)',
     change: inside(m.change.text) || '(nothing)',
     commands: inside(m.ran.text) || '(none)',
     reports: reports.join('\n\n') || '(none)',
-    told: m.told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name.slice(0, 80))}: `}${clean(w.text)}`).join('\n\n') || '(nothing)',
+    told: m.told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name).slice(0, 80)}: `}${clean(w.text)}`).join('\n\n') || '(nothing)',
   };
 }
 
@@ -237,21 +251,20 @@ function lineOf(quote: unknown, lines: readonly ShownLine[]): { shown: ShownLine
   return null;
 }
 
-// What of the model's answer counts: at most two, each with a line that stands in what it got, and with words of the user or to him that it
-// goes against, which stand there too. `unplaced`: how many others it named. Null: it cannot be read.
-export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, { asked, told }: Pick<Parts, 'asked' | 'told'>, at: IsoTime): { found: Found[]; unplaced: number } | null {
+// What of the model's answer counts: at most two, each with a line that stands in what it got: that is the proof. `against` is only the reason
+// that the model gives, often one short word such as "done": nothing is thrown away for it. `unplaced`: how many others it named. Null: it
+// cannot be read.
+export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, at: IsoTime): { found: Found[]; unplaced: number } | null {
   const list = listIn(answer, 'silent');
   if (!list) return null;
   const out: Found[] = [];
   const lines = [...change.lines, ...ran.lines];
   for (const x of list.slice(0, 2)) {
-    if (!isMap(x) || !isText(x.what) || !isText(x.against)) continue;
+    if (!isMap(x) || !isText(x.what)) continue;
     const kind = KINDS.find((k) => k === x.kind);
     const what = cutTo(x.what.replace(/\s+/g, ' ').trim(), WHAT);
-    const { against } = x;
-    const stands = [asked, told].some((t) => standing(t, against));
     const line = lineOf(x.line, lines);
-    if (!kind || !what || !stands || !line || out.some((f) => f.shown === line.shown)) continue;
+    if (!kind || !what || !line || out.some((f) => f.shown === line.shown)) continue;
     out.push({ finding: { kind, what, line: line.text, place: line.shown.place, at: line.shown.at ?? at }, shown: line.shown });
   }
   return { found: out, unplaced: list.length - out.length };
