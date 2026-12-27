@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { runsOf } from './mix-run.js';
+import { runsOf, whyIn } from './mix-run.js';
 
 const said = (scripts: Record<string, string>, start = '') => (command: string) => {
   const { runs, unclear } = runsOf(command, start + JSON.stringify({ scripts }));
@@ -43,4 +43,13 @@ it('reads the text of a branch in a time that does not grow with its flags', () 
   for (const dev of [`npm ${'--aa '.repeat(26)}!`, `npm run ${'"'.repeat(20_001)}`, `${'a='.repeat(20_000)}npm`, `${'npm; '.repeat(50_000)}`, `npm ${' '.repeat(200_000)}!`]) said({ dev })('npm run dev');
   said(Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`s${i}`, `npm run s${i + 1}`])))('npm run s0');
   expect(Date.now() - at).toBeLessThan(500);
+});
+
+it('shows of a product that fell over from its last error on, and its last lines where it went on after that', () => {
+  const stack = Array.from({ length: 14 }, (_, i) => `    at f${i} (/r/a.js:1:1)`).join('\n');
+  const error = `Error: Transform failed with 1 error:\n/r/a.ts:3:1: ERROR: Unexpected "}"\n${stack}`;
+  const first = (text: string) => whyIn(text).split('\n')[0];
+  expect(first(`Error: an older one\n${stack}\nready\n${error}\n\nNode.js v22.16.0\nerror Command failed with exit code 1.`)).toBe('Error: Transform failed with 1 error:');
+  expect(first(`${error}\nno table orders, so it stops`)).toBe('    at f3 (/r/a.js:1:1)');
+  expect(first(`before\nError: short\n    at f (/r/a.js:1:1)`)).toBe('before');
 });

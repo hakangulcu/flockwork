@@ -477,13 +477,13 @@ it('takes the answer to a permission from its record, never from what a command 
   expect(t.steps[3]!.notes).toEqual([expect.stringContaining('the app does not know which')]);
 });
 
-it('says before the command that a request leaves the sandbox: one that waits, one that was allowed and one that was refused', async () => {
-  const input = (command: string) => ({ command, dangerouslyDisableSandbox: true });
+it('says before the command that a request leaves the sandbox or goes on in the background: one that waits, one that was allowed and one that was refused', async () => {
+  const input = (command: string) => (command === 'npm start' ? { command, run_in_background: true } : { command, dangerouslyDisableSandbox: true });
   const asks = (id: string, command: string): TranscriptItem[] => [{ type: 'permission_request', requestId: id, tool: 'Bash', input: input(command) }, call(id, 'Bash', input(command))];
   chat('Lead', { state: 'needs_permission' });
-  lines('Lead', user('Test it'), ...asks('1', 'npm test'), { type: 'permission_closed', requestId: '1', allow: true }, back('1'), call('2', 'Bash', input('make')), { type: 'tool_result', callId: '2', ok: false, text: '', refused: true } as TranscriptItem, ...asks('3', 'git push'));
+  lines('Lead', user('Test it'), ...asks('1', 'npm test'), { type: 'permission_closed', requestId: '1', allow: true }, back('1'), call('2', 'Bash', input('make')), { type: 'tool_result', callId: '2', ok: false, text: '', refused: true } as TranscriptItem, ...asks('3', 'npm start'));
   const t = await read({ chatId: 'Lead' });
-  const [allowed, refused, open] = ['outside the sandbox: npm test', 'outside the sandbox: make', 'outside the sandbox: git push'];
+  const [allowed, refused, open] = ['outside the sandbox: npm test', 'outside the sandbox: make', 'in the background: npm start'];
   expect(t.steps.filter((s) => s.kind === 'permission' || s.kind === 'refused').map((s) => [s.state, s.text])).toEqual([['done', allowed], ['failed', refused], ['waiting', open]]);
   expect(t.summary.decisions.map((d) => [d.kind, d.text])).toEqual([['allowed', allowed], ['refused', refused], ['waiting', open]]);
   expect(t.steps.find((s) => s.kind === 'command')!.text).toBe('npm test'); // what ran is no request
@@ -691,6 +691,12 @@ it.each<[string, TranscriptItem[], string[], string[]]>([
   ['single files are not the tests', bash('npx vitest run src/a.test.ts'), ['test (src/a.test.ts) passed'], []],
   ['one that failed in the middle of a long output', bash('npm test --workspaces | tail -300', `${'x\n'.repeat(400)} Test Files  1 failed | 1 passed (2)\n      Tests  9 passed (9)\n${'y\n'.repeat(300)} Test Files  2 passed (2)\n      Tests  9 passed (9)\n`), ['test (--workspaces) failed'], ['open npm test --workspaces | tail -300']],
   ['what may have changed files after it', [...bash('npm test'), ...bash('git merge origin/main', ''), ...bash("sed -i '' 's/a/b/' src/*.ts", ''), ...bash('git status | head', '')], ['test passed, 0 files and 2 commands after it'], []],
+  ['what Claude did in front of it in the same message, although its answer was written down later', [call('e', 'Edit', { file_path: '/r/a.ts' }), call('g', 'Bash', { command: 'npm run generate' }), call('t', 'Bash', { command: 'npm test' }), back('e', '', true, '/r/a.ts'), back('g'), back('t', PASS)], ['test passed'], []],
+  ['what an agent did meanwhile, what stands behind it in the message, and what goes on in the background', [
+    call('ag', 'Agent', { description: 'Help', prompt: 'p' }), call('x', 'Edit', { file_path: '/r/a.ts' }, 'ag'), call('e', 'Edit', { file_path: '/r/a.ts' }), call('g', 'Bash', { command: 'npm run generate & sleep 1' }), call('t', 'Bash', { command: 'npm test' }), call('l', 'Edit', { file_path: '/r/b.ts' }),
+    back('x', '', true, '/r/a.ts'), back('e', '', true, '/r/a.ts'), back('g'), back('t', PASS), back('l', '', true, '/r/b.ts'), { type: 'subagent', callId: 'ag', status: 'done', description: '', text: 'ok' }, back('ag'),
+  ], ['test passed, 2 files and 1 commands after it'], []],
+  ['Gemini may do two at once', [call('e', 'edit_file', { Path: '/r/a.ts', Target: 'a', Replacement: 'b' }), call('t', 'run_command', { CommandLine: 'npm test' }), back('e'), back('t', `Command exited with code 0.\n\nCommand output:\n${PASS}`)], ['test passed, 1 files and 0 commands after it'], []],
   ['an agent works in the folder of its chat', agent('general-purpose', ...bash('npm test')), ['test passed'], []],
   ['one of a kind that the user made can have a worktree', agent('coder', ...bash('npm test')), ['test in ? passed'], []],
 ])('says "passed" and "settled" only where it is certain: %s', async (_name, items, checks, problems) => {

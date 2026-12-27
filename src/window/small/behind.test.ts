@@ -1,10 +1,11 @@
 // While the small window shows, the whole one is still there behind it, and a page can be behind another one, and the side can be hidden. React runs the effects of both for real, on a page that is
 // only what these need of one.
-import { act, createElement, useState, type ReactNode } from 'react';
+import { act, createElement, useEffect, useState, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState, Chat } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
+import { useKeysOut } from '../components/Screen';
 import { focusBack } from '../focus';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -16,7 +17,7 @@ import { keyOf, type Thing } from '../side/thing';
 import { useSide } from '../side/useSide';
 import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
-import { useMerges } from '../state/merges';
+import { useAllMerges, useMerges } from '../state/merges';
 import { isOpened } from '../state/opened';
 import { Behind } from './now';
 
@@ -56,6 +57,38 @@ it('git is asked by the one that shows, and the other goes on from what it said'
   expect([asked, seen]).toEqual([['a', 'b', 'c'], { home: 2, small: 3 }]);
   await show(false, ['a', 'b', 'c']);
   expect([asked, seen.home]).toEqual([['a', 'b', 'c'], 3]);
+});
+
+it('Home counts anew each time it opens, and what the map knows already stays until git says something else', async () => {
+  const answers: ((step: string) => void)[] = [];
+  const conn = { send: () => new Promise((done) => answers.push((step) => done({ step, way: 'merge' }))) } as never;
+  const say = (step: string) => act(async () => answers.shift()!(step));
+  let ready: string[] = [];
+  const Page = ({ asks, shows, onMerges }: { asks: string[]; shows: boolean; onMerges: ReturnType<typeof useAllMerges>[1] }) => {
+    const merges = useMerges(conn, asks.map((key) => ({ taskId: key.split(' ')[0]!, key })), shows, 'now');
+    useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
+    return null;
+  };
+  const App = ({ home, asks }: { home: boolean; asks: string[] }) => {
+    const [all, onMerges] = useAllMerges();
+    ready = [...all].flatMap(([key, m]) => (m.step === 'ready' ? [key] : [])).sort();
+    return [createElement(Page, { key: 'map', asks, shows: !home, onMerges }), home && createElement(Page, { key: 'home', asks, shows: true, onMerges })];
+  };
+  const show = (home: boolean, asks: string[]) => act(async () => root.render(createElement(App, { home, asks })));
+  await show(false, ['a 1', 'b 1', 'c 1']);
+  for (let n = 0; n < 3; n++) await say('ready');
+  await show(true, ['a 1', 'b 1', 'c 1']);
+  await say('ready'); // the first of three
+  expect(ready).toEqual(['a 1', 'b 1', 'c 1']);
+  await say('blocked');
+  expect(ready).toEqual(['a 1', 'c 1']);
+  await show(false, ['a 1', 'b 1', 'c 1']);
+  expect(ready).toEqual(['a 1', 'c 1']);
+  // Somebody worked on c since. The map asks only about that one, and still has its old word about b.
+  await show(false, ['a 1', 'b 1', 'c 2']);
+  answers.shift(); // of the Home that is gone
+  await say('blocked');
+  expect([ready, answers.length]).toEqual([['a 1'], 0]);
 });
 
 it('the time in which only the small one stood there is no look: what came meanwhile is still since he left', async () => {
@@ -249,4 +282,31 @@ it('when the side or the whole window comes back, or a dialog shuts, the keys go
   expect(await keysAfter({})).toEqual(['terminal', 'terminal', 'terminal']);
   for (const x of [{ state: 'needs_permission' }, { state: 'asked_you' }, { needs: [{ id: 'n', what: 'Sign in', at: new Date(START).toISOString() }] }, { screenWaits: 'It asks first' }, { state: 'account_limit' }] as unknown as Partial<Chat>[])
     expect([x, await keysAfter(x)]).toEqual([x, ['beside', 'beside', 'beside']]);
+});
+
+it('a question that opens while the keys are in the terminal by themselves gets them out, beside it, but not once he typed or clicked there', async () => {
+  vi.stubGlobal('HTMLElement', class {});
+  const on = new Map<string, (e: object) => void>();
+  const beside = { name: 'beside', focus: () => void Object.assign(document, { activeElement: beside }) };
+  const terminal = Object.assign(new HTMLElement(), { name: 'terminal', closest: (sel: string) => (sel === '.xterm' ? terminal : beside), focus: () => void Object.assign(document, { activeElement: terminal }) }) as HTMLElement;
+  const box = { current: { contains: (x: unknown) => x === terminal, addEventListener: (type: string, f: (e: object) => void) => on.set(type, f), removeEventListener() {} } as unknown as HTMLElement };
+  const Live = ({ asks }: { asks: boolean }) => (useKeysOut(box, asks), null);
+  const show = (key: string, asks: boolean) => act(async () => root.render(createElement(Live, { key, asks })));
+  const keysAfter = async (key: string, before: () => void) => {
+    await show(key, false);
+    terminal.focus();
+    before();
+    await show(key, true);
+    return (document.activeElement as unknown as { name: string }).name;
+  };
+  const does = (type: string, e = {}) => on.get(type)!(e);
+  expect(await keysAfter('opened', () => {})).toBe('beside');
+  expect(await keysAfter('held', () => does('keydown', { repeat: true }))).toBe('beside'); // the Enter that opened it, still down
+  expect(await keysAfter('typed', () => does('keydown'))).toBe('terminal');
+  expect(await keysAfter('clicked', () => does('pointerdown'))).toBe('terminal');
+  expect(await keysAfter('away', () => (does('keydown'), does('focusout')))).toBe('beside'); // to another app and back
+  await show('there', true); // "Open its terminal", at a question that was there
+  terminal.focus();
+  await show('there', true);
+  expect(document.activeElement).toBe(terminal);
 });

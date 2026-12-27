@@ -23,7 +23,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
-import { changesFile, folderIn, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
+import { changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
@@ -182,15 +182,15 @@ export const describeTool = (name: string, input: unknown): string => describe(n
 // In place of what is counted, while the first look at the open chats goes on (AppState.readsOpenChats).
 export const STILL_READING = 'Still reading the chats on this Mac';
 
-// Stands in front of the command, so that a cut end cannot hide it.
-export const outsideOf = (tool: string, input: unknown): string => (leavesSandbox(tool, input) ? ' outside the sandbox' : '');
+// howItRuns with a space before it, or nothing.
+export const howOf = (tool: string, input: unknown): string => howItRuns(tool, input).replace(/^(?=.)/, ' ');
 // What a permission request is for, after "wants to", and one that is no longer open. Without its input for the heading of a
-// whole request, which has its own line for what leaves the sandbox (asksToo).
-export const wantsTo = (tool: string, input?: unknown): string => (isShell(tool) ? `run a command${outsideOf(tool, input)}` : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : tool === RING_GO_ON ? 'go on writing to other chats' : tool === MORE_AGENTS ? 'start more agents' : `use ${tool}`);
+// whole request, which has its own lines for that (asksToo).
+export const wantsTo = (tool: string, input?: unknown): string => (isShell(tool) ? `run a command${howOf(tool, input)}` : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : tool === RING_GO_ON ? 'go on writing to other chats' : tool === MORE_AGENTS ? 'start more agents' : `use ${tool}`);
 // What the two buttons under it say.
 export const answersTo = (tool: string): { yes: string; no: string } => (tool === GO_ON || tool === RING_GO_ON ? { yes: 'Go on', no: 'No more messages' } : tool === MORE_AGENTS ? { yes: 'Go on', no: 'No more agents' } : { yes: 'Allow', no: 'Deny' });
 export const askedTo = (tool: string, input: unknown): string =>
-  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${isShell(tool) ? `run${outsideOf(tool, input) && `${outsideOf(tool, input)}:`}` : `use ${tool}:`} ${inputText(tool, input)}`;
+  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${isShell(tool) ? `run${howOf(tool, input) && `${howOf(tool, input)}:`}` : `use ${tool}:`} ${inputText(tool, input)}`;
 
 // The file that a request wants to change. Null also when the app does not know every field of it: then no name stands for it.
 export const fileOf = (tool: string, input: unknown): string | null => readRequest(tool, input).file;
@@ -210,7 +210,9 @@ export function underIt(tool: string, input: unknown): string[] {
 // with all the others, as inputText gives them.
 export function asksToo(tool: string, input: unknown): string[] {
   const i = (input ?? {}) as Record<string, unknown>;
-  if (leavesSandbox(tool, input)) return ['Runs outside the sandbox'];
+  // Of both CLIs such a command can outlast the turn. How long, only they know.
+  const runs = [...(leavesSandbox(tool, input) ? ['Runs outside the sandbox'] : []), ...(goesOn(tool, input) ? ['Can go on in the background after this turn'] : [])];
+  if (runs.length) return runs;
   if (replacesFile(tool, input)) return ['Replaces the file if it is there'];
   const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
   return changesFile(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];

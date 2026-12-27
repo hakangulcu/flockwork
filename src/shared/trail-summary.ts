@@ -14,6 +14,11 @@ type Work<T> = Generator<undefined, T>;
 type Check = TrailSummary['checks'][number];
 type Problem = TrailSummary['problems'][number];
 
+// Where a call of Claude itself stands in its chat, and its answer: not of an agent, nor of another CLI, which may do two at once.
+export interface Line {
+  seq: number;
+  answer: number | null;
+}
 export interface Command {
   chatId: Id;
   by: Id | 'user';
@@ -26,6 +31,7 @@ export interface Command {
   end: { ms: number; ok: boolean; text: string; behind: boolean } | null;
   live: boolean;
   step: string;
+  line?: Line;
   own?: boolean; // it only started a chat, whose own steps count, or only looked: a failure of it is no news
 }
 interface Ran extends Command {
@@ -82,7 +88,7 @@ export class Facts {
   readonly homes = new Map<Id, string | null>(); // where a chat worked then, when that is not where it works now; null: not known
   private readonly ran: Ran[] = [];
   private readonly tries: Tried[] = [];
-  private readonly edits: { path: string; ms: number; added: number; removed: number; step: string }[] = [];
+  private readonly edits: { path: string; ms: number; added: number; removed: number; step: string; chatId: Id; line?: Line }[] = [];
   private readonly decided: TrailSummary['decisions'] = [];
   private readonly gone = new Map<Id, number[]>(); // where a chat went to another worktree
   private readonly turns = new Map<Id, number[]>(); // where a turn begins: the shell may be a new one there
@@ -110,8 +116,8 @@ export class Facts {
   try(t: Tried): void {
     if (this.counts(t.chatId, t.ms)) this.tries.push(t);
   }
-  edit(chatId: Id, path: string, ms: number, diffs: readonly FileDiff[], step: string): void {
-    if (this.counts(chatId, ms)) this.edits.push({ path, ms, ...linesOf(diffs), step });
+  edit(chatId: Id, path: string, ms: number, diffs: readonly FileDiff[], step: string, line?: Line): void {
+    if (this.counts(chatId, ms)) this.edits.push({ path, ms, ...linesOf(diffs), step, chatId, ...(line ? { line } : {}) });
   }
   decide(d: TrailSummary['decisions'][number]): void {
     if (this.counts(d.chatId, Date.parse(d.at))) this.decided.push(d);
@@ -138,6 +144,15 @@ export class Facts {
   // Is what this chat did then work for the task that the trail is of?
   counts(chatId: Id, ms: number): boolean {
     return this.times.get(chatId)?.some((t) => isDuring(t, ms)) ?? true;
+  }
+
+  // Was it done before this command began, although its answer was written down after that? Claude writes down all calls of one
+  // message, then does them one after the other. Its next message waits for all answers: so a call that had none yet when the
+  // command was called stood before it in the same message.
+  private doneBefore({ chatId, line }: { chatId: Id; line?: Line }, r: Ran): boolean {
+    const test = r.line;
+    if (!line?.answer || !test || chatId !== r.chatId || line.seq > test.seq || (test.answer !== null && line.answer > test.answer)) return false;
+    return !this.turns.get(chatId)?.some((seq) => seq > line.seq && seq < test.seq);
   }
 
   /* ---------- where a command ran ---------- */
@@ -293,12 +308,12 @@ export class Facts {
     const checks = [...last.values()];
     const since = Math.min(...checks.map((c) => c.ms));
     const others = checks.length && this.work.length ? yield* this.others(near(this.work), since, ranges) : { edits: [], commands: [], all: true };
-    const edits = [...own.map((f) => ({ path: plainPath(f.path), ms: f.ms })), ...others.edits];
+    const edits = groupBy([...this.edits.map((e) => ({ ...e, path: plainPath(e.path) })).filter((e) => !files.get(e.path)!.away), ...others.edits.map((e) => ({ ...e, chatId: '' }))], (e) => e.path);
     const may = [...this.ran.filter((r) => !r.own && this.here(r, null) && (r.reading.steps.some((s) => s.changes) || (r.end && HOOKED.test(r.end.text)))).map((r) => ({ ms: Math.max(r.ms, r.end?.ms ?? 0), run: r as Ran | null })), ...others.commands.map((ms) => ({ ms, run: null }))];
     for (const [n, c] of checks.entries()) {
       if (n % 20 === 0) yield;
-      c.after.files = new Set(edits.filter((e) => e.ms > c.ms).map((e) => e.path)).size;
-      c.after.commands = may.filter((m) => (m.run === c.run ? c.run.reading.steps.some((s, i) => i > c.nth && s.changes) : m.ms > c.ms)).length;
+      c.after.files = [...edits.values()].filter((of) => of.some((e) => e.ms > c.ms && !this.doneBefore(e, c.run))).length;
+      c.after.commands = may.filter((m) => (m.run === c.run ? c.run.reading.steps.some((s, i) => i > c.nth && s.changes) : m.ms > c.ms && !(m.run && !goesOn(m.run) && this.doneBefore(m.run, c.run)))).length;
       if (!others.all) c.after.more = true;
     }
     for (const c of checks) {
@@ -465,6 +480,8 @@ function groupBy<T, K>(list: readonly T[], key: (x: T) => K): Map<K, T[]> {
   }
   return out;
 }
+// Can something that it started still be at work after its answer?
+const goesOn = (r: Ran): boolean => !r.end || r.end.behind || r.reading.loose || r.reading.steps.some((s) => s.part.after === '&');
 const listed = <T>(list: readonly T[], is: (x: T) => boolean): T[] => list.filter(is).slice(0, LISTED);
 const covered = (ranges: readonly [number, number][], from: number, to: number): boolean => to < from || ranges.some(([a, b]) => a <= from && b >= to);
 // The stretches of from..to that no range holds.

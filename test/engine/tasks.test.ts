@@ -609,7 +609,9 @@ describe("a task's branch on its way into the base", () => {
     });
     await h.cmd({ type: 'ask_coder', taskId: t.id, job: 'commit' });
     await h.waitFor(() => prompts.length && ['idle', 'finished_unread'].includes(h.chat('Coder').state), 'the stopped coder committed');
-    expect(prompts[0]).toContain(`Commit everything that belongs to it on branch task/local in ${t.worktreePath}`);
+    // Its own work that lies elsewhere comes along; that of another task never does.
+    expect(prompts[0]).toContain(`Commit what belongs to this task and is not committed yet on branch task/local in ${t.worktreePath}`);
+    expect(prompts[0]).toMatch(/If you wrote a part of it yourself on another branch or in another worktree, bring that part here too, and nothing else from there\. Never take over the branch or commits of another task.*not sure.*leave it where it is and tell me where it lies/);
     h.scripts.set('Coder', (p) => (prompts.push(p), 'there was nothing to do'));
     for (const job of ['merge', 'pull'] as const) {
       const before = prompts.length;

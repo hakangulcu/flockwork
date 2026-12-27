@@ -39,6 +39,7 @@ describe('what he wanted with a task', () => {
   const back = (kind: UnheardFinding['kind'], agent?: string) => backWords({ kind, text: 'Two people can refund it twice.', by: { chatId: 'x', agent } } as UnheardFinding, 'coder', 'Lead');
   const APPS = [
     `I want to bring this task's work into main. Commit everything that belongs to it ${HERE}, also work that is on another branch`,
+    `I want to bring this task's work into main. Commit what belongs to this task and is not committed yet ${HERE}, and leave nothing of it uncommitted there.`,
     `origin/main went on since this task started. Merge it ${HERE} (git fetch, then git merge origin/main): resolve every conflict`,
     `A merge of main is unfinished ${HERE}. Finish it: resolve every conflict`,
     `task/gift-cards has commits on the remote that are not here. Fetch them and merge them ${HERE} (no rebase, no force)`,
@@ -158,7 +159,7 @@ describe('the foot', () => {
     expect(foot(mix(two), { failed: (id) => (id === 'dark' ? 'npm test failed' : ''), unheard: (id) => (id === 'dark' ? 1 : 0), comments: (id) => (id === 'cart' ? 2 : 0) })).toEqual([
       'These 2 fit together with main', 'Dark mode: npm test failed. / Dark mode: 1 thing that you may not have heard. / Small cart: your 2 comments are not sent.', 'Git found no conflict. Whether it works is for you to see.', 'Merge 2 into main', true,
     ]);
-    expect(foot(mix(two, { ran: false }))[2]).toBe('Git found no conflict. shop never started with these 2 together.');
+    expect(foot(mix(two, { ran: false }))[2]).toBe('Git found no conflict. The app has not seen shop run with these 2 together.'); // also right after it fell over
     const confirm = { file: 'package.json', was: 'vite', runs: 'seed && vite', unclear: false };
     expect(foot(mix(two, { ran: false, run: { ...OFF, confirm } }))[2]).toBe('Git found no conflict. npm run dev runs something else with these 2.');
   });
@@ -333,6 +334,12 @@ describe('how the product starts', () => {
     expect(first).not.toContain('Nothing runs');
     expect(text(shown({ run, setup: setup('running') }, 'npm ci'))).toMatch(/Your setup command npm ci runs, since/);
     expect(text(shown({ run, setup: setup('failed') }, 'npm ci'))).toMatch(/The setup failed , at .*npm ci .*The next switch runs it again\. npm error ERESOLVE/);
+  });
+
+  it('has all that it wrote behind a link, also after it ended, when it wrote something', () => {
+    const ended = (last: string) => shown({ run: { ...OFF, is: 'ended', at: AT, code: 1, last } });
+    expect(ended('Error: no price list')).toMatch(/aria-expanded="false">Output<.*Error: no price list/);
+    expect(ended('')).not.toContain('Output');
   });
 
   it('can be stopped while it only waits for the setup, and an address that is not of this Mac is no way', () => {

@@ -14,7 +14,7 @@ interface Tool {
   command?: string; // the field that runs
   folder?: string; // where
   unboxed?: string; // the flag that takes it out of the CLI's sandbox: said beside every Allow (leavesSandbox)
-  behind?: string; // the flag that lets it go on after the call, and after the turn
+  behind?: string; // the flag that lets it go on after the call, and after the turn: said beside every Allow (goesOn)
   file?: string; // the file that it changes
   writes?: string; // all that the file holds then
   replaces?: string; // the flag that lets it write over a file that is there: said beside every Allow (replacesFile)
@@ -63,7 +63,11 @@ export const folderIn = (tool: string, input: unknown): string | null => textIn(
 // Also when the flag holds something else than yes or no: then the whole input shows too.
 export const leavesSandbox = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'unboxed');
 export const replacesFile = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'replaces');
-export const goesOn = (tool: string, input: unknown): boolean => flagIn(tool, input, 'behind') === true;
+export const goesOn = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'behind');
+// How a command runs that it does not show itself, for every short line that names it. In front of it, so that a cut end cannot
+// hide it. '': as any other.
+export const howItRuns = (tool: string, input: unknown): string =>
+  [...(leavesSandbox(tool, input) ? ['outside the sandbox'] : []), ...(goesOn(tool, input) ? ['in the background'] : [])].join(' and ');
 export const isShell = (tool: string): boolean => !!TOOLS.get(tool)?.command;
 export const changesFile = (tool: string): boolean => !!TOOLS.get(tool)?.file;
 

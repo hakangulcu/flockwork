@@ -367,8 +367,9 @@ export interface LoneUsage {
   cached: number | null; // read from the cache
   costUsd: number | null;
 }
-// why: 'cli': it does not know one of the switches, and asked no model. limit: the account or this model there is used up.
-export type LoneAnswer = { text: string; usage: LoneUsage } | { why: 'cli' | 'limit' | 'failed'; resetsAt?: string | null; usage?: LoneUsage };
+// why: 'cli': it does not know one of the switches, and asked no model. limit: the account or this model there is used up. refused: the
+// model would not read it: that is its answer.
+export type LoneAnswer = { text: string; usage: LoneUsage } | { why: 'cli' | 'limit' | 'refused' | 'failed'; resetsAt?: string | null; usage?: LoneUsage };
 
 export interface Adapter {
   readonly provider: Provider;

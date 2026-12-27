@@ -229,6 +229,10 @@ describe('what was wanted and what came of it, at the top of a task', () => {
     expect(now).toBe(true);
   });
 
+  it('says no time when the work took less than a second', () => {
+    expect(page([1, 'user', 'Sell gift cards.', 1.005, 'They are for sale already.']).came).toBe('What came out They are for sale already.');
+  });
+
   it('is what the first of two that build both answers is for, on the page of the second too, with its own result', () => {
     const { asked, came } = drawn([[1, 'user', MERGE, 2, 'Merged.'], [3, 'lead', 'Sell gift cards.', 5, 'Dialog or side panel?'], [20, 'user', 'Make the dialog wider.', 22, 'It is wider.']], 6);
     expect(asked).toBe(`Shop lead asked, ${clock(time(3))} Sell gift cards. At ${clock(time(6))} you let both be built. This one got the answer “Side panel”.`);

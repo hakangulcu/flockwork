@@ -1399,6 +1399,9 @@ describe('claude adapter', () => {
     expect(old.answer).toEqual({ why: 'cli' });
     expect(old.records.filter((r) => r.kind === 'start')).toHaveLength(1);
     expect((await ask({ fails: "You've hit your session limit · resets 7pm (Europe/Brussels)" })).answer).toMatchObject({ why: 'limit', resetsAt: expect.any(String), usage: { output: 500 } });
+    // A refusal is an answer, also where the CLI gives it like one.
+    for (const alone of [{ fails: "API Error: Sonnet 5.6's safeguards flagged this session. Try another model." }, { answer: "Sonnet 5.6's safeguards flagged this session." }]) expect((await ask(alone)).answer).toMatchObject({ why: 'refused', usage: { output: 500 } });
+    expect((await ask({ answer: '{"silent": [{"what": "The safeguards flagged a row"}]}' })).answer).toMatchObject({ text: expect.any(String) });
     expect((await ask({ fails: 'API Error: 500' })).answer).toMatchObject({ why: 'failed' });
     const slow = await ask({ waits: true }, { timeoutMs: 1_500 });
     expect(slow.answer).toEqual({ why: 'failed' });

@@ -39,9 +39,10 @@ import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
 import { countOf } from './counts';
-import { readyTasks, type Merges } from './home';
+import { readyTasks } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
+import { useAllMerges } from './state/merges';
 import { InFront } from './state/looks';
 import { preview } from './markdown';
 import { askBefore, inTurn, passedOn, type Asked, type TrustAsk } from './trust';
@@ -135,7 +136,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [logOpen, setLogOpen] = useShown('log:open');
   const [treeOpen, setTreeOpen] = useShown(NEXT ? 'tree:next' : 'tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
-  const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
+  const [merges, onMerges] = useAllMerges(); // what git said while Home or a map showed
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit' | 'undo'; seq: number } | null>(null);
   const nextMap = useRef<MapHandle>(null);
   const filterRef = useRef<HTMLInputElement>(null);
@@ -1715,7 +1716,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             conn={conn}
             since={since}
             shows={page === 'map'}
-            onMerges={setMerges}
+            onMerges={onMerges}
             onUndoable={sayUndoable}
           />
         </Suspense>
@@ -1855,7 +1856,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onMap={goMap}
                   onAll={() => go('all')}
                   onAct={onHome}
-                  onMerges={setMerges}
+                  onMerges={onMerges}
                   starting={startingTasks}
                 >
                   {engineNote && offbar}
@@ -1864,7 +1865,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               </Suspense>
             )}
             {page === 'home' && !NEXT && (
-              <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
+              <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={onMerges}>
                 {offbar}
                 {toastBox}
               </Home>

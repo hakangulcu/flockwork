@@ -67,6 +67,7 @@ const WHY: Record<Exclude<UnheardWhy | UnheardDoneWhy, Said>, string> = {
   night: 'Night mode is on',
   big: 'what the chat told you is too long for it',
   cli: 'Claude Code on this Mac does not have a switch that the question needs',
+  refused: 'the model would not read it',
   unreadable: 'the answer could not be read',
   failed: 'the question failed',
   walls: 'a chat of the task is on an account that you keep separate',

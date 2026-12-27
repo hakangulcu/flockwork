@@ -223,7 +223,9 @@ import { SameWorkWatch } from './overlap.js';
 import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
+import { ownSecrets } from './hide.js';
 import { UnheardLook } from './unheard.js';
+import { readChange } from './unheard-change.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -1244,7 +1246,11 @@ export class Engine {
         account: (id) => this.accounts.get(id ?? ''),
         sees: (accountId, chat) => !this.wallBetween(accountId, chat),
         rests: (task) => this.isAtRest(task),
-        ready: async (task) => ['ready', 'pushed'].includes((await this.lookAtMerge(task).catch(() => null))?.step ?? ''),
+        ready: async (task) => {
+          const state = await this.lookAtMerge(task).catch(() => null);
+          return state && ['ready', 'pushed'].includes(state.step) ? state.at : null;
+        },
+        change: (task, at, signal) => readChange(this.branchOf(task).repoPath, at.base, at.head, ownSecrets(), signal),
         night: () => this.night.on,
         forbidden: () => this.policy.noComparing,
         refuses: (task, account, model) => {
@@ -1259,7 +1265,7 @@ export class Engine {
         pullWords: async (taskId) => (await this.pulls?.wordsOf(taskId)) ?? null,
         ask: async (account, question, signal) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal })) ?? { why: 'cli' },
         outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
-        used: (task, accountId, usage) => this.tally.own('reports compared', task.id, accountId, usage),
+        used: (what, task, accountId, usage) => this.tally.own(what, task.id, accountId, usage),
         save: (task) => this.saveTask(task),
         emit: (event) => this.emit(event),
         log: (line) => this.log(line),
@@ -8318,7 +8324,7 @@ export class Engine {
     const src = this.lookSource();
     const waitsFor = lookersOf(task, src);
     this.tellLookers(task, waitsFor); // so that their end is news too, however soon it comes
-    if (!waitsFor.length) this.unheard.soon(task.id); // also when nothing but a commit made it so
+    if (!waitsFor.length) this.unheard.soon(task.id, state.at.head); // also when nothing but a commit made it so
     return { ...state, step: waitsFor.length ? 'waits' : 'ready', waitsFor, looked: lookedOf(task, src, waitsFor) };
   }
 
@@ -8678,7 +8684,12 @@ export class Engine {
     const here = `on branch ${branch} in ${worktreePath}`;
     const end = `Then tell me in a sentence what you did. Do not change ${task.baseBranch} itself and do not push: I do that from the task's panel.`;
     const text = {
-      commit: `I want to bring this task's work into ${task.baseBranch}. Commit everything that belongs to it ${here}, also work that is on another branch or in another worktree, and leave nothing uncommitted there. ${end}`,
+      // Its code can lie on another branch or in a worktree that it made (mergeState says so). With only that said, chats took in the commits of related tasks.
+      commit:
+        `I want to bring this task's work into ${task.baseBranch}. Commit what belongs to this task and is not committed yet ${here}, and leave nothing of it uncommitted there. ` +
+        `If you wrote a part of it yourself on another branch or in another worktree, bring that part here too, and nothing else from there. ` +
+        `Never take over the branch or commits of another task, also when its work is related or yours needs it. ` +
+        `When you are not sure that something belongs to this task, leave it where it is and tell me where it lies. ${end}`,
       merge:
         `${unfinished ? `A merge of ${base} is unfinished ${here}. Finish it` : `${base} went on since this task started. Merge it ${here} (${way === 'push' ? 'git fetch, then ' : ''}git merge ${base})`}: ` +
         `resolve every conflict so that both sides keep working, run the tests, and commit the merge. ${end}`,

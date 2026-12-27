@@ -502,7 +502,7 @@ export interface UnheardFinding {
 // changed and the commands that ran, beside the reports and what he was told. The same holds as above: it is a judgement, it can miss
 // things, and an empty answer is no "nothing was left out". It counts as one look a day together with the other question.
 export interface UnheardDone {
-  // asking: the model reads. looked: `answer` counts. not: the change was not looked at as it is now, or the model gave no answer: `why`.
+  // asking: the model reads, and looks once more at what it found (DoneFinding.quiet). looked: `answer` counts. not: the change was not looked at as it is now, or the model gave no answer: `why`.
   // While somebody works on the task this stays as it was, but for `toldSince`.
   state: 'asking' | 'looked' | 'not';
   at: IsoTime; // since when
@@ -525,6 +525,7 @@ export interface DoneAnswer {
   model: string; // "Sonnet"
   commit: string; // the last one of the change that it read
   letters: { read: number; of: number }; // of the change: it read all of it when both are the same, else say so
+  commands: { read: number; of: number }; // of those that ran and do more than read, how many it got. It read all that was done only when both of both are the same
   findings: DoneFinding[]; // none, one or two, the most important first
 }
 
@@ -539,6 +540,10 @@ export interface DoneFinding {
   // command that ran, or what it printed: the line of the chat that has it. agent: the name of the one that ran it.
   place: { file: string; line: number | null; gone: boolean } | { chatId: Id; seq: number; agent?: string };
   at: IsoTime; // when that command ran; of a line in the change, when it was looked at
+  // Missing: it is loud. Only such ones count: beside Merge, above Keep, in Switches and on the map. The app drops none: a second look of the
+  // model found of this one that he was told, or that he would not mind, so it stands only in the task, with that look's reason. why: a
+  // sentence of the MODEL. told, asked: words that he was told, or wrote himself, as the app found them there.
+  quiet?: { why: string; told?: string; asked?: string };
   // What he did with it, as in UnheardFinding. back, asked: he sent a message that holds the model's sentence. The app marks that message:
   // they are the words of a model that read the change, not his and not an agent's.
   did?: UnheardFinding['did'];

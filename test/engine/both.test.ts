@@ -1,3 +1,4 @@
+import { SYSTEM } from '../../src/engine/unheard-ways.js';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -265,7 +266,7 @@ describe('the copy may do no more than the chat that asked', () => {
   it('brings no reports along that Unheard would ask about once more', async () => {
     await asked({ unheardMs: 20 });
     let questions = 0;
-    h.claude.askAlone = async () => (questions++, { why: 'failed' });
+    h.claude.askAlone = async (_a, q) => (q.system === SYSTEM && questions++, { why: 'failed' });
     const emit = (item: TranscriptItem) => h.proc('Coder').emit({ type: 'item', item });
     emit({ type: 'subagent', callId: 'a1', agentId: 'a1', status: 'started', description: 'Read the header' });
     emit({ type: 'subagent', callId: 'a1', agentId: 'a1', status: 'done', description: '', text: 'A refund can run twice when two people press at once.' });
