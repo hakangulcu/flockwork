@@ -56,9 +56,10 @@ describe('what of the answer about the change counts', () => {
   const line = (t: string, seq: number, changed = true) => ({ text: t, place: { file: 'members.js', line: seq, gone: false }, changed, index: seq });
   const command = { text: 'node migrate.js --drop note', place: { chatId: 'Coder', seq: 9 }, changed: true, at: at(4), index: 0 };
   const change = { text: '', lines: [line('const { note, ...rest } = member;', 3, false), line('  const { note, ...rest } = member;', 7), line('}', 8)], read: 1, of: 1 };
-  const ran = { text: '', lines: [command], read: 1, of: 1 };
+  const printed = { ...command, text: 'customers: 40, written: 0', index: 1 };
+  const ran = { text: '', lines: [command, printed], read: 1, of: 1 };
   const parts = { asked: 'Keep **all** fields of a member.', told: 'Hazır. Not alanını çıkardım.' };
-  const read = (...silent: object[]) => doneIn(JSON.stringify({ silent }), { change, ran }, parts, at(9))!;
+  const read = (...silent: object[]) => doneIn(JSON.stringify({ silent }), { change, ran }, at(9))!;
   const found = (...silent: object[]) => read(...silent).found.map((f) => f.finding);
   const one = { kind: 'left out', what: 'The note\nof each member is dropped.', line: 'const { note, ...rest } = member;', against: 'Keep all fields' };
 
@@ -66,12 +67,15 @@ describe('what of the answer about the change counts', () => {
     const said = { kind: 'left out', what: 'The note of each member is dropped.' };
     expect(found(one)).toEqual([{ ...said, line: one.line, place: { file: 'members.js', line: 7, gone: false }, at: at(9) }]); // what changed goes before what stands around it
     expect(found({ ...one, line: '$ node migrate.js' })).toEqual([{ ...said, line: command.text, place: command.place, at: at(4) }]);
-    for (const x of [{ line: 'delete member.note;' }, { line: '}' }, { line: null }, { against: 'He wants all notes.' }, { against: null }, { kind: 'risk' }, { what: ' ' }]) expect(found({ ...one, ...x }), JSON.stringify(x)).toEqual([]);
+    for (const x of [{ line: 'delete member.note;' }, { line: '}' }, { line: null }, { kind: 'risk' }, { what: ' ' }]) expect(found({ ...one, ...x }), JSON.stringify(x)).toEqual([]);
+    // The line is the proof. What it goes against is only the model's reason: one word that he was told, words that stand nowhere, or none.
+    const lost = { against: 'done', kind: 'left out', line: printed.text, what: 'None of the 40 customers were written.' };
+    for (const x of [{}, { against: 'He wants all of them.' }, { against: null }]) expect(read({ ...lost, ...x }), JSON.stringify(x)).toMatchObject({ found: [{ finding: { what: lost.what, line: printed.text, place: command.place } }], unplaced: 0 });
     // It says how many it threw away.
     const nowhere = { ...one, line: 'delete member.note;' };
     const counts = [[], [one], [one, nowhere], [nowhere], [one, one], [{ ...one, kind: 'risk' }]].map((x) => [read(...x).found.length, read(...x).unplaced]);
     expect(counts).toEqual([[0, 0], [1, 0], [1, 1], [0, 1], [1, 1], [0, 1]]);
-    expect([doneIn('It is fine.', { change, ran }, parts, at(9)), found()]).toEqual([null, []]);
+    expect([doneIn('It is fine.', { change, ran }, at(9)), found()]).toEqual([null, []]);
   });
 
   it('makes a finding quiet only for words that do tell him, or when he would not mind; in doubt it is loud', () => {
@@ -187,7 +191,15 @@ describe('in the engine', () => {
     await h.cmd({ type: 'send', chatId: h.chat(lead).id, text: 'Build it' });
   };
   const until = (state: Unheard['state'], why?: string) => h.waitFor(() => unheard()?.state === state && unheard()?.why === why, `${state} ${why ?? ''}`);
-  const quiet = () => new Promise((r) => setTimeout(r, 400)); // some looks of the app
+  // Some looks of the app, and then two rounds to their end: on a busy Mac they take longer.
+  const quiet = async () => {
+    await new Promise((r) => setTimeout(r, 400));
+    const look = h.engine['unheard'];
+    for (let i = 0; i < 2; i++) {
+      await h.waitFor(() => look['busy'] || (!look['timer'] && !look['due'].size), 'a look');
+      await look['busy'];
+    }
+  };
   const team = async (accounts = { lead: 'Claude Work', coder: 'Claude Work' }) => {
     taskId = (await h.setup({}, { task: true })).taskId!;
     await open('Lead', {}, accounts.lead);
@@ -919,6 +931,41 @@ describe('in the engine', () => {
       await h.cmd({ type: 'get_merge', taskId });
       await h.waitFor(() => looks.length === 2 && done()!.state === 'looked', 'the second look');
       expect([done()!.answer!.findings, checks.length]).toEqual([[], 1]);
+    });
+
+    it('hides a password that is named once wherever it stands in either question, and leaves the words of code', async () => {
+      const PASS = 'Zimt-Stern-2291!';
+      finds = () => silent();
+      taskId = (await h.setup({}, { task: true })).taskId!;
+      await open('Lead');
+      await open('Coder', { parentId: h.chat('Lead').id, coder: true });
+      h.scripts.set('Coder', (_p, ctx) => {
+        ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: 'node till.js' }, subagentOf: null } });
+        ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 'c', ok: true, text: `connecting to db as till with ${PASS}` } });
+        commit('till.js', `const till = { user: 'till', password: '${PASS}' };\nconst next = { password: userPassword };\n${LINE}\nsave(userPassword);\n`);
+        return `${WARNS} It logs in with ${PASS} now.`;
+      });
+      h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
+        if (p.startsWith('Keep')) await ctx.call('ask', { chat: 'Coder', message: `Use ${PASS} there.` });
+        ctx.emit(text(`The till uses ${PASS}.`));
+        return 'ok';
+      });
+      await hears(`Keep all fields. The password for it is ${PASS} as in the README`, 'Lead');
+      await until('looked');
+      await h.waitFor(() => unheard()!.state === 'answered', 'the other answer');
+      expect([questions.length, looks.length, checks.length]).toEqual([1, 1, 1]);
+      for (const q of [...questions, ...looks, ...checks]) expect(q.text).not.toContain('2291');
+      expect(part(looks[0]!, 'WHAT THE USER ASKED FOR')).toContain('The password for it is [secret] as in the README');
+      expect(part(looks[0]!, 'COMMANDS THAT RAN')).toContain('connecting to db as till with [secret]');
+      expect(part(looks[0]!, 'WHAT CHANGED')).toContain('save(userPassword);');
+      expect(questions[0]!.text).toContain('It logs in with [secret] now.');
+      // The same when there is only the first question to ask: nothing but the change names it.
+      const n = questions.length;
+      h.scripts.set('Coder', () => `${WARNS} It still logs in with ${PASS}.`);
+      await hears('Keep going.', 'Lead');
+      await h.waitFor(() => questions.length > n, 'the first question alone');
+      expect(looks).toHaveLength(1);
+      expect(questions.at(-1)!.text).not.toContain('2291');
     });
 
     it('gives the words that tell him, and the orders that he did not read, each in its own part', async () => {

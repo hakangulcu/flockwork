@@ -57,6 +57,9 @@ function valueAt(text: string, at: number, line: boolean, quote = ''): Span {
   return { from: at, to: Math.min(to, text.length) };
 }
 
+// While secretsIn reads: gets each value that is found by its name.
+let caught: ((value: string, quoted: boolean, behind?: string) => void) | null = null;
+
 // Goes over the text once. find: where a value may begin; what: the value behind it, or null: none is there.
 function replaced(text: string, find: RegExp, sign: string, what: (m: RegExpExecArray, last: number) => Span | number | null): string {
   let out = '';
@@ -66,6 +69,7 @@ function replaced(text: string, find: RegExp, sign: string, what: (m: RegExpExec
     const v = what(m, last);
     if (typeof v === 'number') find.lastIndex = Math.max(v, m.index + 1); // nothing here: go on from there
     else if (v && v.to > v.from && v.from >= last) {
+      caught?.(text.slice(v.from, v.to), /["'`]/.test(text[v.from - 1] ?? ''), text.slice(Math.max(0, m.index - 12), m.index + m[0].length));
       out += text.slice(last, v.from) + sign;
       last = v.to;
       find.lastIndex = Math.max(v.to, m.index + 1);
@@ -162,7 +166,11 @@ function tables(text: string): string {
       const isHead = isRule(rows[n + 1]);
       // A line of a shell has these signs too: there a name is one word at most.
       const from = says[0] ? (names[0] && !/\s/.test(says[0]) ? 0 : -1) : names.indexOf(true);
-      const out = parts.map((p, i) => (says[i] && (secret[i] || (from >= 0 && i > from && (!isHead || /[\d!@#$%^&*+=]/.test(says[i]!)))) ? ` ${SECRET} ` : p));
+      const out = parts.map((p, i) => {
+        if (!says[i] || !(secret[i] || (from >= 0 && i > from && (!isHead || /[\d!@#$%^&*+=]/.test(says[i]!))))) return p;
+        caught?.(says[i]!, false);
+        return ` ${SECRET} `;
+      });
       if (isHead) secret = names;
       return out.join('');
     })
@@ -237,7 +245,10 @@ const COMMANDS: [RegExp, RegExp][] = [
   [/(?<![\w-])(?:machine|login)\s{1,20}\S{1,200}\s[^\n]{0,2000}/g, new RegExp(`(\\s(?:password|account)\\s{1,20})${ARG}`, 'g')],
   [/^[ \t]{0,20}(?:password|account)[ \t]{1,20}\S[^\n]{0,2000}/gm, /((?:password|account)[ \t]{1,20})[^\n]{1,2000}/g],
 ];
-const commands = (text: string): string => COMMANDS.reduce((t, [where, what]) => t.replace(where, (part) => part.replace(what, `$1${SECRET}`)), text);
+const commands = (text: string): string => COMMANDS.reduce((t, [where, what]) => t.replace(where, (part) => part.replace(what, (all: string, name: string) => {
+  for (const word of all.slice(name.length).split(/\s+/)) caught?.(word, false);
+  return name + SECRET;
+})), text);
 
 /* ---------- by their own form ---------- */
 
@@ -272,6 +283,65 @@ const addresses = (text: string): string =>
 // The values of this process's own environment that are named like a secret: a chat may have printed one.
 export const ownSecrets = (): string[] =>
   Object.entries(process.env).flatMap(([k, v]) => (v && v.length >= 8 && /key|token|secret|pass|pwd|credential|auth/i.test(k) && !/^[/~]/.test(v) ? [v] : []));
+
+/* ---------- the same value in other places ---------- */
+
+const PIECE = { most: 32_000, over: 500 }; // letters read at once, and how many of these once more when a line had to be cut
+
+// Is it a secret and not a word, or a name of code? `token: string` and `password: userPassword` would else blot out half a change.
+function isValue(v: string, quoted: boolean): boolean {
+  if (v.length < 8 || v.length > 500 || v.includes('\n') || !/\p{L}/u.test(v)) return false;
+  if (/\$\{|^\$|^<|^\[(?:secret|value)\]|^[/~.]|^[a-z][\w+.-]*:\/\/|^[\w@./-]+\.[a-z]{2,5}$/i.test(v)) return false; // a variable, a path, an address, a file
+  if (!quoted && (/[(){}[\]<>;,|`"'\\]/.test(v) || /^[\w$]+(?:\??\.[\w$]+)+$/.test(v) || (/^[\p{L}_$][\p{L}\d_$]*$/u.test(v) && v.search(TERM) >= 0))) return false; // code
+  const digits = v.replace(/\D/g, '').length;
+  if (/[^\p{L}\d\s_./:$,'-]/u.test(v)) return true;
+  // row-item-12
+  return digits > 2 || (digits > 0 && !/^(?:[a-z]+\d*|[A-Z]+\d*|\d+)(?:[-_./:](?:[a-z]+\d*|[A-Z]+\d*|\d+))+$/.test(v));
+}
+
+// Adds to `known` the values in this text that `hide` knows by the name in front of them, so that it hides them also where nothing announces
+// them. A long text is read in pieces: `pause` lets others work in between.
+export async function secretsIn(text: string, known: Set<string>, pause: () => Promise<void> | void): Promise<void> {
+  const add = (value: string, quoted: boolean) => {
+    if (!isValue(value, quoted)) return;
+    known.add(value);
+    // The sign at its end may be that of the sentence.
+    const bare = value.replace(/[!?]$/, '');
+    if (!quoted && isValue(bare, false)) known.add(bare);
+  };
+  const words = (value: string) => {
+    for (const w of value.split(/[\s;,]+/)) add(w.replace(/^[^=\s"']{1,80}=(?=.)/, '').replace(/^["']+|["'.]+$/g, ''), false);
+  };
+  for (let from = 0; from < text.length; await pause()) {
+    let to = Math.min(text.length, from + PIECE.most);
+    const line = to < text.length ? text.lastIndexOf('\n', to) : to;
+    const whole = line > from;
+    if (whole) to = line + (to < text.length ? 1 : 0);
+    const piece = text.slice(from, to);
+    from = whole || to === text.length ? to : to - PIECE.over;
+    // Each by itself on the text as it stands: what one hides, the next would not see.
+    try {
+      caught = (value, quoted, behind = '') => {
+        // `key` alone names all kinds of things.
+        if (/(?:^|[^\p{L}])keys?$/iu.test(behind) && !/(?:api|secret|private|access|master|crypt\w*|sign\w*)[-_ ]?keys?$/i.test(behind) && !/[!@#%^&*+=~]/.test(value)) return;
+        add(quoted ? value : value.trim().split(/\s+/)[0]!.replace(/^["'`]+|["'`,;:.)]+$/g, ''), quoted);
+      };
+      named(piece);
+      pairs(piece);
+      caught = (value, quoted) => add(value.trim(), quoted);
+      tables(piece);
+      caught = words;
+      headers(piece);
+      commands(piece);
+      caught = (value) => add(value.slice(value.indexOf(':') + 1), true); // user:password
+      addresses(piece);
+    } finally {
+      caught = null;
+    }
+  }
+}
+// The longest first: one can stand in another.
+export const listed = (known: ReadonlySet<string>): string[] => [...known].sort((a, b) => b.length - a.length);
 
 export function hide(text: string, known: readonly string[] = []): string {
   let out = text;

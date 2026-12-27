@@ -37,7 +37,7 @@ it('gives each line of the change its place, and says of what is no text only it
   git('checkout', '-qb', 'later', base);
   put('other.js', 'not his\n');
   const main = commit();
-  const { text, lines, read, of } = (await readChange(repo, main, head, []))!;
+  const { text, lines, read, of } = (await readChange(repo, main, head, new Set()))!;
   const at = (t: string) => lines.filter((l) => l.text === t).map(({ place, changed }) => ({ ...place, changed }));
   expect(at('row 12 of the shop')).toEqual([{ file: 'pay.js', line: 12, gone: true, changed: true }]);
   expect(at('line 12 of the shop')).toEqual([{ file: 'pay.js', line: 11, gone: false, changed: true }]);
@@ -60,7 +60,7 @@ it('cuts a big change so that every file keeps its name, and what went comes fir
   put('big.js', rows(2_000, (i) => `new ${i} of the code`) + rows(4_000).replace('row 3990 of the shop\n', ''));
   put('data.csv', rows(500, (i) => `other ${i}`));
   put('huge.sql', 'x'.repeat(5 * 1024 * 1024));
-  const { text, lines, read, of } = (await readChange(repo, base, commit(), [], undefined, 12_000))!;
+  const { text, lines, read, of } = (await readChange(repo, base, commit(), new Set(), undefined, 12_000))!;
   expect(text.length).toBeLessThan(13_000);
   for (const part of ['+a = 2', '-row 3990 of the shop', '+new 1 of the code', 'lines of this file not shown', '--- FILE data.csv (+500 -500)', '--- FILE huge.sql (+1 -0, too long to be shown) NEW']) expect(text).toContain(part);
   expect(lines.find((l) => l.text === 'row 3990 of the shop')!.place).toMatchObject({ line: 3990, gone: true });
@@ -74,7 +74,7 @@ it('hides keys and environment values, and every line keeps its place', async ()
   const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
   put('.env', `RATE_KEY=${token}\n-----BEGIN PRIVATE KEY-----\n${'QUJD'.repeat(16)}\n${'REVG'.repeat(16)}\n-----END PRIVATE KEY-----\nlast line\n`);
   put('own.js', 'call("my-very-own-word")\n');
-  const { text, lines } = (await readChange(repo, base, commit(), ['my-very-own-word']))!;
+  const { text, lines } = (await readChange(repo, base, commit(), new Set(['my-very-own-word'])))!;
   for (const secret of [token, 'QUJD', 'REVG', 'my-very-own-word']) expect(text).not.toContain(secret);
   expect(lines.find((l) => l.text === 'last line')!.place).toMatchObject({ file: '.env', line: 6 });
 });
@@ -84,9 +84,9 @@ it('reads a very big change in parts, and says when it is too much', async () =>
   const base = commit();
   for (let i = 0; i < 12; i++) put(`part${i}.js`, rows(60_000, (n) => `const value${n} = ${i};`));
   const head = commit();
-  const change = (await readChange(repo, base, head, []))!;
+  const change = (await readChange(repo, base, head, new Set()))!;
   expect(change.of).toBeGreaterThan(15_000_000);
   expect(change.text.length).toBeLessThan(70_000);
   for (let i = 0; i < 2_001; i++) put(`f${i}`, `${i}\n`);
-  expect(await readChange(repo, base, commit(), [])).toBeNull();
+  expect(await readChange(repo, base, commit(), new Set())).toBeNull();
 });

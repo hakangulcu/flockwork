@@ -13,6 +13,8 @@
 //   was told more while a finding of it stands there, as seldom as above. When it found something one more question says which of it
 //   stands beside the merge and which only in the task; never a third. All together count as one look of the day.
 // - On the account whose chat leads the task: that chat got the same reports. One that this account may not see stays out.
+// - No text goes out as it stands. Known forms of secrets are hidden (hide.ts), and a value that has its name in any part of the task's
+//   material is hidden in all of it. One that stands only in plain words, with no such name, is not known as one.
 // - What others wrote is material. Only words that stand in a report are shown, taken from the report.
 // - No chat hears of it. That he was not told is a guess of the model: nothing here says it as a fact.
 import { createHash, randomUUID } from 'node:crypto';
@@ -44,7 +46,7 @@ import type { AgentOf } from '../shared/sayings.js';
 import { flat, holdsQuote, sameQuote, sentQuote } from '../shared/quote.js';
 import { cutTo, whole } from '../shared/text.js';
 import type { LoneAnswer, LoneQuestion, LoneUsage } from './adapters/types.js';
-import { ownSecrets } from './hide.js';
+import { hide, listed, ownSecrets, secretsIn } from './hide.js';
 import { sinceTheUser } from './provenance.js';
 import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { collect, newReports, pauses, reportsChanged, reportsOf, type Said, saysMore, sayings, SayingsIn } from './sayings.js';
@@ -52,7 +54,7 @@ import type { Store } from './store.js';
 import { timesIn } from './trail.js';
 import { TaskNames } from './unheard-about.js';
 import type { Change } from './unheard-change.js';
-import { checkText, commandsOf, doneIn, doneText, type DoneMaterial, inside, type Parts, partsOf, quietIn, ROOM, sameDone, type Whose } from './unheard-done.js';
+import { checkText, commandsIn, doneIn, doneText, type DoneMaterial, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, type Whose } from './unheard-done.js';
 import { DONE_CHECKS, DONE_QUESTIONS, DONE_SYSTEM, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
@@ -236,7 +238,8 @@ export interface UnheardDeps {
   sees(accountId: Id, chat: Chat): boolean;
   rests(task: Task): boolean; // nobody is at it, as far as the engine knows without git
   ready(task: Task): Promise<MergeCommits | null>; // to merge or to push, as the app says it to the user
-  change(task: Task, at: MergeCommits, signal: AbortSignal): Promise<Change | null>; // what it brings; null: too much. Throws when git fails
+  // What it brings; null: too much. Throws when git fails. known: values to hide; those that it names itself come to them.
+  change(task: Task, at: MergeCommits, known: Set<string>, signal: AbortSignal): Promise<Change | null>;
   night(): boolean;
   forbidden(): string | null; // the company's rules switch it off
   refuses(task: Task, account: Account, model: string): string | null; // the rules, for this account and model there
@@ -298,6 +301,8 @@ interface Look {
   material?: DoneMaterial;
   parts?: Parts;
 }
+// What the question about the reports gets, without the secrets.
+type Compared = Pick<Material, 'title'> & Pick<TaskRecord, 'reports' | 'told'> & { pull: { title: string; text: string } | null };
 type Gone = Pick<UnheardFinding, 'text' | 'outside'>;
 type Lead = { chat: Chat; from: IsoTime | null; accountId: Id | null };
 
@@ -538,7 +543,7 @@ export class UnheardLook {
     if (changed && notDone && !sameDoneNot()) this.putDone(task, { ...notDone, state: 'not', at: this.iso() });
     else if (!changed && tried?.got === 'answer' && done?.state === 'not' && done.answer) this.putDone(task, { state: 'looked', at: this.iso() }); // back at the commit that it knows
     const [one, two] = [!compared && !not, changed && !notDone];
-    if (one || two) await this.ask(id, one, two ? at : null);
+    if (one || two) await this.ask(id, one, two, at);
   }
 
   private tried(id: Id): Tried | null {
@@ -764,13 +769,13 @@ export class UnheardLook {
   /* ---------- the question ---------- */
 
   // one: were the user told what the reports say? two: was something done that nobody told him, up to these commits?
-  private async ask(id: Id, one: boolean, two: MergeCommits | null): Promise<void> {
+  private async ask(id: Id, one: boolean, two: boolean, commits: MergeCommits): Promise<void> {
     const { deps } = this;
     const before = this.resting(id);
     if (!before) return;
     const words = one ? await deps.pullWords(id) : null;
     const record = await this.read(before.task, before.lead);
-    const look = two && (await this.lookAt(before.task, before.lead, record, two));
+    const { look, compared } = await this.lookAt(before.task, before.lead, record, commits, two, words);
     const pull = this.isOpenTo(id, before.lead) ? words : null;
     // Reading took a moment: once more, right before it costs something.
     const found = this.resting(id);
@@ -794,7 +799,7 @@ export class UnheardLook {
     const asked = newest([...all, ...told.filter((w) => w.name === null)]);
     const u = task.unheard;
     const base = { ...this.kept(task), leadId: lead.chat.id, asked, newer: newerThan(u, u?.newer, seen.report), toldSince: newerThan(u, u?.toldSince, seen.word), apart: record.apart };
-    const material = one ? materialOf({ title: pull?.title || task.name, reports: all, told, pull: pull?.text ?? null }) : null;
+    const material = one ? materialOf({ title: pull ? compared.pull!.title : compared.title, reports: compared.reports, told: compared.told, pull: pull ? compared.pull!.text : null }) : null;
     // Nothing is spent on these, and only something newer can change them.
     if (one && !material) this.put(task, { ...base, state: 'not', why: 'big', at: this.iso() });
     const did = look && this.whatWas(task, look, seen, tried, again);
@@ -812,7 +817,7 @@ export class UnheardLook {
       deps.store.putSetting(ASKED, JSON.stringify({ day: dayOf(deps.now()), n: this.today + 1 }));
     });
     this.tell();
-    await Promise.all([material && this.compare(task, lead, way, record, material, base), did && this.lookOver(task, lead, way, did)]);
+    await Promise.all([material && this.compare(task, lead, way, { ...record, ...compared }, material, base), did && this.lookOver(task, lead, way, did)]);
   }
 
   // One question to the model. Its `@path` and the like would be taken for a wish of the user's.
@@ -871,40 +876,55 @@ export class UnheardLook {
 
   /* ---------- what was done ---------- */
 
-  // What the question gets: read before anything is spent. A look that could not be made says why.
-  private async lookAt(task: Task, lead: Lead, record: TaskRecord, at: MergeCommits): Promise<Look> {
+  // What the questions get: read before anything is spent. A look that could not be made says why. The model gets no text as it stands: a
+  // secret that has its name in any part of it is hidden in all parts, also for the question about the reports alone.
+  private async lookAt(task: Task, lead: Lead, record: TaskRecord, at: MergeCommits, two: boolean, pull: { title: string; text: string } | null): Promise<{ look: Look | null; compared: Compared }> {
     const { deps } = this;
-    const change = await deps.change(task, at, this.stop.signal).catch((err: unknown) => {
-      if (!this.stop.signal.aborted) deps.log(`reading what "${task.name}" changed failed: ${appError(err)}`);
-      return undefined;
-    });
-    if (!change) return { at, why: change === null ? 'big' : 'failed' };
-    const secrets = ownSecrets();
+    const pause = pauses();
+    const known = new Set(ownSecrets());
     const whose: Whose[] = [...deps.chats()].flatMap((c) => {
       const times = timesIn(c, deps.task).filter((t) => t.id === task.id);
       return times.length ? [{ chatId: c.id, times }] : [];
     });
     if (lead.from && record.mine.size) whose.push({ chatId: lead.chat.id, times: [{ from: lead.from }], agents: record.mine });
-    const ran = await commandsOf(deps.store, whose, secrets);
-    const { said, talk } = record;
+    const { said, talk, reports, words } = record;
     const his = [...said, ...talk.filter((s) => s.named.has(task.id) || !s.named.size)].filter((s) => s.from === 'user' && s.kind === 'order' && s.tool !== 'shell');
     const first = lead.from ? this.source.orderBefore(lead.chat.id, lead.from) : null; // the one that led to this task
+    const asked = [...(first ? [first] : []), ...his].sort((a, b) => a.at.localeCompare(b.at));
     const nameOf = (chatId: Id) => deps.chat(chatId)?.name ?? 'A chat';
     const gave = [...said, ...talk.filter((s) => !!s.to && typeof s.to !== 'string' && !!s.to.agent && record.mine.has(s.to.agent))];
-    const material: DoneMaterial = {
-      title: task.name,
-      asked: [...(first ? [first] : []), ...his].sort((a, b) => a.at.localeCompare(b.at)),
-      orders: gave
-        .flatMap((s) => {
-          const to = s.to && typeof s.to !== 'string' ? s.to : null;
-          return to && typeof s.from !== 'string' && ((s.kind === 'order' && to.agent) || ((s.kind === 'ask' || s.kind === 'tell') && whose.some((w) => w.chatId === to.chatId))) ? [{ at: s.at, to: to.agent ? 'an agent' : nameOf(to.chatId), text: s.text }] : [];
-        })
-        .sort((a, b) => a.at.localeCompare(b.at)),
-      reports: record.reports,
-      told: toldIn({ reports: record.reports, told: record.words }, ROOM.told),
-      ...{ change, ran },
+    const orders = gave
+      .flatMap((s) => {
+        const to = s.to && typeof s.to !== 'string' ? s.to : null;
+        return to && typeof s.from !== 'string' && ((s.kind === 'order' && to.agent) || ((s.kind === 'ask' || s.kind === 'tell') && whose.some((w) => w.chatId === to.chatId))) ? [{ at: s.at, to: to.agent ? 'an agent' : nameOf(to.chatId), text: s.text }] : [];
+      })
+      .sort((a, b) => a.at.localeCompare(b.at));
+    for (const text of [task.name, pull?.title ?? '', pull?.text ?? '', ...[...reports, ...words, ...record.told, ...asked, ...orders].map((x) => x.text)]) await secretsIn(text, known, pause);
+    const commands = await commandsIn(deps.store, whose, known);
+    const change = await deps.change(task, at, known, this.stop.signal).catch((err: unknown) => {
+      if (!this.stop.signal.aborted) deps.log(`reading what "${task.name}" changed failed: ${appError(err)}`);
+      return undefined;
+    });
+    const secrets = listed(known);
+    const hidden = async <T extends { name: string | null; text: string }>(all: readonly T[]): Promise<T[]> => {
+      const out: T[] = [];
+      for (const x of all) {
+        out.push({ ...x, name: x.name && hide(x.name, secrets), text: hide(x.text, secrets) });
+        await pause();
+      }
+      return out;
     };
-    return { at, material, parts: partsOf(material, secrets) };
+    const compared: Compared = {
+      title: hide(task.name, secrets),
+      pull: pull && { title: hide(pull.title, secrets), text: hide(pull.text, secrets) },
+      reports: await hidden(reports),
+      told: await hidden(toldIn({ reports, told: record.told })),
+    };
+    if (!two) return { look: null, compared };
+    if (!change) return { look: { at, why: change === null ? 'big' : 'failed' }, compared };
+    const ran = await ranOf(deps.store, commands, secrets);
+    const material: DoneMaterial = { title: task.name, asked, orders, reports, told: toldIn({ reports, told: words }, ROOM.told), change, ran };
+    return { look: { at, material, parts: partsOf(material, secrets) }, compared };
   }
 
   // Is there something to ask? Not when only the last commit is another one, or when it cannot be asked: then its state says so.
@@ -942,7 +962,7 @@ export class UnheardLook {
     const got = await ask(DONE_SYSTEM, DONE_QUESTIONS[way.done.question], doneText(parts));
     if (this.stop.signal.aborted) return;
     if ('why' in got) return failed(got);
-    const read = doneIn(got.text, material, parts, this.iso());
+    const read = doneIn(got.text, material, this.iso());
     if (!read) return none({ why: 'unreadable' });
     const { found, unplaced } = read;
     if (found.length) {

@@ -223,7 +223,6 @@ import { SameWorkWatch } from './overlap.js';
 import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
-import { ownSecrets } from './hide.js';
 import { UnheardLook } from './unheard.js';
 import { readChange } from './unheard-change.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
@@ -1250,7 +1249,7 @@ export class Engine {
           const state = await this.lookAtMerge(task).catch(() => null);
           return state && ['ready', 'pushed'].includes(state.step) ? state.at : null;
         },
-        change: (task, at, signal) => readChange(this.branchOf(task).repoPath, at.base, at.head, ownSecrets(), signal),
+        change: (task, at, known, signal) => readChange(this.branchOf(task).repoPath, at.base, at.head, known, signal),
         night: () => this.night.on,
         forbidden: () => this.policy.noComparing,
         refuses: (task, account, model) => {
