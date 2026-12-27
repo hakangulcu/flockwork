@@ -52,6 +52,7 @@ export const UNHEARD: Record<string, (ago: Ago, t: Task) => Unheard> = {
   two: (ago, t) => answered(ago, t, two(ago, t)),
   long: (ago, t) => answered(ago, t, [finding(ago, t, 'open', LONG, { by: { chatId: leadOf(t), agent: 'Review the refunds' } }), finding(ago, t, 'decision', TURKISH)]),
   left: (ago, t) => answered(ago, t, [], { reports: 3, leftOut: 1 }),
+  more: (ago, t) => ({ ...answered(ago, t, two(ago, t), { more: 3 }), apart: 2 }),
   known: (ago, t) => answered(ago, t, two(ago, t).map((f, i) => (i ? f : { ...f, did: { what: 'known', at: ago(5) } }))),
   back: (ago, t) => answered(ago, t, two(ago, t).map((f) => ({ ...f, did: { what: 'back', at: ago(5), chatId: t.coderChatId! } }))),
   asked: (ago, t) => answered(ago, t, two(ago, t).map((f) => ({ ...f, did: { what: 'asked', at: ago(5), chatId: leadOf(t) } }))),

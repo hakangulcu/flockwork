@@ -82,13 +82,16 @@ const accountOf = (u: Pick<Unheard, 'leadId'>, model: Model) => {
   const lead = model.named(u.leadId);
   return lead ? model.accountOf(lead) : null;
 };
+const refused = (model: Model, what: string): string => `${asked(model) ?? 'the model'} would not read ${what}`;
 const asked = (model: Model): string | undefined => model.app.unheard?.ways.find((w) => w.provider === 'claude')?.model;
-function why(u: Omit<Unheard, 'why'> & { why?: UnheardWhy | Exclude<UnheardDoneWhy, 'refused'> }, model: Model, open: boolean): string {
+function why(u: Omit<Unheard, 'why'> & { why?: UnheardWhy | UnheardDoneWhy }, model: Model, open: boolean): string {
   const setting = model.app.unheard;
   switch (u.why) {
     case undefined:
     case 'before':
       return 'it is from before the app did that';
+    case 'refused':
+      return refused(model, 'them');
     case 'cap':
       return setting ? `today's ${setting.most} are used up` : "today's questions are used up";
     case 'limit': {
@@ -118,9 +121,16 @@ export function footLine(u: Unheard | undefined, model: Model): string | null {
   if (!u) return null;
   if (u.state === 'asking') return 'Comparing the reports with what you were told…';
   if (u.why === 'before') return `The reports were ${NOT} yet`;
-  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? later(u, model, true) : null;
+  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? both(more(u), later(u, model, true)) : null;
+  if (u.why === 'none') return apart(u, model);
   return u.state !== 'not' || QUIET.includes(u.why!) ? null : `The reports were ${NOT}${because(u, model, true)}`;
 }
+const both = (...said: (string | null)[]): string | null => said.filter(Boolean).join('. ') || null;
+// The model counted more than the two that it may give: a number, as far as it says so.
+const more = ({ answer }: Unheard): string | null => (answer?.more ? `And ${answer.more} more in the reports` : null);
+// Agents that a lead with other tasks too started itself, and of which nobody can tell whether they worked for this one.
+const apart = (u: Unheard, model: Model): string | null =>
+  !u.apart ? null : u.apart === 1 ? `An agent of ${leadName(u, model)} reported too, and was not compared` : `${u.apart} agents of ${leadName(u, model)} reported too, and were not compared`;
 // What came after the answer and was not compared; null: nothing did.
 function later(u: Unheard, model: Model, open: boolean): string | null {
   const [report, told] = [u.newer && `he report of ${clock(u.newer, model.now)}`, u.toldSince && toldAt(u.toldSince, u, model)];
@@ -143,7 +153,7 @@ function partOf({ letters: { read, of } }: DoneAnswer): string | null {
 }
 // Why nobody looked at the change. Of a limit the app knows only when it ends, not whether it asks again.
 function whyNot(u: Unheard, d: UnheardDone, model: Model): string {
-  if (d.why === 'refused') return `${asked(model) ?? 'the model'} would not read it`;
+  if (d.why === 'refused') return refused(model, 'it');
   if (d.why === 'big') return BIG;
   if (d.why !== 'limit') return why({ ...u, why: d.why, says: d.says }, model, false);
   const ends = d.until && Date.parse(d.until) > model.now ? `is used up until ${resetTime(d.until, model.now).replace(/^at /, '')}` : 'was used up';
@@ -169,8 +179,8 @@ export function footLines(u: Unheard | undefined, model: Model): string[] {
   if (!d) return reports ? [reports] : [];
   if (u.state === 'asking' && d.state === 'asking') return ['Comparing the reports and the change with what you were told…'];
   const change = changeLine(u, model, !u.toldSince || !reports);
-  const both = reports && change && u.state === 'not' && d.state === 'not' && !u.answer && !d.answer && u.why === d.why && u.says === d.says && d.why !== 'big';
-  if (both) return [`The reports were ${NOT}, and t${notLooked(u, d, model)}`];
+  const once = reports && change && u.state === 'not' && d.state === 'not' && !u.answer && !d.answer && u.why === d.why && u.says === d.says && !['big', 'refused'].includes(d.why!);
+  if (once) return [`The reports were ${NOT}, and t${notLooked(u, d, model)}`];
   return [reports, change].filter((x) => x !== null);
 }
 
@@ -182,9 +192,10 @@ export function foldLine(u: Unheard | undefined, model: Model, open: boolean): s
   const { answer } = u;
   const found = answer && `${answer.findings.length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}`;
   if (u.state === 'asking') return found ? `${found}. Comparing them again now` : 'Comparing them now';
-  if (!found) return `No${because(u, model, open)}`;
-  const more = later(u, model, open);
-  return more || !answer!.findings.length ? `${found}. ${more ?? CAN_MISS}` : found;
+  const agents = apart(u, model);
+  if (!found) return both(`No${because(u, model, open)}`, agents)!;
+  const since = both(more(u), later(u, model, open), agents);
+  return since || !answer!.findings.length ? `${found}. ${since ?? CAN_MISS}` : found;
 }
 
 const notAsked = ({ app: { unheard: x } }: Model, open: boolean): string => (x!.fixed ? `No. ${x!.fixed}` : !x!.on ? `No: ${WHY.off}` : open ? 'Not yet' : 'No');
@@ -210,9 +221,9 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
     d?.answer && `${d.answer.model} read ${((part) => (part ? `${part} of the change` : 'the change'))(partOf(d.answer))} ${at(d.answer.at, model.now)}`,
   ].filter(Boolean);
   if (!read.length) return '';
-  const more = !answer ? footLine(u, model) : u.state === 'asking' ? 'It compares them again now.' : later(u, model, open);
+  const since = answer ? both(more(u), u.state === 'asking' ? 'It compares them again now' : later(u, model, open), apart(u, model)) : footLine(u, model);
   const change = d?.state === 'asking' ? 'It reads the change now.' : d?.state === 'not' && !HIS.includes(d.why!) ? `T${notLooked(u, d, model)}` : null;
-  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[more, change].filter((x) => !!x).map((x) => sentence(x!))].join(' ');
+  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[since, change].filter((x) => !!x).map((x) => sentence(x!))].join(' ');
 }
 
 /* ---------- words for a field ---------- */
