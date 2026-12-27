@@ -1,6 +1,6 @@
 // Who is asked whether an agent warned of something that the user may not have heard (unheard.ts), and how. This table is the only place
 // that knows it. Chosen on 24 Dec 2026 on 58 finished tasks whose reports had been judged by hand before; the pull request that brought
-// it has the numbers. Change a question or a model only with a new trial.
+// it has the numbers. Change a question or a model only with a new trial. The number `more` came later and had none.
 import type { Effort, Provider } from '../shared/protocol.js';
 
 export interface Way {
