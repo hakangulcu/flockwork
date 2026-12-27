@@ -117,12 +117,16 @@ describe('a card', () => {
     expect(html(cut, cut.chat('a')!, formsOf(cut, cut.chat('a')!, false)[0]!.h)).toContain('title="g0: Stopped');
   });
 
-  it('says that a command leaves the sandbox before the command, and keeps room for it however low the card is', () => {
+  it.each([
+    [{ dangerouslyDisableSandbox: true }, 'outside the sandbox'],
+    [{ run_in_background: true }, 'in the background'],
+    [{ dangerouslyDisableSandbox: true, run_in_background: true }, 'outside the sandbox and in the background'],
+  ])('says before the command what it does not show, and keeps room for it however low the card is: %o', (flags, how) => {
     const c = chat('a', { state: 'needs_permission', step: null });
-    const item = { type: 'permission_request' as const, requestId: 'r', tool: 'Bash', input: { command: 'npm test', dangerouslyDisableSandbox: true } };
+    const item = { type: 'permission_request' as const, requestId: 'r', tool: 'Bash', input: { command: 'npm test', ...flags } };
     const model = new Model({ ...demo, chats: [c], tasks: [], messages: [] }, { a: [{ chatId: 'a', seq: 1, at: ago(1), item }] }, new Set(), NOW);
-    expect(saysOf(model, c)).toBe('Wants to run outside the sandbox: npm test');
-    expect(wordsOf(model, c, false).text).toBe('Wants to run a command outside the sandbox');
+    expect(saysOf(model, c)).toBe(`Wants to run ${how}: npm test`);
+    expect(wordsOf(model, c, false).text).toBe(`Wants to run a command ${how}`);
     expect(formsOf(model, c, false).at(-1)!.lines).toBe(2);
   });
 

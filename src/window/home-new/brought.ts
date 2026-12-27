@@ -4,7 +4,7 @@ import { agentWords, atWorkWords, countOf, NOBODY_WAITS, suggestedWait } from '.
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { startsNow } from '../../shared/map-data';
-import { leavesSandbox } from '../../shared/request';
+import { howItRuns } from '../../shared/request';
 import { BEHIND, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
@@ -54,8 +54,8 @@ interface AnyWaiting {
 export type Asking = AnyWaiting & { card: NeedCard; offer: null; both: Asked | null }; // a chat. both: whether both answers of its question can be built
 export type Waiting = Asking | (AnyWaiting & { card: null; offer: Offer }); // or a suggested task
 
-// What it asks where only one line stands for it: the command alone would hide that it leaves the sandbox.
-export const inOneLine = ({ card, question }: Waiting): string => (card?.pending && leavesSandbox(card.pending.tool, card.pending.input) ? `${card.word}: ${question}` : question);
+// What it asks where only one line stands for it: the command alone would hide that it leaves the sandbox or goes on in the background.
+export const inOneLine = ({ card, question }: Waiting): string => (card?.pending && howItRuns(card.pending.tool, card.pending.input) ? `${card.word}: ${question}` : question);
 
 // A task that a chat suggested: it stands still until he presses Start or Dismiss.
 export interface Offer {

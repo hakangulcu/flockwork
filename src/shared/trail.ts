@@ -15,7 +15,7 @@ import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
 import { heldBack } from './held.js';
-import { changedIn, changesFile, folderIn, goesOn, isShell, leavesSandbox, ranIn } from './request.js';
+import { changedIn, changesFile, folderIn, goesOn, howItRuns, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
@@ -117,7 +117,7 @@ const mayHaveCommitted = (command: string): boolean => COMMITS_FIRST.test(comman
 // What a call wants, in one line: a command as it is.
 const wants = (name: string, input: unknown): string => ranIn(name, input) || describeTool(name, input);
 // The same of a request, or of a call that was refused: before the command, so that a cut end cannot hide it.
-const asksFor = (name: string, input: unknown): string => `${leavesSandbox(name, input) ? 'outside the sandbox: ' : ''}${wants(name, input)}`;
+const asksFor = (name: string, input: unknown): string => [howItRuns(name, input), wants(name, input)].filter(Boolean).join(': ');
 
 // What a tool call is for a trail: a change, a command, or one of the many that only read and are counted.
 export function callKind(name: string, input: unknown): CallKind {

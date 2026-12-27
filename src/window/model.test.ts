@@ -85,10 +85,11 @@ describe('open permission requests', () => {
   });
 });
 
-it('names a command by one name for both CLIs, and says before it that it leaves the sandbox, when the app was told', () => {
+it('names a command by one name for both CLIs, and says before it that it leaves the sandbox or goes on in the background, when the app was told', () => {
   const free = { CommandLine: 'npm test', BypassSandbox: true };
   expect([wantsTo('run_command', { CommandLine: 'npm test' }), wantsTo('run_command', free), wantsTo('run_command', null)]).toEqual(['run a command', 'run a command outside the sandbox', 'run a command']);
   expect([askedTo('run_command', { CommandLine: 'npm test' }), askedTo('Bash', { command: 'npm test', dangerouslyDisableSandbox: true })]).toEqual(['Asked to run npm test', 'Asked to run outside the sandbox: npm test']);
+  expect([wantsTo('Bash', { command: 'npm start', run_in_background: true }), askedTo('run_command', { ...free, IsDaemon: true })]).toEqual(['run a command in the background', 'Asked to run outside the sandbox and in the background: npm test']);
 });
 
 describe('messages that wait for the next turn', () => {
