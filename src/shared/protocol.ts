@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 76;
+export const PROTOCOL_VERSION = 77;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -445,7 +445,7 @@ export interface Unheard {
   until?: IsoTime; // of the reason 'limit': when it resets, if known
   says?: string; // the reason in one sentence, where there is more to say, such as which rule
   leadId: Id | null; // the chat that leads the task: on its account the model is asked. It need not be in the task
-  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task only a report)
+  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task a report, and its words as Seen in unheard.ts says)
   newer: IsoTime | null; // when the newest report came that `answer` does not know
   // When the lead last told the user something that `answer` does not know: "told you nothing" is not known any more then. Null also
   // without an answer.
@@ -454,6 +454,9 @@ export interface Unheard {
   // Findings of answers before that one which the user knows, sent back or asked about: `did` is always set. In no answer the same words
   // come back without it.
   earlier: UnheardFinding[];
+  // Agents that a lead outside the task started itself since it leads it, that reported, and of which the app cannot tell whether that was
+  // for this task: they were not compared. How many. Missing: none.
+  apart?: number;
 }
 
 // before: its last report and the lead's last words are from before this app looked for it at all, so nobody compared them, and that spends
@@ -472,6 +475,7 @@ export interface UnheardAnswer {
   reports: number; // that it read
   leftOut: number; // that it did not get: they are from an account that the lead's may not see, or the oldest of too many
   findings: UnheardFinding[]; // none, one or two, the most important first
+  more?: number; // so many more warnings the model counted in the reports beside these two. Missing: it named none
 }
 
 export interface UnheardFinding {
@@ -1780,7 +1784,8 @@ export type WindowCommandBody =
   // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
   | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
   // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window
-  // opens again by itself. It ends the reason 'before' and does nothing else: once is enough, and it asks no second time.
+  // opens again by itself. It ends the reason 'before', and what a lead outside the task told him since the last
+  // answer is compared then (Unheard.toldSince). It does nothing else, and asks nothing twice.
   | { type: 'unheard_open'; taskId: Id }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
