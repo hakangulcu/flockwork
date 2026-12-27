@@ -223,7 +223,7 @@ function foundIn(a: DoneAnswer, model: Model): string {
   const small = a.findings.length - loud;
   if (!a.findings.length && a.unplaced) return `${named(a)}, ${when}`;
   const where = `${part ? `${part} of it` : 'it'}${commands ? ` and in ${commands}` : ''}`;
-  const says = !loud && small ? `Nothing that you would stop for, as far as ${a.model} can see, ${when}` : `${loud || 'Nothing'} found in ${where} ${when}`;
+  const says = !loud && small ? `Nothing that you would stop for in ${where}, as far as ${a.model} can see, ${when}` : `${loud || 'Nothing'} found in ${where} ${when}`;
   return `${says}${small ? `; ${smaller(small)}` : ''}${a.unplaced ? `. ${named(a)}` : ''}`;
 }
 

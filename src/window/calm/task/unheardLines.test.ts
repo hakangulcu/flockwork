@@ -249,7 +249,7 @@ it('keeps what he would not stop for out of sight of the button, and below the o
   const told: DoneFinding = { ...left, id: 'q2', quiet: { why: 'He was told.', told: 'The rest is dropped.' } };
   const u = { ...not('none'), done: done([small, told]) };
   expect([openOf(u), footLines(u, model)]).toEqual([[], []]);
-  expect(foldChange(u, model, true)).toBe(`Nothing that you would stop for, as far as Sonnet can see, at ${clock(at(26))}; 2 smaller things`);
+  expect(foldChange(u, model, true)).toBe(`Nothing that you would stop for in it, as far as Sonnet can see, at ${clock(at(26))}; 2 smaller things`);
   expect(foldChange({ ...u, done: done([left, small]) }, model, true)).toBe(`1 found in it at ${clock(at(26))}; 1 smaller thing`);
 
   const drawn = (u: Found) => words(renderToStaticMarkup(createElement(Unheard, { model, t: task(u), coder, back: coder, shown: true, run: async () => {}, r: null, going: null, onBack: () => {}, onGo: () => {} })));
@@ -268,6 +268,7 @@ it('never says that all was read, or that nothing was found, when commands or th
   expect(underIt(cut([left], part), model, true)).toBe(`Sonnet read the change and 12 of 40 commands at ${clock(at(26))}. It can miss things.`);
   expect(foldChange(cut([], part), model, true)).toBe(`Nothing found in it and in 12 of 40 commands at ${clock(at(26))}. It can miss things`);
   expect(underIt(cut([left], { unplaced: 1 }), model, true)).toContain('It can miss things. Sonnet named 1 more that the app could not place.');
+  expect(foldChange(cut([{ ...left, quiet: { why: '' } }], part), model, true)).toBe(`Nothing that you would stop for in it and in 12 of 40 commands, as far as Sonnet can see, at ${clock(at(26))}; 1 smaller thing`);
   const none = cut([], { unplaced: 2 });
   expect(foldChange(none, model, true)).toBe(`Sonnet named 2 things that the app could not place, at ${clock(at(26))}`);
   expect(footLines(none, model)).toEqual([]);
