@@ -2,7 +2,8 @@
 // commits: no program of the repository runs, and nothing is written. A change can be large, so it is read in parts, and no part of the
 // work takes long: the engine serves the chats in between.
 // - Every file keeps its name and its counts. One that is made of data keeps the head and the end of each piece. Then all files get the
-//   same room, small ones whole, and what is left of it shows more of the data; in one that is too long the pieces with taken-away lines come first.
+//   same room, small ones whole; in one that is too long the pieces with taken-away lines come first. When that is too little to show
+//   anything, some files get enough and the others only their name. What is left of the room shows more of the data.
 // - Keys, passwords and environment values that hide.ts knows do not go along, as in the record: `[secret]` and `[value]` stand in their
 //   place. What it finds by its name in any part of the change, also in one that is not shown, it hides in all of it.
 import type { Id, IsoTime } from '../shared/protocol.js';
@@ -21,6 +22,8 @@ const DATA = /\.(?:jsonl?|csv|tsv|txt|lock|svg|snap)$/i;
 const DATA_LINES = { from: 60, piece: 40, head: 24, end: 8 };
 const DATA_LETTERS = { whole: 4_000, more: 12_000 }; // so long it stays as it is; and so much of the room that is left goes to longer ones, of all together
 const LEAST = 200; // letters that a piece needs
+const REAL = 1_500; // letters of a file that say something, when there are too many files for each to show some
+const LOST_LINE = 45; // letters of the line that says how much of a file is not shown
 
 // A line as the model got it. Of the change: gone: it was taken out. Of a command, or of what it printed: in which line of a chat it stands.
 export interface ShownLine {
@@ -220,7 +223,24 @@ async function join(files: FilePart[], secrets: readonly string[], most: number,
     room.set(f, Math.min(Math.max(f.size, f.head.length + 1), Math.floor(left / (files.length - room.size))));
     left -= room.get(f)!;
   }
-  let more = Math.min(left, DATA_LETTERS.more);
+  // Too many files: a share that shows nothing is of no use. Of these some get enough, first those where something was taken away, then the
+  // smaller ones. The others keep their name and their counts.
+  const names = (f: FilePart) => f.head.length + 1;
+  const poor = files.filter((f) => f.size > room.get(f)! && room.get(f)! - names(f) <= LEAST);
+  if (poor.length) {
+    for (const f of poor) {
+      left += room.get(f)! - names(f) - LOST_LINE;
+      room.set(f, names(f));
+    }
+    const isGone = (f: FilePart) => f.pieces.some((p) => p.gone > 0);
+    for (const f of poor.sort((a, b) => Number(isGone(b)) - Number(isGone(a)) || a.size - b.size)) {
+      const gets = Math.min(f.size - names(f), REAL, left);
+      if (gets <= LEAST && gets < f.size - names(f)) break;
+      room.set(f, names(f) + gets);
+      left -= gets;
+    }
+  }
+  let more = Math.max(0, Math.min(left, DATA_LETTERS.more));
   for (const f of files.filter((x) => x.wide && x.size <= room.get(x)!).sort((a, b) => a.wide!.size - b.wide!.size)) {
     const grows = f.wide!.size - f.size;
     if (grows > more) continue;

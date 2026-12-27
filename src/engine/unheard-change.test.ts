@@ -84,6 +84,20 @@ it('shows data whole when it is short or when there is room, and never fills all
   expect(['cake 40: free', 'row 200 of the shop'].map((t) => full.lines.some((l) => l.text === t))).toEqual([true, false]);
 });
 
+it('fills the room also when there are too many files for each to show something: first those where something went', async () => {
+  const test = "it('keeps the notes', () => check(notes));\n";
+  put('part200.js', rows(200, (i) => `const old${i} = 1;`) + test + rows(100));
+  const base = commit();
+  for (let i = 0; i < 400; i++) put(`part${i}.js`, rows(200 + i, (n) => `const value${n} = ${i};`));
+  put('part200.js', rows(200, (i) => `const old${i} = 1;`) + rows(100) + rows(300, (n) => `const value${n} = 200;`));
+  const { text, read } = (await readChange(repo, base, commit(), new Set()))!;
+  expect(text.length).toBeGreaterThan(50_000);
+  expect(text.length).toBeLessThan(62_000);
+  expect(read).toBeGreaterThan(25_000);
+  expect(text).toContain(`-${test}`);
+  for (let i = 0; i < 400; i++) expect(text).toContain(`--- FILE part${i}.js (+`);
+});
+
 it('hides keys and environment values, and every line keeps its place', async () => {
   put('a.txt', 'x\n');
   const base = commit();
