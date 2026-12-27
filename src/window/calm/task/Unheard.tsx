@@ -176,15 +176,32 @@ function Proves({ model, f }: { model: Model; f: DoneFinding }) {
   );
 }
 
-// To the file among the changed ones, which opens. When it is not there any more, to the list of them. A line that was taken out names a
-// file as it was called before.
-function goToFile(page: Element | null | undefined, file: string): void {
+// To the file among the changed ones, which opens, and to the line in it once that is read. When the file is not there any more, to the
+// list of them. A line that was taken out names a file as it was called before.
+function goToFile(page: Element | null | undefined, { file, line, gone }: Extract<DoneFinding['place'], { file: string }>): void {
   const at = (what: string) => page?.querySelector<HTMLElement>(`[data-${what}="${CSS.escape(file)}"]`);
   const to = at('path') ?? at('from');
   const name = to?.querySelector<HTMLElement>('button');
   if (name?.ariaExpanded === 'false') name.click();
   (to ?? page?.querySelector('.brings'))?.scrollIntoView({ block: to ? 'start' : 'nearest', behavior: 'instant' });
   name?.focus({ preventScroll: true });
+  const box = to?.closest('.scroll');
+  if (!to || !box || line === null) return;
+  const [until, stood] = [performance.now() + 3000, box.scrollTop];
+  const look = () => {
+    if (!to.isConnected || performance.now() > until || Math.abs(box.scrollTop - stood) >= 1) return; // or he scrolls himself
+    const rows = [...to.querySelectorAll<HTMLElement>('[data-i]')];
+    const numberOf = (row: Element) => Number(row.children[gone ? 0 : 1]!.textContent);
+    const row = rows.find((x) => numberOf(x) === line);
+    if (!row) {
+      if (rows.length && Math.max(...rows.map(numberOf)) < line) to.querySelector<HTMLElement>('.more')?.click(); // below the lines that show at first
+      requestAnimationFrame(look);
+      return;
+    }
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
+    row.focus({ preventScroll: true });
+  };
+  look();
 }
 
 export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: Finding; onKnow(on: boolean): void }) {
@@ -212,9 +229,9 @@ export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }
     return how === 'back' ? backDone(f, read, to, ran) : askDone(f, read, to, ran, !!since || !!f.quiet?.told);
   };
   const key = (what: string) => `${t.id}:${f.id}:${what}`;
-  const way = 'file' in place ? shown && { says: 'See it in the change', go: () => (acts.show(place.file, true), requestAnimationFrame(() => goToFile(row.current?.closest('.t-two'), place.file))) }
+  const way = 'file' in place ? shown && { says: 'See it in the change', go: () => (acts.show(place.file, true), requestAnimationFrame(() => goToFile(row.current?.closest('.t-two'), place))) }
     : step ? { says: 'The whole report', go: () => r!.onStep(step) }
-    : model.chat(place.chatId) && { says: isDone(f) ? 'See it in the chat' : 'The whole report', go: () => onGo({ kind: 'chat', id: place.chatId, seq: place.seq }) };
+    : model.chat(place.chatId) && { says: isDone(f) ? 'See it in the chat' : 'The whole report', go: () => onGo({ kind: 'chat', id: place.chatId, seq: place.seq, ...(isDone(f) && lineOf(f) ? { words: lineOf(f)! } : {}) }) };
   return (
     <div ref={row} className="t-claim" data-quiet={(isDone(f) && !!f.quiet) || undefined} data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
       <div className="c-row">

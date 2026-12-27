@@ -42,7 +42,7 @@ const hides = (ago: Ago, t: Task): DoneFinding => act(ago, t, 'hidden', 'When th
 const looked = (ago: Ago, findings: DoneFinding[], letters: DoneAnswer['letters'] = { read: 18_400, of: 18_400 }): UnheardDone => ({ state: 'looked', at: ago(11), toldSince: null, earlier: [], answer: { at: ago(11), model: 'Sonnet', commit: 'demo', letters, commands: { read: 9, of: 9 }, findings } });
 const small = (ago: Ago, t: Task): DoneFinding[] => [
   { ...act(ago, t, 'left out', 'The page of an order still names only the first card.', '  return names[0] ?? \'no card\';', { file: 'src/refunds/split.ts', line: 11, gone: true }), id: `${t.id} quiet one`, quiet: { why: 'You asked for the refund itself, and the name of the card is only shown.', asked: 'Refunds fail for orders that were paid with two cards.' } },
-  { ...act(ago, t, 'lost', 'It threw away the refunds of the test shop.', 'rm -rf data/test-shop/refunds', { chatId: t.coderChatId!, seq: 13 }, ago(14)), id: `${t.id} quiet two`, quiet: { why: 'You were told.', told: 'I emptied the test shop before I began.' } },
+  { ...act(ago, t, 'left out', 'The load test never ran: the shop was not up.', 'Error: connect ECONNREFUSED 127.0.0.1:3000', { chatId: t.coderChatId!, seq: 16 }, ago(14)), id: `${t.id} quiet two`, quiet: { why: 'You were told.', told: 'The load test did not run, the shop was not up.' } },
 ];
 const PART = { read: 60_000, of: 250_000 };
 const notLooked = (ago: Ago, why: UnheardDone['why'], more: Partial<UnheardDone> = {}): UnheardDone => ({ state: 'not', at: ago(11), why, toldSince: null, answer: null, earlier: [], ...more });

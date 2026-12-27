@@ -12,6 +12,7 @@ const WAIT = 300; // ms for the first step up to show after a wheel or key
 export class Follow {
   current = true; // at the end: new rows keep the view there
   dragging = false;
+  private off: (() => number) | null = null; // the line that he came for, until he does something
   private at = -Infinity; // when the user last scrolled
   private last = 0; // where the view was when last looked at
   private timer: ReturnType<typeof setTimeout> | undefined; // let go, and no step up seen yet
@@ -32,6 +33,9 @@ export class Follow {
     }, WAIT);
     return first;
   }
+  get coming(): boolean {
+    return !!this.off;
+  }
   leave(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -41,8 +45,26 @@ export class Follow {
     b.scrollTop = y;
     this.last = b.scrollTop;
   }
+  // He came for a line. off: how far it stands below the place where it should be. Rows get their height late, some after a second or
+  // more: so each drawing puts it back, and a view that is at the end meanwhile does not stay there for that.
+  come(b: Box, off: () => number): void {
+    this.leave();
+    this.off = off;
+    this.drawn(b);
+  }
+  // He scrolls or presses something: from now on the view is his, and at the end it follows.
+  his(b: Box): void {
+    if (!this.off) return;
+    this.off = null;
+    if (gap(b) <= 1) this.current = true;
+  }
   // After each drawing.
   drawn(b: Box): void {
+    if (this.off) {
+      const by = this.off();
+      if (Math.abs(by) >= 1) this.to(b, b.scrollTop + by);
+      return;
+    }
     if (this.current && this.up(b)) this.leave();
     if (this.current) this.to(b, b.scrollHeight);
   }
@@ -50,6 +72,7 @@ export class Follow {
   scrolled(b: Box): void {
     const [left, up, down] = [gap(b), this.up(b), b.scrollTop > this.last];
     this.last = b.scrollTop;
+    if (this.off) return;
     if (up) this.leave();
     else if (!this.timer && (left <= 1 || (left < 40 && down && this.user()))) this.current = true;
   }

@@ -36,8 +36,8 @@ export function AskWho({ textOf, onAsk, mark, children }: { textOf(key: string):
     let had: Range | null = null;
     const look = () => {
       if (had && !had.collapsed && had.startContainer.isConnected) return;
-      const row = [...box.current!.querySelectorAll<HTMLElement>('[data-key]')].find((el) => seqOf(el.dataset.key!) === mark.seq);
-      had = row ? rangeOf(row, mark.words) : null;
+      had = null;
+      for (const el of box.current!.querySelectorAll<HTMLElement>('[data-key]')) if (seqOf(el.dataset.key!) === mark.seq) had ??= rangeOf(el, mark.words);
       if (had) CSS.highlights.set('heard', new Highlight(had));
     };
     look();
@@ -190,8 +190,9 @@ function blockOf(el: Element, node: Node): Element {
   while (block !== el && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement!;
   return block;
 }
-function rangeOf(row: Element, words: string): Range | null {
-  for (const part of partsOf(row)) {
+// Where these words stand in a line: in what was said, or in a command and what it printed, once that is open.
+export function rangeOf(row: Element, words: string): Range | null {
+  for (const part of [...partsOf(row), ...row.querySelectorAll('.detail pre')]) {
     const { text, range } = textIn(part);
     const at = shownAt(text, words);
     if (at) return range(...at);
