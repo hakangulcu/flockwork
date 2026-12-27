@@ -1,7 +1,7 @@
 // How many need him, and how many chats and agents are at work. The one place that counts them: the tabs, the bottom line,
 // Home, All projects and the map all say these numbers.
 import type { Chat, ChatAgent, Id, Task } from '../shared/protocol';
-import { isWorking, type Model } from './model';
+import { awaitsAnswer, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
 export interface Counts {
@@ -19,6 +19,8 @@ export const waitsForHim = (model: Model, c: Chat): boolean => model.needsYou(c)
 
 // Its terminal may show a question: it needs him in any way, waits at its start, or nobody knows. No keys go into it by themselves.
 export const mayAsk = (model: Model, c: Chat): boolean => model.offline || !!c.asksTrust || !!c.screenWaits || model.needsYou(c);
+// Of these, those whose terminal shows a question now, as far as the app knows.
+export const asksOnScreen = (c: Chat): boolean => awaitsAnswer(c) || !!c.asksTrust || !!c.screenWaits;
 
 // project: of that one alone; else of all.
 export function countOf(model: Model, project?: Id): Counts {

@@ -1,6 +1,6 @@
 // Which tasks are ready to merge, asked of git through the engine: only for a task whose coder rests, and once until its
 // coder, its log or its branch changes, or the user comes back after a while. One at a time, and only while home shows.
-import { useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import type { Id, MergeState } from '../../shared/protocol';
 import { nextMerge, type Merges } from '../home';
 import { Behind } from '../small/now';
@@ -52,3 +52,18 @@ export function useMerges(conn: Connection, asks: readonly { taskId: Id; key: st
   }, [on, ask, at]);
   return known.steps;
 }
+
+// What git said last, to any of the pages, for what stands on all of them. A page that opens counts from zero, and one that was
+// hidden meanwhile still has old answers: so of what a page hands over only the answers that are new here count.
+export function useAllMerges(): [Merges, (said: Merges) => void] {
+  const [all, setAll] = useState<Merges>(() => new Map());
+  const [had] = useState(() => new WeakSet<object>());
+  const onMerges = useCallback((said: Merges) => {
+    const fresh = [...said].filter(([, m]) => !had.has(m));
+    for (const [, m] of fresh) had.add(m);
+    const tasks = new Set(fresh.map(([key]) => taskOf(key)));
+    if (fresh.length) setAll((k) => new Map([...[...k].filter(([key]) => !tasks.has(taskOf(key))), ...fresh]));
+  }, [had]);
+  return [all, onMerges];
+}
+const taskOf = (key: string): string => key.split(' ', 1)[0]!; // see mergeAsk
