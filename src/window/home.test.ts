@@ -94,6 +94,7 @@ describe('needs you', () => {
     const agy = (input: object) => asks('run_command', input);
     expect(agy({ CommandLine: 'git push', Cwd: cwd })).toMatchObject({ word: 'Wants to run a command', text: 'git push', pending: { short: true } });
     expect(agy({ CommandLine: 'git push', WaitMsBeforeAsync: 500, BypassSandbox: true })).toMatchObject({ word: 'Wants to run a command outside the sandbox', text: 'git push', pending: { short: false } });
+    expect(agy({ CommandLine: 'npm start', IsDaemon: true })).toMatchObject({ word: 'Wants to run a command in the background', text: 'npm start', pending: { short: false } });
     expect(agy({ CommandLine: 'git push', Cwd: '/elsewhere' }).pending).toMatchObject({ short: false });
     expect(agy({ command: 'git status', CommandLine: 'git push' })).toMatchObject({ text: '{"command":"git status","CommandLine":"git push"}', pending: { short: false } });
     // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.

@@ -5,7 +5,7 @@ import { isShell, readRequest } from '../../shared/request';
 import { FAILED, SILENT, silentFor } from '../../shared/says';
 import { gist } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, asksThere, foundPlace, isQuiet, isWorking, outsideOf, span, wantsTo, type Shape } from '../model';
+import { Model, asksThere, foundPlace, howOf, isQuiet, isWorking, span, wantsTo, type Shape } from '../model';
 import { agentsText, chatsText, countsOf, signTogether } from '../taskFold';
 import { formsOf, isOpen } from './card';
 import type { MapArea, MapChat } from './layout';
@@ -49,8 +49,8 @@ export function saysOf(model: Model, c: Chat, drawn = false): string {
   const p = model.infoOf(c).open[0];
   if (p) {
     const { file, command } = readRequest(p.tool, p.input);
-    const outside = outsideOf(p.tool, p.input);
-    return `Wants to ${file ? `change ${file.split('/').at(-1)}` : isShell(p.tool) && command ? `run${outside && `${outside}:`} ${command}` : wantsTo(p.tool, p.input)}`;
+    const how = howOf(p.tool, p.input);
+    return `Wants to ${file ? `change ${file.split('/').at(-1)}` : isShell(p.tool) && command ? `run${how && `${how}:`} ${command}` : wantsTo(p.tool, p.input)}`;
   }
   if (asksThere(c)) return `Asks you in ${foundPlace(c, 'its')}`;
   const failed = drawn ? 0 : model.failed(c); // else its agents say it

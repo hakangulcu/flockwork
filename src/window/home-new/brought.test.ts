@@ -8,7 +8,7 @@ import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, around, besides, fitting, homeNow, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece } from './brought';
+import { answered, around, besides, fitting, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
 import { mergeAsks } from '../home';
@@ -559,4 +559,9 @@ it('has the two that build both answers of a question as one piece, that opens b
     return [homeNow(modelOf(x), pieces, ago(300)).ended.map((e) => e.chatId), besides(pieces, [], null, NOW).out.filter((o) => o.thing.kind === 'pair').length];
   };
   expect([now(s), now(asks)]).toEqual([[[], 1], [['b-two'], 0]]);
+});
+
+it('says in one line how a command would run, where the command alone would hide it', () => {
+  const line = (input: object) => inOneLine({ question: 'npm start', card: { word: 'Wants to run a command so', pending: { requestId: 'r', tool: 'Bash', input } } } as unknown as Waiting);
+  expect([{}, { dangerouslyDisableSandbox: true }, { run_in_background: true }].map((flags) => line({ command: 'npm start', ...flags }))).toEqual(['npm start', 'Wants to run a command so: npm start', 'Wants to run a command so: npm start']);
 });
