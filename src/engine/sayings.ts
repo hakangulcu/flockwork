@@ -119,6 +119,17 @@ export class SayingsIn {
     return { events: rows.flatMap((r) => this.short(chatId, r) ?? []), from: rows.length < PAGE ? 0 : Number(rows.at(-1)!.seq) - 1 };
   }
 
+  // The user's last order to a chat up to that time.
+  orderBefore(chatId: Id, at: IsoTime): Saying | null {
+    const reader = new ChatReader(chatId);
+    for (let [from, n] = [this.lastUpTo(chatId, at), 0]; from > 0 && n < 20; n++) {
+      const page = this.back(chatId, from);
+      for (const e of page.events) if (e.item.type === 'user_text' && e.item.from === 'user') return reader.read(e);
+      from = page.from;
+    }
+    return null;
+  }
+
   // The messages that a chat read, by when they were sent.
   got(chatId: Id, from: IsoTime, to: IsoTime): Message[] {
     return (this.sql.got.all(chatId, from, to) as Row[]).map((r) => JSON.parse(String(r.data)) as Message);
@@ -254,6 +265,7 @@ export interface Reports {
   since: IsoTime | null; // when the first agent was opened, or a chat of the task first gave another one work (ask, tell). Null: none did
   reports: Report[]; // all of them, also when one reported twice; oldest first
   told: { chatId: Id; at: IsoTime; seq: number; text: string }[]; // what the chats of the task wrote to the user since then, whole, oldest first
+  said: Said[]; // all that these are from
   mark: string; // for reportsChanged
 }
 
@@ -299,7 +311,7 @@ export async function reportsOf(store: Store, known: Known, taskId: Id, until?: 
       reports.push({ by: { chatId }, to, at: s.at, text: s.text, place, messageId: s.messageId! });
     }
   }
-  return { since, reports, told, mark };
+  return { since, reports, told, said, mark };
 }
 
 const chatsOf = (known: Known, taskId: Id): Chat[] => [...known.chats()].filter((c) => timesIn(c, known.task).some((t) => t.id === taskId));

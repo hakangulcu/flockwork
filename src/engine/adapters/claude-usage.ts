@@ -181,6 +181,9 @@ export function parseClaudeLimit(
   return { model: null, resetsAt };
 }
 
+// The model's safeguards, or the provider's, stopped it.
+const REFUSED = /safeguards? (?:\w+ )?flagged|unable to respond to this request|violates? (?:our|the) usage policy/i;
+
 // What `claude -p --output-format json` printed for one question. failed: it ended with an error, and this can be what it said of it.
 export function parseLoneAnswer(printed: string, failed = false): LoneAnswer {
   let r: Record<string, any> | null = null;
@@ -193,6 +196,8 @@ export function parseLoneAnswer(printed: string, failed = false): LoneAnswer {
   const u = r?.usage;
   const usage: LoneUsage | null = u && n(u.input_tokens) !== null ? { input: u.input_tokens + (n(u.cache_creation_input_tokens) ?? 0), output: n(u.output_tokens), cached: n(u.cache_read_input_tokens), costUsd: n(r?.total_cost_usd) } : null;
   const said = typeof r?.result === 'string' ? r.result : '';
+  // Also when the CLI takes it for an answer. One in the asked form is an answer, whatever it speaks of.
+  if (r?.stop_reason === 'refusal' || (REFUSED.test(said || printed) && !said.includes('{'))) return { why: 'refused', ...(usage ? { usage } : {}) };
   if (!failed && r && r.is_error !== true && typeof r.result === 'string') return { text: said, usage: usage ?? { input: null, output: null, cached: null, costUsd: null } };
   if (!r && UNKNOWN_SWITCH.test(printed)) return { why: 'cli' };
   const words = said || printed;

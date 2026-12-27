@@ -223,7 +223,9 @@ import { SameWorkWatch } from './overlap.js';
 import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
+import { ownSecrets } from './hide.js';
 import { UnheardLook } from './unheard.js';
+import { readChange } from './unheard-change.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -1244,7 +1246,11 @@ export class Engine {
         account: (id) => this.accounts.get(id ?? ''),
         sees: (accountId, chat) => !this.wallBetween(accountId, chat),
         rests: (task) => this.isAtRest(task),
-        ready: async (task) => ['ready', 'pushed'].includes((await this.lookAtMerge(task).catch(() => null))?.step ?? ''),
+        ready: async (task) => {
+          const state = await this.lookAtMerge(task).catch(() => null);
+          return state && ['ready', 'pushed'].includes(state.step) ? state.at : null;
+        },
+        change: (task, at, signal) => readChange(this.branchOf(task).repoPath, at.base, at.head, ownSecrets(), signal),
         night: () => this.night.on,
         forbidden: () => this.policy.noComparing,
         refuses: (task, account, model) => {
@@ -1259,7 +1265,7 @@ export class Engine {
         pullWords: async (taskId) => (await this.pulls?.wordsOf(taskId)) ?? null,
         ask: async (account, question, signal) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal })) ?? { why: 'cli' },
         outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
-        used: (task, accountId, usage) => this.tally.own('reports compared', task.id, accountId, usage),
+        used: (what, task, accountId, usage) => this.tally.own(what, task.id, accountId, usage),
         save: (task) => this.saveTask(task),
         emit: (event) => this.emit(event),
         log: (line) => this.log(line),
@@ -8318,7 +8324,7 @@ export class Engine {
     const src = this.lookSource();
     const waitsFor = lookersOf(task, src);
     this.tellLookers(task, waitsFor); // so that their end is news too, however soon it comes
-    if (!waitsFor.length) this.unheard.soon(task.id); // also when nothing but a commit made it so
+    if (!waitsFor.length) this.unheard.soon(task.id, state.at.head); // also when nothing but a commit made it so
     return { ...state, step: waitsFor.length ? 'waits' : 'ready', waitsFor, looked: lookedOf(task, src, waitsFor) };
   }
 

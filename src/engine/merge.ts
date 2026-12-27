@@ -457,7 +457,7 @@ const KINDS: Record<string, MergeFile['kind']> = { A: 'new', D: 'deleted', R: 'r
 const PLAIN = ['--no-ext-diff', '--no-textconv']; // starts no program that the user's git is set up with
 
 // The files that differ, each side as "<mode> <hash>".
-async function filesBetween(repo: string, from: string, to: string, env: NodeJS.ProcessEnv): Promise<(MergeFile & { was: string; is: string })[]> {
+export async function filesBetween(repo: string, from: string, to: string, env: NodeJS.ProcessEnv): Promise<(MergeFile & { was: string; is: string })[]> {
   const r = await git(repo, ['diff-tree', '-r', '-M', '--raw', '--numstat', '-z', '--no-abbrev', '--ignore-submodules=none', ...PLAIN, from, to], { limitMs: GIT_LIMITS.write, env });
   if (!r.ok) throw new Error(`git could not list the changes:\n${tail(r.err)}`);
   const parts = r.raw.split('\0');
