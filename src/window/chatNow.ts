@@ -53,6 +53,7 @@ export interface Alert {
 // A chat whose CLI asks something in its terminal. Whether its project is trusted has words of its own (Trust.tsx).
 export const IN_TERMINAL = 'Waits in its terminal';
 export const OPEN_TERMINAL = 'Open its terminal';
+const HERE = 'Waits for you here. Click the terminal to answer.'; // the keys stand beside it
 export const asksInTerminal = (c: Chat): c is Chat & { screenWaits: string } => !!c.screenWaits && !c.asksTrust;
 
 const ended = (s: string) => (/[.?!…]$/.test(s) ? s : `${s}.`);
@@ -87,7 +88,8 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
 // then the line says it, after `word`.
 export function doingNow(model: Model, c: Chat, own = false): { word?: string; text: string; since: string | null } {
   if (model.offline) return { text: model.label(c), since: null };
-  if (asksInTerminal(c)) return own ? { word: 'Waits for you here.', text: asSettings(c.screenWaits), since: null } : { text: IN_TERMINAL, since: null };
+  if (asksInTerminal(c)) return own ? { word: HERE, text: asSettings(c.screenWaits), since: null } : { text: IN_TERMINAL, since: null };
+  if (own && c.runs === 'screen' && awaitsAnswer(c)) return { word: HERE, text: model.infoOf(c).doing, since: null };
   const waits = /^(\d+) messages? waits?/.exec(model.infoOf(c).doing);
   if (waits) return { text: `${waits[0]} for its next turn`, since: null };
   if (c.asksTrust) return { text: BEHIND, since: null }; // the question stands above it (Trust.tsx)

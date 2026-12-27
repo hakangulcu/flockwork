@@ -8,7 +8,8 @@ import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { BEHIND } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { setWidths } from '../../shared/widths';
-import { forReader, screenKeys } from '../focus';
+import { asksOnScreen } from '../counts';
+import { forReader, keysInto, screenKeys } from '../focus';
 import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { Behind } from '../small/now';
@@ -49,6 +50,26 @@ const BACK_MS = 300; // the whole window has its size again, and the zoom that g
 export const mayTakeKeys = (at: Element | null, from: Element | null): boolean =>
   !at?.matches('input, textarea, select, [contenteditable]') && (!at || at === from || at.matches('body, section.cp *'));
 
+// A question that opens while the keys are in the terminal gets them out, beside it: his next Enter would answer what he has not read.
+// Not once he pressed a key or clicked there since they came: then he is in it by his own will, maybe in the middle of a word.
+export function useKeysOut(box: React.RefObject<HTMLElement | null>, asks: boolean): void {
+  const his = useRef(false);
+  const asked = useRef(asks);
+  useEffect(() => {
+    const el = box.current!;
+    const does = (e: Event) => void (his.current ||= !(e as KeyboardEvent).repeat);
+    const leaves = () => void (his.current = false); // also to another app
+    const on = [['keydown', does], ['pointerdown', does], ['focusout', leaves]] as const;
+    for (const [type, f] of on) el.addEventListener(type, f, true);
+    return () => on.forEach(([type, f]) => el.removeEventListener(type, f, true));
+  }, [box]);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (asks && !asked.current && !his.current && box.current!.contains(at)) keysInto(at as HTMLElement);
+    asked.current = asks;
+  }, [box, asks]);
+}
+
 // A Gemini chat that ran outside while it is on show here may be one of many background runs of a script: a CLI of the app
 // between two of them would hold its session. It starts when the user wants it, or opens the chat the next time.
 export function useFollowed(model: Model, c: Chat): boolean {
@@ -87,7 +108,7 @@ export function Screen(props: {
   draft: string;
   onDrafted(): void;
   onAnswered(chatId: Id, requestId: string): void;
-  mayTakeKeys?(): boolean; // no: he has not turned to it himself
+  mayTakeKeys(): boolean; // no: it may show a question, and he has not turned to it himself
   children: React.ReactNode;
 }) {
   const { model, c, run } = props;
@@ -114,7 +135,7 @@ export function Screen(props: {
   useEffect(() => void (opens.current = false), []);
   const may = useRef(props.mayTakeKeys);
   may.current = props.mayTakeKeys;
-  const takesKeys = useCallback(() => (may.current?.() ?? true) && (opens.current || mayTakeKeys(document.activeElement, from.current)), []);
+  const takesKeys = useCallback(() => may.current() && (opens.current || mayTakeKeys(document.activeElement, from.current)), []);
   return (
     <>
       <AsksTrust model={model} c={c} run={run} beside={c.runs === 'screen'} />
@@ -129,7 +150,7 @@ export function Screen(props: {
         />
       ))}
       {c.runs === 'screen' ? (
-        <Live c={c} run={run} takesKeys={takesKeys} draft={props.draft} onDrafted={props.onDrafted} />
+        <Live c={c} run={run} asks={asksOnScreen(c)} takesKeys={takesKeys} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (
         <div className="screen" style={{ background: THEMES[theme].background, color: THEMES[theme].foreground }}>
           <p>{c.asksTrust && !starts ? `${BEHIND}.` : `Starting ${cli}…`}</p>
@@ -167,9 +188,10 @@ export function Screen(props: {
   );
 }
 
-function Live({ c, run, takesKeys, draft, onDrafted }: { c: Chat; run: Run; takesKeys(): boolean; draft: string; onDrafted(): void }) {
+function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run; asks: boolean; takesKeys(): boolean; draft: string; onDrafted(): void }) {
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
+  useKeysOut(box, asks);
   // Asked for while the small window showed, as by an engine that started anew and does not know the size: it is said after the return.
   const behind = useContext(Behind);
   const later = useRef<(() => void) | null>(null);

@@ -10,7 +10,7 @@ import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
 import { IconButton } from '../components/parts';
 import { AsksTrust } from '../components/Trust';
-import { mayAsk } from '../counts';
+import { asksOnScreen, mayAsk } from '../counts';
 import { ago } from '../model';
 import { writesTo } from '../state/drafts';
 import { isOpened, openedByHim, wantsTerminal } from '../state/opened';
@@ -27,20 +27,22 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const { model, run } = s;
   const [chosen, setChosen] = useSession<Face>('side:face', 'chat'); // what he chose last holds for the next chat
   const screen = hasScreen(model, c);
-  // One that waits in its terminal shows that by itself (turn.ts), but does not get the keys with it: his next Enter would answer
-  // a question that he has not read. They go there when he turns to it, or presses "Open its terminal".
+  // One that waits in its terminal shows that by itself (turn.ts). No terminal that may show a question gets the keys with it, also
+  // not as it opens: his next Enter would answer what he has not read. They go there when he turns to it, or presses "Open its terminal".
   const waits = screen && !!(c.screenWaits || c.asksTrust);
+  const may = mayAsk(model, c);
   const both = s.whole && screen;
   const draft = s.draft?.chatId === c.id ? s.draft.text : '';
   const [, draw] = useState(0);
-  const state = useRef({ id: c.id, turn: UNTURNED, keys: false }); // keys: he gave them to the terminal
+  const state = useRef({ id: c.id, turn: UNTURNED, keys: false, may }); // keys: he gave them to the terminal, at what it may ask now
   const line = thing.seq !== undefined; // led to a line of the conversation
   const look = () => {
-    if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false };
+    if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false, may };
     const now = state.current;
     const { by } = now.turn;
     now.turn = turnOf(now.turn, { waits, writes: both || line || !!draft || writesTo(c.id), now: Date.now() });
-    if (!by && now.turn.by) now.keys = false;
+    if ((!by && now.turn.by) || (may && !now.may)) now.keys = false;
+    now.may = may;
     return now.turn.by !== by;
   };
   look();
@@ -126,7 +128,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     return () => removeEventListener('keydown', key, true);
   }, [screen]);
 
-  const asks = waits || by === 'app'; // nothing of the app's goes into its line, and no key by itself
+  const asks = waits || by === 'app' || asksOnScreen(c); // nothing of the app's goes into its line
   const own = face === 'terminal' && !both; // the terminal has the questions and the prompt itself
   return (
     <Frame
@@ -153,8 +155,8 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} words={thing.words} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
-          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-waits={asks || mayAsk(model, c) || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
-            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !asks}>
+          <div className="s-term" tabIndex={-1} hidden={!own && !both} data-waits={asks || may || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
+            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !(asks || may)}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>
           </div>
