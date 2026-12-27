@@ -79,9 +79,16 @@ export function footLine(u: Unheard | undefined, model: Model): string | null {
   if (!u) return null;
   if (u.state === 'asking') return 'Comparing the reports with what you were told…';
   if (u.why === 'before') return `The reports were ${NOT} yet`;
-  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? later(u, model, true) : null;
+  if (u.answer) return openOf(u).length || (u.newer && !QUIET.includes(u.why!)) ? both(more(u), later(u, model, true)) : null;
+  if (u.why === 'none') return apart(u, model);
   return u.state !== 'not' || QUIET.includes(u.why!) ? null : `The reports were ${NOT}${because(u, model, true)}`;
 }
+const both = (...said: (string | null)[]): string | null => said.filter(Boolean).join('. ') || null;
+// The model counted more than the two that it may give: a number, as far as it says so.
+const more = ({ answer }: Unheard): string | null => (answer?.more ? `And ${answer.more} more in the reports` : null);
+// Agents that a lead with other tasks too started itself, and of which nobody can tell whether they worked for this one.
+const apart = (u: Unheard, model: Model): string | null =>
+  !u.apart ? null : u.apart === 1 ? `An agent of ${leadName(u, model)} reported too, and was not compared` : `${u.apart} agents of ${leadName(u, model)} reported too, and were not compared`;
 // What came after the answer and was not compared; null: nothing did.
 function later(u: Unheard, model: Model, open: boolean): string | null {
   const [report, told] = [u.newer && `he report of ${clock(u.newer, model.now)}`, u.toldSince && `hat ${leadName(u, model)} told you ${at(u.toldSince, model.now)}`];
@@ -103,17 +110,18 @@ export function foldLine(u: Unheard | undefined, model: Model, open: boolean): s
   const { answer } = u;
   const found = answer && `${answer.findings.length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}`;
   if (u.state === 'asking') return found ? `${found}. Comparing them again now` : 'Comparing them now';
-  if (!found) return `No${because(u, model, open)}`;
-  const more = later(u, model, open);
-  return more || !answer!.findings.length ? `${found}. ${more ?? CAN_MISS}` : found;
+  const agents = apart(u, model);
+  if (!found) return both(`No${because(u, model, open)}`, agents)!;
+  const since = both(more(u), later(u, model, open), agents);
+  return since || !answer!.findings.length ? `${found}. ${since ?? CAN_MISS}` : found;
 }
 
 // The last line of the section.
 export function underIt(u: Unheard, model: Model, open: boolean): string {
   const { answer } = u;
   if (!answer) return '';
-  const more = u.state === 'asking' ? 'It compares them again now.' : later(u, model, open);
-  return `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}. ${CAN_MISS}.${more ? ` ${sentence(more)}` : ''}`;
+  const since = both(more(u), u.state === 'asking' ? 'It compares them again now' : later(u, model, open), apart(u, model));
+  return `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}. ${CAN_MISS}.${since ? ` ${sentence(since)}` : ''}`;
 }
 
 /* ---------- words for a field ---------- */

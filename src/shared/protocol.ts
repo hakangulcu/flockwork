@@ -445,7 +445,7 @@ export interface Unheard {
   until?: IsoTime; // of the reason 'limit': when it resets, if known
   says?: string; // the reason in one sentence, where there is more to say, such as which rule
   leadId: Id | null; // the chat that leads the task: on its account the model is asked. It need not be in the task
-  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task only a report)
+  asked: IsoTime | null; // the newest report or word of the lead that a question held: only what is newer leads to another one (of a lead outside the task a report, and its words as Seen in unheard.ts says)
   newer: IsoTime | null; // when the newest report came that `answer` does not know
   // When the lead last told the user something that `answer` does not know: "told you nothing" is not known any more then. Null also
   // without an answer.
@@ -454,6 +454,9 @@ export interface Unheard {
   // Findings of answers before that one which the user knows, sent back or asked about: `did` is always set. In no answer the same words
   // come back without it.
   earlier: UnheardFinding[];
+  // Agents that a lead outside the task started itself since it leads it, that reported, and of which the app cannot tell whether that was
+  // for this task: they were not compared. How many. Missing: none.
+  apart?: number;
   // The other question of the same moment: was something done that nobody told him? Its state and its reasons are its own, as it is
   // asked also when there is no report. Missing: the task was not ready to merge yet since the app asks it.
   done?: UnheardDone;
@@ -467,7 +470,8 @@ export interface Unheard {
 // These are looked at again when they change, but for a limit that the question itself met; what follows is final for this state of the task.
 // big: the lead's words and the newest report are too many. cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
 // failed: the question failed or was cut.
-export type UnheardWhy = 'before' | 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
+// refused: the model would not read it, as some subjects are closed to it. That is an answer: nobody asks again in other words, or another model.
+export type UnheardWhy = 'before' | 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'refused' | 'unreadable' | 'failed';
 
 export interface UnheardAnswer {
   at: IsoTime;
@@ -475,6 +479,7 @@ export interface UnheardAnswer {
   reports: number; // that it read
   leftOut: number; // that it did not get: they are from an account that the lead's may not see, or the oldest of too many
   findings: UnheardFinding[]; // none, one or two, the most important first
+  more?: number; // so many more warnings the model counted in the reports beside these two. Missing: it named none
 }
 
 export interface UnheardFinding {
@@ -510,10 +515,10 @@ export interface UnheardDone {
 }
 
 // As in UnheardWhy, and: walls: a chat of the task is on an account that the lead's may not see, and nobody knows which of them wrote
-// what: the change was not given. refused: the model would not read this change: that is its answer, and it is not asked in another way.
+// what: the change was not given.
 // big: the change has too many files, or is too long to be read here at all; when only a part had room, it was looked at (DoneAnswer.letters).
 // Said beside the merge: all but before, off and rules, which are his own choice or an old task's.
-export type UnheardDoneWhy = Exclude<UnheardWhy, 'none'> | 'walls' | 'refused';
+export type UnheardDoneWhy = Exclude<UnheardWhy, 'none'> | 'walls';
 
 export interface DoneAnswer {
   at: IsoTime;
@@ -1829,7 +1834,8 @@ export type WindowCommandBody =
   // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
   | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
   // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window
-  // opens again by itself. It ends the reason 'before' and does nothing else: once is enough, and it asks no second time.
+  // opens again by itself. It ends the reason 'before', and what a lead outside the task told him since the last
+  // answer is compared then (Unheard.toldSince). It does nothing else, and asks nothing twice.
   | { type: 'unheard_open'; taskId: Id }
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds

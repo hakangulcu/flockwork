@@ -77,6 +77,13 @@ it('says what came after the answer and was not compared, with the reason', () =
   // Switched off since: only where a finding still stands there.
   expect(footLine(found([real], { ...late, why: 'off', newer: at(2) }), model)).toContain('switched off in Settings');
   expect(footLine(found([], { ...late, why: 'off', newer: at(2) }), model)).toBeNull();
+  // More than the two that it gives, and agents of the lead of which nobody can tell whether they worked for this task.
+  const many = found([real, open], { apart: 1 });
+  many.answer!.more = 3;
+  expect(footLine(many, model)).toBe('And 3 more in the reports');
+  expect(underIt(many, model, true)).toContain('It can miss things. And 3 more in the reports. An agent of Lead reported too, and was not compared.');
+  const apart = 'agents of Lead reported too, and were not compared';
+  expect([footLine(not('none', { apart: 2 }), model), foldLine(not('none', { apart: 2 }), model, true)]).toEqual([`2 ${apart}`, `No: no report that the app can read. 2 ${apart}`]);
   // Nothing came: the answer holds, whatever stops the next question.
   expect(footLine(found([real], late), model)).toBeNull();
 });
