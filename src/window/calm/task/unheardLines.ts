@@ -20,8 +20,11 @@ export const DONE = 'Done, and perhaps not told';
 
 // What was done comes first: it goes in with the press. The answers have the most important one first.
 const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.findings.filter((f) => !toldIn(u, f)) ?? []), ...(u.answer?.findings ?? [])] : []);
-// What he has done nothing with yet. While somebody works on the task again the end hides them (End.tsx).
-export const openOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => !f.did);
+// Does it stand beside the button, above Keep, in Switches and in the count on the map, and take a press back that began before it came? One
+// that does not stands only in the section. This alone decides it.
+const isLoud = (_: Finding): boolean => true;
+// The loud ones that he has done nothing with yet. While somebody works on the task again the end hides them (End.tsx).
+export const openOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => !f.did && isLoud(f));
 // The rows of the section, and behind a number what he said that he knows, also of answers before this one.
 export const rowsOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => f.did?.what !== 'known');
 export const knownOf = (u: Unheard | undefined): Finding[] => [...all(u), ...(u?.done?.earlier ?? []), ...(u?.earlier ?? [])].filter((f) => f.did?.what === 'known');
@@ -236,7 +239,8 @@ export const askWords = (f: UnheardFinding, to: string, by: string, since = fals
 // of a model by that sentence, so it stands whole; the line can be a whole file.
 const FIELD = 300;
 const quoted = (text: string): string => `“${chatsWords(text)}”`;
-const shows = ({ place, line }: DoneFinding, to: string, ran: string): string => {
+const shows = ({ place, line: whole }: DoneFinding, to: string, ran: string): string => {
+  const line = whole.trim();
   const own = 'chatId' in place && place.chatId === to;
   const where =
     'file' in place
