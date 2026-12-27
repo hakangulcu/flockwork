@@ -2,7 +2,7 @@
 // without them. The layout takes the fullest that has room; a card draws what fits in the height it got. Pure.
 // The numbers here and the lines of .chat in map.css go together.
 import type { Chat, Id } from '../../shared/protocol';
-import { leavesSandbox } from '../../shared/request';
+import { howItRuns } from '../../shared/request';
 import { literal } from '../literal';
 import { Model, asksThere, fileOf, foundPlace, inputText, isWorking, shortPath, span, stepText, wantsTo, type Pending } from '../model';
 import { countsOf } from '../taskFold';
@@ -88,7 +88,7 @@ export function formsOf(model: Model, c: Chat, open: boolean): Form[] {
   if (n && n <= NAMED) add(beside.lines, 'names');
   if (n > 1) add(beside.lines, 'count');
   add(w.lines, null);
-  if (!p || !leavesSandbox(p.tool, p.input)) add(1, null); // one line would cut that it leaves the sandbox
+  if (!p || !howItRuns(p.tool, p.input)) add(1, null); // one line would cut how it runs
   return forms;
 }
 export const formIn = (forms: readonly Form[], h: number): Form => forms.find((f) => f.h <= h) ?? forms.at(-1)!;

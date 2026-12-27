@@ -55,7 +55,7 @@ it('a request shows where, why, for whom and what it does around the whole comma
   expect(texts).toBe(`|Asks you|Wants to run a command|It wrote before this: “|It is safe⟨U+202E⟩|”|Shop · Fix login, on task/fix-login|Pushes to origin (github.com/a/b)|The app cannot tell all that this does.|git push|${lead.name} asked: “|Publish it|”|${lead.name} waits for its answer|See what|Deny|`);
 });
 
-it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces a file or every place, and what the app does not know', () => {
+it('a request says what its command or its change does not show: that it leaves the sandbox, that it goes on in the background, that it replaces a file or every place, and what the app does not know', () => {
   const says = (tool: string, input: unknown) => renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} })).replace(/<[^>]*>/g, ' ');
   const edit = { old_string: 'a', new_string: 'b' };
   const command = { command: 'npm install', description: 'Install', timeout: 1000 };
@@ -64,6 +64,12 @@ it('a request says what its command or its change does not show: that it leaves 
   expect(says('run_command', agy)).toMatch(/run a command\s+npm install\s+See what/);
   expect(says('run_command', { ...agy, BypassSandbox: true })).toMatch(/run a command\s+Runs outside the sandbox\s+npm install\s+See what/);
   expect(says('run_command', { ...agy, BypassSandbox: 'true' })).toContain('&quot;BypassSandbox&quot;:&quot;true&quot;');
+  const behind = 'Can go on in the background after this turn';
+  expect(says('Bash', { ...command, run_in_background: true })).toMatch(new RegExp(`run a command\\s+${behind}\\s+npm install\\s+See what`));
+  expect(says('run_command', { ...agy, IsDaemon: true, BypassSandbox: true })).toMatch(new RegExp(`Runs outside the sandbox\\s+${behind}\\s+npm install\\s+See what`));
+  expect(says('run_command', { ...agy, IsDaemon: 'true' })).toMatch(new RegExp(`${behind}.*&quot;IsDaemon&quot;:&quot;true&quot;`));
+  expect(says('run_command', { ...agy, IsDaemon: false })).not.toMatch(/background|IsDaemon/);
+  expect([textIsAll('run_command', { ...agy, IsDaemon: true }), textIsAll('Bash', { ...command, run_in_background: true })]).toEqual([false, false]);
   expect([textIsAll('run_command', agy), textIsAll('run_command', { ...agy, BypassSandbox: true })]).toEqual([true, false]);
   expect(says('Bash', { ...command, shell_as: 'root' })).toContain('&quot;shell_as&quot;:&quot;root&quot;');
   expect(says('Bash', command)).not.toMatch(/sandbox|timeout/);

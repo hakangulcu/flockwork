@@ -477,13 +477,13 @@ it('takes the answer to a permission from its record, never from what a command 
   expect(t.steps[3]!.notes).toEqual([expect.stringContaining('the app does not know which')]);
 });
 
-it('says before the command that a request leaves the sandbox: one that waits, one that was allowed and one that was refused', async () => {
-  const input = (command: string) => ({ command, dangerouslyDisableSandbox: true });
+it('says before the command that a request leaves the sandbox or goes on in the background: one that waits, one that was allowed and one that was refused', async () => {
+  const input = (command: string) => (command === 'npm start' ? { command, run_in_background: true } : { command, dangerouslyDisableSandbox: true });
   const asks = (id: string, command: string): TranscriptItem[] => [{ type: 'permission_request', requestId: id, tool: 'Bash', input: input(command) }, call(id, 'Bash', input(command))];
   chat('Lead', { state: 'needs_permission' });
-  lines('Lead', user('Test it'), ...asks('1', 'npm test'), { type: 'permission_closed', requestId: '1', allow: true }, back('1'), call('2', 'Bash', input('make')), { type: 'tool_result', callId: '2', ok: false, text: '', refused: true } as TranscriptItem, ...asks('3', 'git push'));
+  lines('Lead', user('Test it'), ...asks('1', 'npm test'), { type: 'permission_closed', requestId: '1', allow: true }, back('1'), call('2', 'Bash', input('make')), { type: 'tool_result', callId: '2', ok: false, text: '', refused: true } as TranscriptItem, ...asks('3', 'npm start'));
   const t = await read({ chatId: 'Lead' });
-  const [allowed, refused, open] = ['outside the sandbox: npm test', 'outside the sandbox: make', 'outside the sandbox: git push'];
+  const [allowed, refused, open] = ['outside the sandbox: npm test', 'outside the sandbox: make', 'in the background: npm start'];
   expect(t.steps.filter((s) => s.kind === 'permission' || s.kind === 'refused').map((s) => [s.state, s.text])).toEqual([['done', allowed], ['failed', refused], ['waiting', open]]);
   expect(t.summary.decisions.map((d) => [d.kind, d.text])).toEqual([['allowed', allowed], ['refused', refused], ['waiting', open]]);
   expect(t.steps.find((s) => s.kind === 'command')!.text).toBe('npm test'); // what ran is no request
