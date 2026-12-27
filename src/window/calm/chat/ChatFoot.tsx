@@ -124,17 +124,23 @@ function Question({ model, c, q: { requestId, questions }, of, run, onAnswered }
   );
 }
 
-// Always one line high: the real terminal above keeps its size when a turn begins or ends.
+// Always of one height: the real terminal above keeps its size when a turn begins or ends, or something is asked in it. What is asked
+// there has two small lines in it, so that a cut end takes only the command, not how it would run.
 function Now({ model, c, run, own, waits, onWrite }: { model: Model; c: Chat; run: Run; own: boolean; waits: boolean; onWrite?(): void }) {
   const { word, text, since } = doingNow(model, c, own);
   const stop = stopOf(c);
   const works = !waits && ['working', 'quiet'].includes(model.sign(c));
   const says = waits ? 'It goes on when you have answered.' : text;
   return (
-    <div className="cp-now k-now">
+    <div className="cp-now k-now" data-own={own || undefined}>
       {works && <i data-vendor={vendorOf(model, c) ?? undefined} />}
-      {word && !waits && <b className="t-word">{word}</b>}
-      <span title={says}>{says}</span>
+      {word && !waits ? (
+        <span className="k-there" title={says}>
+          <b>{word}</b> {says}
+        </span>
+      ) : (
+        <span title={says}>{says}</span>
+      )}
       {since && !awaitsAnswer(c) && <Took since={since} />}
       {waits && onWrite && (
         <Button small onClick={onWrite}>
