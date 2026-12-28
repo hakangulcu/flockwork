@@ -1,7 +1,7 @@
 // The new Home: him at the left, on lines from him his chats of all projects, and at the right what came out. Who waits for him
 // first stands open in the middle, with the whole question and its buttons. A press opens a thing at the right (App shows it)
 // and the page keeps its places. brought.ts works out what there is; here it is placed and drawn.
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { Trust } from '../components/Trust';
@@ -9,6 +9,7 @@ import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
 import { isTold } from '../../shared/request';
+import { SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Id, Project } from '../../shared/protocol';
@@ -416,7 +417,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} ended={home.ended} noticed={home.noticed} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length)} any={any} does={does} />
+              <Right beside={beside} ended={home.ended} noticed={home.noticed} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length - beside.limit.length - beside.silent.length)} any={any} does={does} />
             </section>
           )}
         </div>
@@ -534,6 +535,14 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
     </button>
   );
 
+// At its limit, and another account has room.
+const Way = ({ way, does }: { way: Piece['way']; does: Does }) =>
+  way && (
+    <RequestButton requestKey={`${way.chatId}:move:${way.to.id}`} className="c-link hn-more" onPress={() => does.act({ do: 'move', chatId: way.chatId, accountId: way.to.id, to: way.to.name, name: way.name })}>
+      Move to {way.to.name}
+    </RequestButton>
+  );
+
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
 const Card = memo(function Card({ p, open, first, order, width, said, restarting, starting, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; restarting: boolean; starting: boolean; does: Does }) {
   const w = shownOf(p, open);
@@ -587,6 +596,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
               {p.leads}
             </p>
           )}
+          <Way way={p.way} does={does} />
           <Review ready={p.ready} does={does} />
         </>
       )}
@@ -814,7 +824,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const [allNoticed, setAllNoticed] = useState(false);
-  const { also, work, older } = beside;
+  const { also, work, limit, silent, older } = beside;
   const { rows, more, now } = rowsOf(was, beside.out, held);
   useLayoutEffect(() => {
     if (now.keys.length) keep(now);
@@ -874,16 +884,18 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           )}
         </div>
       )}
-      {work.length > 0 && (
-        <>
-          <h2>At work</h2>
+      {([['At work', work], ['At a limit', limit], [SILENT, silent]] as const).map(([head, list]) => list.length > 0 && (
+        <Fragment key={head}>
+          <h2>{head}</h2>
           <ul>
-            {work.map((p) => (
-              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
+            {list.map((p) => (
+              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })}>
+                <Way way={p.way} does={does} />
+              </Line>
             ))}
           </ul>
-        </>
-      )}
+        </Fragment>
+      ))}
     </>
   );
 });

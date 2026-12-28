@@ -4,7 +4,7 @@ import { countOf, needsHim } from '../counts';
 import { makeDemo } from '../demo/data';
 import { withSmallDay, type SmallDay } from '../demo/small-days';
 import { mergeAsks, type Merges } from '../home';
-import { Model, tellTimesAs } from '../model';
+import { Model, tellTimesAs, troubleOf } from '../model';
 import { matchShortcut, turnsWindow } from '../shortcuts';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { came, refuses, shut, type Shut } from './press';
@@ -68,6 +68,15 @@ describe('who stands where', () => {
     // Also when nobody knows until when: only then the chat itself says that it needs him.
     const held = shows(change({ ...s, app: { ...s.app!, night: undefined } }, 'Push messages in the background', { limitResetsAt: null, accountId: 'acc-personal' }));
     expect([held.needs, held.rows.waits.length, held.held]).toEqual([1, 1, 1]);
+  });
+
+  it('a silent chat that he has looked at stands among those at work with its word, and is not counted as one of them', () => {
+    const { s } = day('usual');
+    const quiet = change(s, 'Measure the first page', { quietSince: new Date(NOW - 14 * 60_000).toISOString() });
+    const seen = quiet.app!.chats.flatMap((c) => troubleOf(c) ?? []);
+    const model = new Model(quiet.app!, quiet.transcripts, new Set(), NOW, quiet.answered, false, seen);
+    const now = smallOf(model, model, new Map(), new Set(), model.projects.map((p) => p.id));
+    expect([words(now, 'work'), now.rows.work.filter((r) => r.word).map((r) => [r.name, r.word])]).toEqual(['3 at work, 1 silent', [['Measure the first page', 'Silent']]]);
   });
 
   it('what he has seen goes from new to seen, and one that got no order yet stands nowhere', () => {

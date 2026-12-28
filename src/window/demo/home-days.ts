@@ -1,4 +1,4 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested, brakes, night, slept or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
 import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
@@ -6,7 +6,7 @@ import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -76,6 +76,16 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     quiet();
     chat('h-old', 'What happens to the number of a deleted order', { accountId: 'acc-personal', lookedAt: ago(100) }, [you(130, 'What happens to the number of a deleted order?'), says(128, 'It is never used again.'), end(128)]);
     return make(90);
+  }
+
+  // One works. Two are at their limit, one until a known time, and one gives no sign: once he has looked at that, it waits for him no more.
+  if (day === 'held') {
+    quiet();
+    chat('h-rules', 'Read the invoice rules and say what is missing', { accountId: 'acc-personal', ...doing('Reading rules.md') }, [you(24, 'Read the invoice rules and say what is missing.'), says(2, '11 of the 14 rules are covered. I am looking at the last three now.')]);
+    chat('h-table', 'Compare the old and the new price table', { state: 'account_limit', limitResetsAt: ago(-95) }, [you(70, 'Compare the old and the new price table.'), says(38, 'The first two columns are the same.')]);
+    chat('h-photos', 'Move the photo upload to the new API', { projectId: 'p-recipes', accountId: 'acc-gemini', state: 'account_limit', limitResetsAt: null }, [you(33, 'Move the photo upload to the new API.'), says(12, 'The client is changed, 41 tests pass. The server side is next.')]);
+    chat('h-browser', 'Run the shop in three browsers', { ...doing('Running npm run test:browser', 14), quietSince: ago(14) }, [you(31, 'Run all pages of the shop in three browsers.'), says(15, 'Two browsers are through. The third one starts now.')]);
+    return make(57);
   }
 
   // A chat found a fault that it may not mend itself: all that waits is his Start.

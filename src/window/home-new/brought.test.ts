@@ -5,7 +5,7 @@ import type { AppState, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, T
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
-import { Model, clock } from '../model';
+import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
 import { answered, around, besides, fitting, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
@@ -277,9 +277,9 @@ describe('what stands under his name', () => {
   });
 });
 
-const drawn = (s: ClientState, since: string, more: object = {}) => {
+const drawn = (s: ClientState, since: string, more: object = {}, model = modelOf(s)) => {
   const none = () => {};
-  return renderToStaticMarkup(createElement(HomeNew, { model: modelOf(s), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
+  return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
 };
 
 it('marks the card of a chat that failed, not of one that is only silent, also once he has seen it', () => {
@@ -289,6 +289,27 @@ it('marks the card of a chat that failed, not of one that is only silent, also o
   expect(['h-slow', 'h-photos', 'h-returns'].map(lineOf)).toEqual(['failed', 'silent', 'waits']);
   const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, ['h-slow crashed']);
   expect(piece(piecesOf(seen), 'h-slow')).toMatchObject({ is: 'rests', failed: true });
+});
+
+it('who is at its limit, or silent and he knows it, has no card and is not at work: each stands under its own head, with until or since when', () => {
+  const { s: work, since } = day('work');
+  const limit = (x: ClientState, id: string, limitResetsAt: string | null) => change(x, id, { state: 'account_limit', step: null, limitResetsAt });
+  const s = change(limit(limit(work, 'h-rules', ago(-120)), 'h-photos', null), 'h-deleted', { state: 'working', step: null, quietSince: ago(14) });
+  const seen = [troubleOf(s.app!.chats.find((c) => c.id === 'h-deleted')!)!];
+  const model = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, seen);
+  const list = piecesOf(model);
+  const { also, work: atWork, limit: held, silent } = besides(list, [], null, NOW);
+  const says = (of: Piece[]) => of.map((p) => [p.chatId, p.says]).sort();
+  expect([inTurn(list).map((p) => p.key), also, atWork.map((p) => p.key)]).toEqual([['h-lead'], [], ['h-lead']]);
+  expect([says(held), says(silent)]).toEqual([[['h-photos', 'At its limit'], ['h-rules', `At its limit until ${clock(ago(-120), NOW)}`]], [['h-deleted', `Silent since ${clock(ago(14), NOW)}`]]]);
+  const html = drawn(s, since, {}, model);
+  expect([...html.matchAll(/<h2>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['Results', 'At a limit', 'Silent']); // the one at work has a card
+  expect(/data-item="work:h-photos".*?<\/li>/s.exec(html)![0]).toMatch(/<button[^>]*>Move to Claude Work<\/button>/);
+  // One that leads others, or is led, stands with the piece: that is at work as long as one of them is.
+  const front = limit(work, 'h-front', null);
+  expect(piece(pieces(front), 'h-lead').is).toBe('works');
+  const lead = change(change(front, 'h-lead', { state: 'idle', step: null, agents: undefined }), 'h-design', { state: 'idle', step: null });
+  expect(piece(pieces(lead), 'h-lead')).toMatchObject({ is: 'limit', chatId: 'h-front', says: 'At its limit', vendor: 'gemini' });
 });
 
 it('answers only on the card that is open, and has no Allow before its command was seen to fit', () => {
@@ -549,6 +570,17 @@ it('has the two that build both answers of a question as one piece, that opens b
   expect(rest.out).toMatchObject({ is: 'came', text: 'Both are finished: Dialog and Side panel.', thing: rest.pair, ready: null });
   expect([bad.failed, bad.waits.map((w) => w.who), bad.says]).toEqual([expect.anything(), ['Dialog'], 'Dialog failed. Side panel is finished.']);
   expect(again.waits).toMatchObject([{ who: 'Side panel', card: { id: 'b-two' } }]);
+  // One at its limit, or silent and he knows it, is not "still at work".
+  const quiet = change(dayOf('work'), 'b-two', { state: 'account_limit', step: null, limitResetsAt: null });
+  const stands = (x: ClientState) => {
+    const m = new Model(x.app!, x.transcripts, new Set(), NOW, x.answered, false, x.app!.chats.flatMap((c) => troubleOf(c) ?? []));
+    const p = piecesOf(m).find((y) => y.pair)!;
+    return [p.is, p.says, p.chatId];
+  };
+  const rests = (x: ClientState) => change(change(x, 'b-one', { state: 'idle', step: null }), 'b-lead', { state: 'idle', waitingFor: null });
+  const silent = change(dayOf('work'), 'b-two', { quietSince: ago(14) });
+  expect([stands(quiet)[1], stands(rests(quiet)), stands(rests(silent))]).toEqual(['Side panel is at its limit. Dialog is still at work.', ['limit', 'Side panel: at its limit', 'b-two'], ['silent', `Side panel: silent since ${clock(ago(14), NOW)}`, 'b-two']]);
+  expect(stands(silent)).toEqual(['works', expect.stringMatching(/^Dialog: /), expect.anything()]);
   // One that ended with a question is no result: it stands where the chats stand that ended so.
   const at = ago(1);
   const s = dayOf('rest');

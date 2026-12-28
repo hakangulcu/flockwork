@@ -8,8 +8,8 @@ import { BOTH, LOOK } from '../both/words';
 import { countOf, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
-import { inOneLine, lowAccounts, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
-import { isWorking, STILL_READING, type Model } from '../model';
+import { AT_LIMIT, inOneLine, lowAccounts, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
+import { STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';
 import type { Thing } from '../side/thing';
 
@@ -45,6 +45,7 @@ export interface Small {
   asks: boolean; // somebody asks him, so the number is yellow. Not for one that only failed or went silent
   rows: Record<Group, Row[]>;
   held: number; // of those at work, at their limit
+  silent: number; // and without a sign for long
   by: string[]; // those at work in one sentence: "Parcel rates 3"
   foot: FootLine[];
 }
@@ -88,12 +89,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
   const counts = countOf(before);
   const { offline } = model;
   const single = before.projects.length === 1;
-  const his = new Set(counts.waits.map((c) => c.id));
   const ended = new Map(endedOf(before).map((x) => [x.chatId, x.text]));
-  const limited = (p: Piece) => {
-    const chats = p.chats.flatMap((id) => before.chat(id) ?? []);
-    return chats.some((c) => c.state === 'account_limit') && !chats.some((c) => isWorking(c) || c.state === 'starting');
-  };
 
   const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[]; opens?: Id[] }): Row => {
     const { asks, more, says, isNew = false, marks = [], opens = [], ...rest } = x;
@@ -116,9 +112,9 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     });
   };
   const working = (p: Piece): Row => {
-    const word = limited(p) ? 'At its limit' : '';
+    const word = p.is === 'limit' ? AT_LIMIT : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
-    return row(p, { key: p.key, is: 'works', word, time, thing: p.pair ?? { kind: 'chat', id: p.chatId }, more: [], says: [(word || 'At work').toLowerCase(), time] });
+    return row(p, { key: p.key, is: 'works', word, time, asks: word ? p.chatId : undefined, thing: p.pair ?? { kind: 'chat', id: p.chatId }, more: word ? [p.says] : [], says: [(word || 'At work').toLowerCase(), time] });
   };
 
   const rows: Small['rows'] = { waits: [], done: [], work: [], seen: [] };
@@ -126,9 +122,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
   const work: { p: Piece; at: number }[] = [];
   const over: { r: Row; todo: boolean; at: number }[] = [];
   for (const p of piecesOf(before, merges, opened)) {
-    const waits = p.waits.filter((w) => w.offer || his.has(w.card.id)); // a chat at its limit does not wait for his word
-    if (waits.length) {
-      for (const w of waits) {
+    if (p.waits.length) {
+      for (const w of p.waits) {
         rows.waits.push(asking(p, w));
         turn.push(w.turn);
       }
@@ -176,7 +171,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     needs: needsHim(counts),
     asks: !offline && counts.asks.length + counts.tasks.length > 0,
     rows,
-    held: rows.work.filter((r) => r.word).length,
+    held: rows.work.filter((r) => r.word === AT_LIMIT).length,
+    silent: rows.work.filter((r) => r.word === SILENT).length,
     by: single ? [] : [...per].map(([name, n]) => `${name.length > PROJECT ? `${cutTo(name, PROJECT).trimEnd()}…` : name} ${n}`),
     foot: offline ? [] : footOf(model),
   };
@@ -202,10 +198,14 @@ export function headOf(s: Small, group: Exclude<Group, 'waits'>): Head | null {
   const n = rows.length;
   if (!n) return null;
   if (group === 'work') {
-    const { held } = s;
-    const [goes, limit] = [n - held, `at ${held > 1 ? 'their' : 'its'} limit`];
-    if (!goes) return { says: `${held} ${limit}`, more: [] };
-    return { says: `${goes} ${s.offline ? (goes > 1 ? 'were at work' : 'was at work') : 'at work'}`, more: held ? [{ says: `${held} ${limit}`, is: '' }] : [] };
+    const { held, silent } = s;
+    const goes = n - held - silent;
+    const [first, ...more] = [
+      goes && `${goes} ${s.offline ? (goes > 1 ? 'were at work' : 'was at work') : 'at work'}`,
+      held && `${held} at ${held > 1 ? 'their' : 'its'} limit`,
+      silent && `${silent} silent`,
+    ].filter((x) => !!x) as [string, ...string[]];
+    return { says: first, more: more.map((says) => ({ says, is: '' })) };
   }
   // What failed or was stopped did not finish.
   const of = (is: Row['is']) => rows.filter((r) => r.is === is).length;
