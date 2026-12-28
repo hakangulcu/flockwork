@@ -56,6 +56,7 @@ export class GeminiAgents {
     private readonly unreadable: (line: UnreadableLine) => void,
     private readonly wrote: (at: number) => void, // one of them wrote, whatever it was: the time of its log
     private readonly used: (by: Used[]) => void = () => {},
+    private readonly theirs: readonly string[] = [], // the user's MCP servers
   ) {}
 
   // The subagents the session has now are of earlier runs (a continued session).
@@ -165,7 +166,7 @@ export class GeminiAgents {
       if (used) this.used([{ ...used, agent: child.id }]);
       this.wakes(child); // its own retry went through after all, for example
       child.words = String(l.content ?? '').trim() || child.words;
-      const calls = callsIn(l, child.id, this.server);
+      const calls = callsIn(l, child.id, this.server, this.theirs);
       for (const call of calls) {
         child.calls.push(call);
         this.item({ type: 'tool_call', callId: call.callId, name: call.name, input: call.args, subagentOf: child.call.callId });
