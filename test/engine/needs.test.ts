@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, writeFile
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Id, MergeState, Task } from '../../src/shared/protocol.js';
-import { git, startHarness, type Harness, type Script } from './harness.js';
+import { gate, git, startHarness, type Harness, type Script } from './harness.js';
 
 
 const OFTEN = { firstMs: 50, waitingMs: 50, usualMs: 50 };
@@ -201,6 +201,45 @@ describe('a merge on the remote', () => {
     const items = h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === h.chat('Other').id ? [e.event.item] : []));
     expect(items.filter((i) => i.type === 'user_text' && i.text.includes(said))).toMatchObject([{ from: 'app' }]);
     expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Lead').id && m.text.includes(said))).toEqual([]);
+  });
+
+  it.each([
+    ['merged', 'before it'],
+    ['merged', 'after it, while the chat works'],
+    ['finished', 'before it'],
+    ['finished', 'after it'],
+  ])('who waited reads that its wait is over, but not of which task, when that is %s and a wall goes up %s', async (how, when) => {
+    const { projectId, id, branch } = await pushedTask({ mergeLook: NEVER, stopTimeoutMs: 1_000 });
+    await h.cmd({ type: 'open_chat', projectId, taskId: id, parentId: null, name: 'Far', accountId: h.account('Gemini').id, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: null });
+    const working = gate();
+    h.scripts.set('Other', async (p, ctx) => {
+      if (p !== 'go') return 'ok';
+      await waits('Merge it', id)(p, ctx);
+      if (when.includes('works')) await working.promise;
+      return 'waiting';
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Other').id, text: 'go' });
+    await h.waitFor(() => needs('Other').length && (when.includes('works') || turnsOf('Other')[0]!.result), 'it waits');
+    const wall = () => h.cmd({ type: 'set_chats_cross_account', on: false });
+    if (when === 'before it') await wall();
+    if (how === 'merged') {
+      mergeThere(branch, 'merge');
+      git(h.repo, 'fetch', '--quiet', 'origin');
+      await h.cmd({ type: 'get_merge', taskId: id });
+    } else await h.cmd({ type: 'finish_task', taskId: id, anyway: true });
+    const last = () => h.engine.snapshot().messages.findLast((m) => m.to === h.chat('Other').id)!.text;
+    const news = how === 'merged' ? `${branch} was merged into main. "Merge it" is done: go on.` : `The user finished the task "fix-import". As far as the app knows, ${branch} was not merged into main; you waited for that merge.`;
+    if (when !== 'before it') {
+      expect(last()).toBe(news); // whole as long as there is no wall
+      await wall();
+    }
+    working.open();
+    if (how === 'finished') await h.cmd({ type: 'send', chatId: h.chat('Other').id, text: 'and now?' });
+    const { prompt } = await h.waitFor(() => turnsOf('Other')[1], 'its next turn');
+    if (how === 'merged') expect(prompt).toBe('[From the app] "Merge it" is done: go on.');
+    else expect(prompt).toContain('You waited for "Merge it": the app cannot say whether that was done. Ask the user if you still need it.');
+    expect(prompt).not.toMatch(/fix-import/);
+    expect(needs('Other')).toEqual([]);
   });
 
   it('reaches the heir of the chat that waited; its other needs stay', async () => {

@@ -5,7 +5,7 @@ import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { FinishResult, Id, MergeChanges, MergeState, Task } from '../../src/shared/protocol.js';
-import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
+import { gate, git, killedNow, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
 
 let h: Harness;
@@ -15,20 +15,26 @@ afterEach(async () => {
 
 const task = (id: Id): Task => h.engine.snapshot().tasks.find((t) => t.id === id)!;
 const create = (projectId: Id, name: string, baseBranch?: string) => h.cmd<Task>({ type: 'create_task', projectId, name, baseBranch });
-const openChat = (projectId: Id, taskId: Id | null, name: string, coder?: boolean) =>
+const openChat = (projectId: Id, taskId: Id | null, name: string, coder?: boolean, account = 'Claude Work', parentId: Id | null = null) =>
   h.cmd({
     type: 'open_chat',
     projectId,
     taskId,
-    parentId: null,
+    parentId,
     name,
-    accountId: h.account('Claude Work').id,
+    accountId: h.account(account).id,
     model: 'sonnet',
     effort: null,
     permissionMode: 'auto',
     firstMessage: null,
     coder,
   });
+// "Keep it separate from the other accounts" in Settings.
+async function keepSeparate(account: string): Promise<void> {
+  const target = { accountId: h.account(account).id, choices: { settings: false, tools: false, sessions: false, separate: true, handover: false } };
+  const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [target] });
+  await h.cmd({ type: 'apply_sharing', plans: [{ target, fingerprint: plan!.fingerprint }] });
+}
 const startedWith = (name: string) => h.claude.started.find((s) => s.name === name)?.options;
 const alive = (pid: number) => {
   try {
@@ -537,6 +543,26 @@ describe('task worktrees', () => {
     expect(alive(child)).toBe(false);
   });
 
+  it('the next engine ends a setup command that one that died left running, before a chat of the task starts, and the log says so', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const { t, child } = await stubbornSetup(projectId, 'Cut setup');
+    await new Promise((r) => setTimeout(r, 1_000)); // its number is kept by now
+    const died = h;
+    h = await startHarness({ dataDir: killedNow(died) });
+    try {
+      const start = h.claude.start.bind(h.claude);
+      let ranOn: boolean | null = null;
+      h.claude.start = (o) => ((ranOn = alive(child)), start(o));
+      await openChat(projectId, t.id, 'Coder', true);
+      await h.waitFor(() => h.chat('Coder').state === 'idle', 'the coder started');
+      expect(ranOn).toBe(false);
+      expect(task(t.id).log.at(-1)).toMatchObject({ level: 'warning', text: expect.stringMatching(/^The app ended while the setup command ".+" ran: it may not have finished\. Run it again in .+ if it is needed\.$/s) });
+    } finally {
+      await died.close();
+    }
+  });
+
   it('Finish removes the worktree only after everything its setup started is gone', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});
@@ -745,15 +771,77 @@ describe('suggested tasks', () => {
   it('what a chat behind "Keep separate" suggested stays there, also once that chat is off the map', async () => {
     h = await startHarness();
     await h.setup({ Sep: 'Gemini', Mine: 'Claude Work' });
-    const accountId = h.account('Gemini').id;
-    const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
-    const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [{ accountId, choices }] });
-    await h.cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plan!.fingerprint }] });
+    await keepSeparate('Gemini');
     await turn('Sep', async (_p, ctx) => (await ctx.call('new_task', { name: 'Acme layoffs', reason: 'x' })).text);
     const listed = () => turn('Mine', async (_p, ctx) => (await ctx.call('list_chats')).text);
     expect(JSON.parse(await listed()).tasks).toEqual([]);
     await h.cmd({ type: 'remove_chat', chatId: h.chat('Sep').id });
     expect(JSON.parse(await listed()).tasks).toEqual([]);
+  });
+
+  // What a chat gets to know of a task by its tools.
+  const listed = (by: string) => JSON.parse(h.engine.toolListChats(h.chat(by).id).text) as { chats: { name: string; task: string | null }[]; tasks: { name: string }[] };
+  const said = async (does: () => unknown) => {
+    try {
+      return ((await does()) as { text: string }).text;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  let helpers = 0;
+  const opens = (by: string, taskId?: string) => said(() => h.engine.toolOpenChat(h.chat(by).id, { name: `Helper ${++helpers}`, purpose: 'p', reason: 'r', taskId }));
+  const waitsFor = (by: string, mergeOf: string) => said(() => h.engine.toolNeedUser(h.chat(by).id, { what: 'Merge it', mergeOf }));
+
+  it('a task with a chat behind "Keep separate" is not there for the other side, in both directions, unless the chat is in it', async () => {
+    h = await startHarness({ stopTimeoutMs: 1_000 });
+    const { projectId } = await h.setup({ Mine: 'Claude Work', Heir: 'Claude Work', Sep: 'Gemini' });
+    const [ours, theirs] = [await create(projectId, 'Our parser'), await create(projectId, 'Acme layoffs')];
+    await openChat(projectId, ours.id, 'Our coder', true);
+    await openChat(projectId, theirs.id, 'Sep coder', true, 'Gemini');
+    await keepSeparate('Gemini');
+    const none = (ref: string) => `No task "${ref}" in your project. list_chats lists the tasks.`;
+    const only = async (by: string, own: Task, other: Task) => {
+      expect(listed(by).tasks.map((t) => t.name)).toEqual([own.name]);
+      for (const ref of [other.id, other.name, 'never was']) expect([await opens(by, ref), await waitsFor(by, ref)]).toEqual([none(ref), none(ref)]);
+    };
+    await only('Mine', ours, theirs);
+    await only('Sep', theirs, ours);
+    expect(await opens('Sep', theirs.name)).toContain('in task "Acme layoffs"');
+
+    // The user's own hand is free. The chat that he put there sees the task and works in it; the others of its account do not.
+    await openChat(projectId, theirs.id, 'Guest', false, 'Claude Work', h.chat('Mine').id);
+    expect(listed('Guest').tasks.map((t) => t.name)).toEqual(['Our parser', 'Acme layoffs']);
+    expect(await opens('Guest')).toContain('in task "Acme layoffs"');
+    expect(listed('Mine').chats.find((c) => c.name === 'Guest')).toMatchObject({ task: 'unknown' });
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Mine').id, toChatId: h.chat('Heir').id });
+    expect(h.engine.snapshot().messages.find((m) => m.to === h.chat('Heir').id && m.kind === 'note')!.text).toMatch(/\n- "Guest" \(Claude Work, \w+\)/);
+
+    // Nor once those chats are off the map, or the task is done.
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Sep coder').id });
+    await h.cmd({ type: 'finish_task', taskId: theirs.id, anyway: true });
+    await only('Mine', ours, theirs);
+    expect(await said(() => h.engine.toolTell(h.chat('Mine').id, { chat: 'Guest', message: 'hi', reason: 'r' }))).toBe('Its task is done.');
+  });
+
+  it('without a wall chats of several accounts see, open and wait for one task, and hear of its merge', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({ Work: 'Claude Work', Private: 'Claude Personal', Gem: 'Gemini' });
+    const t = await create(projectId, 'Together');
+    await openChat(projectId, t.id, 'Coder', true);
+    await openChat(projectId, t.id, 'Reader', false, 'Claude Personal');
+    await openChat(projectId, t.id, 'Gem reader', false, 'Gemini');
+    await h.waitFor(() => h.chats().every((c) => c.state !== 'starting'), 'chats started');
+    for (const by of ['Work', 'Private', 'Gem']) {
+      const { chats, tasks } = listed(by);
+      expect(tasks).toEqual([{ id: t.id, name: 'Together', status: 'open', branch: t.branch, coder: 'Coder' }]);
+      expect(chats.filter((c) => c.task === 'Together').map((c) => c.name)).toEqual(expect.arrayContaining(['Coder', 'Reader', 'Gem reader']));
+      expect(await opens(by, 'Together')).toContain('in task "Together"');
+      expect(await waitsFor(by, t.id)).toContain(`When ${t.branch} is merged into main, the app starts your next turn`);
+    }
+    commitIn(t.worktreePath!, 'a.txt');
+    git(t.worktreePath!, 'push', '--quiet', 'origin', `${t.branch}:main`); // merged on the remote
+    await h.cmd({ type: 'get_merge', taskId: t.id });
+    for (const by of ['Work', 'Private', 'Gem']) await h.waitFor(() => h.turns.some((x) => x.chat === by && x.prompt.includes(`${t.branch} was merged into main. "Merge it" is done: go on.`)), `${by} goes on`);
   });
 
   it('while Night mode is on one starts by itself, once, and nothing ever shows it as waiting; one from before, and all once it is off, wait', async () => {

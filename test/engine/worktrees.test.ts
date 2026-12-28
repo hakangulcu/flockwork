@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findGit, gitCommand } from '../../src/engine/git-command.js';
 import { copyIntoWorktree, finishWorktree, git as engineGit, listWorktrees, makeWorktree, repoProblem, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
-import { git, makeRepo, pushFromElsewhere } from './harness.js';
+import { git, makeRepo, program, pushFromElsewhere } from './harness.js';
 
 
 let root: string;
@@ -440,7 +440,7 @@ describe('time limits', () => {
   it('a hook that takes too long ends with everything it started; nothing is left, and the next start gets the same name', async () => {
     const hook = path.join(repo, '.git', 'hooks', 'post-checkout');
     const pid = path.join(root, 'pid');
-    writeFileSync(hook, `#!/bin/sh\nsleep 30 &\necho $! > '${pid}'\nwait\n`, { mode: 0o755 });
+    program(hook, `sleep 30 &\necho $! > '${pid}'\nwait`);
     // On a busy Mac the hook can take longer than that to come this far.
     for (let s = 1; !existsSync(pid) && s < 16; s *= 2) {
       await expect(make('x', { limits: { write: s * 1_000 } })).rejects.toThrow(new RegExp(`^Making the worktree timed out after ${s} s\\. .*Nothing was left behind`));
@@ -454,7 +454,7 @@ describe('time limits', () => {
 
   it('a process a hook leaves running does not hold up the start', async () => {
     const pid = path.join(root, 'pid');
-    writeFileSync(path.join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nsleep 60 &\necho $! > '${pid}'\n`, { mode: 0o755 });
+    program(path.join(repo, '.git', 'hooks', 'post-checkout'), `sleep 60 &\necho $! > '${pid}'`);
     const started = Date.now();
     await make('x', { limits: { write: 20_000 } });
     expect(Date.now() - started).toBeLessThan(18_000);
@@ -601,16 +601,15 @@ it('git never tidies up by itself for the engine, whatever else is set for it, a
 });
 
 it.runIf(process.platform === 'darwin')("runs the git that /usr/bin/git stands in for, with the same git for its hooks; another git of the user's stays", async () => {
-  const file = (dir: string, text = '#!/bin/sh\n') => {
+  const file = (dir: string, text: string) => {
     mkdirSync(path.join(root, dir, 'usr/bin'), { recursive: true });
-    writeFileSync(path.join(root, dir, 'usr/bin/git'), text, { mode: 0o755 });
-    return path.join(root, dir, 'usr/bin/git');
+    return program(path.join(root, dir, 'usr/bin/git'), text);
   };
   const PATH = '/usr/bin:/bin';
   const config = path.join(root, 'gitconfig'); // of the user
   vi.stubEnv('GIT_CONFIG_COUNT', '0');
   vi.stubEnv('GIT_CONFIG_GLOBAL', config);
-  const says = (version: string) => `#!/bin/sh\n[ "$1" = --version ] || exec /usr/bin/git "$@"\necho 'git version ${version}'\n`;
+  const says = (version: string) => `[ "$1" = --version ] || exec /usr/bin/git "$@"\necho 'git version ${version}'`;
   const tools = file('tools', says('2.54.0 (Apple Git-157)'));
   try {
     expect(await findGit(PATH, async () => path.join(root, 'tools'))).toEqual({ version: '2.54.0', userSays: false });

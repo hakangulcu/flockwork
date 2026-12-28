@@ -9,6 +9,7 @@ import { asMaterial } from './ranks.js';
 import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
 import { CHATS, NAMES, Script } from './__fixtures__/handover-chats.js';
 import { fileState, readCode } from './handover-facts.js';
+import { program } from '../../test/engine/harness.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
@@ -337,12 +338,13 @@ describe('what a summary may say of the work', () => {
   it('waits for git only so long, and says what git did not', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-slow-git-'));
     const before = process.env.PATH;
-    fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n[ "$1" = ls-files ] && exit 0\n[ "$1" = status ] && printf "## x\\0" && exit 0\nexec sleep 8\n', { mode: 0o755 });
+    // It hangs until its folder is gone. Without the limit of the whole, each question of the app's to git waits a minute.
+    program(path.join(dir, 'git'), '[ "$1" = ls-files ] && exit 0\n[ "$1" = status ] && printf "## x\\0" && exit 0\nwhile [ -e "$0" ]; do sleep 0.2; done');
     try {
       process.env.PATH = `${dir}:${before}`;
       const since = performance.now();
       const code = await readCode(dir, 'main', '2026-12-20T10:00:00Z', 2_000);
-      expect(performance.now() - since).toBeLessThan(7_000);
+      expect(performance.now() - since).toBeLessThan(30_000);
       expect(code).toMatchObject({ branch: 'x', uncommitted: [], commits: null });
       expect(fileState(code, 'a.ts').state).toContain('not known');
     } finally {
@@ -1244,6 +1246,43 @@ describe('Keep separate isolation wall', () => {
       const after = w.prompts(kid).slice(before);
       expect(after).toContain('OWN_WORK');
       expect(after).not.toMatch(/LEAD_WORDS|"Lead"/);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('names the file of the earlier session only when a wall left nothing out', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const kid = await w.open('Kid', w.personal, lead.id);
+      const fresh = async () => {
+        const sessionId = `s-${Math.random()}`;
+        const folder = path.join(w.home, '.claude-personal', 'projects', kid.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, `${sessionId}.jsonl`), '{}\n');
+        w.emit(kid, { type: 'session', sessionId } as ChatProcessEvent);
+        await w.settle();
+        await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
+        const { brief } = w.store.handoff(kid.id)!;
+        expect(brief).toContain('OWN_WORK');
+        return brief!.includes(`${sessionId}.jsonl`);
+      };
+      await w.say(kid, 'OWN_WORK');
+      await w.end(kid);
+      await w.tighten();
+      expect(await fresh()).toBe(true); // the wall stands, and nothing of the other side is in it
+      await w.engine.handleCommand({ id: 'open', type: 'set_chats_cross_account', on: true });
+      await w.say(kid, 'go on');
+      await w.end(kid);
+      await w.engine.toolTell(lead.id, { chat: kid.id, message: 'LEAD_WORDS', reason: 'r' });
+      await w.settle();
+      await w.end(kid);
+      expect(await fresh()).toBe(true);
+      await w.tighten();
+      await w.say(kid, 'and on');
+      await w.end(kid);
+      expect(await fresh()).toBe(false);
     } finally {
       await w.close();
     }
