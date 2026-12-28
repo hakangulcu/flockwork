@@ -6,7 +6,7 @@ Reference for read/write boundaries, delegation between chats and subagents, set
 
 A chat outside a task, and every chat in a task except its one implementer, has its edit tools turned off, including inside subagents it starts: it reads, researches and reports. Each of those subagents is told not to change files, including through the shell, whatever your `CLAUDE.md` says. Code is written only inside a task, by the one chat that answers for its code, inside the task's worktree. That chat is the task's **implementer**; the chats' tools call it `coder`. A chat that shows only because it is open on this Mac keeps the tools it has there; once you press **Continue here**, this holds for it too.
 
-- **For Gemini**, the app refuses every tool that `agy` does not report as read, search, fetch, think or execute, whenever `agy` asks before using it; a harmless tool of an unknown kind is refused too. Whether `agy` asks before every edit in a chat without a screen was tried only with a played `agy`, not with the real one. On a screen, `agy` itself refuses its edit tools and the tools of your MCP servers; tools from another plugin ask on the screen.
+- **For Gemini**, the app refuses every tool that `agy` does not report as read, search, fetch, think or execute, whenever `agy` asks before using it; a harmless tool of an unknown kind is refused too. In a trial `agy` 1.6.4 asked before each use of its two edit tools, also in a subagent, and the refused ones changed nothing. On a screen, `agy` itself refuses its edit tools and the tools of your MCP servers; tools from another plugin ask on the screen.
 - **Not a sandbox**: shell commands can still change files, and for Claude the tools of your own MCP servers stay available.
 
 ## Do it, ask, subagent or new chat
