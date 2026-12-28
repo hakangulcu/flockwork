@@ -66,7 +66,7 @@ function drawnAs(m: Model) {
   const covered: string[] = [];
   let card: [number, number, number, number] | null = null;
   const lines: { colour: string; points: [number, number][] }[] = [];
-  const edges: { colour: string; box: [number, number, number, number] }[] = []; // of cards
+  const edges: { colour: string; a: number; box: [number, number, number, number] }[] = []; // of cards
   let shape: [number, number, number, number] | null = null;
   const dots: [x: number, y: number, r: number, colour: string][] = [];
   let path: [number, number][] = [];
@@ -97,7 +97,7 @@ function drawnAs(m: Model) {
       if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
     },
     stroke(sign?: Path2D) {
-      if (shape && !sign) edges.push({ colour: g.strokeStyle, box: shape });
+      if (shape && !sign) edges.push({ colour: g.strokeStyle, a: g.globalAlpha, box: shape });
       if (path.length > 20 && g.globalAlpha > 0.2) lines.push({ colour: g.strokeStyle, points: path });
     },
     fillText(s: string, x: number, y: number) {
@@ -3661,15 +3661,18 @@ it('on the head of a card what a chat has heard, what it does and its account ne
 
 it('the card that has the keyboard shows it in every state, and still says its state', () => {
   const day = dayOf('four', NOW);
-  const edges = (x: Partial<MapChat>, byHand = false) => {
+  const edges = (x: Partial<MapChat>, byHand = false, back = false) => {
     const m = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c, i) => (i ? c : { ...c, ...x })) } }, 1440, 900);
     const c = m.chats.find((q) => q.id === day.app.chats[0]!.id)!;
     if (byHand) m.picked = new Set([c.id]);
+    if (back) light(m, heardBy(m, m.chats.filter((q) => q !== c).map((q) => q.id).slice(0, 1)));
+    if (m.heard) m.joined = litBy(m, m.heard);
+    rest(m);
     return [null, c.id].map((id) => {
       [m.hov, m.keyed] = [id, true];
       const all = drawn(m).edges;
       const [x, y, w, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
-      return all.filter(({ box: [x0, y0, x1, y1] }) => [x0 - x + w, y0 - y + h, x1 - x - w, y1 - y - h].every((d) => Math.abs(d) < 8)).map((e) => e.colour);
+      return all.filter(({ box: [x0, y0, x1, y1] }) => [x0 - x + w, y0 - y + h, x1 - x - w, y1 - y - h].every((d) => Math.abs(d) < 8)).map((e) => (e.a > 0.95 ? e.colour : `${e.colour}, dimmed`));
     });
   };
   const own = day.app.accounts!.find((a) => a.id === day.app.chats[0]!.accountId)!.provider;
@@ -3677,4 +3680,6 @@ it('the card that has the keyboard shows it in every state, and still says its s
   expect(edges({ state: 'asked_you' })).toEqual([['waits-edge'], ['waits-edge', own]]);
   expect(edges({ state: 'crashed' })).toEqual([['failed'], ['failed', own]]);
   expect(edges({ state: 'working' }, true)).toEqual([['ink'], ['ink', own]]);
+  // Who heard is open, and this one heard nothing: it stepped back, but where he is he sees.
+  expect(edges({ state: 'working' }, false, true)).toEqual([['edge, dimmed'], [own]]);
 });
