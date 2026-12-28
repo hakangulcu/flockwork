@@ -150,6 +150,7 @@ it.each<[string, PermissionMode, Record<number, string>, object, number]>([
   ['of a subagent ends', 'accept_edits', { 1_000: 'PostToolUse' }, agent('one'), 1_000],
   ['runs long: 5 s after it was let go', 'manual', {}, {}, 5_000],
   ['runs long, in Auto', 'auto', {}, {}, 300],
+  ['of a subagent asks by now, though the chat last said Auto', 'auto', {}, { ...agent('one'), permission_mode: 'default' }, 5_000],
 ])('a message to a chat whose tool %s (%s)', async (_what, mode, later, by, at) => {
   vi.useFakeTimers();
   const { chat, hook, requests, wrote } = begin(mode);

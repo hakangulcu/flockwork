@@ -150,6 +150,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private endedAt = 0;
   private idleSeen = 0;
   private escaped = false; // the user pressed Esc or Ctrl+C in this prompt
+  private escLast = false; // and no other key since
+  private outlivesEsc = false; // as he did, nothing but a tool held the next message back: it goes all the same
   private lastPrompt = '';
   private touched = false; // the user typed into the line since the app began to
 
@@ -375,7 +377,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.line.lastKey) this.account?.end(); // not for what the terminal sends by itself
     if (!this.menuOpen()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
-    if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
+    const esc = this.busy && (keys === '\x1b' || keys === '\x03');
+    if (esc) {
+      this.escaped = true;
+      this.outlivesEsc = (this.escLast && this.outlivesEsc) || (!this.asks() && this.outbox[0]?.wanted?.at != null);
+    } else this.wantsNot();
+    this.escLast = esc;
     if (keys.includes('\x1b[Z')) this.mayPlan = this.modeKey = true; // Shift+Tab: the next hook tells the mode
     if (!this.ready && this.start.trust && keys.endsWith('\r')) this.answersTrust();
   }
@@ -459,10 +466,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     return Date.now() - this.toolAt < ASK_MS;
   }
 
-  // The same where a hook of the user's own holds the question back. Neither his keys nor another tool wait for this one.
+  // The same where a hook of the user's own holds the question back. Neither his keys nor another tool wait for this one. The hook
+  // of a subagent's tool can know of another mode before the chat itself says it.
   private mayAskLate(): boolean {
-    const auto = this.shown.mode === 'auto' && (this.mode === null || ASKS_NOTHING.includes(this.mode));
-    return !auto && [...this.unasked.values()].some((at) => Date.now() - at < SLOW_ASK_MS);
+    const auto = (body: Json) => this.shown.mode === 'auto' && [this.mode, body.permission_mode].every((m) => m == null || ASKS_NOTHING.includes(m));
+    return [...this.unasked].some(([call, at]) => Date.now() - at < SLOW_ASK_MS && !auto(call.body));
   }
 
   // Asked each time that only the tools can be in the way of the next message. The time counts for those behind it too, and goes on
@@ -615,7 +623,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.confirmed(); // what the app has typed may wait in the CLI until this turn is over
     this.busy = true;
     this.planned = 'cut';
-    this.escaped = false;
+    this.escaped = this.outlivesEsc = false;
     this.idleSeen = 0;
     this.lastWords = this.lastText = '';
     this.dropped = null;
@@ -947,6 +955,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const input = (call.body.tool_input ?? {}) as Json;
     this.requests.set(requestId, { call, tool, input, agent: agentOf(call.body), at: Date.now(), shown: false });
     this.hasAsked(call.body);
+    this.outlivesEsc = false;
+    this.wantsNot();
     this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
@@ -1205,8 +1215,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.next = [...this.unread];
     }
     // What the CLI took during this prompt runs now, also after an error. What the app has typed, or types once the line is
-    // free, belongs to this turn too.
-    if (goesOn || this.outbox[0]?.typed || (this.outbox.length && !limit && error !== INTERRUPTED)) {
+    // free, belongs to this turn too. After an Esc of the user that holds only for what a tool alone kept from the CLI.
+    if (goesOn || this.outbox[0]?.typed || (this.outbox.length && !limit && (error !== INTERRUPTED || this.outlivesEsc))) {
       if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
       if (text || (error && error !== INTERRUPTED)) this.earlier.push(text || error!);
       if (!error && !this.interrupting) this.emit({ type: 'answered', waits: [...this.unread, ...this.outbox.map((o) => o.text)] });
