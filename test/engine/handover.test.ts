@@ -1,6 +1,6 @@
 // The limit of an account cuts a coder in the middle of its work, and another vendor goes on with it: what the first prompt
 // there says, from the app's records and from git. How the summary is written stands in src/engine/handover.test.ts.
-import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountEntry } from '../../src/engine/accounts.js';
@@ -256,6 +256,27 @@ describe('a chat that moves with its session', () => {
     await moves('Third');
     appendFileSync(logOn(2), 'said outside the app\n');
     await expect(says('and here')).rejects.toThrow('open elsewhere');
+  });
+
+  it.each(['a turn', 'the middle of a turn', 'a turn, and somebody went on with it'])('takes messages at once when the app starts again right after %s, unless an agy outside used it (gemini)', async (after) => {
+    const { chatId, accounts, fileOf, logOn } = await chatWithSession('gemini');
+    if (after === 'the middle of a turn') {
+      h.scripts.set('Mover', () => new Promise(() => {}));
+      await h.cmd({ type: 'send', chatId, text: 'long work' });
+      await h.waitFor(() => h.turns.at(-1)?.prompt.includes('long work'), 'it works');
+    }
+    await new Promise((r) => setTimeout(r, 1_200)); // agy writes its database that long after its last line
+    writeFileSync(fileOf(0), 'its last pages');
+    if (after === 'the middle of a turn') appendFileSync(logOn(0), 'a step\n');
+    const [dataDir, log] = [h.dataDir, logOn(0)];
+    await h.close(true);
+    const soon = new Date(Date.now() + 2_000); // past the second that is granted to the app's own CLI
+    utimesSync(fileOf(0), soon, soon); // any agy of the account may tidy it
+    if (after.includes('somebody')) utimesSync(log, soon, soon);
+    h = await startHarness({ accounts, dataDir });
+    h.gemini.openElsewhereIds = (account, ids, opts) => geminiOpenElsewhereIds(account, dataDir, ids, opts);
+    if (after.includes('somebody')) await expect(says('go on')).rejects.toThrow('open elsewhere');
+    else expect(await says('go on')).toContain('go on');
   });
 
   it.each(['as it was made', 'gone on with', 'another file', 'where the app cannot look', 'where it cannot write'] as const)('the next engine takes back the copy of a move that a hard end cut (claude, the copy %s)', async (how) => {

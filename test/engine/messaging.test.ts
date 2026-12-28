@@ -4228,7 +4228,10 @@ describe('a message that waits', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(h.chat('G').openElsewhere).toBe(false);
     const later = new Date(Date.now() + 2_000);
-    fs.utimesSync(path.join(cliDir, 'conversations', 'g-own.db'), later, later);
+    const log = logOf(path.join(cliDir, 'brain'), 'g-own'); // not the database: any agy of the account may write that
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.appendFileSync(log, `${JSON.stringify({ type: 'USER_INPUT', content: 'from outside' })}\n`);
+    fs.utimesSync(log, later, later);
     await h.waitFor(() => h.chat('G').openElsewhere, 'open elsewhere');
   });
 

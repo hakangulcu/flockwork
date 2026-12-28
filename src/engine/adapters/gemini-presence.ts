@@ -83,7 +83,9 @@ export function geminiLockFile(account: Pick<Account, 'configDir'>, realHome: st
   return path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`);
 }
 
-// Fallback when lock inspection cannot tell: stat only the session's transcript and DB files (read only).
+// Fallback when lock inspection cannot tell: stat only the session's transcript and DB files (read only). Of a session that
+// the app itself ran (ownUntil) the transcripts alone: agy writes the database again some seconds after its last line, and so
+// does any other agy of the account. One in a terminal holds the lock file, and writes the transcripts from its first prompt.
 export async function hasRecentGeminiWrites(
   account: Pick<Account, 'configDir'>,
   realHome: string,
@@ -93,7 +95,7 @@ export async function hasRecentGeminiWrites(
   ownUntil = 0,
 ): Promise<boolean> {
   if (!isValidSessionId(sessionId)) return false;
-  const stats = await Promise.all(filesOf(account, realHome, sessionId).map((f) => fs.promises.stat(f).catch(() => null)));
+  const stats = await Promise.all((ownUntil ? logsOf : filesOf)(account, realHome, sessionId).map((f) => fs.promises.stat(f).catch(() => null)));
   return stats.some((st) => st !== null && nowMs - st.mtimeMs < recentWriteMs && st.mtimeMs > ownUntil);
 }
 
