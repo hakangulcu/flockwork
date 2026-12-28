@@ -23,6 +23,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
+import { commandIn, howItRuns } from '../../shared/request.js';
 import { ASKS_FIRST, BACKGROUND, CliScreen, HOLD_MS, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
@@ -62,6 +63,7 @@ const NO_REPORT = '(The app: a subagent that this chat waited for ended without 
 const NO_RESULT = '(The app: a command that this chat started runs on, or ended without a word.)';
 const ACCEPTS_EDITS = 'On its screen it edits files without asking now (accept-edits). The map has no name for that and says "Ask first"; the chat starts with that the next time.';
 
+const oneLine = (text: string): string => plain(text).replace(/\s+/g, ' ').trim();
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 export interface GeminiScreenOptions {
@@ -434,14 +436,14 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.readLog();
     this.signal = { state, kind, at: Date.now() };
     if (state === 'working') this.workedAt = this.signal.at;
-    if (state === 'blocked') return this.onBlocked(kind, plain(msg).replace(/\s+/g, ' ').trim().slice(0, 200));
+    if (state === 'blocked') return this.onBlocked(kind, oneLine(msg));
     if (!this.ready || !this.asks()) this.waitsFor(null);
     if (!this.ready && state === 'idle') void this.started();
     this.settle();
     this.pump();
   }
 
-  private onBlocked(kind: string, what: string): void {
+  private onBlocked(kind: string, all: string): void {
     if (!this.ready) {
       const { signal } = this; // two of them can be read in the same millisecond
       const ask = (why: string) => {
@@ -453,13 +455,24 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       return;
     }
     this.releaseKeys(); // the next ones answer it
+    const what = all.slice(0, 200);
     const ends = /[.?!…]$/.test(what) ? '' : '.';
     if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer in its terminal.`);
     else if (kind === 'auth') this.waitsFor(SIGN_IN);
     else {
       this.permitted = true;
-      this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer in its terminal.`);
+      const how = this.howAsked(all);
+      this.waitsFor(`It asks for your permission${how && ` to run ${how}`}: ${what.replace(/^Approve /, '')}${ends} Answer in its terminal.`);
     }
+  }
+
+  // What its question does not say of the command: the call in the log does. Only where no other call can be meant: one that has no
+  // end yet and is this very command, while no agent works, which could ask for the same one.
+  private howAsked(question: string): string {
+    if (this.agents.busy) return '';
+    const its = this.calls.filter((c) => question === `Approve Bash: ${oneLine(commandIn(c.name, c.args) ?? '')}`);
+    const ways = new Set(its.map((c) => howItRuns(c.name, c.args)));
+    return ways.size === 1 ? [...ways][0]! : '';
   }
 
   // What was pressed before goes nowhere; from here on the user sees what the keys answer.
