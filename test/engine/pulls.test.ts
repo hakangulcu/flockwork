@@ -3,15 +3,13 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { MergeState, PullState, Task } from '../../src/shared/protocol.js';
-import { git, startHarness, type Harness } from './harness.js';
+import { NO_FIRST_LOOK, fakeGh, git, program, startHarness, type Harness } from './harness.js';
 
 vi.setConfig({ testTimeout: 60_000 });
-const FAKE = fileURLToPath(new URL('../../src/engine/adapters/__fixtures__/fake-gh.mjs', import.meta.url));
 const REPO = 'me/app';
 
 let h: Harness;
@@ -31,26 +29,23 @@ interface Hub {
   calls: { args: string[]; input: any; cwd: string; prompts: boolean }[];
 }
 
-async function world({ gh = true, mergeLook }: { gh?: boolean; mergeLook?: { firstMs: number; waitingMs: number; usualMs: number } } = {}) {
+async function world({ gh = true, mergeLook = NO_FIRST_LOOK }: { gh?: boolean; mergeLook?: { firstMs: number; waitingMs: number; usualMs: number } } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-pulls-')));
   roots.push(root);
   const dataDir = path.join(root, 'data');
   const file = path.join(root, 'github.json');
-  const command = path.join(root, 'gh');
+  const hubGh = fakeGh(path.join(root, 'gh'), file);
   const time = { now: Date.now() };
   const opened: string[][] = [];
   const start = async () => {
-    h = await startHarness({ dataDir, mergeLook, now: () => time.now, gh: { command, lookMs: 3_000, openMs: 3_000 }, programs: { folders: [], start: async (args) => void opened.push(args) } });
+    h = await startHarness({ dataDir, mergeLook, now: () => time.now, gh: hubGh.options, programs: { folders: [], start: async (args) => void opened.push(args) } });
   };
   await start();
-  const install = () => writeFileSync(command, `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' '${file}' "$@"\n`, { mode: 0o755 });
-  if (gh) install();
+  if (gh) hubGh.install();
   writeFileSync(file, JSON.stringify({ repo: REPO, account: 'me', visibility: 'PUBLIC', origin: h.origin, pulls: [], next: 7, ways: [], calls: [] }));
   const { projectId } = await h.setup({});
   git(h.repo, 'config', 'remote.origin.pushurl', `git@github.com:${REPO}.git`);
-  const ssh = path.join(root, 'ssh');
-  writeFileSync(ssh, `#!/bin/sh\ncase "$*" in *receive-pack*) exec git receive-pack '${h.origin}';; esac\n`, { mode: 0o755 });
-  git(h.repo, 'config', 'core.sshCommand', ssh);
+  git(h.repo, 'config', 'core.sshCommand', program(path.join(root, 'ssh'), `case "$*" in *receive-pack*) exec git receive-pack '${h.origin}';; esac`));
   const t = await h.cmd<Task>({ type: 'create_task', projectId, name: 'Two cards' });
   const commit = (message: string) => git(t.worktreePath!, 'commit', '--quiet', '--allow-empty', '-m', message);
   const look = () => h.cmd<MergeState>({ type: 'get_merge', taskId: t.id });
@@ -64,7 +59,8 @@ async function world({ gh = true, mergeLook }: { gh?: boolean; mergeLook?: { fir
   writeFileSync(path.join(t.worktreePath!, 'a.txt'), 'a\n');
   git(t.worktreePath!, 'add', '.');
   commit('Refund over two cards');
-  return { projectId, t, install, commit, look, push, pull, hub, change, open, task, start, opened, later: (ms: number) => void (time.now += ms) };
+  const calls = (n: number) => h.waitFor(() => hub().calls.length === n, `${n} questions to GitHub`);
+  return { projectId, t, install: hubGh.install, rounds: () => hubGh.rounds(h), calls, commit, look, push, pull, hub, change, open, task, start, opened, later: (ms: number) => void (time.now += ms) };
 }
 const posts = (hub: Hub) => hub.calls.filter((c) => c.args.includes('POST'));
 
@@ -98,14 +94,13 @@ it('leaves one pull request after two presses, and after one that GitHub took wi
   const shown = await w.pull();
   w.change({ ways: ['late'] });
   const first = w.open(shown);
-  await vi.waitFor(() => expect(w.hub().calls).toHaveLength(2));
+  await w.calls(2);
   const second = w.open(shown);
   // With other words it is no second press: they would be lost, and he would not know it.
   await expect(w.open(shown, 'A better title')).rejects.toThrow('being opened just now');
-  await new Promise((r) => setTimeout(r, 500));
-  expect(w.hub().calls).toHaveLength(2); // the second asks nothing of its own
   w.change({ go: true });
   expect((await Promise.all([first, second])).map((x) => [x.pull?.number, x.mine])).toEqual([[7, true], [7, true]]);
+  expect(w.hub().calls).toHaveLength(3); // the second asked nothing of its own
   expect(posts(w.hub())).toHaveLength(1);
 
   w.change({ pulls: [], ways: ['', 'taken'] }); // closed on GitHub since; then its answer never comes
@@ -140,7 +135,7 @@ it('an answer that GitHub began before the pull request was opened does not take
   w.later(61_000);
   w.change({ ways: ['late'] });
   const old = w.pull();
-  await vi.waitFor(() => expect(w.hub().calls).toHaveLength(2));
+  await w.calls(2);
   await w.open(shown);
   w.change({ go: true });
   expect(await old).toMatchObject({ pull: { number: 7 }, plan: null });
@@ -389,17 +384,16 @@ it('asks once for all tasks of a repository, with the look at the remote and not
   const asked = about(w.hub());
   const last = w.hub().calls.at(-1)!.input.query as string;
   expect([last.includes('number:4'), last.includes('number:5')]).toEqual([true, true]);
-  const rounds = () => new Promise((r) => setTimeout(r, 400));
-  await rounds();
+  await w.rounds();
   expect(about(w.hub())).toBe(asked); // many looks at the clock, none of them due
   w.later(5 * 60_000);
-  await vi.waitFor(() => expect(about(w.hub())).toBe(asked + 1), { timeout: 10_000 });
-  await rounds();
+  await h.waitFor(() => about(w.hub()) > asked, 'the question of the clock');
+  await w.rounds();
   expect(about(w.hub())).toBe(asked + 1);
   // Not in a project that the user does not trust.
   await h.trust(w.projectId, false);
   w.later(5 * 60_000);
-  await rounds();
+  await w.rounds();
   expect(about(w.hub())).toBe(asked + 1);
   expect(h.turns).toEqual([]);
   expect(h.engine.snapshot().messages).toEqual([]);
