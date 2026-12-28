@@ -12,6 +12,31 @@ import { shorten } from '../../shared/checks.js';
 import { IMAGE_MAX_BYTES, megabytes, type Effort } from '../../shared/protocol.js';
 import { cutTo } from '../../shared/text.js';
 
+const END_BYTES = 64 * 1024;
+
+// Is all of this copy in the original? A session's file only grows at its end, so then the copy is how the original begins:
+// its last bytes stand at the same place there. In doubt no, and an empty copy shows nothing.
+export function hasAllOf(original: string, copy: string): boolean {
+  try {
+    const { size } = fs.statSync(copy);
+    const length = Math.min(size, END_BYTES);
+    if (!length || fs.statSync(original).size < size) return false;
+    const end = (file: string): Buffer => {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const bytes = Buffer.alloc(length);
+        if (fs.readSync(fd, bytes, 0, length, size - length) !== length) throw new Error('It was cut meanwhile.');
+        return bytes;
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+    return end(original).equals(end(copy));
+  } catch {
+    return false;
+  }
+}
+
 // Delivers chat events to listeners. Events raised before anyone listens are kept and handed
 // to the first listener, so the core never misses the 'session' event that comes right after start().
 export class EventHub {

@@ -5,7 +5,7 @@ import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { FinishResult, Id, MergeChanges, MergeState, Task } from '../../src/shared/protocol.js';
-import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
+import { gate, git, killedNow, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
 
 let h: Harness;
@@ -541,6 +541,26 @@ describe('task worktrees', () => {
     // The setup's grace and the hung chat's stop, 3 s each, run side by side, inside the app's 8 s.
     expect(Date.now() - began).toBeLessThan(5_700);
     expect(alive(child)).toBe(false);
+  });
+
+  it('the next engine ends a setup command that one that died left running, before a chat of the task starts, and the log says so', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const { t, child } = await stubbornSetup(projectId, 'Cut setup');
+    await new Promise((r) => setTimeout(r, 1_000)); // its number is kept by now
+    const died = h;
+    h = await startHarness({ dataDir: killedNow(died) });
+    try {
+      const start = h.claude.start.bind(h.claude);
+      let ranOn: boolean | null = null;
+      h.claude.start = (o) => ((ranOn = alive(child)), start(o));
+      await openChat(projectId, t.id, 'Coder', true);
+      await h.waitFor(() => h.chat('Coder').state === 'idle', 'the coder started');
+      expect(ranOn).toBe(false);
+      expect(task(t.id).log.at(-1)).toMatchObject({ level: 'warning', text: expect.stringMatching(/^The app ended while the setup command ".+" ran: it may not have finished\. Run it again in .+ if it is needed\.$/s) });
+    } finally {
+      await died.close();
+    }
   });
 
   it('Finish removes the worktree only after everything its setup started is gone', async () => {
