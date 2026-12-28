@@ -1505,36 +1505,19 @@ export function executeGeminiCopy(plan: PlannedGeminiCopy): boolean {
   return true;
 }
 
-// Idempotently undoes an unfinished copy plan left behind by a crash between plan save and move commit.
-// Never deletes a destination file that was never moved aside!
+// Undoes a copy plan that was cut anywhere between its save and the commit of the move, also when an undo before this one was
+// cut itself. The database is set aside first and put back last: while it is set aside, one in its place is the copy, and once
+// it is back, all beside it is its own. Never deletes an earlier file that was not set aside.
 export function undoGeminiPlan(plan: Pick<PlannedGeminiCopy, 'sourceDbPath' | 'copiedDbPath' | 'copiedBrainPath' | 'aside'>): void {
-  const asideOrigPaths = new Set(plan.aside.map((a) => a.origPath));
-
-  // First handle paths that had a planned set-aside: only touch origPath if asidePath actually exists (meaning origPath was moved aside).
-  for (let i = plan.aside.length - 1; i >= 0; i--) {
-    const { origPath, asidePath } = plan.aside[i]!;
-    try {
-      if (!fs.existsSync(asidePath)) continue; // never moved aside -> origPath is still the untouched original!
-      if (origPath === plan.copiedDbPath) {
-        removeGeminiCopy(plan.copiedDbPath, null, plan.sourceDbPath);
-      } else if (origPath === plan.copiedBrainPath) {
-        removeGeminiCopy(null, plan.copiedBrainPath, plan.sourceDbPath);
-      } else {
-        fs.rmSync(origPath, { recursive: true, force: true });
-      }
-      if (!fs.existsSync(origPath)) fs.renameSync(asidePath, origPath);
-    } catch {
-      // best effort
-    }
-  }
-
-  // Paths that did NOT exist before the plan can only hold our partial copy: remove them safely.
-  if (!asideOrigPaths.has(plan.copiedDbPath)) {
-    removeGeminiCopy(plan.copiedDbPath, null, plan.sourceDbPath);
-  }
-  if (plan.copiedBrainPath && !asideOrigPaths.has(plan.copiedBrainPath)) {
-    removeGeminiCopy(null, plan.copiedBrainPath, plan.sourceDbPath);
-  }
+  const asideOf = (origPath: string | null) => plan.aside.find((a) => a.origPath === origPath)?.asidePath;
+  // The copy came only after all that was there had been set aside.
+  const isCopy = (file: string): boolean => {
+    const aside = asideOf(file);
+    return fs.existsSync(file) && (!aside || fs.existsSync(aside));
+  };
+  if (isCopy(plan.copiedDbPath)) removeGeminiCopy(plan.copiedDbPath, null, plan.sourceDbPath);
+  if (plan.copiedBrainPath && isCopy(plan.copiedBrainPath)) removeGeminiCopy(null, plan.copiedBrainPath, plan.sourceDbPath);
+  if (!asideOf(plan.copiedDbPath) || !fs.existsSync(plan.copiedDbPath)) restoreGeminiAside(plan.aside);
 }
 
 // Convenience wrapper: plans and immediately executes a Gemini conversation copy.
@@ -1559,7 +1542,8 @@ export function prepareGeminiCopy(options: {
 // Deletes only a copy written by prepareGeminiCopy/executeGeminiCopy, never the source.
 export function removeGeminiCopy(copiedDbPath: string | null | undefined, copiedBrainPath: string | null | undefined, sourceDbPath?: string | null): void {
   if (copiedDbPath && (!sourceDbPath || !samePath(copiedDbPath, sourceDbPath))) {
-    for (const p of [copiedDbPath, `${copiedDbPath}-wal`, `${copiedDbPath}-shm`]) {
+    // The database last: as long as it is there, the other two are known to be its own.
+    for (const p of [`${copiedDbPath}-wal`, `${copiedDbPath}-shm`, copiedDbPath]) {
       try {
         fs.rmSync(p, { force: true });
       } catch {
