@@ -6,19 +6,21 @@ import type { Brake } from './brake.js';
 import { ordersOf } from './plan.js';
 import { Runner, type RunnerDeps } from './runner.js';
 
-// goes: the orders that may go out; without it, all but the one in a terminal, which would be a real one.
-function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes = (id: string) => id !== 'O1', agentsOf: RunnerDeps['agentsOf'] = () => 2) {
+// goes: the orders that may go out; without it, all but the one in a terminal, which would be a real one. presses: Trust, for the
+// project with a task.
+function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes = (id: string) => id !== 'O1', agentsOf: RunnerDeps['agentsOf'] = () => 2, presses = true) {
   const seen = new Seen();
   const sent: WindowCommandBody[] = [];
+  const said: string[] = [];
   const listeners: (() => void)[] = [];
   const link = {
     on: (l: () => void) => listeners.push(l),
     send: async (command: WindowCommandBody) => {
       sent.push(command);
-      if (command.type === 'open_chat' && command.name === 'Trust') seen.trusts.add(`${command.projectId} now`); // the user, asked for the project with a task
-      const said = answer(command, seen);
+      if (presses && command.type === 'open_chat' && command.name === 'Trust') seen.trusts.add(`${command.projectId} now`); // the user
+      const reply = answer(command, seen);
       for (const l of listeners) l();
-      return said;
+      return reply;
     },
   };
   const processes = { look: () => [], end: vi.fn(async () => ({ forced: ['process 7: claude'], left: [] })) };
@@ -26,8 +28,8 @@ function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes
   const repos = Object.fromEntries(['lib', 'texts', 'tool'].map((id) => [id, { name: id, path: `/${id}` }]));
   const models = { claude: { id: 'haiku', effort: null }, gemini: { id: 'helium', effort: null } };
   const brake = { over: () => null, take: ({ id }: { id: string }) => { if (!goes(id)) throw new Error('not here'); } } as unknown as Brake;
-  const deps = { app: { engine: { pid: 1 }, url: '' }, link, seen, processes, accounts, repos, models, brake, orders: ordersOf({ models, names: { claude1: 'One', claude2: 'Two', gemini: 'Gemini', limited: 'Limited' }, geminiHome: null, fake: true }), agentsOf, env: {}, home: '/', orderMs: 200, stopMs: 1_000, say() {} };
-  return { seen, sent, processes, runner: new Runner(deps as unknown as RunnerDeps) };
+  const deps = { app: { engine: { pid: 1 }, url: '' }, link, seen, processes, accounts, repos, models, brake, orders: ordersOf({ models, names: { claude1: 'One', claude2: 'Two', gemini: 'Gemini', limited: 'Limited' }, geminiHome: null, fake: true }), agentsOf, env: {}, home: '/', orderMs: 200, trustMs: { asked: 200, given: 500 }, stopMs: 1_000, say: (line: string) => void said.push(line) };
+  return { seen, sent, said, processes, runner: new Runner(deps as unknown as RunnerDeps) };
 }
 const chat = (id: string, more: Partial<Chat>): Chat => ({ id, name: id, state: 'idle', runs: 'screen', ...more }) as Chat;
 
@@ -98,4 +100,28 @@ it('a chat that a chat opened on another model, or that nobody asked for, is sto
   const orders = runner.sent.map((x) => x.order);
   expect(orders.flatMap((o) => o.again ?? [])).toEqual(['S5', 'N7']);
   expect(seen.chats.get('Texts notes')!.state).toBe('idle');
+});
+
+it.each([
+  { asks: 'Trust', asked: false, why: 'waited 0 s for the question whether you trust "lib", and the app did not ask it' },
+  { asks: 'Trust', asked: true, why: 'waited 1 s for your Trust in "lib", and nobody pressed it' },
+  { asks: 'Texts lead', asked: true, why: 'waited 0 s for the chats to start, and "Texts lead": Trust the project texts? still waits for you' },
+])('a Trust that does not come ends the run before any order, and it says what to do: $why', { timeout: 5_000 }, async ({ asks, asked, why }) => {
+  const { sent, said, runner } = setUp(
+    (command, { chats }) => {
+      if (command.type === 'create_project') return { id: command.name, name: command.name };
+      if (command.type !== 'open_chat') return { id: 'x' };
+      const c = chat(command.name, command.name === asks && asked ? { state: 'starting', runs: null, asksTrust: { since: '', first: true }, screenWaits: 'Trust the project texts?' } : {});
+      chats.set(c.id, c);
+      return c;
+    },
+    undefined,
+    undefined,
+    asks !== 'Trust',
+  );
+  await runner.run();
+  expect(said.find((l) => l.includes(why))).toContain('Start again with a new folder for --dir');
+  expect(runner.halted).toContain(why); // as the report has it
+  expect(sent.some((c) => c.type === 'send')).toBe(false);
+  expect(sent).toContainEqual({ type: 'remove_chat', chatId: 'Trust' });
 });

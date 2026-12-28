@@ -7,11 +7,11 @@ import { promisify } from 'node:util';
 import { loadPty } from '../../src/engine/adapters/pty-screen.js';
 import { Store } from '../../src/engine/store.js';
 import type { Account, AppState, Chat, Id, MergeState, Project, RuleSet, Task, TranscriptItem } from '../../src/shared/protocol.js';
-import { trustOf, type Seen, type TestApp, type WindowLink } from '../real/app.js';
+import { TRUST_MS, trustOf, type Seen, type TestApp, type WindowLink } from '../real/app.js';
 import { BrakeHit, type Brake } from '../real/brake.js';
 import type { Processes } from '../real/processes.js';
 import type { Repo } from '../real/repos.js';
-import { messageOf, stopChats } from '../real/runner.js';
+import { messageOf, stillWaits, stopChats } from '../real/runner.js';
 import type { Given } from './check.js';
 import { Scenes, type SceneEvent } from './scenes.js';
 import { chatIn, providerOf, type Facts, type PlannedChat, type Show, type Slot, type Step } from './show.js';
@@ -22,6 +22,8 @@ const YOU = 'You';
 const RESTS: Chat['state'][] = ['idle', 'finished_unread'];
 const ENDED: Chat['state'][] = ['stopped', 'crashed'];
 const TIMES = {
+  trust: TRUST_MS,
+  start: 10 * 60_000, // chats that have not started by then will not
   tick: 250,
   ahead: 20_000, // so long the others wait at the most until the first chat has its subagents
   rest: 3_000, // so long a chat has done nothing before it counts as done with its turn
@@ -166,7 +168,7 @@ export class Conductor implements Facts {
     await link.send({ type: 'set_rules', rules });
     const projects: Record<string, Project> = {};
     for (const [key, name] of Object.entries(show.projects)) projects[key] = await link.send<Project>({ type: 'create_project', name, repoPath: repos[key]!.path, baseBranch: 'main' });
-    for (const repo of new Set(Object.values(show.tasks).map((t) => t.repo))) await trustOf(link, this.deps.seen, projects[repo]!, this.account('claude1').id, models.claude, () => this.halted, () => say(`Press Trust for "${projects[repo]!.name}" in the window at ${this.deps.app.url}: its tasks need it.`));
+    for (const repo of new Set(Object.values(show.tasks).map((t) => t.repo))) await trustOf(link, this.deps.seen, projects[repo]!, this.account('claude1').id, models.claude, () => this.halted, () => say(`Press Trust for "${projects[repo]!.name}" in the window at ${this.deps.app.url}: its tasks need it.`), this.times.trust);
     for (const [key, { repo, name }] of Object.entries(show.tasks)) {
       const task = await link.send<Task>({ type: 'create_task', projectId: projects[repo]!.id, name });
       this.tasks.set(key, task);
@@ -188,11 +190,12 @@ export class Conductor implements Facts {
           await opened.finally(() => this.opening--);
         }),
       );
-      for (;;) {
+      for (let left = this.times.start; ; left -= 100) {
         if (this.halted) throw new BrakeHit('the run was stopped');
         const lost = group.find((c) => this.chat(c.name)?.state === 'crashed');
         if (lost) throw new Error(`"${lost.name}" could not start: look at it in the window, or in ${this.deps.app.dataDir}/logs`);
         if (group.every((c) => this.chat(c.name)?.state === 'idle' && this.chat(c.name)!.runs)) break;
+        if (left <= 0) throw new Error(`waited ${Math.round(this.times.start / 1000)} s for the chats to start${stillWaits(this.waiting())}`);
         this.nameWaiting();
         await nap(100);
       }

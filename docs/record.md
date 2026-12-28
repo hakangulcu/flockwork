@@ -38,7 +38,7 @@ The app takes out what it can know as a secret, and when it is not sure it takes
 
 ## What it says when the app does not know
 
-- **Tokens not reported**: the CLI said nothing, as for every chat outside the app, or the order was read in the middle of other work and is counted there. **At least**: one of its turns did not say.
+- **Tokens not reported**: the CLI said nothing, as for every chat outside the app, or the order was read in the middle of other work and is counted there. **At least**: it had agents, whose tokens are not in it (a task's panel has them), one of its turns did not say, or a part of the order is missing. A sum with such an order says so too.
 - **Model not recorded**: turns from before this version, and turns outside the app, do not say their model. The files have the model that the chat is on now, as `modelNow`.
 - **Account not known**: the chat is or was one of the Claude app, whose session file does not say for certain which account it uses. Or it moved more than once, and the order is older than its last two moves. While an account is kept separate, such an order is left out instead.
 - **Delivered; what came of it is not known**: a chat told another one something, and the turn that read it has not ended or its end is missing. Otherwise the result of a tell is that of the turn that read it, which can have been about something else too.

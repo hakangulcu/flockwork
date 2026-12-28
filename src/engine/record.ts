@@ -448,7 +448,7 @@ class Collector {
       for: up,
       state: s.kind === 'tell' && s.state === 'done' ? this.told(s) : s.state,
       ms: s.ms,
-      tokens: s.tokens ? { ...s.tokens, atLeast: silent || !!s.fromFile } : null,
+      tokens: s.tokens ? { ...s.tokens, atLeast: silent || !!s.fromFile || !!s.more } : null,
       ranOn,
       fromFile: !!s.fromFile,
       probably: !!s.guess,
@@ -466,8 +466,10 @@ class Collector {
 
   private leaf(o: Order, s: TrailStep): void {
     const runs = s.count ?? 1;
-    if (s.kind === 'agent') o.agents.push({ kind: s.agentKind ?? '', name: (s.name ?? '').replace(/^(.{70,}\s)\S*$/, '$1…'), state: s.state, ms: s.ms });
-    else if (s.kind === 'file' && s.tags?.includes('change')) o.files.push({ path: s.text, edits: runs, added: s.lines?.added ?? null, removed: s.lines?.removed ?? null });
+    if (s.kind === 'agent') {
+      o.agents.push({ kind: s.agentKind ?? '', name: (s.name ?? '').replace(/^(.{70,}\s)\S*$/, '$1…'), state: s.state, ms: s.ms });
+      if (o.tokens) o.tokens.atLeast = true; // the end of a turn has the tokens of the chat's own model only (adapters/types.ts)
+    } else if (s.kind === 'file' && s.tags?.includes('change')) o.files.push({ path: s.text, edits: runs, added: s.lines?.added ?? null, removed: s.lines?.removed ?? null });
     else if (((s.kind === 'command' && s.by !== 'user') || s.kind === 'commit') && s.state !== 'waiting') { // whether that one runs nobody knows
       const does = s.kind === 'commit' ? gitDoes(s.text) : [];
       const did = { command: uncut(s.text), runs, state: s.background && s.state === 'done' ? ('background' as const) : s.state };
@@ -847,12 +849,13 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
     const sum = { input: 0, output: 0 };
     const none = orders.filter((o) => !o.tokens && o.state !== 'queued').length;
     const least = orders.some((o) => o.tokens?.atLeast) || none > 0 || ordersLeft > 0;
-    const perAccount = new Map<string, { orders: number; input: number; output: number; none: number }>();
+    const perAccount = new Map<string, { orders: number; input: number; output: number; none: number; atLeast: boolean }>();
     for (const o of orders) {
       const key = o.ranOn.map((r) => accountName(r.account)).filter((x, i, l) => l.indexOf(x) === i).join(', then ');
-      const a = perAccount.get(key) ?? { orders: 0, input: 0, output: 0, none: 0 };
+      const a = perAccount.get(key) ?? { orders: 0, input: 0, output: 0, none: 0, atLeast: false };
       perAccount.set(key, a);
       a.orders++;
+      a.atLeast ||= !!o.tokens?.atLeast;
       if (!o.tokens) a.none += o.state === 'queued' ? 0 : 1;
       for (const k of ['input', 'output'] as const) {
         a[k] += o.tokens?.[k] ?? 0;
@@ -866,7 +869,10 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       const byUser = orders.filter((o) => o.by === 'user').length;
       say(`${plural(orders.length, 'order')}: ${n(byUser)} by the user, ${n(orders.length - byUser)} by chats${orders.some((o) => o.by === 'app') ? ' and the app' : ''}. ${sum.input + sum.output ? tokensOf({ ...sum, atLeast: least }) : 'Tokens not reported'}${none && sum.input + sum.output ? `; ${plural(none, 'order')} did not report any` : ''}.\n`);
       say('| Account | Orders | Tokens in | Tokens out | Orders without a report |\n|---|---:|---:|---:|---:|');
-      for (const [name, a] of perAccount) say(`| ${name} | ${n(a.orders)} | ${a.none === a.orders ? 'not reported' : n(a.input)} | ${a.none === a.orders ? 'not reported' : n(a.output)} | ${n(a.none)} |`);
+      for (const [name, a] of perAccount) {
+        const told = (x: number) => (a.none === a.orders ? 'not reported' : `${a.atLeast ? 'at least ' : ''}${n(x)}`);
+        say(`| ${name} | ${n(a.orders)} | ${told(a.input)} | ${told(a.output)} | ${n(a.none)} |`);
+      }
       say();
     }
     if (loose) say(`For ${plural(loose, 'turn')} the app does not know the order: ${loose === 1 ? 'it is' : 'they are'} not counted.\n`);

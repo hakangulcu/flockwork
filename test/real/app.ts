@@ -256,12 +256,25 @@ export class WindowLink {
   }
 }
 
+export const AGAIN = 'Start again with a new folder for --dir, and press Trust when the app asks';
+// So long the script waits until the app asks for his trust, and until he has given it.
+export const TRUST_MS = { asked: 2 * 60_000, given: 10 * 60_000 };
+
 // The user's trust in a project, before a task of it can start. A chat with no order asks him for it, and leaves when he has given it.
-export async function trustOf(link: WindowLink, seen: Seen, project: Project, accountId: Id, model: { id: string; effort: Chat['effort'] }, stopped: () => unknown, says: () => void): Promise<void> {
+// In a folder that its CLI knows no question comes.
+export async function trustOf(link: WindowLink, seen: Seen, project: Project, accountId: Id, model: { id: string; effort: Chat['effort'] }, stopped: () => unknown, says: () => void, ms = TRUST_MS): Promise<void> {
   const chat = await link.send<Chat>({ type: 'open_chat', projectId: project.id, taskId: null, parentId: null, name: 'Trust', accountId, model: model.id, effort: model.effort, permissionMode: 'manual', firstMessage: null });
   says();
-  while (![...seen.trusts].some((t) => t.startsWith(`${project.id} `)) && !stopped()) await new Promise((r) => setTimeout(r, 100));
+  const given = () => [...seen.trusts].some((t) => t.startsWith(`${project.id} `));
+  let asked = false;
+  let waited = 0;
+  for (; !given() && !stopped() && waited < (asked ? ms.given : ms.asked); waited += 100) {
+    await new Promise((r) => setTimeout(r, 100));
+    asked ||= !!seen.chats.get(chat.id)?.asksTrust;
+  }
+  const why = given() || stopped() ? null : asked ? `your Trust in "${project.name}", and nobody pressed it` : `the question whether you trust "${project.name}", and the app did not ask it, as when a CLI knows the folder from an earlier run`;
   await link.send({ type: 'remove_chat', chatId: chat.id });
+  if (why) throw new Error(`waited ${Math.round(waited / 1000)} s for ${why}. ${AGAIN}`);
 }
 
 // What a window that opens now gets: the state, every message, and the transcripts of the chats that `ours` names.
