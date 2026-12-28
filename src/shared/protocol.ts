@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 77;
+export const PROTOCOL_VERSION = 78;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -457,6 +457,9 @@ export interface Unheard {
   // Agents that a lead outside the task started itself since it leads it, that reported, and of which the app cannot tell whether that was
   // for this task: they were not compared. How many. Missing: none.
   apart?: number;
+  // The other question of the same moment: was something done that nobody told him? Its state and its reasons are its own, as it is
+  // asked also when there is no report. Missing: the task was not ready to merge yet since the app asks it.
+  done?: UnheardDone;
 }
 
 // before: its last report and the lead's last words are from before this app looked for it at all, so nobody compared them, and that spends
@@ -467,7 +470,8 @@ export interface Unheard {
 // These are looked at again when they change, but for a limit that the question itself met; what follows is final for this state of the task.
 // big: the lead's words and the newest report are too many. cli: Claude Code does not know a switch that keeps the question apart from everything. unreadable: it gave no answer that can be read.
 // failed: the question failed or was cut.
-export type UnheardWhy = 'before' | 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'unreadable' | 'failed';
+// refused: the model would not read it, as some subjects are closed to it. That is an answer: nobody asks again in other words, or another model.
+export type UnheardWhy = 'before' | 'none' | 'off' | 'rules' | 'provider' | 'account' | 'night' | 'limit' | 'cap' | 'big' | 'cli' | 'refused' | 'unreadable' | 'failed';
 
 export interface UnheardAnswer {
   at: IsoTime;
@@ -494,13 +498,69 @@ export interface UnheardFinding {
   outside?: OutsideText; // who wrote it had text from outside then. A message that holds these words takes the mark along by itself
 }
 
+// Did an agent do something that he did not ask for, or only a part of what he asked for, and did nobody tell him? The model gets what
+// changed and the commands that ran, beside the reports and what he was told. The same holds as above: it is a judgement, it can miss
+// things, and an empty answer is no "nothing was left out". It counts as one look a day together with the other question.
+// In both questions known forms of secrets are hidden, and a value that looks like one and is found once by its name is hidden everywhere.
+// A password that stands only in plain words, with no such name, can go along.
+export interface UnheardDone {
+  // asking: the model reads, and looks once more at what it found (DoneFinding.quiet). looked: `answer` counts. not: the change was not looked at as it is now, or the model gave no answer: `why`.
+  // While somebody works on the task this stays as it was, but for `toldSince`.
+  state: 'asking' | 'looked' | 'not';
+  at: IsoTime; // since when
+  why?: UnheardDoneWhy; // of 'not', and only there
+  until?: IsoTime; // as in Unheard
+  says?: string;
+  toldSince: IsoTime | null; // when the lead last told him something that `answer` does not know. Null also without an answer
+  answer: DoneAnswer | null; // the last one. It stays while a newer one is awaited or cannot be had: then it is of an older change
+  earlier: DoneFinding[]; // as Unheard.earlier: `did` is always set
+}
+
+// As in UnheardWhy, and: walls: a chat of the task is on an account that the lead's may not see, and nobody knows which of them wrote
+// what: the change was not given.
+// big: the change has too many files, or is too long to be read here at all; when only a part had room, it was looked at (DoneAnswer.letters).
+// Said beside the merge: all but before, off and rules, which are his own choice or an old task's.
+export type UnheardDoneWhy = Exclude<UnheardWhy, 'none'> | 'walls';
+
+export interface DoneAnswer {
+  at: IsoTime;
+  model: string; // "Sonnet"
+  commit: string; // the last one of the change that it read
+  letters: { read: number; of: number }; // of the change: it read all of it when both are the same, else say so
+  commands: { read: number; of: number }; // of those that ran and do more than read, how many it got. It read all that was done only when both of both are the same
+  findings: DoneFinding[]; // none, one or two, the most important first
+  // So many more the model named, but the app did not find the line that it copied, or could not use what it named. No finding, and it counts
+  // nowhere: a quiet sentence in the task, so that no finding does not read as nothing named. Missing: none.
+  unplaced?: number;
+}
+
+export interface DoneFinding {
+  id: Id; // for unheard_known
+  // left out: records, fields or cases were dropped or changed, or a part was not built. test: a test was taken out, skipped or made easier.
+  // invented: made-up values stand where real ones belong. hidden: an error is swallowed. lost: something of his was deleted or overwritten
+  kind: 'left out' | 'test' | 'invented' | 'hidden' | 'lost';
+  what: string; // what was done, in one sentence of the MODEL: not the agent's words, and not the app's. Say whose it is, and show it as `literal`
+  line: string; // one line that shows it, as the model got it: `[secret]` and `[value]` stand for what the app knew as one. Others wrote it: `literal` too
+  // Where that line stands: in the change (gone: it was taken out, and `line` counts in the file as it was before; null: not known), or in a
+  // command that ran, or what it printed: the line of the chat that has it. agent: the name of the one that ran it.
+  place: { file: string; line: number | null; gone: boolean } | { chatId: Id; seq: number; agent?: string };
+  at: IsoTime; // when that command ran; of a line in the change, when it was looked at
+  // Missing: it is loud. Only such ones count: beside Merge, above Keep, in Switches and on the map. The app drops none: a second look of the
+  // model found of this one that he was told, or that he would not mind, so it stands only in the task, with that look's reason. why: a
+  // sentence of the MODEL. told, asked: words that he was told, or wrote himself, as the app found them there.
+  quiet?: { why: string; told?: string; asked?: string };
+  // What he did with it, as in UnheardFinding. back, asked: he sent a message that holds the model's sentence. The app marks that message:
+  // they are the words of a model that read the change, not his and not an agent's.
+  did?: UnheardFinding['did'];
+}
+
 export const UNHEARD_MOST = [5, 10, 20, 50] as const;
 
 // The setting, and what is left of today.
 export interface UnheardSetting {
   on: boolean;
-  most: (typeof UNHEARD_MOST)[number]; // questions a day, of all tasks
-  today: number; // asked since midnight
+  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks. One look asks one question or both
+  today: number; // since midnight
   ways: { provider: Provider; model: string; effort: Effort }[]; // who is asked: "Sonnet"
   fixed: string | null; // the company's rules switch it off, in a sentence; then `on` says what the user chose
 }
@@ -1780,7 +1840,7 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: a message from him to the task's implementer about one pull request or the base, by its key,
   // in the words of tellParts (meanwhile-words.ts). words: what he adds, or ''. Refused when its `state` is another one by now.
   | { type: 'tell_meanwhile'; taskId: Id; chatId: Id; key: string; state: string; words: string }
-  // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id), or takes that back. That he sent
+  // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id or DoneFinding.id), or takes that back. That he sent
   // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
   | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
   // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window

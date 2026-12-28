@@ -33,6 +33,7 @@ const WHY: Record<Exclude<UnheardWhy, 'before' | 'rules' | 'account' | 'limit' |
   night: 'Night mode is on',
   big: 'what the chat told you is too long for it',
   cli: 'Claude Code on this Mac does not have a switch that the question needs',
+  refused: 'the model would not read it',
   unreadable: 'the answer could not be read',
   failed: 'the question failed',
 };

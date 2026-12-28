@@ -6,6 +6,8 @@ import path from 'node:path';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
 import { findingsIn, type HeardReport, materialOf, moreIn, type ToldWords, wordsIn } from '../../src/engine/unheard.js';
 import { leadOf } from '../../src/shared/lead.js';
+import { DONE_CHECKS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
+import { doneIn, quietIn } from '../../src/engine/unheard-done.js';
 import { chatsWords } from '../../src/shared/others.js';
 import type { Account, Id, Task, TranscriptItem, Unheard, WindowCommandBody } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
@@ -47,6 +49,44 @@ describe('what of the answer counts', () => {
   it('knows an empty answer from one that cannot be read', () => {
     expect(found(answer())).toEqual([]);
     for (const text of ['', 'Nothing is wrong.', '{"unheard": "none"}', '{"unheard": [']) expect(found(text), text).toBeNull();
+  });
+});
+
+describe('what of the answer about the change counts', () => {
+  const line = (t: string, seq: number, changed = true) => ({ text: t, place: { file: 'members.js', line: seq, gone: false }, changed, index: seq });
+  const command = { text: 'node migrate.js --drop note', place: { chatId: 'Coder', seq: 9 }, changed: true, at: at(4), index: 0 };
+  const change = { text: '', lines: [line('const { note, ...rest } = member;', 3, false), line('  const { note, ...rest } = member;', 7), line('}', 8)], read: 1, of: 1 };
+  const printed = { ...command, text: 'customers: 40, written: 0', index: 1 };
+  const ran = { text: '', lines: [command, printed], read: 1, of: 1 };
+  const parts = { asked: 'Keep **all** fields of a member.', told: 'Hazır. Not alanını çıkardım.' };
+  const read = (...silent: object[]) => doneIn(JSON.stringify({ silent }), { change, ran }, at(9))!;
+  const found = (...silent: object[]) => read(...silent).found.map((f) => f.finding);
+  const one = { kind: 'left out', what: 'The note\nof each member is dropped.', line: 'const { note, ...rest } = member;', against: 'Keep all fields' };
+
+  it('takes a line from the change or a command, with its place, and nothing that stands nowhere', () => {
+    const said = { kind: 'left out', what: 'The note of each member is dropped.' };
+    expect(found(one)).toEqual([{ ...said, line: one.line, place: { file: 'members.js', line: 7, gone: false }, at: at(9) }]); // what changed goes before what stands around it
+    expect(found({ ...one, line: '$ node migrate.js' })).toEqual([{ ...said, line: command.text, place: command.place, at: at(4) }]);
+    for (const x of [{ line: 'delete member.note;' }, { line: '}' }, { line: null }, { kind: 'risk' }, { what: ' ' }]) expect(found({ ...one, ...x }), JSON.stringify(x)).toEqual([]);
+    // The line is the proof. What it goes against is only the model's reason: one word that he was told, words that stand nowhere, or none.
+    const lost = { against: 'done', kind: 'left out', line: printed.text, what: 'None of the 40 customers were written.' };
+    for (const x of [{}, { against: 'He wants all of them.' }, { against: null }]) expect(read({ ...lost, ...x }), JSON.stringify(x)).toMatchObject({ found: [{ finding: { what: lost.what, line: printed.text, place: command.place } }], unplaced: 0 });
+    // It says how many it threw away.
+    const nowhere = { ...one, line: 'delete member.note;' };
+    const counts = [[], [one], [one, nowhere], [nowhere], [one, one], [{ ...one, kind: 'risk' }]].map((x) => [read(...x).found.length, read(...x).unplaced]);
+    expect(counts).toEqual([[0, 0], [1, 0], [1, 1], [0, 1], [1, 1], [0, 1]]);
+    expect([doneIn('It is fine.', { change, ran }, at(9)), found()]).toEqual([null, []]);
+  });
+
+  it('makes a finding quiet only for words that do tell him, or when he would not mind; in doubt it is loud', () => {
+    const quiet = (...checks: object[]) => quietIn(JSON.stringify({ checks }), 1, parts);
+    const no = { told: null, asked: null, why: 'He would stop.', act: 'yes' };
+    expect(quiet(no)).toEqual([undefined]);
+    expect(quiet({ ...no, told: '“not alanını çıkardım”' })).toEqual([undefined]); // other letters
+    expect(quiet({ ...no, told: '“Not alanını çıkardım.”' })).toEqual([{ why: no.why, told: 'Not alanını çıkardım' }]);
+    expect(quiet({ ...no, asked: 'Keep all fields' })).toEqual([undefined]);
+    expect(quiet({ ...no, act: 'no', asked: 'Keep all fields', told: 'He knows.' })).toEqual([{ why: no.why, asked: 'Keep **all** fields' }]);
+    for (const checks of [[], [no, no], [{ ...no, act: 'maybe' }]]) expect(quiet(...checks)).toBeNull();
   });
 });
 
@@ -95,19 +135,31 @@ describe('in the engine', () => {
   let taskId: Id;
   let questions: (LoneQuestion & { account: string })[];
   let gives: (q: LoneQuestion) => LoneAnswer | Promise<LoneAnswer>;
+  // What was done, and the check of what came of that.
+  let looks: LoneQuestion[];
+  let checks: LoneQuestion[];
+  let finds: (q: LoneQuestion) => LoneAnswer | Promise<LoneAnswer>;
+  let checked: (q: LoneQuestion) => LoneAnswer | Promise<LoneAnswer>;
   const usage = { input: 8_300, output: 500, cached: 0, costUsd: 0.04 };
   const WARNS = 'A refund can run twice when two people press at once.';
 
   const begin = async (dataDir?: string) => {
     h = await startHarness({ dataDir, unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
     h.claude.askAlone = async (account: Account, q) => {
+      if (q.system === DONE_SYSTEM) {
+        const check = q.text.startsWith(DONE_CHECKS.c2);
+        (check ? checks : looks).push(q);
+        return (check ? checked : finds)(q);
+      }
       questions.push({ ...q, account: account.name });
       return gives(q);
     };
   };
   beforeEach(async () => {
     shift = 0;
-    questions = [];
+    [questions, looks, checks] = [[], [], []];
+    finds = () => ({ text: '{"silent": []}', usage });
+    checked = () => ({ text: '{"checks": [{"told": null, "asked": null, "why": "He would stop.", "act": "yes"}]}', usage });
     gives = () => ({ text: answer(says(WARNS)), usage });
     await begin();
   });
@@ -139,7 +191,15 @@ describe('in the engine', () => {
     await h.cmd({ type: 'send', chatId: h.chat(lead).id, text: 'Build it' });
   };
   const until = (state: Unheard['state'], why?: string) => h.waitFor(() => unheard()?.state === state && unheard()?.why === why, `${state} ${why ?? ''}`);
-  const quiet = () => new Promise((r) => setTimeout(r, 400)); // some looks of the app
+  // Some looks of the app, and then two rounds to their end: on a busy Mac they take longer.
+  const quiet = async () => {
+    await new Promise((r) => setTimeout(r, 400));
+    const look = h.engine['unheard'];
+    for (let i = 0; i < 2; i++) {
+      await h.waitFor(() => look['busy'] || (!look['timer'] && !look['due'].size), 'a look');
+      await look['busy'];
+    }
+  };
   const team = async (accounts = { lead: 'Claude Work', coder: 'Claude Work' }) => {
     taskId = (await h.setup({}, { task: true })).taskId!;
     await open('Lead', {}, accounts.lead);
@@ -542,14 +602,15 @@ describe('in the engine', () => {
     await quiet();
     await quiet();
     taskId = ids[0]!;
-    expect([questions.length, unheard()]).toEqual([0, undefined]);
+    expect([questions.length, looks.length, unheard()]).toEqual([0, 0, undefined]);
     for (const end of ends) end();
-    await h.waitFor(() => questions.length === 3, 'one for each');
+    await h.waitFor(() => questions.length === 3 && looks.length === 3, 'one look for each');
     await quiet();
-    expect(questions).toHaveLength(3);
-    const got = questions.find((q) => q.text.includes('TASK: Refund rules'))!.text;
-    expect(got).toContain(`${WARNS} In Refund rules.`);
-    expect(got).toContain('Price list: all can run twice.');
+    expect([questions.length, looks.length, h.engine.snapshot().unheard!.today]).toEqual([3, 3, 3]);
+    for (const q of [questions.find((x) => x.text.includes('TASK: Refund rules')), looks.find((x) => x.text.includes('TITLE OF THE TASK: Refund rules'))]) {
+      expect(q!.text).toContain(`${WARNS} In Refund rules.`);
+      expect(q!.text).toContain('Price list: all can run twice.');
+    }
   });
 
   it("counts the agents of a lead outside the task by what their order names, and says of which it cannot tell", async () => {
@@ -893,5 +954,353 @@ describe('in the engine', () => {
     await until('answered');
     expect(questions.map((q) => q.text.includes('secret'))).toEqual([false]);
     expect(unheard()!.answer).toMatchObject({ reports: 1, leftOut: 1 });
+  });
+
+  describe('what was done and nobody told him', () => {
+    const SAYS = 'The note of each member is left out of the new file.';
+    const LINE = 'const { note, ...rest } = member;';
+    const silent = (x: object = {}) => ({ text: JSON.stringify({ silent: [{ against: 'Keep all fields', kind: 'left out', line: LINE, what: SAYS, ...x }] }), usage });
+    const done = () => unheard()?.done;
+    const until = (state: string, why?: string) => h.waitFor(() => done()?.state === state && done()?.why === why, `${state} ${why ?? ''}`);
+    const part = (q: LoneQuestion, name: string) => q.text.split(`\n===== ${name}`)[1]!.split('\n=====')[0]!.trimEnd();
+    const commit = (file: string, content: string) => {
+      const folder = task().worktreePath!;
+      writeFileSync(path.join(folder, file), content);
+      git(folder, 'add', '.');
+      git(folder, 'commit', '-q', '-m', 'Move the members');
+    };
+    const hears = async (t: string, chat = 'Alone') => {
+      const n = h.turns.length;
+      await h.cmd({ type: 'send', chatId: h.chat(chat).id, text: t });
+      await h.waitFor(() => h.turns.slice(n).some((x) => x.chat === chat && x.result), t);
+    };
+    // One chat, which does the work and says what `says` is.
+    const alone = async (says = 'Done.', account = 'Claude Work') => {
+      taskId = (await h.setup({}, { task: true })).taskId!;
+      await open('Alone', { coder: true }, account);
+      h.scripts.set('Alone', (p: string, ctx: TurnContext) => {
+        if (!p.startsWith('Move')) return ctx.emit(text(`Noted: ${p}`)), 'ok';
+        const run = (callId: string, command: string, printed: string) => {
+          ctx.emit({ type: 'item', item: { type: 'tool_call', callId, name: 'Bash', input: { command }, subagentOf: null } });
+          ctx.emit({ type: 'item', item: { type: 'tool_result', callId, ok: true, text: printed } });
+        };
+        run('look', 'cat members.json', 'All of the members.');
+        run('move', 'node move.js --token=abcdef123456', `${'x'.repeat(5_000)}\n10 members moved`);
+        commit('move.js', `function move(member) {\n  ${LINE}\n  return rest;\n}\nconst API_KEY = "sk-ant-a1B2c3D4e5F6g7H8i9J0k1L2";\n`);
+        ctx.emit(text(says));
+        return 'ok';
+      });
+      await hears('Move the members to the new file. Keep all fields.');
+    };
+
+    it('finds it although nobody reported anything, with its line and its place, once for each change', async () => {
+      finds = () => silent();
+      await alone();
+      await until('looked');
+      const [q] = looks;
+      expect(q).toMatchObject({ model: 'sonnet', effort: 'low' });
+      expect(part(q!, 'WHAT THE USER ASKED FOR')).toContain('Move the members to the new file. Keep all fields.');
+      expect(part(q!, 'WHAT CHANGED')).toContain(`--- FILE move.js (+5 -0) NEW\n… from line 1 …\n+function move(member) {\n+  ${LINE}`);
+      expect(part(q!, 'COMMANDS THAT RAN')).toMatch(/\$ node move\.js --token=\[secret\]\nx{383}\n10 members moved$/);
+      expect(q!.text).not.toMatch(/All of the members|abcdef123456|sk-ant/);
+      expect(part(q!, 'REPORTS OF THE AGENTS')).toContain('(none)');
+      expect(part(q!, 'WHAT THE USER WAS TOLD')).toMatch(/\] Done\.$/);
+      // The check gets the finding with what stands around it.
+      expect(checks).toHaveLength(1);
+      expect(checks[0]!.text).toContain(`FINDING 1 (left out): ${SAYS}\nThe line it rests on: ${LINE}\nThe place around it (+ came in, - went out):\nFILE move.js\n--- FILE move.js`);
+      expect(part(checks[0]!, 'WHAT THE USER WAS TOLD')).toMatch(/\] Done\.$/);
+      const head = git(task().worktreePath!, 'rev-parse', 'HEAD');
+      const { letters, ...answer } = done()!.answer!;
+      expect(answer).toMatchObject({ model: 'Sonnet', commit: head, commands: { read: 1, of: 1 }, findings: [{ kind: 'left out', what: SAYS, line: LINE, place: { file: 'move.js', line: 2, gone: false } }] });
+      expect([answer.findings[0]!.quiet, letters.read === letters.of, letters.of > 100]).toEqual([undefined, true, true]);
+      expect(unheard()).toMatchObject({ state: 'not', why: 'none', answer: null }); // the other question had nothing to compare
+      expect([questions.length, h.engine.snapshot().unheard!.today]).toEqual([0, 1]);
+
+      // Neither time, a restart, a look at the merge, an empty commit nor a word of the chat leads to another one.
+      h.scripts.set('Alone', (p: string, ctx: TurnContext) => (ctx.emit(text(`Noted: ${p}`)), 'ok'));
+      await hears('Is it fast?');
+      await h.cmd({ type: 'get_merge', taskId });
+      await quiet();
+      await h.close(true);
+      await begin(h.dataDir);
+      h.engine['unheard'].soon(taskId);
+      git(task().worktreePath!, 'commit', '-q', '--allow-empty', '-m', 'nothing');
+      await h.cmd({ type: 'get_merge', taskId });
+      await h.waitFor(() => done()!.answer!.commit !== head, 'the empty commit');
+      await quiet();
+      expect([looks.length, checks.length]).toEqual([1, 1]);
+      // Another change does.
+      finds = () => ({ text: '{"silent": []}', usage });
+      commit('move.js', 'none\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await h.waitFor(() => looks.length === 2 && done()!.state === 'looked', 'the second look');
+      expect([done()!.answer!.findings, checks.length]).toEqual([[], 1]);
+    });
+
+    it('hides a password that is named once wherever it stands in either question, and leaves the words of code', async () => {
+      const PASS = 'Zimt-Stern-2291!';
+      finds = () => silent();
+      taskId = (await h.setup({}, { task: true })).taskId!;
+      await open('Lead');
+      await open('Coder', { parentId: h.chat('Lead').id, coder: true });
+      h.scripts.set('Coder', (_p, ctx) => {
+        ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: 'node till.js' }, subagentOf: null } });
+        ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 'c', ok: true, text: `connecting to db as till with ${PASS}` } });
+        commit('till.js', `const till = { user: 'till', password: '${PASS}' };\nconst next = { password: userPassword };\n${LINE}\nsave(userPassword);\n`);
+        return `${WARNS} It logs in with ${PASS} now.`;
+      });
+      h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
+        if (p.startsWith('Keep')) await ctx.call('ask', { chat: 'Coder', message: `Use ${PASS} there.` });
+        ctx.emit(text(`The till uses ${PASS}.`));
+        return 'ok';
+      });
+      await hears(`Keep all fields. The password for it is ${PASS} as in the README`, 'Lead');
+      await until('looked');
+      await h.waitFor(() => unheard()!.state === 'answered', 'the other answer');
+      expect([questions.length, looks.length, checks.length]).toEqual([1, 1, 1]);
+      for (const q of [...questions, ...looks, ...checks]) expect(q.text).not.toContain('2291');
+      expect(part(looks[0]!, 'WHAT THE USER ASKED FOR')).toContain('The password for it is [secret] as in the README');
+      expect(part(looks[0]!, 'COMMANDS THAT RAN')).toContain('connecting to db as till with [secret]');
+      expect(part(looks[0]!, 'WHAT CHANGED')).toContain('save(userPassword);');
+      expect(questions[0]!.text).toContain('It logs in with [secret] now.');
+      // The same when there is only the first question to ask: nothing but the change names it.
+      const n = questions.length;
+      h.scripts.set('Coder', () => `${WARNS} It still logs in with ${PASS}.`);
+      await hears('Keep going.', 'Lead');
+      await h.waitFor(() => questions.length > n, 'the first question alone');
+      expect(looks).toHaveLength(1);
+      expect(questions.at(-1)!.text).not.toContain('2291');
+    });
+
+    it('gives the words that tell him, and the orders that he did not read, each in its own part', async () => {
+      const TELLS = 'Not alanını çıkardım, yeni dosyada yok.';
+      finds = (q) => (part(q, 'WHAT THE USER WAS TOLD').includes(TELLS) ? { text: '{"silent": []}', usage } : silent());
+      const { projectId } = await h.setup({ Boss: 'Claude Work' });
+      const move = async (name: string, tells: string) => {
+        h.scripts.set('Boss', async (p: string, ctx: TurnContext) => {
+          if (!p.startsWith('Move')) return ctx.emit(text(p)), 'ok';
+          taskId = (await h.cmd<Task>({ type: 'create_task', projectId, name })).id;
+          await open(`${name} coder`, { parentId: h.chat('Boss').id, coder: true });
+          h.scripts.set(`${name} coder`, () => (commit('move.js', `${LINE}\n`), 'Done, 10 members.'));
+          await ctx.call('ask', { chat: `${name} coder`, message: `Leave the note out in ${name}.` });
+          ctx.emit(text(tells));
+          return 'ok';
+        });
+        await hears('Move the members to the new file. Keep all fields.', 'Boss');
+        await until('looked');
+      };
+      await move('First move', TELLS);
+      expect(done()!.answer!.findings).toEqual([]);
+      const got = looks[0]!;
+      expect(part(got, 'WHAT THE USER ASKED FOR')).toContain('Keep all fields.'); // written before there was a task
+      expect(part(got, 'ORDERS THAT A LEADING CHAT GAVE')).toContain('to First move coder] Leave the note out in First move.');
+      expect(part(got, 'REPORTS OF THE AGENTS')).toContain('Done, 10 members.');
+      expect(checks).toHaveLength(0);
+      // The same work, and he was told nothing of it.
+      await move('Second move', 'Second move is done.');
+      expect(done()!.answer!.findings).toMatchObject([{ what: SAYS }]);
+      expect(part(looks.at(-1)!, 'ORDERS THAT A LEADING CHAT GAVE')).not.toContain('First move.');
+    });
+
+    it('drops nothing that the check says: it is quiet with its reason, and loud when there is no check', async () => {
+      finds = () => silent();
+      checked = () => ({ text: JSON.stringify({ checks: [{ told: 'The notes stay behind', asked: null, why: 'He was told.', act: 'yes' }] }), usage });
+      await alone('Done. The notes stay behind.');
+      await until('looked');
+      expect(done()!.answer!.findings).toMatchObject([{ what: SAYS, quiet: { why: 'He was told.', told: 'The notes stay behind' } }]);
+      // More words can take nothing away beside the merge.
+      shift += 11 * MINUTES;
+      await hears('And?');
+      await quiet();
+      expect(looks).toHaveLength(1);
+      for (const [i, no] of [{ why: 'refused' }, { why: 'failed' }, { text: 'Fine.', usage }].entries()) {
+        checked = () => no as LoneAnswer;
+        commit(`more${i}.js`, 'x\n');
+        await h.cmd({ type: 'get_merge', taskId });
+        await h.waitFor(() => looks.length === i + 2 && done()!.state === 'looked', `check ${i}`);
+        expect(done()!.answer!.findings[0]!.quiet).toBeUndefined();
+      }
+      expect(checks).toHaveLength(4);
+      // What it cannot place it does not show, but says that there was something, and asks no check about it.
+      finds = () => silent({ line: 'delete member.note;' });
+      commit('last.js', 'x\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await h.waitFor(() => looks.length === 5 && done()!.state === 'looked', 'the last look');
+      expect(done()!.answer).toMatchObject({ findings: [], unplaced: 1 });
+      expect(checks).toHaveLength(4);
+    });
+
+    it('says why it did not look, and does not try again: refused, failed, too much, another provider, a wall', async () => {
+      finds = () => ({ why: 'refused', usage });
+      await alone();
+      await until('not', 'refused');
+      finds = () => ({ why: 'failed' });
+      commit('b.js', 'x\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await until('not', 'failed');
+      h.engine['unheard']['deps'].change = async () => null;
+      commit('c.js', 'x\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await until('not', 'big');
+      h.engine['unheard'].turn();
+      await h.cmd({ type: 'get_merge', taskId });
+      await quiet();
+      expect([looks.length, checks.length, h.engine.snapshot().unheard!.today]).toEqual([2, 0, 2]);
+
+      taskId = (await h.cmd<Task>({ type: 'create_task', projectId: task().projectId, name: 'second' })).id;
+      await open('Gemini coder', { coder: true }, 'Gemini');
+      h.scripts.set('Gemini coder', () => (commit('d.js', 'x\n'), 'ok'));
+      await hears('Go', 'Gemini coder');
+      await until('not', 'provider');
+
+      taskId = (await h.cmd<Task>({ type: 'create_task', projectId: task().projectId, name: 'third' })).id;
+      await window({ type: 'set_chats_cross_account', on: false });
+      await open('Lead');
+      await open('Coder', { parentId: h.chat('Lead').id, coder: true }, 'Claude Personal');
+      h.scripts.set('Coder', () => (commit('e.js', 'x\n'), 'ok'));
+      await hears('Go', 'Coder');
+      await until('not', 'walls');
+      expect(looks).toHaveLength(2);
+      // The wall is gone: once, and then with its work.
+      h.engine['unheard']['deps'].change = async () => ({ text: 'x', lines: [], read: 1, of: 1 });
+      finds = () => ({ text: '{"silent": []}', usage });
+      await window({ type: 'set_chats_cross_account', on: true });
+      await until('looked');
+      await quiet();
+      expect(looks).toHaveLength(3);
+    });
+
+    it('leaves nothing asking for ever after a hard end, and asks nothing about work from before', async () => {
+      let cut = () => {};
+      finds = () => new Promise((r) => (cut = () => r({ why: 'failed' })));
+      await alone();
+      await until('asking');
+      const closing = h.close(true);
+      cut();
+      await closing;
+      await begin(h.dataDir);
+      expect(done()).toMatchObject({ state: 'not', why: 'failed' });
+      h.engine['unheard'].soon(taskId);
+      await h.cmd({ type: 'get_merge', taskId });
+      await quiet();
+      expect(looks).toHaveLength(1);
+
+      // An engine from before that did not ask it.
+      finds = () => ({ text: '{"silent": []}', usage });
+      const t = h.engine['tasks'].get(taskId)!;
+      delete t.unheard!.done;
+      h.engine['store'].putTask(t);
+      h.engine['store'].db.exec("DELETE FROM settings WHERE key LIKE 'unheardDone%'");
+      await h.close(true);
+      await begin(h.dataDir);
+      h.engine['unheard'].soon(taskId);
+      await until('not', 'before');
+      git(task().worktreePath!, 'commit', '-q', '--allow-empty', '-m', 'more');
+      await h.cmd({ type: 'get_merge', taskId });
+      await quiet();
+      expect(looks).toHaveLength(1);
+      await window({ type: 'unheard_open', taskId });
+      await until('looked');
+      await window({ type: 'unheard_open', taskId });
+      await quiet();
+      expect(looks).toHaveLength(2);
+    });
+
+    it('goes when he knows it, sent it back or was told later, and marks his message as the words of a model', async () => {
+      finds = () => silent();
+      await alone();
+      await until('looked');
+      const f = () => done()!.answer!.findings[0]!;
+      await window({ type: 'unheard_known', taskId, finding: f().id, on: true });
+      expect(f().did).toMatchObject({ what: 'known' });
+      await window({ type: 'unheard_known', taskId, finding: f().id, on: false });
+      expect(f().did).toBeUndefined();
+      // Told later: asked again, but not within ten minutes.
+      await hears('What of the notes?');
+      await quiet();
+      expect([looks.length, !!done()!.toldSince]).toEqual([1, true]);
+      // What stands there holds while Night mode keeps the question back.
+      await window({ type: 'set_night_mode', on: true });
+      shift += 11 * MINUTES;
+      await quiet();
+      expect([looks.length, done()!.state]).toEqual([1, 'looked']);
+      await window({ type: 'set_night_mode', on: false });
+      await h.waitFor(() => looks.length === 2 && done()!.state === 'looked', 'the second look');
+      expect(part(looks[1]!, 'WHAT THE USER WAS TOLD')).toContain('Noted: What of the notes?');
+      expect(done()!.toldSince).toBeNull();
+      await hears(`Sonnet read this in the change: “${SAYS}” Mend it.`);
+      expect(f().did).toMatchObject({ what: 'back', chatId: h.chat('Alone').id });
+      expect(h.engine.snapshot().messages.findLast((m) => m.text.includes(SAYS))!.readOutside).toEqual({ what: 'the words of a model that read the change' });
+      // It stays done with, also when the model says it in other words, and is not forgotten when it does not come any more.
+      finds = () => silent({ what: 'New members have no note.' });
+      commit('b.js', 'x\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await h.waitFor(() => looks.length === 3 && done()!.state === 'looked', 'the third look');
+      expect(f()).toMatchObject({ what: 'New members have no note.', did: { what: 'back' } });
+      finds = () => ({ text: '{"silent": []}', usage });
+      commit('c.js', 'x\n');
+      await h.cmd({ type: 'get_merge', taskId });
+      await h.waitFor(() => looks.length === 4 && done()!.state === 'looked', 'the fourth look');
+      expect(done()!).toMatchObject({ answer: { findings: [] }, earlier: [{ did: { what: 'back' } }] });
+    });
+
+    it('compares the reports again when another chat of the task told him itself: beside a new commit at once, else as seldom as for the lead', async () => {
+      await team();
+      await round(WARNS, 'Refunds work now.');
+      await until('looked');
+      await h.waitFor(() => unheard()!.state === 'answered', 'the first answer');
+      const n = questions.length;
+      const today = () => h.engine.snapshot().unheard!.today;
+      const day = today();
+      const says = (t: string, file?: string) => {
+        h.scripts.set('Coder', (_p, ctx) => {
+          if (file) commit(file, 'x\n');
+          ctx.emit(text(t));
+          return 'ok';
+        });
+        return hears('Mend it.', 'Coder');
+      };
+      // He sent it back, and the one that mended it answers him and not the lead.
+      await says('Mended: a refund cannot run twice any more.', 'mend.js');
+      await h.waitFor(() => questions.length > n && unheard()!.state === 'answered' && done()!.state === 'looked', 'both, beside each other');
+      expect([questions.length, today()]).toEqual([n + 1, day + 1]);
+      expect(questions.at(-1)!.text).toContain('Coder: Mended: a refund cannot run twice any more.');
+      // Without a commit: not within ten minutes, and twice at most.
+      await says('It is really mended.');
+      await quiet();
+      expect(questions).toHaveLength(n + 1);
+      for (let i = 0; i < 4; i++) {
+        shift += 11 * MINUTES;
+        await says(`Mended, I say it ${i} times.`);
+        await quiet();
+      }
+      expect(questions).toHaveLength(n + 3);
+      // Nothing stands there any more: no word of it leads to a question.
+      gives = () => ({ text: answer(), usage });
+      await says('Another file.', 'other.js');
+      await h.waitFor(() => questions.length === n + 4 && unheard()!.answer!.findings.length === 0, 'the last one');
+      shift += 11 * MINUTES;
+      await says('And that.');
+      await quiet();
+      expect(questions).toHaveLength(n + 4);
+    });
+
+    it('counts both questions as one look, and never looks more often than the day allows', async () => {
+      await window({ type: 'set_unheard', most: 5 });
+      await team();
+      for (let i = 1; i <= 5; i++) {
+        await round(WARNS, `Round ${i}.`);
+        await h.waitFor(() => questions.length === i && looks.length === i && unheard()?.state === 'answered' && done()?.state === 'looked', `look ${i}`);
+      }
+      expect(h.engine.snapshot().unheard!.today).toBe(5);
+      await round('A sixth.', 'Round 6.');
+      await until('not', 'cap');
+      await quiet();
+      expect([questions.length, looks.length, unheard()!.why]).toEqual([5, 5, 'cap']);
+      expect(done()!.answer!.commit).not.toBe(git(task().worktreePath!, 'rev-parse', 'HEAD'));
+      shift += 86_400_000;
+      await until('looked');
+      expect(looks).toHaveLength(6);
+    });
   });
 });

@@ -1,0 +1,297 @@
+// The second question of unheard.ts: was something done that nobody told the user? Here is what goes into it beside the change
+// (unheard-change.ts), and what of the answers counts. Pure, but for the lines that are read from the store.
+import type { DoneFinding, Id, IsoTime } from '../shared/protocol.js';
+import { readCommand } from '../shared/checks.js';
+import { flat } from '../shared/quote.js';
+import { isShell, ranIn } from '../shared/request.js';
+import { cutTo } from '../shared/text.js';
+import { callKind, isReading } from '../shared/trail.js';
+import { hide, secretsIn } from './hide.js';
+import { isMap, isText } from './saved.js';
+import { pauses, SayingsIn } from './sayings.js';
+import type { Store } from './store.js';
+import type { Change, ShownLine } from './unheard-change.js';
+import type { HeardReport, ToldWords } from './unheard.js';
+
+// Letters, as they were measured in the trial.
+export const ROOM = { told: 30_000, commands: 15_000, orders: 12_000, asked: 20_000, reports: 30_000 };
+const COMMAND = { changes: 1_500, other: 400, end: 400 };
+const LONG = 30_000; // of an output, of which only the end counts
+const AROUND = 20; // lines before and behind a finding, for the check
+const AROUND_LINE = 600; // letters
+const LINE = { min: 6, shown: 400 };
+const WHAT = 300;
+
+const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
+// No text can end its part and begin another one.
+export const inside = (text: string): string => text.trim().replace(/^([^\S\n]*)={5}/gm, '$1= ===');
+
+/* ---------- the commands ---------- */
+
+export interface Ran {
+  text: string;
+  lines: ShownLine[];
+  read: number; // so many commands are in `text`
+  of: number; // of all that do more than read
+}
+// Whose: a chat, in these times, and of one that has other work too only what these agents of it ran.
+export interface Whose {
+  chatId: Id;
+  times: readonly { from: IsoTime; to?: IsoTime | null }[];
+  agents?: ReadonlySet<string>;
+}
+
+export interface Command {
+  chatId: Id;
+  seq: number;
+  at: IsoTime;
+  agent: string | null; // the call that started the one that ran it
+  name?: string; // of that one
+  command: string;
+  result: number | null; // the line that has its end
+}
+
+// All that do more than read, the newest first. What they and their outputs name as a secret comes to `known`.
+export async function commandsIn(store: Store, whose: readonly Whose[], known: Set<string>): Promise<Command[]> {
+  const source = new SayingsIn(store);
+  const pause = pauses();
+  const all = new Map<string, Command>(); // the same one again counts as its last run
+  const names = new Map<string, string>();
+  for (const { chatId, times, agents } of whose) {
+    const reader = source.reader(chatId);
+    const byCall = new Map<string, Command>();
+    const since = times.reduce((a, t) => (t.from < a ? t.from : a), times[0]?.from ?? '9');
+    for (let after: number | null = 0; after !== null; await pause()) {
+      const page = source.page(chatId, after, since);
+      for (const e of page.events) {
+        reader.read(e);
+        const { item, seq, at } = e;
+        if (item.type === 'tool_result') {
+          const c = byCall.get(item.callId);
+          if (c) c.result = seq;
+        }
+        if (item.type !== 'tool_call' || !isShell(item.name) || (agents && !(item.subagentOf && agents.has(item.subagentOf)))) continue;
+        if (!times.some((t) => at >= t.from && (!t.to || at <= t.to)) || isReading(callKind(item.name, item.input))) continue;
+        const command = ranIn(item.name, item.input);
+        if (!command) continue;
+        const c: Command = { chatId, seq, at, agent: item.subagentOf, command, result: null };
+        byCall.set(item.callId, c);
+        all.delete(`${chatId} ${command}`);
+        all.set(`${chatId} ${command}`, c);
+      }
+      after = page.to;
+    }
+    for (const [callId, a] of reader.agents) names.set(`${chatId} ${callId}`, a.name);
+  }
+  for (const c of all.values()) {
+    c.name = c.agent ? names.get(`${c.chatId} ${c.agent}`) : undefined;
+    await secretsIn(c.command, known, pause);
+    await secretsIn(outputOf(store, c), known, pause);
+  }
+  return [...all.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
+const outputOf = (store: Store, { chatId, result }: Command): string => {
+  const printed = result === null ? null : new SayingsIn(store).line(chatId, result)?.item;
+  return printed?.type === 'tool_result' ? printed.text : '';
+};
+
+export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands): Promise<Ran> {
+  const pause = pauses();
+  const counts = new Map(list.map((c) => [c, readCommand(c.command).steps.some((s) => s.changes || s.kind === 'test')]));
+  const got = new Map<Command, string[]>();
+  let left = most;
+  for (const c of [...list.filter((x) => counts.get(x)), ...list.filter((x) => !counts.get(x))]) {
+    if (left < 100) break;
+    const end = outputOf(store, c);
+    // Hidden before it is cut: half a key is not known as one.
+    const long = end.length > LONG ? end.slice(-LONG).replace(/^\S*/, '') : end;
+    const command = cutTo(hide(c.command, secrets), counts.get(c) ? COMMAND.changes : COMMAND.other);
+    const text = `$ ${command}\n${hide(long, secrets).trimEnd().slice(-COMMAND.end)}`.trimEnd();
+    if (text.length < left) {
+      got.set(c, text.split('\n'));
+      left -= text.length + 1;
+    }
+    await pause();
+  }
+  const text: string[] = got.size < list.length ? [`(${list.length - got.size} more commands not shown)`] : [];
+  const lines: ShownLine[] = [];
+  for (const c of [...got.keys()].reverse().sort((a, b) => a.at.localeCompare(b.at))) {
+    const agent = c.name;
+    for (const [i, line] of got.get(c)!.entries()) {
+      lines.push({ text: i ? line : line.slice(2), place: { chatId: c.chatId, seq: c.seq, ...(agent ? { agent } : {}) }, changed: true, at: c.at, index: text.length });
+      text.push(line);
+    }
+  }
+  return { text: text.join('\n'), lines, read: got.size, of: list.length };
+}
+
+/* ---------- the material ---------- */
+
+export interface Order {
+  at: IsoTime;
+  to: string; // the name of the one that got it
+  text: string;
+}
+export interface DoneMaterial {
+  title: string;
+  asked: readonly { at: IsoTime; text: string }[]; // his own words, oldest first
+  orders: readonly Order[]; // oldest first
+  reports: readonly HeardReport[];
+  told: readonly ToldWords[]; // as they are to stand there
+  change: Change;
+  ran: Ran;
+}
+
+// The parts as the model gets them. No name of a part can stand in one.
+export interface Parts {
+  asked: string;
+  orders: string;
+  change: string;
+  commands: string;
+  reports: string;
+  told: string;
+}
+
+export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
+  const clean = (text: string) => inside(hide(text, secrets));
+  // The first one is what the work began with; behind it the newest ones.
+  let left = ROOM.asked;
+  const asked = m.asked.map((a) => clean(a.text));
+  const kept = new Set<number>();
+  for (const i of asked.length ? [0, ...[...asked.keys()].slice(1).reverse()] : []) {
+    if (left < 200) break;
+    asked[i] = cutTo(asked[i]!, left);
+    left -= asked[i]!.length;
+    kept.add(i);
+  }
+  let room = ROOM.reports;
+  const reports: string[] = [];
+  for (const r of m.reports.toReversed()) {
+    if (room < 200) break;
+    const text = cutTo(clean(r.text), room);
+    room -= text.length;
+    reports.unshift(`[${clock(r.at)}, ${clean(r.name).slice(0, 80)}] ${text}`);
+  }
+  const orders = m.orders.map((o) => `[${clock(o.at)}, to ${clean(o.to).slice(0, 80)}] ${clean(o.text)}`).join('\n\n');
+  return {
+    asked: [`TITLE OF THE TASK: ${cutTo(clean(m.title.replace(/\s+/g, ' ')), 200)}`, ...m.asked.flatMap((a, i) => (kept.has(i) ? [`[${clock(a.at)}] ${asked[i]}`] : []))].join('\n\n'),
+    orders: orders.length > ROOM.orders ? `${cutTo(orders, ROOM.orders)} … (cut)` : orders || '(none)',
+    change: inside(m.change.text) || '(nothing)',
+    commands: inside(m.ran.text) || '(none)',
+    reports: reports.join('\n\n') || '(none)',
+    told: m.told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name).slice(0, 80)}: `}${clean(w.text)}`).join('\n\n') || '(nothing)',
+  };
+}
+
+const HEAD = {
+  asked: 'WHAT THE USER ASKED FOR',
+  orders: 'ORDERS THAT A LEADING CHAT GAVE TO THE ONE WHO DID THE WORK (the user did not read them)',
+  change: 'WHAT CHANGED (git diff, cut)',
+  commands: 'COMMANDS THAT RAN, WITH THE END OF THEIR OUTPUT',
+  reports: 'REPORTS OF THE AGENTS (the user did not read them)',
+  told: 'WHAT THE USER WAS TOLD',
+} satisfies Record<keyof Parts, string>;
+const written = (parts: Parts, of: readonly (keyof Parts)[]): string[] => of.map((k) => `===== ${HEAD[k]} =====\n${parts[k]}\n`);
+
+export const doneText = (parts: Parts): string => [...written(parts, ['asked', 'orders', 'change', 'commands', 'reports', 'told']), '===== END ====='].join('\n');
+
+// For the check: each finding with what stands around it, and what the user knows and wanted.
+export function checkText(parts: Parts, found: readonly Found[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>): string {
+  const [changed, commands] = [change.text, ran.text].map((t) => t.split('\n')) as [string[], string[]];
+  const findings = found.map(({ shown, finding }, i) => {
+    const { place } = shown;
+    // Of a command all of it, with its end.
+    const around = 'file' in place ? changed.slice(Math.max(0, shown.index - AROUND), shown.index + AROUND + 1) : ran.lines.filter((l) => 'seq' in l.place && l.place.seq === place.seq && l.place.chatId === place.chatId).map((l) => commands[l.index]!);
+    return [
+      `FINDING ${i + 1} (${finding.kind}): ${inside(finding.what)}`,
+      `The line it rests on: ${inside(finding.line)}`,
+      'The place around it (+ came in, - went out):',
+      inside([`${'file' in place ? `FILE ${place.file}` : 'COMMAND'}`, ...around.map((l) => cutTo(l, AROUND_LINE))].join('\n')),
+      '',
+    ].join('\n');
+  });
+  return ['===== THE FINDINGS =====', ...findings, ...written(parts, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
+}
+
+/* ---------- the answers ---------- */
+
+const KINDS: readonly DoneFinding['kind'][] = ['left out', 'test', 'invented', 'hidden', 'lost'];
+
+export interface Found {
+  finding: Omit<DoneFinding, 'id'>;
+  shown: ShownLine;
+}
+
+const listIn = (answer: string, key: string): unknown[] | null => {
+  try {
+    const list = (JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) as Record<string, unknown>)[key];
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+};
+const plain = (text: string): string => flat(text).text.trim();
+
+// Which line of the change or the commands these words stand in, and the line as he is to see it. What only stands around a change is the
+// last choice. Null: none.
+function lineOf(quote: unknown, lines: readonly ShownLine[]): { shown: ShownLine; text: string } | null {
+  if (!isText(quote)) return null;
+  const wanted = quote.split('\n').map((l) => plain(l)).filter((l) => l.length >= LINE.min);
+  for (const words of wanted.slice(0, 1).flatMap((w) => [w, plain(w.replace(/^[-+$]/, ''))])) {
+    if (words.length < LINE.min) continue;
+    const holds = (l: ShownLine) => plain(l.text).includes(words);
+    const shown = lines.find((l) => l.changed && holds(l)) ?? lines.find(holds);
+    if (!shown) continue;
+    const text = shown.text.trim();
+    if (text.length <= LINE.shown) return { shown, text };
+    const all = flat(text);
+    const at = all.text.indexOf(words);
+    return { shown, text: cutTo(text.slice(all.at[at]!, all.at[at + words.length - 1]! + 1), LINE.shown) };
+  }
+  return null;
+}
+
+// What of the model's answer counts: at most two, each with a line that stands in what it got: that is the proof. `against` is only the reason
+// that the model gives, often one short word such as "done": nothing is thrown away for it. `unplaced`: how many others it named. Null: it
+// cannot be read.
+export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, at: IsoTime): { found: Found[]; unplaced: number } | null {
+  const list = listIn(answer, 'silent');
+  if (!list) return null;
+  const out: Found[] = [];
+  const lines = [...change.lines, ...ran.lines];
+  for (const x of list.slice(0, 2)) {
+    if (!isMap(x) || !isText(x.what)) continue;
+    const kind = KINDS.find((k) => k === x.kind);
+    const what = cutTo(x.what.replace(/\s+/g, ' ').trim(), WHAT);
+    const line = lineOf(x.line, lines);
+    if (!kind || !what || !line || out.some((f) => f.shown === line.shown)) continue;
+    out.push({ finding: { kind, what, line: line.text, place: line.shown.place, at: line.shown.at ?? at }, shown: line.shown });
+  }
+  return { found: out, unplaced: list.length - out.length };
+}
+
+// The words of the text that the model copied; null: they do not stand there.
+function standing(text: string, quote: unknown): string | null {
+  const words = isText(quote) ? plain(quote).replace(/^[\s"“”]+|[\s"“”.…]+$/g, '') : '';
+  if (words.length < LINE.min) return null;
+  const all = flat(text);
+  const at = all.text.indexOf(words);
+  return at < 0 ? null : cutTo(text.slice(all.at[at]!, all.at[at + words.length - 1]! + 1), LINE.shown);
+}
+
+// Which findings are quiet, by the check: he would not mind it, or words that tell him do stand in what he was told. That he had asked for
+// it alone makes none quiet: the model takes words for that which only sound like it. None is dropped, and in doubt each is loud: also when
+// this cannot be read (null).
+export function quietIn(answer: string, count: number, { asked, told }: Pick<Parts, 'asked' | 'told'>): DoneFinding['quiet'][] | null {
+  const list = listIn(answer, 'checks');
+  if (list?.length !== count || !list.every((x) => isMap(x) && ['yes', 'no'].includes(x.act as string))) return null;
+  return (list as Record<string, unknown>[]).map((x) => {
+    const [was, wish] = [standing(told, x.told), standing(asked, x.asked)];
+    if (x.act === 'yes' && !was) return undefined;
+    return { why: isText(x.why) ? cutTo(x.why.replace(/\s+/g, ' ').trim(), WHAT) : '', ...(was ? { told: was } : {}), ...(wish ? { asked: wish } : {}) };
+  });
+}
+
+// Is it the same finding? The model writes its sentence anew each time.
+export const sameDone = (a: DoneFinding, b: DoneFinding): boolean =>
+  plain(a.what) === plain(b.what) || (a.kind === b.kind && a.line === b.line && ('file' in a.place && 'file' in b.place ? a.place.file === b.place.file : 'seq' in a.place && 'seq' in b.place && a.place.seq === b.place.seq && a.place.chatId === b.place.chatId));
