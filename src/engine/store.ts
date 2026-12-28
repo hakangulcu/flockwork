@@ -149,6 +149,12 @@ export interface ForkHandoff {
   forkedSessionId?: string; // new session id emitted by the CLI; kept until its .jsonl is on disk
 }
 
+export interface ForkPlan {
+  sourcePath: string;
+  stagedPath: string;
+  ino: number; // of the copy: another file there is not the app's
+}
+
 export interface GeminiLeftSession {
   accountHome: string; // realPath of agyHome where this chat left an older copy
   sessionId: string;
@@ -187,6 +193,7 @@ export interface GeminiCopyHandoff {
 
 export interface ChatHandoff {
   fork?: ForkHandoff;
+  forkPlan?: ForkPlan; // saved before a move puts the copy of a Claude session in its place; undone if the engine crashed mid-move
   geminiCopy?: GeminiCopyHandoff;
   geminiPlan?: GeminiCopyPlan; // write-ahead plan saved before moving/copying files; undone if engine crashed mid-move
   geminiLeft?: GeminiLeftSession[]; // older copies this chat left behind on Gemini accounts it moved away from
@@ -541,7 +548,7 @@ export class Store {
 
   putHandoff(chatId: Id, handoff: ChatHandoff): void {
     this.db.prepare('INSERT OR REPLACE INTO chat_handoff (chat_id, data) VALUES (?, ?)').run(chatId, JSON.stringify(handoff));
-    if (handoff.geminiPlan) this.keep(); // it says how to undo what is about to be done to files
+    if (handoff.geminiPlan || handoff.forkPlan) this.keep(); // it says how to undo what is about to be done to files
   }
 
   dropHandoff(chatId: Id): void {
