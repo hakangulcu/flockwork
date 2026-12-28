@@ -6,7 +6,7 @@
 // refuses: the value of a config option that it does not take. slowTo: one that it takes 300 ms to answer.
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
-// A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall> } (waits for the client's answer
+// A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall>, options?: other ones } (waits for the client's answer
 // and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
 // that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
 // one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
@@ -269,7 +269,7 @@ const app = acp
             const answer = await client.request('session/request_permission', {
               sessionId: params.sessionId,
               toolCall: step.permission,
-              options: [
+              options: step.options ?? [
                 { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
                 { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
               ],

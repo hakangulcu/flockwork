@@ -1039,15 +1039,17 @@ it('a permission that opens while the app types an image is not answered by that
   expect(prompts()).toEqual(['SOON rm x', '[Image #1] look']);
 });
 
-it('a permission that opens around the Enter of the app is not answered by it, and the message goes in once', async () => {
-  await begin(['A'], { slowKeys: 300, asksAfter: 100 });
+// asksAfter: with 500 a hook of the user's own is slow, so that the app hears of the question a second after it let the tool go.
+it.each([100, 500])('a permission that opens around the Enter of the app is not answered by it, and the message goes in once (asksAfter %i)', async (asksAfter) => {
+  await begin(['A'], { slowKeys: 300, asksAfter });
   await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
   await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 2, 'started again');
   const tools = () => records().filter((r) => r.kind === 'tool').length;
+  const pressed = () => records().filter((r) => r.kind === 'answer');
   const refuses = async () => {
-    await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+    await h.waitFor(() => h.chat('A').state === 'needs_permission' || pressed().length > 0, 'the question');
     await new Promise((r) => setTimeout(r, 800));
-    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    expect(pressed()).toEqual([]);
     expect(h.chat('A').state).toBe('needs_permission');
     const { requestId } = (await items()).flatMap(({ item }) => (item.type === 'permission_request' ? [item] : [])).at(-1)!;
     await h.cmd({ type: 'answer_permission', chatId: h.chat('A').id, requestId, allow: false });
@@ -1066,6 +1068,53 @@ it('a permission that opens around the Enter of the app is not answered by it, a
   await refuses();
   await answered('done: before\n\nthe tool');
   expect(prompts()).toEqual(['SOON rm x', 'after the tool', 'SOON rm y', 'before\n\nthe tool']);
+});
+
+const asksFirst = async (first: string, cli = {}) => {
+  await begin(['Boss', 'A'], cli);
+  h.scripts.set('Boss', () => 'ok');
+  await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
+  await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 3, 'started again');
+  await send(first);
+};
+const tell = (message: string) => h.engine.toolTell(h.chat('Boss').id, { chat: 'A', message, reason: 'news' });
+const look = (text: string) => h.cmd({ type: 'send', chatId: h.chat('A').id, text, images: [{ mimeType: 'image/png', data: PNG }] });
+
+it.each<[string, ((text: string) => Promise<unknown>)[], number]>([
+  ['a message', [send], 1],
+  ['two messages, and he presses it twice before the CLI looks,', [send, send], 2],
+  ['a tell', [tell], 1],
+  ['two tells', [tell, tell], 1],
+  ['an image, and a message behind it', [look, send], 1],
+])('Esc on the screen while only a tool holds back %s: it goes next, once, in order and whole', async (_, sends, escs) => {
+  await asksFirst('RUN tests', escs > 1 ? { slowKeys: 600 } : {});
+  await h.waitFor(() => records().some((r) => r.kind === 'runs'), 'the command');
+  const texts = sends.map((_, i) => `number ${i}\n\nwith two lines`);
+  for (const [i, by] of sends.entries()) await by(texts[i]!);
+  await new Promise((r) => setTimeout(r, 1_000));
+  expect(prompts()).toEqual(['RUN tests']);
+  for (let i = 0; i < escs; i++) await keys('\x1b'), await new Promise((r) => setTimeout(r, 250));
+  // Boss hears of its tells.
+  const got = () => prompts().slice(1).filter((p) => !/^\[(No reply|Reply)/.test(p)).join('\n---\n');
+  await h.waitFor(() => got().includes(texts.at(-1)!), 'the last one');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
+  await new Promise((r) => setTimeout(r, 1_000));
+  expect(texts.map((t) => got().split(t).length - 1)).toEqual(texts.map(() => 1));
+  expect(texts.map((t) => got().indexOf(t))).toEqual(texts.map((t) => got().indexOf(t)).sort((a, b) => a - b));
+  expect(got().includes('[Image #1]')).toBe(sends.includes(look));
+});
+
+it.each([['an open question', 'ASK rm x', ''], ['what the user types', 'RUN tests', 'half']])('Esc on the screen while %s holds back a message: it stays with the user until his next one', async (_, first, typed) => {
+  await asksFirst(first);
+  if (typed) await h.waitFor(() => records().some((r) => r.kind === 'runs'), 'the command');
+  else await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+  if (typed) await keys(typed);
+  await send('waits');
+  await new Promise((r) => setTimeout(r, 300));
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the end');
+  await new Promise((r) => setTimeout(r, 3_000));
+  expect([prompts(), status('waits')]).toEqual([[first], 'queued']);
 });
 
 it('a message goes into a chat whose command runs at once, and a tool held meanwhile is let go, whatever happens', async () => {
