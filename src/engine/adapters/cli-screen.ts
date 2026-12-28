@@ -102,6 +102,7 @@ export interface Out {
   prompt: boolean; // it starts the turn
   typed: boolean;
   sent?: boolean; // all of it is written, and its Enter (claude-screen.ts)
+  wanted?: { ms: number; at: number | null }; // how long the app has wanted to type it, up to `at`; null: something else is in the way (claude-screen.ts)
   stuck?: boolean; // typed long ago: it goes again once the line is known to be empty
 }
 

@@ -309,16 +309,35 @@ describe('gemini adapter', () => {
     expect(requests('session/set_config_option').filter((p) => p.configId === 'mode').map((p) => p.value)).toEqual(['auto', 'default']);
   });
 
-  it('Auto chosen while it asks allows what is asked, and says that this closes it', async () => {
-    const { start, records } = setup({ turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }]] });
+  it('Auto chosen while it asks leaves that request to the user, and counts for what agy asks from then on', async () => {
+    const ask = (toolCallId: string) => ({ permission: { toolCallId, title: 'Run', name: 'run_command', rawInput: {} } });
+    const { start, records } = setup({ turns: [[ask('c1'), ask('c2')]] });
     const chat = await start({ permissionMode: 'manual' });
     const { events, waitFor } = recorder(chat);
     chat.prompt('go');
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
     await chat.setPermissionMode('auto');
+    chat.answerPermission(askedId(events), false);
     await waitFor((e) => e.type === 'turn_end');
-    expect(records().filter((r) => r.kind === 'answer')).toHaveLength(1);
-    expect(events.filter((e) => e.type === 'request_closed')).toEqual([{ type: 'request_closed', requestId: askedId(events), allow: true }]);
+    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer.outcome.optionId)).toEqual(['deny', 'allow']);
+    expect(events.filter((e) => e.type === 'request_closed')).toEqual([]);
+  });
+
+  // Cancelled means to ACP that the whole turn is: only where there is no way to refuse.
+  it.each([
+    ['manual', ['allow_always', 'reject_always', 'reject_once'], { outcome: 'selected', optionId: 'reject_once' }],
+    ['auto', ['allow_always', 'reject_always'], { outcome: 'selected', optionId: 'reject_always' }],
+    ['auto', ['allow_always'], { outcome: 'cancelled' }],
+  ] as const)('in %s nothing is allowed where agy offers a yes only for good, and the chat says so: %j', async (permissionMode, kinds, outcome) => {
+    const options = kinds.map((kind) => ({ optionId: kind, name: kind, kind }));
+    const { start, records } = setup({ turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} }, options }]] });
+    const chat = await start({ permissionMode });
+    const { events, waitFor } = recorder(chat);
+    chat.on((e) => e.type === 'item' && e.item.type === 'permission_request' && chat.answerPermission(e.item.requestId, true));
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'turn_end');
+    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer)).toEqual([{ outcome }]);
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []))).toEqual([expect.stringMatching(/^Refused run_command: .*only this once/)]);
   });
 
   it('Auto that agy refuses allows nothing', async () => {

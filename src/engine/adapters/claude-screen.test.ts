@@ -7,13 +7,14 @@ import { ScreenChat, type ScreenChatOptions } from './claude-screen.js';
 import { recorder, tempDir } from './__fixtures__/harness.js';
 
 let end: () => void;
-afterEach(() => end());
+afterEach(() => (end(), vi.useRealTimers()));
 
 function begin(permissionMode: PermissionMode = 'manual', more: Partial<ScreenChatOptions> = {}) {
   const dir = tempDir();
   let ended: (e: { exitCode: number }) => void = () => {};
   const none = { dispose() {} };
-  const pty = { pid: 999_999, cols: 80, rows: 24, write() {}, resize() {}, pause() {}, resume() {}, kill() {}, onData: () => none, onExit: (f: typeof ended) => ((ended = f), none) };
+  const wrote: string[] = [];
+  const pty = { pid: 999_999, cols: 80, rows: 24, write: (data: string) => void wrote.push(data), resize() {}, pause() {}, resume() {}, kill() {}, onData: () => none, onExit: (f: typeof ended) => ((ended = f), none) };
   const chat = new ScreenChat({ pty: pty as never, sessionId: 's', resumed: false, configRoot: dir, dir, permissionMode, costSoFar: 0, stopGraceMs: 10, saveImage: () => null, commands: async () => [], onExit: () => {}, ...more });
   end = () => ended({ exitCode: 0 });
   const { events } = recorder(chat);
@@ -35,7 +36,7 @@ function begin(permissionMode: PermissionMode = 'manual', more: Partial<ScreenCh
   };
   const ends = () => events.flatMap((e) => (e.type === 'turn_end' ? [e.open?.map((id) => requests().indexOf(id))] : []));
   const modes = () => events.flatMap((e) => (e.type === 'settings' && e.permissionMode ? [e.permissionMode] : []));
-  return { chat, events, modes, hook, requests, closed, state, ends, says };
+  return { chat, events, modes, hook, requests, closed, state, ends, says, wrote };
 }
 const test = { tool_name: 'Bash', tool_input: { command: 'npm test' } };
 const agent = (id: string) => ({ agent_id: id, agent_type: 'general-purpose' });
@@ -141,4 +142,83 @@ it.each([['SubagentStart', 'PostToolUse'], ['PostToolUse', 'SubagentStart']])('a
   const started = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'started' ? [[e.item.agentId, e.item.callId, e.item.description]] : []));
   await vi.waitFor(() => expect(started()).toEqual([['a1', 'c1', 'look']]));
   expect(asked).toBe(1);
+});
+
+// At 0 ms the app lets a tool go, and a message of another chat comes. What happens later, by its time.
+it.each<[string, PermissionMode, Record<number, string>, object, number]>([
+  ['asks a second later: only behind the answer', 'manual', { 1_000: 'PermissionRequest', 3_000: 'answer' }, {}, 3_000],
+  ['of a subagent ends', 'accept_edits', { 1_000: 'PostToolUse' }, agent('one'), 1_000],
+  ['runs long: 5 s after it was let go', 'manual', {}, {}, 5_000],
+  ['runs long, in Auto', 'auto', {}, {}, 300],
+  ['of a subagent asks by now, though the chat last said Auto', 'auto', {}, { ...agent('one'), permission_mode: 'default' }, 5_000],
+])('a message to a chat whose tool %s (%s)', async (_what, mode, later, by, at) => {
+  vi.useFakeTimers();
+  const { chat, hook, requests, wrote } = begin(mode);
+  hook('StatusLine'); // it takes keys
+  const call = { ...test, ...by, tool_use_id: 't1' };
+  const from = Date.now();
+  expect(hook('PreToolUse', call)).toEqual(['nothing']);
+  chat.sendNow('from another chat');
+  let typed: number | null = null;
+  for (let ms = 0; ms < 7_000 && typed === null; ms += 50) {
+    if (later[ms] === 'answer') chat.answerPermission(requests()[0]!, true);
+    else if (later[ms]) hook(later[ms]!, call);
+    await vi.advanceTimersByTimeAsync(50);
+    if (wrote.some((w) => w.includes('from another chat'))) typed = Date.now() - from;
+  }
+  expect(typed).toBeGreaterThanOrEqual(at);
+  expect(typed).toBeLessThan(at + 300);
+});
+
+it('a message waits for each tool that was let go, and meanwhile the keys of the user and the next tool go on at once', async () => {
+  vi.useFakeTimers();
+  const { chat, hook, wrote } = begin();
+  hook('StatusLine');
+  hook('PreToolUse', { ...test, tool_use_id: 't1' });
+  hook('PreToolUse', { ...test, ...agent('one'), tool_use_id: 't2' });
+  chat.sendNow('from another chat');
+  await vi.advanceTimersByTimeAsync(1_000);
+  chat.screen.type('h');
+  expect([wrote, hook('PreToolUse', { ...test, tool_use_id: 't3' })]).toEqual([['h'], ['nothing']]);
+  for (const tool_use_id of ['t1', 't3']) hook('PostToolUse', { ...test, tool_use_id });
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(wrote).toEqual(['h']);
+  hook('PostToolUse', { ...test, ...agent('one'), tool_use_id: 't2' });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(wrote.slice(1)).toEqual([expect.stringContaining('from another chat')]);
+});
+
+it('a message waits 10 s at most while agents begin one tool after the other, also one behind another; a question that stands open does not count', async () => {
+  vi.useFakeTimers();
+  const { chat, hook, requests, wrote } = begin();
+  hook('StatusLine');
+  let n = 0;
+  const begins = () => hook('PreToolUse', { ...test, ...agent(`a${++n}`), tool_use_id: `t${n}` });
+  const typed = (text: string) => wrote.some((w) => w.includes(text));
+  const secondsUntil = async (text: string) => {
+    for (let s = 0; s < 30; s++) {
+      if (typed(text)) return s;
+      begins();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    return null;
+  };
+  begins();
+  chat.sendNow('the first');
+  chat.sendNow('the second');
+  const first = await secondsUntil('the first');
+  hook('UserPromptSubmit', { prompt: 'the first' });
+  expect([first, await secondsUntil('the second')]).toEqual([10, 1]);
+  hook('UserPromptSubmit', { prompt: 'the second' });
+
+  begins();
+  chat.sendNow('the third');
+  hook('PermissionRequest', { ...test, ...agent(`a${n}`) });
+  await vi.advanceTimersByTimeAsync(60_000);
+  begins();
+  chat.answerPermission(requests()[0]!, true);
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(typed('the third')).toBe(false);
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(typed('the third')).toBe(true);
 });
