@@ -12,7 +12,7 @@ import { WAITS_FOR_USER } from '../../shared/describe';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
-import { FILTERS, courseOf, didOf, foldsAfter, headOf, inFolder, isHisNo, isPart, isRun, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, courseOf, didOf, foldsAfter, foundBy, headOf, inFolder, isHalted, isHisNo, isPart, isRun, isSilent, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { useAnswers, useEnds } from './Gap';
 import { Icon } from './icons';
@@ -203,14 +203,14 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
               value={filter}
               onChoose={setFilter}
               options={FILTERS.map((f) => {
-                const n = f.id === 'all' ? 0 : trail.steps.filter((s) => s.tags?.includes(f.id as never)).length;
+                const n = f.id === 'all' ? 0 : foundBy(trail, f.id);
                 return { value: f.id, label: n > 0 ? `${f.label} ${n}` : f.label };
               })}
             />
             {trail.notes.map((n) => (
               <MessageBar key={n}>{n}</MessageBar>
             ))}
-            <TreeOf key={filter} box={tree} model={model} lines={lines} at={at} picked={picked} now={now} decisions={trail.summary.decisions} onPick={setPicked} onFold={fold} onKeyDown={keys} none={FILTERS.find((f) => f.id === filter)!.none} found={filter === 'all' || trail.steps.some((s) => s.tags?.includes(filter))} />
+            <TreeOf key={filter} box={tree} model={model} lines={lines} at={at} picked={picked} now={now} decisions={trail.summary.decisions} onPick={setPicked} onFold={fold} onKeyDown={keys} none={FILTERS.find((f) => f.id === filter)!.none} found={filter === 'all' || foundBy(trail, filter) > 0} />
           </div>
           <Detail key={step.id} {...props} trail={trail} step={step} now={now} />
         </div>
@@ -311,7 +311,7 @@ function Line({ model, l, on, now, decisions, onPick, onFold }: { model: Model; 
       {l.depth > 0 && <i className="rail turn" style={{ '--k': Math.min(l.depth, DEEPEST) - 1 } as React.CSSProperties} />}
       {l.kids && l.open && <i className="rail down" style={{ '--k': Math.min(l.depth, DEEPEST) } as React.CSSProperties} />}
       <div className="box">
-        {part || (!open && !['done', 'stopped'].includes(s.state)) ? <Sign is={dot} title={word} /> : words ? <Icon name="person" /> : <i className="trail-dot" />}
+        {part || isSilent(s) || isHalted(s) || (!open && !['done', 'stopped'].includes(s.state)) ? <Sign is={dot} title={word} /> : words ? <Icon name="person" /> : <i className="trail-dot" />}
         {part ? (
           <div className="two">
             <div>
@@ -332,7 +332,7 @@ function Line({ model, l, on, now, decisions, onPick, onFold }: { model: Model; 
         {s.lines && <Lines {...s.lines} />}
         {s.count && <span className="trail-m">{s.kind === 'file' ? `${s.count} edits` : `${s.count} times`}</span>}
         {bad && <Word is="crashed">Failed</Word>}
-        {isHisNo(s) && <span className="trail-m">{word}</span>}
+        {(isHisNo(s) || isSilent(s)) && <span className="trail-m">{word}</span>}
         {time && <time>{time}</time>}
         <span
           className={'fold-at' + (l.open ? ' open' : '')}
@@ -538,7 +538,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
             ) : (
               <>
                 {step.by !== 'user' && <Who model={model} id={step.by} />}
-                {step.by !== 'user' || !verbOf(step).startsWith('you') ? <span className="verb">{isRun(step) ? step.text.replace('Ran', 'ran') : step.state === 'waiting' && ONE[step.kind] ? 'has no result yet of this step' : step.kind === 'reads' ? 'only read' : ONE[step.kind] && step.by !== 'user' ? ONE[step.kind] : verbOf(step)}</span> : <b>{verbOf(step).replace('you', 'You')}</b>}
+                {step.by !== 'user' || !verbOf(step).startsWith('you') ? <span className="verb">{isRun(step) ? step.text.replace('Ran', 'ran') : step.state === 'waiting' && ONE[step.kind] ? 'has no result yet of this step' : step.kind === 'reads' ? 'only read' : ONE[step.kind] && step.by !== 'user' ? (isHalted(step) ? ONE[step.kind]!.replace(/^\S+/, verbOf(step)) : ONE[step.kind]) : verbOf(step)}</span> : <b>{verbOf(step).replace('you', 'You')}</b>}
                 {(part || step.kind === 'opened' || step.kind === 'interrupt') && <Who model={model} id={step.chatId} />}
               </>
             )}

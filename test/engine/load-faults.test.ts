@@ -478,7 +478,24 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
     expect(made.steps.filter((s) => s.text === 'make').map((s) => [s.kind, s.by])).toEqual([['refused', 'user']]);
     expect(made.summary.decisions.map((d) => [d.kind, d.text])).toEqual([['refused', 'make']]);
-    expect(made.summary.problems.map((p) => p.text)).toEqual(['Interrupted in its terminal.']); // no command that failed
+    expect(made.summary.problems).toEqual([]); // he wanted it so
+  });
+
+  // agy writes whole seconds, and the app sees the line some of a second later.
+  it.each([['a No', 'ERROR'], ['an Esc', 'CANCELED']])('the order after %s in its terminal is one of its own', async (_, status) => {
+    const created_at = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+    log(MAIN, { type: 'USER_INPUT', content: '<USER_REQUEST>\ngo\n</USER_REQUEST>', created_at });
+    log(MAIN, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'make' } }], created_at });
+    await start('first');
+    await card('Running make');
+    const at = `Created At: ${created_at}\nCompleted At: ${created_at}\n`;
+    const no = 'permission check failed for command "make": user denied permission to run command:\nmake';
+    log(MAIN, { type: 'GENERIC', status, created_at, ...(status === 'ERROR' ? { content: `${at}Encountered error in step execution: ${no}`, error: no } : { content: `${at}Step was canceled` }) });
+    await card(null);
+    user('Say hello');
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'Hello.' });
+    const last = async () => (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } })).steps.map((s) => [s.kind, s.text]);
+    await vi.waitFor(async () => expect(await last()).toEqual([['order', 'Say hello']]), { timeout: 5_000, interval: 50 });
   });
 
   it('two commands of one step: a No to one is not the end while the other is open, and what agy cancels with it does not begin the turn again', async () => {
@@ -510,7 +527,9 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     log(MAIN, { type: 'GENERIC', status: 'ERROR', content: `Encountered error in step execution: ${error}`, error });
     await card('Thinking');
     const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
-    expect([made.steps.filter((s) => s.kind === 'refused'), made.summary.decisions]).toEqual([[], []]);
+    // It was asked, nobody answered, and it did not run: no failed command.
+    expect(made.steps.slice(1).map((s) => [s.kind, s.text, s.state, s.notes])).toEqual([['permission', command, 'stopped', ['Not answered.']]]);
+    expect([made.summary.decisions.map((d) => [d.kind, d.text]), made.summary.problems]).toEqual([[['unanswered', command]], []]);
   });
 
   it('an agent that was killed and gets a message works again, also for an app that starts then, and until it is killed again', async () => {

@@ -1582,8 +1582,8 @@ export interface TrailSummary {
   // What went wrong: first what never worked after that, then what may have, then what is settled.
   problems: { kind: TrailKind; text: string; folder?: string | null; chatId: Id; at: IsoTime; why?: string; settled?: true; maybe?: string; step: string }[]; // maybe: what speaks for it: "It ended without an error later"
   counts: { open: number; maybe: number; settled: number };
-  // What the user was asked, oldest first. No answer: it waits, or the app does not know it.
-  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
+  // What the user was asked, oldest first. No answer: it waits, or the app does not know it. unanswered: nobody did, and the CLI went on.
+  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unanswered' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
   partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
 }
 
