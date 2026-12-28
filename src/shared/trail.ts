@@ -11,7 +11,7 @@
 // - The summary (trail-summary.ts) is counted from the lines themselves, also where the tree has no room for their steps.
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
 import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
-import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
+import { exitCode, failLine, neverBegan, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
 import { heldBack } from './held.js';
@@ -1577,7 +1577,9 @@ class Builder {
         const refused = allow === false;
         // Only the answer tells: what a command prints says nothing of it. Before 35 it was not kept; but what ran was allowed.
         const known = allow !== undefined || !!c?.end?.ok;
-        if (refused && c) c.told = true;
+        // It did not run, or nobody saw that it did: this step tells of it, and no command and no check does.
+        const never = c && (c.end ? neverBegan(c.end.text) : !live);
+        if (c && (refused || (!known && never))) c.told = true;
         const waits = !refused && !known && live && !closed && !c?.end;
         const night = closed?.type === 'permission_closed' && closed.by === 'night'; // no word of the user
         if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(asksFor(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });

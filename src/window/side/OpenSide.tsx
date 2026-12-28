@@ -1,9 +1,10 @@
 // What stands at the right of a page: one thing, near. It lies over the page's right edge, so that nothing of the page moves.
 // off: it is hidden, and stays drawn as it is (side.css).
-import type { KeyboardEvent } from 'react';
+import { useContext, type KeyboardEvent } from 'react';
 import { TaskSide } from '../calm/task/TaskSide';
 import { PairSide } from '../both/PairSide';
 import { pairOf } from '../both/words';
+import { Behind } from '../small/now';
 import { AgentSide } from './AgentSide';
 import { ChatSide } from './ChatSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
@@ -19,20 +20,21 @@ export function OpenSide({ thing, off, ...s }: SideProps & { thing: Thing | null
     // Two: Settings makes the outer one inert as it lies over it, and takes that away again. The inner one is only ours.
     <div className="s-all" onKeyDown={leaveField}>
       <div className="s-all" inert={off} data-off={off || undefined}>
-        <Shown key={keyOf(thing)} s={s} thing={thing} />
+        <Shown key={keyOf(thing)} s={s} thing={thing} off={off} />
       </div>
     </div>
   );
 }
 
-function Shown({ s, thing }: { s: SideProps; thing: Thing }) {
+function Shown({ s, thing, off }: { s: SideProps; thing: Thing; off: boolean }) {
+  const behind = useContext(Behind) || off;
   const c = 'chatId' in thing || thing.kind === 'chat' ? s.model.chat(thing.kind === 'chat' ? thing.id : thing.chatId) : undefined;
   switch (thing.kind) {
     case 'chat':
       return c && <ChatSide s={s} thing={thing} c={c} />;
     case 'task': {
       const t = s.model.task(thing.id);
-      return t && <TaskSide s={s} thing={thing} t={t} />;
+      return t && <Behind value={behind}><TaskSide s={s} thing={thing} t={t} /></Behind>; // nobody sees it: git is not asked for it
     }
     case 'pair': {
       const two = pairOf(s.model, s.model.task(thing.id));

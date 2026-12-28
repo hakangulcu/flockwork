@@ -78,6 +78,33 @@ it('Ask first chosen in the app is not undone by plan mode, which goes back to A
   expect([modes(), chat.runsIn]).toEqual([['accept_edits'], 'accept_edits']);
 });
 
+// An agent's own file can name a mode. Claude Code takes it only while the chat itself is in Ask first (or in dontAsk).
+it.each<[string, PermissionMode, object, string[], PermissionMode[]]>([
+  ['goes on in the mode that the user chose on the screen', 'manual', {}, ['default', 'acceptEdits', 'default'], ['accept_edits', 'manual']],
+  ['asks from now on', 'auto', {}, ['auto', 'default'], ['manual']],
+  ['began in another mode, which can be its own', 'manual', {}, ['acceptEdits', 'acceptEdits'], []],
+  ['goes back to a mode that can be its own', 'auto', {}, ['auto', 'acceptEdits'], []],
+  ['has a name, so that it can be a teammate, whose mode is changed alone', 'manual', { name: 'tester' }, ['default', 'acceptEdits'], []],
+])('while only an agent works, the chat shows the mode of its tools where that is the chat\'s for certain: it %s', async (_what, from, named, says, shown) => {
+  const { chat, hook, modes } = begin(from);
+  hook('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'Explore', description: 'look', ...named }, tool_use_id: 'c1' });
+  hook('SubagentStart', { agent_id: 'a1', agent_type: 'Explore' });
+  for (const permission_mode of says) {
+    chat.screen.type('\x1b[Z');
+    await new Promise((r) => setTimeout(r, 2)); // the key comes first
+    hook('PreToolUse', { ...test, agent_id: 'a1', agent_type: 'Explore', permission_mode });
+  }
+  expect(modes()).toEqual(shown);
+});
+
+it('an agent whose tools say that nothing asks any more changes nothing without a key of the user', () => {
+  const { hook, modes } = begin('manual');
+  hook('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'Explore', description: 'look' }, tool_use_id: 'c1' });
+  hook('SubagentStart', { agent_id: 'a1', agent_type: 'Explore' });
+  for (const permission_mode of ['default', 'auto']) hook('PreToolUse', { ...test, agent_id: 'a1', agent_type: 'Explore', permission_mode });
+  expect(modes()).toEqual([]);
+});
+
 it('a yes on the screen while an agent asks too: each request closes for its own yes, also the one that outlives the turn', async () => {
   const { chat, hook, closed, state, ends, says } = begin();
   const looks = () => new Promise((r) => setTimeout(r, 1_300));

@@ -5,7 +5,7 @@ import { describeTool } from '../shared/describe';
 import { callKind, editedFile, readOf } from '../shared/trail';
 import { askedTo } from './model';
 import { preview } from './markdown';
-import { mainArg, toolName, type Row, type ToolCall } from './rows';
+import { mainArg, toolName, went, type Row, type ToolCall } from './rows';
 
 export type Step = Extract<Row, { kind: 'tool' | 'thinking' | 'permission' }>;
 export interface Steps {
@@ -65,8 +65,8 @@ export interface StepsSay {
 
 export function sayOf(steps: readonly Step[]): StepsSay {
   const calls = callsOf(steps);
-  const wrong = calls.filter((t) => t.status === 'failed').length;
-  const state = calls.some((t) => t.status === 'running') ? 'running' : wrong && wrong === calls.length ? 'failed' : calls.length && calls.every((t) => t.status === 'stopped') ? 'stopped' : 'ok';
+  const wrong = calls.filter((t) => t.status === 'failed' && went(t) === 'ran').length;
+  const state = calls.some((t) => t.status === 'running') ? 'running' : wrong && wrong === calls.length ? 'failed' : calls.length && calls.every((t) => t.status === 'stopped' || went(t) === 'never') ? 'stopped' : 'ok';
   const failed = !wrong ? '' : calls.length === 1 ? 'failed' : `${wrong} failed`;
   if (!calls.length) {
     const asked = steps.find((s) => s.kind === 'permission');
@@ -75,24 +75,28 @@ export function sayOf(steps: readonly Step[]): StepsSay {
   return { text: calls.length === 1 ? oneCall(calls[0]!) : counted(calls), state, failed };
 }
 
+const waits = (t: ToolCall): boolean => t.status === 'running' && t.asked === 'open';
+
 // One step says what it was about.
 function oneCall(t: ToolCall): string {
-  if (t.status === 'running') return t.subagent?.description ? `Agent at work: ${t.subagent.description}` : describeTool(t.name, t.input, preview);
-  if (t.name === 'Bash' || t.name === 'run_command') return `Ran ${mainArg(t.name, t.input)}`;
+  if (t.status === 'running' && !waits(t)) return t.subagent?.description ? `Agent at work: ${t.subagent.description}` : describeTool(t.name, t.input, preview);
+  const how = waits(t) ? 'waits' : went(t);
+  const did = (ran: string, run: string, running: string, what: string) => `${{ ran, waits: 'Waits for your answer:', never: `Did not ${run}`, cut: `Stopped${running}`, unsure: `Did not finish${running}` }[how]} ${what}`;
+  if (t.name === 'Bash' || t.name === 'run_command') return did('Ran', 'run', '', mainArg(t.name, t.input));
   switch (callKind(t.name, t.input)) {
     case 'file':
-      return `Changed ${base(editedFile(t.name, t.input, t.diffs))}`;
+      return did('Changed', 'change', ' changing', base(editedFile(t.name, t.input, t.diffs)));
     case 'read':
-      return `Read ${base(readOf(t.name, t.input))}`;
+      return did('Read', 'read', ' reading', base(readOf(t.name, t.input)));
     case 'search':
-      return `Searched for ${mainArg(t.name, t.input)}`;
+      return did('Searched for', 'search for', ' searching for', mainArg(t.name, t.input));
     case 'page':
-      return `Looked up ${mainArg(t.name, t.input)}`;
+      return did('Looked up', 'look up', ' looking up', mainArg(t.name, t.input));
     case 'agent':
-      return `${t.status === 'held' ? 'Held back once' : 'Agent'}: ${t.subagent?.description || mainArg(t.name, t.input)}`;
+      return `${t.status === 'held' ? 'Held back once' : how === 'waits' ? 'Waits for your answer' : how === 'never' ? 'Did not start an agent' : 'Agent'}: ${t.subagent?.description || mainArg(t.name, t.input)}`;
     default: {
       const arg = mainArg(t.name, t.input);
-      return `Used ${toolName(t.name)}${arg ? `: ${arg}` : ''}`;
+      return did('Used', 'use', ' using', `${toolName(t.name)}${arg ? `: ${arg}` : ''}`);
     }
   }
 }
@@ -101,8 +105,17 @@ function counted(calls: readonly ToolCall[]): string {
   const read = new Set<string>();
   const changed = new Set<string>();
   const used = new Map<string, number>();
-  let [searches, pages, commands, agents, images] = [0, 0, 0, 0, 0];
+  let [searches, pages, commands, agents, images, never, cut, waiting, on] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (const t of calls) {
+    if (t.status === 'running' && !t.subagent) {
+      waits(t) ? waiting++ : on++;
+      continue;
+    }
+    const how = t.subagent ? 'ran' : went(t); // an agent has started, whatever became of it
+    if (how !== 'ran') {
+      how === 'never' ? never++ : cut++;
+      continue;
+    }
     images += t.images.length;
     const kind = callKind(t.name, t.input);
     if (t.name === 'Bash' || t.name === 'run_command') commands++;
@@ -122,6 +135,10 @@ function counted(calls: readonly ToolCall[]): string {
     agents && `started ${times(agents, 'agent')}`,
     used.size === 1 ? [...used].map(([name, n]) => `used ${name}${n > 1 ? ` ${n} times` : ''}`)[0] : used.size && `used ${used.size} other tools`,
     images && `got ${times(images, 'image')}`,
+    never && `${times(never, 'step')} did not run`,
+    cut && `${never ? cut : times(cut, 'step')} did not finish`,
+    waiting && `${times(waiting, 'step waits', 'steps wait')} for your answer`,
+    on && `${times(on, 'step has', 'steps have')} not ended`,
   ].filter((x): x is string => !!x);
   const text = parts.join(', ');
   return text[0]!.toUpperCase() + text.slice(1);

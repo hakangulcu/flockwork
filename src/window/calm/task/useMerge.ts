@@ -1,9 +1,12 @@
 // Where a task's branch stands on its way into its base, read from git again whenever the task or its coder changes, or the window
 // gets the focus; and what moves it. For the task (End.tsx) and for the earlier box (MergeBox.tsx).
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, MergeState, Task, WindowCommandBody } from '../../../shared/protocol';
+import { mergeAsk } from '../../home';
+import type { Model } from '../../model';
+import { useMerges } from '../../state/merges';
 
-type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 export type Merging = ReturnType<typeof useMerge>;
 
 // Only such a task has a branch to ask about: for any other the engine refuses, and that would show as an error.
@@ -22,7 +25,7 @@ export function useMerge(t: Task, coder: Chat | undefined, run: Run, may = true)
   const [changed, setChanged] = useState(false); // the click was refused: not what stands there any more
   const asked = useRef(0); // only the newest answer counts
   const send = useCallback(
-    (cmd: WindowCommandBody, ok?: string) => {
+    (cmd: WindowCommandBody, ok?: string | false) => {
       const n = ++asked.current;
       return run(cmd, ok).then((r) => {
         if (n === asked.current && r) setM(r as MergeState);
@@ -31,11 +34,19 @@ export function useMerge(t: Task, coder: Chat | undefined, run: Run, may = true)
     },
     [run],
   );
-  const look = useCallback(() => {
-    send({ type: 'get_merge', taskId: t.id })
-      .then(() => setError(''))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, [send, t.id]);
+  const ask = useCallback(
+    (ok?: false) =>
+      send({ type: 'get_merge', taskId: t.id }, ok).then(
+        (r) => (setError(''), r),
+        (e: unknown) => {
+          setError(e instanceof Error ? e.message : String(e));
+          throw e;
+        },
+      ),
+    [send, t.id],
+  );
+  const look = useCallback(() => void ask().catch(() => {}), [ask]);
+  const again = useCallback(() => ask(false), [ask]); // by itself: what went wrong stands on the page, not in a message each minute
   const has = may && hasMerge(t);
   useEffect(() => {
     if (!has) return;
@@ -61,5 +72,18 @@ export function useMerge(t: Task, coder: Chat | undefined, run: Run, may = true)
       .catch(() => {})
       .finally(() => setCancelling(false));
   };
-  return { m, error, doing, cancelling, changed, look, act, cancel };
+  return { m, error, doing, cancelling, changed, look, again, act, cancel };
+}
+
+// An open page asks again when Home does, by the same clock (state/merges.ts): each minute what git called ready, as its base can go
+// on, and at once after a merge in the project. What useMerge has just been told is its first answer.
+export function useMergeAgain({ m, doing, again }: Merging, model: Model, t: Task, may: boolean): void {
+  const now = useRef(m);
+  now.current = m;
+  const conn = useMemo(() => {
+    let first = true;
+    return { send: () => (first ? ((first = false), Promise.resolve(now.current)) : again()) };
+  }, [again]);
+  const asks = useMemo(() => (t.pair ? [] : mergeAsk(model, t)), [model, t]);
+  useMerges(conn, asks, !!m && !doing && may && !model.offline, '');
 }

@@ -1046,26 +1046,27 @@ it.each([100, 500])('a permission that opens around the Enter of the app is not 
   await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 2, 'started again');
   const tools = () => records().filter((r) => r.kind === 'tool').length;
   const pressed = () => records().filter((r) => r.kind === 'answer');
-  const refuses = async () => {
+  const refuses = async (...orders: (string | undefined)[]) => {
     await h.waitFor(() => h.chat('A').state === 'needs_permission' || pressed().length > 0, 'the question');
     await new Promise((r) => setTimeout(r, 800));
     expect(pressed()).toEqual([]);
     expect(h.chat('A').state).toBe('needs_permission');
-    const { requestId } = (await items()).flatMap(({ item }) => (item.type === 'permission_request' ? [item] : [])).at(-1)!;
+    const { requestId, about } = (await items()).flatMap(({ item }) => (item.type === 'permission_request' ? [item] : [])).at(-1)!;
+    expect(orders).toContain(about?.order?.text); // never the message that waits behind it
     await h.cmd({ type: 'answer_permission', chatId: h.chat('A').id, requestId, allow: false });
   };
   // The tool was let go just before the message.
   await send('SOON rm x');
   await h.waitFor(() => tools() === 1, 'the tool');
   await send('after the tool');
-  await refuses();
+  await refuses('SOON rm x');
   await answered('done: after the tool');
   // The tool comes while the message is on its way.
   await send('SOON rm y');
   await h.waitFor(() => prompts().includes('SOON rm y'), 'the turn');
   await new Promise((r) => setTimeout(r, 450));
   await send('before\n\nthe tool');
-  await refuses();
+  await refuses('SOON rm y', undefined); // undefined: it was typed before the tool came, and may have been read
   await answered('done: before\n\nthe tool');
   expect(prompts()).toEqual(['SOON rm x', 'after the tool', 'SOON rm y', 'before\n\nthe tool']);
 });

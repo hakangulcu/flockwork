@@ -6,7 +6,7 @@ import { appWords, gist, readIncoming } from '../exchanges';
 import { keysInto } from '../focus';
 import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
-import { buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
+import { buildRows, diffStats, toolName, unfinished, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
@@ -682,13 +682,13 @@ function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean })
   return (
     <div className="trail-f">
       <button className="trail-c" aria-expanded={open} title={text} onClick={() => setOpen(!open)}>
-        <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished', held: 'Held back once by the app' }[t.status]} />
+        <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: unfinished(t), held: 'Held back once by the app' }[t.status]} />
         <code>
           {callKind(t.name, t.input) === 'tool' && `${toolName(t.name)} `}
           {text}
         </code>
         {more > 0 && <span className="trail-m">{more} more {more === 1 ? 'line' : 'lines'}</span>}
-        {t.status === 'failed' ? <span className="bad">{whyFailed(t)}</span> : <span className="trail-m">{t.status === 'running' ? 'Running' : t.status === 'stopped' ? 'Stopped before it finished' : time}</span>}
+        {t.status === 'failed' ? <span className="bad">{whyFailed(t)}</span> : <span className="trail-m">{t.status === 'running' ? 'Running' : t.status === 'stopped' ? unfinished(t) : time}</span>}
         <Icon name="chevron" />
       </button>
       {open && (

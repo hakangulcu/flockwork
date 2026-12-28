@@ -30,6 +30,9 @@ export interface AcpProgram {
   steer: 'prompt' | 'wait' | ((sessionId: string, prompt: acp.ContentBlock[]) => { method: string; params: Json });
   // Is this error of a prompt the account's limit? ACP has no code for it.
   isLimit(error: string): boolean;
+  // Does this error of a prompt say that the program has not taken it, as a question or another prompt holds it for now? The chat
+  // then keeps the message and tries again, a few times. ACP has no code for it. Without this, any error ends the turn.
+  notTaken?(error: string): boolean;
   // Models that have a limit of their own: the name of the one that is full when a chat on `model` hits it. Null: it is the account's.
   limitModel?(model: string): string | null;
   // The MCP server and tool behind a tool call, from the name of the program's own tool and what it was given (rawInput). Null:
@@ -50,6 +53,8 @@ export interface AcpProgram {
   // Goes as _meta with session/new and session/load. A program that takes the app's instructions here must not get them again with
   // the first message: give startAcpChat() empty ones.
   meta?: Json;
+  // Is this call one of a subagent of the chat, told in the chat's own session? Then it is no word of the chat's model. Without this: never.
+  byAgent?(toolCallId: string): boolean;
   // The exit code of a command in a call the program says is completed; 0: none, or it went well. For a program that calls a command
   // completed when it ran, whatever came of it.
   exitCode?(update: Json, text: string): number;
@@ -96,6 +101,8 @@ export interface AcpAside {
   answered(callId: string, text: string, ok: boolean): void; // after the item of its result
   // The user's answer to a 'question' item that this aside gave the chat, as ChatProcess.answerQuestion().
   answerQuestion?(requestId: string, answers: Record<string, string> | null, note?: string): void;
+  denied?(callId: string): void; // the user refused this call
+  turnEnded?(): void; // also when he stopped it
   interrupted?(): void; // the user ended the turn: what the program still waits for gets no answer any more
   exited(): void; // the process is gone: nothing more may come
 }

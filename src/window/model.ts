@@ -23,7 +23,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
-import { changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
+import { NO_PLACE_OF_AGENT, changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
@@ -228,7 +228,7 @@ export interface Pending {
 // Whether the app knows more of a request than its text tells: what it does, or that it runs elsewhere than the chat works.
 // Where that has no room, nobody can allow it.
 export const saysMore = ({ tool, input, about }: Pending, cwd: string): boolean =>
-  about ? about.facts.length > 0 || about.folder !== cwd || about.place === NO_PLACE : (folderIn(tool, input) ?? cwd) !== cwd;
+  about ? about.facts.length > 0 || about.folder !== cwd || [NO_PLACE, NO_PLACE_OF_AGENT].includes(about.place) : (folderIn(tool, input) ?? cwd) !== cwd;
 
 export interface OpenQuestion {
   requestId: string;
