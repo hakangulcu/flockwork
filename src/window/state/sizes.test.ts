@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Chat } from '../../shared/protocol';
 import { ALLOW_HOLD_MS, mayAllow, standing, type Place, type Stood } from '../allowGuard';
 import { makeDemo } from '../demo/data';
@@ -10,7 +10,7 @@ import { heldAgain, matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
-import { growth, wideNow, zoomFor } from './grow';
+import { growth, growWithWindow, wideNow, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
 import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, sideLimits, sideWidthOf } from './sizes';
 import { tabOf } from './tab';
@@ -75,6 +75,25 @@ describe('panel sizes', () => {
     expect(wideNow(2100, 16 / 14, 2400)).toBe(2400); // and nothing flickers at the limit, where the inner one is rounded
     expect(wideNow(1750, 16 / 14, 2000)).toBe(2000);
     expect(wideNow(1751, 16 / 14, 2000)).toBe(2000);
+  });
+
+  it('the page is marked while the window is wide enough to zoom it, and not for a zoom of the user', () => {
+    let resized = () => {};
+    let zoom = 1.2; // ⌘+
+    const marks = new Set<string>();
+    vi.stubGlobal('document', { documentElement: { toggleAttribute: (name: string, on: boolean) => void (on ? marks.add(name) : marks.delete(name)) } });
+    vi.stubGlobal('addEventListener', (_: string, f: () => void) => (resized = f));
+    const wide = (width: number) => (vi.stubGlobal('outerWidth', width), vi.stubGlobal('innerWidth', width / zoom));
+    vi.useFakeTimers();
+    try {
+      wide(1999);
+      growWithWindow({ zoom: () => zoom, setZoom: (to) => (zoom = to) });
+      const at = (width: number) => (wide(width), resized(), marks.has('data-grown'));
+      expect([marks.has('data-grown'), at(2000), at(1999)]).toEqual([false, true, false]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('the projects stand as the user dragged them, a new one last, and those of others behind the own', () => {

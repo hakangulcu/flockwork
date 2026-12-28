@@ -24,14 +24,15 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .tree .filter{margin:var(--s4) 0 var(--s8)}
 .tree h3{display:flex;justify-content:space-between;align-items:center;padding:var(--s20) var(--s8) var(--s8);font-size:var(--small);color:var(--second)}.tree h3 button{color:var(--link);font-weight:500}
 .tree .note{padding:var(--s4) var(--s8)}.tree .note.in{padding-left:var(--s32)}.tree-bar{margin:0 0 calc(-1*var(--s8))}
-.tr{display:flex;align-items:center;gap:var(--s8);width:100%;height:32px;padding:0 var(--s8) 0 calc(var(--s8) + var(--d,0)*var(--s16));border-radius:var(--r-card);white-space:nowrap;transition:background var(--fast)}
+.tr{display:flex;align-items:center;gap:var(--s8);width:100%;height:28px;padding:0 var(--s8) 0 calc(var(--s8) + var(--d,0)*var(--s16));border-radius:var(--r-card);white-space:nowrap;transition:background var(--fast)}
 .tr:hover{background:var(--hover)}.tr:is(.on,[aria-pressed=true]){background:var(--pick)}
-.tr .n{flex:1}.tr .n.unread{font-weight:600}.pmeta,.tr .q{color:var(--second);font-size:var(--small)}.tr .q{flex:none}
-.tr .ui-word{font-size:var(--small);font-weight:400}.tr .ui-word:is(.waiting,.crashed,.limit){font-weight:500}
-.tr .own{flex:0 1 auto;font-size:var(--normal);font-weight:400;overflow:hidden}
+.tr .n{flex:1}.tr .n.unread{font-weight:600}.pmeta,.tr .q{color:var(--second)}.tr .q{flex:none}
+.tr .ui-word{font-weight:400}.tr .ui-word:is(.waiting,.crashed,.limit){font-weight:500}
+.tr .own{flex:0 1 auto;font-weight:400;overflow:hidden}
 .tr.task .n{font-weight:500}.tr.task>svg.ic,.task-btn>svg.ic{color:var(--second)}
 .tr.fold-row{gap:var(--s4);padding-left:calc(var(--d,0)*var(--s16))}.task-btn{flex:1;display:flex;align-items:center;gap:var(--s8);height:100%}
 .tr.hist-row{margin-top:var(--s16)}
+.tree,.tree :is(.filter,.ui-button,.tr .own){font-size:var(--frame)}.tree :is(h3,.note,.pmeta,.q,.ui-word){font-size:var(--rare)}
 
 .mid{flex:1;display:flex;flex-direction:column;min-height:0}.mid>.hm-box{min-height:0}
 .over{position:absolute;inset:0;display:flex}.over.pass{pointer-events:none}.over.pass button{pointer-events:auto}
@@ -45,14 +46,15 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 
 /* ---------- Messages, under the map ---------- */
 .log{display:flex;flex-direction:column;flex:none;position:relative;border-width:var(--s8) 0 var(--s8) var(--s8);border-radius:var(--s20)}.tree~.mid .log{border-left-width:0}.mid:has(+.side[hidden]) .log{border-right-width:var(--s8)}
-.log header{display:flex;align-items:center;gap:var(--s12);height:40px;padding:0 var(--s8) 0 var(--s16);flex:none;cursor:pointer;white-space:nowrap}.log header .where{flex:1;color:var(--second);font-size:var(--small);overflow:hidden;text-overflow:ellipsis}
+.log header{display:flex;align-items:center;gap:var(--s12);height:36px;padding:0 var(--s8) 0 var(--s16);flex:none;cursor:pointer;white-space:nowrap}.log header .where{flex:1;color:var(--second);overflow:hidden;text-overflow:ellipsis}
 .log .rows{flex:1;padding:0 var(--s8) var(--s8);overflow:auto;container-type:inline-size}.log .rows>.note{padding:var(--s4) var(--s8)}
-.lr{display:grid;grid-template-columns:48px minmax(190px,320px) minmax(150px,1fr) 80px;gap:0 var(--s12);align-items:baseline;width:100%;padding:6px var(--s8);border-radius:var(--r-card);white-space:nowrap}
-.lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time{color:var(--second);font-size:var(--small)}
+.lr{display:grid;grid-template-columns:48px minmax(190px,320px) minmax(150px,1fr) 80px;gap:0 var(--s12);align-items:baseline;width:100%;padding:var(--s4) var(--s8);border-radius:var(--r-card);line-height:18px;white-space:nowrap}
+.lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time{color:var(--second)}
 .lr .who,.xh h2{display:flex;gap:var(--s8);align-items:baseline;overflow:hidden}.verb{flex:none;color:var(--second);font-weight:400}
 .whom{display:inline-flex;gap:var(--s8);align-items:baseline;font-weight:500;overflow:hidden}.whom svg.ic{color:var(--c);align-self:center}.whom span{overflow:hidden;text-overflow:ellipsis}.whom i{font-style:normal;font-weight:400;color:var(--second)}
 .gist{color:var(--text)}.gist>span{display:block}.gist .ans{color:var(--second)}.gist .ans b{font-weight:400;margin-right:var(--s8)}
 .state{font-size:var(--small);color:var(--second);text-align:right}.state.waiting{color:var(--needs)}.state.failed{color:var(--stuck)}
+.log,.log .ui-button{font-size:var(--frame)}.log :is(.where,time,.verb,.state,.note){font-size:var(--rare)}
 @container (max-width:640px){.lr{grid-template-columns:48px 1fr auto}.lr .gist{grid-row:2;grid-column:2/-1}} /* a narrow panel: who on one line, what under it */
 
 /* ---------- the panel at the right ---------- */
@@ -160,11 +162,11 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 .pal-group{display:flex;align-items:center;gap:var(--s8);padding:var(--s12) var(--s12) var(--s4);color:var(--second);font-size:var(--small)}.pal-group b{color:var(--text)}.pal-row.found .pal-main>span{white-space:normal;overflow-wrap:anywhere}.pal-row mark{background:none;color:inherit;font-weight:700}
 .cover{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:var(--veil)}.cover>div{max-width:440px;padding:var(--s24);border-radius:var(--r-area);background:var(--area);box-shadow:var(--shadow)}.cover p{margin-top:var(--s8);color:var(--second)}
 .ui-bar.at-end{padding:0 var(--s16) var(--s8);border-radius:0;background:none;font-size:var(--small);--well:var(--area)}.at-end .ui-segments [aria-pressed=true]{background:var(--card)}
-.status{display:flex;gap:0 var(--s20);align-items:center;height:36px;flex:none;padding:0 var(--s24);border-top:1px solid color-mix(in srgb,var(--line) 50%,transparent);color:var(--second);font-size:var(--small);white-space:nowrap}
-.status>*{flex:none}.status>span{display:flex;gap:var(--s8);align-items:center}.status button:hover{color:var(--text)}.status :is(.need,.need:hover,.conn,.low){color:var(--needs)}.status>.ui-button{color:inherit;margin:0 calc(-1*var(--s8));font-weight:400}
+.status{display:flex;gap:0 var(--s20);align-items:center;height:36px;flex:none;padding:0 var(--s24);border-top:1px solid color-mix(in srgb,var(--line) 50%,transparent);color:var(--second);font-size:var(--frame);white-space:nowrap}
+.status>*{flex:none}.status>span{display:flex;gap:var(--s8);align-items:center}.status button:hover{color:var(--text)}.status :is(.need,.need:hover,.conn,.low){color:var(--needs)}.status>.ui-button{color:inherit;margin:0 calc(-1*var(--s8));font-size:var(--frame);font-weight:400}
 /* the accounts give way first; they scroll */
 .lims{display:flex;align-items:center;gap:var(--s20);flex:0 1 auto!important;margin-left:auto;overflow:auto hidden;scrollbar-width:none}
-.lim{display:inline-flex;gap:var(--s8);align-items:center;flex:none;height:24px}.lim .own{font-weight:400}.lim .low{font-weight:600}.lim i{font-style:normal}.lim .own svg.ic{width:14px;height:14px}
+.lim{display:inline-flex;gap:var(--s8);align-items:center;flex:none;height:24px}.lim .own{font-size:var(--frame);font-weight:400}.lim .low{font-weight:600}.lim i{font-style:normal}.lim .own svg.ic{width:14px;height:14px}
 .ui-drop.up>.ui-pop{top:auto;bottom:calc(100% + var(--s8))}
 .waits{width:min(480px,calc(100vw - var(--s40)));padding:var(--s16);white-space:normal;color:var(--text);font-size:var(--normal)}.waits>h2{margin-bottom:var(--s8)}.waits>.ui-button{margin:var(--s8) 0 0 calc(-1*var(--s8))}
 .waits ul{max-height:min(400px,50vh);margin:0 calc(-1*var(--s8));padding:0;overflow-y:auto;list-style:none}

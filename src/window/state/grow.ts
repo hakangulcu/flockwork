@@ -24,12 +24,15 @@ export const wideNow = (inner: number, zoom: number, outer: number): number => (
 const KEY = 'zoom:own';
 
 // A zoom changes the inner size of the window, never the outer one, and tells the page as a new size does.
+// data-grown: the window's width has a part in the zoom, whatever the user's own is (look.css: --frame).
 export function growWithWindow(page: { zoom(): number; setZoom(to: number): void }): void {
   const kept = read(KEY);
   let at: Zoomed | null = typeof kept === 'number' && kept > 0 ? { own: kept, is: page.zoom() } : null;
   const look = () => {
     const now = page.zoom();
-    const next = zoomFor(at, now, wideNow(innerWidth, now, outerWidth), performance.now() < 1000);
+    const width = wideNow(innerWidth, now, outerWidth);
+    const next = zoomFor(at, now, width, performance.now() < 1000);
+    document.documentElement.toggleAttribute('data-grown', growth(width) > 1);
     if (next.own !== at?.own) write(KEY, next.own);
     if (Math.abs(next.is - now) >= 0.005) page.setZoom(next.is);
     at = next;
