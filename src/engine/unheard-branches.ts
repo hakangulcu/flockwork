@@ -192,9 +192,12 @@ export class BranchLooks {
     // Night mode and the number of the day end by themselves, and until then a branch can be merged and gone. So once after each chat that came to
     // rest git says what was pushed.
     if (shut && (shut.why === 'off' || shut.why === 'rules' || !(merges.length || this.rested.has(project.id)))) return [];
-    this.rested.delete(project.id);
+    const rested = this.rested.delete(project.id);
     const all = await headsOf(project);
-    if (!all) return [];
+    if (!all) {
+      if (rested) this.rested.add(project.id); // git was not asked yet
+      return [];
+    }
     for (const l of merges) await this.seeMerge(project, l, all);
     const { heads } = all;
     const known = saved(store, HEADS + project.id);
@@ -218,9 +221,16 @@ export class BranchLooks {
     const before = this.waiting.get(project.id);
     const waiting = new Map<string, Waiting>();
     this.waiting.set(project.id, waiting);
-    for (const h of heads) if (!over.has(h.ref)) waiting.set(h.commit, before?.get(h.commit) ?? { head: h, first: this.deps.now(), later: 0, came: 0, misses: 0 });
+    const wentOn = (commit: string, w: Waiting) => heads.some((h) => h.ref === w.head.ref && h.commit !== commit);
+    for (const h of heads) {
+      if (over.has(h.ref)) continue;
+      // Two branches can stand on one commit, and what is known of it is of one of them. When that one went on, the other begins anew.
+      const known = before?.get(h.commit);
+      waiting.set(h.commit, known && !wentOn(h.commit, known) ? known : { head: h, first: this.deps.now(), later: 0, came: 0, misses: 0 });
+    }
     // Deleted on the server and here: its commit is still here, and so is all that is known of it.
     for (const [commit, w] of before ?? []) if (w.pushed && !heads.some((h) => h.ref === w.head.ref) && !tasks.has(w.head.branch)) waiting.set(commit, w);
+    for (const [commit, w] of before ?? []) if (!waiting.has(commit) && wentOn(commit, w)) this.no(w.head, 'its branch stands at another commit now');
     let folders: Promise<Folders> | null = null;
     const next: Next[] = [];
     for (const [commit, w] of waiting) {
@@ -405,7 +415,8 @@ export class BranchLooks {
     // Reading took a moment: once more, right before it costs something.
     const now = await headsOf(project);
     const moved = now?.heads.some((h) => h.ref === head.ref && h.commit !== head.commit);
-    if (this.stop.signal.aborted || !this.project(project.id) || !now || moved || !may()) return false;
+    // All of this is not read again each minute. A chat that comes to rest ends the wait.
+    if (this.stop.signal.aborted || !this.project(project.id) || !now || moved || !may()) return (w.later = deps.now() + TELLS_MS), false;
     const way = WAYS.claude!;
     const at = this.iso();
     const start: BranchLook = {

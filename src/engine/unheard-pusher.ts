@@ -141,9 +141,10 @@ export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed,
     for (const { c, exact: known, end: read, on } of fits) {
       const line = lines.get(c.callId);
       if (line) c.line = line;
-      const sure = known || !!line?.at;
-      const began = Date.parse(line?.at ?? c.at);
-      const end = line?.over ?? read;
+      const [at, over] = [line?.at, line?.over].map((t) => (t && !Number.isNaN(Date.parse(t)) ? t : null)); // a time that is none says nothing
+      const sure = known || !!at;
+      const began = Date.parse(at ?? c.at);
+      const end = over ?? read;
       if (began >= pushed + (sure ? 1_000 : READ_MS) || isOver(sure ? began : began - READ_MS)) continue;
       if (on || !end) behind.push(c);
       else if (Date.parse(end) >= pushed - 1_000) then.push(c); // one that was over before pushed something else
