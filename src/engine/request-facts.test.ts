@@ -299,6 +299,9 @@ it.each<[string, string[]]>([
   [`! time cd ${main} && rm .env`, ['…']],
   // Only a plain move names a folder, and a loop begins again where it ended.
   [`cd ${main} <missing; rm .env`, ['…']],
+  [`cd ${main} 2>log && rm .env`, ['…']],
+  [`cd ${main} 2>/dev/null && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`cd ${main} >/dev/null 2>&1 && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
   [`cd -P ${main} && rm .env`, ['…']],
   [`time -p X=b cd ${main} && rm a.log`, ['…']],
   [`for i in 1 2; do rm -rf dist; chdir ${main}; done`, ['…']],

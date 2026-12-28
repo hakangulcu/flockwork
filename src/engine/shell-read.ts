@@ -295,7 +295,8 @@ class Reader {
   // The words up to the end of the command, and where its output goes.
   private words(): { words: Word[]; writes: Word[]; input: Word | null; redirected: boolean } {
     const words: Word[] = [];
-    let redirected = false;
+    let redirected = false; // in a way that can fail, and then the command does not run
+    let dropped = false; // its output goes to /dev/null, which cannot fail
     const writes: Word[] = [];
     let input: Word | null = null;
     for (;;) {
@@ -304,7 +305,6 @@ class Reader {
       if (redirect && !/^[<>]\(/.test(this.src.slice(this.i))) {
         if (/^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure(); // a pattern of zsh
         this.i += redirect.length;
-        redirected = true;
         // zsh writes over the file; bash writes to one whose name begins with "!".
         const over = />&?$/.test(redirect) && this.src[this.i] === '!';
         if (over) {
@@ -314,6 +314,8 @@ class Reader {
         this.blanks();
         const to = this.word();
         if (!to.raw) throw new Unsure();
+        if (/^(?:[12]?>>?|&>)$/.test(redirect) && !over && to.raw === '/dev/null') dropped = true;
+        else if (!(dropped && redirect === '2>&' && to.raw === '1')) redirected = true;
         const op = redirect.replace(/^[\d&]+/, '');
         if (op === '<<' || op === '<<-') {
           const end = END_WORD.exec(to.raw);
