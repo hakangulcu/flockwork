@@ -68,6 +68,10 @@ describe('who stands where', () => {
     // Also when nobody knows until when: only then the chat itself says that it needs him.
     const held = shows(change({ ...s, app: { ...s.app!, night: undefined } }, 'Push messages in the background', { limitResetsAt: null, accountId: 'acc-personal' }));
     expect([held.needs, held.rows.waits.length, held.held]).toEqual([1, 1, 1]);
+    // Only one model is used up: another one would do.
+    const model = shows(change(s, 'Push messages in the background', { limitModel: 'haiku' }));
+    const row = model.rows.work.find((r) => r.word)!;
+    expect([words(model, 'work'), row.word, row.title]).toEqual(['2 at work, 1 at its limit', 'Haiku at its limit', expect.stringContaining('Haiku on Claude Work is used up until 18:20.')]);
   });
 
   it('a silent chat that he has looked at stands among those at work with its word, and is not counted as one of them', () => {

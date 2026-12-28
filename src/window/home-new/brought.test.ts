@@ -309,7 +309,22 @@ it('who is at its limit, or silent and he knows it, has no card and is not at wo
   const front = limit(work, 'h-front', null);
   expect(piece(pieces(front), 'h-lead').is).toBe('works');
   const lead = change(change(front, 'h-lead', { state: 'idle', step: null, agents: undefined }), 'h-design', { state: 'idle', step: null });
-  expect(piece(pieces(lead), 'h-lead')).toMatchObject({ is: 'limit', chatId: 'h-front', says: 'At its limit', vendor: 'gemini' });
+  expect(piece(pieces(lead), 'h-lead')).toMatchObject({ is: 'limit', chatId: 'h-front', says: 'Frontend lead at its limit', vendor: 'gemini' });
+  // Only one model is used up: another one would do.
+  const only = (x: ClientState, id: string) => change(x, id, { limitModel: 'haiku' });
+  const words = `Haiku on Claude Personal is used up until ${clock(ago(-120), NOW)}. Write to it then: it does not start by itself.`;
+  expect(piece(pieces(only(s, 'h-rules')), 'h-rules').says).toBe(words);
+  expect(piece(pieces(only(lead, 'h-front')), 'h-lead').says).toMatch(/^Frontend lead: Haiku on Gemini is used up\. /);
+});
+
+it('what one chat of a task answered him stands in Results while another one is at its limit, and is no result of that one', () => {
+  const { s } = day('asks');
+  const both = s.app!.chats.filter((c) => c.taskId === 't-pdf');
+  const [first, other] = both.map((c) => c.id) as [string, string];
+  const answer = (x: ClientState, id: string) => change(x, id, { state: 'idle', step: null, unread: true, lookedAt: undefined }, { userAt: ago(30), answeredAt: ago(5), orderBy: 'user', said: { text: 'The invoice has all its lines.', at: ago(5) }, asks: undefined });
+  const held = change(answer(answer(s, first), other), first, { state: 'account_limit', limitResetsAt: ago(-60) });
+  const p = piece(pieces(held), 't:t-pdf');
+  expect([p.is, p.out, besides([p], [], null, NOW).out.map((x) => [x.text, x.thing])]).toEqual(['limit', null, [['The invoice has all its lines.', { kind: 'chat', id: other }]]]);
 });
 
 it('answers only on the card that is open, and has no Allow before its command was seen to fit', () => {
@@ -581,6 +596,7 @@ it('has the two that build both answers of a question as one piece, that opens b
   const silent = change(dayOf('work'), 'b-two', { quietSince: ago(14) });
   expect([stands(quiet)[1], stands(rests(quiet)), stands(rests(silent))]).toEqual(['Side panel is at its limit. Dialog is still at work.', ['limit', 'Side panel: at its limit', 'b-two'], ['silent', `Side panel: silent since ${clock(ago(14), NOW)}`, 'b-two']]);
   expect(stands(silent)).toEqual(['works', expect.stringMatching(/^Dialog: /), expect.anything()]);
+  expect(stands(rests(change(quiet, 'b-two', { limitModel: 'haiku' })))[1]).toMatch(/^Side panel: Haiku on .+ is used up\. /);
   // One that ended with a question is no result: it stands where the chats stand that ended so.
   const at = ago(1);
   const s = dayOf('rest');
