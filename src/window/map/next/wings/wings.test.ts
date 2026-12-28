@@ -3818,3 +3818,24 @@ it('the card that has the keyboard shows it in every state, and still says its s
   // Who heard is open, and this one heard nothing: it stepped back, but where he is he sees.
   expect(edges({ state: 'working' }, false, true)).toEqual([['edge, dimmed'], [own]]);
 });
+
+it('what nobody told him stands in the place of the last sentence, cut with a sign, and while somebody asks no card moves for it', () => {
+  const day = dayOf('four', NOW); // l2 asks
+  const of = (m: Model, id: string) => m.chats.find((c) => c.id === id)!;
+  const without = open(day, 2102, 1053);
+  const boxes = (m: Model) => m.chats.map((c) => [c.id, Math.round(c.X), Math.round(c.Y), c.t.h]);
+  const before = boxes(without);
+  const text = `“${'Üç ürün yeni listede yok, eski fiyatını bıraktım. '.repeat(6).trim()}”`;
+  const tell = (m: Model) => ((of(m, 'l1').told = { look: 'look', text }), settle(m), m);
+  expect(boxes(tell(without))).toEqual(before);
+  const { t } = of(without, 'l1');
+  expect([t.told, t.say[0]!.startsWith('You may not have heard:'), t.say.at(-1)!.endsWith('…”')]).toEqual([true, true, true]);
+  // It asks itself: the question has the card alone.
+  const asks = of(without, 'l2');
+  asks.told = { look: 'other', text };
+  settle(without);
+  expect(asks.t.told).toBeUndefined();
+  // Nobody asks: it has two lines at least.
+  const calm = { ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'l2' ? { ...c, state: 'working' as const, openRequests: undefined } : c)) } };
+  expect(of(tell(open(calm, 2102, 1053)), 'l1').t.say.length).toBeGreaterThanOrEqual(2);
+});

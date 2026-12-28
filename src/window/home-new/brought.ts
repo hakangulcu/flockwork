@@ -112,7 +112,7 @@ export interface HomeNow {
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
-const NEWS_FOR = 3 * DAY;
+export const NEWS_FOR = 3 * DAY;
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // A chat that another one started belongs to that one, until he writes to it himself. The first prompt of one that the Claude

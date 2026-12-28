@@ -17,8 +17,9 @@ import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Sh
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
-import { foldedWords } from './layout';
-import { calls, doing, lasted, overWords, plural, short, since, when, why } from './world';
+import { foldedWords, RING } from './layout';
+import { NOT_HEARD } from '../../../told';
+import { calls, doing, lasted, overWords, plural, short, since, TOLD, when, why } from './world';
 
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -71,18 +72,20 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const z = grown(m, size) * k;
     return z < least && k > 0.5 ? least : z;
   }
-  function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): void {
-    if (alpha <= 0.01 || !s) return;
+  // Says whether it stands there.
+  function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): boolean {
+    if (alpha <= 0.01 || !s) return false;
     const z = drawn(size);
-    if (!shown(Y(y), z)) return;
+    if (!shown(Y(y), z)) return false;
     g.globalAlpha = Math.min(1, alpha);
     g.font = font(z, weight);
     g.fillStyle = colour;
     g.textAlign = align;
     const long = align === 'left' && !sides ? 0 : widthAt(m, s, z, weight);
-    if (beside(X(x) - (align === 'left' ? 0 : align === 'center' ? long / 2 : long), long)) return;
-    if (behind(X(x) - (align === 'left' ? 0 : align === 'center' ? long / 2 : long), Y(y) - z, Y(y))) return;
+    if (beside(X(x) - (align === 'left' ? 0 : align === 'center' ? long / 2 : long), long)) return false;
+    if (behind(X(x) - (align === 'left' ? 0 : align === 'center' ? long / 2 : long), Y(y) - z, Y(y))) return false;
     g.fillText(s, px(X(x)), px(Y(y)));
+    return true;
   }
   function trace(l: readonly Curve[]): void {
     l.forEach((s, i) => {
@@ -585,7 +588,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     c.askY = yy + t.say.length * 21 * Z + 14 - c.y;
     const say = c.shut?.say ?? t.say;
     unit(yy + 7 * Z, yy + say.length * 21 * Z);
-    for (const s of say) text(s, L, (yy += 21 * Z), words, c.shut?.weight ?? (asks && !c.folded ? 500 : 400), c.shut && t.st.k === 'failed' ? C.failed : t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
+    if (t.told) notHeard(c, say, L, R, yy, a * c.fresh);
+    else for (const s of say) text(s, L, (yy += 21 * Z), words, c.shut?.weight ?? (asks && !c.folded ? 500 : 400), c.shut && t.st.k === 'failed' ? C.failed : t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
     unit();
     if (c.shut) return g.restore(); // nothing hangs below its last line
     text(t.end, L, y + h - 20, small, 400, C.ink3, 'left', a);
@@ -598,6 +602,34 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       fx += w + 16;
     }
     g.restore();
+  }
+  // What nobody told him, as the line of a task's end: the ring, the words of the app stronger than those of an agent or the model, and a
+  // line below all of it, as they are pressed for themselves. y: the last line above it stands there.
+  function notHeard(c: Chat, say: readonly string[], x0: number, x1: number, y: number, alpha: number): void {
+    const id = TOLD + c.id;
+    const head = `${NOT_HEARD}:`;
+    const x = x0 + RING;
+    say.forEach((s, i) => {
+      const at = y + (i + 1) * 21 * Z;
+      const bold = !i && s.startsWith(head) ? head : '';
+      const wide = bold ? widthAt(m, bold, drawn(words), 500) / k : 0;
+      const rest = s.slice(bold.length);
+      const there = [text(bold, x, at, words, 500, C.ink, 'left', alpha), text(rest, x + wide, at, words, 400, C.ink1, 'left', alpha)];
+      if (!there.includes(true)) return;
+      g.strokeStyle = isOn(id) ? C.ink1 : C.edge;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(X(x), Y(at + 4));
+      g.lineTo(X(x + wide) + widthAt(m, rest, drawn(words)), Y(at + 4));
+      g.stroke();
+      if (i) return;
+      g.strokeStyle = C.ink2;
+      g.lineWidth = 1.6 * k;
+      g.beginPath();
+      g.arc(X(x0 + 5.5), Y(at - 5), 4 * k, 0, 7);
+      g.stroke();
+    });
+    if (near > 0.5) hit(id, x0 - 6, y + 3 * Z, x1 - x0 + 12, say.length * 21 * Z + 4);
   }
   // From far away: its name, and one word: that it asks, failed or has no room, else how many work for it.
   const farWord = (c: Chat): [string, string] => {

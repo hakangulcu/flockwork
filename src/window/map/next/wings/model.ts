@@ -107,6 +107,11 @@ export interface ChatState {
   text: string;
   short?: string; // where the text has no room
 }
+// What nobody told him about a branch that this chat pushed (told.ts). It stands in the place of its last sentence.
+export interface Told {
+  look: Id;
+  text: string; // the finding, in one row
+}
 export interface Card {
   h: number;
   st: ChatState;
@@ -114,6 +119,7 @@ export interface Card {
   name: string[];
   about: string[];
   say: string[];
+  told?: boolean; // these lines say what nobody told him: a press on them opens that
   end: string; // a line on who else it wrote with
   foot: { text: string; is: 'work' | 'over' | 'failed'; opens?: boolean }[]; // opens: a press on it opens all that ended
 }
@@ -148,6 +154,7 @@ export interface Chat {
   asks: string | null; // what it asks him, or that it was cut off: it waits for him
   cut: boolean; // it asks nothing: the quit of the app cut off its turn
   since: number; // when it began to wait, as far as the window knows
+  told: Told | null; // only while nothing else waits on its card
   inShort: string; // the same, or why it failed, in few words: for its card at the edge, where the buttons have no room
   folded: boolean; // its question stands there in few words and without buttons: another one waits longer, and there is no room for both
   works: boolean;
