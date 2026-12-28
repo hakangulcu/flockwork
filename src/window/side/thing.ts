@@ -13,6 +13,7 @@ export type Thing =
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
   | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
   | { kind: 'pair'; id: Id; other: Id } // two tasks that build two answers to one question, the first one's id first: both/PairSide.tsx
+  | { kind: 'told'; chatId: Id; look: Id } // what nobody told him about a branch that this chat pushed: ToldSide.tsx. It opens also when the chat is closed
   | { kind: 'heard'; of: HeardOf } // who heard words of that line: HeardSide.tsx, and the map
   | { kind: 'you' } // what he asked for, the newest first
   | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
@@ -30,6 +31,8 @@ export function keyOf(t: Thing): string {
       return `agent ${t.chatId} ${t.agentId}`;
     case 'team':
       return `team ${t.chatId} ${t.name}`;
+    case 'told':
+      return `told ${t.look}`;
     case 'heard':
       return `heard ${t.of.chatId} ${t.of.seq} ${t.of.text}`;
     case 'talk':
@@ -49,7 +52,7 @@ export function chatsOf(model: Model, t: Thing): Chat[] {
   return ids.flatMap((id) => model.named(id) ?? []);
 }
 // The project whose map shows it. A task has one also without a chat.
-export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' || t.kind === 'pair' ? model.task(t.id) : chatsOf(model, t)[0])?.projectId;
+export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' || t.kind === 'pair' ? model.task(t.id) : t.kind === 'told' ? model.look(t.look) : chatsOf(model, t)[0])?.projectId;
 
 // Once one of two tasks was kept, finished, merged or removed, the other one stands in the place of both.
 export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
@@ -64,10 +67,11 @@ export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
 }
 
 // Still there to be shown. An agent goes with its chat's next message; what he reads of it stays (AgentSide.tsx).
-export function isThere(model: Pick<Model, 'chat' | 'named' | 'task'>, t: Thing): boolean {
+export function isThere(model: Pick<Model, 'chat' | 'named' | 'task' | 'look'>, t: Thing): boolean {
   if (t.kind === 'chat') return !!model.chat(t.id);
   if (t.kind === 'task') return !!model.task(t.id);
   if (t.kind === 'pair') return !!model.task(t.id) && !!model.task(t.other);
+  if (t.kind === 'told') return !!model.look(t.look);
   if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
   return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
 }

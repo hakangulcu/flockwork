@@ -25,7 +25,7 @@ import './unheard.css';
 
 // His words, as he wrote them, with what he wrote bold or as code shown so, as in a chat. A link, a heading or a picture stays the text
 // that it is, and nothing hides in it.
-const Words = ({ text }: { text: string }) => <>{parseInline(text, false).map(drawn)}</>;
+export const Words = ({ text }: { text: string }) => <>{parseInline(text, false).map(drawn)}</>;
 function drawn(x: Inline, key: number): ReactNode {
   if (typeof x === 'string') return literal(x);
   if (x.t === 'code') return <code key={key}>{literal(x.s)}</code>;
@@ -132,10 +132,10 @@ export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, o
 }
 
 // A finding goes when he is told of it, and the next one comes into its place: a press that began on the one never counts for the other.
-const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
+export const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
 
 // Who ran it, or wrote it: a chat, or an agent of it.
-function By({ model, id, agent }: { model: Model; id: Id | null | undefined; agent?: string }) {
+export function By({ model, id, agent }: { model: Model; id: Id | null | undefined; agent?: string }) {
   const c = model.named(id ?? null);
   return (
     <>
@@ -146,7 +146,7 @@ function By({ model, id, agent }: { model: Model; id: Id | null | undefined; age
 }
 
 // The line that shows it, with where it stands. A line can be a whole file.
-function Proves({ model, f }: { model: Model; f: DoneFinding }) {
+export function Proves({ model, f }: { model: Model; f: DoneFinding }) {
   const { place } = f;
   const line = lineOf(f);
   return (
