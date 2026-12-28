@@ -39,7 +39,11 @@ const CLOSES = new Set(['fi', 'done', '}']);
 const GOES_ON = new Set(['then', 'elif', 'else', 'do', '!', 'time']);
 const NOT_READ = new Set(['case', 'esac', 'select', 'function', 'coproc', 'repeat', 'foreach', 'always']);
 export const SETS_NAMES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'set', 'shift', 'getopts', 'mapfile', 'readarray', 'let']);
+const LOOPS = new Set(['for', 'while', 'until']);
+const TAKES_AWAY = new Set(['rm', 'rmdir', 'mv']);
+const END_WORD = /^(?:([\w.+-]+)|'([^'\\\n]+)'|"([^"\\$`\n]+)")$/; // of a here-document, as every shell reads it
 const RESERVED = new Set([...OPENS, ...CLOSES, ...GOES_ON, ...NOT_READ]);
+const SETS_ONE = /^[A-Za-z_]\w*\+?=/;
 const RUNS_HERE = new Set(['source', '.', 'eval']); // in this shell: whatever it does to the folder and the names holds
 // Words of the shell in front of a command, which runs in this shell all the same. Of a program like env that is not so.
 const ONE_SHELL = new Set(['noglob', 'nocorrect', '-', '-p', '--']); // zsh or bash knows it there (`time -p`), the other finds no command
@@ -66,6 +70,20 @@ export function readShell(line: string, place: ShellPlace): { commands: Command[
   }
 }
 
+// All that a reader knows at one place of the line, to go on from there.
+interface State extends Record<'inside' | 'i' | 'read', number>, Record<'maybe' | 'changed' | 'moved' | 'skipped' | 'not' | 'timed' | 'program' | 'piped', boolean> {
+  cwd: string | null;
+  names: Map<string, string | null>;
+  loops: State[];
+  bodies: Body[];
+}
+
+interface Body {
+  end: string;
+  tabs: boolean;
+  plain: boolean;
+}
+
 class Reader {
   private i = 0;
   private cwd: string | null;
@@ -80,7 +98,9 @@ class Reader {
   private program = false; // behind a second "time", or one behind "!", which is the program of that name
   private piped = false;
   private subs = 0;
-  private bodies: { end: string; tabs: boolean; plain: boolean }[] = []; // here-documents whose text begins at the next line
+  private loops: State[] = []; // where each open loop begins
+  private gone: string[] = []; // what the line may have taken away
+  private bodies: Body[] = []; // here-documents whose text begins at the next line
 
   constructor(
     private readonly src: string,
@@ -96,6 +116,16 @@ class Reader {
     this.list(false);
     if (this.inside) throw new Unsure();
     return this.cwd;
+  }
+
+  private state(): State {
+    const { i, cwd, inside, maybe, changed, moved, skipped, not, timed, program, piped, loops, out } = this;
+    return { i, cwd, inside, maybe, changed, moved, skipped, not, timed, program, piped, loops: [...loops], names: new Map(this.names), bodies: [...this.bodies], read: out.length };
+  }
+
+  private back({ read, ...state }: State): void {
+    Object.assign(this, state);
+    this.out.length = read;
   }
 
   private list(untilParen: boolean): void {
@@ -148,7 +178,8 @@ class Reader {
   // Behind this, what stood behind && or || may have happened or not.
   private over(): void {
     if (this.changed) this.forget();
-    this.maybe = this.piped = this.moved = false;
+    this.maybe = this.piped = false;
+    if (!this.inside) this.moved = false; // else an "&" behind the group can still take all of it to another shell
   }
 
   private forget(): void {
@@ -187,17 +218,18 @@ class Reader {
   private sub(): void {
     if (this.bodies.length || this.subs >= DEEPEST) throw new Unsure();
     this.subs++;
-    const { cwd, names, inside, maybe, changed, moved, piped, skipped, not, timed, program } = this;
-    Object.assign(this, { names: new Map(names), inside: 0, maybe: false, changed: false, moved: false, piped: false, skipped: false, not: false, timed: false, program: false });
+    const before = this.state();
+    Object.assign(this, { inside: 0, maybe: false, changed: false, moved: false, piped: false, skipped: false, not: false, timed: false, program: false, loops: [] });
     this.list(true);
     if (this.inside) throw new Unsure();
-    Object.assign(this, { cwd, names, inside, maybe, changed, moved, piped, skipped, not, timed, program, bodies: [] });
+    this.back({ ...before, i: this.i, read: this.out.length });
     this.subs--;
   }
 
   private nested(src: string): void {
     const reader = new Reader(src, { ...this.place, cwd: this.cwd }, this.out, this.depth + 1);
     reader.names = new Map(this.names);
+    reader.gone = this.gone;
     reader.all();
   }
 
@@ -216,6 +248,13 @@ class Reader {
     if (NOT_READ.has(first)) throw new Unsure();
     if (OPENS.has(first) || CLOSES.has(first) || GOES_ON.has(first)) {
       this.i += first.length;
+      if (first === 'done') {
+        const start = this.loops.pop();
+        if (start?.inside !== this.inside) throw new Unsure();
+        // The next round begins where this one ended: read it once more from there. Nothing is new the second time.
+        const { cwd, names } = this;
+        if (cwd !== start.cwd || [...names].some(([name, value]) => !start.names.has(name) || start.names.get(name) !== value)) return this.back({ ...start, cwd, names, loops: [...start.loops, { ...start, cwd, names: new Map(names) }] });
+      }
       this.inside += OPENS.has(first) ? 1 : CLOSES.has(first) ? -1 : 0;
       if (this.inside < 0) throw new Unsure();
       if (first === 'time') this.program ||= this.timed || this.not;
@@ -228,6 +267,7 @@ class Reader {
         if (!name || CHANGES_READING.test(name)) throw new Unsure();
         this.names.set(name, null);
       }
+      if (LOOPS.has(first)) this.loops.push(this.state());
       return;
     }
     if (this.src.startsWith('[[', this.i) && BLANK.test(this.src[this.i + 2] ?? '')) return this.condition();
@@ -253,8 +293,9 @@ class Reader {
   }
 
   // The words up to the end of the command, and where its output goes.
-  private words(): { words: Word[]; writes: Word[]; input: Word | null } {
+  private words(): { words: Word[]; writes: Word[]; input: Word | null; redirected: boolean } {
     const words: Word[] = [];
+    let redirected = false;
     const writes: Word[] = [];
     let input: Word | null = null;
     for (;;) {
@@ -263,6 +304,7 @@ class Reader {
       if (redirect && !/^[<>]\(/.test(this.src.slice(this.i))) {
         if (/^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure(); // a pattern of zsh
         this.i += redirect.length;
+        redirected = true;
         // zsh writes over the file; bash writes to one whose name begins with "!".
         const over = />&?$/.test(redirect) && this.src[this.i] === '!';
         if (over) {
@@ -273,15 +315,18 @@ class Reader {
         const to = this.word();
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
-        if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
-        else if (op.startsWith('<') && to.text === null) this.hidden();
+        if (op === '<<' || op === '<<-') {
+          const end = END_WORD.exec(to.raw);
+          if (!end) throw new Unsure();
+          this.bodies.push({ end: end[1] ?? end[2] ?? end[3]!, tabs: op === '<<-', plain: !end[1] });
+        } else if (op.startsWith('<') && to.text === null) this.hidden();
         else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' && !over ? { ...to, adds: true } : to);
         // zsh joins several, and a number names another input.
         if (op.startsWith('<')) input = op === redirect && op === '<' && !input ? to : { text: null, known: '', glob: false, raw: '' };
         continue;
       }
       const c = this.src[this.i];
-      if (c === undefined || /[;&|)\n]/.test(c) || c === '#') return { words, writes, input };
+      if (c === undefined || /[;&|)\n]/.test(c) || c === '#') return { words, writes, input, redirected };
       if (c === '(') throw new Unsure(); // a function, or a list of values
       const at = this.i;
       words.push(this.word());
@@ -292,7 +337,7 @@ class Reader {
   // Takes the names that are set in front of a command from its words.
   private sets(words: Word[]): [string, string | null][] {
     const sets: [string, string | null][] = [];
-    while (words[0] && /^[A-Za-z_]\w*\+?=/.test(words[0].raw)) {
+    while (words[0] && SETS_ONE.test(words[0].raw)) {
       const word = words.shift()!;
       const name = /^\w+/.exec(word.raw)![0];
       if (CHANGES_READING.test(name)) throw new Unsure();
@@ -302,7 +347,7 @@ class Reader {
     return sets;
   }
 
-  private run({ words, writes, input }: { words: Word[]; writes: Word[]; input: Word | null }): void {
+  private run({ words, writes, input, redirected }: ReturnType<Reader['words']>): void {
     if (words[0]?.raw.includes('\\\n') && RESERVED.has(words[0]!.text ?? '')) throw new Unsure();
     const sets = this.sets(words);
     const front = new Set<string>();
@@ -321,7 +366,10 @@ class Reader {
     const name = words[0]?.text;
     const oneShell = name === 'chdir' || [...front].some((w) => ONE_SHELL.has(w));
     if (['-p', '--', 'nocorrect'].some((w) => front.has(w)) && RESERVED.has(name ?? '')) throw new Unsure();
-    if (name === undefined) return this.change(this.timed ? sets.map(([n]) => [n, null]) : sets, undefined, oneShell); // zsh sets it in a shell of its own then
+    if (name === undefined) return this.change(this.timed || redirected ? sets.map(([n]) => [n, null]) : sets, undefined, oneShell); // zsh sets it in a shell of its own then
+    const takes = words.find((w) => TAKES_AWAY.has(w.text ?? ''))?.text;
+    for (const { text } of takes ? words.slice(1, takes === 'mv' ? -1 : undefined) : []) if (text && (this.cwd !== null || path.isAbsolute(text))) this.gone.push(path.resolve(this.cwd ?? '/', text));
+    if (front.size && SETS_ONE.test(words[0]!.raw)) return this.forget(); // a name that is set, or a command: shells do not agree
     if (name !== null && AROUND.has(name) && words.length > 1) {
       if (name !== 'command' || !/^-p?[vV]$/.test(words[1]!.text ?? '')) this.forget(); // those only look for a command
       return;
@@ -336,18 +384,17 @@ class Reader {
       }
       this.forget();
     } else if (SETS_NAMES.has(name) || name === 'printf') this.change([...this.names.keys(), 'HOME'].map((x) => [x, null]));
-    else if (name === 'cd' || name === 'chdir') this.change([], [...front].some((w) => NOT_ALIKE.has(w)) ? null : this.goes(words.slice(1)), oneShell);
+    else if (name === 'cd' || name === 'chdir') this.change([], redirected || sets.length || [...front].some((w) => NOT_ALIKE.has(w)) ? null : this.goes(words.slice(1)), oneShell);
     else if (name === 'pushd' || name === 'popd') this.change([], null);
   }
 
-  // Where `cd` leads: a folder that is there, else nobody knows.
-  private goes(args: Word[]): string | null {
-    const to = args.filter((w) => !/^-[LPq]$/.test(w.raw));
+  // Where `cd` leads: a folder that is there, else nobody knows. With an option, too.
+  private goes(to: Word[]): string | null {
     if (!to.length) return this.names.has('HOME') ? null : this.place.home;
     const text = to.length === 1 && !to[0]!.glob ? to[0]!.text : null;
-    if (!text || text.startsWith('-') || (this.cwd === null && !path.isAbsolute(text))) return null;
+    if (!text || /^[-+]/.test(text) || (this.cwd === null && !path.isAbsolute(text))) return null;
     const dir = path.resolve(this.cwd ?? '/', text);
-    return this.place.isFolder(dir) ? dir : null;
+    return this.place.isFolder(dir) && !this.gone.some((p) => dir === p || dir.startsWith(`${p}/`)) ? dir : null;
   }
 
   // oneShell: only bash or only zsh does it. The other fails there, so it is certain as far as && goes, and not at all behind "!".

@@ -297,6 +297,17 @@ it.each<[string, string[]]>([
   [`time -p ! cd ${main}; rm .env`, ['…']],
   [`time time cd ${main} && rm .env`, ['…']], // the second is a program
   [`! time cd ${main} && rm .env`, ['…']],
+  // Only a plain move names a folder, and a loop begins again where it ended.
+  [`cd ${main} <missing; rm .env`, ['…']],
+  [`cd -P ${main} && rm .env`, ['…']],
+  [`time -p X=b cd ${main} && rm a.log`, ['…']],
+  [`for i in 1 2; do rm -rf dist; chdir ${main}; done`, ['…']],
+  ['F=a.log; for i in 1 2; do rm $F; F=b.log; done', ['…']],
+  ['F=a.log; while ls; do for i in 1 2; do rm $F; done; done', ['Deletes files that git does not know: a.log']],
+  [`cd ${main} && { touch x; } & rm .env`, ['Writes in the main folder of Shop: x', 'Runs in the main folder of Shop', '…']],
+  // The end of a here-document that shells do not read alike
+  ["cat <<$'E'\nE\nrm -rf dist\n$E", ['…']],
+  ['cat <<"a\\b"\na\\b\nrm -rf dist\nab', ['…']],
   [`command -x cd ${main} && rm a.log`, ['…']],
   ['builtin pushd src && rm a.log', ['…']],
   ['builtin . ./env.sh && rm a.log', ['…']],
@@ -343,6 +354,8 @@ it('tells every folder that the commands of a line run in, and where it is not c
   expect(folders('builtin cd src && node wipe.js')).toEqual([`${task}/src`]);
   expect(folders('chdir src && node wipe.js')).toEqual([`${task}/src`]);
   expect(folders('command cd src && node wipe.js')).toEqual([null]);
+  expect(folders('rm -rf src; cd src; node wipe.js')).toEqual([task, null]);
+  expect(folders('mv a.log src && cd src && node wipe.js')).toEqual([task, `${task}/src`]);
   expect(folders('npm test', null)).toEqual([null]);
 });
 
@@ -366,6 +379,8 @@ it('takes no longer for a pattern or a line made to take long', () => {
   expect(bash('$('.repeat(40_000))).toEqual(['…']);
   bash('git push;'.repeat(1_000) + 'rm a.log;'.repeat(1_000));
   bash('a=$(b)\n'.repeat(2_800));
+  bash('for i in 1; do cd a; '.repeat(450) + 'done; '.repeat(450));
+  bash('rm a;'.repeat(1_900) + 'cd src;'.repeat(1_400));
   bash(`X='${'['.repeat(19_000)}'; exit "$X"`);
   expect(bash(Array.from({ length: 1_500 }, (_, i) => `a${i}=1;`).join('') + '$();'.repeat(2_000))).toEqual(['…']);
   expect(performance.now() - from).toBeLessThan(3_000);
