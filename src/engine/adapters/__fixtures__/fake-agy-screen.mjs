@@ -197,8 +197,11 @@ async function counts(one, ms, how) {
   if (!ms) return;
   await sleep(ms);
   if (how === 'canceled') {
-    log({ source: 'MODEL', type: 'GENERIC', status: 'CANCELED', content: 'Step was canceled' }, one.id);
-    return log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=system priority=MESSAGE_PRIORITY_LOW content=Subagent "${one.id}" has been explicitly canceled by the user and will be idle until you send a message to it again.\n</SYSTEM_MESSAGE>` });
+    // As agy 1.6.4 at "k" in /agents: a file in the chat's folder. The chat's log gets these words only with the user's next prompt.
+    const dir = path.join(cliDir(), 'brain', session, '.system_generated/messages');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${one.id}-kill.json`), JSON.stringify({ recipient: session, sender: 'system', priority: 'MESSAGE_PRIORITY_LOW', timestamp: new Date().toISOString(), hideFromUser: true, content: `Subagent "${one.id}" has been explicitly canceled by the user and will be idle until you send a message to it directly.` }));
+    return log({ source: 'MODEL', type: 'GENERIC', status: 'CANCELED', content: 'Step was canceled' }, one.id);
   }
   if (how === 'behind') one.told(from(`${one.id}/task-2`, 'Task finished with result: 42'));
   else one.gets('42');

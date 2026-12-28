@@ -795,6 +795,7 @@ export class OutsideFollower {
       const gaveUp = entry.cursor?.failed && this.watched.get(chat.id) === entry && this.deps.now() - entry.lastSign > FAILED_MS;
       if (gaveUp && !this.deps.closing()) entry.cursor = this.endFailed(chat, entry.cursor!);
       if (!entry.agy) await this.takeUpAgy(chat, entry);
+      if (entry.cursor && !entry.cursor.inTurn) entry.agy?.agents.release(chat.sessionId);
       entry.agy?.agents.look();
     }
     entry.status = (await this.deps.getAdapter(account.provider)?.outsideStatus?.(chat.sessionId).catch(() => null)) ?? null;

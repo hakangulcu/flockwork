@@ -356,6 +356,90 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     await vi.waitFor(() => expect(chat()).toMatchObject({ state: 'idle', step: null, quietSince: null }), { timeout: 5_000, interval: 20 });
   });
 
+  // As agy 1.6.4 does at `k` in /agents: the chat's own log gets these words only with the user's next prompt.
+  const words = (id: string) => `Subagent "${id}" has been explicitly canceled by the user and will be idle until you send a message to it directly.`;
+  const file = (id: string) => {
+    const dir = path.join(path.dirname(at(MAIN)), '../messages');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${id}-${readdirSync(dir).length}.json`), JSON.stringify({ recipient: MAIN, sender: 'system', priority: 'MESSAGE_PRIORITY_LOW', timestamp: new Date().toISOString(), hideFromUser: true, content: words(id) }));
+  };
+  const writing = (id: string) => log(id, { type: 'PLANNER_RESPONSE', status: 'CANCELED', content: 'The river did not' });
+  const asking = (id: string) => log(id, { type: 'GENERIC', status: 'CANCELED', content: 'Step was canceled' });
+  const pause = () => new Promise((r) => setTimeout(r, 300));
+
+  it.each([
+    ['while it writes', 'the file first', writing],
+    ['while it writes', 'its log first', writing],
+    ['at its question', 'the file first', asking],
+    ['at its question', 'its log first', asking],
+    ['while its command runs in the background', 'its log says nothing', () => {}],
+  ] as const)('an agent that the user kills %s is stopped, and its chat rests (%s)', async (_, first, ends) => {
+    user('go');
+    calls('one');
+    begins('one');
+    if (ends !== writing) runs('one', 'npm test');
+    if (first === 'its log says nothing') {
+      log('one', { type: 'GENERIC', status: 'RUNNING', content: 'Tool is running as a background task with task id: one/task-2' });
+      log('one', { type: 'PLANNER_RESPONSE', content: 'I wait for the tests.' });
+    }
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'I wait for it.' });
+    await start('first');
+    await h.waitFor(() => agents()[0]?.[1] === 'working' && chat().state === 'working', 'the agent at work');
+    for (const sign of first === 'the file first' ? [file, ends] : [ends, file]) {
+      sign('one');
+      await pause();
+    }
+    expect(agents()).toEqual([['one', 'stopped', null, null]]);
+    expect(chat()).toMatchObject({ state: 'idle', step: null });
+    expect(chat().agents![0]!.result).toBeUndefined(); // half a text is no result
+  });
+
+  it('an agent that was killed and gets a message works again, also for an app that starts then, and until it is killed again', async () => {
+    user('go');
+    calls('one');
+    begins('one');
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'I wait for it.' });
+    await start('first');
+    file('one');
+    writing('one');
+    await shows(['one', 'stopped', null, null]);
+    log('one', { type: 'SYSTEM_MESSAGE', content: '[Message] timestamp=x sender=user priority=MESSAGE_PRIORITY_HIGH content=go on' });
+    runs('one', 'npm test');
+    const works = ['one', 'working', 'Running npm test', null];
+    await shows(works);
+    // The chat hears of the first kill only now.
+    log(MAIN, { type: 'SYSTEM_MESSAGE', content: `[Message] timestamp=x sender=system priority=MESSAGE_PRIORITY_LOW content=${words('one')}` });
+    await pause();
+    expect(agents()).toEqual([works]);
+    await killed('first', 'second');
+    await shows(works);
+    await pause();
+    expect(agents()).toEqual([works]);
+    file('one');
+    await shows(['one', 'stopped', null, null]);
+  });
+
+  it('an agent that had ended stays finished when the user kills it after that, also for an app that starts then', async () => {
+    user('go');
+    calls('one');
+    begins('one');
+    calls('two');
+    begins('two');
+    runs('two', 'npm test');
+    await start('first');
+    log('one', { type: 'PLANNER_RESPONSE', content: 'That is all.' });
+    const now = [['one', 'done', null, null], ['two', 'working', 'Running npm test', null]];
+    await shows(...now);
+    file('one');
+    await pause();
+    expect(agents()).toEqual(now);
+    utimesSync(at('one'), new Date(Date.now() - 10_000), new Date(Date.now() - 10_000));
+    await killed('first', 'second');
+    await shows(...now);
+    await pause();
+    expect(agents()).toEqual(now);
+  });
+
   it('works on for the agent behind its turn, is silent when that one gives no sign, and not while it waits for a command', async () => {
     let clock = Math.ceil(Date.now() / 1_000) * 1_000;
     user('go');
