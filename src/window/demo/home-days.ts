@@ -128,7 +128,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     });
   }
 
-  // Two chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. One chat of the app waits for his Allow.
+  // Three chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. One chat of the app waits for his Allow.
   if (day === 'told') {
     const his = 'Put the autumn prices into the shop, and compare every price with the new list.';
     const wrote = '**Your call:** three articles are not in the new list. I kept their old price. A price under 3 cents still becomes 0, as before.';
@@ -143,6 +143,13 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
       end(20),
     ]);
     chat('o-greet', 'Shorter greetings', { projectId: 'p-bot', accountId: 'acc-personal', found: 'terminal', closedAt: null, lookedAt: ago(100) }, [you(190, 'Make the greetings of the bot shorter.'), says(120, 'Not tried on a phone: I only read the texts.'), says(118, 'All six greetings are shorter now. The tests pass.'), end(118)]);
+    const alone = 'Decided alone: the bot waits 90 seconds for an answer, then a person takes over. The user has to confirm this before it goes in.';
+    chat('o-person', 'Hand over to a person', { projectId: 'p-bot', found: 'claude_app', closedAt: null, lookedAt: ago(190), agents: [agent('a-hand', 'Implementer', done(206, alone))] }, [
+      you(240, 'When nobody answers the bot, a person takes over.'),
+      [206, { type: 'subagent', callId: 'a-hand', status: 'done', description: 'Implementer', text: alone }],
+      says(203, 'A person takes over now when nobody answers. The tests pass.'),
+      end(203),
+    ]);
     chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The implementer writes the page, then I read it.')]);
     chat('h-pdf-code', 'Invoice implementer', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium' } }]]);
     chat('o-stock', 'Stock of the second shop', { found: 'claude_app', closedAt: null, ...doing('4 agents at work'), agents: PARTS.slice(0, 4).map((p, i) => agent(`s${i}`, `Read the ${p}`, { kind: 'explore', step: 'Reading files' })) }, [you(33, 'Bring the stock of the second shop in.'), says(5, 'Four agents read the old tables. The first one is through soon.')]);
@@ -171,6 +178,14 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
         look('l-greet', 'o-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 116, {
           told: [greet],
           findings: [{ id: 'g-phone', kind: 'never real', by: { chatId: 'o-greet', agent: 'Implementer' }, at: ago(120), text: 'Not tried on a phone: I only read the texts.', place: { chatId: 'o-greet', seq: 2 }, told: { ...greet, chatId: 'o-greet' }, loud: true }],
+        }),
+        // One matter in one row: what the model read in the change, and the agent's own warning about it.
+        look('l-person', 'o-person', 'Hand over to a person', 'p-bot', 'hand-over', 201, {
+          told: [{ at: ago(203), text: 'A person takes over now when nobody answers. The tests pass.', place: { chatId: 'o-person', seq: 3 } }],
+          findings: [{
+            id: 'p-wait', kind: 'invented', what: 'Nobody said how long the bot waits for an answer, so the agent made up 90 seconds.', line: 'const WAIT_SECONDS = 90;', place: { file: 'src/hand-over.ts', line: 12, gone: false }, at: ago(206), loud: true,
+            warned: { id: 'p-alone', kind: 'decision', by: { chatId: 'o-person', agent: 'Implementer' }, at: ago(206), text: alone, place: { chatId: 'o-person', seq: 2 }, told: null },
+          }],
         }),
       ],
     });

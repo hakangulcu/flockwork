@@ -1,6 +1,8 @@
 /* what nobody told him about a pushed branch (ToldSide.tsx): the rows are those of a task's section (calm/task/unheard.css) */
 .t-told-page>.t-claim:first-child>.c-row{border-top:0;padding-top:14px}
 .c-side[data-kind=told] .t-more{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.c-side[data-kind=told] .t-more:hover{text-decoration-color:currentColor}
+.t-told-page .t-un-all{display:flex;gap:0 16px}.t-told-page .t-un-all .s-link{color:var(--c-ink2);font:var(--c-small)}
+.t-told-page .t-pair .long+.t-quiet{margin-top:8px}
 .t-told-you{margin-top:4px}.t-told-you>.c-row{grid-template-columns:60px minmax(0,1fr);border-top:0;padding-top:3px}.t-told-you .literal{color:var(--c-ink1)}
 /* in the head of the open chat */
 .s-told .s-link{max-width:100%}.s-told .t-mark{margin:0 8px 0 0;vertical-align:-2px}.s-told>span::before{content:"·";margin:0 7px;color:var(--c-ink3)}
