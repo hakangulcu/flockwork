@@ -65,7 +65,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   done: { dot: 'done', word: 'Done', label: 'Done' },
   problem: { dot: 'problem', word: 'Problem', label: 'Done, with a problem' },
   new: { dot: 'new', word: 'New', label: 'New: no message yet' },
-  limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
+  limit: { dot: 'limit', word: 'Limit', label: 'Used up' },
   crashed: { dot: 'crashed', word: FAILED, label: FAILED },
   stopping: { dot: 'paused', word: 'Stopping', label: 'Stopping' },
   stopped: { dot: 'paused', word: 'Stopped', label: 'Stopped' },

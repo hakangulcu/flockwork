@@ -3,6 +3,7 @@
 // one is better. In the foot he keeps one: what that closes stands there before the press.
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { FinishResult, Id, Task, TaskPair, Trail } from '../../shared/protocol';
+import { limitSays } from '../accountWords';
 import { clockOf, lasted } from '../calm/parts';
 import { Mark } from '../calm/task/Mark';
 import type { Going } from '../calm/task/Meanwhile';
@@ -319,7 +320,7 @@ function Head({ s, t }: { s: SideProps; t: Half }) {
   const end = Math.max(from, Date.parse((is === 'failed' && c?.words?.failed?.at) || c?.lastTurnAt || t.pair.since));
   const long = end - from;
   const after = long < 1000 ? '' : `, after ${long < 60_000 ? took(long) : lasted(long)}`;
-  const says = model.offline || !c ? 'Not known' : { asks: 'Asks you', failed: `Failed ${clockOf(end)}`, works: `At work${model.now - from < 60_000 ? '' : ` for ${lasted(model.now - from)}`}`, rests: endedAsking(c) ? `Ended with a question, ${clockOf(end)}` : `Finished ${clockOf(end)}${after}`, limit: '', stopped: '' }[is] || saysOf(model, c);
+  const says = model.offline || !c ? 'Not known' : { asks: 'Asks you', failed: `Failed ${clockOf(end)}`, works: `At work${model.now - from < 60_000 ? '' : ` for ${lasted(model.now - from)}`}`, rests: endedAsking(c) ? `Ended with a question, ${clockOf(end)}` : `Finished ${clockOf(end)}${after}`, limit: c ? limitSays(model, c) : '', stopped: '' }[is] || saysOf(model, c);
   const name = called(t.pair.here);
   return (
     <>

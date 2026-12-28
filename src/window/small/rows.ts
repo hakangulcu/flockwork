@@ -4,11 +4,12 @@ import type { Chat, Id, Provider } from '../../shared/protocol';
 import { usedAccount } from '../../shared/protocol';
 import { FAILED, nameOf, SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
+import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
 import { countOf, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
-import { AT_LIMIT, inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
+import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
 import { modelLimitLabel, STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';
 import type { Thing } from '../side/thing';
@@ -104,7 +105,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     };
   };
   const asking = (p: Piece, w: Waiting): Row => {
-    const word = w.offer ? 'Suggested' : (WORDS[w.card.kind] ?? w.card.word);
+    // What asks in its terminal, or whether he trusts the project: nobody knows it as a permission.
+    const word = w.offer ? 'Suggested' : w.card.screen || w.card.trust ? WORDS.question! : (WORDS[w.card.kind] ?? w.card.word);
     const time = offline || !w.at ? '' : ageOf(now - Date.parse(w.at));
     return row(p, {
       key: w.key, is: w.is === 'waits' ? 'asks' : w.is, word, time, asks: w.card?.id,
@@ -114,8 +116,9 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     });
   };
   const working = (p: Piece): Row => {
-    const only = p.is === 'limit' && before.chat(p.chatId)?.limitModel; // another model has room there
-    const word = p.is === 'limit' ? (only ? ofWhom(modelLimitLabel(only), AT_LIMIT) : AT_LIMIT) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
+    const held = p.is === 'limit' && before.chat(p.chatId);
+    const only = held && held.limitModel; // another model has room there
+    const word = held ? (only ? ofWhom(modelLimitLabel(only), limitSays(before, held)) : limitSays(before, held)) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
     const ready = readyWord(p); // his to do, so it goes before what one chat of it waits for
     return row(p, { key: p.key, is: 'works', word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: p.ready ? { kind: 'task', id: p.ready.taskId } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
@@ -206,7 +209,7 @@ export function headOf(s: Small, group: Exclude<Group, 'waits'>): Head | null {
     const goes = n - held - silent;
     const [first, ...more] = [
       goes && `${goes} ${s.offline ? (goes > 1 ? 'were at work' : 'was at work') : 'at work'}`,
-      held && `${held} at ${held > 1 ? 'their' : 'its'} limit`,
+      held && `${held} used up`,
       silent && `${silent} silent`,
     ].filter((x) => !!x) as [string, ...string[]];
     return { says: first, more: more.map((says) => ({ says, is: '' })) };

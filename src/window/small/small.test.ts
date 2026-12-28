@@ -63,15 +63,23 @@ describe('who stands where', () => {
   it('a chat at its limit is at work, not among those that need him', () => {
     const { s } = day('night');
     const now = shows(s);
-    expect([words(now, 'work'), now.rows.work.filter((r) => r.word).map((r) => [r.name, r.word, r.time])]).toEqual(['2 at work, 1 at its limit', [['Push messages in the background', 'At its limit', '']]]);
+    expect([words(now, 'work'), now.rows.work.filter((r) => r.word).map((r) => [r.name, r.word, r.time])]).toEqual(['2 at work, 1 used up', [['Push messages in the background', 'Used up until 18:20', '']]]);
     expect(now.foot.map((x) => x.text)).toEqual(['Claude Work: used up until 18:20', 'Gemini: 8% of its 5 hours left', 'Night mode is on']);
     // Also when nobody knows until when: only then the chat itself says that it needs him.
     const held = shows(change({ ...s, app: { ...s.app!, night: undefined } }, 'Push messages in the background', { limitResetsAt: null, accountId: 'acc-personal' }));
-    expect([held.needs, held.rows.waits.length, held.held]).toEqual([1, 1, 1]);
+    expect([held.needs, held.rows.waits.length, held.held, held.rows.work.find((r) => r.word)!.word]).toEqual([1, 1, 1, 'Used up']);
     // Only one model is used up: another one would do.
     const model = shows(change(s, 'Push messages in the background', { limitModel: 'haiku' }));
     const row = model.rows.work.find((r) => r.word)!;
-    expect([words(model, 'work'), row.word, row.title]).toEqual(['2 at work, 1 at its limit', 'Haiku at its limit', expect.stringContaining('Haiku on Claude Work is used up until 18:20.')]);
+    expect([words(model, 'work'), row.word, row.title]).toEqual(['2 at work, 1 used up', 'Haiku used up until 18:20', expect.stringContaining('Haiku on Claude Work is used up until 18:20.')]);
+  });
+
+  it('what waits in its terminal, or for his trust, is a question: only what is known as a permission is called so', () => {
+    const { s } = day('usual');
+    const name = 'Measure the first page';
+    const word = (x: Partial<Chat>) => shows(change(s, name, x)).rows.waits.find((r) => r.name === name)!.word;
+    const there = { runs: 'screen' as const, screenWaits: 'It asks something on its own screen.' };
+    expect([word(there), word({ ...there, asksTrust: { since: new Date(NOW).toISOString(), first: true } }), word({ state: 'needs_permission' })]).toEqual(['Question', 'Question', 'Permission']);
   });
 
   it('a silent chat that he has looked at stands among those at work with its word, and is not counted as one of them', () => {
@@ -112,7 +120,7 @@ describe('who stands where', () => {
     const held = { ...s.app!.chats.find((c) => c.id === task.coderChatId)!, id: 'held', name: 'Lead', isCoder: false, parentId: null, state: 'account_limit' as const, limitResetsAt: null };
     const now = shows(reduce(s, { type: 'chat', chat: held }), [task.id]);
     const row = now.rows.work.find((r) => r.name === name)!;
-    expect([row.word, row.thing, row.label.endsWith('ready to merge, at its limit'), now.held]).toEqual(['Ready to merge', { kind: 'task', id: task.id }, true, 1]);
+    expect([row.word, row.thing, row.label.endsWith('ready to merge, used up'), now.held]).toEqual(['Ready to merge', { kind: 'task', id: task.id }, true, 1]);
   });
 
   it('what failed or was stopped does not count as finished', () => {

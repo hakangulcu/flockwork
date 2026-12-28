@@ -2,9 +2,9 @@
 // runs, with Stop. And whose words the text field takes. Pure.
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
-import { Model, ago, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, stepText, type ChatInfo } from './model';
+import { Model, ago, alternateModel, asksThere, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, stepText, type ChatInfo } from './model';
 import { BEHIND, failedFor, silentFor } from '../shared/says';
-import { limitWords } from './accountWords';
+import { limitSays, limitWords } from './accountWords';
 import { asSettings } from './settingsName';
 
 export type Now =
@@ -97,12 +97,15 @@ export function doingNow(model: Model, c: Chat, own = false): { word?: string; t
     case 'working':
     case 'quiet':
       return { text: stepText(c) ?? (c.state === 'working' ? model.label(c) : model.infoOf(c).doing), since: c.step?.since ?? null };
-    case 'you':
-      return { text: model.infoOf(c).doing, since: null };
-    case 'done': {
+    case 'you': // also one at its limit that nothing ends
+      return { text: c.state === 'account_limit' && !asksThere(c) ? limitSays(model, c) : model.infoOf(c).doing, since: null };
+    case 'done':
+    case 'unread': {
       const when = c.lastTurnAt && ago(c.lastTurnAt, model.now);
-      return { text: `Done${when ? (when === 'now' ? ' just now' : ` ${when} ago`) : ''}`, since: null };
+      return { text: `Finished${when ? (when === 'now' ? ' just now' : ` ${when} ago`) : ''}${c.state === 'finished_unread' ? ', not read yet' : ''}`, since: null };
     }
+    case 'limit': // which model, where only that is used up, stands above it
+      return { text: limitSays(model, c), since: null };
     default:
       return { text: model.label(c), since: null };
   }
