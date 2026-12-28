@@ -72,7 +72,7 @@ it.each(Object.keys(places))('a pipe called %s holds neither a request nor the s
   fs.writeFileSync(path.join(x, 'a'), '1');
   const project = { id: 'p', name: 'Shop', repoPath: repo } as Project;
   const chat = { id: 'c', cwd: repo, taskId: null, projectId: 'p' } as Chat;
-  const { about, more } = await quick(() => aboutRequest({ chat, tool: 'Bash', input: { command: 'cd x && rm a' }, call: {}, project, projects: [project], tasks: [], home: os.homedir(), events: [], message: () => undefined, waits: [] }));
+  const { about, more } = await quick(() => aboutRequest({ chat, tool: 'Bash', input: { command: 'cd x && rm a' }, call: {}, project, projects: [project], tasks: [], home: os.homedir(), events: [], message: () => undefined, had: () => true, waits: [] }));
   expect([about, await (more ?? about)].map((a) => a.tellsAll)).toEqual([false, false]);
   await quick(() => gitPlace(x, os.homedir()));
 });

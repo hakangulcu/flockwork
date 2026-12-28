@@ -163,6 +163,10 @@ export interface TurnUsage {
 export interface RequestCall {
   cwd?: string;
   byAgent?: boolean;
+  // Texts of prompt() and sendNow() that the model had not read when it asked, and those of which that is not known. Missing: the
+  // adapter cannot tell.
+  waits?: string[];
+  unsure?: string[];
 }
 
 export type ChatProcessEvent =

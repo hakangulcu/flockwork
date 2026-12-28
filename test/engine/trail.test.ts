@@ -477,6 +477,13 @@ it('takes the answer to a permission from its record, never from what a command 
   expect(t.steps[3]!.notes).toEqual([expect.stringContaining('the app does not know which')]);
 });
 
+it('a check that waited for the user when the app quit did not run: no command and no check tells of it', async () => {
+  chat('Lead');
+  lines('Lead', user('Test it'), { type: 'permission_request', requestId: '1', tool: 'Bash', input: { command: 'npm test' } }, call('1', 'Bash', { command: 'npm test' }), { ...end, cut: 'quit' } as TranscriptItem, { type: 'permission_closed', requestId: '1' });
+  const t = await read({ chatId: 'Lead' });
+  expect([drawn(t).slice(1), t.summary.checks]).toEqual([['  permission Lead: npm test [stopped decision]'], []]);
+});
+
 it('says before the command that a request leaves the sandbox or goes on in the background: one that waits, one that was allowed and one that was refused', async () => {
   const input = (command: string) => (command === 'npm start' ? { command, run_in_background: true } : { command, dangerouslyDisableSandbox: true });
   const asks = (id: string, command: string): TranscriptItem[] => [{ type: 'permission_request', requestId: id, tool: 'Bash', input: input(command) }, call(id, 'Bash', input(command))];
