@@ -431,7 +431,7 @@ export function byHand(m: Model): void {
   if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = m.fills = false;
-  m.aim = m.back = m.answered = m.returns = null;
+  m.aim = m.back = m.answered = m.returns = m.brings = null;
   m.still = 0;
 }
 // It is moved for him, not by him: it ends at the edge as it did before.

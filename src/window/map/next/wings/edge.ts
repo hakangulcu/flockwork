@@ -73,7 +73,7 @@ function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number): E
   return X + over < 0 ? 'left' : X - over > rightOf(m) ? 'right' : null;
 }
 // first, last: how far below its upper edge its name begins, and the last line of it stands, as paint.ts draws them.
-function edgeOf(m: Model, c: Chat): Edge | null {
+export function edgeOf(m: Model, c: Chat): Edge | null {
   const h = c.h ?? 0;
   if (!m.byName) return beyondEdge(m, { x: c.x, y: c.y, h }, 39 + 10 * m.Z, 39 + 24 * m.Z * Math.max(1, c.t?.name.length ?? 1));
   // One with only its name stands there whole or not at all.
@@ -88,6 +88,8 @@ export const farOut = (m: Model, f: Far): boolean => closes(m) && farEdge(m, f) 
 // At rest nobody stands there with a piece of his card.
 export function ends(m: Model): void {
   m.short = isShort(m);
+  const comes = m.byId.get(m.brings ?? '');
+  if (!m.aim && (comes?.is !== 'chat' || Math.hypot(comes.X - comes.x, comes.Y - comes.y) * m.k < 0.1)) m.brings = null;
   for (const c of m.chats) {
     const out = (closes(m) || (!!m.byName && !m.hand.has(c.id))) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
@@ -213,8 +215,9 @@ export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number
   return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= (isLoose(m) ? low(m) - MIDDLE : m.VH);
 }
 // The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
-// the box that has the question and the buttons.
-export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => !m.byName && c.inside >= 0.99 && !c.shut && isClear(m, x0, y0, x1, y1, covered);
+// the box that has the question and the buttons. One that the map brings back after a drop has them once the map and its card stand: the
+// time that a button has to stand still before a press counts (allowGuard.ts) begins then, and not in the last px of the way.
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => !m.byName && c.inside >= 0.99 && !c.shut && m.brings !== c.id && isClear(m, x0, y0, x1, y1, covered);
 
 /* ---------- him ---------- */
 

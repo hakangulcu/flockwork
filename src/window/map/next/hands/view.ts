@@ -2,9 +2,10 @@
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
 import { anew, byHand, forHim } from '../wings/camera';
-import { isCut, low, rests, roof } from '../wings/edge';
+import { edgeOf, isCut, low, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
+import { askers } from '../wings/world';
 import { lift } from './places';
 
 const NEAR = 48; // px from the edge of the window
@@ -51,13 +52,22 @@ function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: nu
   return { x, y: by(y0, y1, roof(m, x0 + x), low(m) - TOOLS) };
 }
 
-// The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not.
+// The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not. So it does for the
+// first one in sight who asks: a card that is cut has no buttons, and the others that made room moved it. Both, or else only his.
 export function whole(m: Model, id: string, wide: number): void {
   const c = m.byId.get(id);
   if (c?.is !== 'chat' || m.byName) return;
-  const [x, y, w, h] = [c.X * m.k + m.tx, c.Y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
-  const by = into(m, x - w, y - h, x + w, y + h, wide);
-  if (by.x || by.y) m.aim = [m.k, m.tx + by.x, m.ty + by.y];
+  const box = (...all: Chat[]) => {
+    const [xs, y0, y1] = [all.map((q) => q.X), all.map((q) => q.Y - q.h! / 2), all.map((q) => q.Y + q.h! / 2)];
+    return [(Math.min(...xs) - half(m)) * m.k + m.tx, Math.min(...y0) * m.k + m.ty, (Math.max(...xs) + half(m)) * m.k + m.tx, Math.max(...y1) * m.k + m.ty] as const;
+  };
+  const first = askers(m).find((q) => edgeOf(m, { ...q, x: q.X, y: q.Y }) === null); // where they come to stand
+  const both = first && first !== c ? box(c, first) : null;
+  const fits = both && both[2] - both[0] <= wide - 2 * EDGE && both[3] - both[1] <= low(m) - TOOLS - roof(m, both[0]) - 2 * EDGE;
+  const by = into(m, ...(fits ? both : box(c)), wide);
+  if (!by.x && !by.y) return;
+  m.aim = [m.k, m.tx + by.x, m.ty + by.y];
+  m.brings = fits ? first!.id : null;
 }
 
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.

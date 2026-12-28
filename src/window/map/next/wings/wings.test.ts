@@ -30,6 +30,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
+import { mayAllow, standing, type Stood } from '../../../allowGuard';
 import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
@@ -1696,6 +1697,55 @@ it('after a drop the map moves only when the card is not whole in the window, an
   expect([moved(25 + high, 760), moved(roof + 24 + high - 30, 300)]).toEqual([null, [1, 0, 30]]);
   expect(moved(900 - 92 - high + 30)).toEqual([1, 0, -30]);
   expect(moved(450, 1000)).toEqual([1, -Math.round(half(m) + 24), 0]); // beside what lies open at the right
+});
+
+it('after a drop the first one in sight who asks stands whole too, with its buttons, if both have room; and Allow, which comes back by that movement, takes no press before it stood still for 700 ms', () => {
+  const [ASKS, OTHER, MOVED] = ['n19', 'n13', 'n16'];
+  // Where those two stand, from the middle of the window, after he let go.
+  const let1 = (ask: number, moved: [number, number]) => {
+    const m = crowded(crowd(25, { [ASKS]: 30, [OTHER]: 9 }), 1440, 900);
+    const [c, q] = [m.byId.get(MOVED) as Chat, m.byId.get(ASKS) as Chat];
+    for (const o of m.chats) [o.x, o.y, o.X, o.Y] = [o.X - 9000, o.Y, o.X - 9000, o.Y]; // all others are outside, also one that asks
+    byHand(m);
+    m.chosen = true; // at rest: he moved a card and not the map
+    const to = (o: Chat, x: number, bottom: number) => ([o.X, o.Y] = [o.x, o.y] = [(x - m.tx) / m.k, (bottom - m.ty) / m.k - o.h! / 2]);
+    to(q, 1000, ask);
+    to(c, 500 + moved[0], moved[1]);
+    return { m, c, q };
+  };
+  const slid = (m: Model, id: string) => {
+    const [tx, ty] = [m.tx, m.ty];
+    m.aim = null;
+    whole(m, id, 1440);
+    return m.aim ? [Math.round(m.aim[1] - tx), Math.round(m.aim[2] - ty)] : null;
+  };
+  const END = 900 - 92; // so far down a card is whole
+  const a = let1(END + 17, [0, 500]);
+  expect(slid(a.m, MOVED)).toEqual([0, -17]);
+  // It stands whole already; who asks is outside, or both have no room: only the card that he moved counts, as before.
+  expect(slid(let1(END, [0, 500]).m, MOVED)).toBeNull();
+  expect(slid(let1(END + 900, [0, 500]).m, MOVED)).toBeNull();
+  const far = let1(END + 17, [0, 0]);
+  expect(slid(far.m, MOVED)![1]).toBeGreaterThan(100);
+
+  // The buttons, frame by frame.
+  const { m, q } = a;
+  Object.assign(m, { alive: true, dt: 1 / 60, chats: m.chats.filter((o) => o === q || o === a.c) });
+  let stood: Stood | null = null;
+  let [last, still, first] = [NaN, 0, 0];
+  for (let now = 10_000; now < 12_500; now += 1000 / 60) {
+    look(m);
+    drawnAs(m);
+    const [x, y] = [(q.x - half(m)) * m.k + m.tx + 20, (q.y + q.askY) * m.k + m.ty];
+    const place = [x, y + q.askH * m.k - 26, x + 60, y + q.askH * m.k] as const;
+    if (Math.abs(place[1] - last) > 0.01 || Number.isNaN(last)) still = now;
+    last = place[1];
+    stood = standing(stood, 'Allow', canAnswer(m, q, x, y, x + 200, place[3], 0) ? place : null, now);
+    const takes = !!stood && mayAllow({ shownAt: stood.since, lastAllowAt: 0 }, { detail: 1, key: 'Allow', began: { key: 'Allow', at: now } }, now);
+    if (takes && !first) first = now;
+  }
+  expect([isWhole(m, q), still > 10_300]).toEqual([true, true]); // it glided for a while
+  expect([first - still >= 700, first - still < 800]).toEqual([true, true]);
 });
 
 it('a map that could not be laid out as he arranged it stands in the order of the app, and is his again when that is over', () => {
