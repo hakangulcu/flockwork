@@ -6,7 +6,7 @@ import { Mark } from '../../../calm/task/Mark';
 import { MergeButton } from '../../../calm/task/MergeButton';
 import { baseGone, useMerge } from '../../../calm/task/useMerge';
 import { openOf } from '../../../calm/task/unheardLines';
-import { testsOf } from '../../../calm/task/words';
+import { readyTo, testsOf } from '../../../calm/task/words';
 import type { Run } from '../../../components/chat';
 import { Button } from '../../../components/parts';
 import { useTrail } from '../../../components/Trail';
@@ -22,7 +22,7 @@ export function Ready({ t, coder, said, run, may, conn, onTask }: { t: Task; cod
   const push = m.way === 'push';
   const gone = baseGone(t, m);
   const unheard = openOf(t.unheard).length; // the words stand in the task: to look there comes first then
-  const word = running ? (running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…') : `Ready to ${m.way}`;
+  const word = running ? (running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…') : readyTo(m.way, trail?.summary ?? null);
   return (
     <div className="ov" data-is="ready" role="group" aria-label={`${t.name}: ${word}`}>
       {said && <Said old>{said}</Said>}

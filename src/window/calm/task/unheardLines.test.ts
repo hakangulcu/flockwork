@@ -14,6 +14,8 @@ import { isCommand } from '../../state/drafts';
 import { askDone, askWords, backDone, backWords, foldChange, foldLine, footLine, footLines, openOf, reportStep, underIt } from './unheardLines';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
+const read = vi.hoisted(() => ({ trail: null as unknown }));
+vi.mock('../../components/Trail', async (real) => ({ ...(await real<typeof import('../../components/Trail')>()), useTrail: () => read }));
 vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
 
 const now = new Date().setHours(15, 0, 0, 0); // times are said without their day
@@ -157,8 +159,15 @@ it('says "go" with a filled button only while nothing speaks against it, and nev
     merging.m = { ...base, way };
     const summary = { checks, files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
     const html = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(u), coder, lead, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
-    const [, attrs] = /<button([^>]*)>(?:Merge into main|Push branch)</.exec(html)!;
-    return [words(/class="t-name">([^<]*)/.exec(html)![1]!), attrs!.includes('filled')];
+    read.trail = { summary };
+    const onMap = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const [end, card] = [[html, /class="t-name">([^<]*)/], [onMap, /class="ov-word">([^<]*)/]].map(([page, name]) => {
+      const [, attrs] = /<button([^>]*)>(?:Merge into main|Push branch)</.exec(page as string)!;
+      return [words((name as RegExp).exec(page as string)![1]!), attrs!.includes('filled')];
+    });
+    read.trail = null;
+    expect(card).toEqual(end); // the card on the map says the same
+    return end;
   };
   const small = { ...left, quiet: { why: 'He was told.' } };
   expect(drawn(found([]))).toEqual(['Ready to merge', true]);
