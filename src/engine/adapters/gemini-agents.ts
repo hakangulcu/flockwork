@@ -2,8 +2,10 @@
 // goes on while it works. It ends with a message to the session that started it and a last word without a call; a message to
 // it wakes it again. A command that takes long goes to the background: it says that it waits, and the command's end is a
 // message too. <brain>/<parent>/.system_generated/subagents/<id>.json says when it was killed, not when it is done or when
-// the user canceled it: of that its parent gets a message. Its descriptor there holds its session (conversationId) and the
-// Role it was given: a chat without a screen learns of a subagent from that file, as its tool result need not name it.
+// the user canceled it: that stands at once in a new file in <brain>/<parent>/.system_generated/messages, and in the log of
+// its parent only with the next prompt (1.6.4). Its step then ends as CANCELED, with half of a text too. Its descriptor in
+// subagents holds its session (conversationId) and the Role it was given: a chat without a screen learns of a subagent from
+// that file, as its tool result need not name it.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
@@ -17,6 +19,7 @@ type Json = Record<string, any>;
 const QUIET_MS = 3_000; // after a last word without a message to its parent, it is done
 const REPORT_MS = 1_500; // the log of the session it told shows that within this
 export const SILENT_MS = 30 * 60_000; // no turn waits longer for an agent whose log, and those of its own, do not grow
+const HALF_MS = 10_000; // a file that cannot be read for longer is no half one
 const NO_LOG_MS = 60_000; // its log comes within seconds
 export const FAILED_MS = 10_000; // agy tries again by itself after an error
 
@@ -32,7 +35,8 @@ interface Child {
   words: string; // its last text
   final: boolean; // its last word called no tool
   failed: boolean; // its last step is an error, or the user denied it
-  canceled: boolean; // its last call was canceled
+  canceled: boolean; // its last step was canceled
+  wordAt: number; // when it last got a message or began a step of its own, as its log says
   at: number; // when its log last grew
   seen: boolean; // it has a log
   endedAt: number;
@@ -48,6 +52,8 @@ export class GeminiAgents {
   since = 0;
   when: string | null = null;
   private readonly about = new Map<string, { sign: string; killed: boolean }>(); // what the files about them said last
+  private readonly mail = new Map<string, { sign: number; names: Set<string> }>(); // by session: the files with messages to it that were read
+  private readonly cancels = new Map<string, number>(); // agent -> when the user last canceled it, as such a file says
   private readonly old = new Set<string>(); // subagents of earlier runs of the session: none of these calls started them
 
   constructor(
@@ -81,7 +87,7 @@ export class GeminiAgents {
 
   private begin(parent: string, call: Call, id: string): void {
     if (this.children.has(id) || (this.since && this.wroteAt(id) < this.since)) return;
-    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child), this.unreadable), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, canceled: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
+    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child), this.unreadable), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, canceled: false, wordAt: 0, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
     this.children.set(id, child);
     this.works(child);
     this.read(child);
@@ -100,6 +106,7 @@ export class GeminiAgents {
   // A few times a second, or less often while none works: what no new line tells, and who was woken.
   look(): void {
     this.find();
+    this.readMail();
     for (const child of this.children.values()) {
       this.read(child);
       if (child.working) this.settle(child);
@@ -121,6 +128,20 @@ export class GeminiAgents {
     return [...this.children.values()].some((c) => c.parent === session && c.held && (c.working ? !this.silent(c) : !c.read && Date.now() - c.endedAt < REPORT_MS));
   }
 
+  // Has the agent with this session ended, so that nobody waits for it? One that told its parent something has not until the
+  // log of that one shows it.
+  over(id: string): boolean {
+    const child = this.children.get(id);
+    if (!child) return this.since > 0 && this.wroteAt(id) < this.since;
+    return !child.working && (child.answer === null || Date.now() - child.endedAt >= REPORT_MS);
+  }
+
+  // Does it, or one that it waits for, wait for a command in the background? Then it writes nothing, and that is no bad sign.
+  waits(id: string): boolean {
+    const child = this.children.get(id);
+    return !!child?.working && !this.silent(child) && (child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === id && this.waits(c.id)));
+  }
+
   // The session got this message: is it from an agent it started?
   told(session: string, message: string): boolean {
     const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(message)?.[1];
@@ -128,7 +149,11 @@ export class GeminiAgents {
     if (child?.parent !== session) return false;
     this.read(child); // what it did before
     if (!canceled) child.read = true;
-    else if (child.working) this.ended(child, 'failed', true);
+    else if (child.working) {
+      this.readMail();
+      // It can have got a message since: the file says when he canceled it, this message comes later.
+      if (!this.cancels.has(child.id) || this.canceled(child)) this.cancel(child);
+    }
     return true;
   }
 
@@ -164,7 +189,10 @@ export class GeminiAgents {
   }
 
   private onLine(child: Child, l: Json): void {
+    // The log knows only seconds: what comes after the user's cancel took effect is later than that.
+    const at = Math.max(Date.parse(l.created_at) || 0, child.working ? 0 : (this.cancels.get(child.id) ?? -1) + 1);
     if (l.type === 'SYSTEM_MESSAGE' || l.type === 'USER_INPUT') {
+      child.wordAt = at;
       child.final = child.failed = child.canceled = false;
       child.answer = null;
       child.read = false;
@@ -172,10 +200,12 @@ export class GeminiAgents {
       this.wakes(child);
     } else if (l.type === 'PLANNER_RESPONSE') {
       child.failed = l.status === 'ERROR';
-      child.canceled = false;
+      child.canceled = l.status === 'CANCELED';
       if (child.failed) return;
       const used = usedIn(l, child.id);
       if (used) this.used([{ ...used, agent: child.id }]);
+      if (child.canceled) return void (child.final = false); // half a text is no last word
+      child.wordAt = at;
       this.wakes(child); // its own retry went through after all, for example
       child.words = String(l.content ?? '').trim() || child.words;
       const calls = callsIn(l, child.id, this.server, this.theirs);
@@ -234,9 +264,9 @@ export class GeminiAgents {
     }
   }
 
-  private files(parent: string): string[] {
+  private files(parent: string, of = 'subagents'): string[] {
     try {
-      return readdirSync(path.join(this.brain, parent, '.system_generated/subagents')).flatMap((f) => (f.endsWith('.json') ? [f.slice(0, -5)] : []));
+      return readdirSync(path.join(this.brain, parent, '.system_generated', of)).flatMap((f) => (f.endsWith('.json') ? [f.slice(0, -5)] : []));
     } catch {
       return []; // none yet
     }
@@ -263,10 +293,21 @@ export class GeminiAgents {
   private settle(child: Child): void {
     if (!child.working) return;
     const quiet = Date.now() - child.at;
-    const waits = child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === child.id && c.working);
-    if (child.final && !waits && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
-    if (this.killed(child)) this.ended(child, 'failed', true);
-    else if (((child.failed || (child.canceled && !child.held)) && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed');
+    if (this.finished(child) && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
+    if (this.canceled(child)) this.cancel(child);
+    else if (this.killed(child)) this.ended(child, 'failed', true);
+    else if (((child.failed || (child.canceled && !child.held)) && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed', child.canceled && !child.failed);
+  }
+
+  // It said its last word, and waits for no command and no agent of its own.
+  private finished({ id, final, tasks }: Child): boolean {
+    return final && !tasks.size && ![...this.children.values()].some((c) => c.parent === id && c.working);
+  }
+
+  // The user canceled it. One that had finished has nothing left to stop.
+  private cancel(child: Child): void {
+    if (this.finished(child)) this.ended(child, 'done');
+    else this.ended(child, 'failed', true);
   }
 
   private ended(child: Child, status: 'done' | 'failed', stopped = false): void {
@@ -279,6 +320,41 @@ export class GeminiAgents {
     this.item({ type: 'subagent', callId: child.call.callId, status, description: '', ...(text ? { text } : {}), ...(stopped ? { stopped } : {}) });
     const parent = this.children.get(child.parent);
     if (parent) this.settle(parent); // it may have waited for this one only
+  }
+
+  // Did the user cancel it, and nothing woke it since?
+  private canceled({ id, wordAt }: Child): boolean {
+    return (this.cancels.get(id) ?? -1) >= wordAt;
+  }
+
+  // The new files with messages to the sessions that have an agent at work. A folder in which nothing is new costs one stat.
+  private readMail(): void {
+    for (const parent of new Set([...this.children.values()].flatMap((c) => (c.working ? [c.parent] : [])))) {
+      const dir = path.join(this.brain, parent, '.system_generated/messages');
+      const sign = statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+      let known = this.mail.get(parent);
+      if (sign === undefined || known?.sign === sign) continue;
+      if (!known) this.mail.set(parent, (known = { sign: 0, names: new Set() }));
+      let whole = true;
+      for (const name of this.files(parent, 'messages')) {
+        if (known.names.has(name)) continue;
+        let mtimeMs = Date.now();
+        try {
+          const file = path.join(dir, `${name}.json`);
+          ({ mtimeMs } = statSync(file));
+          const message = JSON.parse(readFileSync(file, 'utf8')) as Json;
+          const id = message.sender === 'system' && /^Subagent "([\w-]+)" has been explicitly canceled/.exec(String(message.content))?.[1];
+          if (id) this.cancels.set(id, Math.max(Date.parse(message.timestamp) || mtimeMs, this.cancels.get(id) ?? 0));
+        } catch {
+          if (Date.now() - mtimeMs < HALF_MS) {
+            whole = false; // half written: once more at the next look
+            continue;
+          }
+        }
+        known.names.add(name);
+      }
+      if (whole) known.sign = sign;
+    }
   }
 
   // Asked at every look and with every line, so the file is read only when it is another one than before.

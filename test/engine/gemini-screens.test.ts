@@ -372,6 +372,7 @@ alone('a turn waits for a subagent whose command runs in the background, and not
   const [behind, mute, canceled] = await Promise.all([ask('Behind', 'AGENT 5500 behind'), ask('Mute', 'AGENT 100 mute'), ask('Canceled', 'AGENT 100 canceled')]);
   expect(behind).toContain('it counted 42');
   for (const text of [mute, canceled]) expect(text).toMatch(/my subagent counts\n\n.*ended without a report/);
+  expect(h.chat('Canceled').agents).toMatchObject([{ state: 'stopped' }]);
 
   expect(h.chat('Silent')).toMatchObject({ state: 'working', agents: [{ state: 'working' }] });
   const now = Date.now;
