@@ -88,7 +88,6 @@ async function run() {
     await app.start();
     const page = (code) => app.order('run', { code });
     await page(`(() => {
-      sessionStorage.setItem('chat:tab', '"chat"');
       const parse = JSON.parse;
       window.sent = 0;
       const { send } = WebSocket.prototype;
@@ -103,14 +102,11 @@ async function run() {
       const got = await page(`(async () => {
         window.sent = 0;
         const from = performance.now();
-        const card = document.querySelector('.world [data-at="${c.id}"]') ?? document.querySelector('.world [data-p="${c.id}"]');
-        if (!card) return { error: 'no card: ' + document.querySelector('.world')?.innerHTML.slice(0, 2000) };
+        const card = document.querySelector('main.map [data-reach="${c.id}"]');
+        if (!card) return { error: 'no card: ' + document.querySelector('main.map')?.textContent.slice(0, 2000) };
         card.click();
-        const tab = () => [...document.querySelectorAll('.cp-tabs [role=tab]')].find((t) => t.textContent === 'Chat');
-        while (!tab()) await new Promise((r) => setTimeout(r, 1));
-        if (tab().getAttribute('aria-selected') !== 'true') tab().click();
         const rows = () => document.querySelectorAll('.cp .scroll [data-key]');
-        const there = () => [...rows()].some((r) => /Answer \\d+/.test(r.textContent));
+        const there = () => load.open() === 'Long ${c.size}' && [...rows()].some((r) => /Answer \\d+/.test(r.textContent));
         while (!there() && performance.now() - from < 28_000) await new Promise((r) => requestAnimationFrame(r));
         const ms = performance.now() - from;
         await new Promise((r) => setTimeout(r, 1_500));
@@ -133,7 +129,7 @@ async function run() {
         got?.error ?? '',
       );
       if (process.argv.includes('--walk') && c === chats.at(-1)) await walk(app, page, c);
-      await page(`document.querySelector('.cp [aria-label=Close]')?.click()`);
+      await page(`load.shut()`);
     }
   } finally {
     await app.stop();
