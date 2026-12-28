@@ -138,6 +138,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
       you(64, his),
       [26, { type: 'subagent', callId: 'a-imp', status: 'done', description: 'Implementer', text: wrote }],
       [24, { type: 'tool_call', callId: 'compare', name: 'Bash', input: { command: line }, subagentOf: 'a-check' }],
+      [24, { type: 'tool_result', callId: 'compare', ok: true, text: '20 prices, all the same' }],
       says(20, 'All 214 prices were compared with the new list, and the tests pass. You can merge it.'),
       end(20),
     ]);
@@ -154,7 +155,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     });
     const byImplementer = { by: { chatId: 'o-autumn', agent: 'Implementer' }, at: ago(26), place: { chatId: 'o-autumn', seq: 2 }, told: null };
     const [autumn, greet] = [
-      { at: ago(20), text: 'All 214 prices were compared with the new list, and the tests pass. You can merge it.', place: { chatId: 'o-autumn', seq: 4 } },
+      { at: ago(20), text: 'All 214 prices were compared with the new list, and the tests pass. You can merge it.', place: { chatId: 'o-autumn', seq: 5 } },
       { at: ago(118), text: 'All six greetings are shorter now. The tests pass.', place: { chatId: 'o-greet', seq: 3 } },
     ];
     return make(57, [task('t-pdf', 'Invoices as PDF', 'h-pdf-code')], {

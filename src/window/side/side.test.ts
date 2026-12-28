@@ -237,6 +237,8 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   expect(over).toContain('1 that you know');
   expect(over).not.toContain('Only the first 20');
 
+  // Into a chat of the app the question goes by itself, for him to send.
+  expect(drawn(autumn, { chats: app.chats.map((c) => (c.id === 'o-autumn' ? { ...c, found: undefined } : c)) }).page).toMatch(/Ask Autumn prices ?… I know/);
   const closed = drawn(autumn, { chats: [], removedChats: [] });
   expect(closed.page).toMatch(/Autumn prices web-shop · closed .*Copy a question I know/);
   expect(closed.page).not.toMatch(/On the map|See it in the chat|The whole report/);

@@ -3820,7 +3820,9 @@ it('the card that has the keyboard shows it in every state, and still says its s
 });
 
 it('what nobody told him stands in the place of the last sentence, cut with a sign, and while somebody asks no card moves for it', () => {
-  const day = dayOf('four', NOW); // l2 asks
+  const four = dayOf('four', NOW); // l2 asks
+  const app = { ...four.app, chats: four.app.chats.filter((c) => c.id[0] === 'l') };
+  const day = { ...four, app, transcripts: { ...four.transcripts, l1: [{ chatId: 'l1', seq: 1, at: new Date(NOW).toISOString(), item: { type: 'assistant_text' as const, text: 'It is done.' } }] } }; // one line
   const of = (m: Model, id: string) => m.chats.find((c) => c.id === id)!;
   const without = open(day, 2102, 1053);
   const boxes = (m: Model) => m.chats.map((c) => [c.id, Math.round(c.X), Math.round(c.Y), c.t.h]);

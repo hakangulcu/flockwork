@@ -243,8 +243,14 @@ function Reported({ model, f, l }: { model: Model; f: Exclude<BranchFinding, Don
   return (
     <>
       <p className="t-quiet">
-        {f.by.agent && f.by.chatId === l.chatId ? <span className="literal">{literal(f.by.agent)}</span> : <By model={model} id={f.by.chatId} agent={f.by.agent} />}
-        <span>wrote</span>
+        {f.by.chatId === l.chatId && (f.by.agent || !model.named(l.chatId)) ? (
+          <span className="literal">{literal(f.by.agent ?? l.chatName)} wrote</span>
+        ) : (
+          <>
+            <By model={model} id={f.by.chatId} agent={f.by.agent} />
+            <span>wrote</span>
+          </>
+        )}
       </p>
       <p className="literal">
         “<Words text={f.text} />”

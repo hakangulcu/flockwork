@@ -26,8 +26,11 @@ export const RING = 20; // px of the ring before these lines
 function toldLines(m: Model, text: string, room: number, most: number): string[] {
   const size = one(m, 'type-words');
   const head = `${NOT_HEARD}:`;
-  const free = room - RING - (width(m, head, size, 500) - width(m, head, size)) - 3; // drawn in two weights a line is a little wider
-  const all = wrap(m, `${head} ${text}`, size, 400, free, 99);
+  const whole = `${head} ${text}`;
+  const free = room - RING;
+  const first = wrap(m, whole, size, 400, free - (width(m, head, size, 500) - width(m, head, size)), 99)[0]!; // its beginning is drawn stronger, so wider
+  const rest = whole.slice(first.length).trim();
+  const all = rest ? [first, ...wrap(m, rest, size, 400, free, 99)] : [first];
   if (all.length <= most) return all;
   if (!text.endsWith('”')) return firstOf(m, all, most, size, 400, free);
   const out = firstOf(m, all, most, size, 400, free - width(m, '”', size));
@@ -88,9 +91,10 @@ function cardOf(m: Model, c: Chat): Card {
   let end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
   if (close) {
     const words = behind || c.says[last]?.text;
-    if (told) foot = []; // there is one line for both
-    const line = told ? toldLines(m, tells, room, 1) : foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];
-    return { ...(told ? { told } : {}), h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0) + (c.builds ? 23 * Z : 0), st, n, name: nm, about: buildsIn(m, c, size, 500, room), say: line, end, foot };
+    const inOne = told && !foot.some((f) => f.is === 'failed'); // there is one line for both, and who failed keeps it
+    if (inOne) foot = [];
+    const line = inOne ? toldLines(m, tells, room, 1) : foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];
+    return { ...(inOne ? { told } : {}), h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0) + (c.builds ? 23 * Z : 0), st, n, name: nm, about: buildsIn(m, c, size, 500, room), say: line, end, foot };
   }
   const high = () => 44 + nm.length * 24 * Z + ab.length * (c.builds ? 23 : 20) * Z + (rows ? 8 + rows * 21 * Z : 0) + (askH ? askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
   // What can also be read in the side goes first; what he must answer never does.
