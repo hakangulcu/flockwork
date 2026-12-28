@@ -73,21 +73,30 @@ const looks = (t: ToolCall) => onlyLooks(t.name) && !t.subagent && !t.diffs.leng
 export function buildRows(events: readonly TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set(), lead?: readonly TranscriptEvent[]): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
+  const running = new Set<ToolCall>(); // those of them without a result, oldest first
   const before = new Set<ToolCall>(); // calls made before the last turn end or user message
   // A turn end, or the app's note that a turn was cut, ends every call still without a result.
   const stopAll = () => {
-    for (const t of calls.values()) if (t.status === 'running' && !(t.by && working.has(t.by))) t.status = 'stopped';
+    for (const t of running) {
+      if (t.by && working.has(t.by)) continue;
+      t.status = 'stopped';
+      running.delete(t);
+    }
   };
   // A request names no call: it is of the newest one with the same input that has not asked yet, or of the next such one, as a CLI can
   // ask before its call is written down.
   type Request = Extract<TranscriptItem, { type: 'permission_request' }>;
   const early = new Set<Request>();
   const asked = new Map<string, ToolCall | Request>();
-  const isFor = (t: ToolCall, r: Request) => t.status === 'running' && !t.asked && t.name === r.tool && JSON.stringify(t.input) === JSON.stringify(r.input);
+  const isFor = (t: ToolCall, r: Request) => !t.asked && t.name === r.tool && JSON.stringify(t.input) === JSON.stringify(r.input);
   const shells = new Map<string, Extract<Row, { kind: 'shell' }>>();
   let saidSo = 0;
   const say = (before: number) => {
     for (; saidSo < said.length && said[saidSo]!.after < before; saidSo++) rows.push({ kind: 'said', key: `said:${saidSo}:${said[saidSo]!.after}`, ...said[saidSo]! });
+  };
+  const done = (tool: ToolCall, at: string, item: Extract<TranscriptItem, { type: 'tool_result' }>) => {
+    ends(tool, at, item);
+    running.delete(tool);
   };
   // The agent whose work shows here and whose call is not held: its row stands where its work begins, at this line.
   const lent = (callId: string, at: number): ToolCall | undefined => {
@@ -95,8 +104,9 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
     if (e?.item.type !== 'tool_call') return undefined;
     const tool = callOf(e, e.item);
     calls.set(callId, tool);
+    running.add(tool);
     for (const { seq, at: then, item } of lead!) {
-      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) ends(tool, then, item);
+      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) done(tool, then, item);
       if (item.type === 'subagent' && item.callId === callId) agentIs(tool, item);
     }
     const parent = tool.by ? (calls.get(tool.by) ?? lent(tool.by, at)) : undefined;
@@ -116,6 +126,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
         else {
           if (t.status === 'running') unsure.add(t);
           calls.delete(id);
+          running.delete(t);
         }
       }
       rows.push({ kind: 'gap', key: `${chatId}/gap:${seq}`, before: seq, after: was });
@@ -141,6 +152,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
         if (known && !before.has(known)) break;
         const tool = callOf(e, item);
         calls.set(item.callId, tool);
+        running.add(tool);
         for (const r of early) {
           if (!isFor(tool, r)) continue;
           early.delete(r);
@@ -154,7 +166,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
       }
       case 'tool_result': {
         const tool = calls.get(item.callId);
-        if (tool) ends(tool, at, item);
+        if (tool) done(tool, at, item);
         break;
       }
       case 'subagent': {
@@ -164,7 +176,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
       }
       case 'permission_request': {
         rows.push({ kind: 'permission', key, requestId: item.requestId, tool: item.tool, input: item.input });
-        const tool = [...calls.values()].findLast((t) => isFor(t, item));
+        const tool = [...running].findLast((t) => isFor(t, item));
         if (tool) tool.asked = 'open';
         else early.add(item);
         asked.set(item.requestId, tool ?? item);

@@ -157,7 +157,7 @@ describe('gemini adapter', () => {
       { type: 'item', item: { type: 'tool_result', callId: 'c1', ok: true, text: 'Alpha, Beta' } },
       { type: 'item', item: { type: 'tool_call', callId: 'c2', name: 'run_command', input: { CommandLine: 'ls' }, subagentOf: null } },
       { type: 'state', state: 'needs_permission' },
-      { type: 'item', item: { type: 'permission_request', requestId, tool: 'run_command', input: { CommandLine: 'ls' } }, call: { waits: [] } },
+      { type: 'item', item: { type: 'permission_request', requestId, tool: 'run_command', input: { CommandLine: 'ls' } }, call: { byAgent: false, waits: [] } },
       { type: 'state', state: 'working' },
       { type: 'item', item: { type: 'tool_result', callId: 'c2', ok: false, text: 'refused' } },
       { type: 'partial', kind: 'assistant_text', text: 'Done' },
@@ -630,9 +630,9 @@ describe('gemini adapter', () => {
 
   it('an interrupt hands back a message agy took when the model said nothing since', async () => {
     const call = (id: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name: 'run_command', title: 'tail', status: 'in_progress', rawInput: {} } });
-    const { start, requests } = setup({ turns: [[call('s1'), { hold: true }], [call('s2'), { hold: true }], [{ hold: true }]] });
+    const { start, requests } = setup({ turns: [[call('s1'), { hold: true }], [call('s2'), { hold: true }], [call('b1707f15-cd6b-4370-9537-418808b4ec56:call_1'), { hold: true }]] });
     const chat = await start({ permissionMode: 'auto' });
-    const { events, waitFor } = recorder(chat);
+    const { events, waitFor, works } = recorder(chat);
     const calls = () => events.filter((e) => e.type === 'item' && e.item.type === 'tool_call').length;
     chat.prompt('First');
     await waitFor(() => calls() === 1);
@@ -640,7 +640,8 @@ describe('gemini adapter', () => {
     await waitFor(() => calls() === 2); // the model went on with it
     chat.sendNow('Third');
     await waitFor(() => requests('session/prompt').length === 3);
-    expect(await chat.interrupt()).toEqual(['Third']);
+    await waitFor(() => calls() === 3); // a subagent's: no word of the model
+    expect([await chat.interrupt(), works()]).toEqual([['Third'], 2]);
   });
 
   it('ends a prompt with one turn_end that covers a message held while a permission request was open', async () => {

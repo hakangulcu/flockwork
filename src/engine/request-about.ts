@@ -20,7 +20,6 @@ const GIT_PATHS = 500;
 const NAMES = 5_000; // a folder with more is not searched for a pattern
 const WORDS = 160;
 
-type UserText = Extract<TranscriptEvent['item'], { type: 'user_text' }>;
 export interface Asked {
   chat: Chat;
   tool: string;
@@ -32,7 +31,7 @@ export interface Asked {
   home: string;
   events: TranscriptEvent[]; // the last EVENTS_READ, oldest first
   message(id: string): Message | undefined;
-  had(item: UserText): boolean | null; // had the chat read this when it asked? null: not known
+  had(messageId?: string): boolean | null; // had the chat read this message when it asked? null: not known
   waits: string[];
 }
 
@@ -135,7 +134,7 @@ function orderOf({ call, events, message, had }: Asked): RequestAbout['order'] {
     const m = item.messageId ? message(item.messageId) : undefined;
     if (m ? ['answer', 'note', 'interrupt'].includes(m.kind) : item.from !== 'user') continue;
     const text = oneLine(m?.summary || (m?.text ?? item.text));
-    const read = !!text && had(item);
+    const read = !!text && had(item.messageId);
     if (read === null) return null;
     if (read) return { from: item.from, text };
   }

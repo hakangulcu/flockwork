@@ -53,6 +53,8 @@ export interface AcpProgram {
   // Goes as _meta with session/new and session/load. A program that takes the app's instructions here must not get them again with
   // the first message: give startAcpChat() empty ones.
   meta?: Json;
+  // Is this call one of a subagent of the chat, told in the chat's own session? Then it is no word of the chat's model. Without this: never.
+  byAgent?(toolCallId: string): boolean;
   // The exit code of a command in a call the program says is completed; 0: none, or it went well. For a program that calls a command
   // completed when it ran, whatever came of it.
   exitCode?(update: Json, text: string): number;

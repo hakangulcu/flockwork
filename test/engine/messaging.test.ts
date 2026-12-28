@@ -2229,6 +2229,11 @@ describe('permission requests', () => {
     const order = (call: object) => about('git push', {}, call).order?.text;
     await say('Coder', 'And what is 2+3?');
     expect([order({ waits: ['And what is 2+3?'] }), order({ waits: [], unsure: ['And what is 2+3?'] }), order({}), order({ waits: [] })]).toEqual(['Publish the import fix', undefined, undefined, 'And what is 2+3?']);
+    // Each text that waits is one message, the newest with these words; one that only begins like another is not that one.
+    await say('Coder', 'And what is 2+3?');
+    expect(order({ waits: ['And what is 2+3?'] })).toBe('And what is 2+3?');
+    await say('Coder', 'And what is 2+3?\nQuick');
+    expect(order({ waits: ['And what is 2+3?\nQuick'] })).toBe('And what is 2+3?');
     // agy names the folder with its command. In a call of Claude such a field means nothing.
     item({ type: 'permission_request', requestId: 'agy', tool: 'run_command', input: { CommandLine: 'ls', Cwd: h.repo } });
     expect(items().at(-1)).toMatchObject({ about: { place: 'Demo, main folder', folder: h.repo } });
@@ -4141,6 +4146,26 @@ describe('a message that waits', () => {
     const sent = prompts().slice(1).join('\n');
     expect([sent.split('USERMSG').length, sent.split('TELLMSG').length, sent.indexOf('USERMSG') < sent.indexOf('TELLMSG')]).toEqual([2, 2, true]);
     expect(h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'error' ? [e.event.item.text] : []))).toEqual([]);
+  });
+
+  it('behind a request of a Gemini chat is not named beside it: also not when its words were said before, and a request of a subagent names no order', async () => {
+    h = await startHarness();
+    await h.setup({ G: 'Gemini' });
+    await end('a stop', 'G');
+    await h.cmd({ type: 'set_permission_mode', chatId: h.chat('G').id, mode: 'manual' });
+    const run = (toolCallId: string) => ({ toolCallId, title: 'Run', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'touch s.txt' } });
+    const sub = run('b1707f15-cd6b-4370-9537-418808b4ec56:call_3');
+    realCli('gemini', [[], [{ permission: run('c1') }, { permission: run('c2') }, { update: { sessionUpdate: 'tool_call', status: 'pending', ...sub } }, { permission: sub }]]);
+    await send('G', 'Delete the old build folder');
+    await h.waitFor(() => h.chat('G').state === 'finished_unread', 'the first turn');
+    await send('G', 'go on');
+    const asked = () => h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'permission_request' ? [e.event.item] : []));
+    for (const n of [1, 2, 3]) {
+      const { requestId } = await h.waitFor(() => asked()[n - 1], `question ${n}`);
+      if (n === 1) await send('G', 'go on');
+      await h.cmd({ type: 'answer_permission', chatId: h.chat('G').id, requestId, allow: true });
+    }
+    expect(asked().map((x) => x.about?.order?.text)).toEqual(['go on', 'go on', undefined]);
   });
 
   it('of a new Gemini chat in a task goes in: what its own agy writes is no sign of a chat open elsewhere, what an outside one writes later is', async () => {

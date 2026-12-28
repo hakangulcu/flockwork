@@ -369,6 +369,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     notTaken: (error) => /Can't add this prompt to session .*: the running prompt is (?:waiting for a permission or question answer|being cancelled)/.test(error),
     limitModel: ownLimitOf,
     mcpTool: (name, input) => (name === 'call_mcp_tool' && typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
+    byAgent: (id) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:/.test(id), // agy 1.6.4: "<the subagent's session>:call_…"
     exitCode: exitCodeOf,
     limits: { command: 'usage', read: parseAgyUsage },
     opened(answer) {

@@ -59,10 +59,10 @@ interface Queued {
   refused?: number; // so often the program did not take it, as something else held it (AcpProgram.notTaken)
 }
 
-// What the program did not take goes again after a pause, each one twice as long as the one before: 3 s in all. After the last
-// try it waits for the end of the prompt that runs, and is given up when it is not taken then either.
+// What the program did not take goes again after a pause, each one twice as long as the one before: seven of them, 6.35 s in all.
+// Refused once more, it waits for the end of the prompt that runs, and is given up when it is not taken then either.
 const AGAIN_MS = 50;
-const MOST_TRIES = 7;
+const MOST_PAUSES = 7;
 
 export class AcpChat implements ChatProcess {
   readonly provider: Provider;
@@ -498,10 +498,10 @@ export class AcpChat implements ChatProcess {
     if (this.canceled) return true; // interrupt() gave them back
     for (const q of run) q.refused = (q.refused ?? 0) + 1;
     const tries = Math.max(...run.map((q) => q.refused!));
-    if (tries > MOST_TRIES && this.openPrompts === 1) return false;
+    if (tries > MOST_PAUSES && this.openPrompts === 1) return false;
     this.giveAgain(run);
     await new Promise<void>((resolve) => {
-      const timer = tries > MOST_TRIES ? undefined : setTimeout(resolve, AGAIN_MS * 2 ** (tries - 1));
+      const timer = tries > MOST_PAUSES ? undefined : setTimeout(resolve, AGAIN_MS * 2 ** (tries - 1));
       this.goOn = () => {
         clearTimeout(timer);
         resolve();
@@ -649,7 +649,7 @@ export class AcpChat implements ChatProcess {
       this.permissions.set(requestId, { callId: tool.toolCallId, tool: name, options: params.options, resolve });
       this.setState('needs_permission'); // first: a listener that answers at once must find the chat waiting
       const input = tool.rawInput ?? this.inputs.get(tool.toolCallId) ?? null;
-      this.hub.emit({ type: 'item', item: { type: 'permission_request', requestId, tool: name, input }, call: { waits: this.unread() } });
+      this.hub.emit({ type: 'item', item: { type: 'permission_request', requestId, tool: name, input }, call: { byAgent: this.byAgent(tool.toolCallId), waits: this.unread() } });
     });
   }
 
@@ -682,8 +682,8 @@ export class AcpChat implements ChatProcess {
     if (u.sessionUpdate === 'available_commands_update') return this.onCommands(u.availableCommands); // also while loading
     if (this.replaying) return;
     this.hub.emit({ type: 'alive' });
-    // Not an update of a tool call: that is the program saying what the tool did.
-    if (/^agent_|^tool_call$/.test(u.sessionUpdate)) {
+    // Not an update of a tool call: that is the program saying what the tool did. Nor a call of a subagent.
+    if (/^agent_|^tool_call$/.test(u.sessionUpdate) && !this.byAgent(u.toolCallId)) {
       this.unseen = textsOf(this.unsure);
       this.steered = [];
       this.hub.emit({ type: 'works' });
@@ -717,6 +717,10 @@ export class AcpChat implements ChatProcess {
     }
   }
 
+  private byAgent(callId: unknown): boolean {
+    return typeof callId === 'string' && !!this.program.byAgent?.(callId);
+  }
+
   private appendText(kind: 'assistant_text' | 'thinking', id: string, content: Json | undefined): void {
     if (content?.type !== 'text' || typeof content.text !== 'string') return;
     if (this.text.kind !== kind || this.text.id !== id) this.flushText();
@@ -740,7 +744,7 @@ export class AcpChat implements ChatProcess {
     this.toolCalls.add(u.toolCallId);
     this.turnLines.said();
     const name = this.toolName(u);
-    if (name !== `mcp__${this.options.mcp.name}__tell`) {
+    if (name !== `mcp__${this.options.mcp.name}__tell` && !this.byAgent(u.toolCallId)) {
       if (this.sentDuring && this.textOpen) this.kept.push(...this.lastTexts.splice(0));
       this.textOpen = false;
     }
