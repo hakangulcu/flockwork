@@ -1314,7 +1314,7 @@ export class Engine {
       adapterOf: (a) => this.adapters[a.provider],
       rulesFor: (chat) => this.rulesOf(chat),
       night: () => this.night.on,
-      doneText: (chat) => this.doneText(chat),
+      doneText: (chat, readers) => this.doneText(chat, readers),
       heldByMerge: (chat) => this.heldByMerge(chat),
       atWork: (r) => this.atWork(r),
       manages: (chat) => this.teamOf(chat).length > 0,
@@ -1866,7 +1866,7 @@ export class Engine {
 
   private visibleParts(viewerAccountId: Id, parts: MessagePart[]): MessagePart[] {
     const sees = (id: Id) => !!this.visiblePeer(viewerAccountId, id);
-    return parts.filter((p) => p.about.every(sees) && (!p.any || p.any.some(sees)));
+    return parts.flatMap((p) => (p.about.every(sees) && (!p.any || p.any.some(sees)) ? [p] : p.instead ? [{ about: [], text: p.instead }] : []));
   }
 
   // Does a wall stand between this account and any other? Then what does not say which chat it came from may be from there.
@@ -1992,7 +1992,7 @@ export class Engine {
   // holds only the reader's words.
   private walledIn(reader: Chat, m: Message): Chat | undefined {
     const asked = m.from === 'app' && !m.parts && m.replyTo ? this.store.getMessage(m.replyTo) : undefined;
-    const tells = m.from !== 'app' ? [m.from] : (m.parts?.flatMap((p) => p.about) ?? (asked && asked.from !== reader.id ? [asked.from, asked.to] : []));
+    const tells = m.parts?.flatMap((p) => p.about) ?? (m.from !== 'app' ? [m.from] : asked && asked.from !== reader.id ? [asked.from, asked.to] : []);
     for (const id of tells) {
       const chat = this.chats.get(id) ?? this.removed.get(id);
       if (chat && this.wallBetween(reader, chat)) return chat;
@@ -2027,7 +2027,11 @@ export class Engine {
           this.insteadOf.set(m.id, id);
         }
         const parts = this.visibleParts(chat.accountId, m.parts ?? []);
-        if (parts.length) this.newMessage({ from: 'app', to: chat.id, kind: 'note', status: 'queued', text: parts.map((p) => p.text).join('').trim(), parts });
+        if (parts.length) {
+          const text = parts.map((p) => p.text).join('').trim();
+          const { id } = this.newMessage({ from: m.from, to: chat.id, kind: m.kind, status: 'queued', text, parts, ...(m.byApp ? { byApp: true } : {}) });
+          if (d && m.byApp) instead = { ...d, text: `[From the app] ${text}`, messageId: id }; // it still gets its turn
+        }
         if (d) r!.queue = r!.queue.flatMap((q) => (q !== d ? [q] : instead ? [instead] : []));
       });
     }
@@ -4942,7 +4946,9 @@ export class Engine {
     if (opts.why === 'limit' && toAccount.provider === 'grok' && this.accountOf(chat).provider === 'grok') throw new Error('Only the user moves a chat between two Grok accounts.');
     if (opts.why === 'limit' && toAccount.provider === 'codex' && this.accountOf(chat).provider === 'codex') throw new Error('Only the user moves a chat between two Codex accounts.');
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
-    const done = this.doneText(chat);
+    // Why a move at a limit failed is told to the chats that wait for this one too.
+    const over = () => this.doneText(chat, opts.why === 'limit' ? this.chats.values() : []);
+    const done = over();
     if (done) throw new Error(done);
     if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its implementer again in a moment.');
     if (opts.why === 'user') {
@@ -4985,7 +4991,7 @@ export class Engine {
       // Re-check invariants after awaiting process exit.
       if (this.closing) throw new Error('The app is closing.');
       if (this.chats.get(chat.id) !== chat) throw new Error(`"${chat.name}" is no longer in the app.`);
-      const doneAfter = this.doneText(chat);
+      const doneAfter = over();
       if (doneAfter) throw new Error(doneAfter);
       if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its implementer again in a moment.');
       if (!wasStopped && chat.state === 'stopped') throw new Error(`"${chat.name}" was stopped while moving.`);
@@ -8028,11 +8034,12 @@ export class Engine {
         this.taskLog(task, 'info', text);
         this.saveTask(task);
         for (const { chat, what } of this.closeMergeNeeds(task)) {
-          const sees = this.seesTask(chat, task);
-          const text = sees
-            ? `The user finished the task "${task.name}". As far as the app knows, ${task.branch} was not merged into ${task.baseBranch}; you waited for that merge.`
-            : `You waited for "${plainName(what)}": the app cannot say whether that was done. Ask the user if you still need it.`;
-          this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, parts: [{ about: sees ? this.aboutTask(chat, task) : [], text }], status: 'queued' });
+          const parts = this.visibleParts(chat.accountId, [{
+            about: this.aboutTask(chat, task),
+            text: `The user finished the task "${task.name}". As far as the app knows, ${task.branch} was not merged into ${task.baseBranch}; you waited for that merge.`,
+            instead: `You waited for "${plainName(what)}": the app cannot say whether that was done. Ask the user if you still need it.`,
+          }]);
+          this.newMessage({ from: 'app', to: chat.id, kind: 'note', text: parts.map((p) => p.text).join(''), parts, status: 'queued' });
         }
       });
       for (const c of this.chats.values()) if (c.taskId === task.id) this.outside.stopWatching(c.id);
@@ -8612,7 +8619,7 @@ export class Engine {
       this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, parts, status: 'queued' });
       return;
     }
-    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, status: 'queued', byApp: true });
+    const message = this.newMessage({ from: 'user', to: chat.id, kind: 'user', text, parts, status: 'queued', byApp: true });
     this.deliver(chat, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: message.id, byApp: true });
   }
 
