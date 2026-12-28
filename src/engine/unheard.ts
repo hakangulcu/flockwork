@@ -337,15 +337,15 @@ const withWhy = <T extends { state: string; why?: string; until?: string; says?:
   ({ ...rest, ...(rest.state === 'not' ? { why, ...(until ? { until } : {}), ...(says ? { says } : {}) } : {}) }) as unknown as T;
 const isDoneOpen = (u: Unheard | undefined): boolean => !!u?.done?.answer?.findings.some((f) => !f.did && !f.quiet);
 // How the app marks a message of the user's that holds the sentence of such a finding.
-const MODEL_READ: OutsideText = { what: 'the words of a model that read the change' };
+export const MODEL_READ: OutsideText = { what: 'the words of a model that read the change' };
 // The newest report, or word of the lead, when the answer that is there does not know it. was: what it said until now.
 const newerThan = (u: Unheard | undefined, was: IsoTime | null | undefined, at: IsoTime | null): IsoTime | null => {
   if (!u?.answer) return null;
   if (!at) return was ?? null; // behind a wall now
   return was || (u.asked && at > u.asked) ? at : null;
 };
-const TURNS: Chat['state'][] = ['starting', 'working', 'waiting_for_chat'];
-const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'];
+export const TURNS: Chat['state'][] = ['starting', 'working', 'waiting_for_chat'];
+export const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'];
 
 // What both questions are made of, without the secrets. The model gets no text as it stands: a secret that has its name in any part of it is
 // hidden in all parts, also for the question about the reports alone. change: null: too much of it; undefined: it could not be read.

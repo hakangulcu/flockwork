@@ -789,7 +789,7 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
 const CHUNK = 4 * 1024 * 1024;
 
 // The whole lines of a file from its end back, a chunk at a time.
-async function* chunksFromEnd(handle: fs.promises.FileHandle, size: number): AsyncGenerator<Buffer> {
+export async function* chunksFromEnd(handle: fs.promises.FileHandle, size: number): AsyncGenerator<Buffer> {
   let tail: Buffer = Buffer.alloc(0); // the end of a line that begins in an earlier chunk
   for (let end = size; end > 0; ) {
     const start = Math.max(0, end - CHUNK);
@@ -855,7 +855,7 @@ const IS_LINE = /"type":"(?:user|assistant|attachment)"/; // the CLI also keeps 
 const LINES_AT_ONCE = 20; // each can hold a whole file
 
 // The lines with one of these words. Most of a file is none of them, so they are looked for before anything becomes text.
-function linesWith(words: readonly Buffer[], buf: Buffer): string[] {
+export function linesWith(words: readonly Buffer[], buf: Buffer): string[] {
   const at = new Map<number, number>(); // where such a line begins and ends
   for (const word of words) {
     for (let i = buf.indexOf(word); i >= 0; ) {

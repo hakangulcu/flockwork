@@ -113,7 +113,7 @@ const MERGED = /^(\S+) was merged into (.+)\.$/; // as the task's log has it
 const GIT = /(?:^|[;&|(\n{]|\b(?:then|do|else)\s)\s*(?:\w+=\S*\s+|(?:sudo|time|command|exec|env)\s+)*(?:git((?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S*)?)*)\s+(commit|merge|push|rebase|cherry-pick|revert|am)|gh\s+pr\s+(create|merge))(?![-\w])([^;&|\n)]*)/g;
 // What git does in a command, for example push. Not what only stands in quotes, in a text that is handed over or behind #,
 // nor what is only tried.
-function gitDoes(command: string): string[] {
+export function gitDoes(command: string): string[] {
   const inner = command.replace(/\b(?:ba|z)?sh\s+-[a-z]{0,4}c\s+(["'])/g, ';$1;'); // a command in a command
   let bare = '';
   let nested = ''; // the quote around it

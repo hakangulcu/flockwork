@@ -61,6 +61,12 @@ export class SayingsIn {
     return new ChatReader(chatId, (ref) => this.agentBefore(chatId, ref));
   }
 
+  // The CLI's id of the agent that this call started.
+  idOf(chatId: Id, callId: string): string | null {
+    const id = (this.sql.agentOf.get(chatId, callId) as Row | undefined)?.id;
+    return id ? String(id) : null;
+  }
+
   // By a call that started or woke it, or by the CLI's id of it.
   private agentBefore(chatId: Id, ref: string): (AgentOf & { id: string | null }) | null {
     const byId = (id: unknown) => this.sql.starts.get(chatId, String(id)) as Row | undefined;
