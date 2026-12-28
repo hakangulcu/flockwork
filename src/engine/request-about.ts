@@ -4,7 +4,8 @@
 import { opendirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { NO_PLACE, type Chat, type Message, type Project, type RequestAbout, type Task, type TranscriptEvent } from '../shared/protocol.js';
-import { commandIn, folderIn } from '../shared/request.js';
+import { neverBegan } from '../shared/checks.js';
+import { commandIn, folderIn, NO_PLACE_OF_AGENT, startsAnew } from '../shared/request.js';
 import type { RequestCall } from './adapters/types.js';
 import { GIT_LINE, namedIn, worktreeOf } from './linked.js';
 import { GIT_FILE, isNotPlain, readPlain } from './plain-file.js';
@@ -25,6 +26,7 @@ const QUOTES = /\\\n|\$(?=['"])|['"\\]/g;
 
 export interface Asked {
   chat: Chat;
+  gemini: boolean; // whether it is a chat of agy
   tool: string;
   input: unknown;
   call: RequestCall;
@@ -34,6 +36,7 @@ export interface Asked {
   home: string;
   events: TranscriptEvent[]; // the last EVENTS_READ, oldest first
   message(id: string): Message | undefined;
+  had(messageId?: string): boolean | null; // had the chat read this message when it asked? null: not known
   waits: string[];
 }
 
@@ -59,23 +62,30 @@ export function aboutRequest(asked: Asked): { about: RequestAbout; more: Promise
   const words = { why: whyOf(a), order: orderOf(a), waits: a.waits };
   const look = (): RequestAbout => {
     const { facts, tellsAll, folders } = requestFacts(a.tool, a.input, ground);
-    return { ...placeOf(folders, commandIn(a.tool, a.input) === null ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
+    return { ...placeOf(folders, commandIn(a.tool, a.input) === null && !strays(a) ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
   };
   const about = look();
   return { about, more: disk.asks() ? disk.answer().then(look) : null };
 }
 
-// The folder the request runs in, where that is certain: a shell of a chat stays where an earlier command went.
-function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks): string | null {
+// A subagent of agy can have a copy of the workspace, which only a folder in the request would tell.
+const strays = ({ gemini, tool, input, call }: Asked): boolean => gemini && !!call.byAgent && !call.cwd && !folderIn(tool, input);
+
+// The folder the request runs in, where that is certain: a shell of Claude stays where an earlier command went.
+function folderNow(asked: Asked, disk: Looks): string | null {
+  const { chat, tool, input, call, events, home } = asked;
   const said = call.cwd ?? folderIn(tool, input);
   if (said) return path.resolve(chat.cwd, said);
+  if (strays(asked)) return null;
+  if (startsAnew(tool)) return chat.cwd;
   if (events.length >= EVENTS_READ) return null;
   let at: string | null = chat.cwd;
   const own = disk.real(chat.cwd);
   const last = events.findLastIndex((e) => e.item.type === 'tool_call'); // most often this request itself
   const ran = new Set(events.flatMap(({ item }) => (item.type === 'tool_result' && item.ok ? [item.callId] : [])));
+  const never = neverRan(events);
   events.forEach(({ item }, n) => {
-    if (item.type !== 'tool_call' || item.subagentOf) return;
+    if (item.type !== 'tool_call' || item.subagentOf || startsAnew(item.name) || never.has(item.callId)) return;
     const command = commandIn(item.name, item.input);
     if (!command || !MOVES.test(command.replace(QUOTES, '')) || (n === last && command === commandIn(tool, input))) return;
     if (disk.late()) return void (at = null);
@@ -86,10 +96,40 @@ function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks
   return at;
 }
 
+// The calls that did not begin: refused, or their turn ended while the user was still asked. A request names no call: where two that
+// have not ended are alike, the app does not know whose it is.
+function neverRan(events: TranscriptEvent[]): Set<string> {
+  const never = new Set<string>();
+  const open = new Map<string, string>(); // calls without a result, and what they are
+  const asked = new Map<string, string>(); // requests without an answer, and for what
+  const like = (name: string, input: unknown) => JSON.stringify([name, input]);
+  const add = (what: string | undefined) => {
+    const calls = [...open].filter(([, is]) => is === what);
+    if (calls.length === 1) never.add(calls[0]![0]);
+  };
+  for (const { item } of events) {
+    if (item.type === 'tool_call') open.set(item.callId, like(item.name, item.input));
+    else if (item.type === 'permission_request') asked.set(item.requestId, like(item.tool, item.input));
+    else if (item.type === 'permission_closed') {
+      if (item.allow === false) add(asked.get(item.requestId));
+      asked.delete(item.requestId);
+    } else if (item.type === 'tool_result') {
+      open.delete(item.callId);
+      if (item.ok) never.delete(item.callId);
+      else if (neverBegan(item.text)) never.add(item.callId);
+    } else if (item.type === 'turn_end') {
+      for (const what of asked.values()) add(what);
+      open.clear();
+      asked.clear();
+    }
+  }
+  return never;
+}
+
 // Where it runs. Only one folder, when that is certain; else where it starts, and that it goes on somewhere else.
 function placeOf(folders: (string | null)[], start: string | null, a: Asked, disk: Looks): Pick<RequestAbout, 'place' | 'folder' | 'branch'> {
   const [first, ...rest] = !folders.length ? [start] : folders[0] === null && start !== null ? [start, ...folders] : folders;
-  if (!first) return { place: NO_PLACE, folder: a.chat.cwd, branch: null };
+  if (!first) return { place: strays(a) ? NO_PLACE_OF_AGENT : NO_PLACE, folder: a.chat.cwd, branch: null };
   const name = nameOf(first, a, disk);
   if (!rest.length) return { place: name, folder: first, branch: disk.checkout(first)?.branch ?? null };
   const on = rest.includes(null) ? 'the app cannot tell in which folder it goes on' : rest.length > 1 ? 'goes on in other folders' : `goes on in ${nameOf(rest[0]!, a, disk)}`;
@@ -127,15 +167,18 @@ function whyOf({ input, tool, call, events }: Asked): RequestAbout['why'] {
   return text ? { text, from: 'text' } : null;
 }
 
-// An agent of the chat may do something else than what the chat was asked last.
-function orderOf({ call, events, message }: Asked): RequestAbout['order'] {
+// An agent of the chat may do something else than what the chat was asked last. An order that still waits behind the request is not
+// what it is for; where the app does not know whether the chat has read one, it names none.
+function orderOf({ call, events, message, had }: Asked): RequestAbout['order'] {
   if (call.byAgent) return null;
   for (const { item } of events.toReversed()) {
     if (item.type !== 'user_text' || item.from === 'app') continue;
     const m = item.messageId ? message(item.messageId) : undefined;
     if (m ? ['answer', 'note', 'interrupt'].includes(m.kind) : item.from !== 'user') continue;
     const text = oneLine(m?.summary || (m?.text ?? item.text));
-    if (text) return { from: item.from, text };
+    const read = !!text && had(item.messageId);
+    if (read === null) return null;
+    if (read) return { from: item.from, text };
   }
   return null;
 }

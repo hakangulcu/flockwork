@@ -1,4 +1,4 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested, brakes, night, slept or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
 import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
@@ -6,7 +6,7 @@ import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -76,6 +76,19 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     quiet();
     chat('h-old', 'What happens to the number of a deleted order', { accountId: 'acc-personal', lookedAt: ago(100) }, [you(130, 'What happens to the number of a deleted order?'), says(128, 'It is never used again.'), end(128)]);
     return make(90);
+  }
+
+  // One works. Four are at a limit: one of them only with its model, one in a task where another chat has answered already. One gives no sign: once he has looked at that, it waits for him no more.
+  if (day === 'held') {
+    quiet();
+    chat('h-rules', 'Read the invoice rules and say what is missing', { accountId: 'acc-personal', ...doing('Reading rules.md') }, [you(24, 'Read the invoice rules and say what is missing.'), says(2, '11 of the 14 rules are covered. I am looking at the last three now.')]);
+    chat('h-table', 'Compare the old and the new price table', { state: 'account_limit', limitResetsAt: ago(-95) }, [you(70, 'Compare the old and the new price table.'), says(38, 'The first two columns are the same.')]);
+    chat('h-photos', 'Move the photo upload to the new API', { projectId: 'p-recipes', accountId: 'acc-gemini', state: 'account_limit', limitResetsAt: null }, [you(33, 'Move the photo upload to the new API.'), says(12, 'The client is changed, 41 tests pass. The server side is next.')]);
+    chat('h-browser', 'Run the shop in three browsers', { ...doing('Running npm run test:browser', 14), quietSince: ago(14) }, [you(31, 'Run all pages of the shop in three browsers.'), says(15, 'Two browsers are through. The third one starts now.')]);
+    chat('h-names', 'Shorter names for the filters', { model: 'haiku-5.5', accountId: 'acc-personal', state: 'account_limit', limitModel: 'haiku', limitResetsAt: ago(-180) }, [you(28, 'Find shorter names for the filters.'), says(26, 'I read the names that stand there now.')]);
+    chat('h-code', 'Voucher coder', { taskId: 't-voucher', isCoder: true, accountId: 'acc-gemini', state: 'account_limit', limitResetsAt: null }, [you(44, 'Let customers pay with a voucher.'), says(21, 'The field is there. The check of the code is next.')]);
+    chat('h-reader', 'Voucher reader', { taskId: 't-voucher' }, [you(43, 'Read how the old shop checked its vouchers.'), says(18, 'The old shop let a voucher count twice when two orders came at once.'), end(18)]);
+    return make(57, [task('t-voucher', 'Vouchers', 'h-code')]);
   }
 
   // A chat found a fault that it may not mend itself: all that waits is his Start.

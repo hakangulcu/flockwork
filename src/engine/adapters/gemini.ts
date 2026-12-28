@@ -19,7 +19,8 @@
 //   read at the next model step, also while a command runs, which is not killed. The first request then ends at once with
 //   stopReason end_turn and the turn goes on under the newest one, so a turn is over when its last open prompt ends. The
 //   usage of each response counts what its part of the turn used. sendNow() works this way, except for slash commands and
-//   while a permission request waits: those go when the turn ends and when the request is answered.
+//   while a permission request waits: those go when the turn ends and when the request is answered. agy 1.6.4 refuses a prompt
+//   until it has left the question: that one goes again (AcpChat.goesAgain).
 // - While a command runs agy sends nothing, however long it takes (a 97 s sleep: no update after the first seconds).
 // - session/cancel ends every open prompt at once (stopReason cancelled) and the running command with it; the call's
 //   "failed" update can come just after. The session takes the next prompt as usual.
@@ -363,8 +364,12 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
     steer: 'prompt', // checked live, see above
     isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
+    // The words of agy 1.6.4; no code was seen with them. It refuses every prompt until it has left a question, a few milliseconds
+    // after the answer, and until a cancelled prompt has ended.
+    notTaken: (error) => /Can't add this prompt to session .*: the running prompt is (?:waiting for a permission or question answer|being cancelled)/.test(error),
     limitModel: ownLimitOf,
     mcpTool: (name, input) => (name === 'call_mcp_tool' && typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
+    byAgent: (id) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:/.test(id), // agy 1.6.4: "<the subagent's session>:call_…"
     exitCode: exitCodeOf,
     limits: { command: 'usage', read: parseAgyUsage },
     opened(answer) {
@@ -421,6 +426,14 @@ class AgyAgents implements AcpAside {
     this.invoked.delete(callId);
     this.agents.started(this.sessionId, invoked, text, ok);
     this.agents.look();
+  }
+
+  denied(callId: string): void {
+    this.agents.denied(callId.split(':')[0]!); // "<the subagent's session>:call_…"; a call of the chat itself names none
+  }
+
+  turnEnded(): void {
+    this.agents.release(this.sessionId);
   }
 
   // While its subagents work, or one is still to be found: a few times a second. Later one of them can be woken.
