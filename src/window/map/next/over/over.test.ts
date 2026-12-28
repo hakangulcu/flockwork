@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { APP_QUIT } from '../../../../shared/cuts';
 import type { Chat, Task, TranscriptItem } from '../../../../shared/protocol';
-import { countOf } from '../../../counts';
+import { countOf, waitsForHim } from '../../../counts';
 import { stateDay, type StateDay } from '../../../demo/map-states';
 import { Model } from '../../../model';
 import { wantsTerminal } from '../../../state/opened';
@@ -131,6 +131,9 @@ it('a silent chat keeps Stop and says only what it did last, a failed one says b
   expect(over('u')).toMatchObject({ tone: 'failed', beside: 'keeps its work, waits for you', notes: [] });
   press(over('u'), 'Restart');
   expect(did.mock.calls).toEqual([['onStop', 's'], ['onRestart', 'u']]);
+  // He has looked at it: no number counts it, so no card says that it waits.
+  const seen = { ...actsOf(day).acts, model: new Model(day.app, day.transcripts, new Set(), NOW, {}, false, ['u crashed']) };
+  expect([waitsForHim(seen.model, seen.model.chat('u')!), overOf(seen, seen.model.chat('u')!)!.beside]).toEqual([false, 'keeps its work']);
 });
 
 it('what he answered goes once another question stands there, or the chat waits for something else', () => {

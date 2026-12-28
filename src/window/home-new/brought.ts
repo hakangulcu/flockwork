@@ -466,11 +466,30 @@ export function started(places: { keys: string[]; main: string }, task: string, 
   return { keys, main: places.main === task ? (by ?? keys[0] ?? '') : places.main };
 }
 
+// What he opened from Home while he is there: it keeps its place, though it waits for him no more.
+export interface Look {
+  lastAt: number; // of its piece then: once something went on in it, it is as any other
+  asked: ReadonlySet<string>; // who waited then
+  row: { w: Waiting; above: readonly string[] } | null; // it had no card, but this line, above those of these
+}
+export type LookedAt = ReadonlyMap<string, Look>;
+const NONE: LookedAt = new Map();
+const lookOf = (p: Piece, looked: LookedAt): Look | null => {
+  const look = p.is === 'waits' || p.is === 'works' ? undefined : looked.get(p.key);
+  return look?.lastAt === p.lastAt ? look : null;
+};
+
+// Whether a press on Home can answer it. Else a press opens the chat, and no other card gives its place for that.
+export const answersHere = (w: Waiting): boolean => !w.card || !!(w.card.pending || w.card.ask || w.card.trust || w.card.can || w.card.move || w.card.screen);
+
 // Who takes the middle: the first who waits, once the one there is done; or the one there itself, when it begins to wait. One that
-// still works keeps its place, and so does one that is open. null: all stays. The done one goes to the results.
-export function takesMiddle(pieces: readonly Piece[], places: { keys: string[]; main: string }, open: string | null): { p: Piece; w: Waiting; keys: string[] } | null {
+// still works keeps its place, and so does one that is open, and one that is done only because he looked at it, until somebody new
+// asks. null: all stays. The done one goes to the results.
+export function takesMiddle(pieces: readonly Piece[], places: { keys: string[]; main: string }, open: string | null, looked: LookedAt = NONE): { p: Piece; w: Waiting; keys: string[] } | null {
   const at = pieces.find((p) => p.key === places.main);
   if (at?.is === 'works') return null;
+  const seen = at && lookOf(at, looked);
+  if (seen && !pieces.some((x) => x.waits.some((w) => !seen.asked.has(w.key)))) return null;
   const p = at?.is === 'waits' ? at : inTurn(pieces)[0];
   const w = p?.is === 'waits' ? shownOf(p, open) : undefined;
   if (!p || !w || (p === at && w.key === open)) return null;
@@ -488,7 +507,7 @@ const SEEN = 8; // results that he knows, from the last seven days
 export const SEEN_FOR = 7 * DAY;
 
 export interface Beside {
-  also: { p: Piece; w: Waiting }[]; // who waits and has no card, or waits for more than his card shows
+  also: { p: Piece; w: Waiting; seen?: boolean }[]; // who waits and has no card, or waits for more than his card shows. seen: he looked, and it waits no more
   out: Out[]; // pieces that failed, results, agents that failed, and those that he has seen
   work: Piece[]; // who works and has no card
   limit: Piece[]; // who goes on by itself or in Settings
@@ -497,10 +516,18 @@ export interface Beside {
 }
 
 // What stands at the right of the cards. A piece whose work ends while it has a card says so there.
-export function besides(pieces: readonly Piece[], cards: readonly string[], open: string | null, now: number): Beside {
+export function besides(pieces: readonly Piece[], cards: readonly string[], open: string | null, now: number, looked: LookedAt = NONE): Beside {
   const carded = new Set(cards);
-  const alone = pieces.filter((p) => !carded.has(p.key));
-  const also = pieces.flatMap((p) => p.waits.filter((w) => !carded.has(p.key) || w !== shownOf(p, open)).map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
+  const rowOf = (p: Piece) => (carded.has(p.key) ? null : lookOf(p, looked)?.row);
+  const alone = pieces.filter((p) => !carded.has(p.key) && !rowOf(p));
+  const waits = pieces.flatMap((p) => p.waits.filter((w) => !carded.has(p.key) || w !== shownOf(p, open)).map((w) => ({ p, w })));
+  const also: Beside['also'] = waits.sort((a, b) => a.w.turn - b.w.turn);
+  for (const p of pieces) {
+    const row = rowOf(p);
+    if (!row) continue;
+    const at = also.findIndex((x) => row.above.includes(x.w.key));
+    also.splice(at < 0 ? also.length : at, 0, { p, w: row.w, seen: true });
+  }
   const ends = alone.flatMap((p) => (p.out && !p.out.asks && !p.out.waits ? [p.out] : []));
   const seen = ends.filter((x) => !x.isNew && now - Date.parse(x.at) < SEEN_FOR).sort(newest).slice(0, SEEN);
   const told = [...pieces.flatMap((p) => p.inside.filter((x) => !x.asks)), ...ends.filter((x) => x.isNew)];

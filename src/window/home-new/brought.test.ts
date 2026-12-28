@@ -9,7 +9,7 @@ import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, around, besides, fitting, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
+import { answered, answersHere, around, besides, fitting, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
 import { mergeAsks } from '../home';
@@ -223,6 +223,44 @@ describe('where each stands', () => {
     expect(next(ended, ['h-rules', 'h-units'], 'h-units', units!)).toBeNull();
     expect(next(ended, ['h-rules', 'h-units'], 'h-units', null)).toEqual(['h-units', units, 'h-rules', 'h-units']); // it began to wait itself
     expect(next(pieces(day('calm').s), ['h-old'], 'h-old', null)).toBeNull();
+  });
+
+  // The quit cut off h-rules, which has a card or a line, and h-photos behind it.
+  const cutOff = (s: ClientState, id: string, seen = false) => change(s, id, { state: seen ? 'idle' : 'finished_unread', unread: !seen, step: null, agents: undefined, needs: undefined }, { cutAt: ago(3) });
+  const noted = (s: ClientState, id: string) => reduce(s, { type: 'transcript', event: { chatId: id, seq: 99, at: ago(3), item: { type: 'note', text: APP_QUIT } } });
+
+  it('opens in place only what a press on Home can answer: who was cut off, or ended with a question, opens at the right, and no card gives its place for it', () => {
+    let { s } = day('asks');
+    s = cutOff(noted(s, 'h-rules'), 'h-rules');
+    s = change(s, 'h-photos', { state: 'idle', step: null, needs: [{ id: 'n', what: 'Which berth does the grey boat get?', at: ago(2), mergeOf: null }] });
+    const here = Object.fromEntries(pieces(s).filter((p) => p.is === 'waits').map((p) => [p.key, answersHere(p.waits[0]!)]));
+    expect(here).toEqual({ 't:t-pdf': true, 'h-returns': true, 'h-slow': true, 'h-units': false, 'h-rules': false, 'h-photos': false });
+    expect(answersHere(piece(pieces(day('suggested').s), 't:t-parcel').waits[0]!)).toBe(true);
+  });
+
+  it('who was cut off keeps its place and its line once he has looked at it, until something goes on in it or somebody new asks', () => {
+    const before = cutOff(cutOff(noted(noted(day('work').s, 'h-rules'), 'h-photos'), 'h-rules'), 'h-photos');
+    const list = pieces(before);
+    const [rules, photos] = ['h-rules', 'h-photos'].map((key) => piece(list, key).waits[0]!);
+    const asked = new Set(list.flatMap((p) => p.waits.map((w) => w.key)));
+    const look = (key: string, row: { w: Waiting; above: string[] } | null = null) => new Map([[key, { lastAt: piece(list, key).lastAt, asked, row }]]);
+
+    const seen = cutOff(before, 'h-rules', true);
+    const middle = (s: ClientState, looked = look('h-rules')) => takesMiddle(pieces(s), { keys: ['h-rules'], main: 'h-rules' }, rules!.key, looked)?.p.key;
+    expect([middle(seen, new Map()), middle(seen)]).toEqual(['h-photos', undefined]);
+    expect(middle(change(seen, 'h-lead', { screenWaits: 'Do you trust this folder?' }))).toBe('h-lead');
+    expect(middle(change(seen, 'h-rules', { lastTurnAt: ago(0) }))).toBe('h-photos');
+
+    const lines = (s: ClientState, looked = new Map()) => {
+      const { also, out } = besides(pieces(s), [], null, NOW, looked);
+      return [also.map((x) => [x.w.key, !!x.seen]), out.some((x) => x.text.startsWith('Cut off'))];
+    };
+    const order = lines(before)[0] as [string, boolean][];
+    expect(order.map(([key]) => key).sort()).toEqual([photos!.key, rules!.key].sort());
+    const first = order[0]![0].split(':')[0]!;
+    const looked = look(first, { w: piece(list, first).waits[0]!, above: [order[1]![0]] });
+    expect(lines(cutOff(before, first, true))).toEqual([[order[1]], true]);
+    expect(lines(cutOff(before, first, true), looked)).toEqual([[[order[0]![0], true], order[1]], false]);
   });
 
   it('tells what failed first, and what ends on a card there, not twice', () => {
