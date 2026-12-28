@@ -1039,15 +1039,17 @@ it('a permission that opens while the app types an image is not answered by that
   expect(prompts()).toEqual(['SOON rm x', '[Image #1] look']);
 });
 
-it('a permission that opens around the Enter of the app is not answered by it, and the message goes in once', async () => {
-  await begin(['A'], { slowKeys: 300, asksAfter: 100 });
+// asksAfter: with 500 a hook of the user's own is slow, so that the app hears of the question a second after it let the tool go.
+it.each([100, 500])('a permission that opens around the Enter of the app is not answered by it, and the message goes in once (asksAfter %i)', async (asksAfter) => {
+  await begin(['A'], { slowKeys: 300, asksAfter });
   await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' });
   await h.waitFor(() => records().filter((r) => r.kind === 'ready').length === 2, 'started again');
   const tools = () => records().filter((r) => r.kind === 'tool').length;
+  const pressed = () => records().filter((r) => r.kind === 'answer');
   const refuses = async () => {
-    await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+    await h.waitFor(() => h.chat('A').state === 'needs_permission' || pressed().length > 0, 'the question');
     await new Promise((r) => setTimeout(r, 800));
-    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    expect(pressed()).toEqual([]);
     expect(h.chat('A').state).toBe('needs_permission');
     const { requestId } = (await items()).flatMap(({ item }) => (item.type === 'permission_request' ? [item] : [])).at(-1)!;
     await h.cmd({ type: 'answer_permission', chatId: h.chat('A').id, requestId, allow: false });

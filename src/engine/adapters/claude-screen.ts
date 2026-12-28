@@ -60,6 +60,10 @@ const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and
 const STOP_HOOKS_MS = 10 * 60_000; // no Stop hook of the user's own holds the end of a turn longer than this
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
+// Where the CLI asks, a message waits this long for a tool that has neither asked nor ended. What is still open: a hook of the
+// user's that takes longer than this, and in Auto one that takes longer than ASK_MS.
+const SLOW_ASK_MS = 5_000;
+const ASKS_NOTHING = ['auto', 'bypassPermissions']; // the CLI's modes that are Auto in the app
 const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const ODD_RESULT_MAX = 4_000; // signs of a subagent's result in a shape that the app does not know
@@ -160,6 +164,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly starts = new Set<HookCall>(); // of agents that the user is asked about first
   private readonly refused = new Map<string, string>(); // agents of a workflow that run all the same, and why they may do nothing
   private toolAt = 0; // when the last one was let go
+  private readonly unasked = new Map<HookCall, number>(); // let go at this time, and has neither asked nor ended since
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly agents = new ClaudeAgents((item) => this.item(item));
   private background = 0; // tasks that run on after the turn
@@ -390,7 +395,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.requests.size || this.ending || this.justTyped()) return '';
     if (this.status() !== 'waiting') {
       this.limitMenu = null;
-      return ['command', 'unknown'].includes(this.line.state) ? HALF_TYPED : null;
+      if (['command', 'unknown'].includes(this.line.state)) return HALF_TYPED;
+      return this.mayAskLate() ? '' : null;
     }
     if (this.limitMenu === null) return this.account?.mine ? '' : MENU_OPEN;
     if (Date.now() >= this.limitMenu) {
@@ -436,11 +442,29 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const answer = this.tools.get(call);
     if (!this.tools.delete(call)) return;
     this.toolAt = Date.now();
+    if (answer?.hookSpecificOutput.permissionDecision !== 'deny') this.unasked.set(call, this.toolAt);
     call.reply(answer);
   }
 
   private mayAsk(): boolean {
     return Date.now() - this.toolAt < ASK_MS;
+  }
+
+  // The same where a hook of the user's own holds the question back. Neither his keys nor another tool wait for this one.
+  private mayAskLate(): boolean {
+    const auto = this.shown.mode === 'auto' && (this.mode === null || ASKS_NOTHING.includes(this.mode));
+    return !auto && [...this.unasked.values()].some((at) => Date.now() - at < SLOW_ASK_MS);
+  }
+
+  // The request names no call, and a hook of the user's can have changed the input: in doubt all of them wait on.
+  private hasAsked(body: Json): void {
+    const alike = [...this.unasked.keys()].filter((c) => c.body.tool_name === body.tool_name && agentOf(c.body) === agentOf(body));
+    const call = alike.find((c) => JSON.stringify(c.body.tool_input) === JSON.stringify(body.tool_input)) ?? (alike.length === 1 ? alike[0] : undefined);
+    if (call) this.unasked.delete(call);
+  }
+
+  private haveEnded(which: (body: Json, at: number) => boolean): void {
+    for (const [call, at] of [...this.unasked]) if (which(call.body, at)) this.unasked.delete(call);
   }
 
   // From here until the CLI has the message no permission may open: the Enter would allow it. So a tool that has just been
@@ -453,15 +477,15 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.touched = false;
     const gone = () => this.exited || !this.outbox.includes(out);
     while (!gone() && !this.asks() && this.mayAsk()) await new Promise((r) => setTimeout(r, 20));
-    if (!gone() && this.asks()) {
+    if (!gone() && (this.asks() || this.mayAskLate())) {
       out.typed = false; // nothing is written yet
       this.releaseKeys();
       return this.pump();
     }
     // A question that opens meanwhile would take the text and its Enter for the answer. What is in the line stays, under it.
     const answered = async () => {
-      while (!gone() && (this.asks() || this.mayAsk())) {
-        if (this.asks()) this.releaseKeys(); // the user answers it
+      while (!gone() && (this.asks() || this.mayAsk() || this.mayAskLate())) {
+        if (this.asks() || this.mayAskLate()) this.releaseKeys(); // the user answers it, or types on
         else this.held ??= '';
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -482,6 +506,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       // The user typed next to the image: it goes again, whole, once the line is empty.
       out.stuck = this.line.appText = true;
       this.setWaits(NOT_TAKEN);
+      this.releaseKeys();
       return this.pump();
     }
     this.held ??= '';
@@ -623,6 +648,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         return;
       case 'PostToolUse':
       case 'PostToolUseFailure':
+        this.haveEnded((b) => b.tool_use_id === body.tool_use_id);
         this.answeredThere(body);
         if (startsAgent) this.agents.returned(callId, body.tool_response);
         if (!main) this.agents.report(String(body.agent_id), () => ({ type: 'tool_result', callId, ok: event === 'PostToolUse', text: responseText(body.error ?? body.tool_response) }));
@@ -639,8 +665,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         return true;
       case 'SubagentStop':
         this.closeRequests((r) => r.agent === String(body.agent_id));
+        this.haveEnded((b) => agentOf(b) === agentOf(body));
         return this.agents.stopped(body);
       case 'Stop':
+        this.haveEnded((b) => !b.agent_id); // here, not in cliDone: a tool of the next turn may be let go before that
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
         this.agents.promptEnded(Array.isArray(body.background_tasks) ? body.background_tasks.map((t: Json) => String(t?.id)) : null);
         if (Array.isArray(body.background_tasks) && !this.background) this.emit({ type: 'agents_rest' });
@@ -649,6 +677,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         if (Array.isArray(body.background_tasks)) this.planned = Array.isArray(body.session_crons) ? body.session_crons.length : 'unsaid';
         return;
       case 'StopFailure': {
+        this.haveEnded((b) => !b.agent_id);
         this.agents.promptEnded(null);
         const error = String(body.last_assistant_message || body.error || 'The turn ended with an error.');
         return this.ends('', error, body.error === 'rate_limit' && !isClaudeThrottle(error));
@@ -806,7 +835,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (typeof now.model === 'string' && !this.mayPlan) this.shown.model = now.model;
     if (typeof now.effort === 'string') this.shown.effort = now.effort;
     if (typeof now.mode === 'string' && this.modeCounts(now.mode)) {
-      const mode: PermissionMode = ['auto', 'bypassPermissions'].includes(now.mode)
+      const mode: PermissionMode = ASKS_NOTHING.includes(now.mode)
         ? 'auto'
         : now.mode === 'acceptEdits'
           ? 'accept_edits'
@@ -893,6 +922,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const tool = String(call.body.tool_name);
     const input = (call.body.tool_input ?? {}) as Json;
     this.requests.set(requestId, { call, tool, input, agent: agentOf(call.body), at: Date.now(), shown: false });
+    this.hasAsked(call.body);
     this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
@@ -1015,11 +1045,15 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (m.type !== 'user') return;
     const content = m.message?.content;
     const text = textOf(content);
-    if (isStop(m)) return this.stopped();
+    if (isStop(m)) {
+      this.haveEnded((b, at) => !b.agent_id && at <= Date.parse(m.timestamp)); // what waited in the CLI may use tools already
+      return this.stopped();
+    }
     const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
     for (const block of results) {
       const edit = this.edits.get(String(block.tool_use_id));
       this.edits.delete(String(block.tool_use_id));
+      this.haveEnded((b) => b.tool_use_id === block.tool_use_id); // no hook tells of one that was refused by a rule or a hook of the user's
       // toolUseResult describes the message's one result.
       this.item(toolResult(block, edit, results.length === 1 ? m.toolUseResult : undefined, this.options.saveImage));
     }
