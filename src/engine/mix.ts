@@ -138,7 +138,7 @@ export interface MixDeps {
   // Lets git work there; throws where the user does not trust the project. inRepo: while no look at the remotes goes on.
   trusted<T>(project: Project, run: () => Promise<T>): Promise<T>;
   inRepo<T>(project: Project, run: () => Promise<T>): Promise<T>;
-  remember(projectId: Id, pid: number | undefined, runs: () => boolean): void; // the number of the product, for an engine that comes after this one
+  remember(projectId: Id, pid: number | undefined, runs: () => boolean): void; // the number of the product or the setup, for an engine that comes after this one
   forget(pid: number | undefined): void;
   emit(mix: MixState): void;
   gone(projectId: Id): void; // no state of it is left
@@ -245,9 +245,10 @@ export class Mixes {
     return inside(path.resolve(file), root) || inside(real(file), real(root));
   }
 
-  // An engine that died left the product of this project running: nothing starts there before it is gone.
+  // An engine that died left the product or the setup of this project running: nothing is done in the folder before it is gone.
   left(projectId: Id, gone: Promise<unknown>): void {
-    this.runs.left(projectId, gone);
+    const mix = this.mixes.get(projectId);
+    if (mix) void this.next(mix, () => gone).catch((err: unknown) => this.log('ending what still ran in the Switches folder', err));
   }
 
   does(project: Project, cmd: MixCommand): Promise<MixState | { text: string }> {
@@ -929,10 +930,12 @@ export class Mixes {
     const run = runSetup(command, folder.path);
     const setup = { run, key, over: Promise.resolve(), ended: false };
     mix.setup = setup;
+    this.deps.remember(project.id, run.pid, () => mix.setup === setup);
     this.changed(mix);
     setup.over = Promise.all([run.done, run.gone]).then(
       ([{ ok, text }]) => {
         mix.setup = null;
+        this.deps.forget(run.pid);
         if (ok) folder.setupKey = key;
         mix.state.setup = { command, is: ok ? 'done' : 'failed', at: this.deps.now(), text: stripVTControlCharacters(text) };
         this.changed(mix);
