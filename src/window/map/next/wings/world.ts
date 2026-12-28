@@ -2,11 +2,13 @@
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { IN_CLAUDE_APP, STILL_READING, isCutOff, stepText } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
-import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
+import { usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
-import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
+import { staysCutOff } from '../../../../shared/cuts';
+import { askedAt, waitsSince } from '../../../waitsSince';
+import { FAILED, SILENT, canceledThere, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
@@ -118,10 +120,13 @@ export function stateOf(m: Model, c: Chat): ChatState {
   if (c.works) return { k: 'works', text: startsNow(c.now) ? 'Starting' : 'At work' };
   if (c.now.asksTrust) return { k: 'rests', text: 'Waits' };
   if (c.restarted !== null) return { k: 'rests', text: `Restarted ${when(m, c.restarted)}` };
+  const canceled = time(canceledThere(c.now));
+  if (canceled !== null) return { k: 'rests', text: `Stopped ${when(m, canceled)}` };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };
   }
+  if (staysCutOff(c.now)) return { k: 'rests', text: 'Cut off' };
   if (c.now.state !== 'stopped') return { k: 'rests', text: c.now.lastTurnAt || c.says.length ? `Finished ${when(m, c.last)}` : 'New' };
   const at = time(c.now.stoppedAt); // only he stops a chat so
   return at === null ? { k: 'rests', text: `Stopped ${when(m, c.last)}` } : { k: 'rests', text: `Stopped by you ${when(m, at)}`, short: `Stopped ${when(m, at)}` };
@@ -142,29 +147,11 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
   return out;
 }
 
-// Since when a chat waits for an answer: the oldest request that nobody answered.
-const oldest = new WeakMap<readonly TranscriptEvent[], number | null>();
-function askedAt(lines: readonly TranscriptEvent[] = []): number | null {
-  let at = oldest.get(lines);
-  if (at === undefined) {
-    const open = new Map<string, number>();
-    const own = new Set<string>(); // of the app itself: they outlive the turn
-    for (const { item, at: when } of lines) {
-      if (item.type === 'permission_request' || item.type === 'question') {
-        if (!open.has(item.requestId)) open.set(item.requestId, Date.parse(when));
-        if (item.type === 'permission_request' && OWN_REQUESTS.includes(item.tool)) own.add(item.requestId);
-      } else if (item.type === 'permission_closed' || item.type === 'question_answered') open.delete(item.requestId);
-      else if (item.type === 'turn_end') for (const id of open.keys()) if (!own.has(id) && !item.open?.includes(id)) open.delete(id);
-    }
-    oldest.set(lines, (at = open.size ? Math.min(...open.values()) : null));
-  }
-  return at;
-}
 // Since when it waits for him. A question on its own screen comes without a time: then it is when this window first saw it, kept by the
 // state in which the chat asked. After a reload that is now, so it never stands before one whose time is known.
 const firstSeen = new WeakMap<MapChat, number>();
-function waitsSince(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
-  const known = isCut ? time(lines?.findLast((e) => e.item.type === 'note')?.at) : (time(c.asksTrust?.since) ?? askedAt(lines) ?? time(c.needs?.[0]?.at ?? c.step?.since));
+function sinceOrSeen(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
+  const known = waitsSince(c, isCut, lines);
   if (known !== null) return known;
   const at = firstSeen.get(c) ?? firstSeen.get(before) ?? now;
   firstSeen.set(c, at);
@@ -261,7 +248,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const asked = c.asks !== null;
       c.cut = !offline && !asksHim(now1) && isCutOff(now1, transcripts[c.id]);
       c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? step ?? '') : null;
-      if (c.asks !== null) c.since = waitsSince(now1, before, c.cut, transcripts[c.id], now);
+      if (c.asks !== null) c.since = sinceOrSeen(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.byName) stand(m);
       c.works = !offline && atWork(now1);
@@ -791,15 +778,15 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
   const silent = silentOnes(m);
   const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));
   const crashed = m.chats.filter((c) => c.now.state === 'crashed').length;
-  const held = m.chats.filter((c) => c.now.state === 'account_limit');
+  const held = m.offline ? [] : m.chats.filter((c) => c.now.state === 'account_limit');
   const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
   const title = `${who} and ${plural(agents, 'agent')} at work`;
   return {
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} ${wantHim(1, asks[0].cut)}` } : null,
-    limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
-    failed: failedOnes(m).length + crashed,
+    limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} ${usedUp('')}`) : '',
+    failed: m.offline ? 0 : failedOnes(m).length + crashed, // not connected: nobody knows
     hush: hush[0] ? { id: hush[0].id, text: hush.length > 1 ? `${hush.length} chats silent` : `${short(hush[0])} silent for ${lasted(m.now - Date.parse(hush[0].now.quietSince!))}` } : null,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,
     rest: !asks.length && !crashed && !m.agents.some((a) => a.st === 'failed'), // also one of an earlier order: its card says so

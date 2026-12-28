@@ -2,7 +2,9 @@
 // from the engine and stands under it (Find.tsx). Nothing here answers a request: a chat that waits is only opened. Pure.
 import type { Chat, ChatAgent, Id, IsoTime } from '../../../shared/protocol';
 import { chatSays, nameOf } from '../../../shared/says';
-import { clock, isQuiet, isWorking, resetTime, type Model } from '../../model';
+import { waitsForHim } from '../../counts';
+import { listWords } from '../../listWords';
+import { clock, isWorking, resetTime, type Model } from '../../model';
 import { buildPaletteItems, type PaletteAction, type PaletteContext } from '../../palette';
 import { isSilent, lastSign, standsOf } from '../../side/around';
 import type { Thing } from '../../side/thing';
@@ -18,7 +20,7 @@ export interface Found {
   name: string;
   where: string; // its task and its project; of what the app does, what that is for
   vendor: Vendor;
-  is: 'waits' | 'failed' | 'silent' | 'works' | 'over' | null;
+  is: 'waits' | 'failed' | 'silent' | 'works' | 'over' | null; // silent, of a chat: also used up. Both are white
   needs?: boolean; // of a chat: it waits for him, or does not go on without him
   at: IsoTime | null; // its last sign
   weight: number; // of two that fit as well, the lighter one comes first
@@ -80,8 +82,9 @@ export function allOf(ctx: PaletteContext): Found[] {
     const name = nameOf(c);
     const [project, task] = [model.project(c.projectId)?.name ?? '', model.task(c.taskId)?.name ?? ''];
     const live = !left && !c.closedAt && model.live(c);
-    const needs = live && model.needsYou(c);
-    const is: Found['is'] = !live ? 'over' : c.state === 'crashed' || c.state === 'account_limit' || isQuiet(c) ? 'failed' : needs ? 'waits' : !model.offline && isWorking(c) ? 'works' : null;
+    const needs = live && waitsForHim(model, c);
+    const { sign, still } = listWords(model, c);
+    const is: Found['is'] = !live ? 'over' : sign === 'waiting' ? 'waits' : sign === 'crashed' ? 'failed' : still ? 'silent' : !model.offline && isWorking(c) ? 'works' : null;
     const at = signAt(c);
     const vendor: Vendor = 'provider' in a ? a.provider : null;
     all.push({
@@ -94,7 +97,7 @@ export function allOf(ctx: PaletteContext): Found[] {
       },
       ...(left ? { left: c.id } : { thing: { kind: 'chat', id: c.id } }),
       own: fold(name),
-      rest: fold(`${c.name} ${project} ${task} ${a.name} ${vendor ?? ''} chat ${live && model.standsIn(c) === 'terminals' ? 'in your terminals' : ''} ${needs ? 'waits needs you asks' : ''} ${is === 'failed' ? 'failed crashed limit' : is === 'works' ? 'at work working' : left || c.closedAt ? 'closed history' : ''}`),
+      rest: fold(`${c.name} ${project} ${task} ${a.name} ${vendor ?? ''} chat ${live && model.standsIn(c) === 'terminals' ? 'in your terminals' : ''} ${needs ? 'waits needs you asks' : ''} ${is === 'failed' ? 'failed crashed' : is === 'silent' ? 'silent used up limit' : is === 'works' ? 'at work working' : left || c.closedAt ? 'closed history' : ''}`),
     });
     if (left) return;
     for (const g of c.agents ?? []) agent(c, g, name, project, vendor);
@@ -119,7 +122,7 @@ export function allOf(ctx: PaletteContext): Found[] {
     const kind: Kind = x.kind === 'action' ? 'do' : x.kind;
     all.push({
       id: x.id, kind, name: x.label, where: x.sub, vendor: null, at: null, action: x.action, keys: x.shortcut,
-      is: x.needs ? 'waits' : x.dot === 'working' ? 'works' : null,
+      is: x.dot === 'crashed' ? 'failed' : x.needs ? 'waits' : x.dot === 'working' ? 'works' : null,
       weight: x.needs ? 0 : x.inView ? 1 : 2,
       says: () => x.sub,
       own: fold(x.label), rest: fold(`${x.sub} ${x.keywords}`),
@@ -162,7 +165,7 @@ export function find(all: readonly Found[], typed: string, whole: ReadonlySet<Gr
   if (!words.length) {
     const chats = all.filter((x) => x.kind === 'chat');
     const light = (of: Found[]) => of.sort((a, b) => a.weight - b.weight);
-    const lately = chats.filter((x) => !x.needs && (x.is === null || x.is === 'failed')).sort((a, b) => b.at!.localeCompare(a.at!));
+    const lately = chats.filter((x) => !x.needs && (x.is === null || x.is === 'failed' || x.is === 'silent')).sort((a, b) => b.at!.localeCompare(a.at!));
     return [group('waits', light(chats.filter((x) => x.needs)), 6), group('work', light(chats.filter((x) => !x.needs && x.is === 'works')), 6), group('lately', lately, 5), group('project', all.filter((x) => x.kind === 'project'), 9), group('do', all.filter((x) => x.kind === 'do'), Infinity)].filter((g) => g.rows.length);
   }
   const fits = all.flatMap((x) => {

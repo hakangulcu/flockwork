@@ -1,5 +1,6 @@
 // What stands in the small window, worked out from the same pieces of work and the same numbers as Home: who needs him, what is
 // finished, what is at work, and the rest of the week. One piece stands in one group only. Pure.
+import { staysCutOff } from '../../shared/cuts';
 import type { Chat, Id, Provider } from '../../shared/protocol';
 import { usedAccount } from '../../shared/protocol';
 import { FAILED, nameOf, SILENT } from '../../shared/says';
@@ -17,7 +18,7 @@ import type { Thing } from '../side/thing';
 export type Group = 'waits' | 'done' | 'work' | 'seen';
 export interface Row {
   key: string;
-  is: 'asks' | 'failed' | 'silent' | 'works' | Out['is']; // its dot, its tick, or nothing: it goes on by itself
+  is: 'asks' | 'failed' | 'silent' | 'works' | 'cut' | Out['is']; // its dot, its tick, or nothing: it goes on by itself
   isNew: boolean;
   over?: true; // it is not so any more, and stays only while he points into the window
   vendor: Provider | null;
@@ -140,7 +141,9 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const news = [p.out, ...p.inside].filter((x) => x.isNew);
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
-      const bad = shown.is === 'failed' ? FAILED : shown.is === 'stopped' ? 'Stopped' : '';
+      const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
+      const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
+      const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';
       const left = p.ready ? readyWord(p) : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
@@ -148,7 +151,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
         at: Date.parse(shown.at),
         todo: news.length > 0 || !!left,
         r: row(p, {
-          key: p.key, is: shown.is, isNew: news.length > 0, word, time: word && !single ? '' : when,
+          key: p.key, is, isNew: news.length > 0, word, time: word && !single ? '' : when,
           thing: p.ready ? { kind: 'task', id: p.ready.taskId } : asks && !news.length ? { kind: 'chat', id: asks } : shown.thing,
           marks: [...new Set(news.flatMap((x) => x.marks))],
           // The side of a task shows the one result of the task, not that of each of its chats.
@@ -216,12 +219,13 @@ export function headOf(s: Small, group: Exclude<Group, 'waits'>): Head | null {
   }
   // What failed or was stopped did not finish.
   const of = (is: Row['is']) => rows.filter((r) => r.is === is).length;
-  const [failed, stopped, news] = [of('failed'), of('stopped'), rows.filter((r) => r.isNew).length];
-  const well = n - failed - stopped;
+  const [failed, stopped, cut, news] = [of('failed'), of('stopped'), of('cut'), rows.filter((r) => r.isNew).length];
+  const well = n - failed - stopped - cut;
   const parts = [
-    ...(well || !(failed + stopped) ? [{ says: `${well} finished${group === 'seen' ? ' and seen' : ''}`, is: '' as const }] : []),
+    ...(well || !(failed + stopped + cut) ? [{ says: `${well} finished${group === 'seen' ? ' and seen' : ''}`, is: '' as const }] : []),
     ...(failed ? [{ says: `${failed} failed`, is: 'failed' as const }] : []),
     ...(stopped ? [{ says: `${stopped} stopped`, is: '' as const }] : []),
+    ...(cut ? [{ says: `${cut} cut off`, is: '' as const }] : []),
   ];
   return { says: parts[0]!.says, more: [...parts.slice(1), ...(news ? [{ says: n === 1 ? 'new' : news === n ? 'all new' : `${news} new`, is: 'new' as const }] : [])] };
 }

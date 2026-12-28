@@ -28,8 +28,9 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   ['a question', { state: 'asked_you' }, [1, 0, 0]],
   ['behind another chat that asks whether the project is trusted', { state: 'working', asksTrust: { since: '2026-12-22T14:00:00Z', first: false } }, [0, 0, 0]],
   ['crashed', { state: 'crashed' }, [1, 0, 0]],
-  ['no sign for long', { state: 'working', quietSince: '2026-12-22T14:00:00Z' }, [1, 0, 0]],
-  ['at its limit', { state: 'account_limit' }, [0, 0, 0]],
+  ['no sign for long', { state: 'working', quietSince: '2026-12-22T14:00:00Z' }, [0, 0, 0]],
+  ['used up, and nobody knows until when', { state: 'account_limit' }, [0, 0, 0]],
+  ['used up, and it asks', { state: 'account_limit', needs: [{ id: 'n', what: 'Turn on the VPN', at: '2026-12-22T14:00:00Z', mergeOf: null }] }, [1, 0, 0]],
 ])('%s', (_, over, counted) => {
   const model = new Model({ ...app, chats: [plain(over)] }, {});
   const c = countOf(model);
@@ -37,10 +38,17 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }); // not connected
 });
 
-it('one without a sign that he has looked at needs him no more, and is not counted as at work: nobody knows whether it is', () => {
-  const c = plain({ state: 'working', quietSince: '2026-12-22T14:00:00Z' });
-  const { waits, chats } = countOf(new Model({ ...app, chats: [c] }, {}, new Set(), Date.now(), undefined, false, [troubleOf(c)!]));
-  expect([waits.length, chats]).toEqual([0, 0]);
+it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he has looked', () => {
+  const failed = plain({ id: 'f', state: 'crashed' });
+  const at = (chats: Chat[], seen: string[] = []) => {
+    const model = new Model({ ...app, tasks: [], chats }, {}, new Set(), Date.now(), undefined, false, seen);
+    const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs: countOf(model).waits.length, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null }));
+    const [tab] = tabsOf(model, [model.project(failed.projectId)!]);
+    return [tab!.is, tab!.needs, !!tab!.calm, /class="need"[^>]*data-calm/.test(bar)];
+  };
+  expect(at([failed])).toEqual(['crashed', 1, true, true]);
+  expect(at([failed, plain({ id: 'q', state: 'asked_you' })])).toEqual(['waiting', 2, false, false]);
+  expect(at([failed], [troubleOf(failed)!])).toEqual(['crashed', 0, false, false]); // the sign stays, without a number
 });
 
 it('says them in one way', () => {
@@ -87,6 +95,8 @@ it('the head of a map counts a chat that failed once: it failed, it does not wai
   sync(m, { app: { ...app, chats }, transcripts: {}, project: chats[0]!.projectId }, Date.now());
   const head = topOf(m, countOf(new Model({ ...app, chats }, {})));
   expect([head.asks?.text, head.failed]).toEqual(['2 chats wait for you', 1]);
+  sync(m, { app: { ...app, chats: [...chats, plain({ id: 'd', state: 'account_limit' })] }, transcripts: {}, project: chats[0]!.projectId, offline: true }, Date.now());
+  expect(topOf(m)).toMatchObject({ asks: null, failed: 0, limits: '' }); // not connected: nobody knows
 });
 
 it('the head of a map leaves the agents out where the side would cut it', () => {

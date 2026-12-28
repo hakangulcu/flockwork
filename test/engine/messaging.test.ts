@@ -14,7 +14,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { openDoor } from '../../src/engine/door.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
-import { cutByQuit } from '../../src/shared/cuts.js';
+import { cutByQuit, staysCutOff } from '../../src/shared/cuts.js';
 import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
 import { NOTES_END } from '../../src/shared/own-words.js';
 import { GIVE_WORK, GO_ON, MORE_AGENTS, RING_GO_ON, type Chat, type Message, type TranscriptEvent, type TranscriptItem } from '../../src/shared/protocol.js';
@@ -4530,6 +4530,26 @@ describe('after a restart', () => {
       const lines = await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 });
       expect([name, h.chat(name).state, cutByQuit(lines)]).toEqual([name, 'finished_unread', name !== 'Rests']);
     }
+    // Once he has opened them they are still cut off, also after another start, and where an older version of the app kept their words.
+    const names = [...Object.keys(asks), 'Rests'];
+    const cut = () => names.filter((n) => h.chat(n).state === 'idle' && staysCutOff(h.chat(n)));
+    for (const name of names) await h.cmd({ type: 'mark_read', chatId: h.chat(name).id });
+    await h.waitFor(() => cut().length >= Object.keys(asks).length, 'their words');
+    expect(cut()).toEqual(Object.keys(asks));
+    await h.close(true);
+    const store = new Store(dataDir);
+    store.putSetting('cutsKept', '');
+    for (const c of store.listChats()) store.putChat({ ...c, words: { ...c.words!, cutAt: undefined } });
+    store.close();
+    h = await startHarness({ dataDir });
+    await h.waitFor(() => cut().length >= Object.keys(asks).length, 'their words again');
+    expect(cut()).toEqual(Object.keys(asks));
+    if (how === 'a hard end') return; // the folder of the chats went with the first engine
+    // A new order takes it away.
+    h.scripts.set('Works', async () => 'done');
+    await say('Works', 'go on');
+    await h.waitFor(resultOf('Works'), 'its answer');
+    expect(cut()).toEqual(Object.keys(asks).filter((n) => n !== 'Works'));
   });
 
   it('a tell to an idle chat whose CLI is not running starts its turn now, and says so', async () => {
