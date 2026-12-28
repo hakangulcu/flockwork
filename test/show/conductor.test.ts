@@ -1,5 +1,5 @@
 // What the show run (npm run show-run) does when a chat leaves out a step: with a stand-in for the app, and no CLI.
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { Chat, EngineEvent, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Seen } from '../real/app.js';
 import { Conductor, type ConductorDeps } from './conductor.js';
@@ -37,4 +37,25 @@ it('a chat that left out a step is reminded once, and what it then still leaves 
   expect(STEPS.filter((s) => s.chat === 'Search lead' && !s.happened(conductor)).map((s) => s.what)).toEqual(['starts 3 subagents']);
   expect(lacks('merge', conductor)).toEqual(['"Partial refunds" was not merged', '"Faster order search" was not merged']);
   expect(conductor.scenes.events.filter((e) => e.what === 'reminder' && e.to === 'Search lead')).toHaveLength(2);
+});
+
+it('a chat that still waits for a Trust at the beginning ends the run, and it says what to do', { timeout: 5_000 }, async () => {
+  const seen = new Seen();
+  const said: string[] = [];
+  const link = {
+    on() {},
+    close() {},
+    send: async (command: WindowCommandBody) => {
+      if (command.type === 'open_chat') seen.chats.set('Guide', { id: 'Guide', name: 'Guide', state: 'starting', screenWaits: 'Trust the project Shop?' } as Chat);
+      if (command.type === 'stop_chat') seen.chats.set('Guide', { ...seen.chats.get('Guide')!, state: 'stopped' });
+      return { id: 'Guide' };
+    },
+  };
+  const show = { ...SHOP, projects: { shop: 'Shop' }, tasks: {}, chats: [{ ...CHATS[0]!, name: 'Guide', repo: 'shop', slot: 'claude1', card: undefined, task: undefined }] };
+  const account = { id: 'claude1', name: 'claude1' };
+  const deps = { show, app: { url: '', engine: null }, link, seen, accounts: { claude1: account, claude2: account }, models: { claude: { id: 'haiku', effort: null } }, repos: { shop: { path: '/shop' } }, env: {}, brake: { over: () => null, take: () => {} }, processes: { look: () => [], end: async () => ({ forced: [], left: [] }) }, times: { start: 200 }, stopMs: 500, say: (line: string) => void said.push(line) };
+  const conductor = new Conductor(deps as unknown as ConductorDeps);
+  vi.spyOn(conductor as unknown as { withCards(): Promise<void> }, 'withCards').mockResolvedValue(); // these need the app's data
+  await conductor.run();
+  expect(conductor.halted).toContain('waited 0 s for the chats to start, and "Guide": Trust the project Shop? still waits for you. Start again with a new folder for --dir');
 });

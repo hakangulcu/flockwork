@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadPty } from '../../src/engine/adapters/pty-screen.js';
 import type { Account, AppState, Chat, Id, Project, RuleSet, Task, TranscriptEvent } from '../../src/shared/protocol.js';
-import { trustOf, type Seen, type TestApp, type WindowLink } from './app.js';
+import { AGAIN, TRUST_MS, trustOf, type Seen, type TestApp, type WindowLink } from './app.js';
 import { BrakeHit, type Brake } from './brake.js';
 import { interruptsOf, turnEndAfter, type Fault, type Sent } from './check.js';
 import { claudeRoot, orderIn } from './files.js';
@@ -38,9 +38,13 @@ export interface RunnerDeps {
   processes: Processes;
   agentsOf(order: Order): number; // the subagents that its chat started itself for it, as the CLIs' files have them
   orderMs?: number;
+  trustMs?: typeof TRUST_MS;
   stopMs?: number;
   say(line: string): void;
 }
+
+// Of chats that did not start in time: what the user was asked.
+export const stillWaits = (waiting: string[]): string => (waiting.length ? `, and ${waiting.join(', ')} still waits for you. ${AGAIN}` : '');
 
 export class Runner {
   readonly sent: Sent[] = [];
@@ -90,7 +94,8 @@ export class Runner {
     try {
       await this.openChats();
     } catch (err) {
-      for (const id of Object.keys(CASES) as CaseId[]) this.failed.set(id, messageOf(err));
+      for (const id of Object.keys(CASES) as CaseId[]) this.failed.set(id, STOPPED);
+      await this.halt(messageOf(err)); // it gave no order yet
       return;
     }
     const by = (ids: CaseId[]) => this.deps.orders.filter((o) => o.by === 'user' && !o.again && ids.includes(o.case));
@@ -179,7 +184,7 @@ export class Runner {
     const { link, accounts, repos, models, say } = this.deps;
     const projects = {} as Record<RepoKey, Project>;
     for (const key of Object.keys(repos) as RepoKey[]) projects[key] = await link.send<Project>({ type: 'create_project', name: repos[key].name, repoPath: repos[key].path, baseBranch: 'main' });
-    await trustOf(link, this.deps.seen, projects.lib, accounts.claude1.id, models.claude, () => this.halted, () => say(`Press Trust for "${projects.lib.name}" in the window at ${this.deps.app.url}: its task needs it.`));
+    await trustOf(link, this.deps.seen, projects.lib, accounts.claude1.id, models.claude, () => this.halted, () => say(`Press Trust for "${projects.lib.name}" in the window at ${this.deps.app.url}: its task needs it.`), this.deps.trustMs);
     // All chats of the library work in one worktree: a folder more for each would be a question more for each.
     const task = await link.send<Task>({ type: 'create_task', projectId: projects.lib.id, name: 'One more function' });
     const rules: RuleSet = {
@@ -214,6 +219,7 @@ export class Runner {
         },
         this.deps.orderMs ?? ORDER_MS,
         'the chats to start',
+        true,
       );
     }
     this.ready = true;
@@ -502,15 +508,16 @@ export class Runner {
 
   /* ---------- waiting ---------- */
 
-  private async until<T>(look: () => T | null | undefined | false, ms: number, what: string): Promise<T> {
+  // While the user is asked something, no time runs, but at the beginning: a Trust may never come.
+  private async until<T>(look: () => T | null | undefined | false, ms: number, what: string, runsOn = false): Promise<T> {
     let left = ms;
     for (;;) {
       if (this.halted) throw new BrakeHit(STOPPED);
       const got = look();
       if (got) return got;
-      if (left <= 0) throw new Error(`waited ${Math.round(ms / 1000)} s for ${what}`);
+      if (left <= 0) throw new Error(`waited ${Math.round(ms / 1000)} s for ${what}${runsOn ? stillWaits(this.waiting()) : ''}`);
       await nap(100);
-      if (!this.waiting().length) left -= 100; // while the user is asked something, no time runs
+      if (runsOn || !this.waiting().length) left -= 100;
     }
   }
 
