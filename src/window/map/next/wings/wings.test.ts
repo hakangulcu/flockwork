@@ -66,6 +66,8 @@ function drawnAs(m: Model) {
   const covered: string[] = [];
   let card: [number, number, number, number] | null = null;
   const lines: { colour: string; points: [number, number][] }[] = [];
+  const edges: { colour: string; box: [number, number, number, number] }[] = []; // of cards
+  let shape: [number, number, number, number] | null = null;
   const dots: [x: number, y: number, r: number, colour: string][] = [];
   let path: [number, number][] = [];
   const g = {
@@ -74,7 +76,7 @@ function drawnAs(m: Model) {
     globalAlpha: 1,
     strokeStyle: '',
     fillStyle: '',
-    beginPath: () => (path = []),
+    beginPath: () => ([path, shape] = [[], null]),
     moveTo: (x: number, y: number) => path.push([x, y]),
     lineTo: (x: number, y: number) => path.push([x, y]),
     bezierCurveTo(a: number, b: number, c: number, d: number, x: number, y: number) {
@@ -85,7 +87,7 @@ function drawnAs(m: Model) {
       }
     },
     arc: (x: number, y: number, r: number) => dots.push([x, y, r, g.fillStyle]),
-    roundRect: (x: number, y: number, w: number, h: number) => (card = [x, y, x + w, y + h]),
+    roundRect: (x: number, y: number, w: number, h: number) => (card = shape = [x, y, x + w, y + h]),
     fill() {
       if (card && g.fillStyle === 'card') for (const a of words) if (a.x0 < card[2] && a.x1 > card[0] && a.y0 < card[3] && a.y1 > card[1]) covered.push(a.s);
       card = null;
@@ -94,7 +96,10 @@ function drawnAs(m: Model) {
     fillRect(x: number, y: number, w: number, h: number) {
       if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
     },
-    stroke: () => path.length > 20 && g.globalAlpha > 0.2 && lines.push({ colour: g.strokeStyle, points: path }),
+    stroke(sign?: Path2D) {
+      if (shape && !sign) edges.push({ colour: g.strokeStyle, box: shape });
+      if (path.length > 20 && g.globalAlpha > 0.2) lines.push({ colour: g.strokeStyle, points: path });
+    },
     fillText(s: string, x: number, y: number) {
       if (g.globalAlpha < 0.2) return;
       const [w, size] = [measure(s, g.font), Number(/([\d.]+)px/.exec(g.font)![1])];
@@ -104,7 +109,7 @@ function drawnAs(m: Model) {
   };
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
-  return { words, lines, covered, dots };
+  return { words, lines, covered, dots, edges };
 }
 
 const DAYS: Case[] = ['swarm', 'alone', 'four', 'many', 'led', 'rest', 'three', 'stress'];
@@ -2841,7 +2846,7 @@ const spoken = (his: string, led: string, said: readonly Said[]): Day => {
   const messages = said.map(([from, to, min, text, asks], i): Message => ({ id: `m${i}`, from, to, kind: from === 'user' ? 'user' : asks ? 'ask' : 'tell', text, replyTo: null, status: 'delivered', reason: null, at: at(min) })).sort((x, y) => (x.at < y.at ? -1 : 1));
   return { ...day, app: { ...day.app, tasks: [], chats, messages }, transcripts: {} };
 };
-const faults = (d: Omit<ReturnType<typeof drawnAs>, 'dots'>): string[] => [
+const faults = (d: Omit<ReturnType<typeof drawnAs>, 'dots' | 'edges'>): string[] => [
   ...d.covered.map((s) => `${s} under a card`),
   ...twice(d.words),
   ...d.lines.flatMap((l) => d.words.filter((w) => w.s !== 'You' && l.points.some(([x, y]) => x > w.x0 && x < w.x1 && y > w.y0 + 1 && y < w.y1 - 1)).map((w) => `${w.s} on a line`)),
@@ -3652,4 +3657,24 @@ it('on the head of a card what a chat has heard, what it does and its account ne
       expect([w, short, twice(words), twice(apart)]).toEqual([w, short, [], []]);
     }
   }
+});
+
+it('the card that has the keyboard shows it in every state, and still says its state', () => {
+  const day = dayOf('four', NOW);
+  const edges = (x: Partial<MapChat>, byHand = false) => {
+    const m = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c, i) => (i ? c : { ...c, ...x })) } }, 1440, 900);
+    const c = m.chats.find((q) => q.id === day.app.chats[0]!.id)!;
+    if (byHand) m.picked = new Set([c.id]);
+    return [null, c.id].map((id) => {
+      [m.hov, m.keyed] = [id, true];
+      const all = drawn(m).edges;
+      const [x, y, w, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
+      return all.filter(({ box: [x0, y0, x1, y1] }) => [x0 - x + w, y0 - y + h, x1 - x - w, y1 - y - h].every((d) => Math.abs(d) < 8)).map((e) => e.colour);
+    });
+  };
+  const own = day.app.accounts!.find((a) => a.id === day.app.chats[0]!.accountId)!.provider;
+  expect(edges({ state: 'working' })).toEqual([['edge'], [own]]);
+  expect(edges({ state: 'asked_you' })).toEqual([['waits-edge'], ['waits-edge', own]]);
+  expect(edges({ state: 'crashed' })).toEqual([['failed'], ['failed', own]]);
+  expect(edges({ state: 'working' }, true)).toEqual([['ink'], ['ink', own]]);
 });
