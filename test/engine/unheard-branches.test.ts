@@ -1,7 +1,6 @@
 // The look at a branch that a Claude chat outside a task pushed: for which commits the app asks a model, how often, what that one gets, and
 // what is kept. The repository and its remote are real ones on this Mac; the chats and the model are fakes.
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
@@ -135,6 +134,7 @@ it('looks once at a branch that an agent of a chat pushed, with the words since 
   await window({ type: 'branch_look_known', look: look!.id, finding: id, on: true });
   git(h.repo, 'merge', '-q', '--no-edit', 'refund-cards');
   git(h.repo, 'push', '-q', 'origin', 'main');
+  await h.waitFor(() => looks()[0]!.merged, 'the merge');
   const kept = looks();
   expect(kept[0]!.findings[1]!.did).toMatchObject({ what: 'known' });
   await h.close(true);
@@ -307,7 +307,7 @@ it('waits until the chat had its turn to tell him what came back, and takes what
     return 'ok';
   });
   await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build both parts' });
-  await h.waitFor(() => h.engine['branches']['later'].size === 2, 'both wait');
+  await h.waitFor(() => [...h.engine['branches']['waiting'].values()].flatMap((w) => [...w.values()]).filter((w) => w.later > 0).length === 2, 'both wait');
   await quiet();
   expect(changes).toEqual([]);
   go();
@@ -316,4 +316,150 @@ it('waits until the chat had its turn to tell him what came back, and takes what
   for (const text of of('The first part is done.')) expect(text).not.toContain('The second part. ');
   expect(of('The first part is done.')).toHaveLength(2);
   expect(changes.every((q) => q.text.includes('The branch first-part is ready'))).toBe(true);
+});
+
+// Pushed by this command, which can say less than what git does.
+const pushAs = (ctx: TurnContext, dir: string, branch: string, command: string, printed = '') => {
+  process.env.GIT_COMMITTER_DATE = `@${Math.floor((Date.now() + shift) / 1000)} +0000`;
+  const callId = `call-${calls++}`;
+  ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command }, subagentOf: null }));
+  git(dir, 'push', '-q', '-f', 'origin', branch);
+  delete process.env.GIT_COMMITTER_DATE;
+  ctx.emit(item({ type: 'tool_result', callId, ok: true, text: printed }));
+};
+const led = () => looks().map((l) => `${l.branch}: ${l.chatName}`);
+
+it('goes to the chat whose command ran when it was pushed, not to one that named the branch before, and to none when two fit', async () => {
+  await setup({ First: 'Claude Work', Second: 'Claude Work' });
+  const dir = commit('shared-work', 'one\n');
+  await turn((ctx) => (pushAs(ctx, dir, 'shared-work', 'git push -u origin shared-work'), says(ctx, 'Pushed.')), 'The first job', 'First');
+  await looked();
+  shift = 90 * 60_000;
+  commit('shared-work', 'two\n');
+  await turn((ctx) => (pushAs(ctx, dir, 'shared-work', 'git push'), says(ctx, 'Pushed again.')), 'The second job', 'Second');
+  await looked(2);
+  expect(led()).toEqual(['shared-work: Second', 'shared-work: First']);
+  expect(changes[1]!.text).toContain('The second job');
+  expect(changes[1]!.text).not.toContain('The first job');
+
+  // A branch can be called like a folder.
+  const docs = commit('docs', 'three\n');
+  await turn((ctx) => bash(ctx, 'git add docs/ && git commit -m "write docs" && git push', ''), 'Write', 'First');
+  await turn((ctx) => (pushAs(ctx, docs, 'docs', `cd ${docs} && git push`), says(ctx, 'Pushed docs.')), 'The third job', 'Second');
+  await looked(3);
+  expect(led()[0]).toBe('docs: Second');
+
+  // It goes on behind the turn: then its result came before git was through.
+  shift += 60 * 60_000;
+  const slow = commit('slow', 'four\n');
+  await turn((ctx) => bash(ctx, 'npm test && git push origin slow', 'Command running in background with ID: b1'), 'The slow job', 'First');
+  shift += 60_000;
+  process.env.GIT_COMMITTER_DATE = `@${Math.floor((Date.now() + shift) / 1000)} +0000`;
+  git(slow, 'push', '-q', 'origin', 'slow');
+  delete process.env.GIT_COMMITTER_DATE;
+  await looked(4);
+  expect(led()[0]).toBe('slow: First');
+
+  shift += 3 * 60 * 60_000;
+  const both = commit('of-both', 'five\n');
+  await turn(async (ctx) => {
+    const callId = `call-${calls++}`;
+    ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command: 'git push origin of-both' }, subagentOf: null }));
+    h.scripts.set('Second', (_p, other) => (pushAs(other, both, 'of-both', 'git push origin of-both'), 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Second').id, text: 'Push it too' });
+    await h.waitFor(() => h.turns.at(-1)!.chat === 'Second' && h.turns.at(-1)!.result, 'the other push');
+    ctx.emit(item({ type: 'tool_result', callId, ok: true, text: '' }));
+  }, 'Push it', 'First');
+  await quiet();
+  shift += 180_000;
+  await h.waitFor(() => logged.some((l) => l.endsWith('the app does not know which chat pushed it')), 'the reason');
+  expect(looks()).toHaveLength(4);
+});
+
+it('does not look where a chat that is kept apart may have written on the branch, or that no chat of the user is known to have led', async () => {
+  await setup({ Lead: 'Claude Work', Other: 'Claude Personal' });
+  await window({ type: 'set_chats_cross_account', on: false });
+  const dir = commit('refund-cards', 'one\n');
+  await turn((ctx) => bash(ctx, `cd ${dir} && git commit -qam more`, ''), 'Help', 'Other');
+  await turn((ctx) => (pushAs(ctx, dir, 'refund-cards', 'git push origin refund-cards'), says(ctx, 'Pushed.')));
+  await h.waitFor(() => logged.some((l) => l.endsWith('may have written on the branch')), 'the reason');
+  // It worked elsewhere: that is none of this branch.
+  await turn((ctx) => (pushAs(ctx, commit('alone', 'two\n'), 'alone', 'git push origin alone'), says(ctx, 'Pushed.')));
+  await looked();
+  expect(led()).toEqual(['alone: Lead']);
+
+  const c = h.engine['chats'].get(h.chat('Lead').id)!;
+  await turn((ctx) => ((c.found = 'command'), pushAs(ctx, commit('of-a-run', 'three\n'), 'of-a-run', 'git push origin of-a-run')), 'An order of some program');
+  await h.waitFor(() => logged.some((l) => l.endsWith('for which chat of the user it was pushed')), 'the reason');
+  expect(changes).toHaveLength(1);
+});
+
+it('asks git for nothing while it is switched off, for little while a branch waits, and again when git did not answer', async () => {
+  await setup();
+  const its = h.engine['branches'];
+  const project = () => [...h.engine['projects'].values()][0]!;
+  const trace = path.join(h.dataDir, 'trace');
+  const asked = async () => {
+    writeFileSync(trace, '');
+    process.env.GIT_TRACE = trace;
+    await its['scan'](project());
+    delete process.env.GIT_TRACE;
+    return readFileSync(trace, 'utf8').split('\n').filter((l) => /built-in: git/.test(l)).length;
+  };
+  clearInterval(h.engine['mergeTimers'][1] as NodeJS.Timeout);
+  await window({ type: 'set_unheard', on: false });
+  await turn((ctx) => {
+    for (let i = 0; i < 10; i++) push(ctx, commit(`part-${i}`, `${i}\n`), `part-${i}`);
+    says(ctx, 'Pushed.');
+  });
+  await h.waitFor(() => !its['timer'] && !its['busy'], 'rest');
+  expect(await asked()).toBe(0);
+  // The account is full: that is known only of the chat that led.
+  h.engine['readings']['recordLimits'](h.account('Claude Work').id, { usedPct: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }, null, Date.now(), true);
+  await window({ type: 'set_unheard', on: true });
+  await h.waitFor(() => logged.filter((l) => l.endsWith('waits: limit')).length === 10 && !its['timer'] && !its['busy'], 'all wait');
+  expect(await asked()).toBeLessThanOrEqual(2);
+
+  // Git fails at what it is asked about one commit, and later does not.
+  shift = 3_700_000;
+  its.turn();
+  await looked(10);
+  git(h.repo, 'config', 'log.showSignature', 'nonsense');
+  await turn((ctx) => (push(ctx, commit('once-more', 'x\n'), 'once-more'), says(ctx, 'Pushed.')));
+  await h.waitFor(() => logged.some((l) => l.includes('is tried again: git did not answer')), 'the failure');
+  git(h.repo, 'config', '--unset', 'log.showSignature');
+  shift += 61_000;
+  its.turn();
+  await h.waitFor(() => looks()[0]!.branch === 'once-more' && looks()[0]!.state === 'looked', 'its look');
+});
+
+it('says when a branch with a finding came into the base, as git here has it, and can still look at one that was merged before', async () => {
+  await setup();
+  const merge = (branch: string, ...how: string[]) => {
+    const other = path.join(h.dataDir, `clone-${branch}`);
+    git(h.dataDir, 'clone', '-q', h.origin, other);
+    git(other, 'merge', '-q', ...how, `origin/${branch}`);
+    if (how.includes('--squash')) git(other, 'commit', '-q', '-m', 'squashed');
+    git(other, 'push', '-q', 'origin', 'main');
+    git(h.repo, 'fetch', '-q');
+  };
+  await turn((ctx) => (agent(ctx, 'one'), agent(ctx, 'two', WARNS, 'two\n'), says(ctx, 'Both are ready.')));
+  await looked(2);
+  const at = (branch: string) => looks().find((l) => l.branch === branch)!;
+  await quiet();
+  expect(looks().map((l) => l.merged)).toEqual([undefined, undefined]);
+  merge('two', '--squash');
+  merge('one', '--no-ff', '--no-edit');
+  await h.waitFor(() => at('one').merged, 'the merge');
+  await quiet();
+  expect(at('two').merged).toBeUndefined();
+
+  await window({ type: 'set_night_mode', on: true });
+  await turn((ctx) => (agent(ctx, 'three', WARNS, 'export const three = 3;\n'), says(ctx, 'Ready.')));
+  merge('three', '--no-ff', '--no-edit');
+  await window({ type: 'set_night_mode', on: false });
+  await looked(3);
+  expect(changes.at(-1)!.text).toContain('+export const three = 3;');
+  expect(changes.at(-1)!.text).not.toContain('+export const note = null;');
+  await h.waitFor(() => at('three').merged, 'its merge');
 });

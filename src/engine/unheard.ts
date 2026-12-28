@@ -717,6 +717,12 @@ export class UnheardLook {
     return this.gate(lead, old, (account, model) => this.deps.refuses(task, account, model));
   }
 
+  // What holds every look, whoever leads.
+  shut(): Not | null {
+    const { on, most, today, fixed } = this.setting;
+    return fixed ? { why: 'rules', says: fixed } : !on ? { why: 'off' } : this.deps.night() ? { why: 'night' } : today >= most ? { why: 'cap' } : null;
+  }
+
   // The same for a pushed branch (unheard-branches.ts), whose looks count among those of the day too.
   gate(lead: Pick<Lead, 'chat' | 'accountId'>, old: boolean, refuses: (account: Account, model: string) => string | null): Not | null {
     const { deps } = this;

@@ -567,6 +567,8 @@ export interface BranchLook {
   commit: string;
   pushedAt: IsoTime;
   pull: number | null; // its pull request, where the chat or its agents opened one with `gh`. Null: not known
+  // When the app first saw the commit in the base, as this Mac has that. Missing: not known, as after a squash. It never says "not merged"
+  merged?: IsoTime;
   at: IsoTime; // since when it has this state
   // asking: the model reads. looked: at least one of the two questions has its answer: `reports.why` and `change.why` say which has none.
   // not: neither has one

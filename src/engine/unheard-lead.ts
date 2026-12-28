@@ -43,6 +43,19 @@ export type Whole = (chat: Chat, agent: string | null, callIds: readonly string[
 type Call = Extract<TranscriptItem, { type: 'tool_call' }>;
 
 const isCut = (x: unknown): boolean => (typeof x === 'string' ? x.length >= CUT && x.endsWith('…') : !!x && typeof x === 'object' && Object.values(x).some(isCut));
+const NAMES = /\bgit\b[^\n;|&]{0,300}?\s(push|checkout|switch)(?=\s|$)([^\n;|&<>]{0,1000})/g;
+// The branches that a command names to `git push`. Null: one that only git knows, as HEAD, or one in a variable.
+export function pushesTo(command: string): (string | null)[] {
+  return [...command.matchAll(NAMES)].flatMap(([, verb, rest]) => {
+    const [, ...refs] = verb === 'push' ? rest!.split(/\s+/).map((w) => w.replace(/["']/g, '')).filter((w) => w && !w.startsWith('-')) : [];
+    return refs.map((r) => ((to) => (!to || to === 'HEAD' || to === '@' || /[$`(){}*]/.test(to) ? null : to))(r.replace(/^\+/, '').split(':').at(-1)!.replace(/^refs\/heads\//, '')));
+  });
+}
+// Does it speak of this branch? One whose name is a word is meant only where git takes a branch.
+export function namesBranch(command: string, branch: string): boolean {
+  if (ONE_WORD.test(branch)) return pushesTo(command).includes(branch) || [...command.matchAll(NAMES)].some(([, verb, rest]) => verb !== 'push' && rest!.split(/\s+/).includes(branch));
+  return new RegExp(`(?<![\\w./-])(?:refs/heads/)?${branch.replace(/[^\w/-]/g, '\\$&')}(?![\\w-]|[./]\\w)`).test(command);
+}
 const idOf = (branch: string): Id => `refs/heads/${branch}`;
 const namesOf = (all: readonly Named[]): TaskNames =>
   new TaskNames(all.map(({ branch, folder, pull }) => ({ id: idOf(branch), name: '', baseBranch: '', branch: ONE_WORD.test(branch) ? null : branch, worktreePath: folder, ...(pull ? { pull: { number: pull } } : {}) }) as unknown as Task), []);
@@ -79,7 +92,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
         const command = isShell(item.name) ? ranIn(item.name, item.input) : '';
         if (CREATES.test(command)) creates.set(item.callId, { command, agent: item.subagentOf });
         if (item.subagentOf && gitDoes(command).includes('push')) pushed.push({ command, agent: item.subagentOf });
-        if (!item.subagentOf && [branch.branch, branch.folder].some((x) => x && command.includes(x))) own ??= at;
+        if (!item.subagentOf && (namesBranch(command, branch.branch) || (branch.folder && command.includes(branch.folder)))) own ??= at;
         if (!item.subagentOf && SHOWS.has(item.name) && outside(seq)) {
           said.push({ kind: 'words', from: me, to: 'user', at, chatId: lead.id, seq, text: shown(item) });
           if (item.name === 'AskUserQuestion') asks.add(item.callId);
@@ -131,7 +144,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (s.kind === 'order' && to) given.set(to, new Set([...(given.get(to) ?? (from && given.get(from)) ?? []), ...names.in(s.text)]));
   }
   const agents = new Set([...given].flatMap(([agent, of]) => (of.size === 1 && of.has(mine) ? [agent] : [])));
-  for (const { command, agent } of pushed) if (names.in(command).has(mine)) agents.add(agent);
+  for (const { command, agent } of pushed) if (names.in(command).has(mine) || pushesTo(command).includes(branch.branch)) agents.add(agent);
   if (!other) for (let a = by.agent, n = 0; a && n < 20; a = reader.agents.get(a)?.by ?? null, n++) agents.add(a);
 
   // The user's message that it began with.

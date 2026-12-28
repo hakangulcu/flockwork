@@ -13,19 +13,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { usedAccount, type Account, type BranchFinding, type BranchLook, type Chat, type EngineEvent, type Id, type IsoTime, type OutsideText, type Project, type Task } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { sameQuote, sentQuote } from '../shared/quote.js';
-import { isShell, ranIn } from '../shared/request.js';
 import { cutTo } from '../shared/text.js';
 import type { LoneAnswer } from './adapters/types.js';
-import { gitDoes } from './record.js';
 import { isText, mapOf, saved } from './saved.js';
-import { pauses, SayingsIn } from './sayings.js';
 import type { Store } from './store.js';
 import { timesIn } from './trail.js';
 import { askDone, cleaned, findingsIn, type HeardReport, materialOf, MODEL_READ, moreIn, RESTS, toldIn, TURNS, type UnheardLook } from './unheard.js';
 import { readChange } from './unheard-change.js';
 import { type DoneMaterial, partsOf, ranOf, ROOM, sameDone } from './unheard-done.js';
 import { type BranchWork, type Named, type Pusher, type Whole, workOf } from './unheard-lead.js';
-import { baseFor, foldersOf, type Head, headsOf, pushedAt } from './unheard-pushed.js';
+import { baseOfHead, beforeMerge, begunAt, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, pushedAt } from './unheard-pushed.js';
+import { type Around, mayHaveWritten, pusherOf } from './unheard-pusher.js';
 import { DONE_SYSTEM, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after a chat came to rest
@@ -36,7 +34,7 @@ const LATE_MS = 2 * 60_000; // the lines of a chat are here so long after its pu
 const TELLS_MS = 10 * 60_000; // that the chat has to tell him what came back, as for a task
 const AGAIN_MS = 60_000; // while somebody is at it
 const WAITS_MS = 2 * DAY_MS; // for the end of Night mode, a limit or the day; then nobody waits for it any more
-const LONG_MS = 2 * 3_600_000; // a push whose hooks run all tests began so long before it was through
+const MERGE_MS = 3 * DAY_MS; // so long the app looks whether a finding was merged
 const KEPT = { looks: 10, ms: 14 * DAY_MS }; // of each chat
 const OTHERS = 60; // branches whose names count, the newest
 const TOLD = { words: 6, letters: 1_500 };
@@ -57,27 +55,31 @@ export interface BranchDeps {
   emit(event: EngineEvent): void;
   log(line: string): void;
 }
-type Shared = Pick<UnheardLook, 'gate' | 'spend' | 'tell' | 'askModel'>;
+type Shared = Pick<UnheardLook, 'gate' | 'shut' | 'spend' | 'tell' | 'askModel'>;
 interface Lead {
   chat: Chat;
   accountId: Id | null;
 }
-interface PushCall extends Pusher {
-  callId: string;
-  command: string;
-  sure: number; // that it was this branch
+// What is known of a commit that had no look yet, so that neither git nor all lines of the chats are read again while it waits.
+interface Waiting {
+  first: number; // when the app met it
+  later: number; // not before then, unless a chat came to rest
+  at?: number | null; // when it was pushed
+  by?: Pusher;
+  base?: { of: string; is: string | null }; // what it is compared with, while the base stands at `of`
+  came: number; // the last report that the leading chat got
+  work?: { upTo: string; is: BranchWork };
+  misses: number; // how often git could not say what it changed
 }
 
-const mentions = (text: string, branch: string): boolean => new RegExp(`(?<![\\w./-])(?:refs/heads/)?${branch.replace(/[^\w/-]/g, '\\$&')}(?![\\w-]|[./]\\w)`).test(text);
-const GOES = /\b(?:cd|pushd|checkout|switch)\b|\s-C\s/;
 const isLoud = (f: BranchLook['findings'][number]): boolean => ('what' in f ? !f.quiet : f.kind !== 'open');
 
 export class BranchLooks {
   private looks: BranchLook[];
   private readonly due = new Set<Id>(); // projects
-  private readonly later = new Map<string, number>(); // by project and commit: not before then
-  private readonly missed = new Map<string, number>(); // since when nobody is known who pushed it
-  private readonly pushers = new Map<string, Pusher>();
+  private readonly waiting = new Map<Id, Map<string, Waiting>>(); // by project and commit
+  private readonly mergesAt = new Map<Id, string>(); // where the base stood when git said last that it has not the commit of this look
+  private shutFor: string | null = null; // as the log has it
   private readonly said = new Set<string>(); // in the log
   private readonly stop = new AbortController();
   private timer: NodeJS.Timeout | null = null;
@@ -112,9 +114,8 @@ export class BranchLooks {
   // Every event of the engine comes by here: no disk, and no git.
   saw(event: EngineEvent): void {
     if (event.type !== 'chat' || !RESTS.includes(event.chat.state)) return;
-    const { projectId } = event.chat;
-    for (const key of this.later.keys()) if (key.startsWith(`${projectId} `)) this.later.delete(key);
-    this.soon(projectId);
+    for (const w of this.waiting.get(event.chat.projectId)?.values() ?? []) w.later = 0;
+    this.soon(event.chat.projectId);
   }
 
   // Every minute, and when Night mode, a rule or the switch changed.
@@ -157,8 +158,17 @@ export class BranchLooks {
 
   private async scan(project: Project): Promise<void> {
     const { store } = this.deps;
-    const heads = await headsOf(project);
-    if (!heads) return;
+    // First what needs no git: each minute, and whenever a chat comes to rest, it would be asked for nothing.
+    const shut = this.shared.shut();
+    if (shut && this.shutFor !== shut.why) this.log(`the look at pushed branches waits: ${shut.why}`);
+    this.shutFor = shut?.why ?? null;
+    const merges = this.mayMerge(project);
+    if (shut && (shut.why === 'off' || shut.why === 'rules' || !merges.length)) return;
+    const all = await headsOf(project);
+    if (!all) return;
+    for (const l of merges) await this.seeMerge(project, l, all);
+    if (shut) return;
+    const { heads } = all;
     const known = saved(store, HEADS + project.id);
     const was = mapOf(known, isText);
     const tasks = new Set([...this.deps.tasks()].flatMap((t) => (t.projectId === project.id ? [t.branch, t.codeBranch] : [])));
@@ -170,133 +180,117 @@ export class BranchLooks {
       if (now !== store.setting(HEADS + project.id)) store.putSetting(HEADS + project.id, now);
     };
     keep();
+    const before = this.waiting.get(project.id);
+    const waiting = new Map<string, Waiting>();
+    this.waiting.set(project.id, waiting);
+    for (const h of heads) if (!over.has(h.ref)) waiting.set(h.commit, before?.get(h.commit) ?? { first: this.deps.now(), later: 0, came: 0, misses: 0 });
+    let folders: Promise<Map<string, string>> | null = null;
     for (const h of heads) {
-      if (over.has(h.ref)) continue;
-      if (await this.isOver(project, h, heads)) over.set(h.ref, h.commit);
+      const w = waiting.get(h.commit);
+      if (over.has(h.ref) || !w) continue;
+      const done = await this.isOver(project, h, w, all, () => (folders ??= foldersOf(project))).catch((err: unknown) => {
+        // It was not looked at, so it is not over: git can answer the next time.
+        if (this.stop.signal.aborted) return false;
+        this.once(`the look at the pushed commit ${h.commit.slice(0, 8)} is tried again: ${err instanceof NoAnswer ? 'git did not answer' : appError(err)}`);
+        w.later = this.deps.now() + AGAIN_MS;
+        return this.deps.now() - w.first > WAITS_MS;
+      });
       if (this.stop.signal.aborted) return;
+      if (done) over.set(h.ref, h.commit);
       keep();
     }
   }
 
   // True: this commit needs nothing more.
-  private async isOver(project: Project, head: Head, heads: readonly Head[]): Promise<boolean> {
-    const { deps, shared } = this;
+  private async isOver(project: Project, head: Head, w: Waiting, all: Heads, foldersNow: () => Promise<Map<string, string>>): Promise<boolean> {
+    const { deps } = this;
     const now = deps.now();
-    const key = `${project.id} ${head.commit}`;
-    if ((this.later.get(key) ?? 0) > now) return false;
-    const waits = (ms: number) => (this.later.set(key, now + ms), false);
-    const no = (why: string) => (this.log(`the look at the pushed commit ${head.commit.slice(0, 8)} did not take place: ${why}`), true);
     if (deps.store.branchTried(head.commit)) return true;
-    const at = await pushedAt(project, head);
+    if (w.later > now) return false;
+    const waits = (until: number) => ((w.later = until), false);
+    const no = (why: string) => (this.log(`the look at the pushed commit ${head.commit.slice(0, 8)} did not take place: ${why}`), true);
+    const at = (w.at ??= await pushedAt(project, head));
     if (at === null) return no('git here does not say that this Mac pushed it');
     if (at + 999 < Date.parse(this.since)) return true; // git keeps whole seconds
     if (now - at > WAITS_MS) return no('it waited for two days');
-    const base = await baseFor(project, head);
-    if (!base) return true; // the base has it already
-    const folders = await foldersOf(project);
-    // While it waits it is asked again each minute: the lines of all chats are read once.
-    const had = this.pushers.get(key);
-    const chat = had && deps.chat(had.chat.id);
-    const by = chat ? { ...had, chat } : await this.pusherOf(project, head, at, heads, folders);
-    if (!by) {
-      const since = this.missed.get(key) ?? now;
-      this.missed.set(key, since);
-      return now - since < LATE_MS ? false : no('the app does not know which chat pushed it');
-    }
-    this.pushers.set(key, by);
+    const tip = baseOfHead(project, head.ref, head.branch, all);
+    if (!tip) return no('its base is not here');
+    // Merged before the look could run: then with the base as it was before that merge.
+    if (w.base?.of !== tip) w.base = { of: tip, is: (await has(project, tip, head.commit)) ? await beforeMerge(project, tip, head.commit) : tip };
+    const base = w.base.is;
+    if (!base) return no('the base has it already');
+    const around = async (): Promise<Around> => ({ store: deps.store, whole: deps.whole, heads: all.heads, folders: await foldersNow() });
+    const had = w.by && deps.chat(w.by.chat.id);
+    const by = had ? { ...w.by!, chat: had } : await pusherOf([...deps.chats()].filter((c) => c.projectId === project.id), head, at, await around());
+    // The lines of a chat can come some time after its push, also when the app has just begun.
+    if (!by) return now - w.first < LATE_MS ? waits(now + LATE_MS / 4) : no('the app does not know which chat pushed it');
+    w.by = by;
     const lead = this.leadOf(by.chat);
+    if (!lead) return no('the app does not know for which chat of the user it was pushed');
     const inTask = [by.chat, lead.chat].some((c) => timesIn(c, deps.task).some((t) => t.from <= by.at && (!t.to || t.to >= by.at)));
     if (inTask) return no('a chat of a task pushed it');
     const account = deps.account(lead.accountId);
     if ((account ?? deps.account(lead.chat.accountId))?.provider !== 'claude') return no('no Claude chat led it');
     if (lead.accountId && !deps.sees(lead.accountId, by.chat)) return no("the leading chat's account may not see the one that pushed it");
     const not = this.held(lead);
-    if (not) {
-      const line = `the look at the pushed commit ${head.commit.slice(0, 8)} waits: ${not.why}`;
-      if (!this.said.has(line)) this.log(line);
-      this.said.add(line);
-      return false;
+    if (not) return this.once(`the look at the pushed commit ${head.commit.slice(0, 8)} waits: ${not.why}`), false;
+    const early = this.tellsUntil(lead.chat, by, w.came, new Set(by.agent ? [by.agent] : []));
+    if (early > now) return waits(early);
+    const upTo = `${deps.store.lastSeq(lead.chat.id)} ${deps.store.lastSeq(by.chat.id)}`;
+    if (w.work?.upTo !== upTo) {
+      const folders = await foldersNow();
+      const names = all.heads.filter((h) => h.branch !== head.branch).sort((a, b) => b.madeAt - a.madeAt).slice(0, OTHERS);
+      const named = (branch: string): Named => ({ branch, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null });
+      w.work = { upTo, is: await workOf(deps.store, lead.chat, by, named(head.branch), names.map((h) => named(h.branch)), deps.whole, new Date(at - KEPT.ms).toISOString()) };
     }
-    if (this.atWork(lead.chat, by, new Set(by.agent ? [by.agent] : []))) return waits(AGAIN_MS);
-    const names = heads.filter((h) => h.branch !== head.branch).sort((a, b) => b.madeAt - a.madeAt).slice(0, OTHERS);
-    const named = (branch: string): Named => ({ branch, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null });
-    const work = await workOf(deps.store, lead.chat, by, named(head.branch), names.map((h) => named(h.branch)), deps.whole, new Date(at - KEPT.ms).toISOString());
-    const wait = this.tellsUntil(lead.chat, by, work) - now;
-    if (wait > 0) return waits(Math.min(wait, AGAIN_MS));
-    return this.look(project, head, base, by, lead, work, () => !this.held(lead) && this.tellsUntil(lead.chat, by, work) <= deps.now(), shared);
+    const work = w.work.is;
+    w.came = Math.max(0, ...work.reports.map((r) => Date.parse(r.at)));
+    const until = () => this.tellsUntil(lead.chat, by, w.came, work.agents);
+    if (until() > now) return waits(until());
+    const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
+    if (apart.length) {
+      const from = Math.max(at - KEPT.ms, (await begunAt(project, base, head.commit)) - DAY_MS);
+      if (await mayHaveWritten(apart, head, from, at + 1_999, await around())) return no("a chat that the leading chat's account may not see may have written on the branch");
+    }
+    return this.look(project, head, base, by, lead, w, work, () => !this.held(lead) && until() <= deps.now());
   }
 
   private held({ chat, accountId }: Lead): ReturnType<Shared['gate']> {
     return this.shared.gate({ chat, accountId }, false, (account, model) => this.deps.refuses(chat, account, model));
   }
 
-  // The chat that the user talks to: not one that another chat runs, or opened without a word of his.
-  private leadOf(pusher: Chat): Lead {
+  // The chat that the user talks to: not one that another chat runs, or opened without a word of his. Null: that other chat is not known.
+  private leadOf(pusher: Chat): Lead | null {
     let chat = pusher;
     for (let n = 0; n < 20; n++) {
-      const up = chat.parentId && (chat.found === 'command' || !chat.userSpokeAt) ? this.deps.chat(chat.parentId) : undefined;
-      if (!up) break;
+      if (chat.found !== 'command' && (!chat.parentId || chat.userSpokeAt)) return { chat, accountId: usedAccount(chat) };
+      const up = chat.parentId ? this.deps.chat(chat.parentId) : undefined;
+      if (!up) return null;
       chat = up;
     }
-    return { chat, accountId: usedAccount(chat) };
+    return null;
   }
 
-  /* ---------- who pushed it ---------- */
+  /* ---------- was it merged? ---------- */
 
-  // Git says when. So it is the command that ran then: one that names the branch, or git's own answer to it does; else one in the folder of the
-  // branch; else the one whose line in the session file is on this branch, or the only one where that line cannot tell.
-  private async pusherOf(project: Project, head: Head, pushed: number, heads: readonly Head[], folders: ReadonlyMap<string, string>): Promise<Pusher | null> {
-    const { store } = this.deps;
-    const source = new SayingsIn(store);
-    const pause = pauses();
-    const [from, to] = [pushed - LONG_MS, pushed + 5 * 60_000].map((ms) => new Date(ms).toISOString()) as [IsoTime, IsoTime];
-    const others = heads.filter((h) => h.branch !== head.branch);
-    // The branch in whose folder a command says that it runs: one folder can lie in another.
-    const folderIn = (command: string) => [...folders].filter(([, f]) => [f, f.replace(/^\/private/, '')].some((x) => mentions(command, x) || command.includes(`${x}/`))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
-    const found: PushCall[] = [];
-    for (const chat of this.deps.chats()) {
-      if (chat.projectId !== project.id) continue;
-      const open = new Map<string, PushCall>();
-      const judge = (c: PushCall, end: number | null, printed: string) => {
-        const late = end !== null && end < pushed - 1_000; // over before; one behind the turn has its result at once
-        const named = mentions(c.command, head.branch) || new RegExp(`-> ${head.branch.replace(/[^\w/-]/g, '\\$&')}(?:\\s|$)`).test(printed);
-        const there = named ? undefined : folderIn(c.command);
-        if (!named && (late || (there && there !== head.branch) || others.some((h) => mentions(c.command, h.branch)))) return;
-        found.push({ ...c, sure: named ? (late ? 3 : 4) : there ? 2 : 1 });
-      };
-      for (let after: number | null = source.lastUpTo(chat.id, from); after !== null; await pause()) {
-        const page = source.page(chat.id, after, from);
-        after = page.to;
-        for (const { item, seq, at } of page.events) {
-          if (at > to) after = null;
-          if (item.type === 'tool_call' && Date.parse(at) < pushed + 1_999 && isShell(item.name)) {
-            const command = ranIn(item.name, item.input);
-            if (gitDoes(command).includes('push')) open.set(item.callId, { chat, agent: item.subagentOf, at, callId: item.callId, command, sure: 0 });
-          } else if (item.type === 'tool_result' && open.has(item.callId)) {
-            const printed = source.line(chat.id, seq)?.item;
-            judge(open.get(item.callId)!, Date.parse(at), printed?.type === 'tool_result' ? printed.text : '');
-            open.delete(item.callId);
-          }
-        }
-      }
-      for (const c of open.values()) judge(c, null, '');
+  // Only where he may still see a finding that he did nothing with.
+  private mayMerge(project: Project): BranchLook[] {
+    const from = new Date(this.deps.now() - MERGE_MS).toISOString();
+    return this.looks.filter((l) => l.projectId === project.id && !l.merged && l.at >= from && l.findings.some((f) => f.loud && !f.did));
+  }
+
+  // Git is asked again only when the base moved.
+  private async seeMerge(project: Project, look: BranchLook, all: Heads): Promise<void> {
+    const here = all.bases.get(`refs/heads/${project.baseBranch}`);
+    const bases = new Set([baseOfHead(project, `refs/remotes/${look.remote}`, look.branch, all), here].filter((b) => !!b)) as Set<string>;
+    const stand = [...bases].join(' ');
+    if (this.mergesAt.get(look.id) === stand) return;
+    try {
+      for (const base of bases) if (await has(project, base, look.commit)) return this.put({ ...(this.looks.find((l) => l.id === look.id) ?? look), merged: this.iso() });
+      this.mergesAt.set(look.id, stand);
+    } catch {
+      // git can answer the next time
     }
-    const best = Math.max(...found.map((c) => c.sure));
-    const top = found.filter((c) => c.sure === best).sort((a, b) => b.at.localeCompare(a.at));
-    if (best > 1) return top[0]!;
-    // Null: the session file does not say, or the command went elsewhere first.
-    const on = await Promise.all(
-      top.map(async (c) => {
-        const branch = (await this.deps.whole(c.chat, c.agent && this.idOf(c.chat, c.agent), [c.callId]).catch(() => null))?.get(c.callId)?.branch;
-        return branch === head.branch ? true : !branch || GOES.test(c.command) ? null : false;
-      }),
-    );
-    const [sure, perhaps] = [top.filter((_, i) => on[i]), top.filter((_, i) => on[i] === null)];
-    return sure.length ? (sure.length === 1 ? sure[0]! : null) : perhaps.length === 1 ? perhaps[0]! : null;
-  }
-
-  private idOf(chat: Chat, agent: string): string {
-    return new SayingsIn(this.deps.store).idOf(chat.id, agent) ?? agent;
   }
 
   /* ---------- did it have its turn to tell him? ---------- */
@@ -305,21 +299,22 @@ export class BranchLooks {
     return (by.chat !== lead && TURNS.includes(by.chat.state)) || [lead, by.chat].some((c) => !!c.agents?.some((a) => a.state === 'working' && agents.has(a.callId)));
   }
 
-  // 0: it did.
-  private tellsUntil(lead: Chat, by: Pusher, { reports, agents }: BranchWork): number {
+  // Until when it has time for that, as far as is known now. came: the last report that it got. 0: it had its turn.
+  private tellsUntil(lead: Chat, by: Pusher, came: number, agents: ReadonlySet<string>): number {
     if (this.atWork(lead, by, agents)) return this.deps.now() + AGAIN_MS;
     const works = TURNS.includes(lead.state);
     const last = Date.parse(lead.lastTurnAt ?? '') || 0;
-    if (by.chat === lead && !by.agent) return works && last < Date.parse(by.at) ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
-    const came = Math.max(Date.parse(by.at), ...reports.map((r) => Date.parse(r.at)));
-    if (!works && (last >= came || !!lead.closedAt || !RESTS.includes(lead.state))) return 0;
-    return came + TELLS_MS;
+    const pushed = Date.parse(by.at);
+    if (by.chat === lead && !by.agent) return works && last < pushed ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
+    const newest = Math.max(pushed, came);
+    if (!works && (last >= newest || !!lead.closedAt || !RESTS.includes(lead.state))) return 0;
+    return newest + TELLS_MS;
   }
 
   /* ---------- the look ---------- */
 
-  private async look(project: Project, head: Head, base: string, by: Pusher, lead: Lead, work: BranchWork, may: () => boolean, shared: Shared): Promise<boolean> {
-    const { deps } = this;
+  private async look(project: Project, head: Head, base: string, by: Pusher, lead: Lead, w: Waiting, work: BranchWork, may: () => boolean): Promise<boolean> {
+    const { deps, shared } = this;
     const { store } = deps;
     const { asked, orders, reports, told, whose } = work;
     const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words: told, told, asked, orders, whose }, (known) =>
@@ -328,6 +323,7 @@ export class BranchLooks {
         return undefined;
       }),
     );
+    if (change === undefined && ++w.misses < 3) return (w.later = deps.now() + AGAIN_MS), false;
     // Without the places, which another base moves.
     const sum = change ? createHash('sha256').update(change.lines.filter((l) => l.changed).map((l) => `${'file' in l.place ? `${l.place.file} ${l.place.gone}` : ''} ${l.text}`).join('\n')).digest('hex') : '';
     if (store.branchTried(head.commit, sum)) {
@@ -342,7 +338,7 @@ export class BranchLooks {
     }
     // Reading took a moment: once more, right before it costs something.
     const now = await headsOf(project);
-    if (this.stop.signal.aborted || !this.project(project.id) || !now?.some((h) => h.ref === head.ref && h.commit === head.commit) || !may()) return false;
+    if (this.stop.signal.aborted || !this.project(project.id) || !now?.heads.some((h) => h.ref === head.ref && h.commit === head.commit) || !may()) return false;
     const way = WAYS.claude!;
     const at = this.iso();
     const start: BranchLook = {
@@ -356,6 +352,7 @@ export class BranchLooks {
       store.putBranchTried(head.commit, sum, at);
       this.put(start);
       if (one || two) shared.spend();
+      store.keep(); // on the disk before it costs anything, also when the power goes
     });
     shared.tell();
     this.tidy();
@@ -441,6 +438,10 @@ export class BranchLooks {
   }
   private iso(): IsoTime {
     return new Date(this.deps.now()).toISOString();
+  }
+  private once(line: string): void {
+    if (!this.said.has(line)) this.log(line);
+    this.said.add(line);
   }
   private log(line: string): void {
     this.deps.log(line);
