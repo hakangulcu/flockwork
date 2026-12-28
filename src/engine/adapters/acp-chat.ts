@@ -586,9 +586,10 @@ export class AcpChat implements ChatProcess {
     }
     const once = this.choose(params.options, true);
     if (once.outcome.outcome === 'cancelled') {
+      // It is refused then: to ACP "cancelled" means that the whole turn is, and stays for a request that offers no way to refuse.
       this.flushText();
       this.item({ type: 'error', text: `Refused ${this.toolName(params.toolCall)}: ${this.program.name} offers no way to allow it only this once, so the app allows nothing.` });
-      return once;
+      return this.choose(params.options, false);
     }
     if (this.permissionMode === 'auto' || appTool || this.program.unasked?.(this.permissionMode, { ...params.toolCall, kind: (kind ?? null) as acp.ToolKind | null })) return once;
     if (!this.inTurn) return { outcome: { outcome: 'cancelled' } }; // the user is asked only in a turn

@@ -41,8 +41,8 @@ export interface AcpProgram {
   // must then give the app's name back for it, and for no other server.
   mcpName?: string;
   // The id of the option that lets a tool call run this once, or refuses it this once, among those of a request. The app never
-  // allows later calls. Without this: by the kinds that ACP gives them. Undefined: there is none, and the request is answered as
-  // cancelled.
+  // allows later calls. Without this: by the kinds that ACP gives them. Undefined: there is none. The app then
+  // refuses what it cannot allow this once, and answers as cancelled what it cannot refuse either.
   permissionOption?(options: acp.PermissionOption[], allow: boolean): string | undefined;
   // Takes a request that the user would be asked for: may it run this once without? For a mode that the program itself does not
   // have. A chat that reads only has refused before this.

@@ -323,15 +323,20 @@ describe('gemini adapter', () => {
     expect(events.filter((e) => e.type === 'request_closed')).toEqual([]);
   });
 
-  it.each(['manual', 'auto'] as const)('in %s nothing is allowed where agy offers a yes only for good, and the chat says so', async (permissionMode) => {
-    const options = [{ optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }];
+  // Cancelled means to ACP that the whole turn is: only where there is no way to refuse.
+  it.each([
+    ['manual', ['allow_always', 'reject_always', 'reject_once'], { outcome: 'selected', optionId: 'reject_once' }],
+    ['auto', ['allow_always', 'reject_always'], { outcome: 'selected', optionId: 'reject_always' }],
+    ['auto', ['allow_always'], { outcome: 'cancelled' }],
+  ] as const)('in %s nothing is allowed where agy offers a yes only for good, and the chat says so: %j', async (permissionMode, kinds, outcome) => {
+    const options = kinds.map((kind) => ({ optionId: kind, name: kind, kind }));
     const { start, records } = setup({ turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} }, options }]] });
     const chat = await start({ permissionMode });
     const { events, waitFor } = recorder(chat);
     chat.on((e) => e.type === 'item' && e.item.type === 'permission_request' && chat.answerPermission(e.item.requestId, true));
     chat.prompt('go');
     await waitFor((e) => e.type === 'turn_end');
-    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer)).toEqual([{ outcome: { outcome: 'cancelled' } }]);
+    expect(records().filter((r) => r.kind === 'answer').map((r) => r.answer)).toEqual([{ outcome }]);
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []))).toEqual([expect.stringMatching(/^Refused run_command: .*only this once/)]);
   });
 
