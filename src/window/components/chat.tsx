@@ -6,6 +6,7 @@ import type { Asked } from '../both/words';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type RequestAbout, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { isTold, readRequest } from '../../shared/request';
+import { asksFor } from '../../shared/says';
 import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
@@ -167,7 +168,8 @@ function usePasted(id: Id): [Pasted[], (f: (list: Pasted[]) => Pasted[]) => void
 
 // In place of the text box of a chat that the app only shows: where it runs, and what can be done (children).
 export function OnlyShown({ model, c, children }: { model: Model; c: Chat; children?: React.ReactNode }) {
-  const there = c.closedAt ? `Continue here to write to it. ${inAuto('It then runs', model.app.policy)}`.trim() : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : c.found ? 'Write to it there; this follows it live.' : 'Write to it there, or here once it is closed there.';
+  const wants = asksFor(c)?.text;
+  const there = c.closedAt ? `Continue here to write to it. ${inAuto('It then runs', model.app.policy)}`.trim() : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? (wants ? `Answer it there. ${wants}` : 'It asks you something: answer it there.') : c.found ? 'Write to it there; this follows it live.' : 'Write to it there, or here once it is closed there.';
   return (
     <div className="say only">
       <p>

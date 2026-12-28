@@ -56,14 +56,19 @@ const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_
 const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
 const asksOutside = (c: Chat): boolean => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 
+// The call that waits for his permission where the chat is open outside the app. Null: none does, or several are open, and nobody says which.
+export function asksFor(c: Chat): { id: string; text: string } | null {
+  const [call, ...others] = asksOutside(c) && !c.words?.asks ? (c.words?.calls ?? []) : [];
+  return call?.text && !others.length ? { id: call.id, text: call.text } : null;
+}
+
 function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
   const w = c.words;
   if (c.screenWaits) return { kind: 'asks', text: c.screenWaits, at: null, quoted: false };
   const there = asksOutside(c);
   if (there || c.state === 'asked_you' || c.state === 'needs_permission') {
     if (w?.asks) return { kind: 'asks', text: w.asks.text, at: w.asks.at, quoted: !w.asks.byApp };
-    const [call, ...others] = w?.calls ?? []; // which of several waits, nobody says
-    if (there) return { kind: 'asks', text: (!others.length && call?.text) || 'It asks you something.', at: c.step!.since, quoted: false };
+    if (there) return { kind: 'asks', text: asksFor(c)?.text ?? 'It asks you something.', at: c.step!.since, quoted: false };
     // It asked in its text: the sentence with the question mark is in its last answer.
     if (c.state === 'asked_you' && w?.said) return { kind: 'asks', text: w.said.text, at: w.said.at, quoted: true };
     return { kind: 'asks', text: c.state === 'asked_you' ? 'It asks you something.' : 'It wants your permission.', at: null, quoted: false };

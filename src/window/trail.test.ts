@@ -87,6 +87,10 @@ it('has one word for how a step stands, the one of the other pages, and for a ca
   const words = (...steps: TrailStep[]) => steps.map((s) => wordOf(model, s));
   expect(words(order('there'), order('asks'), order('lead'), order('full'), order('busy', { kind: 'ask' }))).toEqual([['Asks you', 'waiting'], ['Asks you', 'waiting'], ['Waits for Keeper', 'blocked'], ['Used up', 'limit'], ['Waits for Keeper', 'blocked']]);
   expect(words(order('busy', { state: 'working' }), order('busy', { state: 'done' }), order('busy', { state: 'failed' })).map(([word]) => word)).toEqual(['At work', 'Finished', 'Failed']);
+  // His No is no failure: the same words as beside the command at the right.
+  const no = (x: Partial<TrailStep>) => { const s = step('no', 'there', { state: 'failed', ...x }); return [verbOf(s), ...wordOf(model, s)]; };
+  expect([no({ kind: 'refused', by: 'user' }), no({ kind: 'permission' })]).toEqual(Array(2).fill(['did not run', 'You refused it', 'paused']));
+  expect(no({ kind: 'refused' })).toEqual(['not allowed', 'Failed', 'crashed']); // by the app
   const cut = (...notes: string[]) => wordOf(model, order('busy', { state: 'stopped', notes }))[0];
   expect([cut('It was stopped before it was done.'), cut('It was interrupted.'), cut('The app quit before it was done.'), cut('The app did not see it end.')]).toEqual(['Stopped', 'Stopped', 'Cut off', 'Not finished']);
   // One that ended and said what it needs: its answer stays, and it asks.

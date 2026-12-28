@@ -461,6 +461,58 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     expect([made.state === 'failed', made.tags]).toEqual([false, []]);
   });
 
+  // As agy 1.6.4 writes a No on its question: with the words for the model, and nothing after it until the next prompt.
+  const noTo = (command: string, more: object = {}) => {
+    const error = `permission check failed for command "${command}": user denied permission to run command:\n${command}\nDo not attempt to circumvent this denial by rephrasing the command.`;
+    log(MAIN, { type: 'GENERIC', status: 'ERROR', content: `Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:49+01:00\nEncountered error in step execution: ${error}`, error, ...more });
+  };
+
+  it('rests when the user says No to a call of the chat in its terminal, and tells that he refused it', async () => {
+    user('go');
+    runs(MAIN, 'make');
+    await start('first');
+    await card('Running make');
+    noTo('make');
+    await card(null);
+    expect(chat().words!.canceledAt! >= chat().words!.orderAt!).toBe(true);
+    const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
+    expect(made.steps.filter((s) => s.text === 'make').map((s) => [s.kind, s.by])).toEqual([['refused', 'user']]);
+    expect(made.summary.decisions.map((d) => [d.kind, d.text])).toEqual([['refused', 'make']]);
+    expect(made.summary.problems.map((p) => p.text)).toEqual(['Interrupted in its terminal.']); // no command that failed
+  });
+
+  it('two commands of one step: a No to one is not the end while the other is open, and what agy cancels with it does not begin the turn again', async () => {
+    const two = () => log(MAIN, { type: 'PLANNER_RESPONSE', tool_calls: ['make', 'npm test'].map((CommandLine) => ({ name: 'run_command', args: { CommandLine } })) });
+    // The step began long before the No: the time of that is in the line.
+    const began = { created_at: '2026-12-28T11:25:21.000Z' };
+    log(MAIN, { type: 'USER_INPUT', content: '<USER_REQUEST>\ngo\n</USER_REQUEST>', ...began });
+    log(MAIN, { type: 'PLANNER_RESPONSE', tool_calls: ['make', 'npm test'].map((CommandLine) => ({ name: 'run_command', args: { CommandLine } })), ...began });
+    log(MAIN, { type: 'GENERIC', status: 'CANCELED', content: 'Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:49+01:00\nStep was canceled', ...began });
+    noTo('npm test', began);
+    await start('first');
+    await h.waitFor(() => chat().words?.canceledAt, 'the No');
+    expect([chat().state, chat().words!.canceledAt]).toEqual(['idle', '2026-12-28T11:25:49.000Z']);
+    user('again');
+    two();
+    noTo('make');
+    await pause();
+    await card('Running npm test');
+    asking(MAIN);
+    await card(null);
+  });
+
+  it('a question that agy gave up by itself is no No: the turn goes on', async () => {
+    user('go');
+    const command = 'echo "x": user denied permission'; // also when the command has these words
+    runs(MAIN, command);
+    await start('first');
+    const error = `permission check failed for command "${command}": Permission prompt for action 'command' on target '${command}' timed out waiting for user response after 60s; the user did not respond, which is not an explicit denial.`;
+    log(MAIN, { type: 'GENERIC', status: 'ERROR', content: `Encountered error in step execution: ${error}`, error });
+    await card('Thinking');
+    const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
+    expect([made.steps.filter((s) => s.kind === 'refused'), made.summary.decisions]).toEqual([[], []]);
+  });
+
   it('an agent that was killed and gets a message works again, also for an app that starts then, and until it is killed again', async () => {
     user('go');
     calls('one');
