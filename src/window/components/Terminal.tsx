@@ -7,7 +7,7 @@ import { workingAgents } from '../agents';
 import { appWords, readIncoming } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath, stepText } from '../model';
-import { buildRows, duration, mainArg, onlyLooks, todosOf, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
+import { buildRows, duration, mainArg, onlyLooks, todosOf, toolName, unfinished, type Row, type ToolCall, type ToolItem } from '../rows';
 import { sayIn, useBeside } from '../state/live';
 import type { Tab } from '../state/tab';
 import { taken } from '../allowGuard';
@@ -274,7 +274,7 @@ export function Tool({ t, run }: { t: ToolCall; run: Run }) {
   const quiet = t.status === 'ok' && (t.diffs.length > 0 || (onlyLooks(t.name) && lines > 2));
   return (
     <div className={`ln1 tool ${t.status}`}>
-      <span className="sign" title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished', held: 'Held back once by the app' }[t.status]}>
+      <span className="sign" title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: unfinished(t), held: 'Held back once by the app' }[t.status]}>
         ●
       </span>
       <div>
@@ -314,7 +314,7 @@ export function Tool({ t, run }: { t: ToolCall; run: Run }) {
             <Folded plus id={`${t.key}:out`} text={t.result.trimEnd()} lines={quiet ? 0 : OUT_LINES} />
           </Out>
         )}
-        {t.status === 'stopped' && <Out>Stopped before it finished</Out>}
+        {t.status === 'stopped' && <Out>{unfinished(t)}</Out>}
         {(t.status === 'ok' || t.status === 'failed') && !t.result && !t.diffs.length && !t.images.length && <Out>No output</Out>}
         {took && <Out>{took}</Out>}
       </div>

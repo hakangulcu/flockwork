@@ -63,14 +63,14 @@ function runsOf(steps: readonly TrailStep[]): Map<string, TrailStep> {
   for (const row of all) {
     if (row.length <= MANY) continue;
     const first = row[0]!;
-    const failed = row.filter((s) => s.state === 'failed').length;
+    const [failed, cut] = ['failed', 'stopped'].map((is) => row.filter((s) => s.state === is).length) as [number, number];
     const spans = row.flatMap((s) => s.rows?.ranges ?? []);
     const times = row.map((s) => s.ms).filter((ms) => ms !== null);
     const run: TrailStep = {
       ...first,
       id: `g:${first.id}`,
       kind: 'command',
-      text: `Ran ${row.length} commands${failed ? `, ${failed} failed` : ''}`,
+      text: [cut < row.length ? `Ran ${row.length - cut} commands` : '', failed && `${failed} failed`, cut && (cut < row.length ? `${cut} did not finish` : `${cut} commands did not finish`)].filter(Boolean).join(', '),
       state: row.some((s) => s.state === 'working') ? 'working' : 'done',
       ms: times.length ? times.reduce((a, b) => a + b, 0) : null,
       count: undefined,
@@ -225,7 +225,7 @@ export function lineOf(t: ToolCall): { text: string; more: number } {
 
 // Why a call failed, in one line of what it printed.
 export function whyFailed(t: ToolCall): string {
-  if (/^The user refused this/.test(t.result ?? '')) return 'You refused it';
+  if (t.asked === 'no' || /^The user refused this/.test(t.result ?? '')) return 'You refused it';
   const line = failLine(t.result ?? '');
   return line ? `Failed: ${line}` : 'Failed';
 }

@@ -4,7 +4,7 @@ import { useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
-import { buildRows, duration, fold, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
+import { buildRows, duration, fold, groupLabel, mainArg, toolName, unfinished, type ToolCall, type ToolItem } from '../rows';
 import { shownAt } from '../said';
 import { alone, sayOf, seqOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
 import { DiffView, FirstMessage, Folded, FromChat, Img, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, type Run } from './chat';
@@ -125,7 +125,7 @@ export function Talk({ model, c, run, place: from, mem, writes, onOpenChat }: { 
 export const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.kind === 'tool' ? s.tool.key : s.key}`);
 export const opened = (row: Steps) => namesOf(row).some(isUnfolded);
 
-const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'], held: ['new', 'Held back once by the app'] } as const;
+const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Did not finish'], held: ['new', 'Held back once by the app'] } as const;
 const Status = ({ status }: { status: ToolCall['status'] }) => <Sign says is={SIGN[status][0]} title={SIGN[status][1]} />;
 
 export function StepsRow({ row, run, open, onOpen }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void }) {
@@ -198,7 +198,7 @@ function ToolRow({ item, run }: { item: ToolItem; run: Run }) {
           {t.subagent?.description || arg}
         </span>
         {t.subagent && <span className="n">{calls === 1 ? '1 step' : `${calls} steps`}</span>}
-        <span className="dur">{t.status === 'running' ? 'running' : t.status === 'stopped' ? 'stopped' : duration(t.at, t.endAt)}</span>
+        <span className="dur">{t.status === 'running' ? 'running' : t.status === 'stopped' ? unfinished(t).toLowerCase() : duration(t.at, t.endAt)}</span>
       </button>
       <Shown id={item.key} t={t} run={run} />
       {open && <InOut id={item.key} t={t} run={run} />}

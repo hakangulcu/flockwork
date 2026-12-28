@@ -48,6 +48,32 @@ it('says of a step alone what it was, and of one at work what it does', () => {
   expect([lines(events(gemini), true), lines(events(gemini, back('1')))]).toEqual([['Editing one.ts | running'], ['Changed one.ts | ok']]);
 });
 
+it('says that a command ran only when it did: not of one that was refused or never answered, nor of one that was cut', () => {
+  const [one, two] = [{ command: 'touch u.txt' }, { command: 'npm test' }];
+  const asks = (requestId: string, input: unknown): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input });
+  const closed = (requestId: string, allow?: boolean): TranscriptItem => ({ type: 'permission_closed', requestId, ...(allow === undefined ? {} : { allow }) });
+  const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut: 'quit' };
+  const alone = (...items: TranscriptItem[]) => {
+    const rows = buildRows(events(...items), false).flatMap((r) => (r.kind === 'tool' ? [r] : []));
+    const { text, state, failed } = sayOf(rows);
+    return [text, state, failed].filter(Boolean).join(' | ');
+  };
+  // Refused, whichever of the two lines comes first; open when the app quit; given up by agy.
+  expect(alone(call('1', 'Bash', one), asks('p', one), closed('p', false), back('1', false), end)).toBe('Did not run touch u.txt | stopped');
+  expect(alone(asks('p', one), call('1', 'Bash', one), closed('p', false), back('1', false), end)).toBe('Did not run touch u.txt | stopped');
+  expect(alone(call('1', 'Bash', one), asks('p', one), end, closed('p'))).toBe('Did not run touch u.txt | stopped');
+  const timedOut: TranscriptItem = { type: 'tool_result', callId: '1', ok: false, text: 'permission check failed for command "touch u.txt": Permission prompt timed out' };
+  expect(alone(call('1', 'run_command', { CommandLine: 'touch u.txt' }), timedOut, end)).toBe('Did not run touch u.txt | stopped');
+  // Allowed and then cut; answered on its own screen, or never asked for: the app does not know whether it began.
+  expect(alone(call('1', 'Bash', one), asks('p', one), closed('p', true), end)).toBe('Stopped touch u.txt | stopped');
+  expect(alone(call('1', 'Bash', one), asks('p', one), closed('p'), end)).toBe('Did not finish touch u.txt | stopped');
+  expect(alone(call('1', 'Edit', { file_path: '/a/one.ts' }), end)).toBe('Did not finish changing one.ts | stopped');
+  // Allowed, it ran, whatever it printed.
+  expect(alone(call('1', 'Bash', one), asks('p', one), closed('p', true), back('1', false), end)).toBe('Ran touch u.txt | failed | failed');
+  // A refusal is of its own call, not of the same command later.
+  expect(alone(call('1', 'Bash', two), back('1'), call('2', 'Bash', one), asks('p', one), closed('p', false), back('2', false), call('3', 'Bash', one), back('3'), call('4', 'Bash', two), end)).toBe('Ran 2 commands, 1 step did not run, 1 did not finish | ok');
+});
+
 it('keeps its key while steps are added, so that an opened line stays open', () => {
   const keys = (from: number, to: number) => talkRows(buildRows(work.slice(from, to))).flatMap((r) => (r.kind === 'steps' ? [r.key] : []));
   expect(keys(0, 3)).toEqual(keys(0, 14));

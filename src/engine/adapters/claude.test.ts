@@ -356,7 +356,7 @@ describe('claude adapter', () => {
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
     expect(events.slice(-2)).toEqual([
       { type: 'state', state: 'needs_permission' },
-      { type: 'item', item: { type: 'permission_request', requestId: 'req-1', tool: 'Bash', input: { command: 'touch x' } } },
+      { type: 'item', item: { type: 'permission_request', requestId: 'req-1', tool: 'Bash', input: { command: 'touch x' } }, call: { waits: [], unsure: [] } },
     ]);
     chat.answerPermission('req-1', true);
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request' && e.item.requestId === 'req-2');

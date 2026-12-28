@@ -2,6 +2,7 @@
 // A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
 // searches collapse into one row with a count.
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
+import { neverBegan } from '../shared/checks';
 import { cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
 import { heldBack } from '../shared/held';
@@ -20,6 +21,7 @@ export interface ToolCall {
   at: string;
   endAt: string | null;
   status: 'running' | 'ok' | 'failed' | 'stopped' | 'held'; // stopped: its turn ended (or was cut) before a result came. held: the app held it back once (shared/held.ts)
+  asked?: 'open' | 'closed' | 'yes' | 'no'; // the user's answer, where the app saw the CLI ask him for it. closed: elsewhere, or nobody waits for it any more
   result: string | null;
   images: ImageRef[];
   diffs: FileDiff[];
@@ -46,6 +48,17 @@ export type Row =
   | { kind: 'gap'; key: string; before: number; after: number } // lines that the window does not hold yet, between these two (0: the chat's beginning)
   | { kind: 'turn'; key: string; at: string; costUsd: number | null; outputTokens: number | null };
 
+// Did a call that has ended do its work? never: it did not begin. cut: it began and was cut. unsure: it has no result, and the app does
+// not know whether it began. An agent that shows has begun.
+export function went(t: ToolCall): 'ran' | 'never' | 'cut' | 'unsure' {
+  if (t.status !== 'failed' && t.status !== 'stopped') return 'ran';
+  if (t.asked === 'no' || (t.status === 'stopped' && t.asked === 'open')) return 'never';
+  if (t.status === 'failed') return t.asked !== 'yes' && neverBegan(t.result ?? '') ? 'never' : 'ran';
+  return t.asked === 'yes' || t.subagent || t.children.length ? 'cut' : 'unsure';
+}
+// The same of one without a result.
+export const unfinished = (t: ToolCall): string => ({ never: 'Did not run', cut: 'Stopped before it finished', unsure: 'Did not finish', ran: '' })[went(t)];
+
 // Tools that only look: Claude's Read, Grep, Glob, LS, and agy's view_file, grep_search, find_by_name, list_dir and the like.
 const LOOKS = /^(Read|Grep|Glob|LS)$|^(view|read|grep|find|list|search|glob|codebase)(_|$)/i;
 const READS = /^Read$|^(view|read)(_|$)/i;
@@ -60,15 +73,30 @@ const looks = (t: ToolCall) => onlyLooks(t.name) && !t.subagent && !t.diffs.leng
 export function buildRows(events: readonly TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set(), lead?: readonly TranscriptEvent[]): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
+  const running = new Set<ToolCall>(); // those of them without a result, oldest first
   const before = new Set<ToolCall>(); // calls made before the last turn end or user message
   // A turn end, or the app's note that a turn was cut, ends every call still without a result.
   const stopAll = () => {
-    for (const t of calls.values()) if (t.status === 'running' && !(t.by && working.has(t.by))) t.status = 'stopped';
+    for (const t of running) {
+      if (t.by && working.has(t.by)) continue;
+      t.status = 'stopped';
+      running.delete(t);
+    }
   };
+  // A request names no call: it is of the newest one with the same input that has not asked yet, or of the next such one, as a CLI can
+  // ask before its call is written down.
+  type Request = Extract<TranscriptItem, { type: 'permission_request' }>;
+  const early = new Set<Request>();
+  const asked = new Map<string, ToolCall | Request>();
+  const isFor = (t: ToolCall, r: Request) => !t.asked && t.name === r.tool && JSON.stringify(t.input) === JSON.stringify(r.input);
   const shells = new Map<string, Extract<Row, { kind: 'shell' }>>();
   let saidSo = 0;
   const say = (before: number) => {
     for (; saidSo < said.length && said[saidSo]!.after < before; saidSo++) rows.push({ kind: 'said', key: `said:${saidSo}:${said[saidSo]!.after}`, ...said[saidSo]! });
+  };
+  const done = (tool: ToolCall, at: string, item: Extract<TranscriptItem, { type: 'tool_result' }>) => {
+    ends(tool, at, item);
+    running.delete(tool);
   };
   // The agent whose work shows here and whose call is not held: its row stands where its work begins, at this line.
   const lent = (callId: string, at: number): ToolCall | undefined => {
@@ -76,8 +104,9 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
     if (e?.item.type !== 'tool_call') return undefined;
     const tool = callOf(e, e.item);
     calls.set(callId, tool);
+    running.add(tool);
     for (const { seq, at: then, item } of lead!) {
-      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) ends(tool, then, item);
+      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) done(tool, then, item);
       if (item.type === 'subagent' && item.callId === callId) agentIs(tool, item);
     }
     const parent = tool.by ? (calls.get(tool.by) ?? lent(tool.by, at)) : undefined;
@@ -97,6 +126,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
         else {
           if (t.status === 'running') unsure.add(t);
           calls.delete(id);
+          running.delete(t);
         }
       }
       rows.push({ kind: 'gap', key: `${chatId}/gap:${seq}`, before: seq, after: was });
@@ -122,6 +152,13 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
         if (known && !before.has(known)) break;
         const tool = callOf(e, item);
         calls.set(item.callId, tool);
+        running.add(tool);
+        for (const r of early) {
+          if (!isFor(tool, r)) continue;
+          early.delete(r);
+          asked.set(r.requestId, tool);
+          tool.asked = 'open';
+        }
         const parent = item.subagentOf ? (calls.get(item.subagentOf) ?? lent(item.subagentOf, seq)) : undefined;
         if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
         else rows.push({ kind: 'tool', key: tool.key, tool });
@@ -129,7 +166,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
       }
       case 'tool_result': {
         const tool = calls.get(item.callId);
-        if (tool) ends(tool, at, item);
+        if (tool) done(tool, at, item);
         break;
       }
       case 'subagent': {
@@ -137,9 +174,22 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
         if (tool) agentIs(tool, item);
         break;
       }
-      case 'permission_request':
+      case 'permission_request': {
         rows.push({ kind: 'permission', key, requestId: item.requestId, tool: item.tool, input: item.input });
+        const tool = [...running].findLast((t) => isFor(t, item));
+        if (tool) tool.asked = 'open';
+        else early.add(item);
+        asked.set(item.requestId, tool ?? item);
         break;
+      }
+      case 'permission_closed': {
+        const of = asked.get(item.requestId);
+        if (!of) break;
+        if ('type' in of) early.delete(of); // its call was never written down
+        // The turn's end has closed the request, not an answer.
+        else if (of.status !== 'stopped') of.asked = item.allow === undefined ? 'closed' : item.allow ? 'yes' : 'no';
+        break;
+      }
       case 'question':
         rows.push({ kind: 'question', key, requestId: item.requestId, questions: item.questions, raw: item.raw ?? null });
         break;

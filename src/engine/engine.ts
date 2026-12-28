@@ -457,7 +457,7 @@ export interface Runtime {
   resumes: AskRec[]; // of the last question it got in a turn: a call that was on its way then ends too, and belongs there
   arriving: Promise<unknown>; // its last tool call still being checked: calls of one step go out in their order
   jobs: Job[]; // what it still owes other chats after a turn that ended too early
-  during: { rec: AskRec; d: Delivery }[]; // asks it read in the middle of this turn: answered with tell, else its next turn
+  during: { rec: AskRec; d: Delivery; sent?: string }[]; // asks it read in the middle of this turn: answered with tell, else its next turn. sent: as the CLI got it
   sentNow: Delivery[]; // what was given to the CLI during this turn
   // The tells its turns got, until their tellers have a reply, also over a restart (keepTold). 'waits': a turn that got it did
   // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
@@ -1404,8 +1404,10 @@ export class Engine {
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
       const last = this.store.lastTranscriptItem(chat.id);
       // Nobody can answer what its last CLI asked: it must not stand in front of what the next one asks.
-      if (!chat.found) for (const requestId of this.store.openPermissions(chat.id)) if (!requestId.startsWith(PAIR)) this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId });
+      const asked = chat.found ? [] : this.store.openPermissions(chat.id).filter((id) => !id.startsWith(PAIR));
+      const closeAsked = () => asked.forEach((requestId) => this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId }));
       if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId) || unreadable.has(chat.projectId) || unreadable.has(chat.taskId ?? '')) {
+        closeAsked();
         chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
         chat.stoppedAt ??= new Date(this.now()).toISOString();
         chat.shell = null;
@@ -1445,6 +1447,7 @@ export class Engine {
         if (chat.state === 'account_limit') this.atLimit.drop(chat);
         chat.state = 'idle';
       }
+      closeAsked(); // behind the turn's end, as when a turn ends with it open: so it stands there that nobody answered
       chat.waitingFor = null;
       if (chat.state !== 'account_limit') {
         chat.limitResetsAt = null;
@@ -6518,7 +6521,7 @@ export class Engine {
       const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
       const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()].filter((t) => !this.both.hides(t.id))];
       const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
-      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits });
+      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), had: this.readBy(r, call), waits });
       more?.then((now) => {
         if (this.chats.has(chat.id) && r.permissionRequests.has(requestId) && JSON.stringify(now) !== JSON.stringify(about)) this.transcript(chat.id, { type: 'permission_about', requestId, about: now });
       }).catch(failed);
@@ -6527,6 +6530,21 @@ export class Engine {
       failed(err);
       return {};
     }
+  }
+
+  // Had the chat read this message when it asked? Null: not known. The adapter names only texts: each stands for one message, the
+  // newest with just these words, as the same words may have been said and read before.
+  private readBy(r: Runtime, { waits, unsure = [] }: RequestCall): (messageId?: string) => boolean | null {
+    const sent = [...r.sentNow.map((d) => ({ d, text: forCli(d) })), ...r.during.flatMap(({ d, sent: text }) => (text === undefined ? [] : [{ d, text }]))];
+    const read = new Map<Id | null, boolean | null>(r.queue.map((d) => [d.messageId, false]));
+    if (!waits) for (const { d } of sent) read.set(d.messageId, null);
+    for (const [texts, is] of [[waits ?? [], false], [unsure, null]] as const) {
+      for (const text of texts) {
+        const m = sent.findLast((x) => !read.has(x.d.messageId) && x.text.trim() === text.trim());
+        if (m) read.set(m.d.messageId, is);
+      }
+    }
+    return (id) => (id && read.has(id) ? read.get(id)! : true);
   }
 
   // Shows the user the request, and returns the target on a yes. The call, which runs since then, waits no longer than its
@@ -7178,7 +7196,8 @@ export class Engine {
     const how = `tell(chat: "${this.refFor(target, caller)}", ticket: "${short(rec.id)}", message: ...)`;
     const later =
       'If it is a bigger job, leave it and send nothing, also no "later": a tell now is its only answer. Left, it comes to you again as a turn of its own when this turn ends.';
-    tr.during.push({ rec, d });
+    const asked: Runtime['during'][number] = { rec, d };
+    tr.during.push(asked);
     tr.userSpokeLast = false;
     this.setMessageStatus(d.messageId, 'delivered');
     const live = tr.outgoing.filter((a) => a.call && !a.done);
@@ -7188,7 +7207,8 @@ export class Engine {
       const more =
         `[From the app] This question came in the middle of your turn. If you can answer it shortly, do it now with ${how} and go on with your work. ` +
         `${later} The reply you end this turn with does not go to "${caller.name}".`;
-      tr.proc!.sendNow(forCli({ ...d, text: `${d.text}\n\n${more}` }));
+      asked.sent = forCli({ ...d, text: `${d.text}\n\n${more}` });
+      tr.proc!.sendNow(asked.sent);
       return;
     }
     const names = [...new Set(live.map((a) => `"${this.chats.get(a.to)?.name ?? a.to}"`))].join(' and ');
