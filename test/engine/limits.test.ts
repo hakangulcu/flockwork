@@ -7,7 +7,7 @@ import { normalizedAccountKey } from '../../src/engine/accounts.js';
 import { parseSharingConsent } from '../../src/engine/sharing.js';
 import { Store } from '../../src/engine/store.js';
 import { dayClock } from '../../src/engine/times.js';
-import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
+import type { LimitWindow, RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, WITH_OLLAMA, type Harness, type TurnContext } from './harness.js';
 
 const ACCOUNTS = [
@@ -583,6 +583,76 @@ it.each(['a reading shows it', 'it is signed in again'])('while work waits witho
   expect(h.turns).toHaveLength(2);
 });
 
+it('while it waits: a reading that names one limit wipes nothing of the other, and frees the account only where no other can hold it', async () => {
+  await h.close();
+  let now = Date.parse('2026-12-20T12:00:00Z');
+  await start({ now: () => now });
+  h.claude.readLimits = async () => null;
+  h.claude.silent = true;
+  await h.setup({ A: 'Work', B: 'Work', Other: 'Personal' });
+  await rule('order', ['Work']);
+  const window = (usedPct: number, hours: number) => ({ usedPct, resetsAt: new Date(now + hours * 3_600_000).toISOString() });
+  const reads = async (chat: string, fiveHour: LimitWindow | null, weekly: LimitWindow | null) => {
+    now += 60_000;
+    h.proc(chat).emit({ type: 'limits', fiveHour, weekly });
+    await wait();
+  };
+  const known = (name: string) => h.engine.snapshot().limits.find((l) => l.accountId === h.account(name).id)!;
+  const isFull = (name: string) => (h.engine as unknown as { readings: { accountFull(id: string): { full: boolean } } }).readings.accountFull(h.account(name).id).full;
+
+  // The week is full: readings of the five hours alone leave it so, until it resets.
+  const five = window(30, 72);
+  const week = window(100, 60);
+  full = { Work: week.resetsAt };
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  await reads('B', five, week);
+  full = {};
+  for (const usedPct of [31, 32]) await reads('B', { ...five, usedPct }, null);
+  expect(known('Work')).toMatchObject({ fiveHour: { usedPct: 32 }, weekly: week, blockedUntil: week.resetsAt });
+  expect([isFull('Work'), prompts('A').length]).toEqual([true, 1]);
+  now = Date.parse(week.resetsAt);
+  await reads('B', { ...five, usedPct: 33 }, null);
+  await h.waitFor(() => done('A'), 'it goes on');
+  expect([known('Work').weekly, isFull('Work'), prompts('A').length]).toEqual([null, false, 2]);
+
+  // Refused, and nobody knows by which limit: such readings do not say that it has room.
+  h.proc('Other').emit({ type: 'account_limit', resetsAt: null });
+  for (const usedPct of [30, 31]) await reads('Other', { ...five, usedPct }, null);
+  expect(isFull('Personal')).toBe(true);
+  now += 5 * 60_000;
+  expect(isFull('Personal')).toBe(false);
+
+  // Only ever one limit named, and that was the full one: room in it frees the account.
+  await reads('Other', window(100, 4), null);
+  expect(isFull('Personal')).toBe(true);
+  await reads('Other', window(5, 5), null);
+  expect(isFull('Personal')).toBe(false);
+});
+
+it('an account that is signed in again while its limits are read: they are read anew, and go on being read', async () => {
+  await h.close();
+  await start({ limitsPoll: { intervalMs: 20 } });
+  const old = gate();
+  let reads = 0;
+  h.claude.readLimits = async (a) => {
+    if (a.name !== 'Work') return null;
+    if (++reads === 1) await old.promise;
+    return { fiveHour: { usedPct: reads === 1 ? 90 : 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } };
+  };
+  void read('Work');
+  await h.waitFor(() => reads === 1, 'the reading');
+  for (const signedIn of [false, true]) {
+    h.claude.probeAs.Work = { signedIn };
+    await h.cmd({ type: 'rescan_accounts' });
+  }
+  await wait();
+  old.open();
+  await h.waitFor(() => reads > 3, 'the poll');
+  expect(h.engine.snapshot().limits.find((l) => l.accountId === h.account('Work').id)?.fiveHour?.usedPct).toBe(5);
+});
+
 it('while it waits: a sign-out of its account that stops it names the work that is not done', async () => {
   await bothWait(FAR);
   const n = told().length;
@@ -631,7 +701,7 @@ it('while it waits, and the app looks where there is room again: the user moves 
   await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
   now = 6 * 60_000; // the readings are old by now
   const third = gate();
-  h.claude.readLimits = async (a) => (a.name === 'Third' && (await third.promise), { fiveHour: { usedPct: a.name === 'Personal' ? 5 : 100, resetsAt: FAR }, weekly: null });
+  h.claude.readLimits = async (a) => (a.name === 'Third' && (await third.promise), { fiveHour: { usedPct: a.name === 'Personal' ? 5 : 100, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } });
   const n = told().length;
   await read('Personal');
   await wait();
