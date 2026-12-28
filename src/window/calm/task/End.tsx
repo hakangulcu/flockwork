@@ -26,7 +26,7 @@ import { baseGone, hasMerge, type Merging } from './useMerge';
 import type { Pulling } from './usePull';
 import { SeeTogether } from '../../switches/ways';
 import { HeardLines } from './Unheard';
-import { backDraft, claimOf, stillAt, takerOf, testsOf } from './words';
+import { backDraft, claimOf, readyTo, stillAt, takerOf, testsOf } from './words';
 
 export interface EndProps {
   model: Model;
@@ -158,7 +158,7 @@ function Merge(p: EndProps & { onGive(): void }) {
     </>
   );
   // Also where Finish was refused: the button is still there.
-  const heard = !pulling.pull?.merged && <HeardLines model={model} t={t} onGo={onHeard} />;
+  const heard = !pulling.pull?.merged && <HeardLines t={t} onGo={onHeard} />;
   const tests = summary && testsOf(summary);
   const claim = tests && (
     <button className="t-tests" data-is={tests.is} disabled={!tests.step} title={tests.step ? 'See the step' : undefined} onClick={() => tests.step && onStep(tests.step)}>
@@ -228,14 +228,14 @@ function Merge(p: EndProps & { onGive(): void }) {
           : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
       return (
         <Say
-          name={page ? (pulling.pull ? `${said?.draft ? 'Draft pull request' : 'Pull request'} #${pulling.pull.number}${pulling.pull.merged ? ' was merged' : pulling.sure ? ' is open' : ''}` : 'Pushed') : waits ? stillAt(m.waitsFor.length) : `Ready to ${m.way}`}
+          name={page ? (pulling.pull ? `${said?.draft ? 'Draft pull request' : 'Pull request'} #${pulling.pull.number}${pulling.pull.merged ? ' was merged' : pulling.sure ? ' is open' : ''}` : 'Pushed') : waits ? stillAt(m.waitsFor.length) : readyTo(m.way, summary)}
           text={
             <>
               <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
               {!waits && heard}
               {!hub && (conflicts ? others : same)}
-              {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} others={conflicts ? others : same} run={p.run} /> : <p className="t-quiet">{says}</p>}
+              {hub ? <OnGitHub t={t} said={said} late={late} why={pulling.why} others={conflicts ? others : same} give={gives && { to: coder.name, onGive }} run={p.run} /> : <p className="t-quiet">{says}</p>}
               {hub && words && <p className="t-quiet">{words}</p>}
               {gone && <p>{gone}</p>}
               {conflicts && (
@@ -258,11 +258,6 @@ function Merge(p: EndProps & { onGive(): void }) {
         >
           {conflicts && !waits && ask('merge', undefined, true)}
           {page && <FinishButton {...p} />}
-          {gives && (
-            <Button title="Shows all of it first" onClick={onGive}>
-              <span className="t-to">Give to {coder.name}…</span>
-            </Button>
-          )}
           {page && (m.link || pulling.pull) && <PullButton {...p} claim={claimOf(tests)} />}
           {!page && !waits && (
             <MergeButton key={m.way} t={t} m={m} quiet={tests?.is === 'bad'} merging={merging} />

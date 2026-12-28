@@ -166,6 +166,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
     const to = takeHeard(t.id);
     if (to) setHeard(to);
   }, [t.id]);
+  const [above, setAbove] = useState('');
   const [writing, setWriting] = useState(false);
   const written = useCallback(() => setWriting(false), []);
   const [atEnd, setAtEnd] = useState(false);
@@ -207,9 +208,9 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
             {r && <Asked s={s} r={r} t={t} />}
             {live && busy.length > 0 && <Now s={s} chats={busy} />}
-            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} />}
+            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} onWhole={setAbove} />}
             <Unheard
-              {...{ model, t, coder, run, r }}
+              {...{ model, t, coder, run, r, above }}
               back={t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null}
               shown={showsChange(t, merging.m)}
               going={heard}
@@ -341,8 +342,9 @@ function Orders({ s, t, of, trail, coder, onStep }: { s: SideProps; t: Task; of:
 
 const SHORT = 160;
 // What came back for the work that ended last, in the words of who gave it. When the lead says little, what it had from
-// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone.
-function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean }) {
+// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone. onWhole: his words, once they
+// stand here to their end.
+function Came({ s, r, t, live, last, newer, onWhole }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean; onWhole(text: string): void }) {
   const { got, error } = useDetail(s.conn, r.of, r.trail, last.id);
   const text = got?.answer ?? '';
   const from = got && text.length < SHORT && last.chatId !== t.coderChatId ? r.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0) : undefined;
@@ -351,6 +353,12 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
   const coder = alone ?? (his?.answer ? s.model.named(t.coderChatId) : undefined);
   const came = alone ? { lead: '', coder: text } : cameOf(text, coder ? his!.answer! : '');
   const comes = !!from && !his && !none && onlyReady(text); // the words of the coder are on their way: "ready" does not stand there before them
+  const [cut, setCut] = useState(true);
+  const whole = coder && !cut ? came.coder : '';
+  useEffect(() => {
+    onWhole(whole);
+    return () => onWhole('');
+  }, [whole, onWhole]);
   return (
     <Part title={['What came out', newer && clock(new Date(Date.parse(last.at) + (last.ms ?? 0)).toISOString()), took(last.ms) && `after ${took(last.ms)}`].filter(Boolean).join(', ')}>
       {last.state !== 'done' && (
@@ -369,7 +377,7 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
       {coder && came.coder && (
         <div className="t-from">
           <Named model={s.model} c={coder} onGo={s.onGo} />
-          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220}>
+          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220} onCut={setCut}>
             <Markdown text={came.coder} />
           </Long>
         </div>

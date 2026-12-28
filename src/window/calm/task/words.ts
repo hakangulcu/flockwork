@@ -33,6 +33,12 @@ export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string 
   return part ? { text: `${of(part).words}, but no run of all tests was seen`, is: 'open', step: part.step } : { text: noTest(s), is: 'open' };
 }
 
+// The state of its branch, which does not say "ready" alone when something failed.
+export function readyTo(way: MergeState['way'], s: TrailSummary | null): string {
+  const failed = s?.checks.filter((c) => c.end === 'failed' && !c.covered) ?? [];
+  return `Ready to ${way}${failed.some((c) => c.kind === 'test') ? ', but tests failed' : failed.length ? `, but ${failed.length === 1 ? 'a check' : 'checks'} failed` : ''}`;
+}
+
 // The same for others to read, when there is a tick beside it: without a folder of this Mac.
 export const claimOf = (tests: ReturnType<typeof testsOf> | null): string => (tests?.is === 'good' ? `${tests.text.replace(/ in [~/].*$/, '')}.` : '');
 

@@ -69,7 +69,7 @@ function Now({ model, c, run, own }: { model: Model; c: Chat; run: Run; own: boo
       <span title={text}>{text}</span>
       {since && !awaitsAnswer(c) && <Took since={since} />}
       {stop && !model.offline && (
-        <RequestButton requestKey={`${c.id}:stop`} small kind={stop.urgent ? 'danger' : 'text'} title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+        <RequestButton requestKey={`${c.id}:stop`} small title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
           <Icon name="stop" />
           Stop
         </RequestButton>

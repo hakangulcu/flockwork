@@ -8,8 +8,8 @@ import { Button, IconButton } from './parts';
 
 // `setting`: what of the shared types it sets, for the test that none is forgotten. about: what it means as it is now; it
 // opens behind the sign, and by itself once the user changes the setting. hint: the same in one line, which the new look
-// always shows. below: what belongs to it and needs the whole width.
-export function Line({ setting, words, about, hint, below, error, children }: { setting?: string; words: ReactNode; about?: ReactNode; hint?: string; below?: ReactNode; error?: string | null; children?: ReactNode }) {
+// always shows; null: none now. below: what belongs to it and needs the whole width.
+export function Line({ setting, words, about, hint, below, error, children }: { setting?: string; words: ReactNode; about?: ReactNode; hint?: string | null; below?: ReactNode; error?: string | null; children?: ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const changed = (e: React.SyntheticEvent) => (e.target as Element).closest('[role=switch],[role=menuitemradio],input') && !NEXT && setOpen(true);
