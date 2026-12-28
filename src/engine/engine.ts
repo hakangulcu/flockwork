@@ -6521,7 +6521,7 @@ export class Engine {
       const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
       const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()].filter((t) => !this.both.hides(t.id))];
       const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
-      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), had: this.readBy(r, call), waits });
+      const { about, more } = aboutRequest({ chat, gemini: this.accounts.get(chat.accountId)?.provider === 'gemini', tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), had: this.readBy(r, call), waits });
       more?.then((now) => {
         if (this.chats.has(chat.id) && r.permissionRequests.has(requestId) && JSON.stringify(now) !== JSON.stringify(about)) this.transcript(chat.id, { type: 'permission_about', requestId, about: now });
       }).catch(failed);

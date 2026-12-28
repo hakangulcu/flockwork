@@ -62,6 +62,8 @@ export const commandIn = (tool: string, input: unknown): string | null => textIn
 export const fileIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.file);
 // The folder that it names for its command. Who shows the command says this too: `text` does not hold it.
 export const folderIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.folder);
+// A `place` (RequestAbout), beside NO_PLACE: agy can give a subagent a copy of the workspace, and does not say so in its request.
+export const NO_PLACE_OF_AGENT = 'The app cannot tell in which folder: a subagent can have one of its own';
 export const startsAnew = (tool: string): boolean => !!TOOLS.get(tool)?.anew;
 // Also when the flag holds something else than yes or no: then the whole input shows too.
 export const leavesSandbox = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'unboxed');

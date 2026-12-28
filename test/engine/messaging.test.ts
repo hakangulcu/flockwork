@@ -2291,6 +2291,25 @@ describe('permission requests', () => {
     hold.open();
   });
 
+  it('a request of a Gemini subagent names a folder only when it says one: agy can give a subagent a copy of the workspace', async () => {
+    h = await startHarness();
+    await h.setup({ Gem: 'Gemini' });
+    const { id, cwd } = h.chat('Gem');
+    const hold = gate();
+    h.scripts.set('Gem', async () => (await hold.promise, 'done'));
+    await say('Gem', 'go');
+    let n = 0;
+    const place = (byAgent: boolean, tool: string, input: object) => {
+      h.proc('Gem').emit({ type: 'item', item: { type: 'permission_request', requestId: `r${++n}`, tool, input }, call: { byAgent } });
+      return h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === id && e.event.item.type === 'permission_request' ? [e.event.item.about!.place] : [])).at(-1);
+    };
+    const unknown = 'The app cannot tell in which folder: a subagent can have one of its own';
+    const ls = { CommandLine: 'ls' };
+    expect([place(true, 'run_command', ls), place(true, 'edit_file', { Path: 'a.txt', Target: 'a', Replacement: 'b' })]).toEqual([unknown, unknown]);
+    expect([place(true, 'run_command', { ...ls, Cwd: cwd }), place(false, 'run_command', ls)]).toEqual(['Demo, main folder', 'Demo, main folder']);
+    hold.open();
+  });
+
   it('a chat with two open requests needs permission until the last one is answered', async () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });

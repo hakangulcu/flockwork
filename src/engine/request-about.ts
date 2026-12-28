@@ -5,7 +5,7 @@ import { opendirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { NO_PLACE, type Chat, type Message, type Project, type RequestAbout, type Task, type TranscriptEvent } from '../shared/protocol.js';
 import { neverBegan } from '../shared/checks.js';
-import { commandIn, folderIn, startsAnew } from '../shared/request.js';
+import { commandIn, folderIn, NO_PLACE_OF_AGENT, startsAnew } from '../shared/request.js';
 import type { RequestCall } from './adapters/types.js';
 import { GIT_LINE, namedIn, worktreeOf } from './linked.js';
 import { GIT_FILE, isNotPlain, readPlain } from './plain-file.js';
@@ -23,6 +23,7 @@ const WORDS = 160;
 
 export interface Asked {
   chat: Chat;
+  gemini: boolean; // whether it is a chat of agy
   tool: string;
   input: unknown;
   call: RequestCall;
@@ -58,16 +59,21 @@ export function aboutRequest(asked: Asked): { about: RequestAbout; more: Promise
   const words = { why: whyOf(a), order: orderOf(a), waits: a.waits };
   const look = (): RequestAbout => {
     const { facts, tellsAll, folders } = requestFacts(a.tool, a.input, ground);
-    return { ...placeOf(folders, commandIn(a.tool, a.input) === null ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
+    return { ...placeOf(folders, commandIn(a.tool, a.input) === null && !strays(a) ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
   };
   const about = look();
   return { about, more: disk.asks() ? disk.answer().then(look) : null };
 }
 
+// A subagent of agy can have a copy of the workspace, which only a folder in the request would tell.
+const strays = ({ gemini, tool, input, call }: Asked): boolean => gemini && !!call.byAgent && !call.cwd && !folderIn(tool, input);
+
 // The folder the request runs in, where that is certain: a shell of Claude stays where an earlier command went.
-function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks): string | null {
+function folderNow(asked: Asked, disk: Looks): string | null {
+  const { chat, tool, input, call, events, home } = asked;
   const said = call.cwd ?? folderIn(tool, input);
   if (said) return path.resolve(chat.cwd, said);
+  if (strays(asked)) return null;
   if (startsAnew(tool)) return chat.cwd;
   if (events.length >= EVENTS_READ) return null;
   let at: string | null = chat.cwd;
@@ -120,7 +126,7 @@ function neverRan(events: TranscriptEvent[]): Set<string> {
 // Where it runs. Only one folder, when that is certain; else where it starts, and that it goes on somewhere else.
 function placeOf(folders: (string | null)[], start: string | null, a: Asked, disk: Looks): Pick<RequestAbout, 'place' | 'folder' | 'branch'> {
   const [first, ...rest] = !folders.length ? [start] : folders[0] === null && start !== null ? [start, ...folders] : folders;
-  if (!first) return { place: NO_PLACE, folder: a.chat.cwd, branch: null };
+  if (!first) return { place: strays(a) ? NO_PLACE_OF_AGENT : NO_PLACE, folder: a.chat.cwd, branch: null };
   const name = nameOf(first, a, disk);
   if (!rest.length) return { place: name, folder: first, branch: disk.checkout(first)?.branch ?? null };
   const on = rest.includes(null) ? 'the app cannot tell in which folder it goes on' : rest.length > 1 ? 'goes on in other folders' : `goes on in ${nameOf(rest[0]!, a, disk)}`;
