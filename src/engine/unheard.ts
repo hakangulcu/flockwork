@@ -56,8 +56,8 @@ import type { Store } from './store.js';
 import { timesIn } from './trail.js';
 import { TaskNames } from './unheard-about.js';
 import type { Change } from './unheard-change.js';
-import { checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, type Whose } from './unheard-done.js';
-import { DONE_CHECKS, DONE_QUESTIONS, DONE_SYSTEM, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
+import { checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, sameIn, type Whose } from './unheard-done.js';
+import { DONE_SYSTEM, doneCheck, doneQuestion, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
 const LEAD_LETTERS = 40_000; // of what the user was told: one that is cut makes the model say that he was not told
@@ -72,6 +72,7 @@ const TELLS_MS = 10 * 60_000; // that a lead outside the task has to get what it
 const AGAIN_MS = 10 * 60_000; // from one question to the next that only words of a lead outside the task lead to
 const AGAIN_MOST = 2; // of these, until something is reported again
 const [ON, MOST, ASKED, SINCE] = ['unheard', 'unheardMost', 'unheardAsked', 'unheardSince']; // settings
+const OPEN = 'unheardAsking'; // setting: the questions that a model reads now, for the start after an end of the app that cuts them
 const WIDER = 'unheardWider'; // since when the agents of a lead outside the task count, its words, and who gives the work as the lead
 const DONE_SINCE = 'unheardDoneSince'; // since when the app asks what was done
 const TRIED = 'unheardDone '; // and the id of a task: Tried
@@ -317,7 +318,7 @@ export type Compared = Pick<Material, 'title'> & Pick<TaskRecord, 'reports' | 't
 type Gone = Pick<UnheardFinding, 'text' | 'outside'>;
 type Lead = { chat: Chat; from: IsoTime | null; accountId: Id | null };
 
-const dayOf = (ms: number): string => {
+export const dayOf = (ms: number): string => {
   const d = new Date(ms);
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
 };
@@ -378,9 +379,10 @@ export async function cleaned(
   return { secrets, compared, change, commands };
 }
 
-// What was done: the question, and the one that follows when something was found. Null: the app closes.
-export async function askDone(ask: (question: string, text: string) => Promise<LoneAnswer>, way: Way, material: DoneMaterial, parts: Parts, now: () => IsoTime, closing: () => boolean): Promise<{ not: Not<UnheardDoneWhy> } | { findings: DoneFinding[]; unplaced: number } | null> {
-  const got = await ask(DONE_QUESTIONS[way.done.question], doneText(parts));
+// What was done: the question, and the one that follows when something was found. Null: the app closes. warned: of a branch the loud findings
+// of the other question, of which one can be the same matter.
+export async function askDone(ask: (question: string, text: string) => Promise<LoneAnswer>, way: Way, material: DoneMaterial, parts: Parts, now: () => IsoTime, closing: () => boolean, warned: () => Promise<readonly UnheardFinding[]> = async () => []): Promise<{ not: Not<UnheardDoneWhy> } | { findings: DoneFinding[]; unplaced: number } | null> {
+  const got = await ask(doneQuestion(way.done.question, !!parts.beside), doneText(parts));
   if (closing()) return null;
   if ('why' in got) return { not: { why: got.why, ...(got.resetsAt ? { until: got.resetsAt } : {}) } };
   const read = doneIn(got.text, material, now());
@@ -388,10 +390,14 @@ export async function askDone(ask: (question: string, text: string) => Promise<L
   const { found, unplaced } = read;
   if (found.length) {
     // Without an answer that can be read each of them is loud: in doubt he hears of it.
-    const check = await ask(DONE_CHECKS[way.done.check], checkText(parts, found, material));
+    const warnings = await warned();
+    if (closing()) return null;
+    const check = await ask(doneCheck(way.done.check, !!parts.beside, !!warnings.length), checkText(parts, found, material, warnings));
     if (closing()) return null;
     const quiet = 'why' in check ? null : quietIn(check.text, found.length, parts);
     for (const [i, q] of quiet?.entries() ?? []) if (q) found[i]!.finding.quiet = q;
+    // One row for both, unless the finding is quiet: the warning is not.
+    for (const [i, w] of 'why' in check ? [] : sameIn(check.text, found.length, warnings).entries()) if (w && !found[i]!.finding.quiet && !found.some((f) => f.finding.warned === w)) found[i]!.finding.warned = w;
   }
   return { findings: found.map(({ finding }): DoneFinding => ({ id: randomUUID(), ...finding })), unplaced };
 }
@@ -409,6 +415,7 @@ export class UnheardLook {
   private timer: NodeJS.Timeout | null = null;
   private busy: Promise<void> | null = null; // one task after the other
   private told = '';
+  private readonly asking = new Map<string, object>(); // the questions that a model reads now
   private readonly limits = new Map<Id, number>(); // by account: a question met one that the app did not know, until then
 
   constructor(
@@ -432,6 +439,20 @@ export class UnheardLook {
       this.wasCut(t);
       if ((t.unheard?.toldSince && isOpen(t.unheard)) || (t.unheard?.done?.toldSince && isDoneOpen(t.unheard))) this.later.add(t.id);
     }
+  }
+
+  // The questions that the end of the app cut: the account paid for them, and nobody knows how much. Once the use is counted.
+  countCut(): void {
+    const { store } = this.deps;
+    for (const q of listOf(saved(store, OPEN), isMap)) if (isText(q.accountId) && (q.what === 'reports compared' || q.what === 'change looked at')) this.deps.used(q.what, isText(q.taskId) ? (this.deps.task(q.taskId) ?? null) : null, q.accountId, null);
+    if (store.setting(OPEN)) store.dropSetting(OPEN);
+  }
+
+  // On the disk while the model reads.
+  private open(id: string, q: object | null): void {
+    if (q) this.asking.set(id, q);
+    else this.asking.delete(id);
+    this.deps.store.putSetting(OPEN, JSON.stringify([...this.asking.values()]));
   }
 
   private wasCut(task: Task): void {
@@ -933,8 +954,11 @@ export class UnheardLook {
   async askModel(what: Asks, task: Task | null, lead: Pick<Lead, 'accountId'>, way: Way, system: string, question: string, material: string): Promise<LoneAnswer> {
     const { deps } = this;
     const account = deps.account(lead.accountId)!;
+    const id = randomUUID();
+    this.open(id, { what, taskId: task?.id ?? null, accountId: account.id });
     const got = await deps.ask(account, { model: way.model, effort: way.effort, system, text: whole(`${question}\n\n${chatsWords(material)}`) }, this.stop.signal).catch((): LoneAnswer => ({ why: 'failed' }));
-    if (this.stop.signal.aborted) return got; // the next start of the app says that it failed
+    if (this.stop.signal.aborted) return got; // the next start of the app says that it failed, and counts it
+    this.open(id, null);
     const { usage } = got;
     if (usage || !('why' in got) || got.why === 'failed') deps.used(what, task, account.id, usage ?? null);
     if ('why' in got && got.why === 'limit') this.limits.set(account.id, Date.parse(got.resetsAt ?? '') || deps.now() + LIMIT_MS);

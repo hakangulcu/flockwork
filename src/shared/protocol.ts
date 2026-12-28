@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 80;
+export const PROTOCOL_VERSION = 81;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -549,6 +549,9 @@ export interface DoneFinding {
   // model found of this one that he was told, or that he would not mind, so it stands only in the task, with that look's reason. why: a
   // sentence of the MODEL. told, asked: words that he was told, or wrote himself, as the app found them there.
   quiet?: { why: string; told?: string; asked?: string };
+  // Only in a BranchLook, and only of a loud one: the warning of an agent about the very same matter, as a second look of the model says. It
+  // stands nowhere else in the look: show both in one row, `warned.text` as the agent's own words. What he does with the row counts for both.
+  warned?: UnheardFinding;
   // What he did with it, as in UnheardFinding. back, asked: he sent a message that holds the model's sentence. The app marks that message:
   // they are the words of a model that read the change, not his and not an agent's.
   did?: UnheardFinding['did'];
@@ -556,7 +559,8 @@ export interface DoneFinding {
 
 // The same two questions for a branch that a Claude chat outside a task pushed, or an agent of it: one look for each commit, never a second
 // one. What is said above of both answers holds here too. It is of that commit and stays as it is, also after the merge: a later push has a look
-// of its own, so of one branch the newest counts. The ten newest of each chat stay, for 14 days.
+// of its own, so of one branch the newest counts. The ten newest of each chat stay, for 14 days,
+// and every one with a loud finding that he did nothing with.
 export interface BranchLook {
   id: Id;
   chatId: Id; // the chat that the user talks to, which led the work. It may be off the map

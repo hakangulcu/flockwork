@@ -230,7 +230,7 @@ export class GeminiAgents {
       this.item(result);
       // Where nobody told of the denial (denied()), the log does: in these words, or as a canceled call when the turn ended with it.
       child.canceled = l.status === 'CANCELED';
-      if (l.status === 'ERROR' && /permission check failed for [^]*: user denied permission\b/.test(String(l.content))) child.failed = true;
+      if (result.refused) child.failed = true;
       this.started(child.id, call, result.text);
     }
   }

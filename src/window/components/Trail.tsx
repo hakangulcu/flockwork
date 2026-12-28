@@ -12,7 +12,7 @@ import { WAITS_FOR_USER } from '../../shared/describe';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
-import { FILTERS, courseOf, didOf, foldsAfter, headOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, courseOf, didOf, foldsAfter, headOf, inFolder, isHisNo, isPart, isRun, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { useAnswers, useEnds } from './Gap';
 import { Icon } from './icons';
@@ -332,6 +332,7 @@ function Line({ model, l, on, now, decisions, onPick, onFold }: { model: Model; 
         {s.lines && <Lines {...s.lines} />}
         {s.count && <span className="trail-m">{s.kind === 'file' ? `${s.count} edits` : `${s.count} times`}</span>}
         {bad && <Word is="crashed">Failed</Word>}
+        {isHisNo(s) && <span className="trail-m">{word}</span>}
         {time && <time>{time}</time>}
         <span
           className={'fold-at' + (l.open ? ' open' : '')}

@@ -2,7 +2,7 @@
 // machine did as one line each at its time (story.ts). A line goes to its thing, or opens where it stands. Only the rows in
 // view are drawn (Transcript.tsx).
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import { nameOf } from '../../../shared/says';
+import { asksFor, nameOf } from '../../../shared/says';
 import type { Chat, Id } from '../../../shared/protocol';
 import { workingAgents } from '../../agents';
 import { withoutStop } from '../../said';
@@ -37,7 +37,8 @@ export function Conversation({ model, c, run, place: from, words, mem, onGo }: {
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
   const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const working = workingAgents(c).map((x) => x.callId).join('\n');
-  const built = useMemo(() => buildRows(events ?? [], live, [], new Set(working.split('\n')), lead), [events, live, working, lead]);
+  const asked = asksFor(c)?.id;
+  const built = useMemo(() => buildRows(events ?? [], live, [], new Set(working.split('\n')), lead, asked), [events, live, working, lead, asked]);
   const info = model.infoOf(c);
   const waiting = [...info.open, ...info.asks].map((x) => x.requestId).join('\n');
   const [folds, folded] = useReducer((n: number) => n + 1, 0);

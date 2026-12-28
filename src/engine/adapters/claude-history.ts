@@ -922,7 +922,7 @@ export async function messageIdsIn(file: string, from: number, sinceMs: number):
 }
 
 // When the first line with a time in it was written. NaN: none has one.
-function firstTime(lines: Buffer): number {
+export function firstTime(lines: Buffer): number {
   const at = lines.indexOf('"timestamp":"');
   return at < 0 ? NaN : Date.parse(lines.toString('latin1', at + 13, at + 37));
 }

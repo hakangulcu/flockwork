@@ -1306,10 +1306,10 @@ export class Engine {
           const rules = this.rulesOf(lead);
           return accountRefusal(rules, account) ?? policyModel(rules.policy, account, model);
         },
-        whole: async (chat, agent, callIds) => {
+        whole: async (chat, agent, callIds, since) => {
           const account = this.accounts.get(chat.accountId);
           const file = account?.provider === 'claude' && chat.sessionId ? this.adapters.claude?.sessionFile?.(account, chat.sessionId, chat.cwd) : null;
-          return file ? wholeCalls(file, agent, callIds) : new Map();
+          return file ? wholeCalls(file, agent, callIds, since) : new Map();
         },
         outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
         emit: (event) => this.emit(event),
@@ -1602,6 +1602,7 @@ export class Engine {
       busy: () => this.finder.reads,
     });
     this.tally.cutByEnd(cutByEnd);
+    this.unheard.countCut();
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
     for (const [id, state] of listOf(saved(this.store, 'owedTells'), isOwed)) {

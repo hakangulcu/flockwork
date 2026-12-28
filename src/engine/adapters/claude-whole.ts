@@ -2,7 +2,8 @@
 // say in which folder and on which branch it stood. Read only, from the end of the file back, and only the lines of these calls.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { chunksFromEnd, linesWith } from './claude-history.js';
+import type { IsoTime } from '../../shared/protocol.js';
+import { chunksFromEnd, firstTime, linesWith } from './claude-history.js';
 import { parseLine } from './common.js';
 
 const READ_MAX = 768 * 1024 * 1024; // of one file
@@ -11,26 +12,35 @@ export interface WholeCall {
   input: unknown;
   cwd: string | null;
   branch: string | null;
+  at: IsoTime | null; // when the CLI wrote the call, and its result
+  over: IsoTime | null;
 }
 
 // file: of the chat. agent: the CLI's id of the agent that made these calls; null: the chat did. What is not found is missing.
-export async function wholeCalls(file: string, agent: string | null, callIds: readonly string[]): Promise<Map<string, WholeCall>> {
+// since: when nothing older is looked for.
+export async function wholeCalls(file: string, agent: string | null, callIds: readonly string[], since = 0): Promise<Map<string, WholeCall>> {
   const found = new Map<string, WholeCall>();
   const own = agent === null ? file : await fileOf(file, agent);
   const handle = own && callIds.length ? await fs.open(own, 'r').catch(() => null) : null;
   if (!handle) return found;
   try {
-    const words = callIds.map((id) => Buffer.from(`"id":${JSON.stringify(id)}`));
+    const words = callIds.flatMap((id) => ['id', 'tool_use_id'].map((key) => Buffer.from(`"${key}":${JSON.stringify(id)}`)));
+    const over = new Map<string, IsoTime | null>();
     let read = 0;
     for await (const here of chunksFromEnd(handle, (await handle.stat()).size)) {
       for (const line of linesWith(words, here)) {
         const m = parseLine(line);
-        if (m?.type !== 'assistant') continue; // the CLI also keeps copies of what it asked the model
+        if (m?.type !== 'assistant' && m?.type !== 'user') continue; // the CLI also keeps copies of what it asked the model
         const said: unknown = m.message?.content;
-        for (const b of Array.isArray(said) ? said : []) if (b?.type === 'tool_use' && callIds.includes(b.id)) found.set(b.id, { input: b.input, cwd: textOf(m.cwd), branch: textOf(m.gitBranch) });
+        if (m.type === 'user') {
+          for (const b of Array.isArray(said) ? said : []) if (b?.type === 'tool_result') over.set(b.tool_use_id, textOf(m.timestamp));
+          continue;
+        }
+        for (const b of Array.isArray(said) ? said : []) if (b?.type === 'tool_use' && callIds.includes(b.id)) found.set(b.id, { input: b.input, cwd: textOf(m.cwd), branch: textOf(m.gitBranch), at: textOf(m.timestamp), over: null });
       }
-      if (found.size === callIds.length || (read += here.length) > READ_MAX) break;
+      if (found.size === callIds.length || (read += here.length) > READ_MAX || firstTime(here) < since) break;
     }
+    for (const [id, call] of found) call.over = over.get(id) ?? null;
   } finally {
     await handle.close();
   }
