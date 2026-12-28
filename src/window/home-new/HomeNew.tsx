@@ -352,6 +352,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   }, [minute, opened]);
 
   const empty = !model.chats.length && !home.pieces.length;
+  const chooses = !noAccount && !!model.app.setup && !model.app.setup.completedAt; // he has not said yet what his accounts share
   const cardKeys = cards.map((p) => p.key).join('\n');
   const beside = useMemo(() => besides(home.pieces, cardKeys ? cardKeys.split('\n') : [], wanted, minute), [home.pieces, cardKeys, wanted, minute, since]); // eslint-disable-line react-hooks/exhaustive-deps
   const any = cards.length > 0 || empty;
@@ -409,7 +410,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           {any && (
             <section className="hn-chats" aria-label="Your chats" onBlur={leaves} style={{ width: room.narrow ? undefined : column, gap, paddingTop: made?.top ?? 120 }}>
               {empty ? (
-                <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} projects={model.ownProjects} does={does} />
+                <First noAccount={noAccount} chooses={chooses} projects={model.ownProjects} does={does} />
               ) : (
                 cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key]) ?? letByNight(model, p)} restarting={restartsNow(p)} starting={!!starting?.has(p.taskId ?? '')} does={does} />)
               )}
@@ -418,6 +419,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
               <Right beside={beside} ended={home.ended} noticed={home.noticed} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length - beside.limit.length - beside.silent.length)} any={any} does={does} />
+              {chooses && (
+                <p className="hn-setup" data-item="setup">
+                  <SetUp does={does} />
+                </p>
+              )}
             </section>
           )}
         </div>
@@ -900,6 +906,13 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
   );
 });
 
+// Until he has done it or put it off.
+const SetUp = ({ does }: { does: Does }) => (
+  <button className="c-link" onClick={() => does.act({ do: 'guide' })}>
+    Set up accounts
+  </button>
+);
+
 /* ---------- the first start ---------- */
 
 function First({ noAccount, chooses, projects, does }: { noAccount: string | null; chooses: boolean; projects: readonly Project[]; does: Does }) {
@@ -935,11 +948,7 @@ function First({ noAccount, chooses, projects, does }: { noAccount: string | nul
               <button className="hn-go" onClick={start}>
                 {projects.length > 1 ? 'New chat' : projects[0] ? `New chat in ${named(projects[0].name)}` : 'Choose the folder'}
               </button>
-              {chooses && (
-                <button className="c-link" onClick={() => does.act({ do: 'guide' })}>
-                  Set up accounts
-                </button>
-              )}
+              {chooses && <SetUp does={does} />}
             </div>
           </>
         )}
