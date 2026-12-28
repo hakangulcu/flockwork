@@ -1,6 +1,6 @@
 // The app's words where a turn was cut, in one place: the engine writes them, and what reads a transcript knows them. The
 // end of a turn of the app says it too (turn_end.cut); lines of session files and of older versions have only these.
-import type { TranscriptItem } from './protocol.js';
+import type { TranscriptEvent, TranscriptItem } from './protocol.js';
 
 export type TurnCut = NonNullable<Extract<TranscriptItem, { type: 'turn_end' }>['cut']>;
 
@@ -18,4 +18,12 @@ export function cutOf(note: string): TurnCut | null {
   if (note === APP_QUIT) return 'quit';
   if (note === ENDED_HERE) return 'stopped';
   return note === INTERRUPTED_THERE || note === INTERRUPTED_HERE || /^".*" interrupted this turn: /.test(note) ? 'interrupted' : null;
+}
+
+// Did the quit of the app cut the last turn in these lines? Behind the note of that may stand the end of a command of the
+// user, which is no part of the turn, and that nobody answered what the chat had asked: the engine closes it at its start.
+const NO_PART = new Set<TranscriptItem['type']>(['shell', 'shell_end', 'permission_closed']);
+export function cutByQuit(lines: readonly Pick<TranscriptEvent, 'item'>[]): boolean {
+  const last = lines.findLast((e) => !NO_PART.has(e.item.type))?.item;
+  return last?.type === 'note' && cutOf(last.text) === 'quit';
 }
