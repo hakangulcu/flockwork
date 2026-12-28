@@ -51,6 +51,7 @@ import { GeminiAgents } from './gemini-agents.js';
 import { serversOf, writeChatFolder } from './gemini-config.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
 import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSigns, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
+import { geminiWaitForUser } from './gemini-waits.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, LimitsRead, StartOptions } from './types.js';
@@ -338,6 +339,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     openSigns: (accounts) => geminiOpenSigns(accounts, home, command(), options.presence),
 
     openSince: geminiOpenSince,
+
+    waitForUser: (account, sessionIds) => geminiWaitForUser(account, home, sessionIds),
 
     async describeSession(account, { sessionId, cwd }) {
       const brain = geminiBrainDir(account, home);
