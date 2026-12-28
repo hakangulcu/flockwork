@@ -11,11 +11,9 @@ export class Chat {
   asked = new Map(); // ticket -> the messages of a question that came in the middle of a turn
   leftTo = new Set(); // whose question it left in this turn: a tell to them would be the answer
   turn = 0;
-  from = 0; // the first of them that the app counts as one with this: a message that came in a turn and ran after it
   busy = false;
   agentCount = 0;
   working = 0; // agents at work now
-  done = []; // how many ended since each turn from `from` on began: the app may count from any of them
   cuts = []; // when a turn of it was cut, and which
 
   constructor(played, rnd, facts) {
@@ -23,10 +21,8 @@ export class Chat {
   }
 
   // One turn. Returns its reply.
-  async take(voice, prompt, world, goesOn = false) {
+  async take(voice, prompt, world) {
     this.turn++;
-    if (!goesOn) (this.from = this.turn), (this.done = []);
-    this.done.push(0);
     this.played.count(this);
     this.busy = true;
     this.leftTo.clear();
@@ -182,7 +178,6 @@ export class Chat {
     if (agent.end) return; // cut
     Object.assign(agent, { end: 'done', endAt: Date.now() });
     this.working--;
-    this.done = this.done.map((n) => n + 1);
     this.played.count(this);
   }
 }

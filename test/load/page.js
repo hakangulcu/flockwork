@@ -1,146 +1,185 @@
 // Runs in the app's window: sees when a step or a number of agents stands on the map, how long the window stood still, and
-// what the map shows. It reads only what a user can see: the cards of the project in front while they are near enough to be
-// read, and nothing behind Home or seen from far. The test takes what it saw once a second (take), and works the window as a
-// user does, with keys and clicks.
+// what each page shows. The map is painted on a canvas, so there are two ways to read it, and neither needs a word in the app:
+//   what is painted   each word as the map writes it (fillText), and on which card: what a user sees, in the frame he sees it
+//   what is said      the names of the empty buttons over it (Reach.tsx), for the keyboard and a screen reader: all chats of the
+//                     project, also those outside the window, but only as they were when the map last came to rest
+// The first says how fast the map follows, the second whether all of it is right once all is done. The test takes what it saw
+// once a second (take), and works the window as a user does, with keys, clicks (window.mjs) and the wheel.
 (() => {
   const STEP = /\b(c\d+(?:\.a\d+)?) #(\d+)/g;
   const now = () => performance.timeOrigin + performance.now();
   const tick = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
-  const fresh = () => ({ seen: [], shown: [], layers: [], pauses: [], frames: 0, longest: 0, cost: 0 });
+  const frameOver = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const fresh = () => ({ seen: [], shown: [], layers: [], pauses: [], pages: {}, said: { looks: 0, old: 0, longest: 0 }, cost: 0 });
   let out = fresh();
   const chatIn = (text) => /\bc\d{3}\b/.exec(text ?? '')?.[0] ?? null;
 
-  /* ---------- what stands on the map ---------- */
+  /* ---------- what is painted ---------- */
 
-  const world = () => document.querySelector('main.map .world');
-  // near: the cards of one project; far: the same map with a card for each task; all: the page of all projects; null: neither to see.
+  const canvasNow = () => document.querySelector('main.map .wings>canvas');
+  // near: the map of a project; all, home: these pages; null: none of them to see.
   const layer = () => {
-    if (document.querySelector('main.ap')) return 'all';
-    const w = world();
-    if (!w || w.closest('[hidden]')) return null;
-    return w.hasAttribute('data-far') ? 'far' : 'near';
+    if (document.querySelector('main.hn')) return 'home';
+    if (document.querySelector('main.pj')) return 'all';
+    const c = canvasNow();
+    return c && !c.closest('[hidden]') ? 'near' : null;
   };
-  const stateIn = (el) => ['working', 'done', 'failed'].find((s) => el.classList.contains(s));
-  // "38 agents: 29 work, 2 failed, 7 done" or "8 agents, 1 failed, 3 done", as the map counts them.
-  function countIn(text) {
-    const all = parseInt(text);
-    const failed = Number(/(\d+) failed/.exec(text)?.[1] ?? 0);
-    const done = /agents?,? ?(all )?done$/.test(text) ? all : Number(/(\d+) done/.exec(text)?.[1] ?? 0);
-    return { working: all - failed - done, done, failed };
-  }
-  const add = (a, b) => ({ working: a.working + b.working, done: a.done + b.done, failed: a.failed + b.failed });
-  // The agents that stand as lines, each under the one that started it. inGroups: how many are only counted there.
-  function linesIn(box) {
-    const path = [];
-    const got = { named: [], inGroups: 0, count: { working: 0, done: 0, failed: 0 } };
-    for (const l of box.querySelectorAll('.al')) {
-      const el = l.querySelector('.an');
-      const depth = Number(l.style.getPropertyValue('--d'));
-      if (el.hasAttribute('aria-expanded')) {
-        const group = countIn(el.textContent);
-        got.count = add(got.count, group);
-        got.inGroups += group.working + group.done + group.failed;
-        continue;
-      }
-      const name = el.title.split(':')[0];
-      path.length = depth;
-      path[depth] = name;
-      const under = Number(/^(\d+) agents? under it/.exec(el.querySelector('span').textContent)?.[1] ?? 0);
-      got.inGroups += under;
-      got.count[stateIn(el)]++;
-      got.named.push([name, stateIn(el), depth ? (path[depth - 1] ?? '?') : null]);
-    }
-    return got;
-  }
-  // What one area shows of its chats, by their names. as: how it shows the agents of a chat; null: it shows none.
-  function readArea(area) {
-    const cards = [...area.querySelectorAll(':scope>.chat')].map((el) => {
-      const says = el.querySelector('.says').textContent;
-      const working = Number(/^(\d+) agents? at work/.exec(says)?.[1] ?? 0);
-      const title = el.querySelector('strong').textContent;
-      const card = { el, name: chatIn(title), title, says, agents: { as: working ? 'card' : null, working, done: null, failed: null, named: [], inGroups: 0 } };
-      // Without room for them the card itself says how many work, and no more.
-      const ags = el.querySelector('.ags');
-      if (!ags) return card;
-      if (ags.matches('.count')) card.agents = { as: 'count', ...countIn(ags.getAttribute('aria-label')), named: [], inGroups: 0 };
-      else {
-        const { count, ...lines } = linesIn(ags);
-        card.agents = { as: 'lines', ...count, ...lines };
-      }
-      card.steps = ags;
-      return card;
-    });
-    for (const tree of area.querySelectorAll(':scope>.agent-tree')) {
-      const card = cards.find((c) => `Agents of ${c.title}` === tree.getAttribute('aria-label'));
-      if (!card) continue;
-      const { count: _, ...lines } = linesIn(tree);
-      // The map shows them in one of the two places.
-      card.agents = { as: 'tree', twice: !!card.steps, ...countIn(tree.querySelector('header span').textContent), ...lines };
-      card.steps = tree;
-    }
-    return cards;
-  }
 
-  /* ---------- when it came there ---------- */
+  // One picture: the words of each card in a list of its own, and all the others. A card begins with its box. In the size of
+  // reading its words stand inside a clip, and what is painted after that is no longer on it.
+  let picture = null; // the one that is being painted
+  let last = null; // the one that stands there, and when it was painted last
+  const { setTransform, roundRect, clip, save, restore, fillText } = CanvasRenderingContext2D.prototype;
+  const wrap = (name, was, does) => {
+    CanvasRenderingContext2D.prototype[name] = function (...args) {
+      if (picture?.g === this) does(picture, args, this);
+      return was.apply(this, args);
+    };
+  };
+  CanvasRenderingContext2D.prototype.setTransform = function (...args) {
+    // Each picture of the map begins so. When it paints twice at once, only the second one stands there.
+    if (this.canvas.parentElement?.className === 'wings') {
+      if (!picture) queueMicrotask(painted); // once the map has painted all of it
+      picture = { g: this, canvas: this.canvas, key: '', boxes: [], loose: [], depth: 0, box: null };
+    }
+    return setTransform.apply(this, args);
+  };
+  wrap('roundRect', roundRect, (p, [x, y, w, h]) => p.boxes.push((p.box = { x, y, w, h, words: [], clip: null })));
+  wrap('save', save, (p) => p.depth++);
+  wrap('clip', clip, (p) => p.box && (p.box.clip = p.depth));
+  wrap('restore', restore, (p) => {
+    if (p.box?.clip === p.depth) p.box = null;
+    p.depth--;
+  });
+  wrap('fillText', fillText, (p, [s, x, y], g) => {
+    p.key += `${s}\n`;
+    const { box } = p;
+    // A card without a clip has no end: a word outside of it is none of its own.
+    if (!box || x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h) return void p.loose.push({ s, x, y });
+    const [, weight, size] = /^(?:(\d+) )?([\d.]+)px/.exec(g.font);
+    box.words.push({ s, x, y, bold: weight === '600', size: Number(size) });
+  });
+
+  // The name is in the largest letters of its card; from far, and in the view of names, the card has only that and one word.
+  const COUNT = /^(?:Leads \d+ chats? and |\d+ chats?, )?(\d+)(?: agents?)?(?: at work)?$/;
+  function cardIn({ clip: near, words, ...box }) {
+    const size = Math.max(...words.map((w) => w.size));
+    const bold = words.filter((w) => w.bold && (near === null || w.size === size));
+    const name = chatIn(bold.map((w) => w.s).join(' '));
+    if (!name) return null;
+    const says = words.map((w) => w.s).join(' ');
+    const count = words.map((w) => (/agents?$|at work$/.test(w.s) ? COUNT.exec(w.s) : null)).find(Boolean);
+    // It says nothing of them while its last line or the place beside it is out of sight, and by names while it says that it asks or failed.
+    const { foot, top, width } = edges();
+    const whole = near === null ? !/\b(asks you|failed|used up.*)$/.test(says) : box.y > top && box.y + box.h < foot && box.x >= 0 && box.x + box.w + BESIDE <= width;
+    return { ...box, name, says, near: near !== null, counts: !!count, working: count ? Number(count[1]) : whole ? 0 : null };
+  }
+  const BESIDE = 130; // px: so far from its card stands the number, with its words
+  let edgesNow = null;
+  function edges() {
+    if (edgesNow) return edgesNow;
+    const map = last.canvas.parentElement;
+    const free = map.dataset.free !== undefined;
+    const side = document.querySelector('.c-side')?.getBoundingClientRect().left ?? Infinity;
+    edgesNow = { width: Math.min(last.canvas.clientWidth, side - last.canvas.getBoundingClientRect().left), top: free ? parseFloat(map.style.getPropertyValue('--head-low')) + 22 : 0, foot: last.canvas.clientHeight - (free ? 92 : 0) };
+    return edgesNow;
+  }
 
   const newest = new Map(); // of each chat and agent: the last step that was seen
-  const stood = new Map(); // of each area: what it showed of each chat
-  let was = null; // the layer
-  const news = [];
-  const look = (text) => {
-    for (const [, source, n] of (text ?? '').matchAll(STEP)) {
-      if (Number(n) <= (newest.get(source) ?? 0)) continue;
-      newest.set(source, Number(n));
-      news.push(['seen', [source, Number(n), 0]]);
-    }
-  };
-  function read(areas) {
-    const gone = new Set();
-    const here = new Set();
-    for (const area of areas) {
-      const before = stood.get(area);
-      const after = new Map();
-      for (const c of area.isConnected ? readArea(area) : []) {
-        look(c.says);
-        for (const el of c.steps?.querySelectorAll('.an[title]') ?? []) look(el.title);
-        if (!c.name) continue;
-        const facts = JSON.stringify(c.agents);
-        after.set(c.name, facts);
-        here.add(c.name);
-        if (before?.get(c.name) !== facts) news.push(['shown', [c.name, 0, c.agents]]);
-      }
-      for (const name of before?.keys() ?? []) if (!after.has(name)) gone.add(name);
-      if (after.size) stood.set(area, after);
-      else stood.delete(area);
-    }
-    for (const name of gone) if (!here.has(name)) news.push(['shown', [name, 0, null]]);
-  }
-  const areasOf = (records) => {
-    const areas = new Set();
-    for (const { target, addedNodes, removedNodes } of records) {
-      const area = (target.nodeType === 1 ? target : target.parentElement)?.closest('.area');
-      if (area) areas.add(area);
-      for (const n of [...addedNodes, ...removedNodes]) if (n.nodeType === 1 && (n.matches('.area') || n.querySelector('.area'))) for (const a of n.matches('.area') ? [n] : n.querySelectorAll('.area')) areas.add(a);
-    }
-    return areas;
-  };
-  new MutationObserver((records) => {
+  const stood = new Map(); // of each chat: what the map showed of it; one that is out of sight is not there
+  function painted() {
     const from = performance.now();
+    const p = picture;
+    picture = null;
+    const same = last?.canvas === p.canvas && last.key === p.key;
+    if (same) last.boxes = p.boxes; // it moved
+    else last = p;
+    last.at = now();
+    edgesNow = null;
+    if (was === 'near' && !same) read();
+    out.cost += performance.now() - from;
+  }
+  // The number beside a card without a line for it: its agents as dots, and how many. It stands at the right of the card.
+  function beside(cards, { s, x, y }) {
+    const n = /^(\d+) at work$/.exec(s);
+    if (!n) return;
+    const [c] = cards.filter((c) => c.near && c.x + c.w < x && c.y < y && c.y + c.h > y).sort((a, b) => b.x - a.x);
+    if (c) Object.assign(c, { counts: true, working: Number(n[1]) });
+  }
+  const cardsOf = (p) => {
+    const near = p.boxes.some((b) => b.clip !== null);
+    const cards = p.boxes.filter((b) => b.words.length && (!near || b.clip !== null)).flatMap((b) => cardIn(b) ?? []);
+    if (near) for (const w of p.loose) beside(cards, w);
+    return cards;
+  };
+  function read() {
+    if (last?.canvas !== canvasNow()) return;
+    const at = now();
+    const cards = cardsOf(last);
+    const facts = new Map(cards.map((c) => [c.name, { working: c.working, steps: [], named: [] }]));
+    const all = [...cards.map((c) => c.says), ...last.loose.map((w) => w.s)];
+    for (const [i, text] of all.entries()) {
+      for (const [, source, n] of text.matchAll(STEP)) {
+        facts.get(source.slice(0, 4))?.steps.push(source);
+        if (Number(n) <= (newest.get(source) ?? 0)) continue;
+        newest.set(source, Number(n));
+        out.seen.push([source, Number(n), at]);
+      }
+      // An agent beside its chat has its name, and below or beside that what it does, or when it ended.
+      const agent = /^c\d{3}\.a\d+$/.exec(text)?.[0];
+      if (!agent) continue;
+      const next = all[i + 1] ?? '';
+      const state = next.includes(`${agent} #`) ? 'working' : /^\d\d:\d\d$/.test(next) ? 'done' : /^Failed/.test(next) ? 'failed' : null;
+      const its = facts.get(agent.slice(0, 4));
+      if (!its) continue;
+      if (state) its.named.push([agent, state]);
+      // Its agents stand beside it by name, and no number says how many they are.
+      if (!cards.find((c) => c.name === agent.slice(0, 4)).counts) its.working = null;
+    }
+    // The same for the chat that is open at the side while they unfold, or while they stand outside the window.
+    const open = cards.find((c) => c.name === chatIn(load.open()));
+    if (open && !open.counts) facts.get(open.name).working = null;
+    for (const [name, f] of facts) {
+      const text = JSON.stringify(f);
+      if (stood.get(name) !== text) out.shown.push([name, at, f]);
+      stood.set(name, text);
+    }
+    for (const name of [...stood.keys()]) if (!facts.has(name)) stood.delete(name), out.shown.push([name, at, null]);
+  }
+
+  /* ---------- what is said ---------- */
+
+  const buttons = () => [...document.querySelectorAll('main.map [data-reach]')].map((b) => ({ id: b.dataset.reach, name: b.getAttribute('aria-label') }));
+  // Once a second: does the button of each card that is painted say the same number of agents? If not, since when.
+  const since = new Map();
+  function compare() {
+    if (was !== 'near') return since.clear();
+    const said = new Map(buttons().filter((b) => b.id !== 'you').map((b) => [chatIn(b.name), b.name]).reverse()); // a chat comes before its talks and agents
+    for (const [name, text] of stood) {
+      const { working } = JSON.parse(text);
+      if (working === null) continue;
+      out.said.looks++;
+      if (Number(/\. (\d+) agents? at work/.exec(said.get(name))?.[1] ?? 0) === working) since.delete(name);
+      else {
+        if (!since.has(name)) since.set(name, now());
+        out.said.old++;
+        out.said.longest = Math.max(out.said.longest, Math.round(now() - since.get(name)));
+      }
+    }
+  }
+
+  let was = null; // the layer
+  new MutationObserver(() => {
     const is = layer();
     if (is !== was) {
-      // What stands there from now on is new to the user, also when it changed long ago.
       was = is;
       out.layers.push({ at: now(), is });
+      // What stands there from now on is new to the user, also when it changed long ago.
       stood.clear();
-      if (is === 'near') read(world().querySelectorAll('.near>.area'));
-    } else if (is === 'near') read(areasOf(records));
-    out.cost += performance.now() - from;
-    if (!news.length) return;
-    // It stands on the screen with the next frame.
-    const batch = news.splice(0);
-    for (const [list, x] of batch) (x[list === 'seen' ? 2 : 1] = now()), out[list].push(x);
-    requestAnimationFrame(() => batch.forEach(([list, x]) => (x[list === 'seen' ? 2 : 1] = now())));
-  }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'class', 'style', 'hidden', 'data-far'] });
+      since.clear();
+      if (is === 'near') read();
+    }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] });
 
   /* ---------- how smooth it is ---------- */
 
@@ -148,21 +187,22 @@
     for (const e of list.getEntries()) out.pauses.push({ kind: 'task', at: performance.timeOrigin + e.startTime, ms: Math.round(e.duration) });
   }).observe({ type: 'longtask', buffered: true });
 
-  // Frames: the window is never hidden while this runs, so a gap is one that the user would see.
+  // Frames, for each page: the window is never hidden while this runs, so a gap is one that the user would see.
   let on = false;
-  let last = 0;
+  let before = 0;
   const frame = (t) => {
     if (!on) return;
-    out.frames++;
-    if (last) out.longest = Math.max(out.longest, Math.round(t - last));
-    if (last && t - last > 50) out.pauses.push({ kind: 'frame', at: performance.timeOrigin + last, ms: Math.round(t - last) });
-    last = t;
+    const page = (out.pages[was ?? 'none'] ??= { frames: 0, ms: 0 });
+    page.frames++;
+    if (before) page.ms += t - before;
+    if (before && t - before > 50) out.pauses.push({ kind: 'frame', at: performance.timeOrigin + before, ms: Math.round(t - before) });
+    before = t;
     requestAnimationFrame(frame);
   };
   const frames = (go) => {
     if (go === on) return;
     on = go;
-    last = 0;
+    before = 0;
     if (go) requestAnimationFrame(frame);
   };
   frames(true);
@@ -171,129 +211,116 @@
 
   const press = (key) => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true }));
   const wheel = (o) => {
-    const map = document.querySelector('main.map');
+    const map = canvasNow();
     if (!map) return;
     const b = map.getBoundingClientRect();
     map.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, ...o }));
   };
-  // What stands in front, as the user sees it: { name, layer }, by the tab that is chosen, or null while none is there yet.
-  const front = () => {
-    const tab = document.querySelector('.tb [role=tab][aria-selected=true]');
-    if (!tab) return null;
-    const is = layer();
-    const seen = is === 'all' || (is && world().querySelector(is === 'near' ? '.near' : '.far')?.checkVisibility({ visibilityProperty: true, opacityProperty: false }));
-    return { name: tab.querySelector('span:not([class])').textContent, layer: seen ? is : null };
-  };
-  // Turns to Home, to all projects or to one of them, by its number, near enough to read its cards. Says whether it stands there.
+  const LAYERS = { home: ['Home', 'home', 1], null: ['All projects', 'all', 2] };
+  // Turns to Home, to all projects or to one of them, by its number. Says how many ms after the key it stands there, or false. A
+  // page that has just loaded does not hear the first one.
   const turn = async (to) => {
-    for (let i = 0; i < 60; i++) {
-      const at = front();
-      const name = to === 'home' ? 'Home' : to === null ? 'All projects' : `Project ${to + 1}`;
-      if (at?.name === name && (to === 'home' || at.layer === (to === null ? 'all' : 'near'))) return true;
-      if (at?.name !== name) press(String(to === 'home' ? 1 : to === null ? 2 : to + 3));
-      else if (at.layer === 'far') press('=');
-      await tick(250); // the map moves there
+    const [name, is, key] = LAYERS[to] ?? [`Project ${to + 1}`, 'near', to + 3];
+    const from = performance.now();
+    const there = () => {
+      const tab = document.querySelector('.tb [role=tab][aria-selected=true]');
+      return tab?.querySelector('span:not([class])').textContent === name && layer() === is && (is !== 'near' || last?.canvas === canvasNow());
+    };
+    for (let pressed = -Infinity; performance.now() - from < 15_000; await frameOver()) {
+      if (there()) return Math.max(1, Math.round(performance.now() - Math.max(from, pressed)));
+      if (performance.now() - pressed < 1_000) continue;
+      pressed = performance.now();
+      press(String(key));
     }
     return false;
   };
-  const click = async (sel) => {
-    const el = world()?.querySelector(sel);
-    el?.click();
-    if (el) await tick();
-    return !!el;
+  const shut = () => document.querySelector('.c-side [aria-label=Close]')?.click();
+  const during = async (ms, does) => {
+    const from = performance.now();
+    for (let t = 0; t < ms; t = performance.now() - from) does(t), await frameOver();
+  };
+  const goesOn = async (find) => {
+    for (let i = 0, el; i < 500 && (el = find()); i++) el.click(), await tick();
+  };
+  // Does the map stand still, with its buttons where it is painted? They come with the first rest, and it paints nothing then.
+  const rests = async () => {
+    for (let i = 0; i < 100; i++, await tick(100)) if (last?.canvas === canvasNow() && now() - last.at > 400 && buttons().length) return true;
+    return false;
   };
 
   window.load = {
     frames,
     take: () => {
+      compare();
       const got = out;
       out = fresh();
       return got;
     },
     turn,
-    // Moves and zooms the map for this long, a wheel event for every frame, looks at all of it, and comes near again.
-    move: async (ms, to) => {
-      const from = performance.now();
-      await new Promise((resolve) => {
-        const step = () => {
-          const t = performance.now() - from;
-          if (t > ms) return resolve();
-          if (Math.floor(t / 700) % 2) wheel({ deltaY: Math.sin(t / 150) * 12, ctrlKey: true });
-          else wheel({ deltaX: Math.cos(t / 300) * 25, deltaY: Math.sin(t / 300) * 25 });
-          requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
+    // Moves and zooms the map for this long, a wheel event for every frame, and looks at all of it. The other pages scroll.
+    move: async (ms) => {
+      shut();
+      const page = document.querySelector('main.pj, main.hn');
+      if (page) await during(ms, (t) => (page.scrollTop += Math.floor(t / 1_000) % 2 ? -25 : 25));
+      else {
+        await during(ms, (t) => (Math.floor(t / 700) % 2 ? wheel({ deltaY: Math.sin(t / 150) * 12, ctrlKey: true }) : wheel({ deltaX: Math.cos(t / 300) * 25, deltaY: Math.sin(t / 300) * 25 })));
+        press('0');
+      }
+      return true;
+    },
+    // Where to press to open the chat that has most agents, of those in sight: { x, y } in the window, or null.
+    busiest: () => {
+      if (was !== 'near' || last?.canvas !== canvasNow()) return null;
+      const all = cardsOf(last).filter((c) => c.near && c.x > 0 && c.x + c.w < last.canvas.clientWidth);
+      const [c] = all.sort((a, b) => (b.working ?? 0) - (a.working ?? 0));
+      const map = last.canvas.getBoundingClientRect();
+      return c ? { x: Math.round(map.left + c.x + c.w / 2), y: Math.round(map.top + c.y + 12) } : null;
+    },
+    open: () => document.querySelector('.c-side h2')?.textContent ?? null,
+    shut,
+    fit: () => (shut(), press('0')),
+
+    // Everything that the map has of the project in front, once it rests: what its buttons say of him, of each chat and each
+    // agent, and which chats are painted when the user looks at all of it (Fit), with how many it says are outside the window.
+    map: async (to) => {
+      if (!(await turn(to))) return null;
+      shut();
+      if (!(await rests())) return 'restless';
+      const said = buttons();
+      const of = (id) => said.find((b) => b.id === id)?.name;
+      const chats = said.flatMap(({ id, name }) => {
+        const m = /^(.*?), ((?:Finished|Stopped|Restarted|New|At work|Starting|Asks|Failed|Used up|Silent|Waits)[^.]*)(?:\. (.*))?$/s.exec(name);
+        if (!m || /\||^(done|beyond):/.test(id)) return [];
+        const more = m[3] ?? '';
+        return [{ id, name: chatIn(m[1]) ?? m[1], state: m[2], leads: Number(/^leads (\d+) chats?/.exec(more)?.[1] ?? 0), says: more, done: Number(/^(\d+) finished/.exec(of(`done:${id}`))?.[1] ?? 0) }];
+      });
+      const agents = said.flatMap(({ name }) => {
+        const m = /^(c\d{3}\.a\d+), agent of (.*): (.*)$/s.exec(name);
+        return m ? [[m[1], chatIn(m[2]), m[3]]] : [];
       });
       press('0');
-      await tick(500);
-      return turn(to);
-    },
-    // All the agents of one chat, as a tree.
-    unfold: () => click('.near .ags.count'),
-    foldAll: async () => {
-      for (let i = 0; i < 20 && (await click('.near .agent-tree>header .ui-button')); i++);
-    },
-
-    // Everything that the map has of the project in front. As the user would, it looks at all of it (Fit) and opens what is
-    // folded; what the map said before of that is in `folded`.
-    map: async (to) => {
+      await tick(1_500);
+      if (!(await rests())) return 'restless';
+      const outside = [...document.querySelectorAll('.wings-edge')].reduce((n, b) => n + parseInt(b.textContent), 0);
+      // Also a chat of another project that talks with one of these has a card here, and counts outside the window.
+      const guests = new Set(said.filter((b) => b.id.startsWith('beyond:')).map((b) => b.name)).size;
+      const got = { chats, agents, his: [...(of('you') ?? '').matchAll(/\bc\d{3}\b/g)].map(([name]) => name), older: parseInt(of('older') ?? '0'), painted: cardsOf(last).map((c) => c.name), outside, guests };
       press('0');
-      await tick(500);
-      if (!(await turn(to))) return null;
-      const folded = [];
-      for (let slim; (slim = world().querySelector('.near .slim>button')); await tick()) {
-        const said = Number(/^(\d+) chats? here/m.exec(slim.title)?.[1] ?? 0);
-        if (folded.some((f) => f.area === slim.dataset.at)) break; // it does not open
-        folded.push({ area: slim.dataset.at, said });
-        slim.click();
-      }
-      for (const quiet of world().querySelectorAll('.near footer>.lnk.quiet')) {
-        const said = parseInt(quiet.textContent); // else it says "Fewer"
-        if (!said) continue;
-        const area = quiet.closest('.area');
-        folded.push({ area: area.dataset.area, said: said + area.querySelectorAll('.chat').length });
-        quiet.click();
-        await tick();
-      }
-      // The agents of each chat, all of them; then what is still folded in those trees.
-      const shut = () => [...world().querySelectorAll('.near>.area')].flatMap(readArea).find((c) => c.agents.as === 'count')?.steps;
-      for (let i = 0, el; i < 500 && (el = shut() ?? world().querySelector('.near .agent-tree .al [aria-expanded=false]')); i++) {
-        el.click();
-        await tick();
-      }
-      await tick(300);
-      const names = new Map([...world().querySelectorAll('.near .chat [data-at]')].map((b) => [b.dataset.at, chatIn(b.querySelector('strong').textContent)]));
-      return {
-        folded,
-        cards: [...world().querySelectorAll('.near>.area')].flatMap((area) =>
-          readArea(area).map(({ el, name, title, says, agents }) => ({
-            name: name ?? title,
-            area: area.dataset.area,
-            says,
-            sign: el.querySelector('.ui-sign').className.replace('ui-sign ', ''),
-            label: el.querySelector('[data-at]').getAttribute('aria-label'),
-            seen: el.offsetWidth > 0 && el.offsetHeight > 0 && el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-            agents,
-          })),
-        ),
-        lines: [...world().querySelectorAll('.near .lines .boss')].map((p) => p.dataset.p.split(' ').map((id) => names.get(id) ?? id)),
-      };
+      return got;
     },
-    // What All projects has, once all of it is unfolded: a card for each task and for each chat outside them that is not quiet,
-    // with how many chats of a task it counts; and how many quiet ones each project says that it has.
+    // What All projects has, once all of it is unfolded: a card for each chat that goes on, a row for each at rest.
     far: async () => {
-      for (const b of document.querySelectorAll('.ap-one>header button[aria-expanded=false]')) b.click();
+      await goesOn(() => [...document.querySelectorAll('.pj-folded .pj-acts button')].find((b) => b.textContent === 'Unfold'));
+      await goesOn(() => document.querySelector('.pj-col :is(.pj-more, .pj-count)[aria-expanded=false]') ?? [...document.querySelectorAll('.pj-rests .pj-more:not([aria-expanded])')][0]);
       await tick(300);
-      return [...document.querySelectorAll('.ap-one')].map((p) => ({
+      const name = (el) => chatIn(el.textContent) ?? el.textContent;
+      return [...document.querySelectorAll('.pj-col')].map((p) => ({
         name: p.getAttribute('aria-label'),
-        quiet: Number(/(\d+) quiet/.exec(p.querySelector('header p').textContent)?.[1] ?? 0),
-        cards: [...p.querySelectorAll('.ap-card')].map((c) => ({
-          at: c.dataset.card,
-          name: c.querySelector('strong').textContent,
-          sign: c.querySelector('.ui-sign').className.replace('ui-sign ', ''),
-          chats: [...c.querySelectorAll('.ap-who>span')].reduce((n, s) => n + parseInt(s.title), 0),
-        })),
+        works: /at work/.test(p.querySelector('.pj-head p')?.textContent ?? ''),
+        cards: [...p.querySelectorAll('.pj-card')].map((c) => ({ name: name(c.querySelector('.c-name')), works: /at work/.test(c.querySelector('.pj-small b')?.textContent ?? '') })),
+        rests: [...p.querySelectorAll('.pj-rest-name')].map(name),
       }));
     },
+    home: () => document.querySelector('main.hn .hn-head')?.textContent ?? null,
   };
 })();

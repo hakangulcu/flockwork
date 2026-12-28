@@ -13,7 +13,7 @@ export class Played {
   agents = new Map(); // name -> { chat, name, parent, at, end: 'done' | 'cut' | null, endAt }
   messages = new Map(); // id -> { id, from, to, kind, at, reads: [{ at, chat, turn }], answers: [...], named, refused, left }
   steps = new Map(); // source -> when each step began, by its number
-  counts = new Map(); // chat -> how many agents it had, each time that changed: { at, working, done }; done null: its turn was cut
+  counts = new Map(); // chat -> how many agents it had, each time that changed: { at, working, cut }; cut: its turn was
   tickets = new Map(); // "<asker> <ticket>" -> message id
   events = []; // the trouble: { at, what }
   glued = null; // the line that nobody can read, as the test cut the end off its file (truth.mjs, gluedLine)
@@ -31,7 +31,7 @@ export class Played {
   }
   count(chat, name = chat.name) {
     if (!this.counts.has(name)) this.counts.set(name, []);
-    this.counts.get(name).push({ at: Date.now(), working: chat?.working ?? 0, done: chat && [...chat.done] });
+    this.counts.get(name).push({ at: Date.now(), working: chat?.working ?? 0, cut: !chat });
   }
   event(what) {
     this.events.push({ at: Date.now(), what });

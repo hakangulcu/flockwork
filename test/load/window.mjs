@@ -17,8 +17,6 @@ BrowserWindow.prototype.show = () => ((hidden = false), throttle());
 BrowserWindow.prototype.focus = () => {};
 BrowserWindow.prototype.hide = () => ((hidden = true), throttle());
 
-// page.js reads the earlier pages (Settings, Look). The window reads that choice as it loads.
-const EARLIER = `localStorage.getItem('look:earlier') === 'true' || (localStorage.setItem('look:earlier', 'true'), location.reload(), false)`;
 const page = fs.readFileSync(path.join(import.meta.dirname, 'page.js'), 'utf8');
 const control = net.connect(LOAD_CONTROL);
 const tell = (m) => control.write(`${JSON.stringify(m)}\n`);
@@ -29,9 +27,10 @@ app.on('browser-window-created', (_e, w) => {
   w.webContents.setBackgroundThrottling(false);
   w.webContents.on('dom-ready', () => {
     if (!w.webContents.getURL().startsWith('app:')) return;
+    throttle(); // a page that loads again would draw once a second, as one that nobody sees
     w.webContents
-      .executeJavaScript(EARLIER)
-      .then((is) => is && w.webContents.executeJavaScript(page).then(() => tell({ type: 'page' })))
+      .executeJavaScript(page)
+      .then(() => tell({ type: 'page' }))
       .catch(() => {});
   });
 });
@@ -41,12 +40,15 @@ control.on('data', (d) => {
   rest = lines.pop();
   for (const l of lines) void got(JSON.parse(l));
 });
-async function got({ id, type, code, file }) {
+async function got({ id, type, code, file, x, y }) {
   const [w] = BrowserWindow.getAllWindows();
   let value = null;
   try {
     if (type === 'run') value = await w.webContents.executeJavaScript(code);
-    else if (type === 'close') w.close();
+    else if (type === 'click') {
+      for (const e of ['mouseMove', 'mouseDown', 'mouseUp']) w.webContents.sendInputEvent({ type: e, x, y, button: 'left', clickCount: 1 });
+      w.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 }); // what the pointer stands on says more
+    } else if (type === 'close') w.close();
     else if (type === 'open') app.emit('activate');
     else if (type === 'picture') fs.writeFileSync(file, (await w.webContents.capturePage()).toPNG());
   } catch (err) {

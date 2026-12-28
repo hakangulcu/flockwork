@@ -1,11 +1,11 @@
 // The numbers of a run against their targets.
 import { load } from './app.mjs';
-import { orderUnread } from './truth.mjs';
 
 const TARGETS = { delay95: 1_000, kind95: 2_000, pause: 100, block: 100, idle: 5 };
 const KINDS = { app: ['chats of the app', 'their agents', 'how many agents these have'], terminal: ['chats in terminals', 'the agents of those', 'how many agents those have'], command: ['chats that a command started', 'the agents of those too', 'how many agents those too have'] };
 const NO_VIEW = 5_000; // what began this short before the view changed need not have shown; what is wrong for so long is a fault
 const FEW = 20; // so few of a kind say nothing about 95 % of it
+const PAGES = { near: 'the map of a project', all: 'All projects', home: 'Home' };
 const LEAST_FRAMES = 10; // a second: with fewer the pauses of the window were not measured
 
 /* ---------- from the CLI to the map ---------- */
@@ -36,9 +36,9 @@ function delays(steps, seen, counts, called = () => Infinity) {
 
 // What the map showed of each chat (page.js, shown), and when a chat stood in front, near enough to be read.
 class Shown {
-  onlyCounted = 0; // steps of agents that had no line or dot of their own then
-  constructor({ played, app, views, to, window }) {
-    Object.assign(this, { played, to, starts: app.starts });
+  unsaid = 0; // steps of whom the map said no step then
+  constructor({ played, views, to, window }) {
+    Object.assign(this, { played, to });
     const near = window.layers.flatMap(({ at, is }, i) => (is === 'near' ? [{ from: at, to: window.layers[i + 1]?.at ?? Infinity }] : []));
     this.fronts = views.flatMap(({ at, project }, i) =>
       typeof project !== 'number' ? [] : near.map((n) => ({ project, stands: n.from, from: Math.max(at, n.from), to: Math.min(views[i + 1]?.at ?? to, n.to, to) })).filter((f) => f.from < f.to),
@@ -48,11 +48,21 @@ class Shown {
       (f) => f.chat,
     );
   }
-  front(chat, at) {
+  // While the map of its project stood in front, and since a second already.
+  inFront(chat, at) {
     const { project } = this.played.chats.get(chat);
     return this.fronts.find((f) => f.project === project && at >= f.from + 1_000 && at < f.to) ?? null;
   }
-  // What stood there of a chat from `at` on: what it was then, first. is null: it had no card.
+  // On a large map only a part of the chats stands in the window: it counts for as long as its card is one of them and says how
+  // many agents it has.
+  front(chat, at) {
+    const front = this.inFront(chat, at);
+    if (!front) return null;
+    const facts = this.since(chat, at, front);
+    const out = facts.findIndex(({ is }) => (is?.working ?? null) === null);
+    return out === 0 ? null : { ...front, to: facts[out]?.at ?? front.to };
+  }
+  // What stood there of a chat from `at` on: what it was then, first. is null: it stood outside the window.
   since(chat, at, front, until = front.to) {
     const all = this.facts.get(chat) ?? [];
     const i = all.findLastIndex((f) => f.at <= at);
@@ -63,47 +73,31 @@ class Shown {
   cutAfter(chat, at) {
     return Math.min(...this.played.chats.get(chat).cuts.map((cut) => cut.at).filter((cut) => cut >= at));
   }
-  // Until when a step that began then had to show: null when the map did not have to show it. An agent has a line
-  // of its own, or is one of a number.
+  // Until when a step that began then had to show: null when the map did not have to show it. Few chats and agents have room for
+  // what they do now: those whose step before it stands there.
   due = (source, at) => {
-    const [chat, agent] = source.split('.');
-    const front = this.front(chat, at);
+    const [chat] = source.split('.');
+    const front = this.inFront(chat, at);
     if (!front) return null;
     const until = Math.min(front.to, this.cutAfter(chat, at));
-    if (!agent) return until;
     const facts = this.since(chat, at, front, until);
-    const counted = facts.findIndex(({ is }) => is && (is.as === 'card' || is.as === 'count' || is.inGroups > 0));
-    if (counted === 0) this.onlyCounted++;
-    return counted === 0 ? null : (facts[counted]?.at ?? until);
+    const unsaid = facts.findIndex(({ is }) => !is?.steps.includes(source));
+    if (unsaid === 0) this.unsaid++;
+    return unsaid === 0 ? null : (facts[unsaid]?.at ?? until);
   };
   called = (source, at) => Math.min(...[...this.played.agents.values()].filter((a) => a.parent === source && a.at >= at).map((a) => a.at));
-  // Of a Gemini chat in a terminal the app shows after its start only the agents that still work when it takes the chat up.
-  // How many of those that this change counts may be gone so: those that ended before the start, or in the five seconds after
-  // it, until the map shows agents of the chat again.
-  goneAtStart(chat, list, at) {
-    const { kind, account } = this.played.chats.get(chat);
-    const start = this.starts.findLast((s) => s.from <= at);
-    const order = list.findLast((c) => c.at <= at && !c.working && c.done?.length === 1 && !c.done[0]);
-    if (kind !== 'terminal' || account !== 'gemini' || !start || !order || order.at > start.ready + NO_VIEW) return [0];
-    const ended = (to) => list.findLast((c) => c.at >= order.at && c.at <= Math.min(at, to))?.done?.at(0) ?? 0;
-    const again = this.facts.get(chat)?.find((f) => f.at > start.ready && f.is?.working)?.at ?? Infinity;
-    const [least, most] = [ended(start.from), ended(Math.min(start.ready + NO_VIEW, again))];
-    return Array.from({ length: most - least + 1 }, (_, i) => least + i);
-  }
   // How long each change of the number of agents of a chat took to the map: until the map says that number, or a newer one.
   counts() {
     const out = [];
     for (const [chat, list] of this.played.counts) {
-      const before = list.findLast((c) => c.at < this.played.glued?.at)?.done?.[0]; // of the turn before an order that nobody can read
-      for (const [i, { at, done }] of list.entries()) {
-        const front = done && this.front(chat, at);
+      for (const [i, { at, cut: ends }] of list.entries()) {
+        const front = !ends && this.front(chat, at);
         if (!front) continue;
-        const cut = list.findIndex((x, j) => j > i && !x.done);
+        const cut = list.findIndex((x, j) => j > i && x.cut);
         const until = Math.min(front.to, this.cutAfter(chat, at), list[cut]?.at ?? Infinity);
         const was = list.slice(i, cut < 0 ? undefined : cut).filter((c) => c.at < until);
-        const same = (is, c) => is && !is.failed && c.working === is.working && (is.done === null || this.goneAtStart(chat, list, c.at).some((n) => c.done.includes(is.done + n)) || (orderUnread(this.played, chat, c.at) && c.done.includes(is.done - before)));
         const facts = this.since(chat, at, front, until);
-        const right = facts.flatMap((f, k) => was.filter((c) => c.at < (facts[k + 1]?.at ?? until) && same(f.is, c)).map((c) => Math.max(f.at, c.at)));
+        const right = facts.flatMap((f, k) => was.filter((c) => c.at < (facts[k + 1]?.at ?? until) && c.working === f.is?.working).map((c) => Math.max(f.at, c.at)));
         const ms = Math.min(...right) - at;
         if (ms === Infinity && until - at < NO_VIEW) continue;
         out.push({ source: chat, count: true, at, until, ms, now: was.at(-1), is: facts.at(-1).is });
@@ -111,23 +105,22 @@ class Shown {
     }
     return out;
   }
-  // What stood on the map for five seconds or more although it was not so: an agent under the wrong chat or parent, in a state
-  // that it did not have, or there twice.
+  // What stood on the map for five seconds or more although it was not so: an agent that was never started, in a state that it
+  // did not have, or there twice.
   wrong() {
     const { played } = this;
     const out = [];
     const problems = (chat, { at, is }, end) => {
       const all = [];
       const names = new Set();
-      for (const [name, state, parent] of is?.named ?? []) {
+      for (const [name, state] of is?.named ?? []) {
         const a = played.agents.get(name);
-        const under = (x) => x ?? 'the chat itself';
         if (names.has(name)) all.push([`agent ${name} stands there twice`, at]);
         names.add(name);
-        if (!a) all.push([`agent ${name} stands there and was never started`, at]);
-        else if (a.chat !== chat) all.push([`agent ${name} of ${a.chat} stands under ${chat}`, at]);
-        else if (parent !== undefined && parent !== a.parent) all.push([`agent ${name} stands under ${under(parent)}, not under ${under(a.parent)}`, at]);
-        if (!a) continue;
+        if (!a) {
+          all.push([`agent ${name} stands there and was never started`, at]);
+          continue;
+        }
         if (state === 'working' && a.endAt && a.endAt < end) all.push([`agent ${name} stands as at work and ended at ${time(a.endAt)}`, Math.max(at, a.endAt)]);
         if (state !== 'working' && (a.endAt ?? Infinity) > at + NO_VIEW) all.push([`agent ${name} stands as "${state}" and is at work`, at]);
         if (state === 'failed' && a.end === 'done') all.push([`agent ${name} stands as "failed" and is done`, at]);
@@ -149,12 +142,11 @@ class Shown {
 }
 // What never came to the map, a line for each chat and agent.
 function neverCame(never) {
-  const agents = (x) => `${x.working} at work${x.done === null ? '' : ` and ${[x.done].flat()[0]} done`}${x.failed ? ` and ${x.failed} failed` : ''}`;
   return [...Map.groupBy(never, (d) => `${d.source} ${!!d.count}`).values()].map((list) => {
     const first = list.reduce((a, b) => (a.at < b.at ? a : b));
     const { source, step, at, until, now, is } = first;
     const more = list.length > 1 ? ` (${list.length - 1} more like this)` : '';
-    const what = first.count ? (is ? `has agents ${agents(now)}, and the map says ${agents(is)}` : 'has no card') : `step ${step} of ${source} did not come`;
+    const what = first.count ? `has ${now.working} agents at work, and the map says ${is?.working ?? 'nothing'}` : `step ${step} of ${source} did not come`;
     return { what: `on the map: ${what}, for ${Math.round((until - at) / 1000)} s${more}`, chat: source.split('.')[0], message: null, at };
   });
 }
@@ -194,12 +186,26 @@ export function results(r) {
   };
   const d = three(all);
   const byKind = Object.fromEntries(Object.entries(kinds).map(([k, l]) => [k, { ...three(l), ...(l.length < FEW ? {} : { ok: three(l).p95 <= TARGETS.kind95 }) }]));
-  const perSecond = Math.round(window.frames / ((to - from) / 1000));
+  const sum = (k) => Object.values(window.pages).reduce((n, p) => n + p[k], 0);
+  const perSecond = Math.round((1000 * sum('frames')) / (sum('ms') || 1));
+  // The same for each page, while it stood in front: how soon it stood there, and how smooth it was.
+  const pageAt = (at) => window.layers.findLast((l) => l.at <= at)?.is;
+  const pages = Object.fromEntries(
+    Object.keys(PAGES).map((page) => {
+      const { frames = 0, ms = 0 } = window.pages[page] ?? {};
+      const its = pauses.filter((p) => pageAt(p.at) === page);
+      const long = window.pauses.filter((p) => p.kind === 'task' && p.at >= from && p.at <= to && pageAt(p.at) === page);
+      const opens = r.opened.filter((o) => o.page === page && o.at >= from && o.at <= to).map((o) => ({ ms: o.ms })).sort((a, b) => a.ms - b.ms);
+      return [page, { seconds: Math.round(ms / 1000), frames: ms ? Math.round((1000 * frames) / ms) : null, longest: its[0]?.ms ?? null, above: its.filter((p) => p.ms > TARGETS.pause).length, longTasks: long.length, inLongTasks: ms ? round((100 * long.reduce((n, p) => n + p.ms, 0)) / ms) : null, opens: { times: opens.length, median: share(opens, 0.5), worst: opens.at(-1)?.ms ?? null } }];
+    }),
+  );
   const report = {
     asked: r.want,
     ok: false,
-    delay: { ...d, target: TARGETS.delay95, ok: d.p95 !== null && d.p95 <= TARGETS.delay95 && Object.values(byKind).every((k) => k.ok !== false), byKind, onlyCounted: map.onlyCounted, toTheEngine: three(delays(played.steps, app.steps, (source, at) => (at < from || at > to - 2_000 ? null : Math.min(at + 30_000, map.cutAfter(source.split('.')[0], at))))) },
-    window: { frames: perSecond, longest: Math.max(window.longest, pauses[0]?.ms ?? 0), above: long.length, moving: long.filter((p) => p.near?.startsWith('the map is')).length, target: TARGETS.pause, ok: !long.length && perSecond >= LEAST_FRAMES, longestOnes: pauses.slice(0, 15) },
+    delay: { ...d, target: TARGETS.delay95, ok: d.p95 !== null && d.p95 <= TARGETS.delay95 && Object.values(byKind).every((k) => k.ok !== false), byKind, unsaid: map.unsaid, toTheEngine: three(delays(played.steps, app.steps, (source, at) => (at < from || at > to - 2_000 ? null : Math.min(at + 30_000, map.cutAfter(source.split('.')[0], at))))) },
+    window: { frames: perSecond, longest: pauses[0]?.ms ?? 0, above: long.length, moving: long.filter((p) => p.near?.startsWith('the map is')).length, target: TARGETS.pause, ok: !long.length && perSecond >= LEAST_FRAMES, longestOnes: pauses.slice(0, 15) },
+    pages,
+    buttons: { ...window.said, share: window.said.looks ? round((100 * window.said.old) / window.said.looks) : null },
     engine: { longest: blocks[0]?.ms ?? 0, above: shut.length, target: TARGETS.block, ok: !shut.length, longestOnes: blocks.slice(0, 15) },
     processor: { work: { engine: cpu('engine'), window: cpu('window') }, idle: { engine: round(r.idle.engine), window: round(r.idle.window) }, target: TARGETS.idle, ok: r.idle.engine + r.idle.window < TARGETS.idle, helpers: app.helpers },
     memory: { engine: mb('engine'), window: mb('window'), test: mb('test') },
@@ -228,11 +234,17 @@ export function print(r) {
     const x = d.byKind[kind];
     row(`  ${kind}`, `median ${ms(x.median)}, 95 % ${ms(x.p95)}, worst ${ms(x.worst)} (${x.steps} times)`, '', x.ok === false ? false : undefined);
   }
-  if (d.onlyCounted) row('  not in these', `${d.onlyCounted} steps of agents that the map only counted then`, '');
+  if (d.unsaid) row('  not in these', `${d.unsaid} steps of chats and agents of whom the map said no step then`, '');
   row('  as far as the engine', `median ${ms(d.toTheEngine.median)}, 95 % ${ms(d.toTheEngine.p95)}, worst ${ms(d.toTheEngine.worst)}`, '');
   const [late] = d.worstOnes;
   if (late?.ms > TARGETS.delay95) row('  the worst', `${late.count ? 'the number of agents' : `step ${late.step}`} of ${late.source}, begun at ${time(late.at)}: ${ms(late.ms)}${d.neverShown > 1 ? `; never shown: ${d.neverShown}` : ''}`, '');
-  row('Longest pause of the window', w.frames < LEAST_FRAMES ? `not measured: ${w.frames} frames a second` : `${w.longest} ms; above 100 ms: ${w.above}, ${w.moving} of them while the map moves`, 'none above 100 ms', w.ok);
+  row('Longest pause of the window', w.frames < LEAST_FRAMES ? `not measured: ${w.frames} frames a second` : `${w.longest ? w.longest : 'under 50'} ms; above 100 ms: ${w.above}, ${w.moving} of them while the map moves`, 'none above 100 ms', w.ok);
+  for (const [page, name] of Object.entries(PAGES)) {
+    const x = r.pages[page];
+    row(`  ${name}`, x.seconds ? `${x.seconds} s, ${x.frames} frames a second, longest pause ${x.longest === null ? 'under 50' : x.longest} ms; above 100 ms: ${x.above}` : 'not measured', '');
+    if (x.seconds) row('', `${x.longTasks} long tasks, ${x.inLongTasks} % of its time; stands there after ${ms(x.opens.median)}, worst ${ms(x.opens.worst)} (${x.opens.times} times)`, '');
+  }
+  if (r.buttons.looks) row('For keyboard and screen reader', `${r.buttons.share} % of the cards say another number there, for ${Math.round(r.buttons.longest / 1000)} s at most`, '');
   row('Longest block of the engine', `${e.longest} ms; of 100 ms or more: ${e.above}`, 'under 100 ms', e.ok);
   row('Processor when nothing happens', `engine ${p.idle.engine} %, window ${p.idle.window} % of one core`, 'under 5 % together', p.ok);
   row('Processor in work', `engine ${p.work.engine} %, window ${p.work.window} %; helpers: ${Object.entries(p.helpers).map(([k, n]) => `${k} ${n}`).join(', ')}`, '');
