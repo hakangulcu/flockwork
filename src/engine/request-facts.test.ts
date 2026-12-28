@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
+import { aboutRequest, type Asked } from './request-about.js';
 import { fits, folderAfter, requestFacts, type Disk, type Ground } from './request-facts.js';
 
 // A task "Fix login" of the project Shop: its worktree, the main folder, and what lies around them.
@@ -265,6 +268,34 @@ it.each<[string, string[]]>([
   ['npm test && cd /tmp; rm -rf dist; touch x', ['…']],
   ['cd "$ROOT" && rm -rf dist', ['…']],
   ['cd nowhere; touch ../../../x', ['…']],
+  // A word in front of a command of the shell: as without it, or not all is told
+  ["builtin eval 'rm -rf dist'", ['Deletes files that git does not know: dist']],
+  ["command eval 'rm -rf dist'", ['Deletes files that git does not know: dist']],
+  ["noglob builtin command eval 'rm -rf dist'", ['Deletes files that git does not know: dist']],
+  ["exec eval 'rm -rf dist'", ['Deletes files that git does not know: dist']],
+  ["env eval 'rm -rf dist'", ['…']],
+  [`cd ${main} && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`builtin cd ${main} && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`chdir ${main} && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`noglob cd ${main} && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`nocorrect - cd ${main} && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`time -p cd ${main} && rm package.json`, ['Deletes in the main folder of Shop: package.json', 'Runs in the main folder of Shop']],
+  [`command cd ${main} && rm .env`, ['…']], // bash goes there, zsh does not
+  [`chdir ${main}; rm .env`, ['…']], // bash has no chdir and goes on where it was
+  [`command "$X" ${main} && rm a.log`, ['…']],
+  [`command -x cd ${main} && rm a.log`, ['…']],
+  ['builtin pushd src && rm a.log', ['…']],
+  ['builtin . ./env.sh && rm a.log', ['…']],
+  ['F=a.log; builtin read F; rm $F', ['…']],
+  ['noglob rm -f *.log', []], // a file of that name
+  ['command -v node && rm a.log', ['Deletes files that git does not know: a.log', '…']],
+  // What stands in [[ … ]]
+  ['[[ -e <(rm -rf dist) ]]', ['Deletes files that git does not know: dist', '…']],
+  ['[[ a == a && -e >(rm -rf dist) ]]', ['Deletes files that git does not know: dist', '…']],
+  ['[[ -e =(rm -rf dist) ]]', ['…']],
+  ["[[ a == ' ]]; echo ' ]]; rm -rf dist; echo ' '", ['Deletes files that git does not know: dist']],
+  ["[[ a # '\n]]; rm -rf dist # ' ]]", ['…']],
+  ['[[ a =~ ^(a|b) && ! ( a < b )\n ]] && git push', [PUSH]],
 ])('%s', (command, facts) => expect(bash(command)).toEqual(facts));
 
 it('tells every folder that the commands of a line run in, and where it is not certain', () => {
@@ -275,6 +306,9 @@ it('tells every folder that the commands of a line run in, and where it is not c
   expect(folders(`bash -c 'cd ${main} && rm -rf src'`)).toEqual([main]);
   expect(folders('cd "$ROOT" && rm -rf dist')).toEqual([null]);
   expect(folders('f() { :; }; cd ../shop && rm -rf dist')).toEqual([task, null]);
+  expect(folders('builtin cd src && node wipe.js')).toEqual([`${task}/src`]);
+  expect(folders('chdir src && node wipe.js')).toEqual([`${task}/src`]);
+  expect(folders('command cd src && node wipe.js')).toEqual([null]);
   expect(folders('npm test', null)).toEqual([null]);
 });
 
@@ -311,6 +345,23 @@ it('says nothing of a path that depends on a folder it is not sure of', () => {
   expect(bash('rm -rf dist; touch ../x; touch /tmp/y', { cwd: null })).toEqual(["Writes outside the task's folder: /private/tmp/y", '…']);
   const after = (command: string) => folderAfter(command, task, home, disk);
   expect(['cd src', 'npm test', '(cd src)', 'cd src; cd ..', 'npm test && cd src; ls', 'cd nowhere'].map(after)).toEqual([`${task}/src`, task, task, task, null, null]);
+  expect(['builtin cd src', 'command cd src', 'chdir src', 'env cd src'].map(after)).toEqual([`${task}/src`, null, null, task]);
+});
+
+it('is not certain of the folder after an earlier command that may have changed it', () => {
+  const cwd = realpathSync(mkdtempSync(path.join(tmpdir(), 'request-facts-')));
+  mkdirSync(path.join(cwd, 'src'));
+  const about = (earlier: string) => {
+    const events = [{ item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: earlier }, subagentOf: null } }, { item: { type: 'tool_result', callId: 'c', ok: true, text: '' } }];
+    const project = { id: 'p', name: 'Shop', repoPath: cwd };
+    return aboutRequest({ chat: { id: 'c', cwd, projectId: 'p', taskId: null }, tool: 'Bash', input: { command: 'touch x' }, call: {}, project, projects: [project], tasks: [], home: cwd, events, message: () => undefined, waits: [] } as unknown as Asked).about;
+  };
+  try {
+    for (const earlier of ['cd src', 'chdir src', "c'd' src", '\\c\\d src', 'ls; . ./env.sh', 'builtin . ./env.sh']) expect([earlier, about(earlier).tellsAll]).toEqual([earlier, false]);
+    for (const earlier of ['ls src', 'find . -name x', 'git add . && git status', 'builtin cd src; cd ..']) expect([earlier, about(earlier).tellsAll]).toEqual([earlier, true]);
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
 });
 
 it('states of the other tools only the file or the address that they name', () => {

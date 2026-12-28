@@ -147,9 +147,9 @@ class Facts {
       this.mixed = c.piped || this.wrote; // what it sends may be more than a file that it names
       if (c.words.length ? c.sets.length : c.sets.some((n) => !own(n, command))) this.untold();
       c.sets.forEach((n) => this.setsName(n));
-      const nested = c.words.length ? this.command(c.words, c.cwd) : false;
+      const nested = c.words.length ? this.command(c.words, c.cwd, c.read) : false;
       for (const to of c.writes) for (const p of this.paths(to, c.cwd)) to.adds ? this.write(p) : this.replaces(p);
-      if (!nested && (c.writes.length || (c.words[0]?.raw && !name) || (name && !(name === 'cd' || SETS_NAMES.has(name))))) this.folders.push(c.cwd);
+      if (!nested && (c.writes.length || (c.words[0]?.raw && !name) || (name && !(name === 'cd' || name === 'chdir' || SETS_NAMES.has(name))))) this.folders.push(c.cwd);
       this.before++;
     }
   }
@@ -306,7 +306,7 @@ class Facts {
   }
 
   // Whether it only runs a line of its own, which was read too.
-  private command(all: Word[], cwd: string | null): boolean {
+  private command(all: Word[], cwd: string | null, read = false): boolean {
     const words = this.unwrapped(all);
     if (!words) this.untold();
     if (!words?.length) return false;
@@ -335,8 +335,8 @@ class Facts {
         this.git(args, cwd);
         return false;
       case 'eval':
-        if (args.length !== 1 || args[0]!.text === null) this.untold();
-        return args.length === 1 && args[0]!.text !== null;
+        if (!read) this.untold();
+        return read;
       case 'sh':
       case 'bash':
       case 'zsh':
@@ -683,7 +683,7 @@ class Facts {
 }
 
 // These do nothing to the folder they stand in.
-const STAYS = new Set(['cd', 'echo', 'printf', 'true', 'false', ':', 'exit', 'test', '[', 'sleep']);
+const STAYS = new Set(['cd', 'chdir', 'echo', 'printf', 'true', 'false', ':', 'exit', 'test', '[', 'sleep']);
 // These only read, whatever their options say.
 const LOOKS = new Set(['basename', 'cat', 'cmp', 'cut', 'df', 'diff', 'dirname', 'du', 'grep', 'head', 'id', 'jq', 'ls', 'nl', 'ps', 'pwd', 'realpath', 'stat', 'tail', 'tr', 'type', 'uname', 'wc', 'which', 'whoami']);
 const GIT_LOOKS = new Set(['blame', 'cat-file', 'describe', 'diff', 'for-each-ref', 'grep', 'log', 'ls-files', 'ls-tree', 'merge-base', 'rev-list', 'rev-parse', 'shortlog', 'show', 'status']);

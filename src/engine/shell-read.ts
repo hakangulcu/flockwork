@@ -12,12 +12,13 @@ export interface Word {
 }
 
 export interface Command {
-  words: Word[]; // its name first; none: only redirects, or names that are set
+  words: Word[]; // its name first, without the shell's own words in front of it (AROUND); none: only redirects, or names that are set
   sets: string[]; // the names that are set in front of it
   writes: Word[]; // the files that its output goes to
   input: Word | null; // the file that it reads as its input; with an empty `raw`: not one file
   piped: boolean; // it reads what the command before it writes
   cwd: string | null;
+  read?: true; // its text is a line of its own: the commands in it come next
 }
 
 export interface ShellPlace {
@@ -37,6 +38,10 @@ const GOES_ON = new Set(['then', 'elif', 'else', 'do', '!', 'time']);
 const NOT_READ = new Set(['case', 'esac', 'select', 'function', 'coproc', 'repeat', 'foreach', 'always']);
 export const SETS_NAMES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'set', 'shift', 'getopts', 'mapfile', 'readarray', 'let']);
 const RUNS_HERE = new Set(['source', '.', 'eval']); // in this shell: whatever it does to the folder and the names holds
+// Words of the shell in front of a command, which runs in this shell all the same. Of a program like env that is not so.
+const ONE_SHELL = new Set(['noglob', 'nocorrect', '-', '-p', '--']); // zsh or bash knows it there (`time -p`), the other finds no command
+const NOT_ALIKE = new Set(['command', 'exec']); // with cd, bash and zsh do not do the same
+const AROUND = new Set(['builtin', ...ONE_SHELL, ...NOT_ALIKE]);
 const RENAMES = new Set(['alias', 'hash', 'enable', 'disable', 'setopt', 'unsetopt', 'shopt', 'emulate']); // the rest of the line may mean something else
 const CHANGES_READING = /^(?:IFS|CDPATH|cdpath)$/; // how a line falls into words, and where cd leads
 const DEEPEST = 20;
@@ -199,15 +204,26 @@ class Reader {
       }
       return;
     }
-    if (this.src.startsWith('[[', this.i) && BLANK.test(this.src[this.i + 2] ?? '')) {
-      const end = /[ \t\n]\]\](?=[ \t\n;&|)]|$)/g;
-      end.lastIndex = this.i;
-      if (!end.exec(this.src)) throw new Unsure();
-      if (/[$`]/.test(this.src.slice(this.i, end.lastIndex))) this.hidden();
-      this.i = end.lastIndex;
-      return;
-    }
+    if (this.src.startsWith('[[', this.i) && BLANK.test(this.src[this.i + 2] ?? '')) return this.condition();
     this.run(this.words());
+  }
+
+  // [[ … ]]: its words count for nothing here, but a command can stand in them.
+  private condition(): void {
+    const from = this.i;
+    for (this.i += 2; ; ) {
+      this.blanks();
+      const c = this.src[this.i];
+      if (c === undefined || c === ';' || (c === '\n' && this.bodies.length)) throw new Unsure();
+      if (/[\n()&|<>]/.test(c) && !/^[<>]\(/.test(this.src.slice(this.i, this.i + 2))) {
+        this.i++;
+        continue;
+      }
+      const { raw } = this.word();
+      if (raw === ']]') break;
+      if (raw.startsWith('#')) throw new Unsure(); // the rest of the line may be a comment
+    }
+    if (/[$`]|[<>]\(|[\s(|&]=\(/.test(this.src.slice(from, this.i))) this.hidden();
   }
 
   // The words up to the end of the command, and where its output goes.
@@ -247,8 +263,8 @@ class Reader {
     }
   }
 
-  private run({ words, writes, input }: { words: Word[]; writes: Word[]; input: Word | null }): void {
-    const here = this.cwd;
+  // Takes the names that are set in front of a command from its words.
+  private sets(words: Word[]): [string, string | null][] {
     const sets: [string, string | null][] = [];
     while (words[0] && /^[A-Za-z_]\w*\+?=/.test(words[0].raw)) {
       const word = words.shift()!;
@@ -257,17 +273,42 @@ class Reader {
       if (word.text === null) this.hidden();
       sets.push([name, word.text === null || word.glob || /^(?:\+|=[~=])|:[~=]/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
-    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: here });
-    if (!words.length) return this.change(sets);
-    const name = words[0]!.text;
+    return sets;
+  }
+
+  private run({ words, writes, input }: { words: Word[]; writes: Word[]; input: Word | null }): void {
+    const sets = this.sets(words);
+    const front = new Set<string>();
+    while (words.length > 1 && AROUND.has(words[0]!.text ?? '')) {
+      if (!ONE_SHELL.has(words[0]!.text!) && words[1]!.known.startsWith('-') && !AROUND.has(words[1]!.text ?? '')) break; // an option that is not read here
+      const word = words.shift()!.text!;
+      front.add(word);
+      if (word === 'nocorrect') sets.push(...this.sets(words));
+    }
+    if (front.has('noglob')) {
+      if ([...writes, input].some((w) => w?.glob)) this.hidden();
+      words = words.map((w) => ({ ...w, glob: false }));
+    }
+    const command: Command = { words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: this.cwd };
+    if (words.length || writes.length || sets.length) this.out.push(command);
+    const name = words[0]?.text;
+    const oneShell = name === 'chdir' || [...front].some((w) => ONE_SHELL.has(w));
+    if (name === undefined) return this.change(sets, undefined, oneShell);
+    if (name !== null && AROUND.has(name) && words.length > 1) {
+      if (name !== 'command' || !/^-p?[vV]$/.test(words[1]!.text ?? '')) this.forget(); // those only look for a command
+      return;
+    }
     if (name !== null && RENAMES.has(name)) throw new Unsure();
     if (name === 'set' && !words.slice(1).every((w) => /^(?:[-+][euxo]+|errexit|nounset|pipefail|xtrace)$/.test(w.text ?? ''))) throw new Unsure();
     if (name !== null && SETS_NAMES.has(name) && words.some((w) => w.text === null || CHANGES_READING.test(w.text.split(/[=+]/)[0]!))) throw new Unsure();
     if (name === null || RUNS_HERE.has(name)) {
-      if (name === 'eval' && words.length === 2 && words[1]!.text !== null) this.nested(words[1]!.text);
+      if (name === 'eval' && words.length === 2 && words[1]!.text !== null) {
+        command.read = true;
+        this.nested(words[1]!.text);
+      }
       this.forget();
     } else if (SETS_NAMES.has(name) || name === 'printf') this.change([...this.names.keys(), 'HOME'].map((x) => [x, null]));
-    else if (name === 'cd') this.change([], this.goes(words.slice(1)));
+    else if (name === 'cd' || name === 'chdir') this.change([], [...front].some((w) => NOT_ALIKE.has(w)) ? null : this.goes(words.slice(1)), oneShell);
     else if (name === 'pushd' || name === 'popd') this.change([], null);
   }
 
@@ -281,7 +322,8 @@ class Reader {
     return this.place.isFolder(dir) ? dir : null;
   }
 
-  private change(names: [string, string | null][], cwd?: string | null): void {
+  // oneShell: only bash or only zsh does it. The other fails there, so it is certain as far as && goes.
+  private change(names: [string, string | null][], cwd?: string | null, oneShell = false): void {
     this.blanks();
     const next = this.src.slice(this.i, this.i + 2);
     // In a loop or a branch it may happen never or twice, and in a pipe or behind the line in a shell of its own.
@@ -289,7 +331,7 @@ class Reader {
     for (const [name, value] of names) this.names.set(name, sure ? value : null);
     if (this.names.size > MOST_NAMES) throw new Unsure();
     if (cwd !== undefined) this.cwd = sure ? cwd : null;
-    if (this.maybe) this.changed = true;
+    if (this.maybe || oneShell) this.changed = true;
   }
 
   private arithmetic(skip: number): void {
