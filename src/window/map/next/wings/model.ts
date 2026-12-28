@@ -150,6 +150,7 @@ export interface Chat {
   born: number;
   ends: { at: number; text: string }[]; // who it wrote with and the engine did not find
   says: Say[]; // the last ones, the newest last
+  doing: { text: string; step: boolean } | null; // it works on a new order: what stands on its card in place of its answer to the one before. step: what it does now; else nobody knows that, and it is that answer with its time
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him, or that it was cut off: it waits for him
   cut: boolean; // it asks nothing: the quit of the app cut off its turn

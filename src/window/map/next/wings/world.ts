@@ -244,6 +244,10 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
       const step = stepText(now1 as Protocol);
       c.says = says.length || !step || startsNow(now1) ? says : [{ at: time(now1.step!.since) ?? now, text: step }];
+      const old = c.says.at(-1);
+      c.doing = !atWork(now1) || offline || !old || old.at >= (time(now1.words?.orderAt) ?? 0) ? null
+        : step && !startsNow(now1) && !now1.quietSince ? { text: step, step: true } // of a silent one the foot of the card says it
+        : { text: lineOf({ kind: 'said', text: old.text, at: new Date(old.at).toISOString(), quoted: true, chatId: c.id, old: true }, { clock: (at) => when(m, Date.parse(at)) }), step: false };
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
@@ -421,7 +425,7 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, cut: false, since: 0, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
@@ -797,7 +801,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
 
 // What a screen reader says of each, in reading order: him, leads, chats, talks, teams, agents.
 export function readerOf(m: Model): { id: string; name: string }[] {
-  const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.says.at(-1)?.text].filter(Boolean).join('. ');
+  const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.doing?.text ?? c.says.at(-1)?.text].filter(Boolean).join('. ');
   const leads = m.chats.filter((c) => c.kids.length || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) out.push({ id: c.id, name: chat(c) });

@@ -116,6 +116,18 @@ it('says what he answered until the chat speaks again', () => {
   expect(textAfter('Yes, for one release', { said: { text: 'The old table stays.', at: ago(2) } })).toBe('The old table stays.');
 });
 
+it('says of a chat on a new order what it does now, and its answer to the order before only as the last one', () => {
+  const words = { seq: 9, said: { text: 'The command finished after 40 seconds.', at: ago(12) }, answeredAt: ago(12), orderAt: ago(2) };
+  const now = (x: Partial<Chat>) => {
+    change('Sign-in flow', { state: 'working', agents: [], step: { text: 'Running npm test', since: ago(1) }, words, ...x });
+    const { text, at } = flat(col('harbor').pieces).find((p) => p.name === 'Sign-in flow')!;
+    return [text, at];
+  };
+  expect(now({})).toEqual(['Running npm test', null]); // no "12 min ago" beside it
+  expect(now({ words: { ...words, orderAt: ago(14) } })).toEqual(['The command finished after 40 seconds.', ago(12)]);
+  for (const x of [{ step: null }, { quietSince: ago(1) }]) expect(now(x)).toEqual([expect.stringMatching(/^Its last answer, \d.*: The command finished after 40 seconds\.$/), null]);
+});
+
 it('says of a command what it wants, and its first line', () => {
   change('Search filters', { state: 'needs_permission' });
   const id = state.chats.find((c) => c.name === 'Search filters')!.id;

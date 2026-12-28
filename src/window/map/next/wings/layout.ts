@@ -53,14 +53,15 @@ function cardOf(m: Model, c: Chat): Card {
   const close = brisk(m, c);
   const askH = c.folded ? c.askF : c.askH;
   const behind = c.now.asksTrust && c.asks === null && !m.offline ? `${BEHIND}.` : '';
-  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : lines(last);
-
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
   if (c.roomKey !== key) {
     c.roomKey = key;
     c.room = Math.max(0, ...c.says.map((_, i) => lines(i).length));
   }
+  // What it does now changes often: it takes the lines that there are.
+  const newest = () => (c.doing ? wrap(m, c.doing.text, size, 400, room, Math.max(1, c.room)) : lines(last));
+  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : newest();
   c.room = Math.max(c.room, c.asks === null && !askH ? say.length : 0);
   // What nobody told him takes the lines of its last sentence, and two at least: but these only while nobody asks him, as nothing may move
   // then. Where it has none so, Home has it.
@@ -90,7 +91,7 @@ function cardOf(m: Model, c: Chat): Card {
   const tail = other ? `${rest.length ? ` and ${rest.length} more` : ''}, ${when(m, other.at)}` : '';
   let end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
   if (close) {
-    const words = behind || c.says[last]?.text;
+    const words = behind || (c.doing?.text ?? c.says[last]?.text);
     const inOne = told && !foot.some((f) => f.is === 'failed'); // there is one line for both, and who failed keeps it
     if (inOne) foot = [];
     const line = inOne ? toldLines(m, tells, room, 1) : foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];

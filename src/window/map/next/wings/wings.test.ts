@@ -703,6 +703,26 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(again('idle', { lastTurnAt: new Date(NOW + 2000).toISOString() })).toEqual([`Finished ${clock(NOW + 2000)}`, false]);
 });
 
+it('says of a chat on a new order what it does now, and its answer to the order before only as the last one; its card keeps its height', () => {
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const day = dayOf('three', NOW);
+  const answer = 'The command finished after 40 seconds.';
+  const as = (x: Partial<MapChat>, orderAt: number) => ({ ...day, transcripts: { a: [{ chatId: 'a', seq: 1, at: at(12), item: { type: 'assistant_text' as const, text: answer } }] }, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, agents: [], state: 'working' as const, words: { seq: 1, orderAt: at(orderAt), said: { text: answer, at: at(12) }, answeredAt: at(12) }, ...x } : c)) } });
+  const m = open(as({ state: 'idle', step: null }, 14), 1720, 980);
+  const card = (day: Day) => {
+    sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW);
+    settle(m);
+    const words = drawn(m).words.map((w) => w.s).join(' ');
+    return [words.includes('Running npm test'), words.includes('finished after 40'), words.includes(`Its last answer, ${clock(NOW - 12 * 60_000)}:`), (m.byId.get('a') as Chat).h];
+  };
+  const [, , , high] = card(as({ state: 'idle', step: null }, 14));
+  const step = { text: 'Running npm test', since: at(1) };
+  expect(card(as({ step }, 2))).toEqual([true, false, false, high]);
+  expect(card(as({ step: { ...step, text: `Running npm test ${'-- a long list of files '.repeat(20)}` } }, 2))[3]).toBe(high);
+  expect(card(as({ step: null }, 2))).toEqual([false, false, true, high]); // nobody knows what it does: one line, so the answer is cut
+  expect(card(as({ step }, 14))).toEqual([false, true, false, high]); // what it says in the middle of its work is no old answer
+});
+
 it('names on the card the account whose limits a chat in the Claude app uses, not the one whose folder holds its file, and no account while nobody knows', () => {
   const day = dayOf('three', NOW);
   const accounts = [...day.app.accounts!, { ...day.app.accounts![0]!, id: 'p', name: 'Claude Personal' }];
