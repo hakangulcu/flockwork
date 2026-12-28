@@ -458,6 +458,7 @@ export interface Harness {
 export async function startHarness(
   opts: {
     dataDir?: string;
+    worktrees?: string; // of an engine before this one, whose data has another folder now
     askWaitMs?: number;
     geminiAskWaitMs?: number;
     askProgressMs?: number;
@@ -496,7 +497,7 @@ export async function startHarness(
   const home = opts.home ?? dataDir;
   const store = new Store(dataDir);
   const gitRoot = path.join(dataDir, 'git');
-  const worktrees = path.join(dataDir, 'worktrees');
+  const worktrees = opts.worktrees ?? path.join(dataDir, 'worktrees');
   mkdirSync(gitRoot, { recursive: true });
   const origin = path.join(gitRoot, 'origin.git');
   const repo = path.join(gitRoot, 'repo');
@@ -650,6 +651,19 @@ export async function startHarness(
     },
   };
   return h;
+}
+
+// The data as a killed engine leaves it, in a folder of its own: what this one started is then left by one that died.
+export function killedNow(h: Harness): string {
+  const store = new Store(h.dataDir);
+  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  store.close();
+  const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  cpSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
+  const left = new Store(copy);
+  for (const p of left.listProcesses()) left.putProcess({ ...p, engine: { ...p.engine, pid: 99_999_999 } });
+  left.close();
+  return copy;
 }
 
 // Tests that mostly wait run side by side. Each of them has its own of what the helpers of its file share:

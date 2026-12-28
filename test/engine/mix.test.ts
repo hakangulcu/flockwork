@@ -1,6 +1,6 @@
 // The mix of a project (mix.ts) on real git repositories: what lies in its folder, what does not fit, and what is merged.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -9,7 +9,7 @@ import { CANCELLED } from '../../src/shared/mix-words.js';
 import type { Id, MixRun, MixState, MixTask, RuleScope, Task, WindowCommandBody } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
-import { gate, git, makeHostile, startHarness, type Harness } from './harness.js';
+import { gate, git, killedNow, makeHostile, startHarness, type Harness } from './harness.js';
 
 const NO_LOOKS = { mergeLook: { firstMs: 1e8, waitingMs: 1e8, usualMs: 1e8 } };
 let h: Harness;
@@ -698,16 +698,9 @@ it('ends with the app and with its project, and the next engine ends what one th
   await answers();
   const died = pids(m);
   const store = new Store(h.dataDir);
-  const its = await h.waitFor(() => store.listProcesses()[0], 'its number is kept');
-  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  await h.waitFor(() => store.listProcesses()[0], 'its number is kept');
   store.close();
-  const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')); // the data as a killed engine leaves it
-  copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
-  const left = new Store(copy);
-  left.dropProcess(its.pid);
-  left.putProcess({ ...its, engine: { pid: 99_999_999, startedAt: its.engine.startedAt } });
-  left.close();
-  const next = await startHarness({ ...NO_LOOKS, dataDir: copy });
+  const next = await startHarness({ ...NO_LOOKS, dataDir: killedNow(h) });
   await h.waitFor(() => !died.some(isPidAlive), 'the next engine ends it');
   expect(next.engine.snapshot().mixes![0]!.run).toMatchObject({ command, is: 'off' });
   await next.close();
@@ -725,6 +718,24 @@ it('ends with the app and with its project, and the next engine ends what one th
   const withProject = pids(m);
   await h.cmd({ type: 'remove_project', projectId });
   expect(withProject.map(isPidAlive)).toEqual([false, false]);
+});
+
+it('the next engine ends a setup command that one that died left running, before anything else is done in the folder', async () => {
+  await begin({ '.gitignore': 'setups\n' });
+  await setupCommand('echo $$ >> setups; trap "" TERM; sleep 60 & wait; sleep 60');
+  tasks.clear();
+  await task('A', { 'a.txt': 'a\n' });
+  await task('B', { 'b.txt': 'b\n' });
+  const m = await move('A', true);
+  const old = Number(await h.waitFor(() => read(m, 'setups'), 'the setup runs'));
+  await pause(1_000); // its number is kept by now
+  const next = await startHarness({ ...NO_LOOKS, dataDir: killedNow(h), worktrees: h.worktrees });
+  try {
+    const after = (await next.engine.handleCommand({ id: 'b', projectId, type: 'switch_mix', taskIds: [tasks.get('B')!], on: true }, { send: () => {} } as never)) as MixState;
+    expect([isPidAlive(old), read(after, 'b.txt')]).toEqual([false, 'b\n']);
+  } finally {
+    await next.close();
+  }
 });
 
 it('says how the files are others than those that the product was started with, and which it has run with', async () => {

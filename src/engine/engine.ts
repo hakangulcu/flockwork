@@ -257,6 +257,7 @@ import {
 
 export const MCP_SERVER_NAME = 'orchestrator';
 const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
+const OF_SETUP = 'setup:'; // and of the task's, for its setup command
 const OWN_REASON = 'own-reason:'; // in front of a task's id: why the chat suggested it, without what the app said before that
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
@@ -1476,10 +1477,11 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    const [left, ofMixes, ofBoth]: [ChatPid[], ChatPid[], ChatPid[]] = [[], [], []];
-    for (const p of this.store.listProcesses()) (p.chatId.startsWith(OF_MIX) ? ofMixes : p.chatId.startsWith(OF_BOTH) || unborn.has(p.chatId) ? ofBoth : left).push(p);
+    const [left, ofMixes, ofSetups, ofBoth]: [ChatPid[], ChatPid[], ChatPid[], ChatPid[]] = [[], [], [], []];
+    for (const p of this.store.listProcesses()) (p.chatId.startsWith(OF_MIX) ? ofMixes : p.chatId.startsWith(OF_SETUP) ? ofSetups : p.chatId.startsWith(OF_BOTH) || unborn.has(p.chatId) ? ofBoth : left).push(p);
     this.both.start(Promise.all(ofBoth.map((p) => this.endLeftover(p))));
     for (const p of ofMixes) this.mixes.left(p.chatId.slice(OF_MIX.length), this.endLeftover(p));
+    for (const p of ofSetups) this.setupLeft(p.chatId.slice(OF_SETUP.length), this.endLeftover(p));
     // One that was turned off while its folder was on its way out when the last engine ended.
     for (const p of this.projects.values()) this.switchesOff(p);
     this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
@@ -1585,15 +1587,16 @@ export class Engine {
   // Ends a CLI or a shell command that an engine which died left running, unless its pid belongs to another process by now.
   // One whose engine still lives is that engine's: this data is a copy of its data. A shell may be gone while what it started
   // in the background runs on in its group: that is ended only when one of the group carries that engine's mark, because the
-  // number can belong to another program's group by now.
-  private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<void> {
-    if ((await processStart(engine.pid)) === engine.startedAt) return;
+  // number can belong to another program's group by now. False: its engine lives.
+  private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<boolean> {
+    if ((await processStart(engine.pid)) === engine.startedAt) return false;
     const started = await processStart(pid);
     if (started ? started === startedAt : await startedBy(engine.pid, pid)) {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     } else if (!started && isPidAlive(-pid)) this.log(`a group ${pid} runs on: it had the number of a command of ${this.who(chatId)}, but nothing shows that the app started it`);
     if (!this.closing) this.forgetPid(pid);
+    return true;
   }
 
   setMcpBase(base: string): void {
@@ -2657,7 +2660,7 @@ export class Engine {
     }
   }
 
-  private async whileEnding(chatId: Id, ends: Promise<void>): Promise<void> {
+  private async whileEnding(chatId: Id, ends: Promise<unknown>): Promise<void> {
     this.ending.set(chatId, (this.ending.get(chatId) ?? 0) + 1);
     await ends.finally(() => this.ending.set(chatId, this.ending.get(chatId)! - 1));
   }
@@ -7922,8 +7925,31 @@ export class Engine {
     );
     const entry = { done, end: run.end, command };
     this.setups.set(task.id, entry);
+    void this.rememberPid(`${OF_SETUP}${task.id}`, run.pid, () => this.setups.get(task.id) === entry);
     void run.gone.finally(() => {
       if (this.setups.get(task.id) === entry) this.setups.delete(task.id);
+      if (!this.closing) this.forgetPid(run.pid); // else the next engine says in the task's log that it was cut
+    });
+  }
+
+  // An engine that died left the setup command of this task running. Until it is gone the task is as while it runs: no chat
+  // starts in it, and nothing merges it.
+  private setupLeft(taskId: Id, ended: Promise<boolean>): void {
+    const task = this.tasks.get(taskId) ?? this.removedTasks.get(taskId);
+    // Its own end stands behind it when only what it left in the background still ran.
+    const command = /^Running the setup command "(.*)"…$/s.exec(task?.log.findLast((l) => /setup command "/i.test(l.text))?.text ?? '')?.[1];
+    const done = ended.then(
+      (died) => {
+        if (!died || !task || command === undefined || this.closing) return;
+        this.taskLog(task, 'warning', `The app ended while the setup command "${command}" ran: it may not have finished. Run it again in ${task.worktreePath} if it is needed.`);
+        this.saveTask(task);
+      },
+      (err: unknown) => this.log(`ending the setup of task ${short(taskId)} failed: ${appError(err)}`),
+    );
+    const entry = { done, end: () => done, command: command ?? '' };
+    this.setups.set(taskId, entry);
+    void done.finally(() => {
+      if (this.setups.get(taskId) === entry) this.setups.delete(taskId);
     });
   }
 
