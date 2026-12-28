@@ -29,7 +29,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { AGAIN, asLeft, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
+import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -1955,6 +1955,31 @@ it('a chat that the quit of the app cut off waits for him as one that asks does,
   expect(sameHere(was, now)).toBe(false);
 });
 
+it('who waits longest is right also with a question on the own screen of a chat, whose time nobody tells, and with chats that were cut off', () => {
+  const day = crowd(25, { n2: 2 });
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const with1 = (d: Day, id: Id, x: Partial<MapChat>): Day => ({ ...d, app: { ...d.app, chats: d.app.chats.map((c) => (c.id === id ? { ...c, ...x } : c)) } });
+  const order = (m: Model, d: Day, sec: number) => (sync(m, { app: d.app, transcripts: d.transcripts, project: 'shop' }, NOW + sec * 1000), askers(m).map((c) => c.id));
+  const works = with1(day, 'n19', { state: 'working', step: null, lastTurnAt: at(10) });
+  const m = open(works, 1440, 900);
+  // It begins to ask after n2; that its turn before ended long ago says nothing.
+  const asks = with1(works, 'n19', { screenWaits: 'It asks for your permission on its screen.' });
+  expect(order(m, asks, 1)).toEqual(['n2', 'n19']);
+  // It keeps its place while it asks, whatever else changes in it, and on a map that opens again.
+  const third = (d: Day): Day => ({ ...with1(d, 'n5', { state: 'needs_permission', step: null }), transcripts: { ...d.transcripts, n5: [{ ...d.transcripts.n2![0]!, chatId: 'n5', at: new Date(NOW + 5000).toISOString() }] } });
+  const later = third(with1(asks, 'n19', { model: 'other' } as Partial<MapChat>));
+  expect([order(m, later, 6), order(newModel(values, measure, NOW), later, 7)]).toEqual([['n2', 'n19', 'n5'], ['n2', 'n19', 'n5']]);
+  // The lines that say since when one asks can come after the chat itself.
+  expect(sameHere({ ...later, project: 'shop' }, { ...later, transcripts: { ...later.transcripts, n2: [] }, project: 'shop' })).toBe(false);
+  // The next question is another one.
+  order(m, third(works), 8);
+  expect(order(m, third(with1(works, 'n19', { screenWaits: 'It asks again.' })), 9)).toEqual(['n2', 'n5', 'n19']);
+  // The window was loaded again: it does not know since when, so whose time is known comes first.
+  expect(order(newModel(values, measure, NOW), structuredClone(later), 10)).toEqual(['n2', 'n5', 'n19']);
+  const cut = (d: Day, id: Id, min: number): Day => ({ ...with1(d, id, { state: 'finished_unread', step: null, lastTurnAt: at(90 - min) }), transcripts: { ...d.transcripts, [id]: [{ chatId: id, seq: 1, at: at(min), item: { type: 'note', text: APP_QUIT } }] } });
+  expect(order(newModel(values, measure, NOW), cut(cut(day, 'n7', 5), 'n8', 9), 0)).toEqual(['n2', 'n8', 'n7']);
+});
+
 it('no question can be answered under a band, half outside, or under the open side', () => {
   const m = crowded(crowd(60, { n2: 2 }), 1440, 900);
   const clear = (x: number, y: number, covered = 0) => isClear(m, x, y, x + 260, y + 120, covered);
@@ -2111,11 +2136,13 @@ it('as long as the place where his lines fork is in the window he stands at the 
 });
 
 it('where the list of chats takes 256 px of a map that is cut, he keeps his height at the edge below, and his lines begin at him', () => {
-  const [first] = withMapDay(makeDemo(NOW), NOW, 23).events;
+  const [first, ...lines23] = withMapDay(makeDemo(NOW), NOW, 23).events;
   if (first?.type !== 'snapshot') throw new Error('no state');
   const m = newModel(values, measure, NOW);
   m.top = { right: 460, bottom: 80 };
-  sync(m, { app: first.state, transcripts: {}, project: 'p-shop' }, NOW);
+  const transcripts: Record<Id, Day['transcripts'][Id][number][]> = {}; // they say since when a chat asks
+  for (const e of lines23) if (e.type === 'transcript') (transcripts[e.event.chatId] ??= []).push(e.event);
+  sync(m, { app: first.state, transcripts, project: 'p-shop' }, NOW);
   const to = (width: number) => {
     sized(m, width, 816);
     resized(m);

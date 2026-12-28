@@ -160,13 +160,25 @@ function askedAt(lines: readonly TranscriptEvent[] = []): number | null {
   }
   return at;
 }
+// Since when it waits for him. A question on its own screen comes without a time: then it is when this window first saw it, kept by the
+// state in which the chat asked. After a reload that is now, so it never stands before one whose time is known.
+const firstSeen = new WeakMap<MapChat, number>();
+function waitsSince(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
+  const known = isCut ? time(lines?.findLast((e) => e.item.type === 'note')?.at) : (time(c.asksTrust?.since) ?? askedAt(lines) ?? time(c.needs?.[0]?.at ?? c.step?.since));
+  if (known !== null) return known;
+  const at = firstSeen.get(c) ?? firstSeen.get(before) ?? now;
+  firstSeen.set(c, at);
+  return at;
+}
 // When it failed.
 export const failedAt = (c: Chat): number => time(c.now.words?.failed?.at ?? c.now.lastTurnAt) ?? c.born;
 // The question whether the project is trusted holds up all its chats: it comes before the others. One that was cut off asks nothing: it
 // comes after all who ask.
 const holdsMost = (c: Chat): number => (c.cut ? -1 : Number(c.asks !== null && !!c.now.asksTrust));
-// Those who wait for him, who waits longest first.
-export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => holdsMost(b) - holdsMost(a) || a.since - b.since || (a.id < b.id ? -1 : 1));
+const restedAt = (c: Chat): number => time(c.now.lastTurnAt) ?? c.born;
+// Those who wait for him, who waits longest first. Of several that the window saw at once and whose time nobody tells, the one whose
+// last turn ended first: none began to ask before that.
+export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => holdsMost(b) - holdsMost(a) || a.since - b.since || restedAt(a) - restedAt(b) || (a.id < b.id ? -1 : 1));
 // What so many of them do. cut: one of them was cut off, and asks nothing. "2 ask you", "1 waits for you".
 export const wantHim = (n: number, cut: boolean): string => (cut ? `${n === 1 ? 'waits' : 'wait'} for you` : `${n === 1 ? 'asks' : 'ask'} you`);
 
@@ -175,7 +187,8 @@ export function sameHere(was: Input, now: Input): boolean {
   if (was.project !== now.project || was.app.messages !== now.app.messages || was.app.tasks !== now.app.tasks || was.app.removedChats !== now.app.removedChats || was.app.accounts !== now.app.accounts) return false;
   const [a, b] = [was, now].map((x) => x.app.chats.filter((c) => c.projectId === x.project)) as [MapChat[], MapChat[]];
   const says = (x: Input, id: Id) => saysOf(x.transcripts[id]);
-  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at && isCutOff(c, was.transcripts[c.id]) === isCutOff(c, now.transcripts[c.id]));
+  const waits = (x: Input, c: MapChat) => (asksHim(c) ? askedAt(x.transcripts[c.id]) : isCutOff(c, x.transcripts[c.id])); // its lines can come after it
+  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at && waits(was, c) === waits(now, c));
 }
 
 /* ---------- him, and who is there ---------- */
@@ -226,6 +239,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.kids = [];
       // Nobody tells when a chat was started again: the window sees that it stands no longer as failed.
       if (knew && c.now.state === 'crashed' && ['starting', 'idle'].includes(now1.state) && c.now.moved?.at === now1.moved?.at) c.restarted = now;
+      const before = c.now;
       c.now = now1;
       c.name = called(c.id);
       const pair = pairOfWho(tasks.get(now1.taskId ?? ''), c.id);
@@ -246,7 +260,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const asked = c.asks !== null;
       c.cut = !offline && !asksHim(now1) && isCutOff(now1, transcripts[c.id]);
       c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
-      if (c.asks !== null) c.since = time(now1.asksTrust?.since) ?? askedAt(transcripts[c.id]) ?? time(now1.needs?.[0]?.at ?? now1.step?.since ?? now1.lastTurnAt) ?? c.born;
+      if (c.asks !== null) c.since = waitsSince(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.byName) stand(m);
       c.works = !offline && atWork(now1);
