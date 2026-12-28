@@ -7,6 +7,7 @@ import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/p
 import { standOf, takeBack } from '../../arrange';
 import { withBothDay } from '../../../demo/both-day';
 import { makeDemo } from '../../../demo/data';
+import { withMapDay } from '../../../demo/map-day';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { Model as ChatModel } from '../../../model';
 import { arrangedOf } from '../hands/arranged';
@@ -2072,6 +2073,26 @@ it('as long as the place where his lines fork is in the window he stands at the 
       }
     }
   expect(slid).toBeGreaterThan(30);
+});
+
+it('where the list of chats takes 256 px of a map that is cut, he keeps his height at the edge below, and his lines begin at him', () => {
+  const [first] = withMapDay(makeDemo(NOW), NOW, 23).events;
+  if (first?.type !== 'snapshot') throw new Error('no state');
+  const m = newModel(values, measure, NOW);
+  m.top = { right: 460, bottom: 80 };
+  sync(m, { app: first.state, transcripts: {}, project: 'p-shop' }, NOW);
+  const to = (width: number) => {
+    sized(m, width, 816);
+    resized(m);
+    rest(m);
+    const { words, lines } = drawn(m);
+    const you = words.find((q) => q.s === 'You')!;
+    const [x, y, r] = [(you.x0 + you.x1) / 2, (you.y0 + you.y1) / 2, Math.max(m.v['him-r']![0]! * m.k, 17)];
+    return { y: Math.round(you.y0), own: m.him.x * m.k + m.tx, begin: lines.filter((l) => l.colour === 'ink' && Math.hypot(l.points[0]![0] - x, l.points[0]![1] - y) < r + 6).length };
+  };
+  const [wide, beside, again] = [to(1440), to(1440 - 256), to(1440)];
+  expect([m.cut, wide.own > 20, beside.own < 0]).toEqual([true, true, true]);
+  expect([beside.y, again.y, beside.begin > 0]).toEqual([wide.y, wide.y, true]);
 });
 
 it('a chat that is only counted takes its whole wing along: no name and no title of its agents stands without it, and none can be pressed', () => {

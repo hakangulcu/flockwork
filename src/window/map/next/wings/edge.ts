@@ -205,11 +205,17 @@ export function seat(m: Model): Seat | null {
     moved(m);
     return { ...own, y: m.hisY };
   }
-  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there.
+  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there. Above or below the
+  // window that is the end next to his place: it is where he stood before the window got narrower, as the list of chats makes it.
   const first = Math.min(...m.roots.filter((c) => c.vis > 0.3 && !c.away).map((c) => X(c.x - half(m))));
-  if (X(forkX(m)) > 0 && free(Y(own.y)) && first > at + R + 20) {
+  const y = Y(own.y);
+  const high = (closes(m) && y < hi ? [hi, lo] : closes(m) && y > lo ? [lo, hi] : [y]).find((v) => free(v));
+  if (X(forkX(m)) > 0 && high !== undefined && first > at + R + 20) {
     m.hisX = (at - m.tx) / m.k;
-    return { ...own, x: m.hisX };
+    if (high === y) return { ...own, x: m.hisX };
+    m.hisY = (high - m.ty) / m.k;
+    moved(m);
+    return { ...own, x: m.hisX, y: m.hisY };
   }
   // Its line comes from the left at its own height.
   const comes = (c: Chat) => {

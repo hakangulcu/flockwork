@@ -30,7 +30,7 @@ Home, All projects, the map of a project and what opens at the right are new, an
 
 | Earlier | Now |
 |---|---|
-| The list at the left | The button at the left of the top bar shows and hides it, on every page; also **…**, List of chats, or `⌘F`. It lies over the page. A press on an account at its end leaves only the chats of that account, with the tasks and projects that hold one; the first heading of the list says which account it is, and **Show all** beside it, or a second press on the account, brings back the rest. The accounts stay in their place meanwhile, and **New chat** offers the chosen one first |
+| The list at the left | The button at the left of the top bar shows and hides it, on every page; also **…**, List of chats, or `⌘F`. The page begins beside it; in a window under 1,276 points it lies over the page. A press on an account at its end leaves only the chats of that account, with the tasks and projects that hold one; the first heading of the list says which account it is, and **Show all** beside it, or a second press on the account, brings back the rest. The accounts stay in their place meanwhile, and **New chat** offers the chosen one first |
 | The panel of a chat, full size | The side; the arrows at its top right open it over the whole window |
 | The panel of a task | The side; from the list, from the search, from All projects |
 | Messages of all chats | **Messages** in the bottom line, as before |

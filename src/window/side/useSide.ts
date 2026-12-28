@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
 import { always, useSession } from '../state/session';
-import { clampSize, usePanelSize, type Limits } from '../state/sizes';
+import { PAGE, SIDE, clampSize, usePanelSize, type Limits } from '../state/sizes';
 import { canHave, focusBack, keysInto } from '../focus';
 import { shutMenus } from '../escape';
 import { NEXT } from '../state/pages';
@@ -11,9 +11,7 @@ import { openedByHim } from '../state/opened';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit, type Path } from './path';
 import { isThere, keyOf, nowOf, type Thing } from './thing';
 
-export const SIDE = 700; // 80 columns of a terminal, or a good line of text
 export const HEARD = 420; // who heard a sentence: a list and a field, so that the map keeps its room
-const PAGE = 320; // beside it, so much of the page stays in sight
 
 export const sideRoom = (window: number): Limits => {
   const min = Math.min(SIDE, window);

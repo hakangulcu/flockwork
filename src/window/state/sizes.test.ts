@@ -7,12 +7,13 @@ import { Model, taskRun } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
 import { heldAgain, matchShortcut } from '../shortcuts';
+import { sideRoom } from '../side/useSide';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
 import { growth, growWithWindow, wideNow, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
-import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, sideLimits, sideWidthOf } from './sizes';
+import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, pageWidth, sideLimits, sideWidthOf } from './sizes';
 import { tabOf } from './tab';
 import { inOrder, moved, projectForNew } from './tabs';
 
@@ -35,6 +36,11 @@ describe('panel sizes', () => {
     }
     expect(clampSize(5000, 0, sideLimits(320))).toBe(320); // only the panel's own minimum wins over the map
     expect(clampSize(10, 0, sideLimits(1440))).toBe(350);
+  });
+
+  it('the page begins beside the open list where the side fits there too, and below that the list lies over it', () => {
+    expect([1275, 1276].map((w) => [pageWidth(w, false), pageWidth(w, true)])).toEqual([[1275, 1275], [1276, 1020]]);
+    expect(sideRoom(pageWidth(1276, true))).toEqual({ min: 700, max: 700 });
   });
 
   it('the side panel takes a third of the window until the user drags it, never less than 350 px nor more than 640', () => {
