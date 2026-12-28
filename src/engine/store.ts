@@ -186,7 +186,7 @@ export interface GeminiCopyHandoff {
   copiedDbPath: string; // copied DB written by this app; removed only on fallback/re-move
   copiedBrainPath: string | null; // copied brain/<id> written by this app; removed only on fallback/re-move
   aside?: AsideItem[]; // older untouched copy of this chat set aside at destination; restored on fallback, deleted on tookUp/remove
-  copied?: { at: number; files: string }; // when the copy was whole, and how its files stood then (geminiFilesSign)
+  copied?: { at: number; files: string }; // when the copy was whole, and how its lock file and logs stood then (geminiFilesSign)
   fallbackBrief: string; // factual summary used if agy cannot open the copied conversation
   briefSource?: BriefSource;
 }

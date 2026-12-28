@@ -41,21 +41,25 @@ async function signOf(files: string[]): Promise<string> {
   return stats.map((st) => (st ? `${st.size}:${st.mtimeMs}` : '-')).join(' ');
 }
 
-function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
+function logsOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
   const brain = geminiBrainDir(account, realHome);
+  return [logOf(brain, sessionId), path.join(brain, sessionId, '.system_generated/logs/transcript.jsonl')];
+}
+
+function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
   const convDir = geminiConversationsDir(account, realHome);
   return [
-    logOf(brain, sessionId),
-    path.join(brain, sessionId, '.system_generated/logs/transcript.jsonl'),
+    ...logsOf(account, realHome, sessionId),
     path.join(convDir, `${sessionId}.db`),
     path.join(convDir, `${sessionId}.db-wal`),
   ];
 }
 
-// How the files of a session stand on disk now. The app keeps it of a copy that it made: as long as nobody wrote there or
-// opened it, the answer stays the same.
+// How the lock file and the logs of a session stand on disk now. The app keeps it of a copy that it made: as long as nobody
+// opened that session or went on with it, the answer stays the same. Without the database: any agy of the account, also one
+// that the app asks for the limits, writes pages of one that is new in the folder.
 export function geminiFilesSign(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string {
-  return [path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`), ...filesOf(account, realHome, sessionId)]
+  return [path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`), ...logsOf(account, realHome, sessionId)]
     .map((f) => {
       try {
         const st = fs.statSync(f);

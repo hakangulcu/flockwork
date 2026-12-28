@@ -233,11 +233,12 @@ describe('a chat that moves with its session', () => {
   });
 
   it('takes messages at once after a move, as only the app wrote the copy, and is read only when somebody else goes on with it (gemini)', async () => {
-    const { chatId, logOn, moves } = await chatWithSession('gemini');
+    const { chatId, fileOf, logOn, moves } = await chatWithSession('gemini');
     h.gemini.openElsewhereIds = (account, ids, opts) => geminiOpenElsewhereIds(account, h.dataDir, ids, opts);
     const engine = h.engine as unknown as { codeFacts(): Promise<undefined> };
     const slow = vi.spyOn(engine, 'codeFacts').mockImplementation(() => new Promise((r) => setTimeout(r, 1_200))); // the copy comes that long after the end of its CLI
     await moves('Second');
+    writeFileSync(fileOf(1), readFileSync(fileOf(1), 'utf8').toUpperCase()); // any agy of that account tidies a new database there: as long, other pages, a new time
     await says('work there');
     // At a limit it goes on by itself with the message that was cut.
     const all = { scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, mayPublish: null, maxChatAgeMinutes: null, text: '' };
