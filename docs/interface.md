@@ -137,6 +137,20 @@ flockwork claude --account "Claude Personal" --model opus --effort high "look at
 - `flockwork` without words opens the app that installed the command, on that app's data, also when the terminal sets another `ORCHESTRATOR_DATA_DIR`. It builds nothing. `flockwork --help` lists the options.
 - For a chat the app must be open: `flockwork claude` starts neither the app nor a plain `claude`. A chat of the app that runs the command by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
 
+### `flockwork unheard`: for a chat that leads work
+
+A Claude chat that pushed branches runs this in its own shell, before it asks you for the merge. It gets what its agents left out, made up or decided alone, and what you were not told of it, and can tell you ([more](chats-and-tasks.md#a-branch-that-belongs-to-no-task)).
+
+```sh
+flockwork unheard                    # the branches that it pushed for your last order
+flockwork unheard --branch fix-cart  # or this one; more than one can be named
+```
+
+- **Install the command once**, with **Install** in **Settings > Chats**: a chat finds it as any other command, on its `PATH`. Settings shows where the file is. When a chat says that it does not find `flockwork`, tell it that whole path. No chat runs it by itself: tell the chat to, or write it into your own instructions for Claude.
+- **It answers only the chat that leads the work, about its own branches.** The app finds out itself which chat asks, from the processes above the command. What the command says of itself counts for nothing. When the app finds no chat, or two, it says nothing but that. A chat that sets out to be taken for another one of yours can get around this too: all of them run as you.
+- It opens no chat, changes no setting, and marks nothing as known to you. All else that `flockwork` does stays refused inside a chat.
+- It answers within two minutes. The exit code is 0 when it had an answer, and 2 when it had none: the app is not open, you did not trust the project, the looks are switched off or used up for today, the branch is not pushed, or the app does not know the chat. One sentence says which.
+
 ### Typing just `claude` or `agy`
 
 **Settings > Chats > Typing `claude` or `agy` in a terminal opens the chat here too** makes the plain names do what `flockwork claude` and `flockwork agy` do. It is off until you add it. It shows the exact lines and the file they go into (`~/.zshrc`, or the file bash reads at login), and writes them only when you click **Add them**. If the file changed after you looked, it writes nothing and shows you how it is now. **Remove** takes out those lines and nothing else. If you changed the lines yourself, Settings says where they are and leaves them to you. New terminal windows have the change. If your shell has an alias or function with one of these names, or is neither zsh nor bash, the app only offers the lines to copy.
