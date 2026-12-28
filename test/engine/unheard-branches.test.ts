@@ -1,6 +1,6 @@
 // The look at a branch that a Claude chat outside a task pushed: for which commits the app asks a model, how often, what that one gets, and
 // what is kept. The repository and its remote are real ones on this Mac; the chats and the model are fakes.
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
@@ -38,6 +38,7 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
+const waiting = () => [...h.engine['branches']['waiting'].values()].flatMap((w) => [...w.values()]);
 const looks = (): BranchLook[] => h.engine.snapshot().branchLooks!;
 const window = (body: WindowCommandBody) => h.engine.handleCommand({ id: 'w', ...body } as never, { send: () => {} } as never);
 const item = (i: object) => ({ type: 'item', item: i as TranscriptItem }) as const;
@@ -311,7 +312,7 @@ it('waits until the chat had its turn to tell him what came back, and takes what
     return 'ok';
   });
   await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build both parts' });
-  await h.waitFor(() => [...h.engine['branches']['waiting'].values()].flatMap((w) => [...w.values()]).filter((w) => w.later > 0).length === 2, 'both wait');
+  await h.waitFor(() => waiting().filter((w) => w.later > 0).length === 2, 'both wait');
   await quiet();
   expect(changes).toEqual([]);
   go();
@@ -601,6 +602,16 @@ it('finds the chat of the app whose push it read some seconds late, by the times
   await settles();
   expect(led()).toHaveLength(2);
 
+  // A time that is none says nothing: the user pushed, and the chat much later.
+  byHand(commit('no-time', 'five\n'), 'no-time');
+  shift += 40_000;
+  await turn((ctx) => {
+    appendFileSync(file('First'), `${JSON.stringify({ type: 'assistant', timestamp: 'nonsense', message: { content: [{ type: 'tool_use', id: `call-${calls}`, name: 'Bash', input: {} }] } })}\n`);
+    bash(ctx, 'git push origin no-time', 'Everything up-to-date');
+  }, 'Push it', 'First');
+  await settles();
+  expect(led()).toHaveLength(2);
+
   // No file says when: then the seconds that a line can be late are allowed for.
   h.claude.onSessionFile = undefined;
   await turn((ctx) => (pushRead(ctx, commit('no-file', 'five\n'), 'no-file', 3_500, null), says(ctx, 'Pushed.')), 'Push it', 'First');
@@ -665,11 +676,55 @@ it('keeps a loud finding that he did nothing with behind ten newer looks, and lo
 
   // It was merged and deleted on the server while Night mode held its look.
   await window({ type: 'set_night_mode', on: true });
-  await turn((ctx) => (push(ctx, commit('gone', 'export const gone = 1;\n'), 'gone'), says(ctx, 'Pushed.')));
-  await h.waitFor(() => [...h.engine['branches']['waiting'].values()].some((w) => [...w.values()].some((x) => x.pushed)), 'that it is known');
+  const known = (branch: string) => h.waitFor(() => waiting().some((w) => w.head.branch === branch && w.pushed), `that ${branch} is known`);
+  // Git does not answer when the chat comes to rest: then the next time.
+  const [repo, away] = [path.join(h.repo, '.git'), path.join(h.repo, '.git-away')];
+  await turn((ctx) => (push(ctx, commit('gone', 'export const gone = 1;\n'), 'gone'), says(ctx, 'Pushed.'), renameSync(repo, away)));
+  await new Promise((r) => setTimeout(r, 300));
+  renameSync(away, repo);
+  await known('gone');
   mergeThere('gone', ':gone');
   expect(git(h.repo, 'branch', '-r')).not.toContain('gone');
   await window({ type: 'set_night_mode', on: false });
   await h.waitFor(() => looks()[0]!.branch === 'gone' && looks()[0]!.state === 'looked', 'its look');
   expect(changes.at(-1)!.text).toContain('+export const gone = 1;');
+
+  // Gone, and back at another commit: the first one is not looked at any more, and the log says so.
+  await window({ type: 'set_night_mode', on: true });
+  const dir = commit('back', 'one\n');
+  await turn((ctx) => (push(ctx, dir, 'back'), says(ctx, 'Pushed.')));
+  await known('back');
+  const first = git(dir, 'rev-parse', 'HEAD').slice(0, 8);
+  git(dir, 'push', '-q', 'origin', ':back');
+  commit('back', 'two\n');
+  await turn((ctx) => (push(ctx, dir, 'back'), says(ctx, 'Pushed again.')));
+  await h.waitFor(() => logged.some((l) => l.includes(first) && l.endsWith('its branch stands at another commit now')), 'the line in the log');
+});
+
+it('looks at both of two branches that stood on one commit, also when one of them went on meanwhile', async () => {
+  await setup();
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  h.scripts.set('Lead', async (_p, ctx) => {
+    const one = commit('stack-1', 'export const one = 1;\n');
+    push(ctx, one, 'stack-1');
+    const two = path.join(path.dirname(h.repo), 'stack-2');
+    git(h.repo, 'worktree', 'add', '-q', '-b', 'stack-2', two, 'stack-1');
+    push(ctx, two, 'stack-2');
+    await h.waitFor(() => waiting().some((w) => w.later > 0 && w.pushed), 'that they are known while the turn goes on');
+    shift += 20_000;
+    commit('stack-2', 'export const two = 2;\n');
+    push(ctx, two, 'stack-2');
+    await held;
+    says(ctx, 'Both branches are ready.');
+    return 'ok';
+  });
+  await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build both parts' });
+  await h.waitFor(() => new Set(waiting().filter((w) => w.pushed && w.later > 0).map((w) => w.head.commit)).size === 2, 'that two commits wait');
+  go();
+  await looked(2);
+  expect(looks().map((l) => l.branch).sort()).toEqual(['stack-1', 'stack-2']);
+  await quiet();
+  expect(waiting()).toEqual([]);
+  expect(changes).toHaveLength(2);
 });
