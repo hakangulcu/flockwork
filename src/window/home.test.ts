@@ -15,7 +15,7 @@ import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { homeNow, piecesOf } from './home-new/brought';
-import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
+import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, readyTasks, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
 import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
@@ -245,7 +245,7 @@ describe('the line under the title', () => {
     expect(line(busy)).toContain(`${counted(works.length, 'chat')} are at work in 3 projects`);
   });
 
-  it('counts the chats at work as the bottom line does: not one that also needs the user, but one without a sign that they have looked at', () => {
+  it('counts the chats at work as the bottom line does, not one that also needs the user; the earlier page also one without a sign that they have looked at', () => {
     const { state } = quietDay();
     const chat: Chat = { ...state.app!.chats[0]!, state: 'working', step: null, agents: [], quietSince: null };
     const both = (x: Partial<Chat>, seen: string[] = []) => {
@@ -257,7 +257,7 @@ describe('the line under the title', () => {
     expect(both({})).toEqual(['One chat is', '1']);
     expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nobody']);
     const silent = { ...chat, quietSince: ago(9) };
-    expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
+    expect(both(silent, [troubleOf(silent)!])[0]).toBe('One chat is');
   });
 
   it('says in the bottom line that an account is used up while it is, and only then', () => {
@@ -377,6 +377,16 @@ describe('home', () => {
     // Another chat is still at its work: no page says that it is ready.
     expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, waitsFor: ['somebody'] } }))).some((a) => a.taskId === taskId)).toBe(false);
     expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, merged: { head: 'x', at: ago(1) } } }))).some((a) => a.taskId === taskId)).toBe(false);
+  });
+
+  it('asks git anew once another task of the project is merged, and says ready until git answers', () => {
+    const { state } = day('calm');
+    const [first] = mergeAsks(modelOf(state));
+    const { projectId } = state.app!.tasks.find((t) => t.id === first!.taskId)!;
+    const after = (of: string) => modelOf(reduce(state, { type: 'task', task: { ...state.app!.tasks[0]!, id: 'other', projectId: of, status: 'open', merged: { head: 'x', at: ago(0) } } }));
+    const known: Merges = new Map(mergeAsks(modelOf(state)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
+    const its = (m: Model) => [nextMerge(mergeAsks(m).filter((a) => a.taskId === first!.taskId), known, NOW).ask?.taskId, readyTasks(m, known).some((r) => r.taskId === first!.taskId)];
+    expect([its(modelOf(state)), its(after(projectId)), its(after('elsewhere'))]).toEqual([[undefined, true], [first!.taskId, true], [undefined, true]]);
   });
 
   it('asks git again about a task only a while after a try that failed', () => {

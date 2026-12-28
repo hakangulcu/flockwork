@@ -59,6 +59,38 @@ it('git is asked by the one that shows, and the other goes on from what it said'
   expect([asked, seen.home]).toEqual([['a', 'b', 'c'], 3]);
 });
 
+it('what git called ready is asked again after a minute while the window shows, one at a time, and stays ready meanwhile; the rest is not', async () => {
+  const start = START + 24 * 60 * 60_000;
+  const asked: string[] = [];
+  let answer: ((step: string) => void) | null = null;
+  const conn = { send: (x: { taskId: string }) => (asked.push(x.taskId), new Promise((done) => (answer = (step) => done({ step, way: 'merge' })))) } as never;
+  const asks = ['a', 'b', 'c'].map((x) => ({ taskId: x, key: `${x} 1` }));
+  let ready: string[] = [];
+  const Page = () => {
+    ready = [...useMerges(conn, asks, true, 'then')].flatMap(([key, m]) => (m.step === 'ready' ? [key[0]!] : [])).sort();
+    return null;
+  };
+  const at = (sec: number) => (vi.setSystemTime(start + sec * 1000), act(async () => root.render(createElement(Page))));
+  const say = (step: string) => act(async () => answer!(step));
+  const news = () => asked.splice(0);
+  await at(0);
+  for (const step of ['ready', 'empty', 'ready']) await say(step);
+  expect([news(), ready]).toEqual([['a', 'b', 'c'], ['a', 'c']]);
+  await at(59);
+  expect(news()).toEqual([]);
+  Object.assign(document, { visibilityState: 'hidden' });
+  await at(300);
+  expect(news()).toEqual([]);
+  Object.assign(document, { visibilityState: 'visible' });
+  await at(301);
+  expect([news(), ready]).toEqual([['a'], ['a', 'c']]);
+  await say('conflict');
+  expect([news(), ready]).toEqual([['c'], ['c']]);
+  await say('ready');
+  await at(302);
+  expect([news(), ready]).toEqual([[], ['c']]);
+});
+
 it('Home counts anew each time it opens, and what the map knows already stays until git says something else', async () => {
   const answers: ((step: string) => void)[] = [];
   const conn = { send: () => new Promise((done) => answers.push((step) => done({ step, way: 'merge' }))) } as never;

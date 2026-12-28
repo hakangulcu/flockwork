@@ -8,6 +8,7 @@ import { workingAgents } from './agents';
 import { accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, LOW_LEFT, Model, modelIsFull, modelLimitLabel, type Pending, resetTime, saysMore, type Shape, span, stepText, STILL_READING, wantsTo } from './model';
 import { literal, textIsAll } from './literal';
 import { FAILED, SILENT } from '../shared/says';
+import { NEXT } from './state/pages';
 import { blockEnds, limitWords, modelUsedUp, paceWords, triesAgain, usedUpNow, usedUpUntil } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
@@ -292,14 +293,21 @@ export function mergeAsk(model: Model, t: Task): { taskId: Id; key: string }[] {
   const own = model.chats.filter((c) => c.taskId === t.id);
   const coder = own.find((c) => c.id === t.coderChatId);
   if (!coder?.lastTurnAt || !atRest(coder) || own.some(isWorking)) return [];
-  return [{ taskId: t.id, key: [t.id, coder.lastTurnAt, coder.state, t.codeBranch, t.log.length].join(' ') }];
+  // The base went on with another task of the project: what git said is from before that. One of two is never ready to merge, and the
+  // earlier look goes on as it was.
+  const wentOn = NEXT && !t.pair ? model.tasks.reduce((last, x) => (x.projectId === t.projectId && x.merged && x.merged.at > last ? x.merged.at : last), '') : '';
+  return [{ taskId: t.id, key: [t.id, coder.lastTurnAt, coder.state, t.codeBranch, t.log.length].join(' ') + (wentOn && BASE_AT + wentOn) }];
 }
-export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & { again?: number }>; // by the key above; again: git could not say, ask once more at that time
+const BASE_AT = ' base ';
+export const withoutBase = (key: string): string => key.split(BASE_AT)[0]!; // what is the same until somebody works on the task itself
+export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & { again?: number }>; // by the key above; again: ask once more at that time, as git could not say, or it was ready and that can change
 
 // The next one to ask git about, and when to look again when there is none now.
 export function nextMerge(asks: readonly { taskId: Id; key: string }[], known: Merges | null, now: number): { ask: { taskId: Id; key: string } | undefined; at: number | null } {
   const again = asks.flatMap((a) => known?.get(a.key)?.again ?? []);
-  return { ask: asks.find((a) => !known?.has(a.key) || (known.get(a.key)!.again ?? Infinity) <= now), at: again.length ? Math.min(...again) : null };
+  const at = again.length ? Math.min(...again) : null;
+  // The one that waits longest first: a question that goes on is not dropped for the next one.
+  return { ask: asks.find((a) => !known?.has(a.key)) ?? (at !== null && at <= now ? asks.find((a) => known!.get(a.key)!.again === at) : undefined), at };
 }
 
 export interface ReadyTask {
@@ -309,8 +317,9 @@ export interface ReadyTask {
   push: boolean; // its project has a remote: the app pushes the branch, and the merge is done there
 }
 export function readyTasks(model: Model, merges: Merges): ReadyTask[] {
+  const before = new Map([...merges].map(([key, m]) => [withoutBase(key), m])); // stands until git has said it again
   return mergeAsks(model).flatMap(({ taskId, key }) => {
-    const m = merges.get(key);
+    const m = merges.get(key) ?? before.get(withoutBase(key));
     const t = model.task(taskId)!;
     return m?.step === 'ready' ? [{ taskId, projectId: t.projectId, name: t.name, push: m.way === 'push' }] : [];
   });
