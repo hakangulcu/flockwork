@@ -7,7 +7,8 @@ import { limitWords } from '../accountWords';
 import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
 import { countOf, needsHim } from '../counts';
-import { foundPlace, inputText, stepText, wantsTo, type Model } from '../model';
+import { haltedAt, listWords } from '../listWords';
+import { foundPlace, inputText, stepText, wantsTo, type Model, type Shape } from '../model';
 import { upTo, type Dot } from './wing';
 
 const HOUR = 3_600_000;
@@ -37,6 +38,7 @@ export interface Piece {
   does: string; // quiet: what it was doing then, as far as known
   next: string; // limit: what happens once its account has room
   waitsFor: string; // '' or the name of the chat
+  word: string; // '' or "Cut off": its state, where nothing else on the card says it
   agents: { working: number; dots: Dot[] };
   teams: TeamLine[];
   others: string; // '' or "31 more in 5 teams": with the teams, all that are at work
@@ -82,13 +84,15 @@ export interface Rest {
   fresh: boolean; // he has not looked at it yet
   at: IsoTime;
   ready: string; // '' or "Ready to merge"
+  sign: Shape; // that of the list of chats
+  word: string; // '' or how it ended when it did not finish: "Stopped", "Cut off", "Failed"
 }
 export interface Column {
   id: Id;
   name: string;
   found: boolean;
   asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
-  waits: number; // for him, as the tab of the project counts them: also what failed or went silent and he has not seen, and suggested tasks
+  waits: number; // for him, as the tab of the project counts them: also what failed and he has not seen, and suggested tasks
   chats: number; // at work
   agents: number;
   failed: number;
@@ -258,8 +262,8 @@ function atWorkIn(model: Model, project: Id): { waits: number; chats: number; ag
 
 function isOf(model: Model, c: Chat): Is {
   if (model.offline) return atWork(c) ? 'works' : 'rests'; // so it was; nobody is said to ask
+  if (model.live(c) && (asksHim(c) || model.cutOff(c))) return 'asks'; // before its limit, as in the list and on the map
   if (c.state === 'account_limit') return 'limit';
-  if (model.live(c) && (model.waitsForYou(c) || c.needs?.length)) return 'asks';
   if (c.state === 'crashed') return model.needsYou(c) || model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
   if (c.state === 'waiting_for_chat' || c.asksTrust) return 'waits';
   return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
@@ -315,6 +319,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     does: (is === 'quiet' && stepText(c)) || '',
     next: limit?.next ?? '',
     waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
+    word: wasCut(model, c) ? listWords(model, c).short : '',
     agents: {
       working,
       dots: (c.agents ?? []).map((a) => dotOf(a.id)),
@@ -336,9 +341,10 @@ function oddOf([first, ...more]: readonly MapAgent[], now: number): string {
 }
 
 // A chat that the app found was made here when it was first seen: that says nothing about when it rested.
-const restedAt = (c: Chat): IsoTime => [c.words?.said?.at, c.lastTurnAt, c.closedAt, c.found ? null : c.createdAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), '') || c.createdAt;
+const restedAt = (c: Chat): IsoTime => haltedAt(c) || [c.words?.said?.at, c.lastTurnAt, c.closedAt, c.found ? null : c.createdAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), '') || c.createdAt;
 function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   const says = saysOf(model, c);
+  const { sign, short } = listWords(model, c);
   return {
     id: c.id,
     name: nameOf(model, c),
@@ -348,6 +354,8 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
     at: restedAt(c),
     ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
+    sign,
+    word: ['crashed', 'paused'].includes(sign) ? short : '',
   };
 }
 

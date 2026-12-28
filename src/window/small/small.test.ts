@@ -123,6 +123,21 @@ describe('who stands where', () => {
     expect([row.word, row.thing, row.label.endsWith('ready to merge, used up'), now.held]).toEqual(['Ready to merge', { kind: 'task', id: task.id }, true, 1]);
   });
 
+  it('one that was cut off, or that he cancelled in its terminal, says so with the word of the list, and did not finish', () => {
+    const { s } = day('usual');
+    const name = 'Undo for deleted orders';
+    const at = new Date(NOW - 5 * 60_000).toISOString();
+    const shown = (words: object) => {
+      const c = s.app!.chats.find((x) => x.name === name)!;
+      const now = shows(change(s, name, { unread: false, state: 'idle', lookedAt: new Date(NOW).toISOString(), words: { ...c.words!, ...words } }));
+      const row = Object.values(now.rows).flat().find((r) => r.name === name)!;
+      return [row.is, row.word, words_(now)];
+    };
+    const words_ = (now: Small) => words(now, 'seen');
+    expect(shown({ cutAt: at })).toEqual(['cut', 'Cut off', '13 finished and seen, 1 cut off']);
+    expect(shown({ canceledAt: at })).toEqual(['stopped', 'Stopped', '13 finished and seen, 1 stopped']);
+  });
+
   it('what failed or was stopped does not count as finished', () => {
     const { s } = day('broken');
     expect(words(shows(s), 'seen')).toBe('8 finished and seen, 1 failed, 1 stopped');

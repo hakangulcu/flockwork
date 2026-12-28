@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppState } from '../../../shared/protocol';
+import type { AppState, Chat } from '../../../shared/protocol';
 import { withBothDay } from '../../demo/both-day';
 import { makeDemo } from '../../demo/data';
 import { withSideDay } from '../../demo/side-day';
@@ -28,6 +28,16 @@ describe('the search', () => {
     expect(top('turkce')).toMatch(/^Look at Türkçe metinler/);
     expect(find(all, 'coordinator failed').map((g) => g.rows[0]!.is)).toEqual(['failed']);
     expect(find(all, 'nobody is called this')).toEqual([]);
+  });
+
+  it('has the one sign of each chat: who is silent or used up is no failure, and does not wait for him', () => {
+    const is = (x: Partial<Chat>) => {
+      const c = { ...app.chats.find((c) => c.name === 'Refund flow')!, id: 'x', name: 'Zebra', needs: undefined, openRequests: undefined, ...x } as Chat;
+      const row = listOf(modelOf({ ...app, chats: [c] })).find((f) => f.name === 'Zebra')!;
+      return [row.is, row.needs];
+    };
+    const quietSince = '2026-12-17T10:00:00Z';
+    expect([is({ state: 'working', quietSince }), is({ state: 'account_limit' }), is({ state: 'crashed' }), is({ state: 'asked_you', quietSince })]).toEqual([['silent', false], ['silent', false], ['failed', true], ['waits', true]]);
   });
 
   it('finds a chat of his own terminal by that word', () => {

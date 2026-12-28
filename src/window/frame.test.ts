@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message, Task } from '../shared/protocol';
+import { APP_QUIT } from '../shared/cuts';
 import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
@@ -11,7 +12,7 @@ import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { projectItems } from './calm/find/ThingMenus';
-import { Model, troubleOf } from './model';
+import { Model } from './model';
 import { buildPaletteItems, filterPalette } from './palette';
 import { blank } from './ruleDraft';
 import { initialState, reduce } from './state/reducer';
@@ -23,8 +24,8 @@ const modelOf = (app: App, transcripts = {}) => new Model(app, transcripts, new 
 
 describe('the tabs', () => {
   const projects: ProjectTab[] = [
-    { id: 'p1', name: 'Shop', is: 'working', needs: 2 },
-    { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
+    { id: 'p1', name: 'Shop', is: 'waiting', says: 'Asks you', needs: 2 },
+    { id: 'p2', name: 'Scripts', is: 'done', says: 'Finished', needs: 0, found: true },
   ];
   const nothing = () => {};
   const props = { onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing };
@@ -38,16 +39,16 @@ describe('the tabs', () => {
 
   it('say their state and their number in words to who does not see the sign', () => {
     const said = [...bar('p1').matchAll(/<button[^>]*role="tab"[^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]);
-    expect(said).toEqual(['Shop, 2 need you, working', 'Scripts, done']);
+    expect(said).toEqual(['Shop, 2 need you', 'Scripts, finished']);
   });
 
-  it('are green where a chat works, and nowhere while the engine is not connected', () => {
+  it('say first who asks, else who works, and nothing while the engine is not connected', () => {
     const s = day();
     const signs = (offline: boolean) => {
       const model = new Model(s.app!, s.transcripts, new Set(), NOW, {}, offline);
-      return new Set(tabsOf(model, model.projects).map((t) => t.is));
+      return new Set(tabsOf(model, model.projects).map((t) => `${t.is} ${t.needs > 0}`));
     };
-    expect([signs(false), signs(true)]).toEqual([new Set(['working']), new Set(['offline'])]);
+    expect([signs(false), signs(true)]).toEqual([new Set(['waiting true']), new Set(['offline false'])]);
   });
 
   it('show the calm tick only where all went well and nothing needs the user', () => {
@@ -63,23 +64,36 @@ describe('the tabs', () => {
     expect(is({ state: 'asked_you', failedCommand: 'npm test' })).toBe('waiting');
   });
 
-  it('say of a chat that is silent, once he has looked at it, or at its limit neither that it works nor that it is done', () => {
+  it('have the sign that the project and the folded task have in the list of chats: of all there the one that matters most', () => {
     const s = day();
-    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, agents: undefined, found: null, openElsewhere: false };
-    const quiet: Chat = { ...rest, state: 'working', quietSince: '2026-12-17T11:46:00Z' };
-    const held: Chat = { ...rest, state: 'account_limit', limitResetsAt: null };
-    const tab = (c: Chat, other?: Partial<Chat>, seen = [troubleOf(quiet)!]) => {
-      const model = new Model({ ...s.app!, tasks: [], chats: [c, ...(other ? [{ ...rest, id: 'other', ...other }] : [])] }, s.transcripts, new Set(), NOW, {}, false, seen);
-      return tabsOf(model, [model.project(rest.projectId)!])[0]!;
-    };
-    expect(tab(quiet, undefined, []).is).toBe('waiting');
-    for (const [c, is, words] of [[quiet, 'silent', 'silent'], [held, 'limit', 'at its limit']] as const) {
-      expect([tab(c).is, tab(c, {}).is, tab(c, { state: 'working' }).is, tab(c, { state: 'asked_you' }).is, tab(c, { state: 'crashed' }).is], is).toEqual([is, is, 'working', 'waiting', 'waiting']);
-      const html = renderToStaticMarkup(createElement(TopBar, { ...props, at: 'home', projects: [{ ...tab(c), name: 'Shop' }] }));
-      const [, said, sign, title] = /<button[^>]*data-tab=[^>]*aria-label="([^"]*)"[^>]*><i class="([^"]*)" title="([^"]*)"/.exec(html)!;
-      expect([said, sign, title]).toEqual([`Shop, ${words}`, 'ui-sign new', `A chat here is ${words}`]);
-    }
-    expect(tab(held, { failedCommand: 'npm test' }).is).toBe('problem');
+    const task: Task = { ...s.app!.tasks.find((t) => t.status === 'open')!, id: 'one', merged: null };
+    const plain: Chat = { ...s.app!.chats[0]!, projectId: task.projectId, taskId: task.id, parentId: null, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, openRequests: undefined, screenWaits: undefined, agents: [], failedCommand: undefined, words: undefined, limitResetsAt: null, found: undefined, openElsewhere: false };
+    const quit = { chatId: 'cut', seq: 1, at: '2026-12-17T11:00:00Z', item: { type: 'note' as const, text: APP_QUIT } };
+    const suggested: Task = { ...task, id: 'two', status: 'suggested' };
+    // What matters most comes first. Each stands with all that come after it.
+    const order: [string, Partial<Chat> | null, sign: string, words: string, still?: boolean][] = [
+      ['asks', { state: 'asked_you' }, 'waiting', 'Asks you'],
+      ['cut', { id: 'cut', state: 'finished_unread' }, 'waiting', 'Cut off'],
+      ['suggested', null, 'waiting', 'Suggested'],
+      ['failed', { state: 'crashed' }, 'crashed', 'Failed'],
+      ['works', { state: 'working' }, 'working', 'At work'],
+      ['problem', { failedCommand: 'npm test' }, 'problem', 'Finished, npm test failed'],
+      ['silent', { state: 'working', quietSince: '2026-12-17T11:46:00Z' }, 'new', 'Silent', true],
+      ['used up', { state: 'account_limit' }, 'new', 'Used up', true],
+      ['finished', {}, 'done', 'Finished'],
+    ];
+    order.forEach(([name, , sign, words, still = false], i) => {
+      const there = order.slice(i).flatMap(([id, x]) => (x ? [{ ...plain, id, name: id, ...x }] : []));
+      const offers = name === 'suggested';
+      const model = modelOf({ ...s.app!, chats: there, tasks: offers ? [task, suggested] : [task] }, { cut: [quit] });
+      const project = model.project(task.projectId)!;
+      const [tab] = tabsOf(model, [project]);
+      expect([tab!.is, tab!.says, !!tab!.still], name).toEqual([sign, words, still]);
+      const list = (view: string) => renderToStaticMarkup(createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set([task.id]), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
+      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*><i class="ui-sign (\\w+)"`).exec(html)?.[1];
+      expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(sign);
+      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(sign); // the suggested one is a row of its own
+    });
   });
 
   it('have the button of the list at the left before them: it says what a press does, or why it does nothing now', () => {

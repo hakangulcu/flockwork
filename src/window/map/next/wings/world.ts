@@ -795,15 +795,15 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
   const silent = silentOnes(m);
   const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));
   const crashed = m.chats.filter((c) => c.now.state === 'crashed').length;
-  const held = m.chats.filter((c) => c.now.state === 'account_limit');
+  const held = m.offline ? [] : m.chats.filter((c) => c.now.state === 'account_limit');
   const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
   const title = `${who} and ${plural(agents, 'agent')} at work`;
   return {
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} ${wantHim(1, asks[0].cut)}` } : null,
-    limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
-    failed: failedOnes(m).length + crashed,
+    limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} ${usedUp('')}`) : '',
+    failed: m.offline ? 0 : failedOnes(m).length + crashed, // not connected: nobody knows
     hush: hush[0] ? { id: hush[0].id, text: hush.length > 1 ? `${hush.length} chats silent` : `${short(hush[0])} silent for ${lasted(m.now - Date.parse(hush[0].now.quietSince!))}` } : null,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,
     rest: !asks.length && !crashed && !m.agents.some((a) => a.st === 'failed'), // also one of an earlier order: its card says so

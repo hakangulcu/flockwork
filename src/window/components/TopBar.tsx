@@ -1,8 +1,9 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
-import { countOf, isSilent, needsHim } from '../counts';
+import { countOf, needsHim, type Counts } from '../counts';
+import { taskWords } from '../listWords';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Id, Project } from '../../shared/protocol';
-import type { Model } from '../model';
+import type { Chat, Id, Project } from '../../shared/protocol';
+import { SIGNS, type Model, type Shape } from '../model';
 import { moved } from '../state/tabs';
 import { keepInSight } from './openTab';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
@@ -17,28 +18,36 @@ export interface ProjectTab {
   id: Id;
   name: string;
   found?: boolean; // only there while a chat is open in its folder
-  is: 'working' | 'waiting' | 'problem' | 'limit' | 'silent' | 'done' | 'new' | 'offline'; // limit: it goes on later; silent: he has looked at it. Nobody else works there
-  says?: string; // in words, when something went wrong
+  is: Shape; // the sign that the project has in the list of chats too (taskWords)
+  says?: string; // that sign in words
+  still?: boolean; // silent or used up: white
   needs: number; // chats that need the user, and suggested tasks
+  calm?: boolean; // of these nobody asks, they only failed: the number is white
 }
 
 export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
-    const needs = needsHim(countOf(model, p.id));
-    const problem = model.problem(chats);
-    // The tick only where nothing is left to look at, nobody may still be at work and nobody goes on later.
-    const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c) && !isSilent(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : NEXT && chats.some((c) => c.state === 'account_limit') ? 'limit' : chats.some(isSilent) ? 'silent' : chats.length ? 'done' : 'new';
-    return { id: p.id, name: p.name, found: p.found, is, needs, ...(is === 'problem' ? { says: `Done, ${problem}` } : {}) };
+    const at = countOf(model, p.id);
+    if (!NEXT) return { id: p.id, name: p.name, found: p.found, ...earlier(model, chats, at), needs: needsHim(at) };
+    const { sign, short, still, calm } = taskWords(model, chats, at.tasks.length);
+    return { id: p.id, name: p.name, found: p.found, is: sign, says: short, still, needs: needsHim(at), calm: calm && !at.tasks.length };
   });
 
-// Neither at work nor done: a hollow sign, as the map and All projects have for an agent that gives no sign.
-const STANDS: Partial<Record<ProjectTab['is'], string>> = { limit: 'at its limit', silent: 'silent' };
+// The earlier look: green as long as one works there, else who needs him.
+function earlier(model: Model, chats: readonly Chat[], at: Counts): Pick<ProjectTab, 'is' | 'says'> {
+  const problem = model.problem(chats);
+  const is = model.offline ? 'offline' : at.chats ? 'working' : at.waits.length ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
+  return { is, says: problem ? `Done, ${problem}` : SIGNS[is === 'waiting' ? 'you' : is].word };
+}
+
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
 // A tab in words: what its sign and its number say to the eye.
-const saidOf = (p: ProjectTab) => [p.name, p.needs > 0 && needText(p.needs), { working: 'working', problem: p.says ?? 'a problem', done: 'done', offline: 'not connected', waiting: '', new: '', ...STANDS }[p.is]].filter(Boolean).join(', ');
-const Count = ({ n }: { n: number }) => (
-  <span className="tb-count" title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
+const saidOf = (p: ProjectTab) => [p.name, p.needs > 0 && needText(p.needs), p.is !== 'waiting' && signed(p) && p.says?.replace(/^./, (x) => x.toLowerCase())].filter(Boolean).join(', ');
+// One without a chat, or only with new ones, has none.
+const signed = (p: ProjectTab) => p.is !== 'new' || !!p.still;
+const Count = ({ n, calm }: { n: number; calm?: boolean }) => (
+  <span className="tb-count" data-calm={calm || undefined} title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
     {n}
   </span>
 );
@@ -204,6 +213,7 @@ export function TopBar(props: {
       role="tab"
       className={[p?.found && 'found', held === id && 'held', out.has(p ? id : name) && 'cut'].filter(Boolean).join(' ') || undefined}
       data-tab={p && id}
+      data-still={p?.still || undefined}
       aria-selected={at === id}
       tabIndex={at === id || (!known && id === 'home') ? 0 : -1}
       title={title}
@@ -218,9 +228,9 @@ export function TopBar(props: {
         })
       }
     >
-      {p && p.is !== 'new' && <Sign is={p.is === 'limit' || p.is === 'silent' ? 'new' : p.is} title={p.is === 'working' ? 'A chat works here' : STANDS[p.is] ? `A chat here is ${STANDS[p.is]}` : p.says} />}
+      {p && signed(p) && <Sign is={p.is} title={p.says} />}
       <span>{name}</span>
-      {p && p.needs > 0 && <Count n={p.needs} />}
+      {p && p.needs > 0 && <Count n={p.needs} calm={p.calm} />}
     </button>
   );
 
@@ -257,7 +267,7 @@ export function TopBar(props: {
       {over && (
         <span className="tb-all">
           <MenuButton icon="down" label="All tabs" items={all} />
-          {needs > 0 && <Count n={needs} />}
+          {needs > 0 && <Count n={needs} calm={projects.every((p) => !out.has(p.id) || !p.needs || p.calm)} />}
         </span>
       )}
       <IconButton icon="plus" label="New project" title="Add a project" onClick={props.onNewProject} />

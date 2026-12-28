@@ -16,6 +16,7 @@ import { Lines } from '../../components/TrailSummary';
 import { Long } from '../../components/chat';
 import { Markdown } from '../../components/Markdown';
 import { Button, IconButton, MenuButton, type MenuItem } from '../../components/parts';
+import { waitsForHim } from '../../counts';
 import { needCards } from '../../home';
 import { literal } from '../../literal';
 import { saysOf } from '../../map/scene';
@@ -173,7 +174,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const lead = leadOf(chats);
   const taker = coder ?? lead; // as in the field of the end
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
-  const asks = chats.filter((c) => model.live(c) && model.needsYou(c));
+  const asks = chats.filter((c) => model.live(c) && waitsForHim(model, c));
   const work = r && lastWork(r.trail.steps, t.coderChatId, (id) => model.named(id)?.taskId === t.id);
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
   return (
@@ -182,11 +183,11 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         {asks.length > 0 && (
           <section className="t-asks">
             {needCards(model, asks).map((n) => (
-              <Card key={n.id} asks onOpen={() => s.onGo({ kind: 'chat', id: n.id })}>
+              <Card key={n.id} asks={n.kind !== 'crashed'} onOpen={() => s.onGo({ kind: 'chat', id: n.id })}>
                 <Named model={model} c={model.chat(n.id)!} />
                 <p className="t-word">{n.word}</p>
                 <Said lines={5}>{n.text}</Said>
-                <span className="t-quiet">{['Press to answer it.', n.waits].filter(Boolean).join(' ')}</span>
+                <span className="t-quiet">{[n.kind !== 'crashed' && 'Press to answer it.', n.waits].filter(Boolean).join(' ')}</span>
               </Card>
             ))}
           </section>

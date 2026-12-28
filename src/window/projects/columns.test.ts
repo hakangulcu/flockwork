@@ -1,4 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
+import { APP_QUIT } from '../../shared/cuts';
 import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
@@ -139,6 +140,24 @@ it('tells a chat without a sign from one that broke', () => {
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Failed: the CLI ended with code 1.' });
 });
 
+it('says that a chat was cut off, or stopped, and when: at rest with the time of the stop', () => {
+  const id = state.chats.find((c) => c.name === 'Search filters')!.id;
+  change('Search filters', { state: 'finished_unread' });
+  const quit = [{ chatId: id, seq: 1, at: ago(16), item: { type: 'note' as const, text: APP_QUIT } }];
+  const cut = flat(columnsOf(new Model(state, { [id]: quit }, new Set(), NOW), new Map()).find((c) => c.id === 'atlas')!.pieces);
+  expect([cut.find((x) => x.id === id), cut.find((x) => x.id !== id)]).toMatchObject([{ is: 'asks', word: 'Cut off' }, { word: '' }]);
+  const rest = (x: Partial<Chat>) => {
+    change('Tidy the release script', { lastTurnAt: ago(90), ...x });
+    const { word, at } = col('harbor').rests.find((r) => r.name === 'Tidy the release script')!;
+    return [word, at];
+  };
+  const words = { seq: 1, orderAt: ago(90), said: { text: 'I look at it.', at: ago(89) } };
+  expect(rest({ words })).toEqual(['', ago(89)]);
+  expect(rest({ words: { ...words, cutAt: ago(40) } })).toEqual(['Cut off', ago(40)]); // he has opened it since
+  expect(rest({ words: { ...words, canceledAt: ago(50) } })).toEqual(['Stopped', ago(50)]); // in its terminal
+  expect(rest({ words, state: 'stopped', stoppedAt: ago(60) })).toEqual(['Stopped', ago(60)]);
+});
+
 it('says of a chat at its limit until when, and never that it waits for him', () => {
   change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
   expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up until .+\.$/) });
@@ -146,6 +165,8 @@ it('says of a chat at its limit until when, and never that it waits for him', ()
   state = { ...state, limits: [], rules: [] };
   expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up\.$/) });
   expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
+  change('Nightly import', { needs: [{ id: 'n', what: 'Turn on the VPN', at: ago(3), mergeOf: null }] });
+  expect(flat(col('atlas').pieces).find((x) => x.name === 'Nightly import')!.is).toBe('asks'); // its question goes before the limit
 });
 
 it('says of which task a chat is, where it stands and where it asks', () => {

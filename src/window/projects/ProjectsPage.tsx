@@ -2,14 +2,15 @@
 // that started it; on the same line follows what came out. columns.ts says what there is, kept.ts which are whole.
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
-import { silentFor } from '../../shared/says';
+import { silentFor, usedUp } from '../../shared/says';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
-import { Menu } from '../components/parts';
+import { Menu, Sign as State } from '../components/parts';
 import { atWorkWords, countOf, NOBODY_WAITS, suggestedWait } from '../counts';
 import { overChat } from '../map/next/over/Over';
 import type { OverActs } from '../map/next/over/state';
 import { clock, STILL_READING, type Model } from '../model';
+import { chatsText } from '../taskFold';
 import { sameThing, type Thing } from '../side/thing';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
@@ -384,7 +385,7 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
   const { said, more } = headOf(notesOf(c, now));
   const limits = all.filter((x) => x.is === 'limit').length;
   const words = atWorkWords(c);
-  const says = offline ? 'Not known' : (said.length ? words.replace(' and ', ', ').replace(' at work', '') : words) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
+  const says = offline ? 'Not known' : (said.length ? words.replace(' and ', ', ').replace(' at work', '') : words) || (limits && !c.asks.length ? `${chatsText(limits)} ${usedUp('')}` : '');
   return (
     <header
       className="pj-head"
@@ -466,6 +467,7 @@ const Whole = memo(function Whole({ c, now: beat, most, stands, left, older, ope
   const few = Math.max(FEW, Math.min(fresh, FEW + 2));
   const rows = c.rests.slice(0, !older ? few : rest ? undefined : SOME);
   const under = c.rests.length - rows.length;
+  const atRest = offline ? chatsText(c.rests.length) : `${c.rests.length} at rest`; // not connected: nobody knows
   const way = c.asks.length ? 'asks' : c.failed ? 'failed' : undefined; // the line from him to it has its colour
   return (
     <section className="pj-col" onMouseLeave={() => left((n) => n + 1)} data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
@@ -499,17 +501,17 @@ const Whole = memo(function Whole({ c, now: beat, most, stands, left, older, ope
       </div>
       <div className="pj-rests">
         {rows.slice(0, few).map((r) => (
-          <Resting key={r.id} r={r} whole now={now} opened={opened} act={act} />
+          <Resting key={r.id} r={r} whole now={now} opened={opened} offline={offline} act={act} />
         ))}
         {c.rests.length > few ? (
           <button className="pj-count" aria-expanded={older} onClick={() => act.older(c.id)}>
-            {c.rests.length} at rest <Icon name={older ? 'up' : 'down'} />
+            {atRest} <Icon name={older ? 'up' : 'down'} />
           </button>
         ) : (
-          c.rests.length > 0 && <p className="pj-count">{c.rests.length} at rest</p>
+          c.rests.length > 0 && <p className="pj-count">{atRest}</p>
         )}
         {rows.slice(few).map((r) => (
-          <Resting key={r.id} r={r} now={now} opened={opened} act={act} />
+          <Resting key={r.id} r={r} now={now} opened={opened} offline={offline} act={act} />
         ))}
         {older && under > 0 && (
           <button className="pj-more" onClick={() => setRest(true)}>
@@ -601,6 +603,7 @@ const NameOf = ({ x }: { x: Piece }) => (
   <>
     <Sign vendor={x.vendor} />
     <span className="c-name">{x.name}</span>
+    {x.word && <b>{x.word}</b>}
   </>
 );
 
@@ -647,7 +650,7 @@ function Small({ x, now }: { x: Piece; now: number }) {
   const n = x.agents.working;
   const silent = x.agents.dots.filter((d) => d.is === 'late').length; // the hollow ones
   const small = x.is === 'quiet' ? `${silentFor(lasted(now - Date.parse(x.since!)))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
-  const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
+  const age = !small && !x.word && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
   if (!n && !small && !age && !x.place) return null;
   return (
     <span className="pj-small">
@@ -754,18 +757,20 @@ function Talk({ el, of, t, below, short, opened, act }: { el?: React.Ref<HTMLBut
 }
 
 // whole: with what came out of it; else its name and its day.
-function Resting({ r, whole, now, opened, act }: { r: Rest; whole?: boolean; now: number; opened: Thing | null; act: Doing }) {
+function Resting({ r, whole, now, opened, offline, act }: { r: Rest; whole?: boolean; now: number; opened: Thing | null; offline: boolean; act: Doing }) {
   const says = whole && r.text;
+  const sign = offline ? <State is="offline" title="Not known" says /> : says && r.word && <State is={r.sign} />; // no tick for what did not finish
   return (
     <button className="pj-rest" data-whole={says ? '' : undefined} data-new={r.fresh || undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
-      {says && (
+      {sign}
+      {says && !sign && (
         <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
           <path d="M1.5 7L5 10.5L11.5 3" />
         </svg>
       )}
       {says && <Said lines={2}>{says}</Said>}
       <span className="pj-rest-name">{[r.name, r.about].filter(Boolean).join(' · ')}</span>
-      {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{dayOf(r.at, now, clock)}</Time>}
+      {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{[r.word, dayOf(r.at, now, clock)].filter(Boolean).join(' ')}</Time>}
     </button>
   );
 }

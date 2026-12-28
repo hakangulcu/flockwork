@@ -286,11 +286,11 @@ const drawn = (s: ClientState, since: string, more: object = {}, model = modelOf
   return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
 };
 
-it('marks the card of a chat that failed, not of one that is only silent, also once he has seen it', () => {
+it('marks the card of a chat that failed, also once he has seen it, and has none for one that is only silent', () => {
   const { s, since } = day('asks');
   const html = drawn(change(s, 'h-photos', { quietSince: ago(14) }), since);
   const lineOf = (id: string) => new RegExp(`<article[^>]*data-item="${id}"[^>]*data-line="(\\w+)"`).exec(html)?.[1];
-  expect(['h-slow', 'h-photos', 'h-returns'].map(lineOf)).toEqual(['failed', 'silent', 'waits']);
+  expect(['h-slow', 'h-photos', 'h-returns'].map(lineOf)).toEqual(['failed', undefined, 'waits']);
   const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, ['h-slow crashed']);
   expect(piece(piecesOf(seen), 'h-slow')).toMatchObject({ is: 'rests', failed: true });
 });
