@@ -1091,7 +1091,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const w = Math.max(...name.map((t) => widthAt(m, t, 14, 500)), ...lines.map((t) => widthAt(m, t, 13))) + 28;
     const h = name.length * 19 + lines.length * 18 + 20;
     const ox = X(a.gx) + a.sg * 14 * k - a.sg * 14;
-    const [x, y] = [a.sg > 0 ? ox : ox - w, clamp(Y(a.gy) - 24, 8, Math.max(8, low(m) - h - 60))];
+    const [x, y] = [clamp(a.sg > 0 ? ox : ox - w, 8, Math.max(8, rightOf(m) - w - 12)), clamp(Y(a.gy) - 24, 8, Math.max(8, low(m) - h - 60))];
     tipCard(x, y, w, h);
     let yy = y + 10;
     g.fillStyle = C.ink;
@@ -1110,7 +1110,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.lineCap = 'round';
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
-  const his = m.hisX === null || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
+  const his = m.hisX === m.restX || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
   // Talks that have no line of their own: who of the two is led by the other one.
   const leds = new Map(letters.lines.flatMap(({ t, lead, hot }) => (lead && !t.now && !hot ? [[t.key, t.a === lead ? t.b : t.a] as const] : [])));
   const there = new Map<string, Box>();

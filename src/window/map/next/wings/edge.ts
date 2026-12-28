@@ -224,10 +224,12 @@ export interface Seat {
   on: Chat | null; // whose line he stands on at the edge; null: he stands where he belongs
 }
 // Where he is drawn, on a map that is cut; his place itself stays. Above and below he stands at that edge, as near to his place as all of
-// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge: at his own height, or when
-// the fork of his lines is outside too, on the line of the one in the
+// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge: at his own height, or where the
+// first card leaves no room for that, on the line of the one in the
 // middle, or else of the next one of his column where no card stands in his way. Null: there is no such line.
 export function seat(m: Model): Seat | null {
+  const slid = m.slid;
+  m.slid = false;
   m.hisX = m.hisY = null;
   moved(m);
   const R = Math.max(one(m, 'him-r') * m.k, 17);
@@ -246,12 +248,14 @@ export function seat(m: Model): Seat | null {
     moved(m);
     return { ...own, y: m.hisY };
   }
-  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there. Above or below the
+  // He stands at the edge at his own height, and all of his lines begin there. By hand only as long as one sees where they fork, or when he
+  // stood there at rest: he does not jump because the map is moved. Above or below the
   // window that is the end next to his place: it is where he stood before the window got narrower, as the list of chats makes it.
   const first = Math.min(...m.roots.filter((c) => c.vis > 0.3 && !c.away).map((c) => X(c.x - half(m))));
   const y = Y(own.y);
   const high = (closes(m) && y < hi ? [hi, lo] : closes(m) && y > lo ? [lo, hi] : [y]).find((v) => free(v));
-  if (X(forkX(m)) > 0 && high !== undefined && first > at + R + 20) {
+  m.slid = high !== undefined && first > at + R + 20 && (closes(m) || slid);
+  if (high !== undefined && first > at + R + 20 && (m.slid || X(forkX(m)) > 0)) {
     m.hisX = (at - m.tx) / m.k;
     if (high === y) return { ...own, x: m.hisX };
     m.hisY = (high - m.ty) / m.k;

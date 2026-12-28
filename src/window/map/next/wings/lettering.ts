@@ -474,10 +474,11 @@ const farthest = (a: readonly number[], b: readonly number[]): number => {
 const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), titles: new Map(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false, heard: null });
 
 // Called once in each frame, before anything is drawn. By hand he slides along the left edge while the map moves: the words stand beside
-// his lines as they are without that, and paint.ts leaves out those that a line of his meets then.
+// his lines as those were at rest, and paint.ts leaves out the words that a line of his meets then.
 export function lettering(m: Model): Lettering {
   const slid = m.hisX;
-  if (!rests(m)) m.hisX = null;
+  if (rests(m)) m.restX = slid;
+  else m.hisX = m.restX;
   const out = letters(m);
   m.hisX = slid;
   return out;

@@ -407,7 +407,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   // What the tools below take of the map. Their words change with it, so it is looked at after each render.
   useLayoutEffect(() => {
     const m = model.current!;
+    const was = m.foot;
     if (!toolsAre(m, foot.current!.offsetHeight)) return;
+    if (m.foot > was && m.sel && covered.current && (m.auto || m.back)) show(m, m.sel, covered.current); // what he pressed stays clear of them, unless he moved the map since
     root.current!.style.setProperty('--foot-more', `${m.foot}px`);
     wake();
   });

@@ -833,6 +833,48 @@ it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear 
     }
 });
 
+it('an agent that he presses and the chat it belongs to both stay in sight beside the side; without room for both the card does, and so does that of the first one in a list', () => {
+  const [seen, bad] = [{ both: 0, card: 0, left: 0 }, [] as string[]];
+  const isIn = (m: Model, c: Chat) => {
+    const [x0, y0, x1, y1] = inWindow(m, c);
+    return c.inside > 0.5 && x0 >= 23 && x1 <= m.VW - m.side - 23 && y0 >= m.top.bottom && y1 <= m.VH - 86;
+  };
+  for (const side of [700, 860]) {
+    const first = open(dayOf('swarm', NOW), 1440, 900);
+    rest(first);
+    const its = first.agents.filter((a) => a.app > 0.5 && !a.listed && a.chat.id === first.unfolded);
+    for (const id of its.filter((_, i) => i % 4 === 0).map((a) => a.id)) {
+      const m = open(dayOf('swarm', NOW), 1440, 900);
+      m.side = side;
+      m.sel = id;
+      show(m, id, side);
+      rest(m);
+      const a = m.agents.find((q) => q.id === id)!;
+      const [x, y] = [a.x * m.k + m.tx, a.y * m.k + m.ty];
+      const isWide = Math.abs(a.x - a.chat.x) * m.k + half(m) * m.k + 180 > 1440 - side - 48;
+      seen[isWide ? 'card' : 'both']++;
+      seen.left += Number(a.sg < 0);
+      if (!isIn(m, a.chat) || (!isWide && (x < 180 || x > 1440 - side - 180))) bad.push(`beside ${side}, ${a.name}: card ${inWindow(m, a.chat).map(Math.round)}, dot ${Math.round(x)} ${Math.round(y)}`);
+    }
+  }
+  // In the list the one that is silent for longest stands first, and the one that failed last.
+  const day = crowd(25, {});
+  const like = day.app.chats[4]!.agents![0]!;
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const own: Record<string, Partial<MapAgent>> = { n1: { state: 'failed', endedAt: at(20) }, n5: { state: 'failed', endedAt: at(3) }, n8: { lastAt: at(9) }, n6: { lastAt: at(30) } };
+  day.app.chats = day.app.chats.map((c) => ({ ...c, agents: own[c.id] ? [{ ...like, id: `${c.id}w`, state: 'working', endedAt: null, ...own[c.id] }] : [] }));
+  for (const [id, first] of [['silent', 'n6'], ['failed', 'n5']] as const) {
+    const m = crowded(day, 1440, 900);
+    m.side = 700;
+    show(m, id, 700);
+    rest(m);
+    drawn(m);
+    if (!isIn(m, m.byId.get(first) as Chat)) bad.push(`${id}: ${inWindow(m, m.byId.get(first) as Chat).map(Math.round)}`);
+  }
+  expect(bad).toEqual([]);
+  expect([seen.both > 1, seen.card > 1, seen.left > 1], JSON.stringify(seen)).toEqual([true, true, true]);
+});
+
 it('beside an open side the map is never empty: with no card in sight comes what is open, else the nearest one, and with one in sight nothing moves', () => {
   const SIDE = 700;
   const seen = (m: Model) => {
@@ -2137,6 +2179,34 @@ it('as long as the place where his lines fork is in the window he stands at the 
       }
     }
   expect(slid).toBeGreaterThan(30);
+});
+
+it('at rest he stands at the left edge at his own height also when the place where his lines fork lies outside, and neither he nor a word jumps when the user takes the map', () => {
+  let edge = 0;
+  for (const n of [9, 25, 40])
+    for (const w of [1054, 1200, 1440])
+      for (const asks of [1, 2, 3, 5, 6, 7]) {
+        const m = crowded(crowd(n, { [`n${asks}`]: 9 }), w, 739);
+        const at = () => {
+          const { words, lines } = drawn(m);
+          const you = words.find((q) => q.s === 'You');
+          return { you: you && [Math.round(you.x0), Math.round(you.y0)], from: lines.filter((l) => l.colour === 'ink' && l.points[0]![0] < 10).length, places: placesNow(m) };
+        };
+        const was = at();
+        const X = m.him.x * m.k + m.tx;
+        const Y = m.him.y * m.k + m.ty;
+        const first = Math.min(...m.roots.filter((c) => !c.away).map((c) => (c.x - half(m)) * m.k + m.tx));
+        if (X > -80 || first < 80 || Y < m.top.bottom + 40 || Y > m.VH - 130) continue; // his place is in sight, or he has no room
+        edge++;
+        expect([n, w, asks, was.you, was.from]).toEqual([n, w, asks, [expect.any(Number), Math.round(was.you![1]!)], 0]);
+        expect(Math.abs(was.you![1]! + 6 - Y)).toBeLessThan(12);
+        byHand(m);
+        expect([n, w, asks, at()]).toEqual([n, w, asks, was]);
+        pan(m, 6, 0);
+        const then = at();
+        expect([n, w, asks, then.you, then.places]).toEqual([n, w, asks, was.you, was.places]);
+      }
+  expect(edge).toBeGreaterThan(2);
 });
 
 it('where the list of chats takes 256 px of a map that is cut, he keeps his height at the edge below, and his lines begin at him', () => {

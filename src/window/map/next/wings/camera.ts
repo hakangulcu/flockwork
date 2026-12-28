@@ -5,14 +5,14 @@ import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, those, type Edge } from './edge';
 import type { OnMap } from '../../../heard';
-import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
+import { calm, clamp, level, mix, one, viewOf, wide, type Agent, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, HEAD, isPair } from '../hands/places';
 import { lookAtNames, newNames } from './names';
 import { half, winged } from './paths';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
-import { askers, failedAt, opens } from './world';
+import { askers, failedAt, failedOnes, opens, silentOnes } from './world';
 
 const [LEAST, MOST] = [0.12, 2.6];
 type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -21,6 +21,7 @@ const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])),
 export const SMALL = 0.93; // down to here no letter grows, and 13 px are 12
 const WHOLE = 11.95; // px of a word on the screen: when it would be smaller, all of the map cannot be read
 const CUTS = [0.84, 0.8, 0.76, 0.72, 0.68]; // how small a map is drawn that is cut: letters and cards grow against it
+const NAMED = 80; // of the map: a card down to below its name
 const [ROOF, FOOT, EDGE] = [22, 88, 24]; // px that stay free below the sentence, above the lower edge, at the sides
 
 // What the map wants to show by itself: all of it if that can be read, else the part that he needs, with letters that he can read.
@@ -86,6 +87,12 @@ function part(m: Model): Look {
     for (const all of [its, [...its, ...(first.parent ? [first.parent] : [])]]) {
       const more = around(all.map(card));
       if (hasRoom(more)) [there, l, u, r, d] = [all, ...more];
+      else if (all !== its && first.parent && first.parent.y > first.y) {
+        // Who leads it stands lower, and as a whole it has no room: at least its name, else the line comes from nobody.
+        const [x0, y0, x1] = card(first.parent);
+        const named = around([[l, u, r, d], [x0, y0, x1, y0 + NAMED]]);
+        if (hasRoom(named)) [there, l, u, r, d] = [all, ...named];
+      }
     }
   // In the middle; what is larger than the window shows where it begins.
   const put = (lo: number, hi: number, a: number, b: number, from: number, long: number) => ((hi - lo) * k <= long ? from + (long - (lo + hi) * k) / 2 : clamp(Math.max(from + long / 2 - ((a + b) / 2) * k, from - a * k), from + long - hi * k, from - lo * k));
@@ -554,12 +561,31 @@ const RETURNS = 1.6; // seconds
 export function show(m: Model, id: string, covered: number): void {
   m.shows = { id, covered };
 }
+// Of a list of agents: the chat of the one that stands first in it (ListSide.tsx).
+function firstIn(m: Model, id: string): Chat | undefined {
+  if (id === 'silent') return silentOnes(m)[0]?.chat;
+  return m.chats.find((c) => c.now.state === 'crashed') ?? failedOnes(m).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0]?.chat;
+}
+// An agent, with the card of its chat: while that lies outside neither of them is drawn. ITS_NAME: px of the screen beside its dot. With no
+// room for both beside each other only the card comes; above each other as much of the way to the agent as has room.
+const ITS_NAME = 180;
+function withItsChat(m: Model, a: Agent, covered: number): void {
+  const c = a.chat;
+  const [H, h] = [half(m), (c.h ?? 0) / 2];
+  const [x, y] = [a.x - c.x + c.X, a.y - c.y + c.Y];
+  const k = m.auto ? wanted(m)[0] : (m.aim?.[0] ?? m.k);
+  const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / k), Math.max(c.X + H, x + ITS_NAME / k)];
+  if ((x1 - x0) * k > m.VW - covered - 2 * EDGE) return reveal(m, c.X, c.Y, H, covered, h);
+  const long = Math.max(2 * h, (low(m) - 92 - m.top.bottom - ROOF) / k);
+  const [y0, y1] = [Math.max(Math.min(c.Y - h, y - 24), c.Y + h - long), Math.min(Math.max(c.Y + h, y + 24), c.Y - h + long)];
+  reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
+}
 function follow(m: Model): void {
   const { id, covered } = m.shows!;
   if (!m.moving) m.shows = null;
-  const o = m.byId.get(id.replace(/^done:/, ''));
+  const o = id === 'silent' || id === 'failed' ? firstIn(m, id) : m.byId.get(id.replace(/^done:/, ''));
   const t = m.talks.get(id);
-  if (o?.is === 'agent' && !o.listed && !m.byName) reveal(m, o.x, o.y, 170, covered);
+  if (o?.is === 'agent' && !o.listed && !m.byName) withItsChat(m, o, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
     reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
