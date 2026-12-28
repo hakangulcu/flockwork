@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest';
-import type { TrailStep, TrailSummary } from '../shared/protocol';
-import { checkRows, courseOf, foldsAfter, opensAt, sumLines, trailLines, workText } from './trail';
+import { WAITS_FOR_USER } from '../shared/describe';
+import type { Chat, TrailStep, TrailSummary } from '../shared/protocol';
+import type { Model } from './model';
+import type { ToolCall } from './rows';
+import { checkRows, courseOf, didOf, foldsAfter, headOf, opensAt, sumLines, trailLines, unsure, verbOf, wordOf, workText } from './trail';
 
 const step = (id: string, parentId: string | null, x: Partial<TrailStep> = {}): TrailStep => ({ id, parentId, kind: 'command', chatId: 'c', by: 'c', text: id, state: 'done', at: '', ms: null, ...x });
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -69,4 +72,37 @@ it('says in two to four lines whether the tests passed, what changed, what is op
   expect(sumLines({ ...full, counts: { open: 0, maybe: 0, settled: 1 }, decisions: [{ ...of, kind: 'waiting', text: 'Which?' }] }).slice(2).map((l) => l.text)).toEqual(['1 problem, settled', 'It waits for your answer']);
   // What was not read can hold a test or a problem all the same.
   expect(sumLines({ ...summary, partial: true }).map((l) => l.text)).toEqual(['No test run was seen, but not all of the work was read', 'No file was changed with an edit tool', 'Not all of the work was read']);
+});
+
+it('has one word for how a step stands, the one of the other pages, and for a call without a result of a chat that asks only that', () => {
+  const chats = new Map<string, Partial<Chat>>([
+    ['there', { state: 'working', found: 'terminal', step: { text: WAITS_FOR_USER, since: '' } }],
+    ['asks', { state: 'needs_permission' }],
+    ['lead', { state: 'waiting_for_chat' }],
+    ['full', { state: 'account_limit' }],
+    ['busy', { state: 'working', name: 'Keeper' }],
+  ]);
+  const model = { named: (id: string) => chats.get(id), label: () => 'Waits for Keeper' } as unknown as Model;
+  const order = (chatId: string, x: Partial<TrailStep> = {}) => step(chatId, null, { kind: 'order', chatId, state: 'waiting', ...x });
+  const words = (...steps: TrailStep[]) => steps.map((s) => wordOf(model, s));
+  expect(words(order('there'), order('asks'), order('lead'), order('full'), order('busy', { kind: 'ask' }))).toEqual([['Asks you', 'waiting'], ['Asks you', 'waiting'], ['Waits for Keeper', 'blocked'], ['Used up', 'limit'], ['Waits for Keeper', 'blocked']]);
+  expect(words(order('busy', { state: 'working' }), order('busy', { state: 'done' }), order('busy', { state: 'failed' })).map(([word]) => word)).toEqual(['At work', 'Finished', 'Failed']);
+  const cut = (...notes: string[]) => wordOf(model, order('busy', { state: 'stopped', notes }))[0];
+  expect([cut('It was stopped before it was done.'), cut('It was interrupted.'), cut('The app quit before it was done.'), cut('The app did not see it end.')]).toEqual(['Stopped', 'Stopped', 'Cut off', 'Not finished']);
+  // One that ended and said what it needs: its answer stays, and it asks.
+  const needs = [{ kind: 'waiting' as const, text: 'Sign in', chatId: 'busy', at: '', step: 'busy' }];
+  expect(wordOf(model, order('busy', { state: 'done' }), needs)).toEqual(['Asks you', 'waiting']);
+  expect(headOf(model, [order('busy', { state: 'done' }), order('there', { state: 'working' })], true, needs).chatId).toBe('busy');
+  // Of a task the one that asks him goes before those at work.
+  const task = [order('busy', { state: 'done' }), order('asks'), order('busy', { state: 'working' })];
+  expect([headOf(model, task, true).chatId, headOf(model, [task[0]!, task[2]!, order('lead')], true).state, headOf(model, task, false)]).toEqual(['asks', 'working', task[2]]);
+
+  const open = step('c1', 'there', { state: 'waiting' });
+  expect([wordOf(model, open)[0], verbOf(open), verbOf({ ...open, kind: 'file' })]).toEqual(['No result yet', 'no result yet', 'no result yet']);
+  expect(workText([step('c0', 'there'), open])).toBe('1 command run, 1 step without a result yet');
+  const run = trailLines({ steps: [order('there'), ...Array.from({ length: 7 }, (_, i) => step(`d${i}`, 'there', i === 6 ? { state: 'waiting' } : {}))], at: 'there', live: true, notes: [], summary }, 'all', new Map([['there', true]]));
+  expect(run.slice(1).map((l) => l.step.text)).toEqual(['Ran 6 commands, 1 without a result yet', 'd6']);
+  const calls = (['ok', 'running'] as const).map((status) => ({ key: status, name: 'Bash', input: { command: 'make' }, status, diffs: [] }) as unknown as ToolCall);
+  const did = (steps: TrailStep[]) => { const d = didOf(calls, unsure(steps, steps[0]!)); return [d.commands.length, d.open.length]; };
+  expect([did([order('there'), open]), did([open]), did([order('busy', { state: 'working' }), step('c1', 'busy', { state: 'working' })])]).toEqual([[1, 1], [1, 1], [2, 0]]);
 });

@@ -13,10 +13,11 @@
 import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { exitCode, failLine, neverBegan, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
-import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
+import { bareCommand, describeTool, outsideSaid, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { heldBack } from './held.js';
 import { changedIn, changesFile, folderIn, goesOn, howItRuns, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
+import { chatSays } from './says.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
 export interface TrailSource {
@@ -99,6 +100,11 @@ const REPLY = /^\[(?:No r|R)eply (?:yet )?to your message/;
 const APP_WORDS = /^\[(?:From|Note from) the app\]|^Your ask to "/;
 const LEFT_OUT = /^Earlier messages from this outside chat were left out/;
 const BUSY: Partial<Record<Chat['state'], TrailState>> = { starting: 'working', working: 'working', needs_permission: 'waiting', asked_you: 'waiting', waiting_for_chat: 'waiting', account_limit: 'waiting' };
+
+const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_unread';
+// Does it wait for the user now? What it said it needs counts once it rests; since: only what it said from then on.
+export const asksUser = (c: Chat, since: IsoTime = ''): boolean =>
+  c.state === 'needs_permission' || c.state === 'asked_you' || !!c.screenWaits || !!c.openRequests?.length || ((!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER) || (rests(c) && !!c.needs?.some((n) => n.at >= since));
 
 export type CallKind = 'file' | 'command' | 'commit' | 'read' | 'search' | 'page' | 'look' | 'agent' | 'message' | 'quiet' | 'tool';
 
@@ -257,7 +263,7 @@ const TOOLS: Partial<Record<Message['kind'], string[]>> = { ask: ['ask', 'ask_ma
 const sends = (m: Message, tool: string): boolean => !!TOOLS[m.kind]?.some((t) => tool.endsWith(`__${t}`));
 // Do the words of a call hold those of the message?
 const saysSame = (words: string, m: Message): boolean => holds(words, JSON.stringify(m.kind === 'new_task' ? m.text : m.text.slice(0, 300)).slice(1, -1));
-const CUT_WORDS: Record<TurnCut, string> = {
+export const CUT_WORDS: Record<TurnCut, string> = {
   stopped: 'It was stopped before it was done.',
   interrupted: 'It was interrupted.',
   limit: 'It was cut at a limit of its account.',
@@ -281,6 +287,7 @@ class Builder {
   private readonly wokenBy = new Map<string, Message | null>();
   private readonly seen: { chatId: Id; ranges: [number, number][] }[] = [];
   private within: Set<Id> | null = null; // the chats of a task: the way up ends at them
+  private readonly asking = new Set<string>(); // orders in whose lines an open request or question stands
   private facts: Facts; // for the summary
 
   constructor(private readonly src: TrailSource) {
@@ -1173,19 +1180,21 @@ class Builder {
     const how = last && this.ending(last, rows);
     // Outside, a chat whose turn is over counts as working while any agent does, also one of another order.
     const others = !!how?.over && this.outside(last!) !== null && !!chat?.agents?.some((a) => a.state === 'working') && !chat.agents.some((a) => a.state === 'working' && w.agents.has(a.callId));
-    const busy = reached && (!answer || w.woken) && chat && !chat.removedAt && !moved && !others ? BUSY[chat.state] : undefined;
+    const here = reached && chat && !chat.removedAt && !moved && !others ? chat : undefined;
+    const asks = !!here && (!!BUSY[here.state] || (rests(here) && !how?.cut)) && asksUser(here, start.at);
+    const busy = here && (!answer || w.woken) ? (asks && BUSY[here.state] ? 'waiting' : BUSY[here.state]) : undefined; // one that rests has ended, and its answer is there
     // A move or a copy may come days behind it, and so may an error of a CLI at rest.
-    let rests = false;
+    let ended = false;
     const end = rows.reduce((max, e) => {
-      if (e.item.type === 'turn_end' || works(e)) rests = e.item.type === 'turn_end';
-      return e.at > max && (e.item.type !== 'note' || cutOf(e.item.text)) && !(rests && e.item.type === 'error') ? e.at : max;
+      if (e.item.type === 'turn_end' || works(e)) ended = e.item.type === 'turn_end';
+      return e.at > max && (e.item.type !== 'note' || cutOf(e.item.text)) && !(ended && e.item.type === 'error') ? e.at : max;
     }, start.at);
     step.at = start.at;
     const read = w.ranges.at(-1)?.[1] ?? start.seq - 1;
     step.rows = { chatId: step.chatId, ranges: w.tail && w.tail.to > read ? [...w.ranges, [read + 1, w.tail.to]] : w.ranges, ...(order ? { messageId: order.id } : {}) };
     step.state = busy ?? (how?.cut ? (how.cut === 'error' ? 'failed' : 'stopped') : answer || how?.over ? 'done' : 'stopped');
     step.ms = busy ? null : Math.max(0, ms(answer?.at ?? end) - ms(start.at));
-    if (busy && chat?.step?.text) step.now = chat.step.text;
+    if (busy && chat?.step?.text && (!asks || chat.step.text === WAITS_FOR_USER)) step.now = chat.step.text; // else it is what it would do
     if (w.tokens) step.tokens = w.tokens;
     if (outside) step.fromFile = true;
     for (const n of w.notes) note(step, n);
@@ -1208,9 +1217,17 @@ class Builder {
       note(step, `${CUT_BEFORE} ${CUT_WORDS[before.cut!]}`);
       tag(step, 'problem');
     }
-    if (!w.rows.length) return;
+    // The request or the question that stands in its lines tells it, else this.
+    const tell = () => {
+      if (!asks || this.asking.has(step.id)) return;
+      const said = chatSays(here);
+      tag(step, 'decision');
+      this.facts.decide({ kind: 'waiting', text: here.openRequests?.[0]?.question ?? (said?.kind === 'asks' ? said.text : 'It asks you something.'), chatId: step.chatId, at: here.step?.since || end, step: step.id });
+    };
+    if (!w.rows.length) return tell();
     const live = busy !== undefined && !w.tail; // what has no end in lines that are not all read can have one behind them
     const { calls, agents } = yield* this.digest(step, w, live, chat);
+    tell();
     yield* this.messages(step, start, w, calls, agents, depth);
     const mine = calls.filter((c) => c.owner);
     for (const c of mine) {
@@ -1222,7 +1239,7 @@ class Builder {
       this.leaf(c, refused ? 'refused' : 'tool', describeTool(c.name, c.input), { state: 'failed', tags: refused ? ['decision', 'problem'] : ['problem'], notes: [line(c.end.text)] });
     }
     yield;
-    this.leaves(mine, live); // the ones that no other step tells of
+    this.leaves(mine, live, asks); // the ones that no other step tells of
     yield;
   }
 
@@ -1562,6 +1579,7 @@ class Builder {
       else if (item.type === 'question') {
         const a = answers.get(item.requestId);
         const text = item.questions.map((q) => q.question).join(' ') || 'A question the app could not show';
+        if (!a && live) this.asking.add(step.id);
         this.facts.decide({ kind: !a && live ? 'waiting' : 'question', text, ...(a?.item.type === 'question_answered' ? { answer: a.item.text } : {}), chatId, at: e.at, step: stepId(chatId, e.seq) });
         this.leaf(at(e), 'question', text, {
           tags: ['decision'],
@@ -1581,6 +1599,8 @@ class Builder {
         const never = c && (c.end ? neverBegan(c.end.text) : !live);
         if (c && (refused || (!known && never))) c.told = true;
         const waits = !refused && !known && live && !closed && !c?.end;
+        if (waits) this.asking.add(step.id);
+        if (c && waits) c.told = true;
         const night = closed?.type === 'permission_closed' && closed.by === 'night'; // no word of the user
         if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(asksFor(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
         this.leaf({ ...at(e), owner: c?.owner ?? step.id }, 'permission', asksFor(item.tool, item.input), {
@@ -1607,7 +1627,9 @@ class Builder {
   }
 
   // Calls that are alike are one step: all edits of a file, all runs of a command. Those that only read are counted.
-  private leaves(calls: readonly Call[], live: boolean): void {
+  // asks: the chat waits for the user. Then one without a result is a step of its own that says no more than that: whether it
+  // runs, or is what he is asked about, the app does not know.
+  private leaves(calls: readonly Call[], live: boolean, asks: boolean): void {
     const groups = new Map<string, Call[]>();
     for (const c of calls) {
       if (c.kind === 'message') {
@@ -1621,6 +1643,11 @@ class Builder {
       if (c.end?.refused) {
         this.facts.decide({ kind: 'refused', text: line(asksFor(c.name, c.input)), chatId, at: c.at, step: stepId(chatId, c.seq) });
         this.leaf(c, 'refused', asksFor(c.name, c.input), { by: 'user', state: 'failed', tags: ['decision', 'problem'], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
+        continue;
+      }
+      if (asks && !c.end) {
+        const kind = c.kind === 'file' || c.kind === 'commit' ? c.kind : isShell(c.name) ? 'command' : 'tool';
+        this.leaf(c, kind, kind === 'file' ? editedFile(c.name, c.input) : kind === 'tool' ? describeTool(c.name, c.input) : script(bareCommand(ranIn(c.name, c.input))), { state: 'waiting' });
         continue;
       }
       const alike = isReading(c.kind) ? 'reads' : c.kind === 'file' ? `f ${editedFile(c.name, c.input, c.end?.diffs)}` : c.kind === 'tool' ? `t ${c.name}` : `c ${ranIn(c.name, c.input)}`;

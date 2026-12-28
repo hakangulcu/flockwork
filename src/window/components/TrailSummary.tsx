@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Trail, TrailSummary } from '../../shared/protocol';
 import { shortPath, type Model, type Shape } from '../model';
-import { checkRows, decisionText, inFolder, noTest, sumLines, when } from '../trail';
+import { checkRows, decisionText, inFolder, isPart, noTest, sumLines, when } from '../trail';
 import { Area, Button, Sign } from './parts';
 
 const FEW = 3; // lines of one part until the user asks for all
@@ -84,7 +84,7 @@ function Part({ title, none, rows, total = rows.length, folded, foldedAs, onStep
   );
 }
 
-export function Summary({ model, trail: { summary: s }, onStep }: { model: Model; trail: Trail; onStep(id: string): void }) {
+export function Summary({ model, trail: { summary: s, steps }, onStep }: { model: Model; trail: Trail; onStep(id: string): void }) {
   const name = (id: string) => model.named(id)?.name ?? 'A closed chat';
   const checks = checkRows(s);
   const problem = (p: TrailSummary['problems'][number]): Shown => {
@@ -98,8 +98,9 @@ export function Summary({ model, trail: { summary: s }, onStep }: { model: Model
   const left = s.partial ? ' Not all of the work was read.' : '';
   const open = s.problems.filter((p) => !p.settled);
   const settled = s.problems.filter((p) => p.settled);
+  const sentences = new Set(steps.filter(isPart).map((x) => x.id)); // what a chat asks where only its CLI has the request
   const decision = (d: TrailSummary['decisions'][number]): Shown => {
-    const code = d.kind !== 'question' && !(d.kind === 'waiting' && !d.answer && /\?$/.test(d.text));
+    const code = d.kind !== 'question' && !sentences.has(d.step) && !(d.kind === 'waiting' && !d.answer && /\?$/.test(d.text));
     return { key: d.step, step: d.step, ...(d.kind === 'waiting' ? { is: 'waiting' as const } : {}), code, text: d.text, title: `${d.text}\n${decisionText(d)}`, said: decisionText(d), under: `${name(d.chatId)}, ${when(d.at)}` };
   };
   const quiet = s.decisions.filter((d) => d.kind === 'allowed' || d.kind === 'unknown');
