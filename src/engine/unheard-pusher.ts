@@ -1,5 +1,7 @@
 // Which chat pushed a branch, for unheard-branches.ts. Git says when it was pushed, and the lines of the chats which commands ran then. In doubt
 // nobody did: the look goes to the account of that chat, and speaks of what it told the user.
+import os from 'node:os';
+import path from 'node:path';
 import type { Chat, IsoTime } from '../shared/protocol.js';
 import { wentOn } from '../shared/checks.js';
 import { isShell, ranIn, toolArgs } from '../shared/request.js';
@@ -7,18 +9,17 @@ import { gitDoes } from './record.js';
 import { pauses, SayingsIn } from './sayings.js';
 import type { Store } from './store.js';
 import { namesBranch, pushesTo, type Pusher, type Whole } from './unheard-lead.js';
-import type { Head } from './unheard-pushed.js';
-import { inside } from './worktrees.js';
+import type { Folders, Head, Pushed } from './unheard-pushed.js';
+import { inside, real } from './worktrees.js';
 
 const LONG_MS = 2 * 3_600_000; // a push behind the turn, or whose hooks run all tests, began so long before it was through
 const WRITES = ['commit', 'merge', 'push', 'rebase', 'cherry-pick', 'revert', 'am'];
-const GOES = /\b(?:cd|pushd|checkout|switch)\b|\s-C\s/;
 
 export interface Around {
   store: Store;
   whole: Whole;
   heads: readonly Head[];
-  folders: ReadonlyMap<string, string>; // of the branches that are checked out
+  folders: Folders;
 }
 interface Call extends Pusher {
   callId: string;
@@ -26,49 +27,79 @@ interface Call extends Pusher {
   fit: number; // how surely it was this branch
 }
 
-const forms = (folder: string): string[] => [folder, folder.replace(/^\/private/, '')];
+type ByBranch = Folders['of'];
+const forms = (folder: string): string[] => {
+  const all = [folder, folder.replace(/^\/private/, '')];
+  const home = os.homedir();
+  return folder.startsWith(`${home}/`) ? [...all, ...['~', '$HOME', '${HOME}'].map((h) => h + folder.slice(home.length))] : all;
+};
+const plain = (text: string): string => text.replace(/[^\w/-]/g, '\\$&');
+export const branchAt = (dir: string, of: ByBranch): string | undefined => [...of].filter(([, f]) => forms(f).some((x) => inside(dir, x))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
 // The branch in whose folder it says that it runs: one folder can lie in another.
-const folderIn = (text: string, folders: ReadonlyMap<string, string>): string | undefined =>
-  [...folders].filter(([, f]) => forms(f).some((x) => new RegExp(`${x.replace(/[^\w/-]/g, '\\$&')}(?![\\w.-])`).test(text))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
-export const branchAt = (cwd: string, folders: ReadonlyMap<string, string>): string | undefined => [...folders].filter(([, f]) => forms(f).some((x) => inside(cwd, x))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
+const folderIn = (text: string, of: ByBranch): string | undefined =>
+  [...of].filter(([, f]) => forms(f).some((x) => new RegExp(`${plain(x)}(?![\\w.-])`).test(text))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
+
+const WORD = String.raw`("[^"\n]*"|'[^'\n]*'|[^\s;&|)]+)`;
+const CDS = new RegExp(String.raw`(?:^|[\n;&|({]|\b(?:then|do|else)\s)\s*(?:cd|pushd|(popd))(?![\w-])(?:[ \t]+--)?(?:[ \t]+${WORD})?`, 'g');
+const PUSH = /\bgit\b[^\n;|&]{0,300}?\s(?=push(?:\s|$))/;
+// The folders that a command goes to, one after the other, from the one that it begins in. Null: that cannot be told.
+function wayOf(command: string, cwd: string | null): (string | null)[] {
+  const way = [cwd];
+  const go = (word: string | undefined) => {
+    const to = word === undefined ? os.homedir() : word.replace(/^(["'])(.*)\1$/, '$2').replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, os.homedir());
+    const from = way.at(-1)!;
+    way.push(to === '-' || /[$`*?~]/.test(to) ? null : path.isAbsolute(to) ? path.normalize(to) : from && path.resolve(from, to));
+  };
+  for (const [, back, word] of command.matchAll(CDS)) back ? way.push(null) : go(word);
+  return way;
+}
+// Where it pushes.
+function pushesIn(command: string, cwd: string | null): string | null {
+  const push = PUSH.exec(command);
+  const before = command.slice(0, push?.index ?? command.length).replace(/\([^()]*\)/g, ' '); // a shell of its own that is over
+  let dir = wayOf(before, cwd).at(-1)!;
+  for (const [, to] of (push?.[0] ?? '').matchAll(new RegExp(`\\s-C\\s+${WORD}`, 'g'))) dir = wayOf(`cd ${to}`, dir).at(-1)!;
+  return dir;
+}
+const isHere = (dir: string, { all }: Folders): boolean => all.some((f) => forms(f).some((x) => inside(dir, x)));
 
 // 4: it names the branch to git, or git named it. 3: it names it. 2: it runs in its folder. 1: it says nothing of a branch. 0: it was another one.
 function fitOf(command: string, printed: string, head: Head, { heads, folders }: Around): number {
+  const dir = pushesIn(command, null);
+  if (dir && !isHere(dir, folders)) return 0; // another repository
   const to = pushesTo(command);
   if (to.includes(head.branch) || new RegExp(`-> ${head.branch.replace(/[^\w/-]/g, '\\$&')}(?:\\s|$)`, 'm').test(printed)) return 4;
   if (to.length && !to.includes(null)) return 0;
-  const there = folderIn(command, folders);
+  const there = folderIn(command, folders.of);
   if (there && there !== head.branch) return 0;
   if (namesBranch(command, head.branch)) return 3;
   return there ? 2 : heads.some((h) => h.branch !== head.branch && namesBranch(command, h.branch)) ? 0 : 1;
 }
 
 const cliOf = (store: Store, chat: Chat, agent: string | null): string | null => agent && (new SayingsIn(store).idOf(chat.id, agent) ?? agent);
-// On which branch the session file has that line. Null: it does not say, or the command went elsewhere first.
-async function branchOf(c: Call, { store, whole }: Around): Promise<string | null> {
-  const found = await whole(c.chat, cliOf(store, c.chat, c.agent), [c.callId]).catch(() => null);
-  return GOES.test(c.command) ? null : (found?.get(c.callId)?.branch ?? null);
+const lineOf = async (c: Call, { store, whole }: Around) => (await whole(c.chat, cliOf(store, c.chat, c.agent), [c.callId]).catch(() => null))?.get(c.callId);
+// A push that says nothing of a branch: was it this one? Null: it can be. It must have run in a folder of the project. unclear: what it
+// is when nobody can tell where it ran.
+async function isMine(c: Call, head: Head, around: Around, unclear: false | null = false): Promise<boolean | null> {
+  const line = await lineOf(c, around);
+  const from = line?.cwd ?? c.chat.cwd;
+  const dir = pushesIn(c.command, from);
+  if (!dir) return unclear;
+  if (!isHere(dir, around.folders)) return false;
+  if (dir !== from) return branchAt(dir, around.folders.of) === head.branch || null;
+  return !line?.branch || /\b(?:checkout|switch)\b/.test(c.command) ? null : line.branch === head.branch;
 }
 
-// Of the calls of one kind. Undefined: none fits. Null: two chats fit, and nobody can tell which of them it was.
-async function oneOf(calls: Call[], head: Head, around: Around): Promise<Pusher | null | undefined> {
-  const best = Math.max(0, ...calls.map((c) => c.fit));
-  let top = calls.filter((c) => c.fit === best && best > 0).sort((a, b) => b.at.localeCompare(a.at));
-  if (best === 1) {
-    const on = await Promise.all(top.map((c) => branchOf(c, around)));
-    const sure = top.filter((_, i) => on[i] === head.branch);
-    top = sure.length ? sure : top.filter((_, i) => on[i] === null);
-  }
-  return new Set(top.map((c) => c.chat.id)).size > 1 ? null : top[0];
-}
-
-export async function pusherOf(chats: readonly Chat[], head: Head, pushed: number, around: Around): Promise<Pusher | null> {
+// 'two': two chats fit, and nobody can tell which of them it was. Null: none is known.
+export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed, before }: Pushed, around: Around): Promise<Pusher | 'two' | null> {
   const { store } = around;
   const source = new SayingsIn(store);
   const pause = pauses();
   const [from, to] = [pushed - LONG_MS, pushed + 5 * 60_000].map((ms) => new Date(ms).toISOString()) as [IsoTime, IsoTime];
   const then: Call[] = []; // that ran at that moment
   const behind: Call[] = []; // that may have: they went on behind the turn, or nobody knows when they ended
+  // One command counts for one push: the first one behind its beginning. Git's log has whole seconds, so in doubt it was that one.
+  const isOver = (at: IsoTime) => before.some((p) => p >= Math.floor(Date.parse(at) / 1000) * 1000);
   for (const chat of chats) {
     const open = new Map<string, Call & { on: boolean }>();
     for (let after: number | null = source.lastUpTo(chat.id, from); after !== null; await pause()) {
@@ -76,7 +107,7 @@ export async function pusherOf(chats: readonly Chat[], head: Head, pushed: numbe
       after = page.to;
       for (const { item, seq, at } of page.events) {
         if (at > to) after = null;
-        if (item.type === 'tool_call' && Date.parse(at) < pushed + 1_999 && isShell(item.name)) {
+        if (item.type === 'tool_call' && Date.parse(at) < pushed + 1_999 && isShell(item.name) && !isOver(at)) {
           const command = ranIn(item.name, item.input);
           if (gitDoes(command).includes('push')) open.set(item.callId, { chat, agent: item.subagentOf, at, callId: item.callId, command, fit: 0, on: toolArgs(item.input).run_in_background === true });
         } else if (item.type === 'tool_result' && open.has(item.callId)) {
@@ -92,19 +123,38 @@ export async function pusherOf(chats: readonly Chat[], head: Head, pushed: numbe
     }
     for (const { on: _, ...c } of open.values()) behind.push({ ...c, fit: fitOf(c.command, '', head, around) });
   }
-  const now = await oneOf(then, head, around);
-  return now === undefined ? ((await oneOf(behind, head, around)) ?? null) : now;
+  const newest = (calls: Call[]) => calls.sort((a, b) => b.at.localeCompare(a.at))[0];
+  const chatsOf = (calls: Call[]) => new Set(calls.map((c) => c.chat.id)).size;
+  const [mine, may]: [Call[], Call[]] = [[], []]; // those that mean this branch, and those that say nothing of one
+  for (const c of [...then, ...behind]) {
+    const is = c.fit > 1 || (c.fit === 1 && (await isMine(c, head, around)));
+    if (is) mine.push(c);
+    else if (is === null) may.push(c);
+  }
+  if (chatsOf(mine) > 1) return 'two';
+  const ran = may.filter((c) => then.includes(c));
+  const [sure] = mine;
+  // It went on behind its turn, while another chat pushed something at that very moment.
+  if (sure && !mine.some((c) => then.includes(c)) && ran.some((c) => c.chat.id !== sure.chat.id)) return 'two';
+  const left = [mine.filter((c) => then.includes(c)), mine, ran, may].find((l) => l.length) ?? [];
+  return chatsOf(left) > 1 ? 'two' : (newest(left) ?? null);
 }
 
 // Did one of these chats write on the branch, as far as nobody can rule it out?
 export async function mayHaveWritten(chats: readonly Chat[], head: Head, from: number, to: number, around: Around): Promise<boolean> {
   const { store, folders } = around;
-  const folder = folders.get(head.branch);
+  const folder = folders.of.get(head.branch);
+  // Does it name something in the folder of the branch, and not in one that lies in that?
+  const names = (text: string, cwd: string): boolean => {
+    if (!folder) return false;
+    const near = path.relative(real(cwd), folder);
+    return [...forms(folder), ...(near && !path.isAbsolute(near) ? [near] : [])].some((x) => [...text.matchAll(new RegExp(`(?<![\\w./-])${plain(x)}(?![\\w.-])([^\\s"'\`;|&)<>:,]*)`, 'g'))].some(([, rest]) => branchAt(path.normalize(folder + rest), folders.of) === head.branch));
+  };
   const source = new SayingsIn(store);
   const pause = pauses();
   const since = new Date(from).toISOString();
   for (const chat of chats) {
-    const at = branchAt(chat.cwd, folders);
+    const at = branchAt(chat.cwd, folders.of);
     const calls: Call[] = [];
     for (let after: number | null = source.lastUpTo(chat.id, since); after !== null; await pause()) {
       const page = source.page(chat.id, after, since);
@@ -115,10 +165,12 @@ export async function mayHaveWritten(chats: readonly Chat[], head: Head, from: n
         else if (item.type === 'tool_call') {
           if (at === head.branch) return true;
           if (!isShell(item.name)) {
-            if (folder && folderIn(JSON.stringify(item.input ?? ''), folders) === head.branch) return true;
+            if (names(JSON.stringify(item.input ?? ''), chat.cwd)) return true;
             continue;
           }
           const command = ranIn(item.name, item.input);
+          // Any command: a script can write without a word of git. One that only read there costs the look too.
+          if (names(command, chat.cwd) || wayOf(command, chat.cwd).some((d) => d && branchAt(d, folders.of) === head.branch)) return true;
           if (!gitDoes(command).some((d) => WRITES.includes(d))) continue;
           const fit = fitOf(command, '', head, around);
           if (fit > 1) return true;
@@ -127,8 +179,7 @@ export async function mayHaveWritten(chats: readonly Chat[], head: Head, from: n
       }
     }
     for (const c of calls) {
-      const on = await branchOf(c, around);
-      if (on === null || on === head.branch) return true;
+      if ((await isMine(c, head, around, null)) !== false) return true;
     }
   }
   return false;

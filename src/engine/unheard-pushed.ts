@@ -53,11 +53,17 @@ export function baseOfHead({ baseBranch }: Repo, ref: string, branch: string, { 
   return bases.get(follows ?? '') ?? bases.get(`${ref.slice(0, -branch.length)}${baseBranch}`) ?? bases.get(`refs/heads/${baseBranch}`) ?? null;
 }
 
-// When this Mac pushed the branch to where it stands there (ms, to the second). Null: it was fetched, or git keeps no log.
-export async function pushedAt({ repoPath }: Repo, { ref, commit }: Head): Promise<number | null> {
-  const r = answered(await git(repoPath, ['reflog', 'show', '-n', '1', '--date=unix', '--format=%H %gd %gs', ref, '--']));
-  const [, at, how] = new RegExp(`^${commit} .*@\\{(\\d+)\\} (.*)$`).exec(r.out) ?? [];
-  return at && how === 'update by push' ? Number(at) * 1000 : null;
+// When this Mac pushed the branch (ms, to the second): to where it stands there, and before that. Null: that was fetched, or git keeps no log.
+export interface Pushed {
+  at: number;
+  before: number[];
+}
+export async function pushedAt({ repoPath }: Repo, { ref, commit }: Head): Promise<Pushed | null> {
+  const r = answered(await git(repoPath, ['reflog', 'show', '-n', '500', '--date=unix', '--format=%H %gd %gs', ref, '--']));
+  const log = r.out.split('\n').map((l) => /^(\S+) .*@\{(\d+)\} (.*)$/.exec(l));
+  const [last] = log;
+  if (last?.[1] !== commit || last[3] !== 'update by push') return null;
+  return { at: Number(last[2]) * 1000, before: log.slice(1).flatMap((l) => (l?.[3] === 'update by push' ? [Number(l[2]) * 1000] : [])) };
 }
 
 export async function has({ repoPath }: Repo, base: string, commit: string): Promise<boolean> {
@@ -78,9 +84,13 @@ export async function begunAt({ repoPath }: Repo, base: string, commit: string):
   return Math.min(...r.out.split(/\s+/).filter(Boolean).map(Number)) * 1000;
 }
 
-// Where each branch is checked out.
-export async function foldersOf({ repoPath }: Repo): Promise<Map<string, string>> {
+// Where each branch is checked out, and all folders of the repository.
+export interface Folders {
+  of: ReadonlyMap<string, string>;
+  all: readonly string[];
+}
+export async function foldersOf({ repoPath }: Repo): Promise<Folders> {
   const all = await listWorktrees(repoPath);
   if (!all.length) throw new NoAnswer(); // it always has one
-  return new Map(all.flatMap((w) => (w.branch ? [[w.branch, w.path]] : [])));
+  return { of: new Map(all.flatMap((w) => (w.branch ? [[w.branch, w.path]] : []))), all: [repoPath, ...all.map((w) => w.path)] };
 }

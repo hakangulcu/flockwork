@@ -21,7 +21,7 @@ While it writes, the files have hidden names that end in `.partial`. They get th
 The app takes out what it can know as a secret, and when it is not sure it takes out more:
 
 - what stands behind a name such as `password`, `pwd`, `passphrase`, `DB_PASS`, `token`, `api key`, `secret` or `şifre`, with `:` or `=`, in quotes, in JSON and in JSON inside a text, as a pair of `"name"` and `"value"`, in XML, and in the row or the column of a table;
-- values of environment variables: `NAME=value`, `export`, `set -x`, `docker run -e`, `"env": { … }` and `env:` in YAML. Only in the body of a script (a heredoc for `python3`, `node` and the like, or what stands behind `python -c`) a call or a list in the same form, as `s=open(p).read()`, stays, without what may be a secret in it;
+- values of environment variables: `NAME=value`, `export`, `set -x`, `docker run -e`, `"env": { … }` and `env:` in YAML;
 - passwords in commands (`curl -u`, `mysql -p`, `sshpass -p`, `docker login -p` and others), in addresses (`user:password@host`) and in `.netrc` lines;
 - `Cookie`, `Set-Cookie` and `Authorization` lines, private keys, webhook addresses of Slack and others;
 - keys with a known beginning (`sk-`, `ghp_`, `AKIA`, `whsec_`, `glpat-` and others), long strings of random letters and digits, and the values of the app's own environment that are named like a secret.
