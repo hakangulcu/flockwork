@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { SIDE, askingAt, isBare, isCut, isWhole, rests, rightOf, those, type Edge } from './edge';
+import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, those, type Edge } from './edge';
 import type { OnMap } from '../../../heard';
 import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
@@ -467,7 +467,7 @@ function toRead(m: Model, x: number, y: number): void {
   });
   turn(m);
   [m.byName, m.auto, m.chosen] = [null, false, true];
-  m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, m.VH - 92 - h)) - Y * k];
+  m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, low(m) - 92 - h)) - Y * k];
 }
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
   if (m.clock < m.turned) return; // the same pinch that brought him here
@@ -599,7 +599,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
   // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
   const least = high * k + (isCut(m) || sx + dx - w < m.top.right + 14 ? m.top.bottom + ROOF : 20);
-  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 92)) - sy);
+  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, low(m) - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
   m.chosen = rests(m);
@@ -625,7 +625,7 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
     return a >= lo - spare && b <= hi + spare ? was : clamp(was, lo + long / 2 - at, Math.max(lo + long / 2, hi - long / 2) - at);
   };
   const { k, tx, ty } = m;
-  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, m.VH - FOOT, 0)];
+  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
 // Goes to those that lie outside in that direction, at the size one looks at now: to the one of them who waits longest for him, and when
 // nobody there asks at most one window far.
@@ -642,7 +642,7 @@ export function slideTo(m: Model, edge: Edge): void {
   byHand(m);
   m.chosen = true;
   m.swift = 0.9;
-  if (edge === 'below') m.aim = [k, x, Math.max(to ? y : ty - page, VH - 120 - far((b) => b.y1, Math.max))];
+  if (edge === 'below') m.aim = [k, x, Math.max(to ? y : ty - page, low(m) - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, x, Math.min(to ? y : ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
   else if (edge === 'left') m.aim = [k, Math.min(to ? x : tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), y];
   else m.aim = [k, Math.max(to ? x : tx - VW * 0.7, right - 40 - far((b) => b.x1, Math.max)), y];

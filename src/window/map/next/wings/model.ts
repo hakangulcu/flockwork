@@ -188,6 +188,7 @@ export interface Chat {
   read: { x: number; y: number } | null; // where it stands in the size of reading, for the view by names
   inside: number; // 0: more than half of it lies outside a window that cuts the map, so that it is only counted
   shut: Shut | null; // how its card is closed at the lower edge of the window
+  begins: string[] | null; // by hand it goes on below that edge without its buttons: how its question begins
   opens: number | null; // where it begins when it is closed at the upper edge
   h?: number;
   kept: number; // the room its card had while it asked
@@ -392,6 +393,8 @@ export interface Model {
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left
   top: { right: number; bottom: number };
+  foot: number; // px of the map that the tools take where they stand in more than two rows
+  footAt: string; // and how he looked at the map then
   /* the list of the chat that is unfolded (rows.ts) */
   rows: number; // so many it may have; under 0: the counts on the cards have no room either
   told: ReadonlySet<Id> | null; // on which cards a count was looked at for its room; null: on all
@@ -442,7 +445,7 @@ export function newModel(v: Values, measure: Model['measure'], now: number): Mod
   return {
     shows: null, stands: null, fills: true,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, foot: 0, footAt: '', rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
   };
 }
 

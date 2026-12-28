@@ -2,7 +2,7 @@
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
 import { anew, byHand, forHim } from '../wings/camera';
-import { isCut, rests, roof } from '../wings/edge';
+import { isCut, low, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
 import { lift } from './places';
@@ -48,7 +48,7 @@ export function along(m: Model, at: Spot, wide: number): boolean {
 function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: number): Spot {
   const by = (lo: number, hi: number, from: number, to: number) => (hi - lo > to - from - 2 * EDGE ? 0 : lo < from + EDGE ? from + EDGE - lo : Math.min(0, to - EDGE - hi));
   const x = by(x0, x1, 0, wide);
-  return { x, y: by(y0, y1, roof(m, x0 + x), m.VH - TOOLS) };
+  return { x, y: by(y0, y1, roof(m, x0 + x), low(m) - TOOLS) };
 }
 
 // The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not.
@@ -86,7 +86,7 @@ function toGroup(m: Model, c: Chat, x: number, y: number, wide: number): Spot {
   const its = m.chats.filter((q) => g.all.includes(q.id));
   const [sx, sy] = [(v: number) => x + (v - c.X) * m.k, (v: number) => y + (v - c.Y) * m.k];
   const [top, end] = [sy(Math.min(...its.map((q) => q.Y - q.h! / 2), ...g.chats.map((q) => q.Y - q.U)) - m.head), sy(Math.max(...its.map((q) => q.Y + q.h! / 2)))];
-  if (end - top > m.VH - TOOLS - 2 * EDGE) return { x: 0, y: 0 };
+  if (end - top > low(m) - TOOLS - 2 * EDGE) return { x: 0, y: 0 };
   return into(m, sx(Math.min(...its.map((q) => q.X)) - half(m)), top, sx(Math.max(...its.map((q) => q.X)) + half(m)), end, wide);
 }
 // Each frame, after the layout. Until all stand in that order, or he looks elsewhere.

@@ -492,7 +492,7 @@ function letters(m: Model): Lettering {
   const talks = talkLines(m);
   const news = newsOf(m, talks);
   // Pressed Fit, or in a window of another size, or the side opened or shut: what stood outside may stand inside now.
-  const window = `${m.VW} ${m.VH} ${m.side}`;
+  const window = `${m.VW} ${m.VH} ${m.side} ${m.foot}`;
   const { looked } = known;
   // One came near enough to read: the lines go around fewer words from the next frame on (paths.ts).
   const [reads, came] = [m.near >= 0.5, known.came];

@@ -19,7 +19,7 @@ import { BUNCH, carry, dropped, frames, ground, howMany, lift, newGroup, outOfGr
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
-import { canAnswer, closes, isClear, outside, rests, seat, wordsOf } from './edge';
+import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
@@ -2198,6 +2198,53 @@ it('what is on its way to a chat that is only counted is not seen either: no dot
   };
   for (const c of m.roots) expect([c.id, goes({ order: c }) > 0]).toEqual([c.id, c.inside > 0.5]);
   expect(new Set(m.roots.map((c) => c.inside > 0.5)).size).toBe(2);
+});
+
+it('a third row of tools takes its height from the map: no question can be answered under it, a press brings who asks clear of it, and where the buttons go the question begins on the card', () => {
+  const seen = { open: 0, begins: 0, brought: 0 };
+  for (const hand of [false, true]) {
+    const m = crowded(crowd(25, { n19: 30 }), 1054, 739);
+    const c = m.byId.get('n19') as Chat;
+    c.inShort = 'Wants to run a command: Compare all of the eight tables with the ones that were exported yesterday';
+    expect([toolsAre(m, 66), m.foot, toolsAre(m, 100), m.foot]).toEqual([false, 0, true, 34]); // two rows have room
+    const end = m.VH - 34;
+    if (hand) byHand(m);
+    for (const { words } of places(m)) {
+      const [x0, y0] = [(c.x - half(m)) * m.k + m.tx + 20, (c.y + c.askY) * m.k + m.ty];
+      const y1 = y0 + c.askH * m.k;
+      if (x0 < 0 || x0 + 200 > m.VW) continue;
+      const ok = canAnswer(m, c, x0, y0, x0 + 200, y1, 0);
+      const said = words.filter((q) => q.s.startsWith('Wants to run'));
+      if (ok) expect([hand, y1 <= end - 92, said]).toEqual([hand, true, []]);
+      expect(words.filter((q) => q.y1 > end - 80 && q.y1 < m.VH && q.x0 > x0 - 5 && q.x1 < x0 + 2 * half(m) * m.k && q.s !== 'You').map((q) => q.s)).toEqual([]);
+      seen.open += Number(ok);
+      // By hand the card goes on under the tools, and its middle is not empty: with room for a line the question begins there.
+      if (hand && !ok && y0 > m.top.bottom + 60 && y0 + 40 < end - 92 && y1 > end - 92) (seen.begins++, expect([Math.round(y0), said.length]).toEqual([Math.round(y0), 1]));
+    }
+    m.ty = m.top.bottom + 20 - Math.max(...m.chats.map((q) => q.y + q.h! / 2)) * m.k; // all of them above
+    m.auto = false;
+    drawn(m);
+    slideTo(m, 'above');
+    m.alive = false;
+    for (let i = 0; i < 3; i++) (look(m), drawn(m));
+    const [, top, , low] = inWindow(m, c);
+    if (low - top < end - 88 - m.top.bottom - 22) (seen.brought++, expect([hand, isWhole(m, c), low <= end - 86]).toEqual([hand, true, true]));
+  }
+  expect([seen.open > 0, seen.begins > 0, seen.brought], JSON.stringify(seen)).toEqual([true, true, 2]);
+});
+
+it('the tools give their third row back only when he looks elsewhere: with less room a word goes, and with more it would come back, again and again', () => {
+  const m = crowded(crowd(25, { n19: 30 }), 1054, 739);
+  toolsAre(m, 100);
+  expect([toolsAre(m, 66), m.foot]).toEqual([false, 34]);
+  pan(m, 0, -40);
+  expect([toolsAre(m, 66), m.foot]).toEqual([true, 0]);
+});
+
+it('a second press at the same place soon after goes on in the direction of the first one, though another word came under the pointer; later, elsewhere or without one before it means what it says', () => {
+  const was = { edge: 'below', x: 900, y: 700, at: 1000 } as const;
+  const to = (x: number, y: number, at: number) => sameWay(was, { x, y, at });
+  expect([to(900, 700, 1080), to(904, 703, 2400), to(900, 700, 2600), to(910, 700, 1200), sameWay(null, was)]).toEqual(['below', 'below', null, null, null]);
 });
 
 it('the directions stand in one order, and what a press on one of them shows ends at the edge as at rest, until he drags or zooms', () => {

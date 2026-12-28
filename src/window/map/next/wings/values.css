@@ -32,7 +32,7 @@
 
 .wings{position:absolute;inset:0;overflow:hidden;background:var(--c-ground);color:var(--c-ink);font:var(--c-words)}
 .wings canvas{position:absolute;inset:0;outline:none;touch-action:none}
-.wings-top{position:absolute;left:32px;top:26px;z-index:3;max-width:560px;pointer-events:none}
+.wings-top{position:absolute;left:32px;top:26px;z-index:3;max-width:min(max(560px,40%),calc(100% - 64px - var(--covered,0px)));pointer-events:none}
 .wings-top h1{font:var(--c-top);letter-spacing:-.01em}
 .wings-top p{margin-top:3px;color:var(--c-ink2)}
 .wings-top p{overflow:clip;overflow-clip-margin:1px;display:flex;flex-wrap:wrap;column-gap:22px}
@@ -40,17 +40,17 @@
 .wings-top button{pointer-events:auto}
 /* who heard something, while the side with the answer is hidden */
 .wings-lit{display:flex;align-items:center;gap:2px;margin:4px 0 0 -10px}.wings-lit .c-link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* beside an open side they stand in what it leaves free (--covered: px), in two rows where one has no room */
+/* beside an open side they stand in what it leaves free (--covered: px), in more rows where one has no room */
 .wings-tools{position:absolute;right:calc(28px + var(--covered,0px));bottom:20px;z-index:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px;max-width:calc(100% - 56px - var(--covered,0px));color:var(--c-ink2)}
 .wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover{background:var(--c-hover,var(--c-line));color:var(--c-ink)}
-.wings-names{margin-left:14px}
+.wings-zoom{display:flex;gap:2px}.wings-names{margin-left:14px}
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */
 .wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}.wings-edge [data-is=asks]{color:var(--c-waits)}
 /* where a map ends that is cut or was moved: it fades out below the sentence and above the tools. Nothing under these two can be pressed */
 .wings-band{position:absolute;left:0;z-index:2;background:var(--c-ground);opacity:0;pointer-events:none;transition:opacity .2s}
 .wings-band[data-at=top]{top:0;width:calc(var(--head-right,0px) + 90px);height:calc(var(--head-low,0px) + 20px);mask-image:linear-gradient(90deg,#000 calc(100% - 80px),transparent),linear-gradient(#000 calc(100% - 18px),transparent);mask-composite:intersect}
 .wings[data-cut] .wings-band[data-at=top]{width:calc(100% + 90px)}
-.wings-band[data-at=foot]{right:0;bottom:0;height:92px;mask-image:linear-gradient(transparent,#000 26px)}
+.wings-band[data-at=foot]{right:0;bottom:0;height:calc(92px + var(--foot-more,0px));mask-image:linear-gradient(transparent,#000 26px)}
 .wings[data-free] .wings-band{opacity:1;pointer-events:auto}
 .wings[data-opens] .wings-band{transition:none}
 /* the buttons of a card that waits for him. They have no colour: blue is Gemini here */

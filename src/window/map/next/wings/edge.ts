@@ -16,6 +16,19 @@ const [BEGINS, ENDS] = [34, 100];
 const FADE = 26; // px over which the lower band begins
 export const SIDE = 6; // px at the left and the right where a card is closed
 const LAST = 20; // px between the left edge and him
+const TWO_ROWS = 66; // px: so much of the lower band the tools have
+
+// Where the map ends below. Two rows of tools stand in the lower band; a third one takes its height from the map.
+export const low = (m: Model): number => m.VH - m.foot;
+// high: of all rows of tools, in px. It gets less only when he looks elsewhere: with less room a word of theirs can go, and with more it
+// would come back, again and again. Says true when the map has another height.
+export function toolsAre(m: Model, high: number): boolean {
+  const foot = Math.max(0, high - TWO_ROWS);
+  const at = [m.VW, m.VH, m.side, m.k, m.tx, m.ty].join();
+  if (foot === m.foot || (foot < m.foot && at === m.footAt)) return false;
+  [m.foot, m.footAt] = [foot, at];
+  return true;
+}
 
 export const isCut = (m: Model): boolean => (m.byName ? m.byName.over : m.cut);
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m) || m.short;
@@ -31,16 +44,16 @@ function isShort(m: Model): boolean {
     if (c.vis < 0.5) return false;
     const [x, y, H, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
     if (x - H < -0.5 || x + H > rightOf(m) + 0.5) return true;
-    return !m.auto && (y + h > m.VH - SHUT + 0.5 || (y - h < m.top.bottom + OPENS - 0.5 && isTopped(m, c)));
+    return !m.auto && (y + h > low(m) - SHUT + 0.5 || (y - h < m.top.bottom + OPENS - 0.5 && isTopped(m, c)));
   });
 }
-const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
-export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < rightOf(m) && y > (isUnder(m, x) ? m.top.bottom : 0) && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
+const floor = (m: Model): number => (isLoose(m) ? low(m) - WORDS : Infinity);
+export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < rightOf(m) && y > (isUnder(m, x) ? m.top.bottom : 0) && y < (isLoose(m) ? low(m) - MIDDLE + FADE : m.VH); // a point, at least a little of it
 
 // Whether words that belong together stand there: y0 their upper edge, y1 the line they stand on.
 // card: they stand on it.
 export const stands = (m: Model, y0: number, y1: number, card: Chat | null = null): boolean =>
-  card && closes(m) ? y1 <= m.VH - ENDS && y0 >= (isTopped(m, card) ? m.top.bottom : -HIGHEST) + BEGINS : y1 <= floor(m) && (!isCut(m) || y0 >= m.top.bottom + FIRST);
+  card && closes(m) ? y1 <= low(m) - ENDS && y0 >= (isTopped(m, card) ? m.top.bottom : -HIGHEST) + BEGINS : y1 <= floor(m) && (!isCut(m) || y0 >= m.top.bottom + FIRST);
 
 export type Edge = 'above' | 'below' | 'left' | 'right';
 interface Body {
@@ -53,7 +66,7 @@ function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number): E
   if (!isLoose(m)) return null;
   const [mid, X, H] = [y * m.k + m.ty, x * m.k + m.tx, half(m) * m.k];
   const top = mid - (h / 2) * m.k;
-  if (mid > m.VH - MIDDLE || (closes(m) && top + last * m.k > m.VH - ENDS)) return 'below';
+  if (mid > low(m) - MIDDLE || (closes(m) && top + last * m.k > low(m) - ENDS)) return 'below';
   const head = (closes(m) ? isUnder(m, X - H) : isCut(m) || X - H < m.top.right + 16) ? m.top.bottom : -HIGHEST;
   if (mid < head + HIGHEST || (closes(m) && top + first * m.k < head + BEGINS)) return 'above';
   const over = closes(m) ? (one(m, 'card-pad') - 4) * m.k - H : 0;
@@ -65,7 +78,7 @@ function edgeOf(m: Model, c: Chat): Edge | null {
   if (!m.byName) return beyondEdge(m, { x: c.x, y: c.y, h }, 39 + 10 * m.Z, 39 + 24 * m.Z * Math.max(1, c.t?.name.length ?? 1));
   // One with only its name stands there whole or not at all.
   const [y, half1] = [c.y * m.k + m.ty, (h / 2) * m.k];
-  if (isLoose(m) && y + half1 > m.VH - SHUT) return 'below';
+  if (isLoose(m) && y + half1 > low(m) - SHUT) return 'below';
   if (isCut(m) && y - half1 < m.top.bottom + FIRST) return 'above';
   return beyondEdge(m, { x: c.x, y: c.y, h }, h / 2, h / 2);
 }
@@ -79,6 +92,7 @@ export function ends(m: Model): void {
     const out = (closes(m) || (!!m.byName && !m.hand.has(c.id))) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
     c.shut = out ? null : shutOf(m, c);
+    c.begins = out || c.shut ? null : beginOf(m, c);
     const y0 = out ? -Infinity : closed(m, c)[1];
     c.opens = y0 > c.y - (c.h ?? 0) / 2 + 0.5 ? y0 : null;
   }
@@ -87,9 +101,9 @@ export function ends(m: Model): void {
 // of what went wrong stands the beginning.
 function shutOf(m: Model, c: Chat): Shut | null {
   const top = c.y - (c.h ?? 0) / 2;
-  if (!closes(m) || m.byName || !c.t || (top + c.h!) * m.k + m.ty <= m.VH - SHUT) return null;
+  if (!closes(m) || m.byName || !c.t || (top + c.h!) * m.k + m.ty <= low(m) - SHUT) return null;
   const { Z } = m;
-  const has = (y: number) => y * m.k + m.ty <= m.VH - ENDS;
+  const has = (y: number) => y * m.k + m.ty <= low(m) - ENDS;
   const [size, room] = [one(m, 'type-words'), 2 * half(m) - 2 * one(m, 'card-pad')];
   const box = (c.folded ? c.askF : c.askH) > 0;
   const weight = c.folded || (c.asks === null && c.now.state !== 'crashed') ? 400 : 500;
@@ -100,8 +114,20 @@ function shutOf(m: Model, c: Chat): Shut | null {
   const from = top + 47 + (c.t.name.length * 24 + c.t.about.length * 20) * Z;
   const n = all.filter((_, i) => has(from + (i + 1) * 21 * Z)).length;
   if (n) end = from + n * 21 * Z;
-  const y1 = Math.min(end + 16 * Z, (m.VH - SHUT - m.ty) / m.k);
+  const y1 = Math.min(end + 16 * Z, (low(m) - SHUT - m.ty) / m.k);
   return { y1, enter: Math.min(c.y, y1 - 20 / m.k), about, say: n ? firstOf(m, all, n, size, weight, room) : [], weight };
+}
+// By hand a card goes on under the band. Its buttons are not there then, nor is the question over them: so it begins on the card, in as
+// many lines as have room.
+function beginOf(m: Model, c: Chat): string[] | null {
+  const high = c.folded ? c.askF : c.askH;
+  if (!high || !c.t || m.byName || !isLoose(m) || closes(m)) return null;
+  const [y, { Z }] = [(v: number) => (c.y + c.askY + v) * m.k + m.ty, m];
+  if (y(high) <= low(m) - MIDDLE) return null;
+  const [size, weight, room] = [one(m, 'type-words'), c.folded ? 400 : 500, 2 * half(m) - 2 * one(m, 'card-pad')];
+  const all = wrap(m, c.inShort || c.asks || '', size, weight, room, c.folded ? 2 : 5);
+  const n = all.filter((_, i) => (i + 1) * 21 * Z <= high && stands(m, y(0), y((i + 1) * 21 * Z - 14))).length; // askY is 14 below the last line
+  return n ? firstOf(m, all, n, size, weight, room) : null;
 }
 // What is drawn of a card, on the map.
 export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, y1: number] {
@@ -113,7 +139,7 @@ export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, 
   let y0 = Math.max(all[1], y(isTopped(m, c) ? m.top.bottom + OPENS : SIDE));
   // Its first row has no room there (paint.ts): the card opens above its name.
   if (y0 > all[1] && !stands(m, (all[1] + 22) * m.k + m.ty, (all[1] + 33) * m.k + m.ty, c)) y0 = Math.max(y0, all[1] + 39 - 6 * m.Z);
-  return [x0, y0, Math.max(x0, Math.min(all[2], x(rightOf(m) - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(m.VH - SHUT)))];
+  return [x0, y0, Math.max(x0, Math.min(all[2], x(rightOf(m) - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(low(m) - SHUT)))];
 }
 
 export const isWhole = (m: Model, c: Chat): boolean => {
@@ -142,6 +168,16 @@ export function outside(m: Model): Outside[] {
     return { edge, n, asks: asks.length, cut: asks.some((c) => c.cut) || undefined };
   });
 }
+// Where he pressed one of these words, and when. The words move when one of them goes, so another one comes under the pointer: a press at
+// the same place soon after goes on in the same direction. at: ms.
+export interface Pressed {
+  edge: Edge;
+  x: number;
+  y: number;
+  at: number;
+}
+const [AGAIN_MS, BESIDE] = [1500, 6];
+export const sameWay = (was: Pressed | null, now: Omit<Pressed, 'edge'>): Edge | null => (was && now.at - was.at < AGAIN_MS && Math.hypot(now.x - was.x, now.y - was.y) < BESIDE ? was.edge : null);
 // What the tools say of them. yellow: who waits for him; whole: what a screen reader hears. isNarrow: beside an open side little is free, and
 // the tools have to stay in two rows: no "chats", and when somebody asks in more than one direction, there only who asks.
 export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boolean): { edge: Edge; words: string; yellow: string; whole: string }[] {
@@ -174,7 +210,7 @@ export const roof = (m: Model, x0: number): number => (isLoose(m) && isUnder(m, 
 export const highest = (m: Model, x0: number): number => (isUnder(m, x0) ? m.top.bottom + OPENS : 8);
 // Whether all of a question stands where he can read and press it: not under a band, not beside the window, not under the open side.
 export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number, covered: number): boolean {
-  return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= m.VH - (isLoose(m) ? MIDDLE : 0);
+  return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= (isLoose(m) ? low(m) - MIDDLE : m.VH);
 }
 // The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
 // the box that has the question and the buttons.
@@ -199,7 +235,7 @@ export function seat(m: Model): Seat | null {
   const own: Seat = { x: m.him.x, y: m.him.y, on: null };
   const [X, Y] = [(v: number) => v * m.k + m.tx, (v: number) => v * m.k + m.ty];
   const cards = m.chats.filter((c) => c.inside > 0.5 && c.vis > 0.3).map((c) => closed(m, c));
-  const [hi, lo] = [m.top.bottom + BAND + R, m.VH - WORDS - R];
+  const [hi, lo] = [m.top.bottom + BAND + R, low(m) - WORDS - R];
   const free = (y: number, x = at) => y >= hi && y <= lo && !cards.some(([x0, y0, x1, y1]) => X(x0) < x + R + 10 && X(x1) > x - at && Y(y0) < y + R + 4 && Y(y1) > y - R - 4);
   if (X(own.x) >= at - 0.5 || !m.roots.length) {
     const y = Y(own.y);

@@ -7,7 +7,7 @@ import { usedAccount } from '../../../../shared/protocol';
 import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
+import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
@@ -583,7 +583,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const s of c.shut?.about ?? t.about) text(s, L, (yy += (c.builds ? 23 : 20) * Z), words, c.builds ? 500 : 400, c.builds ? C.ink : C.ink2, 'left', a);
     yy = y + 47 + (t.name.length * 24 + t.about.length * (c.builds ? 23 : 20)) * Z;
     c.askY = yy + t.say.length * 21 * Z + 14 - c.y;
-    const say = c.shut?.say ?? t.say;
+    const say = c.shut?.say ?? c.begins ?? t.say;
     unit(yy + 7 * Z, yy + say.length * 21 * Z);
     for (const s of say) text(s, L, (yy += 21 * Z), words, c.shut?.weight ?? (asks && !c.folded ? 500 : 400), c.shut && t.st.k === 'failed' ? C.failed : t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
     unit();
@@ -1041,7 +1041,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const whole = (x: number, y: number) => {
       const left = clamp(x, 8, Math.max(8, free - w - 8));
       const least = highest(m, left);
-      return [left, clamp(y, least, Math.max(least, m.VH - h - 60))] as const;
+      return [left, clamp(y, least, Math.max(least, low(m) - h - 60))] as const;
     };
     // The buttons of a card lie over all that is drawn here, so no place on such a card: at the other side, else above or below it.
     const under = ([x, y]: readonly [number, number]) => m.chats.find((c) => (c.folded ? c.askF : c.askH) && x < X(c.x + half(m)) && x + w > X(c.x - half(m)) && y < Y(c.y + c.h! / 2) && y + h > Y(c.y - c.h! / 2));
@@ -1091,7 +1091,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const w = Math.max(...name.map((t) => widthAt(m, t, 14, 500)), ...lines.map((t) => widthAt(m, t, 13))) + 28;
     const h = name.length * 19 + lines.length * 18 + 20;
     const ox = X(a.gx) + a.sg * 14 * k - a.sg * 14;
-    const [x, y] = [a.sg > 0 ? ox : ox - w, clamp(Y(a.gy) - 24, 8, Math.max(8, m.VH - h - 60))];
+    const [x, y] = [a.sg > 0 ? ox : ox - w, clamp(Y(a.gy) - 24, 8, Math.max(8, low(m) - h - 60))];
     tipCard(x, y, w, h);
     let yy = y + 10;
     g.fillStyle = C.ink;
