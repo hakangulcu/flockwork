@@ -30,6 +30,7 @@ export interface GeminiPresenceOptions {
   ownPids?: ReadonlySet<number>;
   look?: boolean; // answer from `known` while a session's files stay as they were
   ownUntil?: ReadonlyMap<string, number>;
+  copied?: ReadonlyMap<string, string>;
 }
 
 // What lsof said last, by lock file. One call costs about 0.15 s of CPU, the stats next to nothing.
@@ -49,6 +50,21 @@ function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionI
     path.join(convDir, `${sessionId}.db`),
     path.join(convDir, `${sessionId}.db-wal`),
   ];
+}
+
+// How the files of a session stand on disk now. The app keeps it of a copy that it made: as long as nobody wrote there or
+// opened it, the answer stays the same.
+export function geminiFilesSign(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string {
+  return [path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`), ...filesOf(account, realHome, sessionId)]
+    .map((f) => {
+      try {
+        const st = fs.statSync(f);
+        return `${st.size}:${st.mtimeMs}`;
+      } catch {
+        return '-';
+      }
+    })
+    .join(' ');
 }
 
 const isValidSessionId = (id: string): boolean =>
@@ -135,10 +151,12 @@ export async function geminiOpenElsewhereIds(
     const nowMs = (opts.now ?? Date.now)();
     const recentWriteMs = opts.recentWriteMs ?? GEMINI_RECENT_WRITE_MS;
     const recent = await Promise.all(
-      fallbackIds.map(async (sessionId) => ({
-        sessionId,
-        active: await hasRecentGeminiWrites(account, realHome, sessionId, nowMs, recentWriteMs, (opts.ownUntil?.get(sessionId) ?? -1_000) + 1_000),
-      })),
+      fallbackIds
+        .filter((sessionId) => !opts.copied?.has(sessionId) || opts.copied.get(sessionId) !== geminiFilesSign(account, realHome, sessionId))
+        .map(async (sessionId) => ({
+          sessionId,
+          active: await hasRecentGeminiWrites(account, realHome, sessionId, nowMs, recentWriteMs, (opts.ownUntil?.get(sessionId) ?? -1_000) + 1_000),
+        })),
     );
     for (const r of recent) if (r.active) open.add(r.sessionId);
   }

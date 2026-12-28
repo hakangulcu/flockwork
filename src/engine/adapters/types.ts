@@ -391,8 +391,9 @@ export interface Adapter {
   listExisting(account: Account): Promise<ExistingChat[]>;
   // Fast check of which of `sessionIds` are currently open outside the app (no full session scan). `look`: one of the
   // regular looks, which may answer from what it knows as long as nothing changed on disk; else it is asked anew.
-  // ownUntil: when the app itself last wrote a session (ms).
-  openElsewhereIds?(account: Account, sessionIds: readonly string[], opts?: { look?: boolean; ownUntil?: ReadonlyMap<string, number> }): Promise<ReadonlySet<string>>;
+  // ownUntil: when the app itself last wrote a session (ms). copied: how the files of one stood when the app had copied it
+  // there; while they stand so, nobody else wrote them.
+  openElsewhereIds?(account: Account, sessionIds: readonly string[], opts?: { look?: boolean; ownUntil?: ReadonlyMap<string, number>; copied?: ReadonlyMap<string, string> }): Promise<ReadonlySet<string>>;
   // What this provider's CLIs outside the app have open now, on any of these accounts. Asked at every look: read only, and
   // cheap while nothing changes. Throws when it cannot tell. asked: which of those nobody sits at are worth asking for,
   // where that costs something; without it, none.

@@ -574,13 +574,17 @@ export class OutsideFollower {
     if (!adapter.openElsewhereIds) return new Set((await adapter.listExisting(account)).filter((e) => e.openElsewhere).map((e) => e.sessionId));
     // What the app's own CLI wrote, while it runs and before it ended, is no sign of an outside one.
     const ownUntil = new Map<string, number>();
+    const copied = new Map<string, string>();
     for (const c of chats) {
       if (!starting && this.deps.ownCli(c.id) !== 'none') this.ownRan.set(c.id, Date.now());
       const floor = floorOf(this.deps.store, c.id);
       const until = Math.max(floor ? Date.parse(floor) : 0, this.ownRan.get(c.id) ?? 0);
-      if (until) ownUntil.set(c.sessionId!, until);
+      // Nor is the copy that a move made. What its CLI wrote before that, it wrote on the other account.
+      const copy = account.provider === 'gemini' ? this.deps.store.handoff(c.id)?.geminiCopy?.copied : undefined;
+      if (copy) copied.set(c.sessionId!, copy.files);
+      if (until > (copy?.at ?? 0)) ownUntil.set(c.sessionId!, until);
     }
-    return adapter.openElsewhereIds(account, chats.map((c) => c.sessionId!), { look, ownUntil });
+    return adapter.openElsewhereIds(account, chats.map((c) => c.sessionId!), { look, ownUntil, copied });
   }
 
   private settle(chat: Chat, open: boolean, starting: boolean): Promise<void> {

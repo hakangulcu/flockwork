@@ -130,6 +130,7 @@ import {
   undoGeminiPlan,
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
+import { geminiFilesSign } from './adapters/gemini-presence.js';
 import { EFFORTS, hasAllOf, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
@@ -5115,6 +5116,7 @@ export class Engine {
                 sourceDbPath: plan.sourceDbPath,
                 copiedDbPath: plan.copiedDbPath,
                 copiedBrainPath: plan.copiedBrainPath,
+                copied: { files: geminiFilesSign(freshTo, this.home, plan.sessionId), at: Date.now() },
                 ...(plan.aside.length ? { aside: plan.aside } : {}),
                 fallbackBrief: buildFallbackBrief().brief,
                 briefSource,
