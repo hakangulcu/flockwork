@@ -18,8 +18,8 @@ import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
-import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf } from './edge';
+import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf, type Pressed } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
@@ -2410,6 +2410,20 @@ it('a second press at the same place soon after goes on in the direction of the 
   const was = { edge: 'below', x: 900, y: 700, at: 1000 } as const;
   const to = (x: number, y: number, at: number) => sameWay(was, { x, y, at });
   expect([to(900, 700, 1080), to(904, 703, 2400), to(900, 700, 2600), to(910, 700, 1200), sameWay(null, was)]).toEqual(['below', 'below', null, null, null]);
+});
+
+it('presses that go on where nothing more is to be seen end that direction: he gets the word that came under the pointer, however fast he presses', () => {
+  for (const beat of [600, 1000, 1450]) {
+    const m = Object.assign(crowded(crowd(25, { n0: 30 }), 1440, 900), { alive: true, dt: 1 / 60 });
+    slideTo(m, 'below');
+    let was: Pressed | null = { edge: 'below', x: 700, y: 860, at: 0 };
+    let at = 0;
+    while (was && at < 15_000) {
+      for (let i = 0; i < beat / (1000 / 60); i++) (layout(m), look(m), drawnAs(m));
+      was = slideAgain(m, was, { x: 700, y: 860, at: (at += beat) });
+    }
+    expect([beat, outside(m).map((o) => o.edge), at > 1500, at < 6000]).toEqual([beat, ['above'], true, true]);
+  }
 });
 
 it('the directions stand in one order, and what a press on one of them shows ends at the edge as at rest, until he drags or zooms', () => {

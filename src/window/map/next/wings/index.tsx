@@ -22,7 +22,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
@@ -775,11 +775,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         ref={foot}
         className="wings-tools"
         onClickCapture={(e) => {
-          const edge = e.detail ? sameWay(slid.current, pressOf(e)) : null; // 0: by keyboard
-          slid.current = edge && { edge, ...pressOf(e) };
-          if (!edge) return;
+          slid.current = e.detail ? slideAgain(model.current!, slid.current, pressOf(e)) : null; // 0: by keyboard
+          if (!slid.current) return;
           e.stopPropagation();
-          tools.slide(edge);
+          wake();
         }}
       >
         {wordsOf(edges, !!heard, isNarrow).map(({ edge, words, yellow, whole }) => (

@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, those, type Edge } from './edge';
+import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
 import { calm, clamp, level, mix, one, viewOf, wide, type Agent, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
@@ -654,10 +654,10 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
   return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
 // Goes to those that lie outside in that direction, at the size one looks at now: to the one of them who waits longest for him, and when
-// nobody there asks at most one window far.
-export function slideTo(m: Model, edge: Edge): void {
+// nobody there asks at most one window far. Says whether the map goes anywhere for it.
+export function slideTo(m: Model, edge: Edge): boolean {
   const its = those(m, edge);
-  if (!its.length) return;
+  if (!its.length) return false;
   const { k, tx, ty, VW, VH } = m;
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
@@ -672,4 +672,12 @@ export function slideTo(m: Model, edge: Edge): void {
   else if (edge === 'above') m.aim = [k, x, Math.min(to ? y : ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
   else if (edge === 'left') m.aim = [k, Math.min(to ? x : tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), y];
   else m.aim = [k, Math.max(to ? x : tx - VW * 0.7, right - 40 - far((b) => b.x1, Math.max)), y];
+  return Math.hypot(m.aim[1] - tx, m.aim[2] - ty) >= 1;
+}
+// A press at the same place soon after one on a word below the map goes on in its direction (sameWay). Says what the next press is measured
+// by; null: this one means what it says. One that moved nothing does not begin the time again, or he would press without end.
+export function slideAgain(m: Model, was: Pressed | null, now: Omit<Pressed, 'edge'>): Pressed | null {
+  const edge = sameWay(was, now);
+  if (!edge) return null;
+  return slideTo(m, edge) ? { edge, ...now } : was;
 }
