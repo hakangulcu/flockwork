@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { isBare, isCut, isWhole, rests, those, type Edge } from './edge';
+import { SIDE, askingAt, isBare, isCut, isWhole, rests, rightOf, those, type Edge } from './edge';
 import type { OnMap } from '../../../heard';
 import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
@@ -616,18 +616,34 @@ export function unreveal(m: Model): void {
   m.aim = auto ? null : look;
 }
 
-// Goes to those that lie outside in that direction, at the size one looks at now, and at most one window far.
+// Where the map lies at the size one looks at now when that card stands in the middle of what is free, or begins there when it is
+// larger. That is the way he goes: the other way the map moves only when the card would not be whole.
+function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] {
+  const to = (goes: boolean, was: number, at: number, long: number, lo: number, hi: number, spare: number): number => {
+    if (goes) return lo + Math.max(long, hi - lo) / 2 - at;
+    const [a, b] = [at + was - long / 2, at + was + long / 2];
+    return a >= lo - spare && b <= hi + spare ? was : clamp(was, lo + long / 2 - at, Math.max(lo + long / 2, hi - long / 2) - at);
+  };
+  const { k, tx, ty } = m;
+  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, m.VH - FOOT, 0)];
+}
+// Goes to those that lie outside in that direction, at the size one looks at now: to the one of them who waits longest for him, and when
+// nobody there asks at most one window far.
 export function slideTo(m: Model, edge: Edge): void {
   const its = those(m, edge);
   if (!its.length) return;
   const { k, tx, ty, VW, VH } = m;
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
+  const [asks] = askingAt(m, edge);
+  const to = asks && toCard(m, asks, edge === 'left' || edge === 'right');
+  const [x, y] = to ?? [tx, ty];
+  const right = asks ? rightOf(m) : VW; // who asks does not go under the open side
   byHand(m);
   m.chosen = true;
   m.swift = 0.9;
-  if (edge === 'below') m.aim = [k, tx, Math.max(ty - page, VH - 120 - far((b) => b.y1, Math.max))];
-  else if (edge === 'above') m.aim = [k, tx, Math.min(ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
-  else if (edge === 'left') m.aim = [k, Math.min(tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), ty];
-  else m.aim = [k, Math.max(tx - VW * 0.7, VW - 40 - far((b) => b.x1, Math.max)), ty];
+  if (edge === 'below') m.aim = [k, x, Math.max(to ? y : ty - page, VH - 120 - far((b) => b.y1, Math.max))];
+  else if (edge === 'above') m.aim = [k, x, Math.min(to ? y : ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
+  else if (edge === 'left') m.aim = [k, Math.min(to ? x : tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), y];
+  else m.aim = [k, Math.max(to ? x : tx - VW * 0.7, right - 40 - far((b) => b.x1, Math.max)), y];
 }

@@ -16,7 +16,7 @@ import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, with
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
-import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
+import { canAnswer, closes, isClear, outside, rests, seat, wordsOf } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
@@ -2152,6 +2152,49 @@ it('the directions stand in one order, and what a press on one of them shows end
         expect(m.chats.every((c) => c.inside === 1 && !c.shut)).toBe(true);
       }
   expect([views > 40, answers > 0, cards > 100]).toEqual([true, true, true]);
+});
+
+it('a direction says how many ask him there, and a press on it brings the one who waits longest into sight, whole; where nobody asks it goes one window far', () => {
+  for (const [w, h] of [[1440, 900], [2324, 1189], [1054, 739]] as const) {
+    // It opens on n45, far below, and he goes up to the first ones; n20 stands nearer to them and asks since later.
+    const m = crowded(crowd(60, { n45: 30, n20: 9 }), w, h);
+    const to = (edge: ReturnType<typeof outside>[number]['edge']) => {
+      slideTo(m, edge);
+      const { aim } = m;
+      m.alive = false;
+      for (let i = 0; i < 3; i++) (look(m), drawn(m));
+      return aim;
+    };
+    const asks = () => Object.fromEntries(outside(m).map((o) => [o.edge, o.asks]));
+    for (let i = 0; i < 20 && outside(m).some((o) => o.edge === 'above'); i++) {
+      const [k, tx, ty] = [m.k, m.tx, m.ty];
+      const [free, end] = [!asks().above, m.top.bottom + 30 - Math.min(...m.chats.map((c) => c.y - c.h! / 2)) * k];
+      const aim = to('above');
+      if (free) expect(aim).toEqual([k, tx, expect.closeTo(Math.min(ty + h - 220, end), 3)]);
+    }
+    expect([w, asks().below, Object.values(asks()).reduce((a, b) => a + b, 0)]).toEqual([w, 2, 2]);
+    const { k } = m;
+    to('below');
+    const c = m.byId.get('n45') as Chat;
+    expect([w, m.k, isWhole(m, c), asks()]).toEqual([w, k, true, expect.objectContaining({ above: 1 })]);
+    expect(Object.values(asks()).reduce((a, b) => a + b, 0)).toBe(1);
+    to('above');
+    expect([w, isWhole(m, m.byId.get('n20') as Chat)]).toEqual([w, true]);
+  }
+  // Beside an open side with little room, when somebody asks in more than one direction: there only who asks, but a screen reader hears all.
+  const said = wordsOf([{ edge: 'above', n: 11, asks: 1 }, { edge: 'right', n: 2, asks: 0 }, { edge: 'below', n: 12, asks: 2 }], false, true);
+  expect(said.map((o) => [o.words + o.yellow, o.whole])).toEqual([['1 asks you above', '11 chats above, 1 asks you'], ['2 to the right', '2 chats to the right'], ['2 ask you below', '12 chats below, 2 ask you']]);
+  // Sideways, beside an open side: it comes out from under it, and the map moves neither up nor down.
+  const m = crowded(crowd(60, { n5: 30 }), 1440, 900);
+  m.side = 500;
+  drawn(m);
+  const { ty } = m;
+  const c = m.byId.get('n5') as Chat;
+  expect(outside(m).filter((o) => o.asks)).toEqual([{ edge: 'right', n: expect.any(Number), asks: 1 }]);
+  slideTo(m, 'right');
+  m.alive = false;
+  for (let i = 0; i < 3; i++) (look(m), drawn(m));
+  expect([m.ty, isWhole(m, c), inWindow(m, c)[2] <= 940]).toEqual([ty, true, true]);
 });
 
 it('the map ends as at rest with a chat open at the side and after he answered one, until he drags or zooms', () => {

@@ -24,7 +24,7 @@ import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
 import { byHand, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
-import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
+import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, wordsOf, type Edge, type Outside } from './edge';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from './model';
@@ -156,7 +156,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
   const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
-  const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
+  const [edges, setEdges] = useState<Outside[]>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
   const covered = useRef(0);
@@ -687,6 +687,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const m = model.current;
   // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
   const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
+  const isNarrow = !!m && sideWidth > 0 && m.VW - sideWidth >= 100 && m.VW - sideWidth < 400;
   const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No question is open"
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
@@ -752,9 +753,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         )}
       </div>
       <div className="wings-tools">
-        {edges.map(({ edge, n }) => (
-          <button key={edge} className="wings-edge" data-edge={edge} onClick={() => tools.slide(edge)}>
-            {heard ? `${n} of them` : plural(n, 'chat')} {edge === 'left' || edge === 'right' ? `to the ${edge}` : edge}
+        {wordsOf(edges, !!heard, isNarrow).map(({ edge, words, yellow, whole }) => (
+          <button key={edge} className="wings-edge" data-edge={edge} aria-label={whole} onClick={() => tools.slide(edge)}>
+            {words}
+            {yellow && <span data-is="asks">{yellow}</span>}
           </button>
         ))}
         {moreTools}
