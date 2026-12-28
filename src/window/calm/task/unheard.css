@@ -1,7 +1,6 @@
 /* what an agent warned of and the user may not have heard: the lines in the end and the section (Unheard.tsx) */
 .t-un{max-width:100%}
 .t-tests.t-un>span{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
-.t-tests.t-un[data-one]>span{display:block;white-space:nowrap;text-overflow:ellipsis}
 .t-tests.t-un:hover>span{text-decoration-color:currentColor}
 .t-un b,.t-unheard b{font-weight:500}
 .t-where .t-un-by{padding-left:21px;text-wrap:pretty}

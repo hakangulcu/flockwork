@@ -96,3 +96,6 @@
 [data-narrow]{padding:26px 32px 40px;gap:24px}
 [data-narrow]>.hn-lines,[data-narrow]>.hn-you,[data-narrow]>.hn-order{display:none}
 [data-narrow]>.hn-head{position:static}[data-narrow]>section{width:100%;padding-top:0!important}[data-narrow] .hn-card{width:100%}
+
+/* what nobody told him about a pushed branch (ToldList.tsx) */
+.hn-told>.t-mark{flex:none;margin-top:4.5px;color:var(--c-ink2)}.hn-told b{font-weight:500;color:var(--c-ink)}

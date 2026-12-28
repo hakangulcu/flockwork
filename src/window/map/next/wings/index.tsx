@@ -27,13 +27,13 @@ import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
-import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from './model';
+import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model, type Told } from './model';
 import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
 import { recountRows } from './rows';
 import { font, forget } from './text';
-import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
 import { ToSwitches } from '../../../switches/ways';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
@@ -63,6 +63,7 @@ export interface WingsProps {
   more?: ReactNode; // more words under the head
   wantsInShort?(chat: Id): string; // the same in few words, for a card at the edge of the window that has no room for the buttons
   wants?(chat: Id, folded: boolean): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing. folded: only what it asks, without a button
+  told?(chat: Id): Told | null; // what nobody told him about a branch that this chat pushed, while nothing else waits on its card
   children?: ReactNode;
 }
 export interface WingsHandle {
@@ -107,6 +108,7 @@ function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
 function idOf(t: Thing | null): string | null {
   if (!t) return null;
   if (t.kind === 'chat') return t.id;
+  if (t.kind === 'told') return t.chatId; // it stands on the card of that chat
   if (t.kind === 'heard') return null;
   if (t.kind === 'agent') return t.agentId;
   if (t.kind === 'talk') return t.a < t.b ? `${t.a}|${t.b}` : `${t.b}|${t.a}`;
@@ -123,6 +125,8 @@ function thingOf(m: Model, id: string): Thing | null {
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id.startsWith('you|')) return { kind: 'chat', id: id.slice(4) }; // the line of his order
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
+  const tells = id.startsWith(TOLD) ? m.byId.get(id.slice(TOLD.length)) : undefined;
+  if (tells) return tells.is === 'chat' && tells.told ? { kind: 'told', chatId: tells.id, look: tells.told.look } : null;
   const c = m.byId.get(id.replace(/^done:/, ''));
   return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: overWords(m, c).join(', '), agentIds: overIds(c) } : null;
 }
@@ -143,7 +147,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -442,7 +446,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   }, []);
   const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
     if (id.startsWith(BUNCH)) return call.current.onGroup?.(id.slice(BUNCH.length), { x, y }, from);
-    const t = thingOf(model.current!, id);
+    const t = thingOf(model.current!, id.replace(TOLD, '')); // these lines have the menu of their card
     if (t) call.current.onMenu?.(t, { x, y }, from);
   }, []);
   const blank = useCallback(() => call.current.onBlank(), []);
@@ -525,10 +529,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [x, y] = ground({ clientX: drag.x, clientY: drag.y });
       carry(m, m.held, { x: x - drag.gx, y: y - drag.gy }, { x, y });
     };
-    // whole: the card, also where its count of those that finished is pressed for itself.
+    // whole: the card, also where its count of those that finished, or what nobody told him, is pressed for itself.
     const pick = (e: MouseEvent, whole = false): string | null => {
       const [x, y] = ground(e);
-      return m.hits.findLast(([id, hx, hy, w, h]) => !(whole && id.startsWith('done:')) && x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
+      return m.hits.findLast(([id, hx, hy, w, h]) => !(whole && (id.startsWith('done:') || id.startsWith(TOLD))) && x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
     };
     // Near the edge of the window the map goes along, for as long as he holds it there.
     run.current.along = () => {
@@ -712,6 +716,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
   if (m) buttonsOn(m, new Map(asking.map(([c, x]) => [c.id, (isValidElement(x) && x.key) || ''])));
+  if (m) for (const c of m.chats) c.told = told?.(c.id) ?? null;
+  const tells = m?.chats.flatMap((c) => (c.told ? [`${c.id} ${c.told.look} ${c.told.text}`] : [])).join('\n');
+  useLayoutEffect(wake, [tells, wake]);
   useLayoutEffect(() => (m ? drawAtOnce() : undefined)); // the first render knows no chats yet
   return (
     <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>

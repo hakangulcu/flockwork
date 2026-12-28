@@ -1,5 +1,6 @@
 // Read-only views over the engine state that the window draws from.
 import type {
+  BranchLook,
   Account,
   AccountLimits,
   AppState,
@@ -624,6 +625,10 @@ export class Model {
   }
   task(id: Id | null | undefined): Task | undefined {
     return id ? this.app.tasks.find((t) => t.id === id) : undefined;
+  }
+  // What was found about a pushed branch: of AppState.branchLooks.
+  look(id: Id): BranchLook | undefined {
+    return this.app.branchLooks?.find((l) => l.id === id);
   }
   project(id: Id | null | undefined): Project | undefined {
     return id ? this.app.projects.find((p) => p.id === id) : undefined;

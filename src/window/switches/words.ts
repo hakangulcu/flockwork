@@ -17,7 +17,7 @@ export interface Facts {
   comments(id: Id): number; // his, that are not sent
   unheard(id: Id): number; // what an agent of it warned of and he may not have heard: the words stand in the task
   tests(id: Id): 'reading' | 'read' | 'unknown'; // whether `failed` is known
-  compared(id: Id): string; // that its reports were not compared with what he was told, in the words of the end of the task. '': they were
+  compared(id: Id): string; // that its reports were not compared with what he was told, in words. '': they were
 }
 
 // One of two is never ready, whatever git says of it: he keeps one first.

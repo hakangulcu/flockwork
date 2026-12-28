@@ -19,6 +19,7 @@ import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
 import { lineIn } from './places';
 import type { Thing } from './thing';
+import { ToldLine } from './ToldSide';
 import { UNTURNED, turnOf } from './turn';
 
 type Face = 'chat' | 'terminal';
@@ -147,7 +148,12 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           <IconButton icon="full" aria-pressed={s.whole} label={s.whole ? 'Beside the page' : 'Whole window'} title={s.whole ? 'Beside the page (Esc)' : 'Whole window'} onClick={() => (openedByHim(c.id), s.onWhole(!s.whole))} />
         </>
       }
-      about={<Words words={aroundOf(model, c)} onGo={s.onGo} />}
+      about={
+        <>
+          <Words words={aroundOf(model, c)} onGo={s.onGo} />
+          <ToldLine s={s} c={c} />
+        </>
+      }
       below={screen && !both && <Faces face={face} onTurn={turn} />}
     >
       <div className="s-chat cp" ref={box} data-both={both || undefined} style={both ? ({ '--term': `${s.width}px` } as React.CSSProperties) : undefined}>

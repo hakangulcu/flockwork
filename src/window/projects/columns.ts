@@ -81,11 +81,12 @@ export interface Rest {
   name: string;
   about: string; // '' or which answer it builds
   vendor: Provider | null;
-  text: string; // what came out, in its words; '' when it said nothing that tells it
+  text: string; // what came out, in its words, or what failed; '' when it said nothing that tells it
+  failed: boolean; // the text says so: a command of it, or the chat itself
   fresh: boolean; // he has not looked at it yet
   at: IsoTime;
   ready: string; // '' or "Ready to merge"
-  sign: Shape; // that of the list of chats
+  sign: Shape; // that of the list of chats, and of the tab when a command failed
   word: string; // '' or how it ended when it did not finish: "Stopped", "Cut off", "Failed"
 }
 export interface Column {
@@ -349,16 +350,19 @@ const restedAt = (c: Chat): IsoTime => haltedAt(c) || [c.words?.said?.at, c.last
 function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   const says = saysOf(model, c);
   const { sign, short } = listWords(model, c);
+  // As in the tab: not of one that was stopped, and what was merged is settled. Not connected, nobody knows.
+  const failed = says?.kind === 'failed' && !model.offline && (sign === 'crashed' || (sign !== 'paused' && !model.task(c.taskId)?.merged));
   return {
     id: c.id,
     name: nameOf(model, c),
     about: buildsIn(model, c),
     vendor: model.accountOf(c).provider,
-    text: says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? (says.asks ? lineOf(says) : says.text) : '', // from the middle of its work, before his last order, or only that it is ready: no result
+    text: failed ? says.text : says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? (says.asks ? lineOf(says) : says.text) : '', // from the middle of its work, before his last order, or only that it is ready: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
     at: restedAt(c),
     ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
-    sign,
+    failed,
+    sign: failed && sign !== 'crashed' ? 'problem' : sign,
     word: ['crashed', 'paused'].includes(sign) ? short : '',
   };
 }

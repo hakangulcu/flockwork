@@ -149,7 +149,7 @@ function Now({ model, c, run, own, waits, onWrite }: { model: Model; c: Chat; ru
       )}
       {c.shell && !model.offline && <EndCommand c={c} run={run} />}
       {stop && !model.offline && (
-        <RequestButton requestKey={`${c.id}:stop`} small kind={stop.urgent ? 'danger' : 'text'} title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+        <RequestButton requestKey={`${c.id}:stop`} small title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
           Stop
         </RequestButton>
       )}

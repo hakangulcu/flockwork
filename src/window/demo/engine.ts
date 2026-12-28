@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, FinishResult, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchFinding, BranchList, Chat, EngineEvent, ExistingChat, FinishResult, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { wordsKey } from '../../shared/pull-words';
@@ -536,6 +536,12 @@ export class DemoEngine implements Connection {
       case 'unheard_known': {
         const t = this.app.tasks.find((k) => k.id === body.taskId)!;
         this.emit({ type: 'task', task: doneWith(t, (f) => (f.id !== body.finding ? f.did : body.on ? { what: 'known', at: new Date().toISOString() } : undefined)) });
+        return null;
+      }
+      case 'branch_look_known': {
+        const at = new Date().toISOString();
+        const list = (this.app.branchLooks ?? []).map((l) => (l.id !== body.look ? l : { ...l, findings: l.findings.map(({ did, ...f }) => (f.id !== body.finding ? { ...f, ...(did ? { did } : {}) } : { ...f, ...(body.on ? { did: { what: 'known' as const, at } } : {}) }) as BranchFinding) }));
+        this.emit({ type: 'branch_looks', list });
         return null;
       }
       case 'unheard_open': {

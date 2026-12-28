@@ -1,7 +1,7 @@
 // The new Home: him at the left, on lines from him his chats of all projects, and at the right what came out. Who waits for him
 // first stands open in the middle, with the whole question and its buttons. A press opens a thing at the right (App shows it)
 // and the page keeps its places. brought.ts works out what there is; here it is placed and drawn.
-import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { Trust } from '../components/Trust';
@@ -20,12 +20,13 @@ import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { MostReady } from '../switches/ways';
 import { useDraft } from '../state/drafts';
-import { OPENED, openedOnHome, openTerminal } from '../state/opened';
+import { OPENED, onLookOpened, openedLooks, openedOnHome, openTerminal } from '../state/opened';
 import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { type Answer, answered, answersHere, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, type Look, type LookedAt, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, sinceOf, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
+import { TOLD, ToldList, type ToldRow, toldRows, useStill } from './ToldList';
 import { LET_GO_ON } from '../night';
 import { BothDoing, type BothDoes } from '../both/acts';
 import { MAKING } from '../both/words';
@@ -180,6 +181,13 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const touched = useRef(false);
   const was = useRef<HomeNow | null>(null);
   const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set([...(places?.keys ?? []), ...looked.keys()])), since, before))), [model, merges, seen, since, before, places, looked]);
+
+  const openedOnes = useSyncExternalStore(onLookOpened, openedLooks, openedLooks);
+  const openLook = opened?.kind === 'told' ? opened.look : null;
+  const toldWas = useRef<ToldRow[]>([]);
+  const toldNow = useMemo(() => (toldWas.current = share(toldWas.current, toldRows(model, openedOnes, openLook))), [model, openedOnes, openLook]);
+  const [onList, setOnList] = useState(false); // he points at what stands beside the cards: nothing there moves for one that comes or goes
+  const told = useStill(toldNow, onList);
 
   /* the places */
   const turn = inTurn(home.pieces, open).slice(0, MOST);
@@ -459,9 +467,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               )}
             </section>
           )}
-          {!empty && (
-            <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: list, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} ended={home.ended} noticed={home.noticed} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length - beside.limit.length - beside.silent.length)} any={any} does={does} />
+          {(!empty || told.length > 0) && (
+            <section className="hn-right" aria-label="Results" onMouseMove={() => setOnList(true)} onMouseLeave={() => setOnList(false)} style={room.narrow ? undefined : { width: list, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
+              <Right beside={beside} ended={home.ended} told={told} noticed={home.noticed} was={kept} keep={keep} most={Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length - beside.limit.length - beside.silent.length} any={any} does={does} />
               {chooses && (
                 <p className="hn-setup" data-item="setup">
                   <SetUp does={does} />
@@ -906,7 +914,7 @@ function Line({ item, mark, text, whole = text, small, at, time, bold, failed, l
   );
 }
 
-const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any, does }: { beside: Beside; ended: readonly Ended[]; noticed: readonly Noticed[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
+const Right = memo(function Right({ beside, ended, told, noticed, was, keep, most: room, any, does }: { beside: Beside; ended: readonly Ended[]; told: readonly ToldRow[]; noticed: readonly Noticed[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const [allNoticed, setAllNoticed] = useState(false);
@@ -916,7 +924,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
   useLayoutEffect(() => {
     if (now.keys.length) keep(now);
   });
-  const shown = all ? rows : rows.slice(0, most);
+  const shown = all ? rows : rows.slice(0, Math.max(3, room - Math.min(told.length, TOLD)));
   const small = (p: Piece) => [p.name, p.project.name].filter(Boolean).join(' · ');
   return (
     <>
@@ -931,6 +939,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
         </>
       )}
       <EndedList list={ended} now={does.now} lit={does.opened?.kind === 'chat' ? does.opened.id : null} onOpen={(id) => does.open({ kind: 'chat', id })} onSeen={does.seen} />
+      <ToldList rows={told} now={does.now} lit={does.opened?.kind === 'told' ? does.opened.look : null} onOpen={(x) => does.open({ kind: 'told', chatId: x.chatId, look: x.id })} />
       {noticed.length > 0 && (
         <>
           <h2>Noticed</h2>
@@ -947,7 +956,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
         </>
       )}
       {(rows.length > 0 || older > 0) && (
-        <div data-big={(!any && !ended.length && !noticed.length) || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
+        <div data-big={(!any && !ended.length && !told.length && !noticed.length) || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
           <h2>
             {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
           </h2>

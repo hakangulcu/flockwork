@@ -1,12 +1,12 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept, first or told): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
-import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
+import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first', 'told'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -125,6 +125,54 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
           { id: 'l3', what: 'agents', chatIds: ['n-code'], projectId: 'p-shop', count: 230, asks: 1, at: ago(100) },
         ],
       },
+    });
+  }
+
+  // Two chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. One chat of the app waits for his Allow.
+  if (day === 'told') {
+    const his = 'Put the autumn prices into the shop, and compare every price with the new list.';
+    const wrote = '**Your call:** three articles are not in the new list. I kept their old price. A price under 3 cents still becomes 0, as before.';
+    const line = 'head -20 prices.csv | node scripts/compare.mjs --with autumn-list.csv';
+    const agents = [agent('a-imp', 'Implementer', done(26, wrote)), agent('a-check', 'Price checker', { kind: 'explore', ...done(22, 'The prices that I compared are the same as in the list.') })];
+    chat('o-autumn', 'Autumn prices', { found: 'claude_app', closedAt: null, lookedAt: ago(4), agents }, [
+      you(64, his),
+      [26, { type: 'subagent', callId: 'a-imp', status: 'done', description: 'Implementer', text: wrote }],
+      [24, { type: 'tool_call', callId: 'compare', name: 'Bash', input: { command: line }, subagentOf: 'a-check' }],
+      [24, { type: 'tool_result', callId: 'compare', ok: true, text: '20 prices, all the same' }],
+      says(20, 'All 214 prices were compared with the new list, and the tests pass. You can merge it.'),
+      end(20),
+    ]);
+    chat('o-greet', 'Shorter greetings', { projectId: 'p-bot', accountId: 'acc-personal', found: 'terminal', closedAt: null, lookedAt: ago(100) }, [you(190, 'Make the greetings of the bot shorter.'), says(120, 'Not tried on a phone: I only read the texts.'), says(118, 'All six greetings are shorter now. The tests pass.'), end(118)]);
+    chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The implementer writes the page, then I read it.')]);
+    chat('h-pdf-code', 'Invoice implementer', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium' } }]]);
+    chat('o-stock', 'Stock of the second shop', { found: 'claude_app', closedAt: null, ...doing('4 agents at work'), agents: PARTS.slice(0, 4).map((p, i) => agent(`s${i}`, `Read the ${p}`, { kind: 'explore', step: 'Reading files' })) }, [you(33, 'Bring the stock of the second shop in.'), says(5, 'Four agents read the old tables. The first one is through soon.')]);
+    chat('h-rules', 'Read the invoice rules and say what is missing', { accountId: 'acc-personal', ...doing('Reading rules.md') }, [you(24, 'Read the invoice rules and say what is missing.'), says(2, '11 of the 14 rules are covered. I am looking at the last three now.')]);
+    quiet();
+    const all = { read: 1, of: 1 };
+    const look = (id: Id, chatId: Id, chatName: string, projectId: Id, branch: string, min: number, x: Pick<BranchLook, 'told' | 'findings'> & Partial<BranchLook>): BranchLook => ({
+      id, chatId, chatName, projectId, remote: `origin/${branch}`, branch, commit: `demo-${id}`, pushedAt: ago(min + 1), pull: null, at: ago(min), state: 'looked', model: 'Sonnet', began: ago(min + 60),
+      reports: { read: 1, leftOut: 0 }, change: { letters: all, commands: all }, ...x,
+    });
+    const byImplementer = { by: { chatId: 'o-autumn', agent: 'Implementer' }, at: ago(26), place: { chatId: 'o-autumn', seq: 2 }, told: null };
+    const [autumn, greet] = [
+      { at: ago(20), text: 'All 214 prices were compared with the new list, and the tests pass. You can merge it.', place: { chatId: 'o-autumn', seq: 5 } },
+      { at: ago(118), text: 'All six greetings are shorter now. The tests pass.', place: { chatId: 'o-greet', seq: 3 } },
+    ];
+    return make(57, [task('t-pdf', 'Invoices as PDF', 'h-pdf-code')], {
+      branchLooks: [
+        look('l-autumn', 'o-autumn', 'Autumn prices', 'p-shop', 'autumn-prices', 18, {
+          pull: 212, merged: ago(9), reports: { read: 2, leftOut: 0 }, told: [autumn],
+          findings: [
+            { id: 'f-left', kind: 'left out', what: 'Only the first 20 of the 214 prices were compared with the new list.', line, place: { chatId: 'o-autumn', seq: 3, agent: 'Price checker' }, at: ago(24), loud: true },
+            { id: 'f-call', kind: 'decision', text: '**Your call:** three articles are not in the new list. I kept their old price.', ...byImplementer, loud: true },
+            { id: 'f-cent', kind: 'open', text: 'A price under 3 cents still becomes 0, as before.', ...byImplementer, loud: false },
+          ],
+        }),
+        look('l-greet', 'o-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 116, {
+          told: [greet],
+          findings: [{ id: 'g-phone', kind: 'never real', by: { chatId: 'o-greet', agent: 'Implementer' }, at: ago(120), text: 'Not tried on a phone: I only read the texts.', place: { chatId: 'o-greet', seq: 2 }, told: { ...greet, chatId: 'o-greet' }, loud: true }],
+        }),
+      ],
     });
   }
 

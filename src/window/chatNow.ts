@@ -13,11 +13,8 @@ export type Now =
   | { do: 'move'; to: Account }
   | { do: 'model'; to: ModelInfo };
 
-// Stop is there only while something runs that the app can end. urgent: nothing came from it for long.
-export function stopOf(c: Chat): { urgent: boolean } | null {
-  if (c.closedAt || c.found || c.openElsewhere || !(isRunning(c) || awaitsAnswer(c))) return null;
-  return { urgent: isQuiet(c) && !awaitsAnswer(c) };
-}
+// Stop is there only while something runs that the app can end.
+export const stopOf = (c: Chat): boolean => !c.closedAt && !c.found && !c.openElsewhere && (isRunning(c) || awaitsAnswer(c));
 
 // Null: nothing presses.
 export function nowOf(model: Model, c: Chat): Now | null {

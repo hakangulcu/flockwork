@@ -5,10 +5,11 @@ import { brief, calmWings, fewOf } from './calm';
 import { BEHIND } from '../../../../shared/says';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
+import { NOT_HEARD } from '../../../told';
 import { frames, stand, talkRooms } from '../hands/places';
 import { layNames } from './names';
-import { width, wrap } from './text';
-import { AGAIN, askers, when, doneIn, nameLines, newest, parts, plural, stateOf } from './world';
+import { firstOf, width, wrap } from './text';
+import { AGAIN, askers, isBusy, when, doneIn, nameLines, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
@@ -17,6 +18,23 @@ export function buildsIn(m: Model, c: Chat, size: number, weight: number, room: 
   if (!c.builds) return [];
   if (by(m, c.builds, size, weight, room, 1)[0] === c.builds) return [c.builds];
   return [`${by(m, c.builds, size, weight, room - size, 1)[0]!.replace(/[…”]+$/, '').trimEnd()}…”`];
+}
+
+// What nobody told him, in so many lines: cut with "…", never after a whole sentence as if that were all, and an agent's words stay in
+// their quote marks.
+export const RING = 20; // px of the ring before these lines
+function toldLines(m: Model, text: string, room: number, most: number): string[] {
+  const size = one(m, 'type-words');
+  const head = `${NOT_HEARD}:`;
+  const whole = `${head} ${text}`;
+  const free = room - RING;
+  const first = wrap(m, whole, size, 400, free - (width(m, head, size, 500) - width(m, head, size)), 99)[0]!; // its beginning is drawn stronger, so wider
+  const rest = whole.slice(first.length).trim();
+  const all = rest ? [first, ...wrap(m, rest, size, 400, free, 99)] : [first];
+  if (all.length <= most) return all;
+  if (!text.endsWith('”')) return firstOf(m, all, most, size, 400, free);
+  const out = firstOf(m, all, most, size, 400, free - width(m, '”', size));
+  return [...out.slice(0, -1), `${out.at(-1)!.replace(/\s*…$/, '')}…”`];
 }
 
 function cardOf(m: Model, c: Chat): Card {
@@ -44,6 +62,12 @@ function cardOf(m: Model, c: Chat): Card {
     c.room = Math.max(0, ...c.says.map((_, i) => lines(i).length));
   }
   c.room = Math.max(c.room, c.asks === null && !askH ? say.length : 0);
+  // What nobody told him takes the lines of its last sentence, and two at least: but these only while nobody asks him, as nothing may move
+  // then. Where it has none so, Home has it.
+  const tells = c.told && c.asks === null && !askH && !behind ? c.told.text : null;
+  if (tells && c.room < 2 && !isBusy(m)) c.room = 2;
+  const told = !!tells && c.room > 0;
+  if (told) say = toldLines(m, tells, room, c.room);
   let rows = c.asks === null && !askH ? c.room : say.length; // buttons over the canvas bring their own words
   let foot: Card['foot'] = [];
   const step = st.k === 'silent' && !askH ? c.now.step?.text : undefined; // its buttons say it too
@@ -67,8 +91,10 @@ function cardOf(m: Model, c: Chat): Card {
   let end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
   if (close) {
     const words = behind || c.says[last]?.text;
-    const line = foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];
-    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0) + (c.builds ? 23 * Z : 0), st, n, name: nm, about: buildsIn(m, c, size, 500, room), say: line, end, foot };
+    const inOne = told && !foot.some((f) => f.is === 'failed'); // there is one line for both, and who failed keeps it
+    if (inOne) foot = [];
+    const line = inOne ? toldLines(m, tells, room, 1) : foot.length ? [] : words ? wrap(m, words, size, 400, room, 1) : [];
+    return { ...(inOne ? { told } : {}), h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + (end ? 24 * Z : 0) + (c.builds ? 23 * Z : 0), st, n, name: nm, about: buildsIn(m, c, size, 500, room), say: line, end, foot };
   }
   const high = () => 44 + nm.length * 24 * Z + ab.length * (c.builds ? 23 : 20) * Z + (rows ? 8 + rows * 21 * Z : 0) + (askH ? askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
   // What can also be read in the side goes first; what he must answer never does.
@@ -78,11 +104,11 @@ function cardOf(m: Model, c: Chat): Card {
     () => (end = ''),
     () => !c.builds && (ab = []),
     () => (nm = named(2)),
-    () => rows > most && ([rows, say] = [most, say.length > most ? wrap(m, say.join(' '), size, 400, room, most) : say]),
+    () => rows > most && ([rows, say] = [most, told ? toldLines(m, tells, room, most) : say.length > most ? wrap(m, say.join(' '), size, 400, room, most) : say]),
     () => (nm = named(1)),
   ];
   for (const go of less) if (high() > one(m, 'card-h') * Z) go();
-  return { h: high(), st, n, name: nm, about: ab, say, end, foot };
+  return { h: high(), st, n, name: nm, about: ab, say, ...(told ? { told } : {}), end, foot };
 }
 
 // Among many chats, one that needs nothing from him and is not looked at is shown in few lines.

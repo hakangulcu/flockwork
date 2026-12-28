@@ -2,19 +2,22 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { WAITS_FOR_USER } from '../../shared/describe';
-import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
+import type { AppState, BranchFinding, BranchLook, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
 import { ChatView, type ChatViewProps } from '../components/ChatView';
 import type { Screen } from '../components/Screen';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
+import { makeDemo } from '../demo/data';
+import { withHomeDay } from '../demo/home-days';
 import { openedByHim } from '../state/opened';
 import { aroundOf, isSilent, standsOf } from './around';
 import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
+import { questionOf, ToldLine, ToldSide } from './ToldSide';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
-import { nowOf, projectOf, type Thing } from './thing';
+import { isThere, nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 
 // What an open chat hands to its terminal, which is not drawn here.
@@ -220,4 +223,58 @@ test('side by side becomes the page of the one that is left, and going to anothe
     expect(nowIn([A, pairOf!], (t) => nowOf(kept, t))).toEqual([A, { kind: 'task', id: 't2' }]);
   }
   expect(aroundOf(both, both.chat('two')!).map((w) => [w.text, w.to])).toEqual([['Builds “Dialog”', { kind: 'task', id: 't2' }], ['Side by side', pairOf]]);
+});
+
+test('the page of a pushed branch says whose words each thing is, stands also when the chat is closed, and folds what he knows', () => {
+  vi.stubGlobal('ResizeObserver', class {});
+  const first = withHomeDay(makeDemo(NOW), 'told', NOW).events[0]!;
+  const app = first.type === 'snapshot' ? first.state : null!;
+  const [autumn, greet] = app.branchLooks as [BranchLook, BranchLook];
+  const drawn = (l: BranchLook, x: Partial<AppState> = {}) => {
+    const s = { model: modelOf({ ...app, branchLooks: [l], ...x }), room: [300, 900], width: 460, onMap: () => {} } as unknown as SideProps;
+    const c = s.model.chat(l.chatId);
+    const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');
+    return { page: text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: l.chatId, look: l.id }, l }))), line: c ? text(renderToStaticMarkup(createElement(ToldLine, { s, c }))) : '' };
+  };
+  const known = (l: BranchLook, ...ids: string[]): BranchLook => ({ ...l, findings: l.findings.map((f): BranchFinding => (ids.includes(f.id) ? { ...f, did: { what: 'known', at: ago(1) } } : f)) });
+
+  const { page, line } = drawn(autumn);
+  expect(page).toMatch(/Branch autumn-prices pull request #212 pushed [\d:]+( [AP]M)? merged [\d:]+/);
+  // The model's sentence without quote marks and with its line; an agent's own words within them.
+  expect(page).toMatch(/Left out Only the first 20 .* new list\. Sonnet read it in a command of Price checker \. Nobody told you, as far as it can see\. head -20 prices\.csv .* Copy a question I know See it in the chat/);
+  expect(page).toMatch(/For you to decide Implementer wrote “ ?Your call: three articles .* old price\. ?” Nobody told you, as far as the app can see Copy a question I know The whole report/);
+  expect(page).toMatch(/1 that can still go wrong What you were told .*“All 214 prices .* merge it\.” Sonnet compared 2 reports and the change with what Autumn prices told you, at [\d:]+( [AP]M)?\. It can miss things\./);
+  expect(page).not.toContain('under 3 cents');
+  expect(line).toContain('2 things that you may not have heard');
+  expect(drawn(greet).page).toMatch(/You were told, [\d:]+( [AP]M)? “All six greetings/);
+  // Not known to be merged is never said to be not merged.
+  expect(drawn(greet).page).not.toContain('merged');
+
+  // What he knows goes behind a fold, out of the open chat too, and what is quiet is named there last.
+  expect(drawn(known(autumn, 'f-left')).line).toContain('1 thing that you may not have heard');
+  expect(drawn(known(autumn, 'f-left', 'f-call')).line).toContain('1 that can still go wrong');
+  expect(drawn(known(autumn, 'f-left', 'f-call', 'f-cent')).line).toBe('');
+  const over = drawn(known(autumn, 'f-left')).page;
+  expect(over).toContain('1 that you know');
+  expect(over).not.toContain('Only the first 20');
+
+  // Into a chat of the app the question goes by itself, for him to send.
+  expect(drawn(autumn, { chats: app.chats.map((c) => (c.id === 'o-autumn' ? { ...c, found: undefined } : c)) }).page).toMatch(/Ask Autumn prices ?… I know/);
+  const closed = drawn(autumn, { chats: [], removedChats: [] });
+  expect(closed.page).toMatch(/Autumn prices web-shop · closed .*Copy a question I know/);
+  expect(closed.page).not.toMatch(/On the map|See it in the chat|The whole report/);
+  const thing: Thing = { kind: 'told', chatId: autumn.chatId, look: autumn.id };
+  expect([isThere(modelOf({ branchLooks: [autumn] }), thing), isThere(modelOf({ branchLooks: [] }), thing)]).toEqual([true, false]);
+  vi.unstubAllGlobals();
+});
+
+test('the question about a pushed branch quotes the finding as words of others, and says once that it is merged', () => {
+  const first = withHomeDay(makeDemo(NOW), 'told', NOW).events[0]!;
+  const app = first.type === 'snapshot' ? first.state : null!;
+  const [autumn, greet] = app.branchLooks as [BranchLook, BranchLook];
+  const asks = (l: BranchLook, i = 0) => questionOf(modelOf(app), l, l.findings[i]!);
+  expect(asks(autumn)).toMatch(/^Sonnet read the change and says: “Only the first 20 .*” .*I did not read that from you\. The branch is merged already\. Is it so, and what does it mean for me\?$/);
+  expect(asks(greet)).toMatch(/^Your agent “Implementer” wrote: “Not tried on a phone: I only read the texts\.” Is it still so, /);
+  const wish = { ...autumn, findings: autumn.findings.map((f): BranchFinding => ('what' in f ? { ...f, what: 'Is it @prices.csv?' } : f)) };
+  expect(asks(wish)).toContain('\\@prices.csv?” ');
 });

@@ -756,12 +756,12 @@ function Talk({ el, of, t, below, short, opened, act }: { el?: React.Ref<HTMLBut
   );
 }
 
-// whole: with what came out of it; else its name and its day.
+// whole: with what came out of it; else its name and its day. What failed has its sign in both.
 function Resting({ r, whole, now, opened, offline, act }: { r: Rest; whole?: boolean; now: number; opened: Thing | null; offline: boolean; act: Doing }) {
   const says = whole && r.text;
-  const sign = offline ? <State is="offline" title="Not known" says /> : says && r.word && <State is={r.sign} />; // no tick for what did not finish
+  const sign = offline ? <State is="offline" title="Not known" says /> : r.failed ? <State is={r.sign} title={r.text} says={!says} /> : says && r.word && <State is={r.sign} />; // no tick for what did not finish
   return (
-    <button className="pj-rest" data-whole={says ? '' : undefined} data-new={r.fresh || undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
+    <button className="pj-rest" data-whole={says ? '' : undefined} data-new={r.fresh || undefined} data-failed={r.failed || undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
       {sign}
       {says && !sign && (
         <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
@@ -770,7 +770,7 @@ function Resting({ r, whole, now, opened, offline, act }: { r: Rest; whole?: boo
       )}
       {says && <Said lines={2}>{says}</Said>}
       <span className="pj-rest-name">{[r.name, r.about].filter(Boolean).join(' · ')}</span>
-      {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{[r.word, dayOf(r.at, now, clock)].filter(Boolean).join(' ')}</Time>}
+      {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{[says && r.failed ? '' : r.word, dayOf(r.at, now, clock)].filter(Boolean).join(' ')}</Time>}
     </button>
   );
 }

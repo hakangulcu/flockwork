@@ -4,7 +4,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { outsideSaid } from '../../../shared/describe';
 import { literal } from '../../../shared/literal';
-import type { Chat, DoneFinding, Id, Task, UnheardFinding } from '../../../shared/protocol';
+import type { Chat, DoneFinding, Id, Task, Unheard as Found, UnheardFinding } from '../../../shared/protocol';
+import { holdsQuote } from '../../../shared/quote';
 import { nameOf } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
 import { Long, type Run } from '../../components/chat';
@@ -18,14 +19,14 @@ import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import { useGoing, type Going } from './Meanwhile';
 import type { Read } from './Proof';
-import { askDone, askWords, backDone, backWords, DONE, footLines, isDone, isOld, KIND, knownOf, lineOf, openOf, proofOf, quietOf, reportStep, rowsOf, smaller, underIt, whyQuiet, type Finding } from './unheardLines';
+import { askDone, askWords, backDone, backWords, isDone, isOld, KIND, knownOf, lineOf, moreLine, openOf, proofOf, quietOf, reportStep, rowsOf, smaller, underIt, whyQuiet, type Finding } from './unheardLines';
 import { useComments } from './useComments';
 import { backDraft, takerOf } from './words';
 import './unheard.css';
 
 // His words, as he wrote them, with what he wrote bold or as code shown so, as in a chat. A link, a heading or a picture stays the text
 // that it is, and nothing hides in it.
-const Words = ({ text }: { text: string }) => <>{parseInline(text, false).map(drawn)}</>;
+export const Words = ({ text }: { text: string }) => <>{parseInline(text, false).map(drawn)}</>;
 function drawn(x: Inline, key: number): ReactNode {
   if (typeof x === 'string') return literal(x);
   if (x.t === 'code') return <code key={key}>{literal(x.s)}</code>;
@@ -33,25 +34,32 @@ function drawn(x: Inline, key: number): ReactNode {
   return <Tag key={key}>{x.c.map(drawn)}</Tag>;
 }
 
+const readerOf = (u: Found): string => u.done?.answer?.model ?? 'the model';
 const MOST = 3; // beside the button: so many lines, and a way to the rest
 
-// One row for each, and his words lighter than those of the app: whatever he wrote, none of it reads as a line of the app.
-export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(finding: string): void }) {
+// Two rows for each at most, and his words lighter than those of the app: whatever he wrote, none of it reads as a line of the app. What
+// was done is a sentence of the model, and says so before it begins: the end of it can be cut.
+export function HeardLines({ t, onGo }: { t: Task; onGo(finding: string): void }) {
   const open = openOf(t.unheard);
   const rest = open.slice(MOST);
+  const more = moreLine(t.unheard);
   return (
     <>
       {open.slice(0, MOST).map((f) => (
-        <button key={f.id} className="t-tests t-un" data-one={open.length > 1 || undefined} title={isDone(f) ? 'See it whole, and the line that shows it' : 'See it whole, and what you were told'} onClick={() => onGo(f.id)}>
+        <button key={f.id} className="t-tests t-un" title={isDone(f) ? 'See it whole, and the line that shows it' : 'See it whole, and what you were told'} onClick={() => onGo(f.id)}>
           <Mark is="open" />
           <span>
-            <b>{isDone(f) ? DONE : KIND[f.kind]}:</b>{' '}
             {isDone(f) ? (
-              <span className="literal">{literal(f.what.replace(/\s+/g, ' '))}</span>
+              <>
+                <b>{KIND[f.kind]}</b>, as {readerOf(t.unheard!)} read it: <span className="literal">{literal(f.what.replace(/\s+/g, ' '))}</span>
+              </>
             ) : (
-              <span className="literal">
-                “<Words text={f.text.replace(/\s+/g, ' ')} />”
-              </span>
+              <>
+                <b>{KIND[f.kind]}:</b>{' '}
+                <span className="literal">
+                  “<Words text={f.text.replace(/\s+/g, ' ')} />”
+                </span>
+              </>
             )}
           </span>
         </button>
@@ -61,11 +69,7 @@ export function HeardLines({ model, t, onGo }: { model: Model; t: Task; onGo(fin
           and {rest.length} more
         </button>
       )}
-      {footLines(t.unheard, model).map((says) => (
-        <p key={says} className="t-quiet t-un-by">
-          {says}
-        </p>
-      ))}
+      {more && <p className="t-quiet t-un-by">{more}</p>}
     </>
   );
 }
@@ -79,11 +83,12 @@ interface HeardProps {
   run: Run;
   r: Read | null;
   going: Going | null;
+  above?: string; // what an agent wrote that stands whole in "What came out"
   onBack(): void; // words stand in the field below
   onGo(t: Thing): void;
 }
 
-export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, onGo }: HeardProps) {
+export function Unheard({ model, t, coder, back, shown, run, r, going, above, onBack, onGo }: HeardProps) {
   const ref = useRef<HTMLElement>(null);
   const [all, setAll] = useState(false);
   const [small, setSmall] = useState(false);
@@ -101,7 +106,7 @@ export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, o
   const row = (f: Finding) => (
     <Row
       key={f.id}
-      {...{ f, model, t, coder, back, shown, r, onBack, onGo }}
+      {...{ f, model, t, coder, back, shown, r, above, onBack, onGo }}
       onKnow={(on) => {
         next(f.id);
         void run({ type: 'unheard_known', taskId: t.id, finding: f.id, on }).catch(() => {});
@@ -132,10 +137,10 @@ export function Unheard({ model, t, coder, back, shown, run, r, going, onBack, o
 }
 
 // A finding goes when he is told of it, and the next one comes into its place: a press that began on the one never counts for the other.
-const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
+export const Act = ({ of, ...rest }: { of: string; title?: string; onPress(): void; children: ReactNode }) => <RequestButton className="s-link" requestKey={of} {...rest} />;
 
 // Who ran it, or wrote it: a chat, or an agent of it.
-function By({ model, id, agent }: { model: Model; id: Id | null | undefined; agent?: string }) {
+export function By({ model, id, agent }: { model: Model; id: Id | null | undefined; agent?: string }) {
   const c = model.named(id ?? null);
   return (
     <>
@@ -146,7 +151,7 @@ function By({ model, id, agent }: { model: Model; id: Id | null | undefined; age
 }
 
 // The line that shows it, with where it stands. A line can be a whole file.
-function Proves({ model, f }: { model: Model; f: DoneFinding }) {
+export function Proves({ model, f }: { model: Model; f: DoneFinding }) {
   const { place } = f;
   const line = lineOf(f);
   return (
@@ -204,7 +209,7 @@ function goToFile(page: Element | null | undefined, { file, line, gone }: Extrac
   look();
 }
 
-export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: Finding; onKnow(on: boolean): void }) {
+export function Row({ f, model, t, coder, back, shown, r, above, onBack, onGo, onKnow }: Omit<HeardProps, 'run' | 'going'> & { f: Finding; onKnow(on: boolean): void }) {
   const { did, place } = f;
   const row = useRef<HTMLDivElement>(null);
   const { acts } = useComments(t.id);
@@ -217,7 +222,7 @@ export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }
   const since = (isDone(f) ? done?.toldSince : t.unheard!.toldSince) ?? null;
   // Of an earlier answer: the engine could not put it back, and nobody knows what the lead told him of it since.
   const old = isOld(t.unheard!, f);
-  const read = done?.answer?.model ?? 'The model';
+  const read = upper(readerOf(t.unheard!));
   const proof = isDone(f) ? undefined : proofOf(t.unheard!, f);
   // Who told him, else who leads it, else the one who writes the code; and only one that takes the words as his.
   const asked = model.chat(told?.chatId ?? null) ?? model.chat(leadId ?? null) ?? coder;
@@ -252,13 +257,19 @@ export function Row({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow }
               </>
             ) : (
               <>
-                <p className="t-quiet">
-                  <By model={model} id={f.by.chatId} agent={f.by.agent} />
-                  <span>wrote</span>
-                </p>
-                <p className="literal">
-                  “<Words text={f.text} />”
-                </p>
+                {above && holdsQuote(above, f.text) ? (
+                  <p className="t-quiet">It stands above.</p>
+                ) : (
+                  <>
+                    <p className="t-quiet">
+                      <By model={model} id={f.by.chatId} agent={f.by.agent} />
+                      <span>wrote</span>
+                    </p>
+                    <p className="literal">
+                      “<Words text={f.text} />”
+                    </p>
+                  </>
+                )}
                 {f.outside && <p className="t-quiet">{outsideSaid(f.outside)}</p>}
                 {!old && (
                   <p className="t-quiet">
