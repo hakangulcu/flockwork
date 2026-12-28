@@ -4,7 +4,8 @@ import { useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
-import { buildRows, duration, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
+import { buildRows, duration, fold, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
+import { shownAt } from '../said';
 import { alone, sayOf, seqOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
 import { DiffView, FirstMessage, Folded, FromChat, Img, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, type Run } from './chat';
 import { useBeside } from '../state/live';
@@ -228,15 +229,26 @@ const Detail = (props: { id: string; t: ToolCall; run: Run }) => (
   </>
 );
 
+const LINES = { in: 16, out: 14 }; // of what it ran and what that printed, before "Show all"
+
+// Opens a step so far that these words of it show, also when they stand below its first lines.
+export function openAt(step: Step, words: string): void {
+  setUnfolded(step.key, true);
+  if (step.kind !== 'tool') return;
+  const parts = [{ id: `${step.key}:in`, text: inputOf(step.tool), lines: LINES.in }, { id: `${step.key}:out`, text: step.tool.result ?? '', lines: LINES.out }];
+  const has = parts.find((x) => shownAt(x.text, words));
+  if (has && !shownAt(fold(has.text, has.lines).shown, words)) setUnfolded(has.id, true);
+}
+
 function InOut({ id, t, run }: { id: string; t: ToolCall; run: Run }) {
   return (
     <div className="detail">
       <p className="lbl">Input</p>
-      <Folded id={`${id}:in`} className="out" text={inputOf(t)} lines={16} />
+      <Folded id={`${id}:in`} className="out" text={inputOf(t)} lines={LINES.in} />
       {t.result !== null && (
         <>
           <p className="lbl">{t.status === 'failed' ? 'Error' : 'Result'}</p>
-          {t.result ? <Folded id={`${id}:out`} className={'out' + (t.status === 'failed' ? ' bad' : '')} text={t.result} lines={14} /> : <p className="note">No text.</p>}
+          {t.result ? <Folded id={`${id}:out`} className={'out' + (t.status === 'failed' ? ' bad' : '')} text={t.result} lines={LINES.out} /> : <p className="note">No text.</p>}
         </>
       )}
       {t.children.length > 0 && (

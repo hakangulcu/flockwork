@@ -1,5 +1,5 @@
 // The scrolling list of rows that a chat's messages and the drawn terminal share.
-import { Component, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Follow } from '../follow';
 import { windowRange } from '../rows';
 import type { Mem } from '../side/places';
@@ -13,8 +13,9 @@ const OVERSCAN = 900;
 // above it changes height, and Still when rows come in above it. At the bottom, new rows keep the view there; but when the
 // user opens or unfolds something, the line they clicked stays where it was.
 // place: the line of the chat to show first, when the user came for it; times: again when this changes. end: told whether the view stands at the bottom.
-// off: that line began so far below the top of the view. mem: told the line at the top, null at the bottom.
-export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place, off = 12, mem, times = 0, end: atEnd }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number; off?: number; mem?: Mem; times?: number; end?: { current: boolean } }) {
+// off: that line began so far below the top of the view. to: the words in it that he came for: when they would stand below the view, they show
+// and not its beginning. mem: told the line at the top, null at the bottom.
+export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place, off = 12, to, mem, times = 0, end: atEnd }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number; off?: number; to?(row: Element): Range | null; mem?: Mem; times?: number; end?: { current: boolean } }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [view, setView] = useState<View>({ top: 0, height: 800, at: [] });
@@ -83,7 +84,7 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
   const spots = (): Spot[] => {
     const b = box.current;
     if (anchor.current && performance.now() > anchor.current.until) anchor.current = null;
-    if (!b || stick.current || anchor.current) return [];
+    if (!b || stick.current || stick.coming || anchor.current) return [];
     const { top, bottom } = b.getBoundingClientRect();
     const all = [...b.querySelectorAll<HTMLElement>('[data-key]')].map((el) => ({ key: el.dataset.key!, top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom }));
     const seen = all.filter((r) => r.bottom > top && r.top < bottom && stays(r.key));
@@ -114,21 +115,26 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
   useLayoutEffect(() => {
     if (goal < 0 || went.current === `${place} ${times}`) return;
     went.current = `${place} ${times}`;
-    stick.leave();
-    let [tries, next] = [0, 0];
-    // More than once: rows get their height only when they are drawn.
-    const go = () => {
-      const b = box.current;
-      if (!b) return;
+    const b = box.current!;
+    stick.come(b, () => {
       const el = b.querySelector('.here');
-      if (el) b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top - off;
-      else b.scrollTop = now.current.sizes.slice(0, now.current.rows.findLastIndex((r) => seqOf(r.key) <= place!)).reduce((y, h) => y + h, 0);
-      look(b);
-      if (++tries < 12) next = requestAnimationFrame(go);
-    };
-    go();
-    return () => cancelAnimationFrame(next);
+      if (!el) {
+        const at = now.current.rows.findLastIndex((r) => seqOf(r.key) <= place!);
+        return at < 0 ? 0 : now.current.sizes.slice(0, at).reduce((y, h) => y + h, 0) - b.scrollTop;
+      }
+      const { top, height } = b.getBoundingClientRect();
+      const begins = el.getBoundingClientRect().top;
+      const words = to?.(el)?.getBoundingClientRect();
+      return words && words.bottom - begins + off > height ? words.top - top - height / 3 : begins - top - off;
+    });
+    look(b);
   }, [goal, place, times]);
+  // Wherever he types: he goes on with the chat then, and at its end it follows.
+  useEffect(() => {
+    const typed = () => box.current && stick.his(box.current);
+    addEventListener('keydown', typed, true);
+    return () => removeEventListener('keydown', typed, true);
+  }, [stick]);
   useLayoutEffect(() => {
     const b = box.current;
     if (!b) return;
@@ -150,12 +156,12 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
         stick.leave();
         anchor.current = { el, top: el.getBoundingClientRect().top, until: performance.now() + 1000 };
       }}
-      onWheel={(e) => touched(e.deltaY < 0)}
+      onWheel={(e) => (stick.his(e.currentTarget), touched(e.deltaY < 0))}
       onKeyDown={(e) => touched(/^(PageUp|ArrowUp|Home)$/.test(e.key) || (e.key === ' ' && e.shiftKey))}
-      onTouchMove={() => stick.touched(false)}
+      onTouchMove={(e) => (stick.his(e.currentTarget), stick.touched(false))}
       onPointerMove={(e) => (pointer.current = e.clientY)}
       onPointerLeave={() => (pointer.current = null)}
-      onPointerDown={() => (stick.dragging = true)}
+      onPointerDownCapture={(e) => (stick.his(e.currentTarget), (stick.dragging = true))}
       onPointerUp={() => (stick.dragging = false)}
       onPointerCancel={() => (stick.dragging = false)}
       onLoadCapture={(e) => {

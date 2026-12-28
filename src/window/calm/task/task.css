@@ -113,7 +113,7 @@
 .t-change .t-hint{padding:8px 12px;color:var(--c-ink2);font:var(--c-small)}
 .t-change .dl{container-type:inline-size;display:grid;grid-template-columns:max-content}.t-change .dl>div{min-width:100cqi}
 .t-change [data-i]>:is(i,span){cursor:pointer}
-.t-change .dl:not([data-drags]) [data-i]:hover,.t-change [data-i].on{background-image:linear-gradient(var(--c-pick),var(--c-pick))}
+.t-change .dl:not([data-drags]) [data-i]:hover,.t-change [data-i]:is(.on,:focus){background-image:linear-gradient(var(--c-pick),var(--c-pick))}
 .t-change .noted{box-shadow:inset 2px 0 var(--c-ink3)}
 .t-note{position:sticky;left:0;width:100cqi;padding:10px 16px 8px 96px;background:var(--c-card);border-block:1px solid var(--c-line);box-shadow:inset 2px 0 var(--c-ink3);color:var(--c-ink);font:var(--c-words)}
 @container (max-width:480px){.t-note{padding-left:16px}}

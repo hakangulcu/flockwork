@@ -28,6 +28,7 @@ function chat() {
     follow.drawn(b);
   };
   const turn = (by: number) => {
+    follow.his(b);
     follow.touched(by < 0);
     b.scrollTop += by;
   };
@@ -104,5 +105,32 @@ describe('a chat that writes while the user scrolls', () => {
       frame();
       expect(b.scrollTop).toBe(end());
     }
+  });
+
+  it('a line that he came for near the end stays where he sees it, however late the rows around it get their height, until he scrolls', () => {
+    const { b, follow, frame, line, turn, end } = chat();
+    let at = 1600; // where the line begins, as far as the heights are known: no room for it at the top yet, the view stands at the end
+    follow.come(b, () => at - b.scrollTop);
+    frame();
+    expect(b.scrollTop).toBe(1500);
+    at = 1700;
+    line(400); // rows above it, after a second
+    frame();
+    expect(b.scrollTop).toBe(1700);
+    line(300); // the last one
+    frame();
+    expect(b.scrollTop).toBe(1700);
+    turn(-50);
+    frame();
+    at = 1900;
+    line(200);
+    expect(b.scrollTop).toBe(1650);
+    // He came to the last words and does something else there, as writing an answer: from then on it follows as any chat at its end.
+    at = end();
+    follow.come(b, () => at - b.scrollTop);
+    frame();
+    follow.his(b);
+    line();
+    expect(b.scrollTop).toBe(end());
   });
 });

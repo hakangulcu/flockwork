@@ -305,8 +305,8 @@ function LooksForUnheard({ u, run }: { u: UnheardSetting; run: Run }) {
     <Line
       setting="set_unheard"
       words="When a task is ready, look for what nobody told you"
-      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports with what you were told, once for each finished task, and again after new reports. It uses a little of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
-      about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the task, and only for tasks that a Claude chat leads. A usual task costs about 9,000 tokens, a big one about 14,000. It has no tools and changes nothing, and it never runs because of Night mode. The app shows only words that stand in a report exactly so. It can miss things: no line does not mean that all is told.`}
+      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports, the change and the commands with what you were told, once for each finished task, and again after a new report, a new commit or new words to you. It uses some of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
+      about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the task, and only for tasks that a Claude chat leads. At the list price of December 2026 the look at the change costs about $0.26 a task, a small task $0.02 to $0.04, and the reports about $0.04. It has no tools and changes nothing, and it never runs because of Night mode. What it finds in a report stands there exactly so. What it finds in the change it says in its own words, with a line that stands there exactly so. It can miss things: no line does not mean that all is told.`}
     >
       {!u.fixed && (
         <>

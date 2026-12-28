@@ -1,6 +1,6 @@
 // Days for the page of Switches, with an invented shop: ?switches=usual, or another one of DAYS, opens it. Its switches, Start and
 // Merge work, as mix.ts plays them; Dark mode and Small cart changed the same lines.
-import type { Chat, EngineEvent, Id, MergeState, Message, MixRun, MixState, MixTask, Project, Task, Unheard } from '../../shared/protocol';
+import type { Chat, EngineEvent, Id, MergeState, Message, MixRun, MixState, MixTask, Project, Task, Unheard, UnheardDone } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 import { finishedStory, type Finished } from './trail';
@@ -58,18 +58,22 @@ export function withSwitchesDay(data: DemoData, day: string, now = Date.now()): 
     chats.push(lead, coder);
     messages.push(...story.messages);
     events.push(...story.events);
-    tasks.push({ id, projectId: PROJECT, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: cwd, coderChatId: coder.id, suggestedBy: null, reason: null, log: [], createdAt: ago(300), ...(day === 'warned' && WARNS[id] ? { unheard: warned(WARNS[id], coder.id, lead.id, ago(5)) } : {}) });
+    tasks.push({ id, projectId: PROJECT, name, status: 'open', baseBranch: 'main', worktreePath: cwd, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: cwd, coderChatId: coder.id, suggestedBy: null, reason: null, log: [], createdAt: ago(300), ...(day === 'warned' && WARNS[id] ? { unheard: { ...warned(WARNS[id], coder.id, lead.id, ago(5)), ...(DID[id] ? { done: DID[id](ago(5)) } : {}) } } : {}) });
     merges[id] = looked ? { step: 'blocked', blocker: { text: '"Reviewer" is still at it', items: [], fix: 'It can be merged once it is done.', ask: null } } : busy ? { step: 'blocked', blocker: { text: '"Implementer" is still at work', items: [], fix: 'It can be merged once it is done.', ask: null } } : push ? { way: 'push', base: 'origin/main', step: 'ready' } : { step: 'ready' };
   });
   const state = { ...snap.state, projects: [project(PROJECT, 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], mixes: DAYS[day] ? [then ? DAYS.merging! : DAYS[day]!] : [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app').map((r) => (day === 'stays' ? { ...r, switches: false } : r)) };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, ...(then ? { stream: { everyMs: 2000, next: (app, n) => ({ type: 'mix', mix: n ? app.mixes![0]! : then }) } } : {}) };
 }
 
-// What agents warned of, and one task whose reports are still compared.
+// What agents warned of, and what one did, one task whose reports are still compared, and one whose change nobody could read.
 const WARNS: Record<Id, string[]> = {
   dark: ['I tried it only with the demo page, not in the shop itself.', 'The old theme still shows for a moment when the page loads.'],
   related: ['Products without a picture were not tried.'],
   search: [],
+};
+const DID: Record<Id, (at: string) => UnheardDone> = {
+  dark: (at) => ({ state: 'looked', at, toldSince: null, earlier: [], answer: { at, model: 'Sonnet', commit: 'demo', letters: { read: 9_000, of: 9_000 }, commands: { read: 9, of: 9 }, findings: [{ id: 'dark-left', kind: 'left out', what: 'The page for paying keeps the light theme.', line: "if (page === 'checkout') return light;", place: { file: 'src/theme.ts', line: 18, gone: false }, at }] } }),
+  related: (at) => ({ state: 'not', why: 'refused', at, toldSince: null, earlier: [], answer: null }),
 };
 const warned = (texts: string[], chatId: Id, leadId: Id, at: string): Unheard => ({
   state: texts.length ? 'answered' : 'asking', at, leadId, asked: at, newer: null, toldSince: null, earlier: [],

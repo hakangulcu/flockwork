@@ -35,7 +35,7 @@ import { Mark } from './Mark';
 import { Meanwhile, useMeanwhile, type Going } from './Meanwhile';
 import { lookedLine } from './meanwhileLines';
 import { Unheard } from './Unheard';
-import { foldLine } from './unheardLines';
+import { foldChange, foldLine } from './unheardLines';
 import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
@@ -202,6 +202,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             <Unheard
               {...{ model, t, coder, run, r }}
               back={t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null}
+              shown={showsChange(t, merging.m)}
               going={heard}
               onBack={() => {
                 finishing.setAsking(false); // while that asks, the field is not there
@@ -428,11 +429,12 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
   );
 }
 
+const showsChange = (t: Task, m: Merging['m']): m is NonNullable<Merging['m']> => t.status === 'open' && !!m && ['ready', 'waits', 'pushed'].includes(m.step) && !!m.at.base;
 // What git says the merge brings, with his comments on its lines, once there is something to merge and after the push; before that
 // and after the merge, what was edited.
 function Changed({ s, t, r, merging: { m, error, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
   const comments = useComments(t.id);
-  if (t.status === 'open' && m && ['ready', 'waits', 'pushed'].includes(m.step) && m.at.base)
+  if (showsChange(t, m))
     return (
       <Part title="Changed">
         <Changes t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} comments={comments} />
@@ -511,7 +513,8 @@ function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | 
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const other = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
-  const compared = foldLine(t.unheard, model, t.status === 'open' && !t.merged && hasLead);
+  const looks = t.status === 'open' && !t.merged && hasLead;
+  const [compared, read] = [foldLine(t.unheard, model, looks), foldChange(t.unheard, model, looks)];
   const [use, progress] = [useText(model, t.id), t.status === 'open' ? progressText(model, t.id) : null];
   return (
     <>
@@ -549,6 +552,12 @@ function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | 
             <>
               <dt>Reports compared</dt>
               <dd>{compared}</dd>
+            </>
+          )}
+          {read && (
+            <>
+              <dt>Change looked at</dt>
+              <dd>{read}</dd>
             </>
           )}
           {use && (

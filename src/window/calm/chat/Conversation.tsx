@@ -12,12 +12,12 @@ import { awaitsAnswer, isRunning, shortPath, type Model } from '../../model';
 import { buildRows } from '../../rows';
 import { alone, sayOf, seqOf, type Steps } from '../../steps';
 import { FirstMessage, Img, Long, ShellRow, setUnfolded, useUnfolded, isUnfolded, type Run } from '../../components/chat';
-import { AskWho, markedIn } from '../../components/AskWho';
+import { AskWho, markedIn, rangeOf } from '../../components/AskWho';
 import { Gap, useLines } from '../../components/Gap';
 import { Icon } from '../../components/icons';
 import { Markdown } from '../../components/Markdown';
 import { Button } from '../../components/parts';
-import { StepRow, namesOf, opened } from '../../components/Talk';
+import { StepRow, namesOf, openAt, opened } from '../../components/Talk';
 import { TrailButton } from '../../components/TrailButton';
 import { Transcript } from '../../components/Transcript';
 import type { Mem } from '../../side/places';
@@ -62,12 +62,17 @@ export function Conversation({ model, c, run, place: from, words, mem, onGo }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [built, waiting, folds, place, came, since, c.agents, c.parentId, model.chats.length, model.messages.length],
   );
-  // A letter with the words that he came for is open.
+  // A letter or a step with the words that he came for is open.
   const cameTo = useRef(false);
-  const letter = words && !cameTo.current ? rows.find((r) => r.kind === 'did' && seqOf(r.key) === from) : undefined;
-  if (letter) {
+  const seen = words && !cameTo.current ? rows.findLast((r) => seqOf(r.key) === from) : undefined;
+  if (seen) {
     cameTo.current = true;
-    setUnfolded(`${letter.key}:did`, true);
+    if (seen.kind === 'did') setUnfolded(`${seen.key}:did`, true);
+    if (seen.kind === 'step') openAt(seen.step, words!);
+    if (seen.kind === 'steps') {
+      setUnfolded(namesOf(seen)[0]!, true);
+      openAt(seen.steps[0]!, words!);
+    }
   }
   const order = lastOrder(rows);
   useEffect(() => {
@@ -151,7 +156,7 @@ export function Conversation({ model, c, run, place: from, words, mem, onGo }: {
   const who = (key: string, text: string) => onGo({ kind: 'heard', of: { chatId: c.id, seq: seqOf(key), text } });
   return (
     <AskWho textOf={(key) => saidIn(model, all.find((r) => r.key === key))} onAsk={who} mark={words && place !== undefined ? { seq: place, words } : undefined}>
-      <Transcript rows={all} draw={draw} place={place} off={times ? undefined : left?.off} mem={there.current ? mem : undefined} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />
+      <Transcript rows={all} draw={draw} place={place} off={times ? undefined : left?.off} to={words ? (row) => rangeOf(row, words) : undefined} mem={there.current ? mem : undefined} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />
     </AskWho>
   );
 }

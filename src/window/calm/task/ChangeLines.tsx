@@ -153,7 +153,7 @@ export const ChangeLines = memo(function ChangeLines({ id, diff, file, at, into,
         <Loose key={c.id} c={c} why={`Its lines changed since, or are not in ${diff.truncated ? 'what shows of the change' : 'the change'} any more. This is the code you wrote it on.`} writing={writing === c.id} acts={acts} />
       ))}
       {rows.length > 0 && <p className="t-hint">Press a line to comment on it, or drag over the numbers for several.</p>}
-      <div className="dl" role="group" aria-label={`Lines of ${file.path}. The arrows go from line to line, with Shift they take several, Enter writes a comment.`} data-drags={!!mark || undefined} onMouseDown={down} onMouseOver={over} onClick={click} onKeyDown={keys}>
+      <div className="dl" role="group" aria-label={`Lines of ${file.path}. The arrows go from line to line, with Shift they take several, Enter writes a comment.`} data-drags={!!mark || undefined} onMouseDown={down} onMouseOver={over} onClick={click} onFocus={(e) => setCur((was) => target(e) ?? was)} onKeyDown={keys}>
         {blocks.map(({ first, gap, rows: own }) => {
           const last = first + own.length - 1;
           const inIt = (p: { from: number; to: number } | null | undefined) => !!p && p.from <= last && p.to >= first;

@@ -1,7 +1,7 @@
 // Two answers to one question, both built: which question offers it and in which words, how each of the two stands, and what
 // stands before the press on Keep. The app says what it knows of each and never which one is better. Pure.
 import { answerName } from '../../shared/both';
-import type { Chat, ChatBoth, FinishBlocker, FinishResult, Id, IsoTime, Task, TaskPair, TrailSummary, UnheardFinding, UserQuestion } from '../../shared/protocol';
+import type { Chat, ChatBoth, DoneFinding, FinishBlocker, FinishResult, Id, IsoTime, Task, TaskPair, TrailSummary, UnheardFinding, UserQuestion } from '../../shared/protocol';
 import { sentencesIn } from '../../shared/sentence';
 import { atWork, asksHim } from '../../shared/map-data';
 import { literal } from '../literal';
@@ -194,10 +194,12 @@ export const stoppedToo = ({ text }: Pick<FinishResult, 'text'>): string => /Its
 export const refusedWords = (kept: string, other: Other, result: FinishResult): string => [`${refusal({ name: kept }, other, result.blockers).title.replace('is closed yet', 'was closed')}.`, stoppedToo(result)].filter(Boolean).join(' ');
 // What an agent warned of in one of the two, above Keep: a report from before the question is about both answers, and stands only on
 // the page of the first. Without its words: they stand there.
-export function warned(name: string, findings: readonly Pick<UnheardFinding, 'by' | 'at'>[], since: IsoTime): string {
+// What was done there has no agent that wrote it.
+export function warned(name: string, findings: readonly (Pick<UnheardFinding, 'by' | 'at'> | Pick<DoneFinding, 'what' | 'at'>)[], since: IsoTime): string {
   const [one, ...more] = findings;
+  const reports = findings.every((f) => 'by' in f);
   const before = findings.every((f) => Date.parse(f.at) < Date.parse(since)) ? ', from before the question' : '';
-  return `You may not have heard: ${more.length ? `${findings.length} warnings in` : `a warning of ${one!.by.agent ? 'an agent' : 'a chat'} of`} ${name}${before}`;
+  return `You may not have heard: ${more.length ? `${findings.length} ${reports ? 'warnings' : 'things'} in` : 'by' in one! ? `a warning of ${one.by.agent ? 'an agent' : 'a chat'} of` : 'something that was done in'} ${name}${before}`;
 }
 export const keptWords = (kept: string, other: string, branch: string | null): string => `Kept ${kept}. ${upper(orOther(other))} is finished${branch ? `, its branch ${inLine(branch)} stays` : ''}.`;
 // One of the two went by another way than Keep.

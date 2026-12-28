@@ -6,6 +6,7 @@ import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { openedByHim } from '../state/opened';
+import { Conversation } from '../calm/chat/Conversation';
 import { ChatView, type ChatViewProps } from './ChatView';
 
 beforeAll(() => void vi.stubGlobal('ResizeObserver', class {}));
@@ -44,6 +45,26 @@ it('starts no CLI for a chat that only stands where he left it: its screen waits
   expect(screen()).toContain('Starting Claude');
   demo.app!.ownScreen = ownScreen;
   vi.stubGlobal('document', undefined);
+});
+
+it('opens the one command that he came for, so far that the words of it show that he came for', () => {
+  const ran = (n: number, prints: string): TranscriptItem[] => [
+    { type: 'tool_call', callId: `r${n}`, name: 'Bash', input: { command: `node job${n}.js` }, subagentOf: null },
+    { type: 'tool_result', callId: `r${n}`, ok: true, text: prints },
+  ];
+  const long = Array.from({ length: 30 }, (_, i) => `customer ${i + 1}: ${i === 24 ? 'left out' : 'written'}`).join('\n');
+  const items = [...ran(1, 'first is done'), ...ran(2, long), ...ran(3, 'third is done')];
+  const shows = (id: string, items: TranscriptItem[], place: number, words?: string) => {
+    const c = { ...demo.app!.chats.find((y) => y.id === 'c-guide')!, id };
+    const events = items.map((item, i) => ({ chatId: id, seq: i + 1, at: '2026-12-17T11:00:00Z', item }));
+    const model = new Model({ ...demo.app!, chats: [...demo.app!.chats, c] }, { ...demo.transcripts, [id]: events }, new Set(), NOW);
+    return text(renderToStaticMarkup(createElement(Conversation, { model, c, run: async () => null, place, words, onGo() {} })));
+  };
+  expect(shows('one of three', items, 3)).not.toContain('customer');
+  const html = shows('one of three', items, 3, 'customer 25: left out');
+  expect(html).toContain('customer 25: left out');
+  expect(html).not.toMatch(/first is done|third is done/);
+  expect(shows('alone', ran(4, 'nothing written'), 1, 'nothing written')).toContain('nothing written');
 });
 
 it('lists the agents that failed, then the tree with those that work first, and what the others found', () => {

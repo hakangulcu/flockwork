@@ -193,7 +193,7 @@ export function Changes({ t, m, run, openWith, stale, comments }: { t: Task; m: 
   }
   const fold = c.files.length > FILES + 2;
   // One with a comment, or that he opened, stands there too.
-  const files = c.files.map((f, no) => ({ f, no })).filter(({ f, no }) => !fold || all || no < FILES || of.has(f.path) || comments?.files.has(f.path));
+  const files = c.files.map((f, no) => ({ f, no })).filter(({ f, no }) => !fold || all || no < FILES || of.has(f.path) || [f.path, f.from].some((p) => p && comments?.files.has(p)));
   const more = c.commitCount - c.commits.length;
   return (
     <div className="brings">
@@ -264,7 +264,7 @@ function File({ f, id, open: opens, at, into, diff, talk, own }: FileProps) {
   const said = own.filter((c) => c.text.trim()).length;
   const d = none ? null : got?.d;
   return (
-    <li>
+    <li data-path={f.path} data-from={f.from ?? undefined}>
       <button className="mf" aria-expanded={open} title={f.from ? `${f.from} → ${f.path}` : f.path} onClick={() => (talk ? talk.acts.show(f.path, !open) : setMine(!open))}>
         <span className="p">
           <span>
