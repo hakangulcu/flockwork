@@ -1,5 +1,5 @@
 // The parts around the map: the chat tree and the status bar.
-import { countOf } from '../counts';
+import { countOf, isCalm, waitsForHim } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { FAILED } from '../../shared/says';
@@ -49,7 +49,7 @@ export function Tree(props: {
   const [filter, setFilter] = useState('');
   const above = useRef<HTMLDivElement>(null);
   const scrolled = useRef<number | null>(null); // as he pressed: the browser would scroll after a row that moved
-  const list = !NEXT || !only ? '' : JSON.stringify([view, filter, needsOnly, openProjs, [...folded], live.map((c) => [c.id, c.projectId, model.standsIn(c)]), model.tasks.map((t) => t.status), all.filter((c) => model.needsYou(c)).length]);
+  const list = !NEXT || !only ? '' : JSON.stringify([view, filter, needsOnly, openProjs, [...folded], live.map((c) => [c.id, c.projectId, model.standsIn(c)]), model.tasks.map((t) => t.status), all.filter((c) => waitsForHim(model, c)).length]);
   const [kept, setKept] = useState<{ list: string; h: number | null } | null>(null);
   const measures = kept?.list === list && kept.h === null;
   const picked = NEXT && !measures ? model.accounts.find((a) => a.id === only) : undefined;
@@ -77,7 +77,8 @@ export function Tree(props: {
   };
   const cs = all.filter(shows);
   const hides = all.length > 0 || model.tasks.some((t) => t.projectId === view); // of what stands there without it
-  const needChats = cs.filter((c) => model.needsYou(c));
+  const needChats = cs.filter((c) => waitsForHim(model, c));
+  const calm = isCalm(model, needChats);
 
   const row = (c: Chat, d: number, parentRowId?: string, showProj = false) => {
     const pName = showProj ? model.project(c.projectId)?.name : undefined;
@@ -184,7 +185,7 @@ export function Tree(props: {
               <Chip
                 small
                 says
-                tone={sum.red ? 'stuck' : 'needs'}
+                tone={sum.red ? 'stuck' : sum.calm ? undefined : 'needs'}
                 title={sum.red ? sum.bad : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
                 {sum.needCount}
@@ -303,9 +304,9 @@ export function Tree(props: {
             title="Show only chats that need you in this list"
             onClick={() => props.onNeedsOnly(!needsOnly)}
           >
-            <Sign is="waiting" />
+            <Sign is={calm ? 'crashed' : 'waiting'} />
             Needs you
-            <Chip small tone="needs">
+            <Chip small tone={calm ? undefined : 'needs'}>
               {needChats.length}
             </Chip>
           </Button>
@@ -337,7 +338,7 @@ export function Tree(props: {
             const pTasks = tasksOf(p.id);
             const outside = outsideTasks(l);
             const listId = `tree-proj-${p.id}`;
-            const { still, ...sign } = projectSign(model, l);
+            const { still, ...sign } = projectSign(model, l, picked ? 0 : countOf(model, p.id).tasks.length);
             return (
               <div key={p.id} style={{ display: 'contents' }}>
                 <div className="tr fold-row">
@@ -505,7 +506,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
-  const works = countOf(model).chats;
+  const { chats: works, asks, tasks } = countOf(model);
   return (
     <footer className="status" hidden={hidden}>
       {model.offline ? (
@@ -520,7 +521,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
         </span>
       )}
       {needs > 0 && (
-        <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
+        <button type="button" className="need" data-calm={(!asks.length && !tasks.length) || undefined} title="Goes to the next one (⌘J)" onClick={onNeeds}>
           {needs} {needs === 1 ? 'needs' : 'need'} you
         </button>
       )}
@@ -625,23 +626,23 @@ export const runningCount = (chats: Chat[]) => chats.filter((c) => isRunning(c) 
 
 // The state of a task or a project, where no word stands beside its sign.
 const shapeWord = (is: Shape): string | undefined => Object.values(SIGNS).find((s) => s.dot === is)?.word;
-function projectSign(model: Model, l: Chat[]): { is: Shape; title?: string; still: boolean } {
-  const need = l.filter((c) => model.needsYou(c)).length;
+function projectSign(model: Model, l: Chat[], offers: number): { is: Shape; title?: string; still: boolean } {
+  const need = l.filter((c) => waitsForHim(model, c)).length + offers; // as in its tab
   const needs = need ? `${need} ${need === 1 ? 'needs' : 'need'} you` : undefined;
   if (NEXT) {
-    const { sign, short, still } = taskWords(model, l);
+    const { sign, short, still } = taskWords(model, l, offers);
     return { is: sign, title: needs ?? (l.length ? short : undefined), still };
   }
   const is = need ? 'waiting' : taskSummary(model, l).dot;
   return { is, title: needs ?? (is === 'new' ? undefined : shapeWord(is)), still: false };
 }
 // A folded task. bad: what a red "!" stands for; red: the number is red too.
-function foldedSays(model: Model, l: Chat[]): { sign: Shape; short?: string; still: boolean; needCount: number; bad: string; red: boolean } {
+function foldedSays(model: Model, l: Chat[]): { sign: Shape; short?: string; still: boolean; needCount: number; calm: boolean; bad: string; red: boolean } {
   if (NEXT) {
     const { failed, ...says } = taskWords(model, l);
     return { ...says, bad: failed ? FAILED : '', red: false };
   }
   const { dot, needCount, badCount, border } = taskSummary(model, l);
-  return { sign: dot, short: shapeWord(dot), still: false, needCount, bad: badCount ? 'Failed or at its limit' : '', red: border === 'bad' };
+  return { sign: dot, short: shapeWord(dot), still: false, needCount, calm: false, bad: badCount ? 'Failed or at its limit' : '', red: border === 'bad' };
 }
 const titleOf = (model: Model, l: Chat[], where: string): string => (NEXT ? chatsAtWork(model, l, where) : chatsTitle(l, where));

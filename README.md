@@ -53,7 +53,7 @@ It shows one project, live. Lines lead from you to the chats you gave work to, a
 
 ### Home
 
-It collects what needs you from all projects: questions, permissions, suggested tasks, crashes, and chats that went silent. You answer right there. Beside it stand the results since you last looked, and what the app noticed by itself, such as a task that is busy without progress.
+It collects what needs you from all projects: questions, permissions, suggested tasks and crashes. You answer right there. Chats that went silent stand on their own below. Beside it stand the results since you last looked, and what the app noticed by itself, such as a task that is busy without progress.
 
 ![Home: the chat Running coach asks what the plan should do after a missed run, with three answers to choose from; beside it three new results and what is at work, each with how many of its agents finished](docs/flock-home.png)
 

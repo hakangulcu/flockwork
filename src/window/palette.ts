@@ -4,8 +4,11 @@ import type { Account, Id, Project } from '../shared/protocol';
 import { fold } from '../shared/text';
 import { called, pairOf } from './both/words';
 import type { Section } from './components/Settings';
+import { countOf, isSilent, needsHim, waitsForHim } from './counts';
+import { listWords, taskWords } from './listWords';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
+import { NEXT } from './state/pages';
 import { switchesOn } from './switches/on';
 import { chatsText, taskSummary } from './taskFold';
 
@@ -68,7 +71,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     const p = model.project(c.projectId);
     const t = model.task(c.taskId);
     const a = model.accountOf(c);
-    const needs = model.needsYou(c);
+    const needs = waitsForHim(model, c);
     // The groups of the map: one in a terminal of the user is no shared chat, no other chat can ask it.
     const at = model.standsIn(c);
     const where = [p?.name, model.task(at)?.name ?? (at === 'terminals' ? 'In your terminals' : 'Shared chats')].filter(Boolean).join(' / ');
@@ -78,7 +81,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       label: c.name,
       sub: needs ? `${where} · ${model.infoOf(c).doing}` : where,
       keywords: `${c.name} ${p?.name ?? ''} ${t?.name ?? ''} ${a.name} ${needs ? 'needs you waiting' : ''}`,
-      dot: model.dot(c),
+      dot: NEXT ? listWords(model, c).sign : model.dot(c),
       account: a,
       needs,
       inView: c.projectId === view,
@@ -91,20 +94,21 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     if (t.status === 'dismissed') continue;
     const p = model.project(t.projectId);
     const cs = live.filter((c) => c.taskId === t.id);
-    const sum = taskSummary(model, cs);
+    const { working, ...sum } = NEXT ? { ...taskWords(model, cs), working: cs.filter((c) => model.atWork(c) && !isSilent(c)).length } : taskSummary(model, cs);
+    const dot = 'sign' in sum ? sum.sign : sum.dot;
     const meta =
       t.status === 'suggested'
         ? 'Suggested task'
         : t.status === 'done'
           ? 'Done task'
-          : [chatsText(cs.length), sum.working ? `${sum.working} working` : '', t.merged ? 'Merged' : ''].filter(Boolean).join(' · ');
+          : [chatsText(cs.length), working ? `${working} working` : '', t.merged ? 'Merged' : ''].filter(Boolean).join(' · ');
     items.push({
       id: 'task:' + t.id,
       kind: 'task',
       label: t.name,
       sub: [p?.name, meta].filter(Boolean).join(' · '),
       keywords: `${t.name} ${t.branch ?? ''} ${p?.name ?? ''} task ${t.status}`,
-      dot: t.status === 'open' ? sum.dot : undefined,
+      dot: t.status === 'open' ? dot : undefined,
       needs: t.status === 'open' && sum.needCount > 0,
       inView: t.projectId === view,
       action: { type: 'task', projectId: t.projectId, taskId: t.id },
@@ -135,8 +139,9 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   });
   projects.forEach((p, i) => {
     const cs = live.filter((c) => c.projectId === p.id);
-    const q = cs.filter((c) => model.needsYou(c)).length;
-    const w = model.offline ? 0 : cs.filter(isWorking).length;
+    const at = countOf(model, p.id);
+    const q = needsHim(at);
+    const w = NEXT ? at.chats : model.offline ? 0 : cs.filter(isWorking).length;
     items.push({
       id: 'proj:' + p.id,
       kind: 'project',
@@ -144,7 +149,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
       shortcut: i < 7 ? `⌘${i + 3}` : undefined,
-      dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
+      dot: NEXT ? taskWords(model, cs, at.tasks.length).sign : q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
       needs: q > 0,
       inView: view === p.id,
       action: { type: 'project', view: p.id },

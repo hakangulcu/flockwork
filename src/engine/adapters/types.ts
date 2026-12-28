@@ -411,6 +411,8 @@ export interface Adapter {
   peerLines?(account: Account, sessionId: string, since: number): Promise<ImportedTranscriptEntry[]>;
   // Of a session that is open outside. Null: the CLI does not say.
   outsideStatus?(sessionId: string): Promise<OutsideStatus | null>;
+  // Gemini: which of these sessions, chats or subagents, wait for the user's permission or answer. None: also when nobody can tell.
+  waitForUser?(account: Account, sessionIds: readonly string[]): ReadonlySet<string>;
   // When the process that has it open began (ms). Null: not known yet.
   openSince?(sessionId: string): number | null;
   // Resolves the session transcript file path on disk (read only), if available.

@@ -6,7 +6,7 @@ import { toolArgs } from '../shared/describe';
 import { FAILED } from '../shared/says';
 import { asksUser, callKind, CUT_WORDS, editedFile, isReading, readOf } from '../shared/trail';
 import { clock, shortPath, type Model, type Shape } from './model';
-import { mainArg, toolName, type ToolCall } from './rows';
+import { mainArg, toolName, went, type ToolCall } from './rows';
 
 export type TrailFilter = 'all' | TrailTag;
 export const FILTERS: { id: TrailFilter; label: string; none: string }[] = [
@@ -229,18 +229,21 @@ export interface Did {
   tools: ToolCall[];
   reads: { text: string; times: number }[];
   open: ToolCall[]; // without a result, of a chat that asks
+  never: ToolCall[]; // that did not begin: refused, by him or by a rule
+  broke: ToolCall[]; // cut before a result came: nobody knows whether it began
 }
 
 // What the calls of one step come to: the files they changed, the commands, other tools, and what was only read.
 export function didOf(calls: readonly ToolCall[], unsure = false): Did {
   const files = new Map<string, ToolCall[]>();
   const reads = new Map<string, number>();
-  const did: Did = { files: [], commands: [], tools: [], reads: [], open: [] };
+  const did: Did = { files: [], commands: [], tools: [], reads: [], open: [], never: [], broke: [] };
   for (const t of calls) {
     const kind = callKind(t.name, t.input);
     if (unsure && t.status === 'running') {
       if (!['quiet', 'message', 'agent'].includes(kind)) did.open.push(t);
-    } else if (kind === 'file') {
+    } else if (['never', 'unsure'].includes(went(t)) && !['quiet', 'agent'].includes(kind)) did[went(t) === 'never' ? 'never' : 'broke'].push(t);
+    else if (kind === 'file') {
       const path = editedFile(t.name, t.input, t.diffs);
       files.set(path, [...(files.get(path) ?? []), t]);
     } else if (kind === 'command' || kind === 'commit') did.commands.push(t);
@@ -263,8 +266,9 @@ export function lineOf(t: ToolCall): { text: string; more: number; whole: string
 
 // Why a call failed, in one line of what it printed.
 export function whyFailed(t: ToolCall): string {
-  if (t.asked === 'no' || /^The user refused this/.test(t.result ?? '')) return 'You refused it';
+  if (t.asked === 'no' || /^\s*(?:The user (?:refused this|doesn't want)|permission check failed for [^]*: user denied permission\b)/.test(t.result ?? '')) return 'You refused it';
   const line = failLine(t.result ?? '');
+  if (line && went(t) === 'never') return line;
   return line ? `Failed: ${line}` : 'Failed';
 }
 

@@ -142,6 +142,11 @@ export class GeminiAgents {
     return !!child?.working && !this.silent(child) && (child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === id && this.waits(c.id)));
   }
 
+  // The sessions of those with a call that has no result yet: it runs, or it asks the user. at: when the agent last wrote.
+  get unanswered(): { id: string; at: number }[] {
+    return [...this.children.values()].flatMap((c) => (c.working && c.calls.length ? [{ id: c.id, at: c.at }] : []));
+  }
+
   // The session got this message: is it from an agent it started?
   told(session: string, message: string): boolean {
     const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(message)?.[1];

@@ -68,13 +68,14 @@
 
 /* beside them: who else waits, what came out, who works */
 .hn-right{flex:none}
-.hn-right h2{font:600 14px/20px var(--c-font);color:var(--c-ink);margin-bottom:6px}.hn-right h2 small{margin-left:8px;font:var(--c-small);color:var(--c-ink2)}
+.hn-right h2{scroll-margin:20px;font:600 14px/20px var(--c-font);color:var(--c-ink);margin-bottom:6px}.hn-right h2 small{margin-left:8px;font:var(--c-small);color:var(--c-ink2)}
 .hn-right>*+h2,.hn-right>*+div{margin-top:26px}
-.hn-mark{flex:none;margin-top:5px;fill:none;stroke:var(--c-ink2);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.hn-mark[data-is=failed]{stroke:var(--c-failed)}
+.hn-mark{flex:none;margin-top:5px;fill:none;stroke:var(--c-ink2);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.hn-mark[data-is=failed]{stroke:var(--c-failed)}.hn-mark[data-is=unknown]{stroke:var(--c-ink3);stroke-width:1.4;stroke-dasharray:2 2.6}
 .hn-row{position:relative;scroll-margin:20px;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
 .hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}.hn-dot[data-is=silent]{background:var(--c-ink3)}
 .hn-row:has(.hn-open:hover),.hn-row[data-lit]{background:var(--c-hover)}
 .hn-row .c-said{font:400 15px/22px var(--c-font);color:var(--c-ink1)}.hn-row[data-new] .c-said{font-weight:600;color:var(--c-ink)}.hn-row[data-new]>.hn-mark[data-is=came]{stroke:var(--c-ink)}
+.hn-row .hn-open:has(.hn-was){display:grid}.hn-row .hn-open:has(.hn-was)>*{grid-area:1/1}.hn-row .hn-was{visibility:hidden}.hn-row .hn-was .c-said{font-weight:600}
 .hn-row[data-failed] .c-said{color:var(--c-failed)}
 .hn-row .hn-small{margin-top:1px!important}.hn-row>.c-time{line-height:22px}
 .hn-row[data-cut]{margin-top:21px}.hn-row[data-cut]::before{content:"";position:absolute;top:-11px;left:12px;right:12px;border-top:1px solid var(--c-line)}

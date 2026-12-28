@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
+import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { exitCode } from '../../shared/checks.js';
 import { behindNotes } from '../../shared/own-words.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
@@ -104,7 +105,8 @@ export interface GeminiParseResult {
 // agy writes a line when its step is done, with the time the step began in it: a step ends when the next one begins, the
 // last one at `writtenAt`, the time of the file.
 // A turn is over with a word of the model that calls nothing, unless a command or a subagent of it runs on behind it: agy
-// goes on by itself when that one's message comes (SYSTEM_MESSAGE). After an error agy tries again by itself at first, and no
+// goes on by itself when that one's message comes (SYSTEM_MESSAGE). A call that the user cancels, also one that asks for his
+// permission, ends the turn: agy writes nothing more until the next prompt. After an error agy tries again by itself at first, and no
 // line says that it gave up: `failed` holds the error until the model says something, or the next prompt comes.
 export function parseGeminiLines(
   lines: readonly string[],
@@ -202,12 +204,14 @@ export function parseGeminiLines(
           continue;
         }
         if (l.status === 'CANCELED') {
+          if (emit) entries.push({ at: doneAt(i, at), key, item: { type: 'note', text: INTERRUPTED_THERE } });
           turn.begins();
           inTurn = false;
           pending.length = 0;
           step = null;
           continue;
         }
+        if (!inTurn) pending.length = 0; // of a turn that was canceled
         const calls = callsIn(l, sessionId, server);
         const used = usedIn(l, sessionId);
         const first = entries.length;
@@ -259,6 +263,12 @@ export function parseGeminiLines(
         if (emit) {
           const res = resultOf({ callId: call.callId, name: call.name, args }, l);
           entries.push({ at: ended, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX) } });
+          if (l.status === 'CANCELED' && inTurn) entries.push({ at: ended, key, item: { type: 'note', text: INTERRUPTED_THERE } });
+        }
+        if (l.status === 'CANCELED') {
+          inTurn = false;
+          step = null;
+          continue;
         }
         inTurn = true;
         step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };
@@ -270,6 +280,7 @@ export function parseGeminiLines(
         tasks = tasks.filter((t) => t.id !== from);
         if (canceled) continue;
         failed = null;
+        if (!inTurn) pending.length = 0;
         inTurn = true; // the model reads it now
         step = { text: 'Thinking', since: at };
       }

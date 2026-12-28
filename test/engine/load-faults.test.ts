@@ -3,6 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
@@ -17,7 +18,7 @@ import { loadFollowCursor, saveFollowCursor } from '../../src/engine/outside.js'
 import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
-import type { Account, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Account, Trail, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -189,13 +190,14 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     mkdirSync(path.join(home, 'work'), { recursive: true });
     const real = createGeminiAdapter({ home, command: 'false' });
     const fake = FakeAdapter.prototype as Adapter; // before the engine starts: it asks at once
-    const sessions = { openSessions: fake.openSessions, openElsewhereIds: fake.openElsewhereIds, describeSession: fake.describeSession, openSince: fake.openSince };
+    const sessions = { openSessions: fake.openSessions, openElsewhereIds: fake.openElsewhereIds, describeSession: fake.describeSession, openSince: fake.openSince, waitForUser: fake.waitForUser };
     spies.push(vi.spyOn(FakeAdapter.prototype, 'sessionFile').mockImplementation((a, id, cwd) => real.sessionFile!(a, id, cwd)), vi.spyOn(FakeAdapter.prototype, 'readTranscript').mockImplementation((a, id) => real.readTranscript!(a, id, '')));
     Object.assign(fake, {
       openSessions: async (accounts: { id: string }[]) => [{ pid: 7, sessionId: MAIN, accountId: accounts[0]!.id, cwd: path.join(home, 'work'), name: null, where: 'terminal', headless: false }],
       openElsewhereIds: async (_: unknown, ids: string[]) => new Set(ids),
       describeSession: real.describeSession,
       openSince: () => since,
+      waitForUser: real.waitForUser,
     });
     spies.push({ mockRestore: () => void Object.assign(fake, sessions) });
   });
@@ -392,6 +394,71 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     expect(agents()).toEqual([['one', 'stopped', null, null]]);
     expect(chat()).toMatchObject({ state: 'idle', step: null });
     expect(chat().agents![0]!.result).toBeUndefined(); // half a text is no result
+  });
+
+  // agy's list of its conversations, open as agy has it: what it says there about a question comes up to a second after the log.
+  const summaries = (columns = 'has_waiting_steps NUMERIC NOT NULL DEFAULT 0') => {
+    const db = new DatabaseSync(path.join(root, 'home/.gemini/antigravity-cli/conversation_summaries.db'));
+    spies.push({ mockRestore: () => db.close() });
+    db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, ${columns})`);
+    return (id: string, asks: boolean) => void db.prepare('INSERT OR REPLACE INTO conversation_summaries (conversation_id, title, has_waiting_steps) VALUES (?, ?, ?)').run(id, 'x', Number(asks));
+  };
+  const card = (text: string | null, state = text ? 'working' : 'idle') => vi.waitFor(() => expect([chat().state, chat().step?.text ?? null]).toEqual([state, text]), { timeout: 5_000, interval: 20 });
+  const ASKS = 'Waiting for your answer in its terminal window';
+
+  it('a chat that asks for permission in its terminal waits for the user until he answers, and rests when he cancels it', async () => {
+    let clock = Date.now();
+    user('go');
+    runs(MAIN, 'npm test');
+    const says = summaries();
+    says(MAIN, false);
+    await start('first', { quietMs: 60_000, quietCheckMs: 10, now: () => clock });
+    await card('Running npm test'); // a command that runs looks the same in the log
+    says(MAIN, true);
+    await card(ASKS);
+    clock += 10 * 60_000;
+    await pause();
+    expect(chat().quietSince).toBeNull();
+    says(MAIN, false); // he allows it
+    await card('Running npm test');
+    log(MAIN, { type: 'GENERIC', content: 'ok' });
+    runs(MAIN, 'npm run lint');
+    says(MAIN, true);
+    await card(ASKS);
+    asking(MAIN); // Esc: the log says so first, the list a moment later
+    await card(null);
+    expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
+    says(MAIN, false);
+    user('go on');
+    await card('Thinking');
+  });
+
+  it('a question of its subagent counts for the chat', async () => {
+    user('go');
+    calls('one');
+    begins('one');
+    runs('one', 'npm test');
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'I wait for it.' });
+    const says = summaries();
+    says(MAIN, false);
+    says('one', true);
+    await start('first');
+    await card(ASKS);
+    says('one', false);
+    await h.waitFor(() => chat().step && chat().step!.text !== ASKS, 'at work again');
+    expect(chat().state).toBe('working');
+  });
+
+  it('knows when the user cancelled a call of the chat in its terminal, and does not tell that call as run or failed', async () => {
+    user('go');
+    runs(MAIN, 'make');
+    log(MAIN, { type: 'GENERIC', status: 'CANCELED', content: 'Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:24+01:00\nStep was canceled' });
+    await start('first');
+    const words = () => chat().words;
+    await h.waitFor(() => words()?.canceledAt, 'the cancel');
+    expect(words()!.canceledAt! >= words()!.orderAt!).toBe(true);
+    const made = (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } })).steps.find((s) => s.text === 'make')!;
+    expect([made.state === 'failed', made.tags]).toEqual([false, []]);
   });
 
   it('an agent that was killed and gets a message works again, also for an app that starts then, and until it is killed again', async () => {
