@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { NO_PLACE_OF_AGENT } from '../shared/request';
 import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
 import { leftWords, limitWords, paceWords } from './accountWords';
 import { warningOf } from './calm/dialogs/limits';
@@ -89,7 +90,7 @@ describe('needs you', () => {
     const cwd = heavy.app!.chats.find((c) => c.id === coder)!.cwd;
     const about = { place: 'Shop · Search', folder: cwd, branch: null, why: null, order: null, waits: [], facts: [], tellsAll: false };
     const says = (more: Partial<RequestAbout>) => asks('Bash', { command: 'git push' }, { ...about, ...more }).pending!.short;
-    expect([says({}), says({ facts: ['Pushes to origin'] }), says({ folder: '/elsewhere' }), says({ place: NO_PLACE })]).toEqual([true, false, false, false]);
+    expect([says({}), says({ facts: ['Pushes to origin'] }), says({ folder: '/elsewhere' }), says({ place: NO_PLACE }), says({ place: NO_PLACE_OF_AGENT })]).toEqual([true, false, false, false, false]);
     // agy's: its command is all of it only in the folder that the chat works in, and with no other field.
     const agy = (input: object) => asks('run_command', input);
     expect(agy({ CommandLine: 'git push', Cwd: cwd })).toMatchObject({ word: 'Wants to run a command', text: 'git push', pending: { short: true } });
