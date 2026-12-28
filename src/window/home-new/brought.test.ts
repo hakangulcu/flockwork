@@ -301,7 +301,7 @@ it('a task that is ready to merge says so, also while another chat of it is at i
   git.says = new Map(mergeAsks(modelOf(s)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
   const html = drawn(s, since);
   git.says = new Map();
-  expect(/<li[^>]*data-item="work:t:t-voucher"[^]*?<\/li>/.exec(html)![0]).toMatch(/at its limit[^]*Ready to merge: review it/);
+  expect(/<li[^>]*data-item="work:t:t-voucher"[^]*?<\/li>/.exec(html)![0]).toMatch(/used up[^]*Ready to merge: review it/);
 });
 
 it('beside who is at a limit stands no time: that of its last words reads as how long it is there', () => {
@@ -331,15 +331,15 @@ it('who is at its limit, or silent and he knows it, has no card and is not at wo
   const { also, work: atWork, limit: held, silent } = besides(list, [], null, NOW);
   const says = (of: Piece[]) => of.map((p) => [p.chatId, p.says]).sort();
   expect([inTurn(list).map((p) => p.key), also, atWork.map((p) => p.key)]).toEqual([['h-lead'], [], ['h-lead']]);
-  expect([says(held), says(silent)]).toEqual([[['h-photos', 'At its limit'], ['h-rules', `At its limit until ${clock(ago(-120), NOW)}`]], [['h-deleted', `Silent since ${clock(ago(14), NOW)}`]]]);
+  expect([says(held), says(silent)]).toEqual([[['h-photos', 'Used up'], ['h-rules', `Used up until ${clock(ago(-120), NOW)}`]], [['h-deleted', `Silent since ${clock(ago(14), NOW)}`]]]);
   const html = drawn(s, since, {}, model);
-  expect([...html.matchAll(/<h2>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['Results', 'At a limit', 'Silent']); // the one at work has a card
+  expect([...html.matchAll(/<h2>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['Results', 'Used up', 'Silent']); // the one at work has a card
   expect(/data-item="work:h-photos".*?<\/li>/s.exec(html)![0]).toMatch(/<button[^>]*>Move to Claude Work<\/button>/);
   // One that leads others, or is led, stands with the piece: that is at work as long as one of them is.
   const front = limit(work, 'h-front', null);
   expect(piece(pieces(front), 'h-lead').is).toBe('works');
   const lead = change(change(front, 'h-lead', { state: 'idle', step: null, agents: undefined }), 'h-design', { state: 'idle', step: null });
-  expect(piece(pieces(lead), 'h-lead')).toMatchObject({ is: 'limit', chatId: 'h-front', says: 'Frontend lead at its limit', vendor: 'gemini' });
+  expect(piece(pieces(lead), 'h-lead')).toMatchObject({ is: 'limit', chatId: 'h-front', says: 'Frontend lead used up', vendor: 'gemini' });
   // Only one model is used up: another one would do.
   const only = (x: ClientState, id: string) => change(x, id, { limitModel: 'haiku' });
   const words = `Haiku on Claude Personal is used up until ${clock(ago(-120), NOW)}. Write to it then: it does not start by itself.`;
@@ -624,7 +624,7 @@ it('has the two that build both answers of a question as one piece, that opens b
   };
   const rests = (x: ClientState) => change(change(x, 'b-one', { state: 'idle', step: null }), 'b-lead', { state: 'idle', waitingFor: null });
   const silent = change(dayOf('work'), 'b-two', { quietSince: ago(14) });
-  expect([stands(quiet)[1], stands(rests(quiet)), stands(rests(silent))]).toEqual(['Side panel is at its limit. Dialog is still at work.', ['limit', 'Side panel: at its limit', 'b-two'], ['silent', `Side panel: silent since ${clock(ago(14), NOW)}`, 'b-two']]);
+  expect([stands(quiet)[1], stands(rests(quiet)), stands(rests(silent))]).toEqual(['Side panel is used up. Dialog is still at work.', ['limit', 'Side panel: used up', 'b-two'], ['silent', `Side panel: silent since ${clock(ago(14), NOW)}`, 'b-two']]);
   expect(stands(silent)).toEqual(['works', expect.stringMatching(/^Dialog: /), expect.anything()]);
   expect(stands(rests(change(quiet, 'b-two', { limitModel: 'haiku' })))[1]).toMatch(/^Side panel: Haiku on .+ is used up\. /);
   // One that ended with a question is no result: it stands where the chats stand that ended so.

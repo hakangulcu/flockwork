@@ -10,7 +10,7 @@ import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
 import { letGoOn, morning, notStarted } from '../night';
-import { limitWords, nextThere, triesAgain, usedUpNow } from '../accountWords';
+import { limitEnds, limitSays, limitWords, nextThere, triesAgain, USED_UP, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
@@ -144,23 +144,21 @@ const atLimit = (c: Chat): boolean => c.state === 'account_limit';
 const standsAt = (chats: readonly Chat[]): Exclude<Piece['is'], 'waits'> =>
   // Who waits for another chat stands as that one does, where it is in the same piece.
   chats.some(atWork) ? 'works' : chats.some(atLimit) ? 'limit' : chats.some(isSilent) ? 'silent' : chats.some((c) => c.state === 'waiting_for_chat') ? 'works' : 'rests';
-export const AT_LIMIT = 'At its limit';
-// "Coder at its limit until 21:00", "Coder: Haiku on Claude A is used up until 21:00."
-export const ofWhom = (who: string, says: string, between = ' '): string => ([AT_LIMIT, SILENT].some((x) => says.startsWith(x)) ? `${who}${between}${says[0]!.toLowerCase()}${says.slice(1)}` : `${who}: ${says}`);
+// "Coder used up until 21:00", "Coder: Haiku on Claude A is used up until 21:00."
+export const ofWhom = (who: string, says: string, between = ' '): string => ([USED_UP, SILENT].some((x) => says.startsWith(x)) ? `${who}${between}${says[0]!.toLowerCase()}${says.slice(1)}` : `${who}: ${says}`);
 
 // Of whom a piece at its limit speaks: one that can go on in another account, else the one that has room again first. Where only one
 // model is used up it says which: another one would do, and nothing else on the page names it.
 function heldOf(model: Model, chats: readonly Chat[]): { c: Chat; says: string; way?: Piece['way'] } | null {
   const all = chats.filter(atLimit).map((c) => {
-    const at = model.limitReset(c);
     const [card] = c.found || c.openElsewhere ? [] : needCards(model, [c]);
-    return { c, until: at && Date.parse(at) > model.now ? at : '', way: card?.move ? { chatId: c.id, name: card.name, to: card.move } : undefined };
+    return { c, until: limitEnds(model, c) ?? '', way: card?.move ? { chatId: c.id, name: card.name, to: card.move } : undefined };
   });
   const [first] = all.sort((a, b) => Number(!!b.way) - Number(!!a.way) || Number(!!b.until) - Number(!!a.until) || Date.parse(a.until) - Date.parse(b.until) || 0);
   if (!first) return null;
-  const { c, until, way } = first;
+  const { c, way } = first;
   const { says, next } = limitWords(model, c);
-  return { c, says: c.limitModel ? `${says} ${next}` : until ? `${AT_LIMIT} until ${resetTime(until, model.now).replace(/^at /, '')}` : AT_LIMIT, way };
+  return { c, says: c.limitModel ? `${says} ${next}` : limitSays(model, c), way };
 }
 // createdAt says little of a chat from outside: it is when the app first saw it.
 const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0))) || Date.parse(c.createdAt);

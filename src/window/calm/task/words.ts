@@ -4,9 +4,10 @@ import { span } from '../../../shared/describe';
 import type { Chat, Id, MergeLook, MergeState, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
 import { chatSays, nameOf, onlyReady, silentFor } from '../../../shared/says';
 import { orderOf } from '../../../shared/sentence';
+import { usedUpUntil } from '../../accountWords';
 import { workingAgents } from '../../agents';
 import { answerTo } from '../../chatNow';
-import { awaitsAnswer, clock, isQuiet, resetTime, stepText, type ChatInfo, type Model } from '../../model';
+import { awaitsAnswer, clock, isQuiet, stepText, type ChatInfo, type Model } from '../../model';
 import { checkRows, noTest, type CheckRow } from '../../trail';
 
 export type Is = 'good' | 'bad' | 'open' | 'unknown' | 'waits'; // open: nothing proves it. unknown: it ran, and nobody can say how it ended
@@ -133,7 +134,7 @@ function lookRow(model: Model, l: MergeLook, coderId: Id | null): LookRow {
     case 'failed':
       return row(`${l.is} before it answered`, '');
     case 'limit':
-      return row(`is at its limit${c?.limitResetsAt && !c.limitGuess ? ` until ${resetTime(c.limitResetsAt, model.now).replace(/^at /, '')}` : ''} and has not answered`);
+      return row(`is ${usedUpUntil(c?.limitResetsAt && !c.limitGuess ? c.limitResetsAt : null, model.now)} and has not answered`);
     case 'elsewhere':
       return row('is open outside the app and has not answered');
   }

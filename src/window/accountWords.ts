@@ -48,11 +48,18 @@ type Place = { projectId: Id | null; taskId?: Id | null };
 const alone = (rule: LimitHandoverRule | null | undefined): boolean => !!rule && rule.mode !== 'off' && rule.accounts.length > 0;
 const goesOnAlone = (model: Model, { projectId, taskId = null }: Place): boolean => alone(effectiveRules(model.app.rules, projectId, taskId).handover);
 
+// The state of a chat at its limit, in the words of the map and the list: "Used up until 5:34 PM", or USED_UP alone when nobody knows.
+export const USED_UP = capital(usedUp(''));
+export const limitEnds = (model: Model, c: Chat): string | null => {
+  const at = model.limitReset(c);
+  return at && Date.parse(at) > model.now ? at : null;
+};
+export const limitSays = (model: Model, c: Chat): string => capital(usedUpUntil(limitEnds(model, c), model.now));
+
 // Of a chat at its limit: what is used up, and what happens then. At its start the app starts nothing by itself (engine/limits.ts,
 // roomAgain), so it must be open.
 export function limitWords(model: Model, c: Chat): { says: string; next: string } {
-  const at = model.limitReset(c);
-  const until = at && Date.parse(at) > model.now ? at : null;
+  const until = limitEnds(model, c);
   const tries = !until && c.limitResetsAt && Date.parse(c.limitResetsAt) > model.now ? ` The app tries again ${resetTime(c.limitResetsAt, model.now)}.` : '';
   const says = `${modelOn(c.limitModel, model.accountOf(c).name)} is ${usedUpUntil(until, model.now)}.`;
   if (c.found || c.openElsewhere) return { says, next: until ? 'It can go on then.' : 'It can go on once its account has room again.' };

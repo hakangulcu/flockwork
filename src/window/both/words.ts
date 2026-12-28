@@ -130,7 +130,7 @@ export const LOOK = 'Look at both';
 // Beside the question on the map: the first of these that is true.
 export function howBoth(two: readonly Stands[]): string {
   const n = (is: Stands) => two.filter((x) => x === is).length;
-  for (const [is, says] of [['asks', 'asks you'], ['failed', 'failed'], ['limit', 'at its limit'], ['stopped', 'was stopped']] as const) if (n(is)) return `one ${says}`;
+  for (const [is, says] of [['asks', 'asks you'], ['failed', 'failed'], ['limit', 'used up'], ['stopped', 'was stopped']] as const) if (n(is)) return `one ${says}`;
   return n('works') === 2 ? 'both at work' : n('works') ? 'one at work' : LOOK;
 }
 
@@ -145,7 +145,7 @@ export function standing({ pair }: { pair: TaskPair }, is: Stands, endedAsking: 
 export const BOTH = 'Both are finished';
 export function saysBoth(two: readonly { name: string; is: Half }[]): string {
   if (two.every((x) => x.is === 'rests')) return `${BOTH}: ${two.map((x) => x.name).join(' and ')}.`;
-  const says: Record<Half, string> = { rests: 'is finished', ended: 'ended with a question', same: 'changed nothing', works: 'is still at work', asks: 'asks you', failed: 'failed', limit: 'is at its limit', stopped: 'was stopped' };
+  const says: Record<Half, string> = { rests: 'is finished', ended: 'ended with a question', same: 'changed nothing', works: 'is still at work', asks: 'asks you', failed: 'failed', limit: 'is used up', stopped: 'was stopped' };
   const first = (is: Half) => ['failed', 'limit', 'stopped', 'rests', 'ended', 'same', 'works', 'asks'].indexOf(is);
   return [...two].sort((a, b) => first(a.is) - first(b.is)).map((x) => `${x.name} ${says[x.is]}.`).join(' ');
 }
