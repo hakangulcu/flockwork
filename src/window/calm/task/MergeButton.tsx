@@ -7,13 +7,15 @@ import { openOf } from './unheardLines';
 import { useComments } from './useComments';
 import type { Merging } from './useMerge';
 
-// quiet: its tests failed, so it is not the first thing to do. Nor is it while he has comments that are not sent.
+// quiet: its tests failed, so it is not the first thing to do. Nor is it while something stands open that he may not have heard, or while he
+// has comments that are not sent.
 export function MergeButton({ t, m, quiet, merging: { doing, act } }: { t: Task; m: MergeState; quiet?: boolean; merging: Merging }) {
   const comments = useComments(t.id).all.length;
   if (t.waitsFor?.length) return null; // the engine said so since it was asked about the branch
   const push = m.way === 'push';
+  const heard = openOf(t.unheard);
   return (
-    <RequestButton requestKey={[t.id, m.way, m.at.head, m.at.base, ...openOf(t.unheard).map((f) => f.id)].join(':')} kind={quiet || comments ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+    <RequestButton requestKey={[t.id, m.way, m.at.head, m.at.base, ...heard.map((f) => f.id)].join(':')} kind={quiet || heard.length || comments ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
       {push ? 'Push branch' : `Merge into ${m.base}`}
     </RequestButton>
   );
