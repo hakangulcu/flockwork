@@ -4,6 +4,7 @@ import { act, createElement, useEffect, useState, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState, Chat } from '../../shared/protocol';
+import { useMerge, useMergeAgain } from '../calm/task/useMerge';
 import { makeDemo } from '../demo/data';
 import { useKeysOut } from '../components/Screen';
 import { focusBack } from '../focus';
@@ -19,6 +20,7 @@ import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useAllMerges, useMerges } from '../state/merges';
 import { isOpened } from '../state/opened';
+import { initialState, reduce } from '../state/reducer';
 import { Behind } from './now';
 
 const START = Date.parse('2026-12-22T14:00:00Z');
@@ -89,6 +91,38 @@ it('what git called ready is asked again after a minute while the window shows, 
   await say('ready');
   await at(302);
   expect([news(), ready]).toEqual([[], ['c']]);
+});
+
+it('the open page of a task asks again as Home does: each minute what git called ready, and at once after a merge in its project', async () => {
+  const start = START + 25 * 60 * 60_000;
+  const demo = makeDemo(start).events.reduce(reduce, initialState).app!;
+  const t = demo.tasks.find((x) => x.status === 'open' && x.branch && x.coderChatId)!;
+  const state: AppState = { ...demo, tasks: [t], chats: demo.chats.filter((c) => c.id === t.coderChatId).map((c) => ({ ...c, state: 'idle', step: null, lastTurnAt: new Date(start).toISOString() })) };
+  const other = { ...t, id: 'other', merged: { head: 'x', at: new Date(start).toISOString() } };
+  let [step, asked] = ['ready', 0];
+  const run = async () => (asked++, { step, way: 'merge' }) as never;
+  let says: string | undefined;
+  const Page = ({ app }: { app: AppState }) => {
+    const model = new Model(app, {}, new Set(), start);
+    const merging = useMerge(t, model.chat(t.coderChatId), run);
+    useMergeAgain(merging, model, t, true);
+    says = merging.m?.step;
+    return null;
+  };
+  const at = (sec: number, app = state) => (vi.setSystemTime(start + sec * 1000), act(async () => root.render(createElement(Page, { app }))));
+  const news = () => ((n) => ((asked = 0), n))(asked);
+  await at(0);
+  expect([says, news()]).toEqual(['ready', 1]);
+  await at(59);
+  expect(news()).toBe(0);
+  step = 'conflict';
+  await at(61);
+  expect([says, news()]).toEqual(['conflict', 1]);
+  await at(200);
+  expect(news()).toBe(0);
+  step = 'ready';
+  await at(201, { ...state, tasks: [...state.tasks, other] });
+  expect([says, news()]).toEqual(['ready', 1]);
 });
 
 it('Home counts anew each time it opens, and what the map knows already stays until git says something else', async () => {
