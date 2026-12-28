@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { dragBegins, dragEnds, type Limits } from '../state/sizes';
 
+const STARTS = 3; // px: less is a press with a hand that is not still
 export function Splitter(props: {
   edge: 'top' | 'left';
   label: string;
@@ -13,7 +14,11 @@ export function Splitter(props: {
   const { edge, size, limits, onSize } = props;
   const top = edge === 'top';
   const drag = useRef<{ from: number; size: number; next: number; frame: number } | null>(null);
-  const to = (n: number) => onSize(Math.round(Math.min(limits.max, Math.max(limits.min, n))));
+  // Where the window has no room for the size that he chose, a smaller one shows: it takes the place of his only when he moves the edge.
+  const to = (n: number) => {
+    const next = Math.round(Math.min(limits.max, Math.max(limits.min, n)));
+    if (next !== size) onSize(next);
+  };
   const end = () => {
     const d = drag.current;
     drag.current = null;
@@ -43,7 +48,9 @@ export function Splitter(props: {
       onPointerMove={(e) => {
         const d = drag.current;
         if (!d) return;
-        d.next = d.size + d.from - (top ? e.clientY : e.clientX);
+        const by = d.from - (top ? e.clientY : e.clientX);
+        if (d.next === d.size && Math.abs(by) < STARTS) return;
+        d.next = d.size + by;
         // Once per frame: the map lays itself out again for every new size.
         cancelAnimationFrame(d.frame);
         d.frame = requestAnimationFrame(() => to(d.next));

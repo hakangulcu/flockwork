@@ -7,6 +7,7 @@ import type { AppState, Chat } from '../../shared/protocol';
 import { useMerge, useMergeAgain } from '../calm/task/useMerge';
 import { makeDemo } from '../demo/data';
 import { useKeysOut } from '../components/Screen';
+import { Splitter } from '../components/Splitter';
 import { focusBack } from '../focus';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -307,6 +308,43 @@ it('a task that only stands there again after a restart was not opened by him; s
   expect(isOpened('old')).toBe(false);
   await act(async () => side.onShow());
   expect(isOpened('old')).toBe(true);
+});
+
+it('beside the open list the side gives way, but not over the whole window; the width that he chose stays until he really drags its edge or moves it with a key', async () => {
+  vi.stubGlobal('requestAnimationFrame', (f: () => void) => (f(), 1));
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  kept.set('size:side', '1020');
+  let edge: Record<string, (e: object) => void> = {};
+  const Edge = () => ((edge = Splitter({ edge: 'left', label: '', size: side.width, limits: side.room, onSize: side.onWidth }).props), null);
+  const Page = ({ list }: { list: boolean }) => {
+    side = useSide(both, new Set(), 'home', list ? 1184 : 1440, () => {}, 1440);
+    return createElement(Edge);
+  };
+  const list = (on: boolean) => act(async () => root.render(createElement(Page, { key: 'edge', list: on })));
+  const drag = (...xs: number[]) =>
+    act(async () => {
+      edge.onPointerDown!({ button: 0, clientX: 576, currentTarget: { setPointerCapture() {} } });
+      for (const clientX of xs) edge.onPointerMove!({ clientX });
+      edge.onPointerUp!({});
+    });
+  const key = (k: string) => act(async () => edge.onKeyDown!({ key: k, preventDefault() {} }));
+  await list(true);
+  await act(async () => side.open(LEAD));
+  expect(side.width).toBe(864);
+  await act(async () => side.onWhole(true));
+  expect(side.width).toBe(1020);
+  await act(async () => side.onWhole(false));
+  for (const does of [() => drag(), () => drag(576), () => drag(578, 577), () => drag(500), () => key('ArrowLeft')]) {
+    await does();
+    await list(false);
+    expect([does.toString(), side.width]).toEqual([does.toString(), 1020]);
+    await list(true);
+  }
+  await drag(676);
+  expect(side.width).toBe(764);
+  await key('ArrowRight');
+  await list(false);
+  expect(side.width).toBe(744);
 });
 
 it('when the side or the whole window comes back, or a dialog shuts, the keys go into the terminal again, but never while its chat waits for him in any way: then beside it', async () => {
