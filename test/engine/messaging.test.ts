@@ -2266,10 +2266,28 @@ describe('permission requests', () => {
     about(`git -C "${strange}" checkout . && git push origin`);
     expect((await later()).facts).toEqual(['Discards changes that are not committed, if there are any', `Pushes to origin (${h.origin})`]);
     expect(fs.existsSync(path.join(strange, 'RAN'))).toBe(false);
+    // An earlier command moves no shell when it was refused, or when its turn ended while it still waited for an answer.
+    const calls = (callId: string, name: string, input: object) => item({ type: 'tool_call', callId, name, input, subagentOf: null });
+    const cd = { command: 'cd out && ls' };
+    calls('no', 'Bash', cd);
+    about(cd.command);
+    item({ type: 'permission_closed', requestId: `about-${n}`, allow: false });
+    item({ type: 'tool_result', callId: 'no', ok: false, text: 'The user refused this in Flockwork.' });
+    expect(about('ls')).toMatchObject({ place: 'Demo · fix-import' });
+    calls('open', 'Bash', cd);
+    about(cd.command);
+    h.proc('Coder').emit({ type: 'turn_end', resultText: 'cut', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+    expect(about('ls')).toMatchObject({ place: 'Demo · fix-import' });
+    // agy starts each command anew: one that ran leaves the next one, and a shell of Claude, where they were.
+    calls('agy-1', 'run_command', { CommandLine: 'cd out && ls' });
+    item({ type: 'tool_result', callId: 'agy-1', ok: true, text: 'deep' });
+    expect(about('ls')).toMatchObject({ place: 'Demo · fix-import' });
     // An earlier command may have left its shell somewhere else: what a relative path means is not certain any more.
     item({ type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: 'cd out && ls' }, subagentOf: null });
     item({ type: 'tool_result', callId: 'c1', ok: true, text: 'deep' });
     expect(about('rm -rf deep note.txt')).toMatchObject({ place: 'The app cannot tell in which folder: an earlier command changed it', facts: [], tellsAll: false });
+    item({ type: 'permission_request', requestId: 'agy-2', tool: 'run_command', input: { CommandLine: 'ls' } });
+    expect(items().at(-1)).toMatchObject({ about: { place: 'Demo · fix-import', folder: cwd } });
     hold.open();
   });
 

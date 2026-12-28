@@ -13,6 +13,7 @@ interface Change {
 interface Tool {
   command?: string; // the field that runs
   folder?: string; // where
+  anew?: true; // each command starts in that folder, or else in the chat's: no earlier one has moved it
   unboxed?: string; // the flag that takes it out of the CLI's sandbox: said beside every Allow (leavesSandbox)
   behind?: string; // the flag that lets it go on after the call, and after the turn: said beside every Allow (goesOn)
   file?: string; // the file that it changes
@@ -33,8 +34,9 @@ const TOOLS = new Map<string, Tool>([
   ['MultiEdit', { file: 'file_path', changes: { in: 'edits', each: CLAUDE_CHANGE } }],
   // agy: run_command, write_file and edit_file as real calls of agy 1.6 have them, December 2026. No call seen had a Cwd; if
   // one comes, it is taken for the folder (request-about.ts), and shown. toolSummary is its reason. The two numbers say how
-  // long agy waits for the command, and when it tells of it.
-  ['run_command', { command: 'CommandLine', folder: 'Cwd', unboxed: 'BypassSandbox', behind: 'IsDaemon', more: { toolSummary: 'string', WaitMsBeforeAsync: 'number', NotificationTimeoutSeconds: 'number' } }],
+  // long agy waits for the command, and when it tells of it. Each command is a shell of its own: agy 1.6.4 tells its model that
+  // not even those of one terminal share the folder, and a `pwd` after `cd src && pwd` was back in the chat's.
+  ['run_command', { command: 'CommandLine', folder: 'Cwd', anew: true, unboxed: 'BypassSandbox', behind: 'IsDaemon', more: { toolSummary: 'string', WaitMsBeforeAsync: 'number', NotificationTimeoutSeconds: 'number' } }],
   ['write_file', { file: 'Path', writes: 'Content', replaces: 'Overwrite' }],
   ['edit_file', { file: 'Path', change: AGY_CHANGE, changes: { in: 'Edits', each: AGY_CHANGE } }],
   // Of these only the file is known, not how they name what they write: their input always shows whole.
@@ -60,6 +62,7 @@ export const commandIn = (tool: string, input: unknown): string | null => textIn
 export const fileIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.file);
 // The folder that it names for its command. Who shows the command says this too: `text` does not hold it.
 export const folderIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.folder);
+export const startsAnew = (tool: string): boolean => !!TOOLS.get(tool)?.anew;
 // Also when the flag holds something else than yes or no: then the whole input shows too.
 export const leavesSandbox = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'unboxed');
 export const replacesFile = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'replaces');
