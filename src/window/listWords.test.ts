@@ -29,6 +29,8 @@ it.each<[string, Partial<Chat>, [sign: string, word: string, full: string, short
   ['asks', asks, ['waiting', 'Asks you', 'Asks you', 'Asks you', false]],
   ['asks, and went silent', { ...silent, ...asks }, ['waiting', 'Asks you', 'Asks you', 'Asks you', false]],
   ['cut off by a quit', cut, ['waiting', 'Cut off', 'Cut off when the app quit', 'Cut off', false]],
+  ['cancelled by him in its terminal', { words: { seq: 1, orderAt: ago(25), canceledAt: ago(10) } }, ['paused', 'Stopped', 'Stopped 11:50', 'Stopped', false]],
+  ['cancelled there, and at the next order since', { words: { seq: 1, orderAt: ago(22), canceledAt: ago(30), answeredAt: ago(20) } }, ['done', '', 'Finished 11:40', 'Finished', false]],
   ['silent', silent, ['new', 'Silent', 'Silent for 14 min', 'Silent', true]],
   ['a limit with a known end', usedUp, ['new', 'Used up', 'Used up until 13:00', 'Used up', true]],
   ['a limit without one', { state: 'account_limit' }, ['new', 'Used up', 'Used up', 'Used up', true]],

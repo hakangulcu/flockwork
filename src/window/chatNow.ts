@@ -3,7 +3,7 @@
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
 import { Model, ago, alternateModel, asksThere, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, stepText, type ChatInfo } from './model';
-import { BEHIND, failedFor, silentFor } from '../shared/says';
+import { BEHIND, canceledThere, failedFor, silentFor } from '../shared/says';
 import { limitSays, limitWords } from './accountWords';
 import { asSettings } from './settingsName';
 
@@ -106,6 +106,11 @@ export function doingNow(model: Model, c: Chat, own = false): { word?: string; t
     }
     case 'limit': // which model, where only that is used up, stands above it
       return { text: limitSays(model, c), since: null };
+    case 'stopped': {
+      const at = canceledThere(c);
+      const when = at && ago(at, model.now);
+      return { text: !when ? model.label(c) : when === 'now' ? 'Stopped just now' : `Stopped ${when} ago`, since: null };
+    }
     default:
       return { text: model.label(c), since: null };
   }

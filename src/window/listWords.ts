@@ -1,7 +1,7 @@
 // What the list of chats says of each: the words, the order and the colours of the map (stateOf in map/next/wings/world.ts).
 import { asksHim, startsNow } from '../shared/map-data';
 import type { Chat } from '../shared/protocol';
-import { SILENT, silentFor, usedUp } from '../shared/says';
+import { SILENT, canceledThere, silentFor, usedUp } from '../shared/says';
 import { usedUpUntil } from './accountWords';
 import { isSilent } from './counts';
 import { cap, lasted } from './map/next/wings/world';
@@ -46,7 +46,7 @@ export function listWords(model: Model, c: Chat): ListWords {
     case 'crashed':
       return says(dot, short, at(c.words?.failed?.at ?? c.lastTurnAt));
     case 'stopped':
-      return says(dot, short, at(c.stoppedAt ?? c.lastTurnAt));
+      return says(dot, short, at(canceledThere(c) ?? c.stoppedAt ?? c.lastTurnAt));
     default:
       return says(dot, short, sign === 'chat' ? model.label(c) : SIGNS[sign].label);
   }

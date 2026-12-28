@@ -6,7 +6,7 @@ import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
-import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
+import { FAILED, SILENT, canceledThere, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
@@ -118,6 +118,8 @@ export function stateOf(m: Model, c: Chat): ChatState {
   if (c.works) return { k: 'works', text: startsNow(c.now) ? 'Starting' : 'At work' };
   if (c.now.asksTrust) return { k: 'rests', text: 'Waits' };
   if (c.restarted !== null) return { k: 'rests', text: `Restarted ${when(m, c.restarted)}` };
+  const canceled = time(canceledThere(c.now));
+  if (canceled !== null) return { k: 'rests', text: `Stopped ${when(m, canceled)}` };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };

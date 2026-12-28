@@ -12,7 +12,7 @@
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
 import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { exitCode, failLine, neverBegan, onlyRuns, wentOn } from './checks.js';
-import { cutOf, type TurnCut } from './cuts.js';
+import { canceledCall, cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { heldBack } from './held.js';
 import { changedIn, changesFile, folderIn, goesOn, howItRuns, isShell, ranIn } from './request.js';
@@ -1492,7 +1492,7 @@ class Builder {
         calls.push(c);
       } else if (item.type === 'tool_result') {
         const c = last.get(item.callId);
-        if (!c) continue;
+        if (!c || canceledCall(item)) continue; // that one has no end of its own
         c.end = { at: e.at, ms: ms(e.at), ok: item.ok, refused: !!item.refused, text: item.text, diffs: item.diffs ?? [] };
         c.last = e.seq;
         const a = c.owner && byStep.get(c.owner);

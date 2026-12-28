@@ -14,6 +14,9 @@ export const interruptedBy = (name: string, reason: string): string => `"${name}
 // What Claude Code writes where the user pressed Esc, also as the result of a call that waited.
 export const cutByUser = (text: string): boolean => text.startsWith('[Request interrupted by user');
 
+// The result of a call that the user cancelled in the terminal: Claude Code's words, or agy's (1.6.4). Whether it had begun, neither says.
+export const canceledCall = (item: { ok: boolean; text: string }): boolean => !item.ok && (cutByUser(item.text) || /^\s*Step was canceled\s*$/.test(item.text));
+
 export function cutOf(note: string): TurnCut | null {
   if (note === APP_QUIT) return 'quit';
   if (note === ENDED_HERE) return 'stopped';

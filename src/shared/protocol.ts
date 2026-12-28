@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 79;
+export const PROTOCOL_VERSION = 80;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -929,6 +929,7 @@ export interface ChatWords {
   shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  canceledAt?: IsoTime; // when he last cancelled a turn of it in its terminal: canceledThere in says.ts says whether it still rests so
   // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
   asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
   // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
