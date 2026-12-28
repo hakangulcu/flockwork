@@ -1,5 +1,6 @@
 // Which chat pushed a branch, for unheard-branches.ts. Git says when it was pushed, and the lines of the chats which commands ran then. In doubt
 // nobody did: the look goes to the account of that chat, and speaks of what it told the user.
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Chat, IsoTime } from '../shared/protocol.js';
@@ -96,13 +97,15 @@ async function isMine(c: Call, head: Head, around: Around, unclear: false | null
   return !line?.branch || /\b(?:checkout|switch)\b/.test(c.command) ? null : line.branch === head.branch;
 }
 
-// 'two': two chats fit, and nobody can tell which of them it was. Null: none is known.
-export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed, before }: Pushed, around: Around): Promise<Pusher | 'two' | null> {
+// 'two': two chats fit, and nobody can tell which of them it was. Null: none is known. gone: nor is this one, but a command that names the
+// branch ran in a folder that is not there any more, and it can have been of another repository.
+export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed, before }: Pushed, around: Around): Promise<Pusher | 'two' | 'gone' | null> {
   const { store } = around;
   const source = new SayingsIn(store);
   const pause = pauses();
   const [from, to] = [pushed - LONG_MS, pushed + 5 * 60_000].map((ms) => new Date(ms).toISOString()) as [IsoTime, IsoTime];
   const then: Call[] = []; // that ran at that moment
+  let gone = false;
   const behind: Call[] = []; // that may have: they went on behind the turn, or nobody knows when they ended
   // One command counts for one push: the first one behind its beginning. Git's log has whole seconds, so in doubt it was that one.
   const isOver = (ms: number) => before.some((p) => p >= Math.floor(ms / 1000) * 1000);
@@ -132,7 +135,9 @@ export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed,
       }
     }
     for (const { on, ...c } of open.values()) calls.push({ c: { ...c, fit: fitOf(c.command, '', head, around) }, exact: times.get(c.callId)!, end: null, on });
-    const fits = calls.filter(({ c, end, on }) => c.fit > 0 && (on || !end || Date.parse(end) >= pushed - 1_000));
+    const ranThen = calls.filter(({ end, on }) => on || !end || Date.parse(end) >= pushed - 1_000);
+    const fits = ranThen.filter(({ c }) => c.fit > 0);
+    gone ||= ranThen.some(({ c }) => !c.fit && pushesTo(c.command).includes(head.branch) && !existsSync(pushesIn(c.command, null) ?? '/'));
     const lines = new Map<string, WholeCall>();
     for (const agent of new Set(fits.map(({ c }) => c.agent))) {
       const ids = fits.flatMap(({ c }) => (c.agent === agent ? [c.callId] : []));
@@ -165,7 +170,7 @@ export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed,
   if (sure && !mine.some((c) => then.includes(c)) && ran.some((c) => c.chat.id !== sure.chat.id)) return 'two';
   const left = [mine.filter((c) => then.includes(c)), mine, ran, may].find((l) => l.length) ?? [];
   const by = newest(left);
-  return chatsOf(left) > 1 ? 'two' : by ? { chat: by.chat, agent: by.agent, at: by.at } : null;
+  return chatsOf(left) > 1 ? 'two' : by ? { chat: by.chat, agent: by.agent, at: by.at } : gone ? 'gone' : null;
 }
 
 // Did one of these chats write on the branch, as far as nobody can rule it out?

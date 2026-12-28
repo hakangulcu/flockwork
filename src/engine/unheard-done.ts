@@ -1,6 +1,6 @@
 // The second question of unheard.ts: was something done that nobody told the user? Here is what goes into it beside the change
 // (unheard-change.ts), and what of the answers counts. Pure, but for the lines that are read from the store.
-import type { DoneFinding, Id, IsoTime } from '../shared/protocol.js';
+import type { DoneFinding, Id, IsoTime, UnheardFinding } from '../shared/protocol.js';
 import { readCommand } from '../shared/checks.js';
 import { flat } from '../shared/quote.js';
 import { isShell, ranIn } from '../shared/request.js';
@@ -133,6 +133,14 @@ export interface Order {
   to: string; // the name of the one that got it
   text: string;
 }
+// Of a branch that is one of several which the same messages of the user led to, what the app knows of the others.
+export interface Beside {
+  branch: string; // this one
+  others: readonly string[];
+  theirs: { commands: number; reports: number }; // not shown, as they are about these
+  nobodys: { commands: number; reports: number }; // not shown, as nobody can tell of which branch they are
+  unnamed: number; // commands that can be shown and name no branch
+}
 export interface DoneMaterial {
   title: string;
   asked: readonly { at: IsoTime; text: string }[]; // his own words, oldest first
@@ -141,6 +149,7 @@ export interface DoneMaterial {
   told: readonly ToldWords[]; // as they are to stand there
   change: Change;
   ran: Ran;
+  beside?: Beside | null;
 }
 
 // The parts as the model gets them. No name of a part can stand in one.
@@ -151,6 +160,26 @@ export interface Parts {
   commands: string;
   reports: string;
   told: string;
+  // What the app itself says behind two of them: never to be taken for his words or for a line that ran.
+  beside?: { asked: string; commands: string };
+}
+type Part = Exclude<keyof Parts, 'beside'>;
+const NAMES = 20;
+const some = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+function besideText({ branch, others, theirs, nobodys, unnamed }: Beside, clean: (text: string) => string): Parts['beside'] {
+  const name = (b: string) => `\`${clean(b).slice(0, 120)}\``;
+  const counted = ({ commands, reports }: Beside['theirs']) => [...(commands ? [some(commands, 'command')] : []), ...(reports ? [some(reports, 'report')] : [])].join(' and ');
+  const [of, no] = [counted(theirs), counted(nobodys)];
+  const more = others.length > NAMES ? ` and ${others.length - NAMES} more` : '';
+  return {
+    asked: `(The app says, not the user: the work for this went to ${others.length + 1} branches. You see ONE of them, ${name(branch)}. The others: ${others.slice(0, NAMES).map(name).join(', ')}${more}. What he asked for can be in these, and you do not see them.)`,
+    commands: [
+      `(The app says: these are the commands for ${name(branch)}.`,
+      ...(of ? [`Not shown: ${of} of the same chats, about the other branches.`] : []),
+      ...(no ? [`Not shown either: ${no}, as the app cannot tell for which branch.`] : []),
+      ...(unnamed ? [`Of these commands ${unnamed} name${unnamed === 1 ? 's' : ''} no branch, so the app cannot tell whether ${unnamed === 1 ? 'it is' : 'they are'} for this one.`] : []),
+    ].join(' ') + ')',
+  };
 }
 
 export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
@@ -181,6 +210,7 @@ export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
     commands: inside(m.ran.text) || '(none)',
     reports: reports.join('\n\n') || '(none)',
     told: m.told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name).slice(0, 80)}: `}${clean(w.text)}`).join('\n\n') || '(nothing)',
+    ...(m.beside ? { beside: besideText(m.beside, clean) } : {}),
   };
 }
 
@@ -191,13 +221,14 @@ const HEAD = {
   commands: 'COMMANDS THAT RAN, WITH THE END OF THEIR OUTPUT',
   reports: 'REPORTS OF THE AGENTS (the user did not read them)',
   told: 'WHAT THE USER WAS TOLD',
-} satisfies Record<keyof Parts, string>;
-const written = (parts: Parts, of: readonly (keyof Parts)[]): string[] => of.map((k) => `===== ${HEAD[k]} =====\n${parts[k]}\n`);
+} satisfies Record<Part, string>;
+const written = (parts: Parts, of: readonly Part[]): string[] =>
+  of.map((k) => `===== ${HEAD[k]} =====\n${parts[k]}\n${parts.beside && (k === 'asked' || k === 'commands') ? `\n${parts.beside[k]}\n` : ''}`);
 
 export const doneText = (parts: Parts): string => [...written(parts, ['asked', 'orders', 'change', 'commands', 'reports', 'told']), '===== END ====='].join('\n');
 
-// For the check: each finding with what stands around it, and what the user knows and wanted.
-export function checkText(parts: Parts, found: readonly Found[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>): string {
+// For the check: each finding with what stands around it, and what the user knows and wanted. warned: what he gets beside them.
+export function checkText(parts: Parts, found: readonly Found[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, warned: readonly UnheardFinding[] = []): string {
   const [changed, commands] = [change.text, ran.text].map((t) => t.split('\n')) as [string[], string[]];
   const findings = found.map(({ shown, finding }, i) => {
     const { place } = shown;
@@ -211,7 +242,8 @@ export function checkText(parts: Parts, found: readonly Found[], { change, ran }
       '',
     ].join('\n');
   });
-  return ['===== THE FINDINGS =====', ...findings, ...written(parts, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
+  const warnings = warned.map((w, i) => `WARNING ${i + 1} (${w.kind}): ${inside(w.text)}\n`);
+  return ['===== THE FINDINGS =====', ...findings, ...(warnings.length ? ['===== THE WARNINGS =====', ...warnings] : []), ...written(parts, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
 }
 
 /* ---------- the answers ---------- */
@@ -291,6 +323,12 @@ export function quietIn(answer: string, count: number, { asked, told }: Pick<Par
     if (x.act === 'yes' && !was) return undefined;
     return { why: isText(x.why) ? cutTo(x.why.replace(/\s+/g, ' ').trim(), WHAT) : '', ...(was ? { told: was } : {}), ...(wish ? { asked: wish } : {}) };
   });
+}
+
+// Which warning is the same matter as each finding, by the check. In doubt none is.
+export function sameIn(answer: string, count: number, warned: readonly UnheardFinding[]): (UnheardFinding | undefined)[] {
+  const list = listIn(answer, 'checks') ?? [];
+  return list.length === count ? list.map((x) => (isMap(x) && Number.isInteger(x.same) ? warned[(x.same as number) - 1] : undefined)) : [];
 }
 
 // Is it the same finding? The model writes its sentence anew each time.

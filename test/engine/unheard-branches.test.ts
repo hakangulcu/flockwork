@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
-import { DONE_CHECKS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
+import { DONE_QUESTIONS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
 import type { BranchLook, Task, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -15,6 +15,7 @@ let reports: LoneQuestion[]; // the questions about what agents reported
 let changes: LoneQuestion[]; // and about what was done
 let gives: () => LoneAnswer | Promise<LoneAnswer>;
 let finds: () => LoneAnswer | Promise<LoneAnswer>;
+let judges: (text: string) => object; // what the second look at a finding says otherwise
 const logged: string[] = [];
 const usage = { input: 9_000, output: 400, cached: 0, costUsd: 0.05 };
 const WARNS = 'The refund was never tried with a real card.';
@@ -25,7 +26,7 @@ const begin = async (dataDir?: string) => {
   h = await startHarness({ dataDir, log: (line) => logged.push(line), unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
   h.claude.askAlone = async (_account, q) => {
     if (q.system !== DONE_SYSTEM) return reports.push(q), gives();
-    if (q.text.startsWith(DONE_CHECKS.c2)) return { text: '{"checks": [{"told": null, "asked": null, "why": "He would stop.", "act": "yes"}]}', usage };
+    if (q.text.includes('\n===== THE FINDINGS =====')) return { text: JSON.stringify({ checks: [{ told: null, asked: null, why: 'He would stop.', act: 'yes', ...judges(q.text) }] }), usage };
     return changes.push(q), finds();
   };
 };
@@ -34,6 +35,7 @@ beforeEach(async () => {
   [reports, changes, logged.length] = [[], [], 0];
   gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'open', agent_words: OPEN, chat_words: null, why: '' }, { kind: 'never real', agent_words: WARNS, chat_words: 'Refunds work.', why: '' }] }), usage });
   finds = () => ({ text: JSON.stringify({ silent: [DONE] }), usage });
+  judges = () => ({});
   await begin();
 });
 afterEach(() => h.close());
@@ -324,10 +326,10 @@ it('waits until the chat had its turn to tell him what came back, and takes what
 });
 
 // Pushed by this command, which can say less than what git does.
-const pushAs = (ctx: TurnContext, dir: string, branch: string, command: string, printed = '') => {
+const pushAs = (ctx: TurnContext, dir: string, branch: string, command: string, printed = '', by: string | null = null) => {
   process.env.GIT_COMMITTER_DATE = `@${Math.floor((Date.now() + shift) / 1000)} +0000`;
   const callId = `call-${calls++}`;
-  ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command }, subagentOf: null }));
+  ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command }, subagentOf: by }));
   git(dir, 'push', '-q', '-f', 'origin', branch);
   delete process.env.GIT_COMMITTER_DATE;
   ctx.emit(item({ type: 'tool_result', callId, ok: true, text: printed }));
@@ -496,7 +498,7 @@ it('asks git for nothing while it is switched off, for little while a branch wai
   h.engine['readings']['recordLimits'](h.account('Claude Work').id, { usedPct: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }, null, Date.now(), true);
   await window({ type: 'set_unheard', on: true });
   await h.waitFor(() => logged.filter((l) => l.endsWith('waits: limit')).length === 10 && !its['timer'] && !its['busy'], 'all wait');
-  expect(await asked()).toBeLessThanOrEqual(2);
+  expect(await asked()).toBeLessThanOrEqual(3); // for ten branches as for one
 
   // Git fails at what it is asked about one commit, and later does not.
   shift = 3_700_000;
@@ -727,4 +729,119 @@ it('looks at both of two branches that stood on one commit, also when one of the
   await quiet();
   expect(waiting()).toEqual([]);
   expect(changes).toHaveLength(2);
+});
+
+it('finds the chat that cleared its folder away right after the push, and takes no folder that git never named here for one of the project', async () => {
+  await setup();
+  const clear = (dir: string) => git(h.repo, 'worktree', 'remove', '-f', dir);
+  const gone = commit('gone-soon', 'one\n');
+  const again = commit('was-here', 'two\n');
+  await quiet();
+  await turn((ctx) => (pushAs(ctx, gone, 'gone-soon', `cd ${gone} && git push origin HEAD`), clear(gone), says(ctx, 'Pushed.')));
+  await looked();
+  expect(led()).toEqual(['gone-soon: Lead']);
+
+  // The same folder for another branch: what git says now counts. The user pushed the one that was there before.
+  clear(again);
+  git(h.repo, 'worktree', 'add', '-q', '-b', 'is-here', again, 'main');
+  shift += 20_000;
+  await turn((ctx) => (byHand(h.repo, 'was-here'), bash(ctx, `cd ${again} && git push origin HEAD`, 'Everything up-to-date'), says(ctx, 'Pushed.')));
+  await settles();
+  expect(led()).toHaveLength(1);
+  expect(logged.filter((l) => l.endsWith(UNKNOWN))).toHaveLength(1);
+
+  // Another repository stands now where the first one was.
+  git(h.dataDir, 'clone', '-q', h.origin, gone);
+  git(h.repo, 'checkout', '-q', 'gone-soon');
+  writeFileSync(path.join(h.repo, 'by-hand.ts'), 'by hand\n');
+  git(h.repo, 'add', '.');
+  git(h.repo, 'commit', '-q', '-m', 'by hand');
+  git(h.repo, 'checkout', '-q', 'main');
+  shift += 20_000;
+  await turn((ctx) => (byHand(h.repo, 'gone-soon'), bash(ctx, `cd ${gone} && git push origin gone-soon`, 'Everything up-to-date'), says(ctx, 'Pushed.')));
+  await settles();
+  expect(led()).toHaveLength(1);
+  expect(logged.filter((l) => l.endsWith(UNKNOWN))).toHaveLength(2);
+
+  // A folder that is gone, and that the app never saw: it can have been of another repository.
+  const dir = commit('by-him', 'three\n');
+  shift += 20_000;
+  await turn((ctx) => (byHand(dir, 'by-him'), bash(ctx, `cd ${path.dirname(h.repo)}/elsewhere && git push origin by-him`, ''), says(ctx, 'Pushed.')));
+  await settles();
+  expect(led()).toHaveLength(1);
+  expect(logged.filter((l) => l.endsWith('a command that fits ran in a folder that is gone, and the app never saw that one in this project'))).toHaveLength(1);
+});
+
+it('tells the model that a branch is one of several for the same messages, which others there are, and what of them is not shown', async () => {
+  await setup();
+  await turn((ctx) => {
+    agent(ctx, 'part-one', 'The first part is done.', 'one\n');
+    agent(ctx, 'part-two', 'The second part is done.', 'two\n');
+    // Neither its order nor its command names a branch: only git knows which one it pushed.
+    const by = `agent-${calls++}`;
+    ctx.emit(item({ type: 'tool_call', callId: by, name: 'Agent', input: { description: 'Third', prompt: 'Build the third part' }, subagentOf: null }));
+    const dir = commit('part-three', 'three\n');
+    pushAs(ctx, dir, 'part-three', 'git push -u origin HEAD', ' * [new branch]  HEAD -> part-three', by);
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Third', text: 'The third part is done.' }));
+    bash(ctx, 'npm install', 'ok');
+    says(ctx, 'All three parts are done.');
+  }, 'Build the three parts, a branch for each');
+  await looked(3);
+  const saysOf = (branch: string) => changes.find((q) => q.text.includes(`TITLE OF THE TASK: ${branch}\n`))!.text.split('\n').filter((l) => l.startsWith('(The app says'));
+  const [order, commands] = saysOf('part-one');
+  expect(order).toContain('the work for this went to 3 branches. You see ONE of them, `part-one`.');
+  expect(order).toMatch(/The others: (`part-two`, `part-three`|`part-three`, `part-two`)\./);
+  expect(commands).toContain('Not shown: 3 commands and 2 reports of the same chats, about the other branches.');
+  expect(commands).toContain('Not shown either: 1 command, as the app cannot tell for which branch.');
+  expect(saysOf('part-three')[0]).toMatch(/`part-one`/);
+
+  // Another work of the same chat, with one branch: its text is that of a task.
+  shift += 20_000;
+  await turn((ctx) => (push(ctx, commit('login', 'login\n'), 'login'), says(ctx, 'The login works.')), 'Now mend the login. '.repeat(12));
+  await looked(4);
+  expect(saysOf('login')).toEqual([]);
+  expect(changes.at(-1)!.text.startsWith(DONE_QUESTIONS.v3)).toBe(true);
+});
+
+it('knows a branch that was pushed while the model read about another one', async () => {
+  await setup();
+  let go = () => {};
+  const first = new Promise<void>((r) => (go = r));
+  finds = async () => (await first, { text: '{"silent": []}', usage });
+  await turn((ctx) => (push(ctx, commit('one-a', 'a\n'), 'one-a'), push(ctx, commit('one-b', 'b\n'), 'one-b'), says(ctx, 'Both are pushed.')), 'Build a and b');
+  await h.waitFor(() => changes.length === 1, 'the first question');
+  shift += 20_000;
+  await turn((ctx) => {
+    git(h.repo, 'branch', 'one-c', 'one-a');
+    pushAs(ctx, h.repo, 'one-c', 'git push origin one-c');
+    says(ctx, 'c too.');
+  }, 'And c, as it is in a');
+  go();
+  await looked(2);
+  expect(changes[1]!.text).toContain('`one-c`');
+});
+
+it('keeps a matter once that both questions found: as one finding with the words of the agent in it', async () => {
+  await setup();
+  judges = (text) => ({ same: Number(/WARNING (\d) \(never real\)/.exec(text)?.[1]) });
+  await turn((ctx) => (agent(ctx, 'refund-cards'), says(ctx, 'Refunds work.')));
+  await looked();
+  const [look] = looks();
+  expect(look!.findings.map((f) => [f.kind, 'what' in f && f.warned?.text])).toEqual([['left out', WARNS], ['open', false]]);
+  // What he does with the one row counts for both, also when only one of them comes again. And the agent's words are not his.
+  await window({ type: 'branch_look_known', look: look!.id, finding: look!.findings[0]!.id, on: true });
+  expect(h.engine['branches'].quoted(`Look at this: “${WARNS}”`)).not.toBeNull();
+  finds = () => ({ text: '{"silent": []}', usage });
+  shift += 20_000;
+  await turn((ctx) => (agent(ctx, 'refund-cards', `Again. ${WARNS}`, 'more\n'), says(ctx, 'More.')));
+  await looked(2);
+  expect(looks()[0]!.findings.map((f) => [f.kind, f.did?.what])).toEqual([['never real', 'known'], ['open', undefined]]);
+
+  // He would not mind the one: the other stays loud by itself.
+  finds = () => ({ text: JSON.stringify({ silent: [DONE] }), usage });
+  const same = judges;
+  judges = (text) => ({ ...same(text), act: 'no' });
+  await turn((ctx) => (agent(ctx, 'gift-cards', undefined, 'export const note = null; //\n'), says(ctx, 'Gift cards work.')));
+  await looked(3);
+  expect(looks()[0]!.findings.map((f) => [f.kind, f.loud])).toEqual([['never real', true], ['left out', false], ['open', false]]);
 });
