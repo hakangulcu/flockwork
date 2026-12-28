@@ -63,17 +63,23 @@ describe('the tabs', () => {
     expect(is({ state: 'asked_you', failedCommand: 'npm test' })).toBe('waiting');
   });
 
-  it('say of a chat that is silent, once he has looked at it, neither that it works nor that it is done', () => {
+  it('say of a chat that is silent, once he has looked at it, or at its limit neither that it works nor that it is done', () => {
     const s = day();
-    const quiet: Chat = { ...s.app!.chats[0]!, state: 'working', step: null, quietSince: '2026-12-17T11:46:00Z', waitingFor: null, needs: undefined, agents: undefined, found: null, openElsewhere: false };
-    const tab = (seen: string[], ...others: Partial<Chat>[]) => {
-      const model = new Model({ ...s.app!, tasks: [], chats: [quiet, ...others.map((x, i) => ({ ...quiet, quietSince: null, id: `other${i}`, ...x }))] }, s.transcripts, new Set(), NOW, {}, false, seen);
-      return tabsOf(model, [model.project(quiet.projectId)!])[0]!;
+    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, agents: undefined, found: null, openElsewhere: false };
+    const quiet: Chat = { ...rest, state: 'working', quietSince: '2026-12-17T11:46:00Z' };
+    const held: Chat = { ...rest, state: 'account_limit', limitResetsAt: null };
+    const tab = (c: Chat, other?: Partial<Chat>, seen = [troubleOf(quiet)!]) => {
+      const model = new Model({ ...s.app!, tasks: [], chats: [c, ...(other ? [{ ...rest, id: 'other', ...other }] : [])] }, s.transcripts, new Set(), NOW, {}, false, seen);
+      return tabsOf(model, [model.project(rest.projectId)!])[0]!;
     };
-    const seen = [troubleOf(quiet)!];
-    expect([tab([]).is, tab(seen).is, tab(seen, { state: 'idle' }).is, tab(seen, {}).is]).toEqual(['waiting', 'silent', 'silent', 'working']);
-    const html = renderToStaticMarkup(createElement(TopBar, { ...props, at: 'home', projects: [{ ...tab(seen), name: 'Shop' }] }));
-    expect(/<button[^>]*data-tab=[^]*?<\/button>/.exec(html)![0]).toMatch(/aria-label="Shop, silent"[^]*title="A chat here is silent"/);
+    expect(tab(quiet, undefined, []).is).toBe('waiting');
+    for (const [c, is, words] of [[quiet, 'silent', 'silent'], [held, 'limit', 'at its limit']] as const) {
+      expect([tab(c).is, tab(c, {}).is, tab(c, { state: 'working' }).is, tab(c, { state: 'asked_you' }).is, tab(c, { state: 'crashed' }).is], is).toEqual([is, is, 'working', 'waiting', 'waiting']);
+      const html = renderToStaticMarkup(createElement(TopBar, { ...props, at: 'home', projects: [{ ...tab(c), name: 'Shop' }] }));
+      const [, said, sign, title] = /<button[^>]*data-tab=[^>]*aria-label="([^"]*)"[^>]*><i class="([^"]*)" title="([^"]*)"/.exec(html)!;
+      expect([said, sign, title]).toEqual([`Shop, ${words}`, 'ui-sign new', `A chat here is ${words}`]);
+    }
+    expect(tab(held, { failedCommand: 'npm test' }).is).toBe('problem');
   });
 
   it('have the button of the list at the left before them: it says what a press does, or why it does nothing now', () => {

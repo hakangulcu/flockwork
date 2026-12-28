@@ -2,7 +2,6 @@
 import { countOf, isSilent, needsHim } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
-import { SILENT } from '../../shared/says';
 import type { Model } from '../model';
 import { moved } from '../state/tabs';
 import { keepInSight } from './openTab';
@@ -18,7 +17,7 @@ export interface ProjectTab {
   id: Id;
   name: string;
   found?: boolean; // only there while a chat is open in its folder
-  is: 'working' | 'waiting' | 'problem' | 'silent' | 'done' | 'new' | 'offline'; // silent: he knows it, and nobody else works there
+  is: 'working' | 'waiting' | 'problem' | 'limit' | 'silent' | 'done' | 'new' | 'offline'; // limit: it goes on later; silent: he has looked at it. Nobody else works there
   says?: string; // in words, when something went wrong
   needs: number; // chats that need the user, and suggested tasks
 }
@@ -28,14 +27,16 @@ export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[]
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
     const needs = needsHim(countOf(model, p.id));
     const problem = model.problem(chats);
-    // The tick only where nothing is left to look at, and nobody may still be at work.
-    const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c) && !isSilent(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.some(isSilent) ? 'silent' : chats.length ? 'done' : 'new';
+    // The tick only where nothing is left to look at, nobody may still be at work and nobody goes on later.
+    const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c) && !isSilent(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : NEXT && chats.some((c) => c.state === 'account_limit') ? 'limit' : chats.some(isSilent) ? 'silent' : chats.length ? 'done' : 'new';
     return { id: p.id, name: p.name, found: p.found, is, needs, ...(is === 'problem' ? { says: `Done, ${problem}` } : {}) };
   });
 
+// Neither at work nor done: a hollow sign, as the map and All projects have for an agent that gives no sign.
+const STANDS: Partial<Record<ProjectTab['is'], string>> = { limit: 'at its limit', silent: 'silent' };
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
 // A tab in words: what its sign and its number say to the eye.
-const saidOf = (p: ProjectTab) => [p.name, p.needs > 0 && needText(p.needs), { working: 'working', problem: p.says ?? 'a problem', silent: SILENT.toLowerCase(), done: 'done', offline: 'not connected', waiting: '', new: '' }[p.is]].filter(Boolean).join(', ');
+const saidOf = (p: ProjectTab) => [p.name, p.needs > 0 && needText(p.needs), { working: 'working', problem: p.says ?? 'a problem', done: 'done', offline: 'not connected', waiting: '', new: '', ...STANDS }[p.is]].filter(Boolean).join(', ');
 const Count = ({ n }: { n: number }) => (
   <span className="tb-count" title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
     {n}
@@ -217,8 +218,7 @@ export function TopBar(props: {
         })
       }
     >
-      {/* silent: hollow, as an agent without a sign on the map and in All projects */}
-      {p && p.is !== 'new' && <Sign is={p.is === 'silent' ? 'new' : p.is} title={p.is === 'working' ? 'A chat works here' : p.is === 'silent' ? 'A chat here is silent' : p.says} />}
+      {p && p.is !== 'new' && <Sign is={p.is === 'limit' || p.is === 'silent' ? 'new' : p.is} title={p.is === 'working' ? 'A chat works here' : STANDS[p.is] ? `A chat here is ${STANDS[p.is]}` : p.says} />}
       <span>{name}</span>
       {p && p.needs > 0 && <Count n={p.needs} />}
     </button>
