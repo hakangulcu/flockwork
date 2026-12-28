@@ -7,7 +7,7 @@
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall>, options?: other ones, givesUp? } (waits for the client's
-// answer and records it; givesUp: 'call' or 'cancel', it goes on without one after 50 ms and says so as failed call or with $/cancel_request), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
+// answer and records it; givesUp: 'call', 'empty' or 'cancel', it goes on without one after 50 ms and says so as failed call, as one without a word, as for the other questions of a step when one is denied, or with $/cancel_request), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
 // that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
 // one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
 // that log once the test lets agents end (letAgentsEnd), while the turn goes on. The scenario's `brain` says where. Like agy 1.6.4:
@@ -237,7 +237,7 @@ async function ask(client, sessionId, { permission, options, givesUp }) {
     recorded.catch(() => {});
     await sleep(50);
     if (givesUp === 'cancel') givenUp.abort();
-    else await client.notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: permission.toolCallId, status: 'failed', rawOutput: 'timed out waiting for user response after 60s' } });
+    else await client.notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: permission.toolCallId, status: 'failed', rawOutput: givesUp === 'empty' ? { output: '' } : 'timed out waiting for user response after 60s' } });
   } else {
     await recorded;
     if ((await answer).outcome.optionId !== 'allow') cancelCall(String(permission.toolCallId).split(':')[0]);

@@ -14,6 +14,7 @@ import { geminiSubagentIds, logOf, readGeminiTranscript, resultOf } from './gemi
 import { geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
+import { neverBegan } from '../../shared/checks.js';
 import { forge, git, makeRepo } from '../../../test/engine/harness.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
@@ -776,7 +777,7 @@ describe('gemini adapter', () => {
     expect([took(), refused(), tries <= 10, ends(), errors()]).toEqual([['First'], tries, true, errors(), [expect.stringContaining("Can't add this prompt")]]);
   });
 
-  it.each(['call', 'cancel'])('a question that agy has given up (%s) closes with a word, a late yes does nothing, and what waited goes in', async (givesUp) => {
+  it.each(['call', 'empty', 'cancel'])('a question that agy has given up (%s) closes with a word, its command did not run, a late yes does nothing, and what waited goes in', async (givesUp) => {
     const { chat, events, waitFor, ends, took } = await behind({ turns: [[{ permission: RUN, givesUp }, { hold: true }]] });
     const requestId = askedId(events);
     chat.sendNow('Second');
@@ -785,6 +786,8 @@ describe('gemini adapter', () => {
     await waitFor((e) => e.type === 'turn_end');
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'note' ? [e.item.text] : []))).toEqual([expect.stringContaining('no longer waits for your answer')]);
     expect([took(), ends()]).toEqual([['First', 'Second'], ['whole']]);
+    const results = events.flatMap((e) => (e.type === 'item' && e.item.type === 'tool_result' ? [e.item] : []));
+    expect(results.map((r) => [r.ok, neverBegan(r.text)])).toEqual(givesUp === 'cancel' ? [] : [[false, true]]);
   });
 
   it('says why agy ended a turn before its work was done, and keeps what it wrote', async () => {
