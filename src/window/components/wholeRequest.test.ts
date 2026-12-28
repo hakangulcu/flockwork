@@ -112,7 +112,7 @@ const places: Record<string, Draw> = {
     const { HomeNew } = await import('../home-new/HomeNew');
     const on = (a: { do: string; requestId?: string }) => (a.do === 'allow' || a.do === 'deny' ? sent(a.requestId!, a.do === 'allow') : undefined);
     const none = () => {};
-    return createElement(HomeNew, { model: modelOf(id, command, facts), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
+    return createElement(HomeNew, { model: modelOf(id, command, facts), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, side: 700, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
   },
   'a card of the map': async (id, command, sent, facts) => {
     const { overChat } = await import('../map/next/over/Over');
@@ -448,7 +448,7 @@ it.each(['the open chat', 'Home'])('%s: Build both gives the upper answer to thi
   const [{ ChatFoot }, { HomeNew }] = [await import('../calm/chat/ChatFoot'), await import('../home-new/HomeNew')];
   const none = () => {};
   const { went } = await drawBoth(model, (run) => place === 'Home'
-    ? createElement(HomeNew, { model, conn: { send: async () => null } as never, since: new Date(0).toISOString(), noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none })
+    ? createElement(HomeNew, { model, conn: { send: async () => null } as never, since: new Date(0).toISOString(), noAccount: null, opened: null, side: 700, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none })
     : createElement(ChatFoot, { model, c: model.chat('b-one')!, run, own: false, draft: null, onAnswered: none } as never));
   const row = body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent.startsWith('Build both, then choose'))!;
   row.props.onPointerDown!();

@@ -1,6 +1,7 @@
 // What stands around the map: the tabs, the page of all projects and the messages that wait.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { prerender } from 'react-dom/static';
 import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message, Task } from '../shared/protocol';
 import { APP_QUIT } from '../shared/cuts';
@@ -163,6 +164,23 @@ describe('the chats list', () => {
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'tree:openProjs' ? JSON.stringify([project.id]) : null) });
     expect(list('all')).toEqual(['Projects', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
     vi.unstubAllGlobals();
+  });
+
+  it('on Home holds the chats of all projects, whichever project he looked at last', async () => {
+    const kept: Record<string, string> = { page: '"home"', view: JSON.stringify(project.id), 'tree:next': 'true' };
+    const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
+    const page = { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, classList: { contains: () => false } }, addEventListener() {} };
+    for (const [k, v] of Object.entries({ devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, localStorage: store, sessionStorage: store, document: page, addEventListener() {} })) vi.stubGlobal(k, v);
+    vi.resetModules();
+    const first = (await import('./state/reducer')).initialState;
+    Object.assign(first, makeDemo(NOW).events.reduce(reduce, initialState));
+    const { App } = await import('./App');
+    const conn = { send: async () => {}, subscribe: () => () => {}, onStatus: () => () => {}, close() {} };
+    const { prelude } = await prerender(createElement(App, { conn, demo: '' } as unknown as Parameters<typeof App>[0]));
+    const html = await new Response(prelude).text();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+    expect([...html.matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1])).toEqual(first.app!.projects.map((p) => p.id));
   });
 
   it('says how many accounts there are, and at each one only its name', () => {

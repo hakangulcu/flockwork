@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { APP_QUIT } from '../../shared/cuts';
 import type { AppState, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
@@ -49,6 +50,8 @@ describe('his chats', () => {
     const asked = change(s, 'h-rules', { state: 'asked_you', lastTurnAt: ago(50) });
     expect(inTurn(pieces(asked)).filter((p) => p.is === 'waits').map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't:t-five', 'h-rules']);
     const behind = piece(pieces(s), 't-tests');
+    const right = besides(pieces(s), [], null, NOW);
+    expect([right.out.filter((x) => x.waits), right.older]).toEqual([[], 0]); // no result: the card says how many wait
     expect([behind.is, behind.out]).toEqual(['rests', expect.objectContaining({ text: 'Starts once you trust the project.', waits: true, isNew: false })]);
     // He removed the one that asks: until Undo is over it is hidden, and the next one asks.
     const hidden = new Set(['t-greeting']);
@@ -283,8 +286,49 @@ describe('what stands under his name', () => {
 
 const drawn = (s: ClientState, since: string, more: object = {}, model = modelOf(s)) => {
   const none = () => {};
-  return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
+  return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, side: 700, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
 };
+
+it('stands still when something opens at the right: he and his cards always, and the list too where there is room for it', () => {
+  const { s, since } = day('asks');
+  const [chosen, only] = [day('work'), day('back')];
+  // Without a window the page is 1440 wide, so the side that is open leaves it 1340, 1140 or 740.
+  for (const [side, stays] of [[100, true], [300, true], [700, false]] as const) {
+    for (const x of [{ s, since }, chosen, { s: { ...only.s, app: { ...only.s.app!, chats: only.s.app!.chats.filter((c) => c.id === 'h-ids') } }, since: only.since }]) {
+      const styles = (covered: number) => [...drawn(x.s, x.since, { side, covered }).matchAll(/<(?:div|header|i|section|article|button) class="(hn-[\w-]+)"[^>]*?style="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`).filter((m) => stays || !m.startsWith('hn-right'));
+      expect(styles(0).length).toBeGreaterThan(2);
+      expect(styles(side)).toEqual(styles(0));
+    }
+  }
+});
+
+it('says since when it waits only where that is known: of who was cut off since the quit, of a question on its own screen nothing, and that comes after who is known to wait', () => {
+  const { s, since } = day('asks');
+  const cardOf = (html: string, key: string) => new RegExp(`<article[^>]*data-item="${key}".*?</article>`).exec(html)![0];
+  // It said something 11 minutes ago, got an order, and the app quit a minute ago.
+  const quit = change(s, 'h-rules', { state: 'finished_unread', step: null, lastTurnAt: ago(11) }, { said: { text: 'All 14 rules are covered.', at: ago(11) }, answeredAt: ago(11) });
+  const cut = { ...quit, transcripts: { ...quit.transcripts, 'h-rules': [{ chatId: 'h-rules', seq: 1, at: ago(1), item: { type: 'note' as const, text: APP_QUIT } }] } };
+  const only = { ...cut, app: { ...cut.app!, chats: cut.app!.chats.filter((c) => c.id === 'h-rules') } };
+  expect(piece(pieces(cut), 'h-rules').waits[0]!.at).toBe(ago(1));
+  expect(cardOf(drawn(only, since), 'h-rules')).toMatch(/data-open="true".*>1 min ago<\/time>/);
+  // Its last turn ended long before the others began to ask.
+  const screen = change(s, 'h-photos', { screenWaits: 'It asks for your permission on its screen.', step: null, lastTurnAt: ago(50) });
+  expect(inTurn(pieces(screen)).filter((p) => p.is === 'waits').map((p) => [p.key, p.waits[0]!.at])).toEqual([['t:t-pdf', ago(2)], ['h-units', ago(19)], ['h-returns', ago(6)], ['h-photos', null], ['h-slow', ago(11)]]);
+  expect(cardOf(drawn(screen, since), 'h-photos')).not.toContain('<time');
+});
+
+it('says the time of its words once: beside them, not in them too', () => {
+  const { s } = day('work');
+  const says = (at: number, orderAt: number) => piece(pieces(change(s, 'h-rules', {}, { said: { text: 'Ten rules are covered.', at: ago(at) }, orderAt: ago(orderAt) })), 'h-rules');
+  expect([says(50, 60), says(50, 5)].map((p) => [p.says, p.saysAt])).toEqual([['Ten rules are covered.', ago(50)], ['Its last answer: Ten rules are covered.', ago(50)]]);
+});
+
+it('while the app is not connected no result has a sign that says how it ended', () => {
+  const { s, since } = day('back');
+  const signs = (offline: boolean) => new Set([...drawn(s, since, {}, modelOf(s, offline)).matchAll(/<svg class="hn-mark" data-is="(\w+)"[^>]*aria-label="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`));
+  expect([signs(false).has('failed Failed'), signs(false).has('came Result'), signs(true)]).toEqual([true, true, new Set(['unknown Not known'])]);
+  expect(drawn(s, since, {}, modelOf(s, true))).not.toMatch(/data-failed|data-line="failed"/);
+});
 
 it('marks the card of a chat that failed, also once he has seen it, and has none for one that is only silent', () => {
   const { s, since } = day('asks');
@@ -333,7 +377,10 @@ it('who is at its limit, or silent and he knows it, has no card and is not at wo
   expect([inTurn(list).map((p) => p.key), also, atWork.map((p) => p.key)]).toEqual([['h-lead'], [], ['h-lead']]);
   expect([says(held), says(silent)]).toEqual([[['h-photos', 'Used up'], ['h-rules', `Used up until ${clock(ago(-120), NOW)}`]], [['h-deleted', `Silent since ${clock(ago(14), NOW)}`]]]);
   const html = drawn(s, since, {}, model);
-  expect([...html.matchAll(/<h2>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['Results', 'Used up', 'Silent']); // the one at work has a card
+  expect([...html.matchAll(/<h2[^>]*>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['Results', 'Used up', 'Silent']); // the one at work has a card
+  // They can stand below the lower edge: the head names them, and leads there.
+  const named = (x: string) => [.../<header.*?<\/header>/s.exec(x)![0].matchAll(/<button class="c-link">([^<]*)/g)].map((m) => m[1]);
+  expect([named(html), named(drawn(work, since))]).toEqual([['2 used up', '1 silent'], []]);
   expect(/data-item="work:h-photos".*?<\/li>/s.exec(html)![0]).toMatch(/<button[^>]*>Move to Claude Work<\/button>/);
   // One that leads others, or is led, stands with the piece: that is at work as long as one of them is.
   const front = limit(work, 'h-front', null);
@@ -613,6 +660,7 @@ it('has the two that build both answers of a question as one piece, that opens b
   expect([work.leads, work.says]).toEqual(['Builds “Dialog” and “Side panel”', expect.stringMatching(/^(Dialog|Side panel): /)]);
   expect([half.is, half.says]).toEqual(['works', 'Dialog is finished. Side panel is still at work.']);
   expect(rest.out).toMatchObject({ is: 'came', text: 'Both are finished: Dialog and Side panel.', thing: rest.pair, ready: null });
+  expect(['rest', 'half'].map((which) => drawn(dayOf(which), new Date(0).toISOString()).split('>Look at both<').length - 1)).toEqual([1, 0]);
   expect([bad.failed, bad.waits.map((w) => w.who), bad.says]).toEqual([expect.anything(), ['Dialog'], 'Dialog failed. Side panel is finished.']);
   expect(again.waits).toMatchObject([{ who: 'Side panel', card: { id: 'b-two' } }]);
   // One at its limit, or silent and he knows it, is not "still at work".
