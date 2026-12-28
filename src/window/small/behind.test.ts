@@ -109,13 +109,15 @@ it('the open page of a task asks again as Home does: each minute what git called
     says = merging.m?.step;
     return null;
   };
-  const at = (sec: number, app = state) => (vi.setSystemTime(start + sec * 1000), act(async () => root.render(createElement(Page, { app }))));
+  const at = (sec: number, app = state, hidden = false) => (vi.setSystemTime(start + sec * 1000), act(async () => root.render(createElement(Behind, { value: hidden }, createElement(Page, { app })))));
   const news = () => ((n) => ((asked = 0), n))(asked);
   await at(0);
   expect([says, news()]).toEqual(['ready', 1]);
   await at(59);
   expect(news()).toBe(0);
   step = 'conflict';
+  await at(61, state, true);
+  expect(news()).toBe(0);
   await at(61);
   expect([says, news()]).toEqual(['conflict', 1]);
   await at(200);
