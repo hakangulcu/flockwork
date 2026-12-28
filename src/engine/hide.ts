@@ -189,28 +189,161 @@ const headers = (text: string): string =>
 const SETS = /(?:^|\s)(?:export|env|set|setenv|declare|typeset|local|readonly|sudo|cross-env|then|do|-e|--env|--build-arg|--set|-[a-z]*x|[$%#>])$/;
 
 // A script gives values to its own names in the same form: `s=open(p).read()`. That is no setting, and without it nobody can read what the
-// script did. Code is what calls, opens a bracket or names a file, and, in quotes, a text with the signs of code. In doubt it is a value: so
-// where one word of it looks like a secret. In a long text words with a number are common: there one also needs a sign, or both cases.
-const CALLS = /^(?:[A-Za-z_$][\w$]*(?:\??\.[\w$]+|\[[^\]\s]{0,200}\])*[([]|[[{(]|\$\()/;
-const A_FILE = /^[\w@~./-]*[./][\w./-]*\.[a-z]{1,5}$/i;
-function isCode(value: string, quoted: boolean): boolean {
-  const text = quoted && /\s/.test(value);
-  const secret = (w: string) => isValue(w, false) && (!text || (/\d/.test(w) && /[!@#$%^&*+~]/.test(w)) || (/\d.*\d.*\d/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w)));
-  if (value.split(/[\s"'`()[\]{}<>,;=]+/).some(secret)) return false;
-  return text ? /[()[\]{}<>;=]/.test(value) : quoted ? value.length < 300 && A_FILE.test(value) : CALLS.test(value);
+// script did. But a line of a shell looks the same, and what goes out once cannot be taken back. So only the body of a script counts: what a
+// heredoc gives to its interpreter or writes to its file, or the argument of `python -c` and the like, and only as far as its quotes are clear.
+interface Quote extends Span {
+  sign: number; // letters of the quote on each side
+}
+interface Script extends Span {
+  quotes: Quote[]; // its texts and comments
+  ends: Map<number, number>; // of each bracket outside of them
+}
+const RUNS = String.raw`(?:python[\d.]{0,5}|node|deno|bun|tsx|ts-node|ruby)`;
+const READS = new RegExp(String.raw`^\s*(?:\w{1,40}=\S{1,200}\s+|(?:env|time|npx|uv run)\s+)*(?:[\w./~-]*/)?${RUNS}(?:\s+run)?(?:\s+-\w+)*(?:\s+-(?:\s.*)?)?\s*$`);
+const WRITES = /^\s*(?:cat|tee)\s(?:.*[\s>])?["']?[^\s"'>]+\.(?:py|rb|[cm]?[jt]sx?)["']?(?:\s|$)/;
+const HERE = /<<-?[ \t]{0,4}(["']?)([A-Za-z_]\w{0,40})\1/g;
+const GIVEN = new RegExp(String.raw`(?<![\w.-])${RUNS}(?:[ \t]+-[\w-]{1,30}){0,6}?[ \t]+(?:-[a-zA-Z]{0,4}[cep]|--eval|--print|eval)[ \t]+(["'])`, 'g');
+
+function scriptsIn(text: string): Script[] {
+  const found: Span[] = [];
+  const open = new Set<string>(); // words that end nothing from here on
+  for (const m of text.matchAll(HERE)) {
+    if (m.index < (found.at(-1)?.to ?? 0) || open.has(m[2]!)) continue;
+    const line = { from: text.lastIndexOf('\n', m.index) + 1, to: lineEnd(text, m.index) };
+    if (line.to - line.from > 2_000 || text.slice(line.from, line.to).split('<<').length > 2) continue;
+    const before = text.slice(line.from, m.index).split(/[;|&(]/).at(-1)!;
+    const behind = text.slice(m.index + m[0].length, line.to).split(/[;|&)]/)[0]!;
+    if (!READS.test(before) && !WRITES.test(`${before} ${behind}`)) continue;
+    const end = new RegExp(`\\n\\t*${m[2]!}(?=\\n|$)`, 'g');
+    end.lastIndex = line.to;
+    const to = end.exec(text)?.index;
+    if (to === undefined) open.add(m[2]!);
+    else found.push({ from: line.to, to });
+  }
+  for (const m of text.matchAll(GIVEN)) {
+    const from = m.index + m[0].length;
+    const to = text.indexOf(m[1]!, from);
+    // Where the quote goes on behind its end, or one of its own stands in it, nobody can tell.
+    if (to > 0 && text[to - 1] !== '\\' && /[\s;|&)]|^$/.test(text[to + 1] ?? '')) found.push({ from, to });
+  }
+  found.sort((a, b) => a.from - b.from);
+  return found.filter((s, i) => !found.slice(0, i).some((x) => x.to > s.from)).map((s) => quotesIn(text, s));
 }
 
-const assignments = (text: string): string =>
-  replaced(text, /(?<![\w$.-])([A-Za-z_]\w{0,80})=(?![=>\s]|$)/g, VALUE, (m, last) => {
+// What of it stands in quotes, or is a comment. It ends where that cannot be told, as at a quote that its line does not close.
+function quotesIn(text: string, { from, to }: Span): Script {
+  const quotes: Quote[] = [];
+  const ends = new Map<number, number>();
+  let open: number[] = [];
+  const add = (at: number, end: number, sign: number) => (quotes.push({ from: at, to: end, sign }), end);
+  for (let i = from; i < to; ) {
+    const c = text[i]!;
+    if (c === '#' || (c === '/' && text[i + 1] === '/')) i = add(i, Math.min(to, lineEnd(text, i)), 0);
+    else if (c === '/' && /[/(,=:[!&|?{};\n]/.test(text.slice(Math.max(from, i - 80), i).trimEnd().at(-1) ?? '\n')) return { from, to: i, quotes, ends }; // a pattern: any quote can stand in it
+    else if (/["'`]/.test(c)) {
+      const sign = c !== '`' && text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+      let end = i + sign.length;
+      while (end < to && !text.startsWith(sign, end) && (sign !== c || c === '`' || text[end] !== '\n')) end += text[end] === '\\' ? 2 : 1;
+      if (end + sign.length > to || !text.startsWith(sign, end)) return { from, to: i, quotes, ends };
+      i = add(i, end + sign.length, sign.length);
+    } else {
+      if ('([{'.includes(c)) open.push(i);
+      else if (')]}'.includes(c)) {
+        const at = open.pop();
+        if (at !== undefined && '([{'.indexOf(text[at]!) === ')]}'.indexOf(c)) ends.set(at, i);
+        else open = [];
+      }
+      i++;
+    }
+  }
+  return { from, to, quotes, ends };
+}
+
+// Where the call or the brackets that begin here end. Null: it is neither, or something else goes on behind it.
+function codeAt(text: string, from: number, script: Script): number | null {
+  let i = from + /^(?:[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)?/.exec(text.slice(from, from + 300))![0].length;
+  if (!(i > from ? /[([]/ : /[([{]/).test(text[i] ?? '')) return null;
+  for (;;) {
+    const end = script.ends.get(i);
+    if (end === undefined) return null;
+    i = end + 1;
+    i += /^(?:\??\.[\w$]+)*/.exec(text.slice(i, i + 300))![0].length;
+    if (!/[([]/.test(text[i] ?? '')) return i >= script.to || /[\s;,)\]}:]/.test(text[i]!) ? i : null;
+  }
+}
+
+// Who signs in somewhere, or a secret by a short name.
+const SIGNS = /connect|log_?[io]n|sign_?[io]n|auth(?!or(?!i))|pass(?:w|phrase|code)|pwd|(?<![a-z])pw|pw(?![a-z])|user(?!ef|educer)|cred|secret|token|session|smtp|imap|ssh|crypt|hmac|seed|mnemonic|api_?key/i;
+const SIGNS_SET = new RegExp(String.raw`(?:${SIGNS.source})\w{0,20}\\?["']?\s{0,3}[:=(]`, 'i');
+const SHORT_NAME = /(?:pw|pwd|pass|creds?|login|auth|seed|mnemonic)s?\d*$/i;
+const A_PATH = /^[\w@~.-]*\/[\w@./-]*\.[a-z]{1,5}$/i;
+
+// Which parts of such a value may be a secret: in doubt all of it, or each text in it.
+function secretsOf(text: string, from: number, to: number, quotes: readonly Quote[]): Span[] {
+  const said = (q: Quote) => text.slice(q.from + q.sign, q.to - q.sign);
+  const spaced = (s: string) => /\s/.test(s) || s.length > 200;
+  // The line that it stands in, without its long texts.
+  let [bare, line] = ['', text.slice(Math.max(text.lastIndexOf('\n', from) + 1, from - 1_000), from)];
+  let at = from;
+  for (const q of [...quotes, { from: to, to, sign: 0 }]) {
+    bare += `${text.slice(at, q.from)} `;
+    line += text.slice(at, q.from) + (spaced(said(q)) || A_PATH.test(said(q)) ? ' ' : ` ${said(q)} `);
+    at = q.to;
+  }
+  line += text.slice(to, Math.min(lineEnd(text, to), to + 1_000));
+  if (bare.split(/[^\w$@!%&*+~^-]+/).some((w) => isValue(w, false))) return [{ from, to }];
+  const signs = SIGNS.test(line) || quotes.some((q) => /^(?:admin|root|postgres)$/i.test(said(q)));
+  const may = (s: string): boolean => {
+    if (signs) return true;
+    const words = s.split(/[\s"'`()[\]{}<>,;=]+/);
+    if (spaced(s)) return SIGNS_SET.test(s) || words.some((w) => isValue(w, false) && ((/\d/.test(w) && /[!@#$%^&*+~]/.test(w)) || (/\d.*\d.*\d/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w))));
+    if (A_PATH.test(s)) return false;
+    return SIGNS.test(s) || words.some((w) => isValue(w, false) || /^(?=.*\d)(?=.*[a-z])[\w!@#$%^&*+~-]{6,}$/i.test(w) || (/^[^\s:/]+:[^\s:/]+$/.test(w) && /\d/.test(w)));
+  };
+  return quotes.flatMap((q) => (q.to - q.from > 2 * q.sign && may(said(q)) ? [{ from: q.from + q.sign, to: q.to - q.sign }] : []));
+}
+
+function assignments(text: string): string {
+  const scripts = scriptsIn(text);
+  const find = /(?<![\w$.-])([A-Za-z_]\w{0,80})=(?![=>\s]|$)/g;
+  let out = '';
+  let last = 0; // so far it is in `out`
+  let chain = 0; // what stands right behind this is an assignment too
+  let n = 0;
+  const hides = ({ from, to }: Span) => {
+    out += text.slice(last, from) + VALUE;
+    last = to;
+  };
+  for (let m = find.exec(text); m; m = find.exec(text)) {
     let b = m.index;
     while (b > 0 && m.index - b < 200 && /[ \t]/.test(text[b - 1]!)) b--;
     const first = b === 0 || /[\n;|(`"'{]/.test(text[b - 1]!) || (text[b - 1] === '&' && b < m.index) || text.slice(Math.max(0, b - 2), b) === '&&';
     const from = m.index + m[0].length;
-    if (/^[A-Z][A-Z0-9_]*$/.test(m[1]!) || SETS.test(text.slice(Math.max(0, b - 16), b))) return valueAt(text, from, false);
-    if (!first && !(last > 0 && b <= last)) return null;
+    const sets = /^[A-Z][A-Z0-9_]*$/.test(m[1]!) || SETS.test(text.slice(Math.max(0, b - 16), b));
+    if (!sets && !first && !(chain > 0 && b <= chain)) continue;
     const v = valueAt(text, from, false);
-    return !isNamed(m[1]!) && isCode(text.slice(v.from, v.to), v.from > from) ? from : v;
-  });
+    while (n < scripts.length && scripts[n]!.to <= m.index) n++;
+    const script = scripts[n];
+    if (script) while (script.quotes[0] && script.quotes[0].to <= m.index) script.quotes.shift();
+    const inside = script && m.index >= script.from && from < script.to && !(script.quotes[0] && script.quotes[0].from < from);
+    const code = inside && !sets && !isNamed(m[1]!) && !SHORT_NAME.test(m[1]!) ? codeAt(text, from, script) : null;
+    if (code && script) {
+      // What follows without a space, up to the next one that is set: a shell would take it for the same value.
+      find.lastIndex = code;
+      let to = v.to > code ? Math.min(v.to, find.exec(text)?.index ?? v.to) : code;
+      const quotes = script.quotes.filter((q) => q.from >= from && q.from < to);
+      to = Math.max(to, quotes.at(-1)?.to ?? 0);
+      for (const s of secretsOf(text, from, to, quotes)) hides(s);
+      chain = Math.max(v.to, wordEnd(text, code));
+      find.lastIndex = to;
+    } else if (v.to > v.from) {
+      hides(v);
+      chain = v.to;
+      find.lastIndex = Math.max(v.to, m.index + 1);
+    }
+  }
+  return last ? out + text.slice(last) : text;
+}
 
 // fish, csh and PowerShell.
 const otherShells = (text: string): string =>
