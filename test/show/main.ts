@@ -31,12 +31,11 @@ const SHOWS: Record<string, Show> = { shop: SHOP, flock: FLOCK };
 const USAGE = `npm run show-run -- [--show flock] --accounts <file> --dir <folder> [--folders <a,b,c>] [--local <model>] [--ollama <address>] [--turns 140] [--points 10]
 npm run show-run -- [--show flock] --fake --dir <folder>
 
---show      shop: an online shop, its pages and its help pages, with 14 chats. That is the one if you say nothing.
+--show      shop: an online shop, its pages and its help pages, with 13 chats. That is the one if you say nothing.
             flock: four small apps, one of them with four tasks and more than 50 subagents at the same time
 --accounts  a JSON file with two Claude accounts and one Gemini account, as for npm run real-test
 --dir       a new folder for the repositories, the data of the run's own app and the report. Not a temporary one.
-            One of an earlier run will do if only its limited-account and local-account are still in it.
---folders   the names of the folders in <dir>/repos, one for each project: those of an earlier run, when you trusted them there
+--folders   the names of the folders in <dir>/repos, one for each project
 --local     the model of the chat on this Mac (qwen3.5:4b)
 --ollama    the address of Ollama (${DEFAULT_OLLAMA_URL})
 --turns     the most turns in all (shop: 140, flock: 160)
@@ -152,7 +151,7 @@ ${outside ? `Also       For the chat in the terminal, the run's app looks for op
            work in a folder below ${dir}: none of yours.
 ` : ''}Your app   This run does not write to a running Flockwork. But that one looks for open chats by itself: it shows the Claude chats
            of this run and their folders too, and keeps them in its data. If you do not want that, switch
-           "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
+           "Chats that are open in your terminals show here" off in it for the time, or quit it, before you type yes.
 Leaves     The CLIs keep the chats of the run in their folders, as always. The report lists them, with the command to remove them.
 `);
     if (!(await typedYes(interrupted))) {

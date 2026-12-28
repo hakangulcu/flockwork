@@ -26,7 +26,6 @@ npm run real-test -- --fake --dir <folder>
 --accounts  a JSON file: [{ "name": "Claude", "provider": "claude", "configDir": null }, ...], with two Claude accounts and
             one Gemini account. configDir is as in the app's accounts.json: null is the CLI's default folder.
 --dir       a new folder for the repositories, the data of the test's own app and the report. Not a temporary one.
-            One of an earlier run will do if only its limited-account is still in it.
 --turns     the most turns in all
 --points    the most points of each account's limits, more than at the start
 --fake      with the fake CLIs of the test suite: no account, no quota`;
@@ -124,7 +123,7 @@ Also       For the chat in a terminal, the test's app looks for open chats on th
            that work in a folder below ${dir}: none of yours.
 Your app   This test does not write to a running Flockwork. But that one looks for open chats by itself: it shows the
            Claude chats of this run and their folders too, and keeps them in its data. If you do not want that, switch
-           "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
+           "Chats that are open in your terminals show here" off in it for the time, or quit it, before you type yes.
 Leaves     The CLIs keep the chats of the run in their folders, as always. The report lists them, with the command to remove them.
 `);
     if (!(await typedYes(interrupted))) {

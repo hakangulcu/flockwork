@@ -240,7 +240,7 @@ export const SHOP: Show = {
   lacks: (id, f) => lacks(id as SceneId, f),
   merged: MERGED,
   most: { turns: 140, points: 10 },
-  cost: 'Cost       about 40 turns and 20 subagents on the cheapest models',
+  cost: 'Cost       about 40 turns and 15 subagents on the cheapest models',
   time: { real: 'about 5 minutes after the trust questions', fake: 'about 3 minutes' },
   ordersOf,
   fakes: (names, forgets) => fakeOrders(names, forgets),
