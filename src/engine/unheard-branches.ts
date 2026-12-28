@@ -21,6 +21,7 @@ import type { Store } from './store.js';
 import { timesIn } from './trail.js';
 import { askDone, cleaned, dayOf, findingsIn, type HeardReport, materialOf, MODEL_READ, moreIn, RESTS, toldIn, TURNS, type UnheardLook } from './unheard.js';
 import { readChange } from './unheard-change.js';
+import { Commands } from './unheard-commands.js';
 import { type DoneMaterial, partsOf, ranOf, ROOM, sameDone } from './unheard-done.js';
 import { type BranchWork, type Named, type Pusher, type Whole, workOf } from './unheard-lead.js';
 import { baseOfHead, beforeMerge, begunAt, type Folders, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, type Pushed, pushedAt } from './unheard-pushed.js';
@@ -86,6 +87,7 @@ interface Waiting {
   came: number; // the last report that the leading chat got
   work?: { upTo: string; is: BranchWork };
   misses: number; // how often git could not say what it changed
+  round?: Commands; // in which nobody was found that pushed it
 }
 
 type Finding = BranchLook['findings'][number];
@@ -98,6 +100,7 @@ export class BranchLooks {
   private readonly due = new Set<Id>(); // projects
   private readonly waiting = new Map<Id, Map<string, Waiting>>(); // by project and commit
   private readonly stood = new Map<Id, Map<string, { branch: string | null; at: number }>>(); // by project: the folders that git named, and when last
+  private readonly commands = new Map<Id, Commands>(); // by project, for one round
   private readonly pushers = new Map<Id, Pusher>(); // by look, since the app began
   private readonly mergesAt = new Map<Id, string>(); // where the base stood when git said last that it has not the commit of this look
   private readonly rested = new Set<Id>(); // projects of which a chat came to rest since git was asked
@@ -241,6 +244,7 @@ export class BranchLooks {
     // Deleted on the server and here: its commit is still here, and so is all that is known of it.
     for (const [commit, w] of before ?? []) if (w.pushed && !heads.some((h) => h.ref === w.head.ref) && !tasks.has(w.head.branch)) waiting.set(commit, w);
     for (const [commit, w] of before ?? []) if (!waiting.has(commit) && wentOn(commit, w)) this.no(w.head, 'its branch stands at another commit now');
+    this.commands.set(project.id, new Commands());
     let folders: Promise<Folders> | null = null;
     const foldersNow = () => (folders ??= this.foldersOf(project));
     await foldersNow().catch(() => (folders = null)); // each time: one can be gone right after the push
@@ -265,7 +269,7 @@ export class BranchLooks {
   // As git has them now, and those that are gone since, for as long as a branch can wait. One that is there again, for another branch or
   // another repository, is only what git says now.
   private async foldersOf(project: Project): Promise<Folders> {
-    const { of, all } = await foldersOf(project);
+    const { of, all, now: there } = await foldersOf(project);
     const now = this.deps.now();
     const stood = this.stood.get(project.id) ?? new Map<string, { branch: string | null; at: number }>();
     this.stood.set(project.id, stood);
@@ -273,7 +277,7 @@ export class BranchLooks {
     for (const [branch, f] of of) stood.set(f, { branch, at: now });
     for (const [f, { at }] of stood) if (now - at > WAITS_MS) stood.delete(f);
     const gone = [...stood].filter(([f]) => !all.includes(f) && !existsSync(f));
-    return { of: new Map([...gone.flatMap(([f, { branch }]): [string, string][] => (branch ? [[branch, f]] : [])), ...of]), all: [...all, ...gone.map(([f]) => f)] };
+    return { of: new Map([...gone.flatMap(([f, { branch }]): [string, string][] => (branch ? [[branch, f]] : [])), ...of]), all: [...all, ...gone.map(([f]) => f)], now: there };
   }
 
   // True: it is over. When git did not answer it is not: git can answer the next time.
@@ -345,9 +349,11 @@ export class BranchLooks {
       const folders = fresh.of;
       const names = heads.filter((h) => h.branch !== head.branch).sort((a, b) => b.madeAt - a.madeAt).slice(0, OTHERS);
       const pushes = await this.pushesFor(lead, project, w, { store: deps.store, whole: deps.whole, heads, folders: fresh });
-      const named = (branch: string): Named => ({ branch, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null, pushes: pushes.get(branch) });
-      const here = [...folders.keys()].filter((b) => b !== project.baseBranch && !heads.some((h) => h.branch === b)).map((b) => ({ ...named(b), here: true }));
-      w.work = { upTo, is: await workOf(deps.store, lead.chat, by, named(head.branch), [...names.map((h) => named(h.branch)), ...here], deps.whole, new Date(at - KEPT.ms).toISOString()) };
+      const commands = this.commands.get(project.id)!;
+      await commands.know(new Map(fresh.now.map((w) => [w.path, w.branch])));
+      const named = (branch: string, commit: string): Named => ({ branch, commit, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null, pushes: pushes.get(branch) });
+      const here = fresh.now.flatMap(({ branch: b, head: tip }) => (!b || b === project.baseBranch || heads.some((h) => h.branch === b) ? [] : [{ ...named(b, tip), here: true }]));
+      w.work = { upTo, is: await workOf(deps.store, lead.chat, by, named(head.branch, head.commit), [...names.map((h) => named(h.branch, h.commit)), ...here], commands, deps.whole, new Date(at - KEPT.ms).toISOString()) };
     }
     const work = w.work.is;
     w.came = Math.max(0, ...work.reports.map((r) => Date.parse(r.at)));
@@ -363,19 +369,24 @@ export class BranchLooks {
     return this.look(project, head, base, by, lead, w, work, () => !this.held(lead) && until() <= deps.now());
   }
 
-  // Which other branches were pushed for this lead, as far as that is known: of those that wait, and of those that had their look.
+  // Which other branches were pushed for this lead, as far as that is known: of those that wait, and of those that had their look since the
+  // app began. Of an older look nobody knows who pushed, so not whether the lead's account may see that chat: no word of it then.
   private async pushesFor(lead: Lead, project: Project, mine: Waiting, around: Around): Promise<Map<string, Pusher[]>> {
     const { deps } = this;
     const out = new Map<string, Pusher[]>();
-    const add = (branch: string, by: Pusher) => out.set(branch, [...(out.get(branch) ?? []), by]);
-    for (const l of this.looks) if (l.projectId === project.id && l.chatId === lead.chat.id) add(l.branch, this.pushers.get(l.id) ?? { chat: lead.chat, agent: null, at: l.pushedAt });
+    const add = (branch: string, by: Pusher) => {
+      if (!lead.accountId || deps.sees(lead.accountId, by.chat)) out.set(branch, [...(out.get(branch) ?? []), by]);
+    };
+    for (const l of this.looks) if (l.projectId === project.id && l.chatId === lead.chat.id && this.pushers.has(l.id)) add(l.branch, this.pushers.get(l.id)!);
     const chats = [...deps.chats()].filter((c) => c.projectId === project.id);
+    const round = this.commands.get(project.id);
     for (const w of this.waiting.get(project.id)?.values() ?? []) {
-      if (w === mine || !w.pushed) continue;
+      if (w === mine || !w.pushed || (!w.by && w.round === round)) continue;
       const by = w.by ?? (await pusherOf(chats, w.head, w.pushed, around));
+      w.round = round;
       if (!by || typeof by === 'string') continue;
       w.by = by;
-      if ((!lead.accountId || deps.sees(lead.accountId, by.chat)) && this.leadOf(by.chat)?.chat.id === lead.chat.id) add(w.head.branch, by);
+      if (this.leadOf(by.chat)?.chat.id === lead.chat.id) add(w.head.branch, by);
     }
     return out;
   }
@@ -514,7 +525,8 @@ export class BranchLooks {
     // What he knew of an earlier commit of the branch he knows here.
     const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => l.findings.filter((f) => f.did));
     const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && sameQuote(a.text, b.text));
-    const same = (a: Finding, b: Finding) => bothOf(a).some((x) => bothOf(b).some((y) => oneIs(x, y)));
+    // What the change shows for the first time is new to him, also beside a warning that he knew.
+    const same = (k: Finding, now: Finding) => bothOf(k).some((x) => oneIs(x, now));
     const ofChange = done && 'findings' in done ? done.findings : [];
     const findings = [...ofChange, ...(found ?? []).filter((f) => !ofChange.some((d) => d.warned === f))].map((f): BranchFinding => {
       const as = { ...f, loud: true } as BranchFinding;

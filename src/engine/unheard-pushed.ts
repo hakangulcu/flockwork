@@ -88,9 +88,10 @@ export async function begunAt({ repoPath }: Repo, base: string, commit: string):
 export interface Folders {
   of: ReadonlyMap<string, string>;
   all: readonly string[];
+  now: readonly { path: string; branch: string | null; head: string }[]; // as git has them at this moment
 }
 export async function foldersOf({ repoPath }: Repo): Promise<Folders> {
   const all = await listWorktrees(repoPath);
   if (!all.length) throw new NoAnswer(); // it always has one
-  return { of: new Map(all.flatMap((w) => (w.branch ? [[w.branch, w.path]] : []))), all: [repoPath, ...all.map((w) => w.path)] };
+  return { of: new Map(all.flatMap((w) => (w.branch ? [[w.branch, w.path]] : []))), all: [repoPath, ...all.map((w) => w.path)], now: all };
 }

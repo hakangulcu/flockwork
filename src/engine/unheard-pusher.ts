@@ -10,9 +10,10 @@ import { gitDoes } from './record.js';
 import { pauses, SayingsIn } from './sayings.js';
 import type { WholeCall } from './adapters/claude-whole.js';
 import type { Store } from './store.js';
-import { namesBranch, pushesTo, type Pusher, type Whole } from './unheard-lead.js';
+import { namesBranch, pushesTo, wayOf, WORD } from './unheard-commands.js';
+import type { Pusher, Whole } from './unheard-lead.js';
 import type { Folders, Head, Pushed } from './unheard-pushed.js';
-import { inside, real } from './worktrees.js';
+import { inside, real, realParent } from './worktrees.js';
 
 const LONG_MS = 2 * 3_600_000; // a push behind the turn, or whose hooks run all tests, began so long before it was through
 // The app reads the lines of its own chats some seconds after the CLI wrote them, and keeps them under that time. What the CLI wrote down counts;
@@ -46,27 +47,14 @@ export const branchAt = (dir: string, of: ByBranch): string | undefined => [...o
 const folderIn = (text: string, of: ByBranch): string | undefined =>
   [...of].filter(([, f]) => forms(f).some((x) => new RegExp(`${plain(x)}(?![\\w.-])`).test(text))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
 
-const WORD = String.raw`("[^"\n]*"|'[^'\n]*'|[^\s;&|)]+)`;
-const CDS = new RegExp(String.raw`(?:^|[\n;&|({]|\b(?:then|do|else)\s)\s*(?:cd|pushd|(popd))(?![\w-])(?:[ \t]+--)?(?:[ \t]+${WORD})?`, 'g');
 const PUSH = /\bgit\b[^\n;|&]{0,300}?\s(?=push(?:\s|$))/;
-// The folders that a command goes to, one after the other, from the one that it begins in. Null: that cannot be told.
-function wayOf(command: string, cwd: string | null): (string | null)[] {
-  const way = [cwd];
-  const go = (word: string | undefined) => {
-    const to = word === undefined ? os.homedir() : word.replace(/^(["'])(.*)\1$/, '$2').replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, os.homedir());
-    const from = way.at(-1)!;
-    way.push(to === '-' || /[$`*?~]/.test(to) ? null : path.isAbsolute(to) ? path.normalize(to) : from && path.resolve(from, to));
-  };
-  for (const [, back, word] of command.matchAll(CDS)) back ? way.push(null) : go(word);
-  return way;
-}
-// Where it pushes.
+// Where it pushes, without a link in the path: so git names its folders.
 function pushesIn(command: string, cwd: string | null): string | null {
   const push = PUSH.exec(command);
   const before = command.slice(0, push?.index ?? command.length).replace(/\([^()]*\)/g, ' '); // a shell of its own that is over
   let dir = wayOf(before, cwd).at(-1)!;
   for (const [, to] of (push?.[0] ?? '').matchAll(new RegExp(`\\s-C\\s+${WORD}`, 'g'))) dir = wayOf(`cd ${to}`, dir).at(-1)!;
-  return dir;
+  return dir && realParent(dir);
 }
 const isHere = (dir: string, { all }: Folders): boolean => all.some((f) => forms(f).some((x) => inside(dir, x)));
 
@@ -93,7 +81,7 @@ async function isMine(c: Call, head: Head, around: Around, unclear: false | null
   const dir = pushesIn(c.command, from);
   if (!dir) return unclear;
   if (!isHere(dir, around.folders)) return false;
-  if (dir !== from) return branchAt(dir, around.folders.of) === head.branch || null;
+  if (dir !== realParent(from)) return branchAt(dir, around.folders.of) === head.branch || null;
   return !line?.branch || /\b(?:checkout|switch)\b/.test(c.command) ? null : line.branch === head.branch;
 }
 
