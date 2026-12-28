@@ -53,9 +53,11 @@
   });
   wrap('fillText', fillText, (p, [s, x, y], g) => {
     p.key += `${s}\n`;
-    if (!p.box) return void p.loose.push({ s, x, y });
+    const { box } = p;
+    // A card without a clip has no end: a word outside of it is none of its own.
+    if (!box || x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h) return void p.loose.push({ s, x, y });
     const [, weight, size] = /^(?:(\d+) )?([\d.]+)px/.exec(g.font);
-    p.box.words.push({ s, x, y, bold: weight === '600', size: Number(size) });
+    box.words.push({ s, x, y, bold: weight === '600', size: Number(size) });
   });
 
   // The name is in the largest letters of its card; from far, and in the view of names, the card has only that and one word.
@@ -67,17 +69,19 @@
     if (!name) return null;
     const says = words.map((w) => w.s).join(' ');
     const count = words.map((w) => (/agents?$|at work$/.test(w.s) ? COUNT.exec(w.s) : null)).find(Boolean);
-    // It says nothing of them while its last line is out of sight, and by names while it says that it asks or failed.
+    // It says nothing of them while its last line or the place beside it is out of sight, and by names while it says that it asks or failed.
     const { foot, top, width } = edges();
-    const whole = near === null ? !/\b(asks you|failed|used up.*)$/.test(says) : box.y > top && box.y + box.h < foot && box.x >= 0 && box.x + box.w <= width;
+    const whole = near === null ? !/\b(asks you|failed|used up.*)$/.test(says) : box.y > top && box.y + box.h < foot && box.x >= 0 && box.x + box.w + BESIDE <= width;
     return { ...box, name, says, near: near !== null, counts: !!count, working: count ? Number(count[1]) : whole ? 0 : null };
   }
+  const BESIDE = 130; // px: so far from its card stands the number, with its words
   let edgesNow = null;
   function edges() {
     if (edgesNow) return edgesNow;
     const map = last.canvas.parentElement;
     const free = map.dataset.free !== undefined;
-    edgesNow = { width: last.canvas.clientWidth, top: free ? parseFloat(map.style.getPropertyValue('--head-low')) + 22 : 0, foot: last.canvas.clientHeight - (free ? 92 : 0) };
+    const side = document.querySelector('.c-side')?.getBoundingClientRect().left ?? Infinity;
+    edgesNow = { width: Math.min(last.canvas.clientWidth, side - last.canvas.getBoundingClientRect().left), top: free ? parseFloat(map.style.getPropertyValue('--head-low')) + 22 : 0, foot: last.canvas.clientHeight - (free ? 92 : 0) };
     return edgesNow;
   }
 
