@@ -153,6 +153,8 @@ it('says that a chat was cut off, or stopped, and when: at rest with the time of
   };
   const words = { seq: 1, orderAt: ago(90), said: { text: 'I look at it.', at: ago(89) } };
   expect(rest({ words })).toEqual(['', ago(89)]);
+  expect(rest({ words, found: 'terminal', closedAt: ago(10) })).toEqual(['', ago(89)]); // he closed its terminal later: that is not when it answered
+  change('Tidy the release script', { found: undefined, closedAt: undefined });
   expect(rest({ words: { ...words, cutAt: ago(40) } })).toEqual(['Cut off', ago(40)]); // he has opened it since
   expect(rest({ words: { ...words, canceledAt: ago(50) } })).toEqual(['Stopped', ago(50)]); // in its terminal
   expect(rest({ words, state: 'stopped', stoppedAt: ago(60) })).toEqual(['Stopped', ago(60)]);

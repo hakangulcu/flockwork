@@ -23,7 +23,7 @@ import { useDraft } from '../state/drafts';
 import { OPENED, openedOnHome, openTerminal } from '../state/opened';
 import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, sinceOf, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
+import { type Answer, answered, answersHere, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, type Look, type LookedAt, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, sinceOf, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
 import { LET_GO_ON } from '../night';
@@ -176,9 +176,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const [open, setOpen] = useState<string | null>(came?.open ?? null);
   const [tight, setTight] = useState(''); // in a window of this size who waits has room only in less high cards
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // the last one of each piece
+  const [looked, setLooked] = useState<LookedAt>(new Map());
   const touched = useRef(false);
   const was = useRef<HomeNow | null>(null);
-  const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since, before))), [model, merges, seen, since, before, places]);
+  const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set([...(places?.keys ?? []), ...looked.keys()])), since, before))), [model, merges, seen, since, before, places, looked]);
 
   /* the places */
   const turn = inTurn(home.pieces, open).slice(0, MOST);
@@ -279,6 +280,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const now: Does = {
     now: minute,
     opened,
+    looks: (p, row) => setLooked((all) => new Map(all).set(p.key, { lastAt: p.lastAt, asked: new Set(home.pieces.flatMap((x) => x.waits.map((w) => w.key))), row: row ?? all.get(p.key)?.row ?? null })),
     open: (thing) => {
       leave();
       onOpen(thing);
@@ -359,7 +361,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     const gone = places?.keys.find((key) => was.has(key) && !offers.current.has(key) && model.task(key.slice(2))?.status === 'open');
     if (gone) return setPlaces({ ...places!, ...started(places!, gone, was.get(gone)!) }); // he pressed Start
     if (!made?.keys.length || points.current || box.current?.querySelector('.hn-chats :focus-visible')) return;
-    const next = takesMiddle(home.pieces, made, open);
+    const next = takesMiddle(home.pieces, made, open, looked);
     if (!next) return;
     const card = box.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(made.main)}"]`);
     if (card) held.current = { key: next.p.key, y: card.offsetTop };
@@ -376,6 +378,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     return {
       now: minute,
       opened,
+      looks: (p, row) => to.current.looks(p, row),
       open: (t) => to.current.open(t),
       result: (x) => to.current.result(x),
       noticed: (x) => to.current.noticed(x),
@@ -392,7 +395,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
 
   const chooses = !noAccount && !!model.app.setup && !model.app.setup.completedAt; // he has not said yet what his accounts share
   const cardKeys = cards.map((p) => p.key).join('\n');
-  const beside = useMemo(() => besides(home.pieces, cardKeys ? cardKeys.split('\n') : [], wanted, minute), [home.pieces, cardKeys, wanted, minute, since]); // eslint-disable-line react-hooks/exhaustive-deps
+  const beside = useMemo(() => besides(home.pieces, cardKeys ? cardKeys.split('\n') : [], wanted, minute, looked), [home.pieces, cardKeys, wanted, minute, looked, since]); // eslint-disable-line react-hooks/exhaustive-deps
   const any = cards.length > 0 || empty;
   const column = !cards.length || cards.some(isWide) ? room.main : room.card;
   const list = any ? room.side : room.main + (room.stands === 'cards' || room.under ? 0 : 40);
@@ -497,6 +500,7 @@ function onCards(box: HTMLElement, { target, clientY: y }: MouseEvent): boolean 
 interface Does {
   now: number;
   opened: Thing | null;
+  looks(p: Piece, row?: Look['row']): void;
   open(thing: Thing): void;
   result(x: Out): void;
   noticed(x: Noticed): void;
@@ -609,11 +613,19 @@ const Way = ({ way, does }: { way: Piece['way']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-const Card = memo(function Card({ p, open, first, order, width, said, restarting, starting, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; restarting: boolean; starting: boolean; does: Does }) {
+const Card = memo(function Card({ p, open, first, order, width, said, restarting, starting, does: outer }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; restarting: boolean; starting: boolean; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const el = useRef<HTMLElement>(null);
-  const [stood, setStood] = useState<{ width: number | undefined; height: number } | null>(null); // once he looked at who is silent or failed it says less, and what is below it stays
+  const [stood, setStood] = useState<{ width: number | undefined; height: number } | null>(null); // once he looked at who failed or was cut off it says less, and what is below it stays
+  const does = useMemo<Does>(() => {
+    const keeps = () => {
+      if (w) setStood({ width, height: el.current!.offsetHeight });
+      outer.looks(p);
+    };
+    return { ...outer, open: (x) => (keeps(), outer.open(x)), result: (x) => (keeps(), outer.result(x)) };
+  }, [outer, p, w, width]);
+  const inPlace = !!w && !wide && answersHere(w);
   const large = first && !w && width !== undefined && width > 420;
   const thing: Thing = w ? (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id }) : (p.out?.thing ?? p.pair ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : sinceOf(p);
@@ -625,11 +637,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
         <ProjectName p={p} does={does} />
         {at && <Time at={at}>{time}</Time>}
       </div>
-      <button className="hn-open" title={w?.card && !wide ? 'Answer it here' : undefined} onClick={() => {
-        if (w && !wide) return does.wide(p, w);
-        if (w) setStood({ width, height: el.current!.offsetHeight });
-        return !w && p.out ? does.result(p.out) : does.open(thing);
-      }}>
+      <button className="hn-open" title={inPlace && w.card ? 'Answer it here' : undefined} onClick={() => (inPlace ? does.wide(p, w) : !w && p.out ? does.result(p.out) : does.open(thing))}>
         <span className="c-name">{p.name}</span>
       </button>
       {order && !said && p.order && (
@@ -903,6 +911,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
   const [all, setAll] = useState(false);
   const [allNoticed, setAllNoticed] = useState(false);
   const { also, work, limit, silent, older } = beside;
+  const needs = also.filter((x) => !x.seen).length;
   const { rows, more, now } = rowsOf(was, beside.out, held);
   useLayoutEffect(() => {
     if (now.keys.length) keep(now);
@@ -913,10 +922,10 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
     <>
       {also.length > 0 && (
         <>
-          <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
+          <h2>Also {needs === 0 ? 'needed' : needs === 1 ? 'needs' : 'need'} you</h2>
           <ul>
-            {also.map(({ p, w }) => (
-              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={inOneLine(w)} small={w.offer ? [w.offer.by, p.project.name].filter(Boolean).join(' · ') : small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
+            {also.map(({ p, w, seen }, i) => (
+              <Line key={w.key} item={`also:${w.key}`} mark={seen ? <Mark is={p.out?.is ?? 'stopped'} /> : <i className="hn-dot" data-is={w.is} />} text={inOneLine(w)} small={w.offer ? [w.offer.by, p.project.name].filter(Boolean).join(' · ') : small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold={!seen} lit={!!w.card && does.opened?.kind === 'chat' && does.opened.id === w.card.id} onOpen={() => (!seen && answersHere(w) ? does.wide(p, w) : (does.looks(p, { w, above: also.slice(i + 1).map((x) => x.w.key) }), does.open({ kind: 'chat', id: w.card!.id })))} />
             ))}
           </ul>
         </>
