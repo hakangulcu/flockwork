@@ -895,7 +895,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           <h2>{head}</h2>
           <ul>
             {list.map((p) => (
-              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })}>
+              <Line key={p.key} item={`work:${p.key}`} most={p.is === 'limit' ? 2 : 1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })}>
                 <Way way={p.way} does={does} />
               </Line>
             ))}

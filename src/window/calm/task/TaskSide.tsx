@@ -41,7 +41,7 @@ import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
 import { Loose } from './Note';
 import { useComments } from './useComments';
-import { hasMerge, useMerge, type Merging } from './useMerge';
+import { hasMerge, useMerge, useMergeAgain, type Merging } from './useMerge';
 import { usePull } from './usePull';
 import { cameOf, lastWork, leadOf, takerOf, wantedOf, type Is } from './words';
 import './task.css';
@@ -150,6 +150,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const trail = useMemo(() => (read && old ? { ...read, summary: { ...read.summary, partial: true as const } } : read), [read, old]);
   const trusted = !taskAsk(model, model.project(t.projectId));
   const merging = useMerge(t, coder, run, trusted);
+  useMergeAgain(merging, model, t, trusted);
   useMeanwhile(t, run, trusted);
   // `thing` is another one with each press. One that only stands there again after a restart asks no model.
   useEffect(() => {

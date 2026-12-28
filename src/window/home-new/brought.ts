@@ -10,7 +10,7 @@ import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
 import { letGoOn, morning, notStarted } from '../night';
-import { nextThere, triesAgain, usedUpNow } from '../accountWords';
+import { limitWords, nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
@@ -145,8 +145,11 @@ const standsAt = (chats: readonly Chat[]): Exclude<Piece['is'], 'waits'> =>
   // Who waits for another chat stands as that one does, where it is in the same piece.
   chats.some(atWork) ? 'works' : chats.some(atLimit) ? 'limit' : chats.some(isSilent) ? 'silent' : chats.some((c) => c.state === 'waiting_for_chat') ? 'works' : 'rests';
 export const AT_LIMIT = 'At its limit';
+// "Coder at its limit until 21:00", "Coder: Haiku on Claude A is used up until 21:00."
+export const ofWhom = (who: string, says: string, between = ' '): string => ([AT_LIMIT, SILENT].some((x) => says.startsWith(x)) ? `${who}${between}${says[0]!.toLowerCase()}${says.slice(1)}` : `${who}: ${says}`);
 
-// Of whom a piece at its limit speaks: one that can go on in another account, else the one that has room again first.
+// Of whom a piece at its limit speaks: one that can go on in another account, else the one that has room again first. Where only one
+// model is used up it says which: another one would do, and nothing else on the page names it.
 function heldOf(model: Model, chats: readonly Chat[]): { c: Chat; says: string; way?: Piece['way'] } | null {
   const all = chats.filter(atLimit).map((c) => {
     const at = model.limitReset(c);
@@ -154,7 +157,10 @@ function heldOf(model: Model, chats: readonly Chat[]): { c: Chat; says: string; 
     return { c, until: at && Date.parse(at) > model.now ? at : '', way: card?.move ? { chatId: c.id, name: card.name, to: card.move } : undefined };
   });
   const [first] = all.sort((a, b) => Number(!!b.way) - Number(!!a.way) || Number(!!b.until) - Number(!!a.until) || Date.parse(a.until) - Date.parse(b.until) || 0);
-  return first ? { c: first.c, says: first.until ? `${AT_LIMIT} until ${resetTime(first.until, model.now).replace(/^at /, '')}` : AT_LIMIT, way: first.way } : null;
+  if (!first) return null;
+  const { c, until, way } = first;
+  const { says, next } = limitWords(model, c);
+  return { c, says: c.limitModel ? `${says} ${next}` : until ? `${AT_LIMIT} until ${resetTime(until, model.now).replace(/^at /, '')}` : AT_LIMIT, way };
 }
 // createdAt says little of a chat from outside: it is when the app first saw it.
 const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0))) || Date.parse(c.createdAt);
@@ -199,7 +205,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       taskId: task?.id ?? null,
       chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
       waits,
-      says: held ? held.says : says ? lineOf(says, around) : startsNow(shown) ? 'Starting' : 'It has not said anything yet.',
+      says: held ? (chats.length > 1 && nameOf(held.c) !== name ? ofWhom(nameOf(held.c), held.says) : held.says) : says ? lineOf(says, around) : startsNow(shown) ? 'Starting' : 'It has not said anything yet.',
       saysAt: says?.at ?? null,
       old: !!says && (says.kind === 'you-asked' || !!says.old),
       order: orderOf(chats, name),
@@ -218,8 +224,11 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       const t = merged.get((told ?? shown).id);
       // What it said before the merge, such as "ready for you to merge", is not so any more.
       if (t && piece.out.is === 'came' && !piece.out.asks && Date.parse(piece.out.at) < Date.parse(t.merged!.at)) piece.out = { ...piece.out, key: `${key}:merged:${t.merged!.at}`, isNew: false, text: key === `t:${t.id}` ? `Merged into ${t.baseBranch}.` : `“${t.name}” was merged into ${t.baseBranch}.`, at: t.merged!.at };
-      // Others of the same task that answered him too: what he has not read of them has a line of its own.
-      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && c !== told && isNew([c], { now: model.now }));
+    }
+    // Others of the same task that answered him too: what he has not read of them has a line of its own. Also while one is at its limit
+    // or silent, as that can last for days; while one works, the result comes at the end.
+    if (!behind && ['rests', 'limit', 'silent'].includes(piece.is) && !model.offline && !task?.merged) {
+      const others = chats.filter((c) => c !== shown && c !== told && standsAt([c]) === 'rests' && isNew([c], { now: model.now }));
       piece.inside.push(...others.flatMap((c) => {
         const own = chatSays(c, around);
         return own ? [endOf(model, { ...piece, key: c.id, name: nameOf(c), by: name, ready: null }, c, own, opened)] : [];
@@ -258,7 +267,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     const at = is === 'limit' || is === 'silent' ? held[0]! : null;
     // Not "still at work" of one that is silent: then only the other one speaks.
     const speaks = works === 2 ? newest! : works && held.some((x) => x.is === 'silent') ? two.find((x) => x.is === 'works')! : null;
-    const says = speaks ? `${name(speaks)}: ${speaks.says}` : at ? held.map((x) => `${name(x)}: ${x.says[0]!.toLowerCase()}${x.says.slice(1)}`).join(', ') : both;
+    const says = speaks ? `${name(speaks)}: ${speaks.says}` : at ? held.map((x) => ofWhom(name(x), x.says, ': ')).reduce((a, b) => `${a}${a.endsWith('.') ? '' : ','} ${b}`) : both;
     return [
       {
         ...p,

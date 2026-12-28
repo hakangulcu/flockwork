@@ -19,7 +19,7 @@ type Known = { since: string; steps: Merges };
 let last: Known | null = null; // what git said, to the small window or the whole one: the other goes on from there
 
 // inSmall: of the small window. It begins with what the whole one knows, which asks nothing as long as it is behind.
-export function useMerges(conn: Connection, asks: readonly { taskId: Id; key: string }[], shows: boolean, since: string, inSmall = false): Merges {
+export function useMerges(conn: Pick<Connection, 'send'>, asks: readonly { taskId: Id; key: string }[], shows: boolean, since: string, inSmall = false): Merges {
   const behind = useContext(Behind);
   const on = shows && !behind;
   const [known, setKnown] = useState<Known>(() => (inSmall && last?.since === since ? last : { since, steps: new Map() }));

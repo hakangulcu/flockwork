@@ -78,14 +78,17 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     return make(90);
   }
 
-  // One works. Two are at their limit, one until a known time, and one gives no sign: once he has looked at that, it waits for him no more.
+  // One works. Four are at a limit: one of them only with its model, one in a task where another chat has answered already. One gives no sign: once he has looked at that, it waits for him no more.
   if (day === 'held') {
     quiet();
     chat('h-rules', 'Read the invoice rules and say what is missing', { accountId: 'acc-personal', ...doing('Reading rules.md') }, [you(24, 'Read the invoice rules and say what is missing.'), says(2, '11 of the 14 rules are covered. I am looking at the last three now.')]);
     chat('h-table', 'Compare the old and the new price table', { state: 'account_limit', limitResetsAt: ago(-95) }, [you(70, 'Compare the old and the new price table.'), says(38, 'The first two columns are the same.')]);
     chat('h-photos', 'Move the photo upload to the new API', { projectId: 'p-recipes', accountId: 'acc-gemini', state: 'account_limit', limitResetsAt: null }, [you(33, 'Move the photo upload to the new API.'), says(12, 'The client is changed, 41 tests pass. The server side is next.')]);
     chat('h-browser', 'Run the shop in three browsers', { ...doing('Running npm run test:browser', 14), quietSince: ago(14) }, [you(31, 'Run all pages of the shop in three browsers.'), says(15, 'Two browsers are through. The third one starts now.')]);
-    return make(57);
+    chat('h-names', 'Shorter names for the filters', { model: 'haiku-5.5', accountId: 'acc-personal', state: 'account_limit', limitModel: 'haiku', limitResetsAt: ago(-180) }, [you(28, 'Find shorter names for the filters.'), says(26, 'I read the names that stand there now.')]);
+    chat('h-code', 'Voucher coder', { taskId: 't-voucher', isCoder: true, accountId: 'acc-gemini', state: 'account_limit', limitResetsAt: null }, [you(44, 'Let customers pay with a voucher.'), says(21, 'The field is there. The check of the code is next.')]);
+    chat('h-reader', 'Voucher reader', { taskId: 't-voucher' }, [you(43, 'Read how the old shop checked its vouchers.'), says(18, 'The old shop let a voucher count twice when two orders came at once.'), end(18)]);
+    return make(57, [task('t-voucher', 'Vouchers', 'h-code')]);
   }
 
   // A chat found a fault that it may not mend itself: all that waits is his Start.

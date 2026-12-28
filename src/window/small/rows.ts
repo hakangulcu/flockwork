@@ -8,8 +8,8 @@ import { BOTH, LOOK } from '../both/words';
 import { countOf, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
-import { AT_LIMIT, inOneLine, lowAccounts, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
-import { STILL_READING, type Model } from '../model';
+import { AT_LIMIT, inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
+import { modelLimitLabel, STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';
 import type { Thing } from '../side/thing';
 
@@ -112,7 +112,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     });
   };
   const working = (p: Piece): Row => {
-    const word = p.is === 'limit' ? AT_LIMIT : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
+    const only = p.is === 'limit' && before.chat(p.chatId)?.limitModel; // another model has room there
+    const word = p.is === 'limit' ? (only ? ofWhom(modelLimitLabel(only), AT_LIMIT) : AT_LIMIT) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
     return row(p, { key: p.key, is: 'works', word, time, asks: word ? p.chatId : undefined, thing: p.pair ?? { kind: 'chat', id: p.chatId }, more: word ? [p.says] : [], says: [(word || 'At work').toLowerCase(), time] });
   };
@@ -171,8 +172,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     needs: needsHim(counts),
     asks: !offline && counts.asks.length + counts.tasks.length > 0,
     rows,
-    held: rows.work.filter((r) => r.word === AT_LIMIT).length,
-    silent: rows.work.filter((r) => r.word === SILENT).length,
+    held: work.filter((x) => x.p.is === 'limit').length,
+    silent: work.filter((x) => x.p.is === 'silent').length,
     by: single ? [] : [...per].map(([name, n]) => `${name.length > PROJECT ? `${cutTo(name, PROJECT).trimEnd()}…` : name} ${n}`),
     foot: offline ? [] : footOf(model),
   };
