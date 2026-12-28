@@ -7,12 +7,17 @@ import { wentOn } from '../shared/checks.js';
 import { isShell, ranIn, toolArgs } from '../shared/request.js';
 import { gitDoes } from './record.js';
 import { pauses, SayingsIn } from './sayings.js';
+import type { WholeCall } from './adapters/claude-whole.js';
 import type { Store } from './store.js';
 import { namesBranch, pushesTo, type Pusher, type Whole } from './unheard-lead.js';
 import type { Folders, Head, Pushed } from './unheard-pushed.js';
 import { inside, real } from './worktrees.js';
 
 const LONG_MS = 2 * 3_600_000; // a push behind the turn, or whose hooks run all tests, began so long before it was through
+// The app reads the lines of its own chats some seconds after the CLI wrote them, and keeps them under that time. What the CLI wrote down counts;
+// without it so many seconds are allowed for, in both directions.
+export const READ_MS = 5_000;
+const LOOK_MS = 60_000; // so late a line can be, and is still looked up in the file of the CLI
 const WRITES = ['commit', 'merge', 'push', 'rebase', 'cherry-pick', 'revert', 'am'];
 
 export interface Around {
@@ -25,6 +30,7 @@ interface Call extends Pusher {
   callId: string;
   command: string;
   fit: number; // how surely it was this branch
+  line?: WholeCall; // as the CLI wrote it down
 }
 
 type ByBranch = Folders['of'];
@@ -81,7 +87,7 @@ const lineOf = async (c: Call, { store, whole }: Around) => (await whole(c.chat,
 // A push that says nothing of a branch: was it this one? Null: it can be. It must have run in a folder of the project. unclear: what it
 // is when nobody can tell where it ran.
 async function isMine(c: Call, head: Head, around: Around, unclear: false | null = false): Promise<boolean | null> {
-  const line = await lineOf(c, around);
+  const line = c.line ?? (await lineOf(c, around));
   const from = line?.cwd ?? c.chat.cwd;
   const dir = pushesIn(c.command, from);
   if (!dir) return unclear;
@@ -99,29 +105,49 @@ export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed,
   const then: Call[] = []; // that ran at that moment
   const behind: Call[] = []; // that may have: they went on behind the turn, or nobody knows when they ended
   // One command counts for one push: the first one behind its beginning. Git's log has whole seconds, so in doubt it was that one.
-  const isOver = (at: IsoTime) => before.some((p) => p >= Math.floor(Date.parse(at) / 1000) * 1000);
+  const isOver = (ms: number) => before.some((p) => p >= Math.floor(ms / 1000) * 1000);
   for (const chat of chats) {
     const open = new Map<string, Call & { on: boolean }>();
+    const calls: { c: Call; exact: boolean; end: IsoTime | null; on: boolean }[] = []; // on: behind the turn
+    const exact = (seq: number) => !!chat.found || !!chat.outside?.some(([a, b]) => seq >= a && (b === null || seq <= b)); // read from the file of the CLI, with its times
+    const times = new Map<string, boolean>();
     for (let after: number | null = source.lastUpTo(chat.id, from); after !== null; await pause()) {
       const page = source.page(chat.id, after, from);
       after = page.to;
       for (const { item, seq, at } of page.events) {
         if (at > to) after = null;
-        if (item.type === 'tool_call' && Date.parse(at) < pushed + 1_999 && isShell(item.name) && !isOver(at)) {
+        // A line is never kept under a time before its own: what is over by that is over.
+        if (item.type === 'tool_call' && Date.parse(at) < pushed + LOOK_MS && isShell(item.name) && !isOver(Date.parse(at))) {
           const command = ranIn(item.name, item.input);
-          if (gitDoes(command).includes('push')) open.set(item.callId, { chat, agent: item.subagentOf, at, callId: item.callId, command, fit: 0, on: toolArgs(item.input).run_in_background === true });
+          if (!gitDoes(command).includes('push')) continue;
+          open.set(item.callId, { chat, agent: item.subagentOf, at, callId: item.callId, command, fit: 0, on: toolArgs(item.input).run_in_background === true });
+          times.set(item.callId, exact(seq));
         } else if (item.type === 'tool_result' && open.has(item.callId)) {
           const { on, ...c } = open.get(item.callId)!;
           open.delete(item.callId);
           const got = source.line(chat.id, seq)?.item;
           const printed = got?.type === 'tool_result' ? got.text : '';
-          const call = { ...c, fit: fitOf(c.command, printed, head, around) };
-          if (on || wentOn(printed)) behind.push(call);
-          else if (Date.parse(at) >= pushed - 1_000) then.push(call); // one that was over before pushed something else
+          calls.push({ c: { ...c, fit: fitOf(c.command, printed, head, around) }, exact: times.get(c.callId)!, end: at, on: on || wentOn(printed) });
         }
       }
     }
-    for (const { on: _, ...c } of open.values()) behind.push({ ...c, fit: fitOf(c.command, '', head, around) });
+    for (const { on, ...c } of open.values()) calls.push({ c: { ...c, fit: fitOf(c.command, '', head, around) }, exact: times.get(c.callId)!, end: null, on });
+    const fits = calls.filter(({ c, end, on }) => c.fit > 0 && (on || !end || Date.parse(end) >= pushed - 1_000));
+    const lines = new Map<string, WholeCall>();
+    for (const agent of new Set(fits.map(({ c }) => c.agent))) {
+      const ids = fits.flatMap(({ c }) => (c.agent === agent ? [c.callId] : []));
+      for (const [id, line] of await around.whole(chat, cliOf(store, chat, agent), ids, pushed - LONG_MS).catch(() => new Map<string, WholeCall>())) lines.set(id, line);
+    }
+    for (const { c, exact: known, end: read, on } of fits) {
+      const line = lines.get(c.callId);
+      if (line) c.line = line;
+      const sure = known || !!line?.at;
+      const began = Date.parse(line?.at ?? c.at);
+      const end = line?.over ?? read;
+      if (began >= pushed + (sure ? 1_000 : READ_MS) || isOver(sure ? began : began - READ_MS)) continue;
+      if (on || !end) behind.push(c);
+      else if (Date.parse(end) >= pushed - 1_000) then.push(c); // one that was over before pushed something else
+    }
   }
   const newest = (calls: Call[]) => calls.sort((a, b) => b.at.localeCompare(a.at))[0];
   const chatsOf = (calls: Call[]) => new Set(calls.map((c) => c.chat.id)).size;
@@ -137,7 +163,8 @@ export async function pusherOf(chats: readonly Chat[], head: Head, { at: pushed,
   // It went on behind its turn, while another chat pushed something at that very moment.
   if (sure && !mine.some((c) => then.includes(c)) && ran.some((c) => c.chat.id !== sure.chat.id)) return 'two';
   const left = [mine.filter((c) => then.includes(c)), mine, ran, may].find((l) => l.length) ?? [];
-  return chatsOf(left) > 1 ? 'two' : (newest(left) ?? null);
+  const by = newest(left);
+  return chatsOf(left) > 1 ? 'two' : by ? { chat: by.chat, agent: by.agent, at: by.at } : null;
 }
 
 // Did one of these chats write on the branch, as far as nobody can rule it out?

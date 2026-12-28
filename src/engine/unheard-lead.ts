@@ -39,7 +39,7 @@ export interface BranchWork {
   pull: number | null;
 }
 // The calls as the CLI's own file has them. agent: the CLI's id.
-export type Whole = (chat: Chat, agent: string | null, callIds: readonly string[]) => Promise<Map<string, WholeCall>>;
+export type Whole = (chat: Chat, agent: string | null, callIds: readonly string[], since?: number) => Promise<Map<string, WholeCall>>;
 type Call = Extract<TranscriptItem, { type: 'tool_call' }>;
 
 const isCut = (x: unknown): boolean => (typeof x === 'string' ? x.length >= CUT && x.endsWith('…') : !!x && typeof x === 'object' && Object.values(x).some(isCut));
