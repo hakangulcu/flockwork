@@ -149,7 +149,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
         const more = ask.questions.length - 1;
         return { ...card, word: 'Asks a question', text: (ask.questions[0]?.question ?? 'The app could not read it.') + (more > 0 ? ` And ${lower(counted(more, 'more question', 'more questions'))}.` : ''), ask };
       }
-      if (asksThere(c)) return { ...card, word: `Waits in ${foundPlace(c, 'its')}`, text: `It asked you something ${span(model.now - Date.parse(c.step!.since))} ago. Answer it there.`, open: 'See what it asks' };
+      if (asksThere(c)) return { ...card, word: `Waits in ${foundPlace(c)}`, text: `It asked you something ${span(model.now - Date.parse(c.step!.since))} ago. Answer it there.`, open: 'See what it asks' };
       if (c.needs?.length && c.state !== 'asked_you') return { ...card, text: ended(c.needs[0]!.what) };
       return { ...card, word: 'Asks a question', text: info.doing.replace(/^Asked you: /, '') };
     }
@@ -231,7 +231,7 @@ export interface WorkRow {
 }
 
 // Where a chat is open outside the app: "in your terminal". '' when it is not.
-export const openAt = (c: Chat): string => (c.closedAt || !(c.found || c.openElsewhere) ? '' : c.found === 'command' ? 'run by a command' : `in ${foundPlace(c, 'your')}`);
+export const openAt = (c: Chat): string => (c.closedAt || !(c.found || c.openElsewhere) ? '' : c.found === 'command' ? 'run by a command' : `in ${foundPlace(c)}`);
 
 // What it does now and for how long. own: the chats at work that the line stands for; all: those that rest too.
 function doesNow(model: Model, c: Chat, own: readonly Chat[] = [c], all = own): { does: string; time: string } {
@@ -498,7 +498,7 @@ export function foundFolders(model: Model): FoundFolder[] {
       project,
       chats: model.chats
         .filter((c) => c.projectId === project.id && model.standsIn(c) === 'terminals' && !c.closedAt && c.found !== 'command')
-        .map((c) => rowOf(model, c, asksThere(c) ? { does: `Asks you in ${foundPlace(c, 'its')}` } : RESTS.includes(model.dot(c)) && c.lastTurnAt ? { does: `Quiet for ${span(model.now - Date.parse(c.lastTurnAt))}` } : {})),
+        .map((c) => rowOf(model, c, asksThere(c) ? { does: `Asks you in ${foundPlace(c)}` } : RESTS.includes(model.dot(c)) && c.lastTurnAt ? { does: `Quiet for ${span(model.now - Date.parse(c.lastTurnAt))}` } : {})),
     }))
     .filter((f) => f.chats.length)
     .sort((a, b) => b.chats.length - a.chats.length);

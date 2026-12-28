@@ -1,6 +1,6 @@
 // Who is on the map: from the state of the app to chats, agents and talks. Whoever was there stays the same object and keeps his
 // place; who is new comes behind the others. No sizes and no drawing here.
-import { IN_CLAUDE_APP, STILL_READING, isCutOff } from '../../../model';
+import { IN_CLAUDE_APP, STILL_READING, isCutOff, stepText } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
@@ -253,13 +253,14 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
       const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
-      c.says = says.length || !now1.step?.text || startsNow(now1) ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
+      const step = stepText(now1 as Protocol);
+      c.says = says.length || !step || startsNow(now1) ? says : [{ at: time(now1.step!.since) ?? now, text: step }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
       const asked = c.asks !== null;
       c.cut = !offline && !asksHim(now1) && isCutOff(now1, transcripts[c.id]);
-      c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
+      c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? step ?? '') : null;
       if (c.asks !== null) c.since = waitsSince(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.byName) stand(m);

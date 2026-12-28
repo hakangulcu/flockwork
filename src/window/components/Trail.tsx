@@ -5,13 +5,14 @@ import { type Chat, type EngineEvent, type Id, NOT_FOUND, type Task, type Trail,
 import { appWords, gist, readIncoming } from '../exchanges';
 import { keysInto } from '../focus';
 import { firstSentence, preview } from '../markdown';
-import { Model, askedTo, clock, shortPath, tok } from '../model';
+import { Model, askedTo, clock, foundPlace, shortPath, tok } from '../model';
 import { buildRows, diffStats, toolName, unfinished, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
+import { WAITS_FOR_USER } from '../../shared/describe';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
-import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, foldsAfter, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, when, whyFailed, wholeTask, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, courseOf, didOf, foldsAfter, headOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { useAnswers, useEnds } from './Gap';
 import { Icon } from './icons';
@@ -140,12 +141,11 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
   const place = [whose && task?.name, model.project((whose ?? task)?.projectId)?.name].filter(Boolean).join(', ');
   // One order, or a task: how its newest one stands, and since when it goes.
   const newest = trail?.steps.findLast((s) => !s.parentId);
-  const state = trail && newest && (taskId && trail.live ? (trail.steps.some((s) => s.state === 'working') ? 'working' : newest.state) : newest.state);
-  const facts = !root || !newest || !state
+  const facts = !trail || !root || !newest
     ? []
     : !known(root)
       ? (root.notes ?? [])
-      : [STATE_WORDS[state], ...(root === newest ? [took(root.ms ?? (trail!.live ? now - Date.parse(root.at) : null)), `since ${when(root.at)}`, preview(root.text)] : [`${trail!.steps.filter((s) => !s.parentId).length} orders`, `since ${when(root.at)}`])];
+      : [wordOf(model, headOf(model, trail.steps, !!taskId, trail.summary.decisions), trail.summary.decisions)[0], ...(root === newest ? [took(root.ms ?? (trail.live ? now - Date.parse(root.at) : null)), `since ${when(root.at)}`, preview(root.text)] : [`${trail.steps.filter((s) => !s.parentId).length} orders`, `since ${when(root.at)}`])];
   const merges = useMerges(conn, useMemo(() => mergeAsks(model).filter((a) => a.taskId === task?.id), [model, task?.id]), !model.offline, '');
   const ready = readyTasks(model, merges).find((t) => t.taskId === task?.id);
   // Shows a step of the summary in the tree, whatever is folded or filtered.
@@ -210,7 +210,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
             {trail.notes.map((n) => (
               <MessageBar key={n}>{n}</MessageBar>
             ))}
-            <TreeOf key={filter} box={tree} model={model} lines={lines} at={at} picked={picked} now={now} onPick={setPicked} onFold={fold} onKeyDown={keys} none={FILTERS.find((f) => f.id === filter)!.none} found={filter === 'all' || trail.steps.some((s) => s.tags?.includes(filter))} />
+            <TreeOf key={filter} box={tree} model={model} lines={lines} at={at} picked={picked} now={now} decisions={trail.summary.decisions} onPick={setPicked} onFold={fold} onKeyDown={keys} none={FILTERS.find((f) => f.id === filter)!.none} found={filter === 'all' || trail.steps.some((s) => s.tags?.includes(filter))} />
           </div>
           <Detail key={step.id} {...props} trail={trail} step={step} now={now} />
         </div>
@@ -237,7 +237,7 @@ function Scope({ model, task, of, onScope }: { model: Model; task: Task; of: Tra
   );
 }
 
-function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Model; lines: TrailLine[]; at: number; picked: string | null; now: number; none: string; found: boolean; onPick(id: string): void; onFold(id: string, open: boolean): void; onKeyDown(e: React.KeyboardEvent): void }) {
+function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Model; lines: TrailLine[]; at: number; picked: string | null; now: number; decisions: Trail['summary']['decisions']; none: string; found: boolean; onPick(id: string): void; onFold(id: string, open: boolean): void; onKeyDown(e: React.KeyboardEvent): void }) {
   const { box, lines, at } = props;
   const [view, setView] = useState({ top: 0, height: 800 });
   const { start, end, before, after } = windowRange(lines.map(heightOf), view.top, view.height, OVER);
@@ -268,7 +268,13 @@ function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Mod
   );
 }
 
-function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLine; on: boolean; now: number; onPick(id: string): void; onFold(id: string, open: boolean): void }) {
+// Where a chat asks that is open outside the app, with the words of the other pages.
+const asksWhere = (model: Model, s: TrailStep): string => {
+  const c = s.state === 'waiting' && s.now === WAITS_FOR_USER ? model.named(s.chatId) : undefined;
+  return c ? `Waiting for your answer in ${foundPlace(c)}` : '';
+};
+
+function Line({ model, l, on, now, decisions, onPick, onFold }: { model: Model; l: TrailLine; decisions: Trail['summary']['decisions']; on: boolean; now: number; onPick(id: string): void; onFold(id: string, open: boolean): void }) {
   const { step: s } = l;
   const part = isPart(s);
   const run = isRun(s);
@@ -276,8 +282,8 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
   const time = s.state === 'working' || s.state === 'waiting' ? took(now - Date.parse(s.at)) : took(s.ms);
   const mono = !run && ['command', 'commit', 'file', 'tool', 'permission', 'refused'].includes(s.kind);
   const chat = model.named(s.chatId);
-  // Waiting for another chat is not waiting for the user.
-  const dot = s.state === 'waiting' && isPart(s) && chat?.state === 'waiting_for_chat' ? 'blocked' : STATE_DOT[s.state];
+  const [word, dot] = wordOf(model, s, decisions);
+  const open = s.state === 'waiting' && dot === 'paused'; // nobody knows more of it
   const text = mono && s.kind !== 'file' ? s.text : s.kind === 'file' ? shortPath(inFolder(s.text, chat?.cwd)) : preview(s.text) || (s.kind === 'order' ? 'The order is not in the app' : '');
   const who = s.kind === 'agent' ? <b className="whom"><span>{s.name}</span></b> : (part || s.kind === 'opened' || s.kind === 'interrupt') && <Who model={model} id={s.chatId} />;
   const gist = (
@@ -305,7 +311,7 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
       {l.depth > 0 && <i className="rail turn" style={{ '--k': Math.min(l.depth, DEEPEST) - 1 } as React.CSSProperties} />}
       {l.kids && l.open && <i className="rail down" style={{ '--k': Math.min(l.depth, DEEPEST) } as React.CSSProperties} />}
       <div className="box">
-        {part || !['done', 'stopped'].includes(s.state) ? <Sign is={dot} title={STATE_WORDS[s.state]} /> : words ? <Icon name="person" /> : <i className="trail-dot" />}
+        {part || (!open && !['done', 'stopped'].includes(s.state)) ? <Sign is={dot} title={word} /> : words ? <Icon name="person" /> : <i className="trail-dot" />}
         {part ? (
           <div className="two">
             <div>
@@ -386,7 +392,7 @@ export function Course({ model, c, conn }: { model: Model; c: Chat; conn: Connec
             <li className={order.state === 'failed' ? 'bad' : undefined}>
               <time>{c.lastTurnAt && clock(c.lastTurnAt)}</time>
               <div>
-                <b>{STATE_WORDS[order.state]}</b>
+                <b>{wordOf(model, order, trail.summary.decisions)[0]}</b>
                 {took(order.ms) && <small>after {took(order.ms)}</small>}
               </div>
             </li>
@@ -440,7 +446,7 @@ function CourseRow({ model, l: { step: s, work }, first, back, onOpen }: { model
         return upper(said);
     }
   };
-  const under = work.length ? workText(work) : s.kind === 'agent' ? (s.state === 'working' ? (s.now ?? 'Working') : back || STATE_WORDS[s.state]) : text;
+  const under = work.length ? workText(work) : s.kind === 'agent' ? (s.state === 'working' ? (s.now ?? 'At work') : back || wordOf(model, s)[0]) : text;
   const time = s.kind === 'agent' || s.kind === 'ask' ? took(s.ms) : '';
   const name = title();
   return (
@@ -499,11 +505,12 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
   const live = step.state === 'working' || step.state === 'waiting';
   const drawn = useMemo(() => buildRows(got?.events ?? [], live), [got, live]);
   const calls = useMemo(() => drawn.flatMap((r) => (r.kind === 'tool' ? [r.tool] : r.kind === 'group' ? r.tools : [])), [drawn]);
-  const did = useMemo(() => didOf(calls), [calls]);
+  const did = useMemo(() => didOf(calls, unsure(trail.steps, step)), [calls, trail, step]);
   const others = drawn.filter((r) => !['tool', 'group', 'turn', 'text', 'thinking'].includes(r.kind));
   const nobody = part && got && !calls.length && !others.length;
   const facts = [
-    !known(step) ? '' : step.now && live ? step.now : STATE_WORDS[step.state],
+    known(step) && (step.state === 'working' && step.now ? step.now : wordOf(model, step, trail.summary.decisions)[0]),
+    asksWhere(model, step),
     live ? `for ${took(now - Date.parse(step.at)) || 'a moment'}` : step.ms !== null && took(step.ms) && `in ${took(step.ms)}`,
     known(step) && `at ${clock(step.at)}`,
     step.tokens && `${tok(step.tokens.input)} tokens in, ${tok(step.tokens.output)} out`,
@@ -530,7 +537,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
             ) : (
               <>
                 {step.by !== 'user' && <Who model={model} id={step.by} />}
-                {step.by !== 'user' || !verbOf(step).startsWith('you') ? <span className="verb">{isRun(step) ? step.text.replace('Ran', 'ran') : step.kind === 'reads' ? 'only read' : ONE[step.kind] && step.by !== 'user' ? ONE[step.kind] : verbOf(step)}</span> : <b>{verbOf(step).replace('you', 'You')}</b>}
+                {step.by !== 'user' || !verbOf(step).startsWith('you') ? <span className="verb">{isRun(step) ? step.text.replace('Ran', 'ran') : step.state === 'waiting' && ONE[step.kind] ? 'has no result yet of this step' : step.kind === 'reads' ? 'only read' : ONE[step.kind] && step.by !== 'user' ? ONE[step.kind] : verbOf(step)}</span> : <b>{verbOf(step).replace('you', 'You')}</b>}
                 {(part || step.kind === 'opened' || step.kind === 'interrupt') && <Who model={model} id={step.chatId} />}
               </>
             )}
@@ -587,6 +594,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
           )}
           <Calls title={`Ran ${many(did.commands.length, 'command')}`} id={step.id} calls={did.commands} run={run} open={!part} />
           <Calls title={`Used ${many(did.tools.length, 'other tool')}`} id={step.id} calls={did.tools} run={run} open={!part} />
+          <Calls title="No result yet" id={step.id} calls={did.open} run={run} open={!part} unsure />
           {others.length > 0 && (
             <Section title="Asked and noted">
               {others.map((r) => (
@@ -675,25 +683,26 @@ function Changed({ id, path, name, calls, run, open: first }: { id: string; path
 
 // One call in one line; a click shows its whole text and what it printed.
 const CALL_SIGN = { running: 'working', ok: 'done', failed: 'crashed', stopped: 'paused', held: 'paused' } as const;
-function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean }) {
+// unsure: the chat asks him, so nobody knows whether this one runs.
+function Call({ t, run, open: first, unsure }: { t: ToolCall; run: Run; open: boolean; unsure?: boolean }) {
   const [open, setOpen] = useState(first);
-  const { text, more } = lineOf(t);
+  const { text, more, whole } = lineOf(t);
   const time = t.endAt ? took(Date.parse(t.endAt) - Date.parse(t.at)) : '';
   return (
     <div className="trail-f">
       <button className="trail-c" aria-expanded={open} title={text} onClick={() => setOpen(!open)}>
-        <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: unfinished(t), held: 'Held back once by the app' }[t.status]} />
+        {!unsure && <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: unfinished(t), held: 'Held back once by the app' }[t.status]} />}
         <code>
           {callKind(t.name, t.input) === 'tool' && `${toolName(t.name)} `}
           {text}
         </code>
         {more > 0 && <span className="trail-m">{more} more {more === 1 ? 'line' : 'lines'}</span>}
-        {t.status === 'failed' ? <span className="bad">{whyFailed(t)}</span> : <span className="trail-m">{t.status === 'running' ? 'Running' : t.status === 'stopped' ? unfinished(t) : time}</span>}
+        {t.status === 'failed' ? <span className="bad">{whyFailed(t)}</span> : <span className="trail-m">{unsure ? '' : t.status === 'running' ? 'Running' : t.status === 'stopped' ? unfinished(t) : time}</span>}
         <Icon name="chevron" />
       </button>
       {open && (
         <div className="term">
-          <Tool t={t} run={run} />
+          {unsure ? <pre className="dim">{whole}</pre> : <Tool t={t} run={run} />}
         </div>
       )}
     </div>
@@ -701,7 +710,7 @@ function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean })
 }
 
 const FEW = 6; // calls of a long list, until the user asks for all: what went wrong or goes on, and the last ones
-function Calls({ title, id, calls, run, open }: { title: string; id: string; calls: ToolCall[]; run: Run; open: boolean }) {
+function Calls({ title, id, calls, run, open, unsure }: { title: string; id: string; calls: ToolCall[]; run: Run; open: boolean; unsure?: boolean }) {
   const [all, setAll] = useState(false);
   if (!calls.length) return null;
   const loud = calls.filter((t) => t.status !== 'ok');
@@ -710,7 +719,7 @@ function Calls({ title, id, calls, run, open }: { title: string; id: string; cal
   const hidden = calls.length - shown.size;
   return (
     <Section title={title}>
-      {calls.map((t) => shown.has(t) && <Call key={`${id}:${t.key}`} t={t} run={run} open={open && calls.length === 1} />)}
+      {calls.map((t) => shown.has(t) && <Call key={`${id}:${t.key}`} t={t} run={run} open={open && calls.length === 1} unsure={unsure} />)}
       {hidden > 0 && (
         <Button small className="more" onClick={() => setAll(true)}>
           {hidden} more, all of them finished

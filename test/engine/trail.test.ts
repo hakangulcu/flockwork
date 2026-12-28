@@ -5,6 +5,7 @@ import path from 'node:path';
 import { workOf } from '../../src/engine/handover-facts.js';
 import { Store } from '../../src/engine/store.js';
 import { readTrail } from '../../src/engine/trail.js';
+import { WAITS_FOR_USER } from '../../src/shared/describe.js';
 import type { Chat, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TrailSummary, TranscriptItem } from '../../src/shared/protocol.js';
 import { callKind } from '../../src/shared/trail.js';
 import { startHarness } from './harness.js';
@@ -482,6 +483,36 @@ it('a check that waited for the user when the app quit did not run: no command a
   lines('Lead', user('Test it'), { type: 'permission_request', requestId: '1', tool: 'Bash', input: { command: 'npm test' } }, call('1', 'Bash', { command: 'npm test' }), { ...end, cut: 'quit' } as TranscriptItem, { type: 'permission_closed', requestId: '1' });
   const t = await read({ chatId: 'Lead' });
   expect([drawn(t).slice(1), t.summary.checks]).toEqual([['  permission Lead: npm test [stopped decision]'], []]);
+});
+
+it('says of a chat that asks him that it waits for him, what it asks, and of a call without a result only that', async () => {
+  const work = (command: string) => [user('Make the file'), call('0', 'Bash', { command }), back('0'), call('1', 'Bash', { command })];
+  const seen = async (chatId: string) => {
+    const t = await read({ chatId });
+    return { drawn: drawn(t), checks: t.summary.checks.map((c) => c.end), asked: t.summary.decisions.map((d) => [d.kind, d.text]) };
+  };
+  const step = { text: WAITS_FOR_USER, since: new Date(now).toISOString() };
+  // In a terminal of his own. The same check ran before: it does not run now.
+  chat('There', { state: 'working', found: 'terminal', step, words: { seq: 4, calls: [{ id: '1', text: 'It wants to run: npm test' }] } });
+  lines('There', ...work('npm test'));
+  expect(await seen('There')).toEqual({ drawn: ['order There: Make the file [waiting decision]', '  command There: npm test [done]', '  command There: npm test [waiting]'], checks: ['unknown'], asked: [['waiting', 'It wants to run: npm test']] });
+  // One of the app: the request tells of its command.
+  chat('Here', { state: 'needs_permission', step: { text: 'Make a file', since: '' } });
+  lines('Here', user('Make the file'), { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'touch a' } }, call('1', 'Bash', { command: 'touch a' }));
+  expect(await seen('Here')).toEqual({ drawn: ['order Here: Make the file [waiting]', '  permission Here: touch a [waiting decision]'], checks: [], asked: [['waiting', 'touch a']] });
+  expect((await read({ chatId: 'Here' })).steps[0]!.now).toBeUndefined(); // that is what it would do
+  // One that asks on its own screen, one that rests and said what it needs, and one whose need is of an older order.
+  chat('Screen', { state: 'working', screenWaits: 'It asks you: Which one?' });
+  lines('Screen', user('Choose'), call('1', 'run_command', { CommandLine: 'make' }));
+  expect(await seen('Screen')).toEqual({ drawn: ['order Screen: Choose [waiting decision]', '  command Screen: make [waiting]'], checks: [], asked: [['waiting', 'It asks you: Which one?']] });
+  const needs = [{ id: 'n', what: 'Sign in to the shop', mergeOf: null, at: new Date(now).toISOString() }];
+  chat('Before', { needs });
+  chat('Needs', { needs: [{ ...needs[0]!, at: new Date(now + 60_000).toISOString() }] });
+  for (const id of ['Before', 'Needs']) lines(id, user('Look'), says('I need you'), end);
+  expect([await seen('Before'), await seen('Needs')]).toEqual([
+    { drawn: ['order Before: Look [done]'], checks: [], asked: [] },
+    { drawn: ['order Needs: Look [done decision]'], checks: [], asked: [['waiting', 'Sign in to the shop']] }, // its answer is there
+  ]);
 });
 
 it('says before the command that a request leaves the sandbox or goes on in the background: one that waits, one that was allowed and one that was refused', async () => {

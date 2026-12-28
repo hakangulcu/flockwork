@@ -17,11 +17,12 @@ import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { homeNow, piecesOf } from './home-new/brought';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, readyTasks, share, type Merges, type NeedCard, type Slots } from './home';
-import { areasOf } from './map/scene';
-import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
+import { areasOf, saysOf } from './map/scene';
+import { Model, clock, resetTime, stepText, tellTimesAs, troubleOf } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { lookedAt, notAhead } from './state/look-back';
 import { initialState, reduce, type ClientState } from './state/reducer';
+import { needsDetail } from './triage';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -124,7 +125,12 @@ describe('needs you', () => {
     const model = modelOf(quiet.state);
     const h = homeOf(model, none, quiet.since);
     expect([h.title, model.dot(model.chat('q-returns')!)]).toEqual(['One chat needs you', 'waiting']);
-    expect(h.needs).toMatchObject([{ id: 'q-returns', word: 'Waits in its terminal', text: 'It asked you something 6 min ago. Answer it there.', ask: null, pending: null, can: null }]);
+    // "Its terminal" is the tab of a chat of the app: this one asks in a window of his own.
+    expect(h.needs).toMatchObject([{ id: 'q-returns', word: 'Waits in your terminal', text: 'It asked you something 6 min ago. Answer it there.', ask: null, pending: null, can: null }]);
+    const there = model.chat('q-returns')!;
+    expect([stepText(there), model.infoOf(there).doing, needsDetail(model, there).body, saysOf(model, there), model.whereFound(there)]).toEqual(['Waiting for your answer in your terminal', 'Needs you: answer it in your terminal', 'Answer it in your terminal.', 'Asks you in your terminal', 'Open in your terminal']);
+    const ours = modelOf(change(day('calm').state, 't-sw2-code', { state: 'starting', step: null, screenWaits: 'It has not started yet.' }));
+    expect(needCards(ours).find((c) => c.id === 't-sw2-code')).toMatchObject({ word: 'Waits in its terminal', text: 'It has not started yet.' });
     expect(needCards(modelOf(day('first').state))[0]).toMatchObject({ id: 'f-1', text: 'It asked you something 4 min ago. Answer it there.' });
   });
 });

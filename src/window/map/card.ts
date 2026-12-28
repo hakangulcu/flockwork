@@ -39,7 +39,7 @@ export function wordsOf(model: Model, c: Chat, drawn: boolean): Words {
   let text = saysOf(model, c, drawn);
   let time = rests !== null && model.now - rests >= 60_000 ? `${span(model.now - rests)} ago` : '';
   if (p && want === 'permission') text = `Wants to ${pathOf(p) ? `change ${pathOf(p)!.split('/').at(-1)}` : wantsTo(p.tool, p.input)}`;
-  else if (asksThere(c)) [text, time] = [`Waits for your answer in ${foundPlace(c, 'its')}`, since >= 60_000 ? span(since) : ''];
+  else if (asksThere(c)) [text, time] = [`Waits for your answer in ${foundPlace(c)}`, since >= 60_000 ? span(since) : ''];
   else if (isWorking(c) && since >= 60_000 && model.infoOf(c).doing === model.longStep(c)) {
     // The step whole, and its time apart.
     if (drawn || !countsOf(c.agents ?? []).working) text = upper(stepText(c)!);

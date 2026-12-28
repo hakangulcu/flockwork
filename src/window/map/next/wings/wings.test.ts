@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
+import { WAITS_FOR_USER } from '../../../../shared/describe';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
 import { APP_QUIT } from '../../../../shared/cuts';
 import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
@@ -678,6 +679,9 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(of({ state: 'working', lastTurnAt: at(30), step: { text: 'Running npm test', since: at(20) } }).text).toBe('At work');
   const behind = of({ state: 'working', asksTrust: { since: at(1), first: false } });
   expect([behind.text, behind.words.includes('Starts once you trust the project.')]).toEqual(['Waits', true]);
+  // "Its terminal" is the tab of a chat of the app.
+  const there = of({ found: 'terminal', state: 'working', words: undefined, agents: [], step: { text: WAITS_FOR_USER, since: at(6) } });
+  expect([there.text, (there.m.byId.get('a') as Chat).asks]).toEqual(['Asks you', 'Waiting for your answer in your terminal']);
   // It has started, and nobody wrote to it yet: it finished nothing.
   expect(of({ state: 'idle', step: null, lastTurnAt: null, words: undefined, agents: [] }, {}).text).toBe('New');
   expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
