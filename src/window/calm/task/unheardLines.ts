@@ -287,7 +287,12 @@ const shows = (f: DoneFinding, to: string, ran: string): string => {
 const read = (f: DoneFinding, model: string, to: string, ran: string): string => `${model} read the change and says: ${quoted(f.what)} ${shows(f, to, ran)}`;
 // ran: the name of the chat that has the command.
 export const backDone = (f: DoneFinding, model: string, to: string, ran: string): string => `${read(f, model, to, ran)} ${ASKS[f.kind]}`;
-export const askDone = (f: DoneFinding, model: string, to: string, ran: string, since = false): string => `${read(f, model, to, ran)} ${since ? '' : 'I did not read that from you. '}Is it so, and what does it mean for me?`;
+// by: the name of the chat with the warning that belongs to it. Only a finding of a branch outside a task has one, never one of a task.
+export const askDone = (f: DoneFinding, model: string, to: string, ran: string, since = false, by = ''): string => {
+  const { warned: w } = f;
+  const told = since || !!w?.told || (!!w && w.by.chatId === to && !w.by.agent);
+  return `${read(f, model, to, ran)} ${w ? `${wrote(w, to, by)} ` : ''}${told ? '' : 'I did not read that from you. '}Is it so, and what does it mean for me?`;
+};
 
 // Why a quiet one is quiet, by the model: words that told him, as they stand there, or that he would not mind. And what he wrote of it.
 export const whyQuiet = ({ quiet: q }: DoneFinding, model: string): string =>
@@ -311,9 +316,10 @@ export function reportStep(steps: readonly TrailStep[], { place, by }: UnheardFi
 /* ---------- a branch that belongs to no task ---------- */
 
 // What was found about it (told.ts), without what an agent reported of the same matter: his words stay then, with the line of the other
-// one (proofFor). But one that shows by itself never goes for one that does not.
-export const onceOf = (l: BranchLook): BranchFinding[] => l.findings.filter((f) => !isDone(f) || !!f.did || !l.findings.some((r) => !isDone(r) && r.loud >= f.loud && same(f, r)));
-export const proofFor = (l: BranchLook, r: UnheardFinding): DoneFinding | undefined => l.findings.find((f): f is DoneFinding & BranchFinding => isDone(f) && !f.did && same(f, r));
+// one (proofFor). But one that shows by itself never goes for one that does not, and none that has an agent's warning with it: his words
+// stand nowhere else.
+export const onceOf = (l: BranchLook): BranchFinding[] => l.findings.filter((f) => !isDone(f) || !!f.did || !!f.warned || !l.findings.some((r) => !isDone(r) && r.loud >= f.loud && same(f, r)));
+export const proofFor = (l: BranchLook, r: UnheardFinding): DoneFinding | undefined => l.findings.find((f): f is DoneFinding & BranchFinding => isDone(f) && !f.did && !f.warned && same(f, r));
 
 // The last line of its page: what the model compared, and what it did not get. chat: who told him.
 export function underLook(l: BranchLook, chat: string, model: Model): string {

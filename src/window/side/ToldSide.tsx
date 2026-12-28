@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { outsideSaid } from '../../shared/describe';
 import { literal } from '../../shared/literal';
-import type { BranchFinding, BranchLook, Chat, DoneFinding, Id } from '../../shared/protocol';
+import type { BranchFinding, BranchLook, Chat, DoneFinding, Id, UnheardFinding } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { whenOf } from '../calm/parts';
 import { Mark } from '../calm/task/Mark';
@@ -136,7 +136,7 @@ export function ToldSide({ s, thing, l }: { s: SideProps; thing: Extract<Thing, 
 // The question for the chat that led the work. It marks what it quotes, as in a task.
 export function questionOf(model: Model, l: BranchLook, f: BranchFinding): string {
   const by = (id: Id) => nameOf(model.named(id) ?? ({ name: id === l.chatId ? l.chatName : 'a closed chat' } as Chat));
-  const words = isDone(f) ? askDone(f, l.model, l.chatId, 'chatId' in f.place ? by(f.place.chatId) : '', !!f.quiet?.told) : askWords(f, l.chatId, by(f.by.chatId), !!f.told);
+  const words = isDone(f) ? askDone(f, l.model, l.chatId, 'chatId' in f.place ? by(f.place.chatId) : '', !!f.quiet?.told, f.warned && by(f.warned.by.chatId)) : askWords(f, l.chatId, by(f.by.chatId), !!f.told);
   if (!l.merged) return words;
   const asks = words.lastIndexOf('Is it '); // the last sentence of it
   return `${words.slice(0, asks)}The branch is merged already. ${words.slice(asks)}`;
@@ -149,8 +149,11 @@ function Row({ s, f, l, name, onKnow }: { s: SideProps; f: BranchFinding; l: Bra
   // The app writes into no chat that runs outside it, and into none that is closed.
   const copies = !c || !!c.found || c.openElsewhere || !!c.closedAt;
   const ask = copies ? null : takerOf(c, model.infoOf(c)).to;
+  const warned = isDone(f) ? f.warned : undefined;
+  const kind = `${KIND[f.kind]}${warned?.kind === 'decision' ? ` · ${KIND.decision}` : ''}`; // that he has to decide matters most to him
   const { place } = f;
   const from = 'chatId' in place ? model.chat(place.chatId) : undefined;
+  const report = isDone(f) ? warned : f;
   const words = isDone(f) ? lineOf(f) : null;
   const key = (what: string) => `${l.id}:${f.id}:${what}`;
   const copy = () =>
@@ -159,14 +162,14 @@ function Row({ s, f, l, name, onKnow }: { s: SideProps; f: BranchFinding; l: Bra
       () => setCopied('no'),
     );
   return (
-    <div className="t-claim" data-quiet={!f.loud || undefined} data-key={f.id} tabIndex={-1} role="group" aria-label={KIND[f.kind]}>
+    <div className="t-claim" data-quiet={!f.loud || undefined} data-key={f.id} tabIndex={-1} role="group" aria-label={kind}>
       <div className="c-row">
         <time className="c-time" dateTime={f.at} title={when(f.at)}>
           {whenOf(f.at)}
         </time>
         <div>
           <p>
-            <b>{KIND[f.kind]}</b>
+            <b>{kind}</b>
           </p>
           <div className="t-pair">{isDone(f) ? <Done {...{ model, f, l, name }} /> : <Reported {...{ model, f, l }} />}</div>
           <div className="t-ways">
@@ -192,11 +195,18 @@ function Row({ s, f, l, name, onKnow }: { s: SideProps; f: BranchFinding; l: Bra
             <Act of={key('know')} onPress={() => onKnow(!f.did)}>
               {f.did ? 'Take that back' : 'I know'}
             </Act>
-            {from && 'chatId' in place && (
-              <button className="s-link t-un-all" onClick={() => s.onGo({ kind: 'chat', id: place.chatId, seq: place.seq, ...(words ? { words } : {}) })}>
-                {isDone(f) ? 'See it in the chat' : 'The whole report'}
-              </button>
-            )}
+            <span className="t-un-all">
+              {isDone(f) && from && 'chatId' in place && (
+                <button className="s-link" onClick={() => s.onGo({ kind: 'chat', id: place.chatId, seq: place.seq, ...(words ? { words } : {}) })}>
+                  See it in the chat
+                </button>
+              )}
+              {report && model.chat(report.place.chatId) && (
+                <button className="s-link" onClick={() => s.onGo({ kind: 'chat', id: report.place.chatId, seq: report.place.seq })}>
+                  The whole report
+                </button>
+              )}
+            </span>
           </div>
         </div>
       </div>
@@ -225,6 +235,8 @@ function Done({ model, f, l, name }: { model: Model; f: DoneFinding & BranchFind
         </Long>
       )}
       {f.quiet && <p className="t-quiet t-un-why literal">{whyQuiet(f, l.model)}</p>}
+      {f.warned && <Wrote model={model} f={f.warned} l={l} />}
+      {f.warned?.told && <WasTold model={model} told={f.warned.told} />}
     </>
   );
 }
@@ -237,9 +249,8 @@ function InFile({ place, whole }: { place: Extract<DoneFinding['place'], { file:
   return <>{file}{place.line !== null && `, line ${place.line}`}</>;
 }
 
-// What an agent wrote, in his own words, and what he was told that promises more.
-function Reported({ model, f, l }: { model: Model; f: Exclude<BranchFinding, DoneFinding>; l: BranchLook }) {
-  const proof = proofFor(l, f);
+// What an agent wrote, in his own words.
+function Wrote({ model, f, l }: { model: Model; f: UnheardFinding; l: BranchLook }) {
   return (
     <>
       <p className="t-quiet">
@@ -256,12 +267,32 @@ function Reported({ model, f, l }: { model: Model; f: Exclude<BranchFinding, Don
         “<Words text={f.text} />”
       </p>
       {f.outside && <p className="t-quiet">{outsideSaid(f.outside)}</p>}
-      <p className="t-quiet">
-        <span>{f.told ? `You were told, ${clock(f.told.at, model.now)}` : 'Nobody told you, as far as the app can see'}</span>
-      </p>
-      {f.told && (
-        <p className="literal t-told">
-          “<Words text={f.told.text} />”
+    </>
+  );
+}
+
+// What he was told that promises more.
+const WasTold = ({ model, told }: { model: Model; told: NonNullable<UnheardFinding['told']> }) => (
+  <>
+    <p className="t-quiet">
+      <span>You were told, {clock(told.at, model.now)}</span>
+    </p>
+    <p className="literal t-told">
+      “<Words text={told.text} />”
+    </p>
+  </>
+);
+
+function Reported({ model, f, l }: { model: Model; f: UnheardFinding; l: BranchLook }) {
+  const proof = proofFor(l, f);
+  return (
+    <>
+      <Wrote model={model} f={f} l={l} />
+      {f.told ? (
+        <WasTold model={model} told={f.told} />
+      ) : (
+        <p className="t-quiet">
+          <span>Nobody told you, as far as the app can see</span>
         </p>
       )}
       {proof && <Proves model={model} f={proof} />}

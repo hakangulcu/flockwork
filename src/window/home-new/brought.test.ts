@@ -747,7 +747,7 @@ it('says in one line how a command would run, where the command alone would hide
 
 describe('what nobody told him about a pushed branch', () => {
   const { s } = day('told');
-  const looks = s.app!.branchLooks!;
+  const looks = s.app!.branchLooks!.slice(0, 2);
   const withLooks = (list: BranchLook[]) => modelOf(reduce(s, { type: 'branch_looks', list }));
   const rows = (list = looks, opened: string[] = [], open: string | null = null) => toldRows(withLooks(list), new Set(opened), open);
   const [autumn, greet] = looks as [BranchLook, BranchLook];

@@ -278,3 +278,31 @@ test('the question about a pushed branch quotes the finding as words of others, 
   const wish = { ...autumn, findings: autumn.findings.map((f): BranchFinding => ('what' in f ? { ...f, what: 'Is it @prices.csv?' } : f)) };
   expect(asks(wish)).toContain('\\@prices.csv?” ');
 });
+
+test('what the model read in a pushed branch and the warning of an agent about it are one row, counted once, with one question for both', () => {
+  vi.stubGlobal('ResizeObserver', class {});
+  const first = withHomeDay(makeDemo(NOW), 'told', NOW).events[0]!;
+  const app = first.type === 'snapshot' ? first.state : null!;
+  const l = app.branchLooks!.find((x) => x.id === 'l-person')!;
+  const f = l.findings[0] as Extract<BranchFinding, { what: string }>;
+  const drawn = (x: BranchLook) => {
+    const s = { model: modelOf({ ...app, branchLooks: [x] }), room: [300, 900], width: 460 } as unknown as SideProps;
+    const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    return [
+      text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: x.chatId, look: x.id }, l: x }))),
+      text(renderToStaticMarkup(createElement(ToldLine, { s, c: s.model.chat(x.chatId)! }))),
+    ] as const;
+  };
+  const [page, line] = drawn(l);
+  expect(page).toMatch(/Made-up value · For you to decide Nobody said how long .* 90 seconds\. Sonnet read it in src\/hand-over\.ts ?, line 12 ?\. Nobody told you, as far as it can see\. const WAIT_SECONDS = 90; Implementer wrote “ ?Decided alone: .* goes in\. ?” Copy a question I know The whole report What you were told/);
+  expect(line).toContain('1 thing that you may not have heard');
+  const { warned } = f;
+  // Its kind is said only when he has to decide; a text from outside keeps its mark.
+  const read = { ...l, findings: [{ ...f, warned: { ...warned!, kind: 'never real' as const, outside: { what: 'a page on the web' } as never } }] };
+  expect(drawn(read)[0]).toMatch(/Made-up value Nobody said .*” Its sender had read text from outside before: a page on the web\. Copy a question/);
+  // Also when a third text says the same: the row with the warning never goes for it, as his words stand nowhere else.
+  const third: BranchFinding = { ...warned!, id: 'third', text: `${f.what} It is in the code.`, loud: true };
+  expect(drawn({ ...l, findings: [f, third] })[0]).toContain('Decided alone');
+  expect(questionOf(modelOf(app), l, f)).toMatch(/^Sonnet read the change and says: “Nobody said how long .*“const WAIT_SECONDS = 90;” Your agent “Implementer” wrote: “Decided alone: .* goes in\.” I did not read that from you\. Is it so, and what does it mean for me\?$/);
+  vi.unstubAllGlobals();
+});
