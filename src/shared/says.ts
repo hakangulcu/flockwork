@@ -300,8 +300,8 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
     case 'turn_end': {
       ownCallsOver(w);
       const { asks, ...rest } = w;
-      const next = asks && !asks.own ? rest : w;
-      return item.cut ? cut(next) : next;
+      const next = offCut(asks && !asks.own ? rest : w);
+      return !item.cut ? next : item.cut === 'quit' ? { ...cut(next), cutAt: at } : cut(next);
     }
     case 'note': {
       if (item.text === OTHER_SESSION) return { seq, ...(w.name ? { name: w.name } : {}), userAt: at }; // what is above is not its past any more
@@ -310,7 +310,8 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       if (!how) return w;
       ownCallsOver(w);
       const byUser = [INTERRUPTED_THERE, INTERRUPTED_HERE, ENDED_HERE].includes(item.text);
-      return byUser ? { ...cut(w), userAt: at } : cut(w);
+      const next = how === 'quit' ? { ...cut(w), cutAt: w.cutAt ?? at } : offCut(cut(w));
+      return byUser ? { ...next, userAt: at } : next;
     }
     case 'error':
       return { ...w, failed: { text: sentenceOf(item.text)?.text ?? short(plain(item.text)), at } };
@@ -322,7 +323,7 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
 // It was asked something new: what it asked and what failed before is over. The app's own request outlives the turn.
 function asked(w: ChatWords): ChatWords {
   ownCallsOver(w);
-  const { asks, failed: _failed, ...rest } = unasked(w);
+  const { asks, failed: _failed, ...rest } = offCut(unasked(w));
   return asks?.own ? { ...rest, asks } : rest;
 }
 // Those of its agents go on after its turn.
@@ -344,6 +345,11 @@ function unasked(w: ChatWords): ChatWords {
   const { ends: _ends, ...rest } = w;
   return rest;
 }
+const offCut = (w: ChatWords): ChatWords => {
+  if (!w.cutAt) return w;
+  const { cutAt: _cutAt, ...rest } = w;
+  return rest;
+};
 // A turn that did not end by itself has no result.
 const cut = (was: ChatWords): ChatWords => {
   const w = unasked(was);

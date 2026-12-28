@@ -59,6 +59,9 @@ describe('what the user must know stands under the head of every view', () => {
   it('says beside Stop what it does or how it rests, and that messages wait', () => {
     expect(doingNow(...chat('c-guide', { state: 'idle', lastTurnAt: at(-3) }))).toEqual({ text: 'Finished 3 min ago', since: null });
     expect(doingNow(...chat('c-guide', { state: 'finished_unread', lastTurnAt: at(-3) })).text).toBe('Finished 3 min ago, not read yet');
+    // He has opened it, and it got no order since: it did not finish, and nothing waits for him.
+    const cut = chat('c-guide', { state: 'idle', lastTurnAt: at(-10), words: { seq: 1, cutAt: at(-3) } });
+    expect([doingNow(...cut).text, alertsOf(...cut), cut[0].needsYou(cut[1])]).toEqual(['Cut off', [{ key: 'cut', text: 'Cut off when the app quit: your last message may not have been handled.' }], false]);
     const usedUp = (x: Partial<Chat>) => doingNow(...chat('c-guide', { state: 'account_limit', ...x })).text;
     expect([usedUp({ limitResetsAt: at(60) }), usedUp({ limitResetsAt: at(60), limitModel: 'opus' }), usedUp({ limitResetsAt: null })]).toEqual([...Array(2).fill(`Used up until ${clock(at(60), NOW)}`), 'Used up']);
     expect(doingNow(...chat('c-guide', { state: 'working', step: { text: 'Running npm test', since: at(-1) } }))).toEqual({ text: 'Running npm test', since: at(-1) });
