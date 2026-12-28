@@ -61,6 +61,23 @@ it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own mode
   expect(starts()[2]!.settings.permissions.deny).toEqual([...theirs.deny, 'write_file(*)', 'mcp(theirs/*)', 'command(git push)', 'command(gh pr create)']);
 });
 
+it('a mail that it reads through an MCP server of the user is text from outside, as with Claude', async () => {
+  await begin();
+  await send('READS mcp_theirs_read_mail');
+  await answered('done: READS mcp_theirs_read_mail');
+  expect(h.chat('A').readOutside ?? null).toBeNull(); // the server has a name that says nothing
+  writeFileSync(path.join(home(), '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { my_mail: {}, orchestrator: {} } }));
+  await h.cmd({ type: 'set_permission_mode', chatId: h.chat('A').id, mode: 'manual' }); // it starts again
+  await h.waitFor(() => starts().length === 2, 'started again');
+  await send('READS mcp_my_mail_read_thread');
+  await answered('done: READS mcp_my_mail_read_thread');
+  expect(h.chat('A').readOutside).toEqual({ what: 'the MCP server my_mail' });
+  await send('READS mcp_orchestrator_ask');
+  await answered('done: READS mcp_orchestrator_ask');
+  // Another server under the app's own name is not taken for the app.
+  expect((await items()).flatMap((i) => (i.type === 'tool_call' ? [i.name] : []))).toEqual(['mcp__theirs__read_mail', 'mcp__my_mail__read_thread', 'mcp_orchestrator_ask']);
+});
+
 it('types only into an empty line, says what the message waits for, and then types it once', async () => {
   await begin();
   await keys('half ty');

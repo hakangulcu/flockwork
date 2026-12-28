@@ -5,6 +5,7 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { appError } from '../shared/clean.js';
 import { permissionLabel, permissionRank } from '../shared/local.js';
 import type { Account, Chat, Id, PermissionMode, PolicyState, Provider, RuleSet, WindowCommandBody } from '../shared/protocol.js';
 import { expandHome, realPath } from './adapters/common.js';
@@ -181,6 +182,7 @@ function holdsAt(folder: string, places: readonly string[]): boolean {
 /* ---------- what may be ---------- */
 
 const RULES = "the company's rules";
+const UNUSABLE = `${RULES} cannot be used, so no new work starts: the window says why`; // for the log, as the reason can have words of the file
 const noted = (why: string | null, note: string | null | undefined): string | null => (why && note ? `${why} (${note.replace(/\.$/, '')})` : why);
 const inFolder = (l: Layer): string => (l.folder ? ` for ${l.folder}` : '');
 const signInFields = (m: AccountMatch): boolean => !!(m.emailDomain || m.organisation || m.plan);
@@ -304,11 +306,11 @@ export class Policy {
   }
 
   start(everyMs = LOOK_MS): void {
-    if (this.problem) this.host.log(this.problem);
+    if (this.problem) this.host.log(UNUSABLE);
     if (this.on) this.apply();
     this.timer = setInterval(() => {
       if (!this.read()) return;
-      this.host.log(this.problem ?? (this.on ? 'the company\'s rules changed' : 'there are no company\'s rules any more'));
+      this.host.log(this.problem ? UNUSABLE : this.on ? 'the company\'s rules changed' : 'there are no company\'s rules any more');
       this.host.changed();
       this.apply();
     }, everyMs);
@@ -513,7 +515,7 @@ export class Policy {
       }
     };
     // Where it fails the chat keeps what it may not have, so it gets no new turn (refusal).
-    back().catch((err: unknown) => this.host.log(`holding a chat to the company's rules failed: ${(err as Error).message}`));
+    back().catch((err: unknown) => this.host.log(`holding a chat to the company's rules failed: ${appError(err)}`));
   }
 
   private apply(): void {

@@ -98,6 +98,16 @@ function readEffectiveSettings(realHome: string, o: StartOptions, shareSettings:
   return { permissions: { allow, deny, ask }, enableTerminalSandbox, allowNonWorkspaceAccess, userTitleCommand, vimEditor };
 }
 
+// The MCP servers of the user that a chat has, by name. Those of other plugins are not among them.
+export function serversOf(o: Pick<StartOptions, 'account' | 'cwd'>, realHome: string, shareTools: boolean): string[] {
+  const files = uniq([
+    path.join(geminiHome(o.account, realHome), '.gemini/config/mcp_config.json'),
+    ...(isSecondaryGemini(o.account, realHome) && shareTools ? [path.join(realHome, '.gemini/config/mcp_config.json')] : []),
+    path.join(o.cwd, '.agents/mcp_config.json'),
+  ]);
+  return uniq(files.flatMap((f) => Object.keys(readJson(f)?.mcpServers ?? {})));
+}
+
 // Returns the arguments for an interactive `agy` on a screen.
 export function writeChatFolder(dir: string, realHome: string, o: StartOptions, share: boolean | { settings: boolean; tools: boolean } = true): string[] {
   const shareRules = typeof share === 'boolean' ? share : share.settings;
@@ -123,14 +133,8 @@ export function writeChatFolder(dir: string, realHome: string, o: StartOptions, 
   inPieces(o.instructions).forEach((text, i) => file(`${plugin}/rules/chat-${i + 1}.md`, `---\ntrigger: always_on\n---\n\n${text}\n`, 0o400));
 
   const secondary = isSecondaryGemini(o.account, realHome);
-  const agyHome = geminiHome(o.account, realHome);
   const eff = readEffectiveSettings(realHome, o, shareRules, true);
-  const mcpFiles = uniq([
-    path.join(agyHome, '.gemini/config/mcp_config.json'),
-    ...(secondary && shareTools ? [path.join(realHome, '.gemini/config/mcp_config.json')] : []),
-    path.join(o.cwd, '.agents/mcp_config.json'),
-  ]);
-  const servers = uniq(mcpFiles.flatMap((f) => Object.keys(readJson(f)?.mcpServers ?? {})));
+  const servers = serversOf(o, realHome, shareTools);
 
   const state = quoted(path.join(dir, 'state.json'));
   const titleBody = eff.userTitleCommand

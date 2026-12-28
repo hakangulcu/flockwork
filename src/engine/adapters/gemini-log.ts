@@ -27,10 +27,10 @@ export interface Call {
 
 export const logOf = (brain: string, session: string): string => path.join(brain, session, '.system_generated/logs/transcript_full.jsonl');
 
-// The calls of one PLANNER_RESPONSE. `server`: the app's MCP server.
-export function callsIn(l: Json, session: string, server: string): Call[] {
+// The calls of one PLANNER_RESPONSE. `server`: the app's MCP server; `theirs`: the user's, as far as they are known.
+export function callsIn(l: Json, session: string, server: string, theirs: readonly string[] = []): Call[] {
   const calls = (Array.isArray(l.tool_calls) ? l.tool_calls : []) as Json[];
-  return calls.map((c, i) => ({ callId: `${session}-${l.step_index}-${i}`, name: toolName(c, server), args: (c.args ?? {}) as Json }));
+  return calls.map((c, i) => ({ callId: `${session}-${l.step_index}-${i}`, name: toolName(c, server, theirs), args: (c.args ?? {}) as Json }));
 }
 
 // What the model used for one PLANNER_RESPONSE.
@@ -40,12 +40,16 @@ export function usedIn(l: Json, session: string): Used | null {
   return { id: `${session}-${l.step_index}`, at: typeof l.created_at === 'string' ? l.created_at : new Date().toISOString(), input: l.input_tokens, output: l.output_tokens, cached: n(l.cache_read_tokens) };
 }
 
-// The app's own tools read alike in every chat: mcp__<server>__<tool>.
-function toolName(call: Json, appServer: string): string {
+// The tools of MCP servers read alike in every chat: mcp__<server>__<tool>. agy's log has mcp_<server>_<tool> for those that the model
+// has by themselves: that stays where two servers can be meant, and for one that has the name of the app's.
+function toolName(call: Json, appServer: string, theirs: readonly string[]): string {
   const own = serverIn(appServer);
   const server = (name: unknown) => (name === own ? appServer : name);
   if (call.name === 'call_mcp_tool') return `mcp__${server(call.args?.ServerName)}__${call.args?.ToolName}`;
-  return String(call.name).startsWith(`mcp_${own}_`) ? `mcp__${appServer}__${String(call.name).slice(own.length + 5)}` : String(call.name);
+  const name = String(call.name);
+  const has = (s: string) => name.startsWith(`mcp_${s}_`);
+  const its = has(own) ? [own] : theirs.filter(has);
+  return its.length === 1 && its[0] !== appServer ? `mcp__${server(its[0])}__${name.slice(its[0]!.length + 5)}` : name;
 }
 
 // The result of a call. The log does not say which call it is of: results come in the order of the calls.

@@ -328,6 +328,10 @@ export function outsideOf(name: string, input: unknown, own: string): Found | nu
   if (PAGES.test(name)) return null;
   const [, server, tool] = /^mcp__([^]+?)__([^]*)$/.exec(name) ?? [];
   if (server) return fromServer(server, tool ?? '', args);
+  // A tool that agy's log names mcp_<server>_<tool>, of a server that its adapter does not know. The server's name can hold "_" too,
+  // so where it ends is not sure: only its first word counts, and a word for writing anywhere behind it.
+  const [, first, rest] = /^mcp_([^_]+)_([^]+)$/.exec(name) ?? [];
+  if (first && wordsOf(first).some((w) => OTHERS_WRITE.has(w))) return fromServer(first, rest!, args);
   const from = args.server ?? toolArgs(input).server;
   if (RESOURCE.test(name) && typeof from === 'string') return fromServer(from, '', args);
   if (BROWSERS.test(name) && addressIn(args) === 'web') return sure('the web');

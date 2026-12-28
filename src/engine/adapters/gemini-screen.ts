@@ -72,6 +72,7 @@ export interface GeminiScreenOptions {
   brain: string; // where agy keeps its sessions
   dir: string; // the chat's own folder, see gemini-config.ts
   server: string; // the name of the app's MCP server
+  theirs: readonly string[]; // those of the user's
   modelId: string; // that it was started with
   model: string | null; // its name, as agy shows it; null: not known
   effort: Effort | null; // the level it starts with; null: the model's own
@@ -136,7 +137,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs, options.folderTrust);
-    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line), () => this.alive(), (by) => this.emit({ type: 'used', by }));
+    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line), () => this.alive(), (by) => this.emit({ type: 'used', by }), options.theirs);
     this.model = options.modelId;
     this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
     this.line = new AgyLine(() => {
@@ -717,7 +718,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
       this.lastTexts = this.textOpen ? [...this.lastTexts, String(l.content)] : [String(l.content)];
       this.textOpen = true;
     }
-    const calls = callsIn(l, this.sessionId, this.options.server);
+    const calls = callsIn(l, this.sessionId, this.options.server, this.options.theirs);
     if (calls.length) this.turnLines.said();
     for (const call of calls) {
       this.calls.push(call);

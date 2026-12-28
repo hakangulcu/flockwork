@@ -37,8 +37,9 @@ it.each([{}, { queuedMessages: 'send-immediately' }])('a permission that opens w
   expect(records().filter((r) => r.kind === 'prompt').map((r) => [r.prompt, r.images])).toEqual([['SOON 900 rm x', 0], ['look', 1]]);
 });
 
-it('a permission says how the command would run, as its call in the log has it, and only when no other call can be meant', async () => {
-  await begin(['A']);
+it('a permission says how the command would run, as its call in the log has it, and only when no other call can be meant; the app\'s own log never has the command', async () => {
+  const logged: string[] = [];
+  await begin(['A'], {}, {}, { log: (line) => logged.push(line) });
   const asked = async (fields: object, command: string) => {
     await send(`ASK ${JSON.stringify(fields)} ${command}`);
     await waitsFor('It asks for your permission');
@@ -56,6 +57,8 @@ it('a permission says how the command would run, as its call in the log has it, 
   await until('its agents', async () => !!h.chat('A').agents?.some((g) => g.state === 'working'));
   await send('ASK {"IsDaemon":true} npm start');
   await waitsFor('It asks for your permission: Bash: npm start.');
+  expect(logged.filter((l) => l.endsWith('waits for the user: It asks for your permission on its screen.'))).toHaveLength(5);
+  expect(logged.join('\n')).not.toContain('npm');
 });
 
 it('a program that prints "working" over an open permission gets no message typed into it', async () => {
