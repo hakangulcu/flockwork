@@ -13,6 +13,8 @@ const SIDE_USUAL = 640; // the most that it takes until the user drags it wider
 export const NARROW = 999; // up to this window width the side panel floats over the map (as in styles.css)
 export const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
 const TREE = 256;
+export const SIDE = 700; // the side of the new pages: 80 columns of a terminal, or a good line of text
+export const PAGE = 320; // beside it, so much of the page stays in sight
 const MAP_HEIGHT = 170; // the map always keeps at least this much
 const MAP_WIDTH = 320; // beside the side panel
 const MAP_STRIP = 160; // next to the floating side panel: enough to see and click the map
@@ -44,6 +46,10 @@ export function heldByDrag(f: () => void): boolean {
 
 // The width beside the list: the map is put in order again when it changes, and not when a panel opens beside or over it.
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);
+
+// The new pages begin beside the open list where the side fits there as well. In a narrower window the list lies over them.
+export const isBeside = (windowWidth: number, list: boolean): boolean => list && windowWidth >= TREE + PAGE + SIDE;
+export const pageWidth = (windowWidth: number, list: boolean): number => windowWidth - (isBeside(windowWidth, list) ? TREE : 0);
 
 // `wanted` can be anything a broken or old store holds.
 export function clampSize(wanted: unknown, fallback: number, { min, max }: Limits): number {
