@@ -30,7 +30,7 @@ Home, All projects, the map of a project and what opens at the right are new, an
 
 | Earlier | Now |
 |---|---|
-| The list at the left | **…**, List of chats, or `⌘F`, on every page; it lies over the page |
+| The list at the left | The button at the left of the top bar shows and hides it, on every page; also **…**, List of chats, or `⌘F`. It lies over the page |
 | The panel of a chat, full size | The side; the arrows at its top right open it over the whole window |
 | The panel of a task | The side; from the list, from the search, from All projects |
 | Messages of all chats | **Messages** in the bottom line, as before |

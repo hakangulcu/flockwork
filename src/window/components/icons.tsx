@@ -3,7 +3,7 @@ import { Sign } from '../calm/parts';
 import { COLORS } from '../model';
 import { NEXT } from '../state/pages';
 
-export type IconName = Account['look']['icon'] | 'branch' | 'chevron' | 'down' | 'up' | 'close' | 'more' | 'plus' | 'minus' | 'back' | 'trail' | 'info' | 'full' | 'stop' | 'small' | 'side';
+export type IconName = Account['look']['icon'] | 'branch' | 'chevron' | 'down' | 'up' | 'close' | 'more' | 'plus' | 'minus' | 'back' | 'trail' | 'info' | 'full' | 'stop' | 'small' | 'side' | 'list';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   briefcase: (
@@ -68,6 +68,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <rect x="1.8" y="3" width="12.4" height="10" rx="1.6" />
       <path d="M9.8 3v10" />
+    </>
+  ),
+  list: (
+    <>
+      <rect x="1.8" y="3" width="12.4" height="10" rx="1.6" />
+      <path d="M6.2 3v10" />
     </>
   ),
   back: <path d="M7 3.5 2.5 8 7 12.5M2.5 8h11" />,

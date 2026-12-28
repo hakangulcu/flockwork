@@ -8,7 +8,7 @@ import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
 import { Home, type HomeAct } from './components/Home';
 import { Mended } from './components/Mended';
-import { Bare, TopBar, tabsOf, type Page } from './components/TopBar';
+import { Bare, TopBar, tabsOf, type ListIs, type Page } from './components/TopBar';
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
 import { type GoOn } from './components/Found';
@@ -638,6 +638,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const opensAtRight = !!side.thing || panel === 'history';
   const inSight = opensAtRight && !side.off && !settings && !trailOf;
   const sideIs = !NEXT ? undefined : inSight ? 'shown' : opensAtRight ? 'hidden' : side.lost ? 'lost' : 'none';
+  const listIs: ListIs | undefined =
+    !NEXT && page !== 'map' ? undefined : settings ? 'settings' : trailOf ? 'trail' : width <= NO_TREE ? 'narrow' : NEXT && side.covers >= width ? 'covered' : treeOpen ? 'shown' : 'hidden';
   const turnSide = () => (inSight ? side.onHide() : opensAtRight && leaveSettings(() => (setTrail(null), side.onShow()), 'show what is open'));
   const sideTurns = useRef(turnSide);
   sideTurns.current = turnSide;
@@ -1777,8 +1779,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         switches={(id) => switchesOn(model, id)}
         onNewChatIn={(id) => openNew({ project: id })}
         onRemoveProject={askRemoveProject}
-        onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
+        onList={() => setTreeOpen(!treeOpen)}
         list={treeOpen}
+        listIs={listIs}
         onImport={() => setDialog('existing')}
         onHistory={openHistory}
         onPalette={() => setPaletteOpen(true)}
@@ -1809,7 +1812,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onNeedsOnly={setNeedsOnly}
             history={panel === 'history'}
             onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
-            onClose={() => setTreeOpen(false)}
           />}
           {fullChat && (
             <ChatView

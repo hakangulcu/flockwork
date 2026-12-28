@@ -9,6 +9,7 @@ import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './par
 import './topbar.css';
 import { projectItems } from '../calm/find/ThingMenus';
 import { nightLine } from '../night';
+import { NEXT } from '../state/pages';
 
 export type Page = 'home' | 'map' | 'switches';
 
@@ -49,6 +50,17 @@ const SIDE_SAYS: Record<SideIs, string> = {
   lost: 'What was open at the right is not there any more',
 };
 
+// The list at the left. The last four: it cannot be seen now, and why.
+export type ListIs = 'shown' | 'hidden' | 'narrow' | 'settings' | 'trail' | 'covered';
+const LIST_SAYS: Record<ListIs, string> = {
+  shown: 'Hide the list of chats',
+  hidden: 'Show the list of chats (⌘F)',
+  narrow: 'The window is too narrow for the list of chats',
+  settings: 'Go back from Settings to see the list of chats',
+  trail: 'Go back from What happened to see the list of chats',
+  covered: 'What is open fills the window, so the list of chats has no room',
+};
+
 export function TopBar(props: {
   at: string | null; // 'home', 'all' or a project's id; null: a page that belongs to none of them, such as Settings
   projects: readonly ProjectTab[];
@@ -63,7 +75,8 @@ export function TopBar(props: {
   switches(id: Id): boolean; // on in that project
   onNewChatIn?(id: Id): void;
   onRemoveProject?(id: Id): void;
-  list?: boolean; // the list of all chats shows
+  list?: boolean; // the list of all chats is open
+  listIs?: ListIs; // what the button for it says; without it the page has no such list
   onList?(): void;
   onImport(): void;
   onHistory(): void;
@@ -220,7 +233,7 @@ export function TopBar(props: {
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
-    ...(props.onList ? [{ label: props.list ? 'Hide the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
+    ...(NEXT && props.onList ? [{ label: props.list ? 'Hide the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     { label: nightLine(props.night), onPick: props.onNight },
@@ -230,6 +243,10 @@ export function TopBar(props: {
   return (
     <header className="tb">
       <Lights />
+      {props.listIs && (
+        // As at the other end: the press leaves the keys where they are.
+        <IconButton icon="list" className="tb-list" label={props.listIs === 'shown' ? 'Hide the list of chats' : 'Show the list of chats'} title={LIST_SAYS[props.listIs]} aria-keyshortcuts={props.listIs === 'hidden' ? 'Meta+F' : undefined} disabled={props.listIs !== 'shown' && props.listIs !== 'hidden'} onMouseDown={(e) => e.preventDefault()} onClick={props.onList} />
+      )}
       <div className="tb-tabs" role="tablist" aria-label="Home and projects" ref={list} onKeyDown={onKeyDown}>
         {tab('home', 'Home', 'Home (⌘1)')}
         {tab('all', 'All projects', 'All projects (⌘2)')}

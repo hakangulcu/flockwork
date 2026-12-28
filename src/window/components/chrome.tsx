@@ -32,7 +32,6 @@ export function Tree(props: {
   onNeedsOnly(on: boolean): void;
   history: boolean; // shows in the side panel
   onHistory(): void;
-  onClose(): void;
 }) {
   const { model, view, sel, only, needsOnly, folded } = props;
   const navRef = useRef<HTMLElement>(null);
@@ -284,10 +283,7 @@ export function Tree(props: {
         </>
       ) : view === 'all' ? (
         <>
-          <h3>
-            Projects
-            <button onClick={props.onClose}>Close</button>
-          </h3>
+          <h3>Projects</h3>
           {model.projects.map((p) => {
             const l = live.filter((c) => c.projectId === p.id);
             const projOpen = openProjs.includes(p.id);
@@ -375,7 +371,8 @@ export function Tree(props: {
         <span className="q">{chatsText(model.history(view).reduce((n, g) => n + g.chats.length, 0))}</span>
       </button>
       <h3>
-        Accounts{only && <button onClick={() => props.onOnly(null)}>Show all</button>}
+        Accounts <span>{model.accounts.length}</span>
+        {only && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
       {model.accounts.map((a) => {
         const ac = cs.filter((c) => usedAccount(c) === a.id);
@@ -391,8 +388,6 @@ export function Tree(props: {
             onClick={() => props.onOnly(only === a.id ? null : a.id)}
           >
             <Own account={a} full />
-            <span className="n" />
-            <span className="q">{chatsText(ac.length)}</span>
           </button>
         );
       })}
