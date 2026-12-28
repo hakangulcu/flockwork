@@ -9,6 +9,7 @@ const META_MS = 30_000; // the CLI writes an agent's file about 30 ms after it s
 interface Agent {
   callId: string;
   by: string | null; // the agent that started it
+  mayDiffer: boolean; // it can be a teammate, whose mode the user changes alone, or the app does not know its call
   kind: string;
   description: string;
   model?: string;
@@ -20,10 +21,18 @@ interface Agent {
   held: ((callId: string) => TranscriptItem)[] | null; // what it did while its call is not known yet
 }
 
+interface Call {
+  kind: string;
+  description: string;
+  by: string | null;
+  named: boolean;
+}
+
 export class ClaudeAgents {
   private readonly agents = new Map<string, Agent>(); // by the CLI's id
-  private readonly calls = new Map<string, { kind: string; description: string; by: string | null }>(); // whose agent has not started yet
-  private readonly early = new Map<string, { callId: string; call?: { kind: string; description: string; by: string | null } }>(); // agents whose call came back before the CLI said that they started
+  private readonly calls = new Map<string, Call>(); // whose agent has not started yet
+  private readonly early = new Map<string, { callId: string; call?: Call }>(); // agents whose call came back before the CLI said that they started
+  private readonly modes = new Map<string, { mode: string; asks: boolean }>(); // what each named last, and whether it was ever 'default'
   private readonly timers = new Set<NodeJS.Timeout>();
   private running: string[] = []; // what went on when the last prompt ended, as the CLI said
 
@@ -31,7 +40,7 @@ export class ClaudeAgents {
 
   // PreToolUse of the Agent tool, of the chat (`by` null) or of one of its agents.
   called(callId: string, input: Json | undefined, by: string | null): void {
-    this.calls.set(callId, { kind: String(input?.subagent_type ?? ''), description: String(input?.description ?? ''), by });
+    this.calls.set(callId, { kind: String(input?.subagent_type ?? ''), description: String(input?.description ?? ''), by, named: !!input?.name });
   }
 
   // The call has its result. A call that returns while its agent works on says which agent that is.
@@ -62,7 +71,7 @@ export class ClaudeAgents {
       again.cut = 0;
       return this.report(id, (callId) => startedItem(id, again, callId));
     }
-    const a: Agent = { callId: id, by: null, kind, description: kind, returned: false, working: true, cut: 0, byUser: false, held: [] };
+    const a: Agent = { callId: id, by: null, mayDiffer: true, kind, description: kind, returned: false, working: true, cut: 0, byUser: false, held: [] };
     this.agents.set(id, a);
     const early = this.early.get(id);
     if (early) {
@@ -126,6 +135,21 @@ export class ClaudeAgents {
     for (const [callId, c] of this.calls) if (c.by === null) this.calls.delete(callId);
   }
 
+  // Whether the mode that a hook of an agent names is the chat's. Its own file can name one, which Claude Code takes only while the
+  // chat is in 'default' or 'dontAsk'. So one that was in 'default' has no other of its own, and only what it changes to is news.
+  tellsMode(id: string, mode: unknown): boolean {
+    if (typeof mode !== 'string' || !this.sharesMode(id)) return false;
+    const was = this.modes.get(id);
+    const asks = mode === 'default' || !!was?.asks;
+    this.modes.set(id, { mode, asks });
+    return !!was && was.mode !== mode && asks;
+  }
+
+  private sharesMode(id: string): boolean {
+    const a = this.agents.get(id);
+    return !!a && !a.held && !a.mayDiffer && (a.by === null || this.sharesMode(a.by));
+  }
+
   works(id: string): boolean {
     return this.agents.get(id)?.working ?? this.running.includes(id);
   }
@@ -150,6 +174,7 @@ export class ClaudeAgents {
     a.held = null;
     a.callId = callId;
     a.by = call?.by ?? null;
+    a.mayDiffer = !call || call.named;
     a.description = call?.description || a.description;
     this.item(startedItem(id, a, callId));
     for (const item of held) this.item(item(callId));

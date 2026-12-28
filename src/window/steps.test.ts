@@ -74,6 +74,17 @@ it('says that a command ran only when it did: not of one that was refused or nev
   expect(alone(call('1', 'Bash', two), back('1'), call('2', 'Bash', one), asks('p', one), closed('p', false), back('2', false), call('3', 'Bash', one), back('3'), call('4', 'Bash', two), end)).toBe('Ran 2 commands, 1 step did not run, 1 did not finish | ok');
 });
 
+it('counts as done only what has ended: not what waits for an answer, nor what still runs', () => {
+  const edit = { file_path: '/a/one.ts' };
+  const asks: TranscriptItem = { type: 'permission_request', requestId: 'p', tool: 'Edit', input: edit };
+  const list = [call('1', 'Bash', { command: 'ls' }), back('1'), call('2', 'Edit', edit), asks];
+  const now = (...items: TranscriptItem[]) => talkRows(buildRows(events(...items), true), new Set(['p'])).flatMap((r) => (r.kind === 'steps' ? [sayOf(r.steps).text] : []));
+  expect(now(...list)).toEqual(['Ran 1 command, 1 step waits for your answer']);
+  expect(now(...list.slice(2))).toEqual(['Waits for your answer: one.ts']);
+  expect(now(...list, { type: 'permission_closed', requestId: 'p', allow: true })).toEqual(['Ran 1 command, 1 step has not ended']);
+  expect(now(...list, { type: 'permission_closed', requestId: 'p', allow: true }, back('2'))).toEqual(['Changed 1 file, ran 1 command']);
+});
+
 it('keeps its key while steps are added, so that an opened line stays open', () => {
   const keys = (from: number, to: number) => talkRows(buildRows(work.slice(from, to))).flatMap((r) => (r.kind === 'steps' ? [r.key] : []));
   expect(keys(0, 3)).toEqual(keys(0, 14));
