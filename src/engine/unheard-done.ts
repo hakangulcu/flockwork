@@ -39,7 +39,8 @@ export interface Whose {
   chatId: Id;
   times: readonly { from: IsoTime; to?: IsoTime | null }[];
   agents?: ReadonlySet<string>;
-  own?: (command: string) => boolean; // and which of its own
+  // Of a branch: which ones of all. doubt: nobody can tell of which branch it is
+  takes?: (c: { command: string; agent: string | null; at: IsoTime }) => 'yes' | 'no' | 'doubt';
 }
 
 export interface Command {
@@ -50,6 +51,7 @@ export interface Command {
   name?: string; // of that one
   command: string;
   result: number | null; // the line that has its end
+  doubt?: boolean; // of which branch it is: the others go first when there is no room for all
 }
 
 // All that do more than read, the newest first. What they and their outputs name as a secret comes to `known`.
@@ -58,7 +60,7 @@ export async function commandsIn(store: Store, whose: readonly Whose[], known: S
   const pause = pauses();
   const all = new Map<string, Command>(); // the same one again counts as its last run
   const names = new Map<string, string>();
-  for (const { chatId, times, agents, own } of whose) {
+  for (const { chatId, times, agents, takes } of whose) {
     const reader = source.reader(chatId);
     const byCall = new Map<string, Command>();
     const since = times.reduce((a, t) => (t.from < a ? t.from : a), times[0]?.from ?? '9');
@@ -71,11 +73,12 @@ export async function commandsIn(store: Store, whose: readonly Whose[], known: S
           const c = byCall.get(item.callId);
           if (c) c.result = seq;
         }
-        if (item.type !== 'tool_call' || !isShell(item.name) || (agents && (item.subagentOf ? !agents.has(item.subagentOf) : !own))) continue;
+        if (item.type !== 'tool_call' || !isShell(item.name) || (agents && (!item.subagentOf || !agents.has(item.subagentOf)))) continue;
         if (!times.some((t) => at >= t.from && (!t.to || at <= t.to)) || isReading(callKind(item.name, item.input))) continue;
         const command = ranIn(item.name, item.input);
-        if (!command || (agents && !item.subagentOf && !own!(command))) continue;
-        const c: Command = { chatId, seq, at, agent: item.subagentOf, command, result: null };
+        const is = command && takes ? takes({ command, agent: item.subagentOf, at }) : 'yes';
+        if (!command || is === 'no') continue;
+        const c: Command = { chatId, seq, at, agent: item.subagentOf, command, result: null, ...(is === 'doubt' ? { doubt: true } : {}) };
         byCall.set(item.callId, c);
         all.delete(`${chatId} ${command}`);
         all.set(`${chatId} ${command}`, c);
@@ -87,23 +90,29 @@ export async function commandsIn(store: Store, whose: readonly Whose[], known: S
   for (const c of all.values()) {
     c.name = c.agent ? names.get(`${c.chatId} ${c.agent}`) : undefined;
     await secretsIn(c.command, known, pause);
-    await secretsIn(outputOf(store, c), known, pause);
+    await secretsIn(outputOf(source, c), known, pause);
   }
   return [...all.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
-const outputOf = (store: Store, { chatId, result }: Command): string => {
-  const printed = result === null ? null : new SayingsIn(store).line(chatId, result)?.item;
+const outputOf = (source: SayingsIn, { chatId, result }: Command): string => {
+  const printed = result === null ? null : source.line(chatId, result)?.item;
   return printed?.type === 'tool_result' ? printed.text : '';
 };
 
 export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands): Promise<Ran> {
   const pause = pauses();
-  const counts = new Map(list.map((c) => [c, readCommand(c.command).steps.some((s) => s.changes || s.kind === 'test')]));
+  const source = new SayingsIn(store);
+  const counts = new Map<Command, boolean>();
+  for (const c of list) {
+    counts.set(c, readCommand(c.command).steps.some((s) => s.changes || s.kind === 'test'));
+    await pause();
+  }
   const got = new Map<Command, string[]>();
   let left = most;
-  for (const c of [...list.filter((x) => counts.get(x)), ...list.filter((x) => !counts.get(x))]) {
+  const sure = [...list.filter((x) => !x.doubt), ...list.filter((x) => x.doubt)];
+  for (const c of [...sure.filter((x) => counts.get(x)), ...sure.filter((x) => !counts.get(x))]) {
     if (left < 100) break;
-    const end = outputOf(store, c);
+    const end = outputOf(source, c);
     // Hidden before it is cut: half a key is not known as one.
     const long = end.length > LONG ? end.slice(-LONG).replace(/^\S*/, '') : end;
     const command = cutTo(hide(c.command, secrets), counts.get(c) ? COMMAND.changes : COMMAND.other);
@@ -138,8 +147,8 @@ export interface Beside {
   branch: string; // this one
   others: readonly string[];
   theirs: { commands: number; reports: number }; // not shown, as they are about these
-  nobodys: { commands: number; reports: number }; // not shown, as nobody can tell of which branch they are
-  unnamed: number; // commands that can be shown and name no branch
+  nobodys: number; // reports that are not shown, as nobody can tell of which branch they are
+  unnamed: number; // commands of which nobody can tell that: they are shown
 }
 export interface DoneMaterial {
   title: string;
@@ -169,14 +178,14 @@ const some = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 
 function besideText({ branch, others, theirs, nobodys, unnamed }: Beside, clean: (text: string) => string): Parts['beside'] {
   const name = (b: string) => `\`${clean(b).slice(0, 120)}\``;
   const counted = ({ commands, reports }: Beside['theirs']) => [...(commands ? [some(commands, 'command')] : []), ...(reports ? [some(reports, 'report')] : [])].join(' and ');
-  const [of, no] = [counted(theirs), counted(nobodys)];
+  const of = counted(theirs);
   const more = others.length > NAMES ? ` and ${others.length - NAMES} more` : '';
   return {
     asked: `(The app says, not the user: the work for this went to ${others.length + 1} branches. You see ONE of them, ${name(branch)}. The others: ${others.slice(0, NAMES).map(name).join(', ')}${more}. What he asked for can be in these, and you do not see them.)`,
     commands: [
       `(The app says: these are the commands for ${name(branch)}.`,
       ...(of ? [`Not shown: ${of} of the same chats, about the other branches.`] : []),
-      ...(no ? [`Not shown either: ${no}, as the app cannot tell for which branch.`] : []),
+      ...(nobodys ? [`Not shown either: ${some(nobodys, 'report')}, as the app cannot tell for which branch.`] : []),
       ...(unnamed ? [`Of these commands ${unnamed} name${unnamed === 1 ? 's' : ''} no branch, so the app cannot tell whether ${unnamed === 1 ? 'it is' : 'they are'} for this one.`] : []),
     ].join(' ') + ')',
   };
@@ -222,8 +231,10 @@ const HEAD = {
   reports: 'REPORTS OF THE AGENTS (the user did not read them)',
   told: 'WHAT THE USER WAS TOLD',
 } satisfies Record<Part, string>;
+// Only the app speaks as the app.
+const quotedIn = (parts: Parts, text: string): string => (parts.beside ? text.replace(/\(\s*The\s+app\s+says/gi, "(somebody wrote 'the app says'") : text);
 const written = (parts: Parts, of: readonly Part[]): string[] =>
-  of.map((k) => `===== ${HEAD[k]} =====\n${parts[k]}\n${parts.beside && (k === 'asked' || k === 'commands') ? `\n${parts.beside[k]}\n` : ''}`);
+  of.map((k) => `===== ${HEAD[k]} =====\n${quotedIn(parts, parts[k])}\n${parts.beside && (k === 'asked' || k === 'commands') ? `\n${parts.beside[k]}\n` : ''}`);
 
 export const doneText = (parts: Parts): string => [...written(parts, ['asked', 'orders', 'change', 'commands', 'reports', 'told']), '===== END ====='].join('\n');
 
@@ -243,7 +254,7 @@ export function checkText(parts: Parts, found: readonly Found[], { change, ran }
     ].join('\n');
   });
   const warnings = warned.map((w, i) => `WARNING ${i + 1} (${w.kind}): ${inside(w.text)}\n`);
-  return ['===== THE FINDINGS =====', ...findings, ...(warnings.length ? ['===== THE WARNINGS =====', ...warnings] : []), ...written(parts, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
+  return [...['===== THE FINDINGS =====', ...findings, ...(warnings.length ? ['===== THE WARNINGS =====', ...warnings] : [])].map((t) => quotedIn(parts, t)), ...written(parts, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
 }
 
 /* ---------- the answers ---------- */
