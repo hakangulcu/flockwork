@@ -374,7 +374,8 @@ export class AcpChat implements ChatProcess {
   }
 
   // One change behind the other, so that the program gets the last one last. Asking more counts at once, also while an Auto is
-  // on its way; asking less only when the program has taken it.
+  // on its way; asking less only when the program has taken it, and only for what it asks from then on: a request that waits
+  // already is the user's to answer.
   async setPermissionMode(mode: PermissionMode): Promise<void | 'restart'> {
     this.program.checkMode?.(mode);
     this.chosenMode = mode;
@@ -392,12 +393,6 @@ export class AcpChat implements ChatProcess {
     if (!done) this.ownMode = own;
     if (done || this.chosenMode !== mode) return done; // 'restart': an Auto counts from the next start
     this.permissionMode = mode;
-    if (mode === 'auto') {
-      for (const id of [...this.permissions.keys()]) {
-        this.answerPermission(id, true);
-        this.hub.emit({ type: 'request_closed', requestId: id, allow: true });
-      }
-    }
     return done;
   }
 
@@ -589,7 +584,13 @@ export class AcpChat implements ChatProcess {
       this.sayRefusal(text('coder'));
       return this.choose(params.options, false);
     }
-    if (this.permissionMode === 'auto' || appTool || this.program.unasked?.(this.permissionMode, { ...params.toolCall, kind: (kind ?? null) as acp.ToolKind | null })) return this.choose(params.options, true);
+    const once = this.choose(params.options, true);
+    if (once.outcome.outcome === 'cancelled') {
+      this.flushText();
+      this.item({ type: 'error', text: `Refused ${this.toolName(params.toolCall)}: ${this.program.name} offers no way to allow it only this once, so the app allows nothing.` });
+      return once;
+    }
+    if (this.permissionMode === 'auto' || appTool || this.program.unasked?.(this.permissionMode, { ...params.toolCall, kind: (kind ?? null) as acp.ToolKind | null })) return once;
     if (!this.inTurn) return { outcome: { outcome: 'cancelled' } }; // the user is asked only in a turn
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
@@ -821,7 +822,8 @@ function joined(run: Queued[]): Queued {
   return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
 }
 
+// A yes is for this one time: one that also allows what comes later is none.
 function byKind(options: acp.PermissionOption[], allow: boolean): string | undefined {
-  const kinds = allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
+  const kinds = allow ? ['allow_once'] : ['reject_once', 'reject_always'];
   return kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean)?.optionId;
 }
