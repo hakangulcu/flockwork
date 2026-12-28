@@ -2,9 +2,10 @@
 import { countOf } from '../counts';
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
-import { usedAccount, type Account, type Chat, type Id } from '../../shared/protocol';
+import { usedAccount, type Account, type Chat, type Id, type Task } from '../../shared/protocol';
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
+import { NEXT } from '../state/pages';
 import { useSession } from '../state/session';
 import { nightHint, nightOn } from '../night';
 import { clock, isRunning, isWorking, limitsText, Model, resetTime, SIGNS, STILL_READING, type Shape } from '../model';
@@ -39,7 +40,12 @@ export function Tree(props: {
   const toggleProj = (projectId: Id) =>
     setOpenProjs((cur) => (cur.includes(projectId) ? cur.filter((id) => id !== projectId) : [...cur, projectId]));
   const live = model.chats.filter((c) => model.live(c));
-  const cs = view === 'all' ? live : live.filter((c) => c.projectId === view);
+  const all = view === 'all' ? live : live.filter((c) => c.projectId === view);
+  // The account he pressed: the list has only its chats, and what holds one. The earlier look dims the others on its map instead.
+  const picked = NEXT ? model.accounts.find((a) => a.id === only) : undefined;
+  const shows = (c: Chat) => !picked || usedAccount(c) === picked.id;
+  const onIt = picked ? `on ${picked.name} ` : '';
+  const cs = all.filter(shows);
   const needChats = cs.filter((c) => model.needsYou(c));
 
   const row = (c: Chat, d: number, parentRowId?: string, showProj = false) => {
@@ -75,14 +81,16 @@ export function Tree(props: {
         .map((k) => leaf(k, d + 1, 'c:' + c.id))}
     </div>
   );
-  const tasks = model.tasks.filter((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
-  const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done');
+  const holdsOne = (t: Task) => !picked || (t.status === 'done' ? model.chats.some((c) => c.taskId === t.id && shows(c)) : live.some((c) => shows(c) && model.standsIn(c) === t.id));
+  const tasksOf = (projectId: Id) => model.tasks.filter((t) => t.projectId === projectId && (t.status === 'open' || t.status === 'suggested') && holdsOne(t));
+  const tasks = tasksOf(view);
+  const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done' && holdsOne(t));
   const [filter, setFilter] = useState('');
   const fits = holds(filter);
   const pool = needsOnly ? needChats : cs;
   const found = fits && pool.filter((c) => fits(c.name));
-  // The groups are those of the map (standsIn). A group's roots are its chats whose master is not in the same group.
-  const together = (a: Chat, b: Chat) => a.projectId === b.projectId && model.live(a) && model.live(b) && model.standsIn(a) === model.standsIn(b);
+  // The groups are those of the map (standsIn). A group's roots are its chats whose master is not in the same group, or not shown.
+  const together = (a: Chat, b: Chat) => shows(a) && shows(b) && a.projectId === b.projectId && model.live(a) && model.live(b) && model.standsIn(a) === model.standsIn(b);
   const isRoot = (c: Chat) => {
     const master = model.chat(c.parentId);
     return !master || !together(c, master);
@@ -133,7 +141,7 @@ export function Tree(props: {
             data-tree-row=""
             data-tree-id={'t:' + t.id}
             data-tree-parent={parentRowId}
-            title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
+            title={`${t.name}: ${chatsTitle(tChats, `${onIt}in this task`)}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
             onClick={pickTask}
           >
             {isFolded ? <Sign says is={sum.dot} title={sum.needCount || sum.badCount ? undefined : shapeWord(sum.dot)} /> : <Icon name="branch" />}
@@ -266,11 +274,18 @@ export function Tree(props: {
           </Button>
         </div>
       )}
+      {/* At the top, where it is seen however long the list is */}
+      {picked && (
+        <h3>
+          Only {picked.name}
+          <button title="Show the chats of all accounts again" onClick={() => props.onOnly(null)}>Show all</button>
+        </h3>
+      )}
       {found ? (
         <>
           <h3>Found</h3>
           {found.map((c) => row(c, 0, undefined, view === 'all'))}
-          {!found.length && <p className="note">No chat matches “{filter.trim()}”.</p>}
+          {!found.length && <p className="note">No chat {onIt}matches “{filter.trim()}”.</p>}
         </>
       ) : needsOnly ? (
         <>
@@ -279,15 +294,16 @@ export function Tree(props: {
             <button onClick={() => props.onNeedsOnly(false)}>Show all</button>
           </h3>
           {needChats.map((c) => row(c, 0, undefined, view === 'all'))}
-          {!needChats.length && <p className="note">Nothing needs you here.</p>}
+          {!needChats.length && <p className="note">{picked ? `No chat ${onIt}needs you here.` : 'Nothing needs you here.'}</p>}
         </>
       ) : view === 'all' ? (
         <>
           <h3>Projects</h3>
           {model.projects.map((p) => {
-            const l = live.filter((c) => c.projectId === p.id);
+            const l = cs.filter((c) => c.projectId === p.id);
+            if (picked && !l.length) return null;
             const projOpen = openProjs.includes(p.id);
-            const pTasks = model.tasks.filter((t) => t.projectId === p.id && (t.status === 'open' || t.status === 'suggested'));
+            const pTasks = tasksOf(p.id);
             const outside = outsideTasks(l);
             const listId = `tree-proj-${p.id}`;
             return (
@@ -307,7 +323,7 @@ export function Tree(props: {
                     className="task-btn"
                     data-tree-row=""
                     data-tree-id={'p:' + p.id}
-                    title={chatsTitle(l, `in ${p.name}`)}
+                    title={chatsTitle(l, `${onIt}in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
                     <Sign says {...projectSign(model, l)} />
@@ -366,16 +382,17 @@ export function Tree(props: {
           )}
         </>
       )}
+      {picked && !found && !needsOnly && !cs.length && !done.length && <p className="note">No chat here is on {picked.name}.</p>}
       <button className={'tr hist-row' + (props.history ? ' on' : '')} data-tree-row="" data-tree-id="history" title="Chats that were open on this Mac and are closed now" onClick={props.onHistory}>
         <span className="n">History</span>
         <span className="q">{chatsText(model.history(view).reduce((n, g) => n + g.chats.length, 0))}</span>
       </button>
       <h3>
         Accounts <span>{model.accounts.length}</span>
-        {only && <button onClick={() => props.onOnly(null)}>Show all</button>}
+        {only && !picked && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
       {model.accounts.map((a) => {
-        const ac = cs.filter((c) => usedAccount(c) === a.id);
+        const has = chatsTitle(all.filter((c) => usedAccount(c) === a.id), view === 'all' ? 'across all projects' : 'in this project');
         return (
           <button
             key={a.id}
@@ -383,7 +400,7 @@ export function Tree(props: {
             data-tree-row=""
             data-tree-id={'a:' + a.id}
             aria-pressed={only === a.id}
-            title={chatsTitle(ac, view === 'all' ? 'across all projects' : 'in this project')}
+            title={!NEXT ? has : only === a.id ? 'Show the chats of all accounts again' : `Show only the chats on ${a.name}: ${has}`}
             style={{ '--c': accColor(a) } as React.CSSProperties}
             onClick={() => props.onOnly(only === a.id ? null : a.id)}
           >
