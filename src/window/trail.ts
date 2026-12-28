@@ -147,9 +147,13 @@ const HIS_NO = 'You refused it';
 export const isSilent = (s: TrailStep): boolean => s.kind === 'permission' && s.state === 'stopped' && !!s.notes?.includes(NOT_ANSWERED);
 const SILENT = 'Not answered';
 
+// A call that was cut before a result came: nobody knows how far it got.
+export const isHalted = (s: TrailStep): boolean => s.state === 'stopped' && s.by !== 'user' && ['command', 'commit', 'file', 'tool'].includes(s.kind);
+
 export function verbOf(s: TrailStep): string {
   if (isOpen(s)) return 'no result yet';
   if (isHisNo(s) || isSilent(s)) return 'did not run';
+  if (isHalted(s)) return 'did not finish';
   if (s.kind === 'file') return s.state === 'failed' ? 'could not change' : 'changed';
   if (s.kind === 'command' && s.by === 'user') return 'you ran';
   if (s.kind === 'said' && s.by !== 'user') return 'wrote';
@@ -167,6 +171,7 @@ export function wordOf(model: Pick<Model, 'named' | 'label'>, s: TrailStep, deci
   if (isOpen(s)) return ['No result yet', 'paused'];
   if (isHisNo(s)) return [HIS_NO, 'paused'];
   if (isSilent(s)) return [SILENT, 'paused'];
+  if (isHalted(s)) return ['Did not finish', 'paused'];
   if (s.state === 'done' && isPart(s) && decisions.some((d) => d.kind === 'waiting' && d.step === s.id)) return STATE.waiting;
   if (s.state === 'waiting' && isPart(s)) {
     // Not every one waits for him.
@@ -227,7 +232,7 @@ export function courseOf(trail: Trail): CourseLine[] {
 
 // "12 files read, 3 files changed, 6 commands run"
 export function workText(work: readonly TrailStep[]): string {
-  const of = (kind: TrailKind) => work.filter((s) => s.kind === kind && s.state !== 'waiting');
+  const of = (kind: TrailKind) => work.filter((s) => s.kind === kind && s.state !== 'waiting' && s.state !== 'stopped');
   const n = (list: readonly TrailStep[]) => list.reduce((sum, s) => sum + (s.count ?? 1), 0);
   const count = (x: number, one: string, many: string) => x > 0 && `${x} ${x === 1 ? one : many}`;
   return [
@@ -235,6 +240,7 @@ export function workText(work: readonly TrailStep[]): string {
     count(of('file').length, 'file changed', 'files changed'),
     count(n(of('command')), 'command run', 'commands run'),
     count(n(of('tool')), 'other tool used', 'other tools used'),
+    count(n(work.filter((s) => s.state === 'stopped')), 'step did not finish', 'steps did not finish'),
     count(work.filter((s) => s.state === 'waiting').length, 'step without a result yet', 'steps without a result yet'),
   ].filter(Boolean).join(', ');
 }

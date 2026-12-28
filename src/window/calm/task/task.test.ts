@@ -54,9 +54,9 @@ it('says beside the merge that the tests passed only when all of them did and no
 
 it('tells what happened on the way by time: agents called together are one line, and work that went well is none', () => {
   const step = (id: string, min: number, x: Partial<TrailStep>): TrailStep => ({ id, parentId: 'root', kind: 'command', chatId: 'c', by: 'c', text: id, state: 'done', at: `2026-12-22T10:${10 + min}:00Z`, ms: null, ...x });
-  const steps = [step('commit', 9, { kind: 'commit' }), step('root', 0, { parentId: null, kind: 'order', by: 'user' }), step('a1', 1, { kind: 'agent' }), step('a2', 2, { kind: 'agent' }), step('edit', 3, { kind: 'file' }), step('asked', 4, { kind: 'question', state: 'waiting' }), step('a3', 5, { kind: 'agent' }), step('went well', 6, {}), step('broke', 7, { state: 'failed' }), step('never', 8, { kind: 'order', at: '' })];
+  const steps = [step('commit', 9, { kind: 'commit' }), step('root', 0, { parentId: null, kind: 'order', by: 'user' }), step('a1', 1, { kind: 'agent' }), step('a2', 2, { kind: 'agent' }), step('edit', 3, { kind: 'file' }), step('asked', 4, { kind: 'question', state: 'waiting' }), step('a3', 5, { kind: 'agent' }), step('went well', 6, {}), step('broke', 7, { state: 'failed' }), step('never', 8, { kind: 'order', at: '' }), step('his No', 10, { kind: 'refused', by: 'user', state: 'failed' }), step('his Esc', 11, { kind: 'note', by: 'app', text: 'Interrupted in its terminal.' }), step('rule', 12, { kind: 'refused', state: 'failed' })];
   const lines = wayOf({ steps, summary: { ...summary, problems: [{ kind: 'command', text: 'broke', chatId: 'c', at, step: 'broke' }] } });
-  expect(lines.map((l) => [l.key, l.agents.length, l.is])).toEqual([['root', 0, undefined], ['a1', 2, undefined], ['asked', 0, 'waits'], ['a3', 1, undefined], ['broke', 0, 'bad'], ['commit', 0, undefined]]);
+  expect(lines.map((l) => [l.key, l.agents.length, l.is])).toEqual([['root', 0, undefined], ['a1', 2, undefined], ['asked', 0, 'waits'], ['a3', 1, undefined], ['broke', 0, 'bad'], ['commit', 0, undefined], ['his No', 0, undefined], ['his Esc', 0, undefined], ['rule', 0, 'bad']]);
 });
 
 it('shows the words of the coder alone when the lead only says that it is ready', () => {

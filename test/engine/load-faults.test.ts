@@ -478,7 +478,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
     expect(made.steps.filter((s) => s.text === 'make').map((s) => [s.kind, s.by])).toEqual([['refused', 'user']]);
     expect(made.summary.decisions.map((d) => [d.kind, d.text])).toEqual([['refused', 'make']]);
-    expect(made.summary.problems.map((p) => p.text)).toEqual(['Interrupted in its terminal.']); // no command that failed
+    expect(made.summary.problems).toEqual([]); // he wanted it so
   });
 
   // agy writes whole seconds, and the app sees the line some of a second later.

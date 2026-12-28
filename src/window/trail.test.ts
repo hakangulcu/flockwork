@@ -97,6 +97,9 @@ it('has one word for how a step stands, the one of the other pages, and for a ca
   // Nor is a question that nobody answered.
   const silent = step('x', 'there', { kind: 'permission', state: 'stopped', notes: ['Not answered.'] });
   expect([verbOf(silent), wordOf(model, silent)]).toEqual(['did not run', ['Not answered', 'paused']]);
+  // A call that was cut reads as at the right.
+  const halted = step('make', 'there', { state: 'stopped' });
+  expect([verbOf(halted), wordOf(model, halted), workText([step('c0', 'there'), halted])]).toEqual(['did not finish', ['Did not finish', 'paused'], '1 command run, 1 step did not finish']);
   expect([no({ kind: 'refused', by: 'user' }), no({ kind: 'permission' })]).toEqual(Array(2).fill(['did not run', 'You refused it', 'paused']));
   expect(no({ kind: 'refused' })).toEqual(['not allowed', 'Failed', 'crashed']); // by the app
   const cut = (...notes: string[]) => wordOf(model, order('busy', { state: 'stopped', notes }))[0];

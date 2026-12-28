@@ -853,10 +853,20 @@ it('never shows a turn that was cut as finished: interrupted, stopped, at a limi
     await h.close();
   }
   chat('Lead');
-  for (const text of ['Interrupted in its terminal.', '"Boss" interrupted this turn: wrong branch']) {
-    lines('Lead', user('Do it'), says('I start'), { type: 'note', text }, end);
-    expect((await read({ chatId: 'Lead' })).steps[0]).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
+  // It is a problem when another chat did it, or a limit; not when the user did.
+  const interrupted = { ...end, cut: 'interrupted' } as TranscriptItem;
+  for (const [text, last, problems] of [['Interrupted in its terminal.', end, 0], ['You interrupted it on its screen.', interrupted, 0], ['"Boss" interrupted this turn: wrong branch', interrupted, 1]] as const) {
+    lines('Lead', user('Do it'), says('I start'), { type: 'note', text }, last);
+    const t = await read({ chatId: 'Lead' });
+    expect(t.steps[0]).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
+    expect([t.steps.map((s) => !!s.tags?.includes('problem')), t.summary.problems.length], text).toEqual([[!!problems, !!problems], problems]);
   }
+});
+
+it('keeps a call that was cut apart from those that ended, also one that would only look', async () => {
+  chat('Lead');
+  lines('Lead', user('Look at it'), call('1', 'Bash', { command: 'make' }), back('1'), call('2', 'Bash', { command: 'git status' }), back('2'), call('3', 'Bash', { command: 'make' }), call('4', 'Bash', { command: 'git status' }), back('4', '[Request interrupted by user for tool use]', false), { type: 'note', text: 'Interrupted in its terminal.' });
+  expect(drawn(await read({ chatId: 'Lead' })).slice(1).sort()).toEqual(['  command Lead: git status [stopped]', '  command Lead: make [done]', '  command Lead: make [stopped]', '  note Lead: Interrupted in its terminal. [done]', '  reads Lead: 1 other look [done]']);
 });
 
 // A line that names the message it brought.

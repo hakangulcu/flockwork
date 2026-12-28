@@ -12,7 +12,7 @@
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
 import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { exitCode, failLine, neverBegan, notAnswered, onlyRuns, wentOn } from './checks.js';
-import { canceledCall, cutOf, type TurnCut } from './cuts.js';
+import { canceledCall, cutByHim, cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { heldBack } from './held.js';
 import { changedIn, changesFile, folderIn, goesOn, howItRuns, isShell, ranIn } from './request.js';
@@ -271,6 +271,16 @@ export const CUT_WORDS: Record<TurnCut, string> = {
   error: 'It broke off with an error.',
   quit: 'The app quit before it was done.',
 };
+// Did he cut this turn himself? A note beside its end says so.
+function wantedCut(rows: readonly TranscriptEvent[], end: TranscriptEvent, cut: TurnCut): boolean {
+  if (cut !== 'interrupted' && cut !== 'stopped') return false;
+  const by = (e: TranscriptEvent) => e.item.type === 'note' && cutByHim(e.item.text);
+  const edge = (e: TranscriptEvent) => e.item.type === 'turn_end' || e.item.type === 'user_text';
+  const at = rows.indexOf(end);
+  const [before, behind] = [rows.slice(0, at), rows.slice(at + 1)];
+  const next = behind.findIndex(edge);
+  return by(end) || before.slice(before.findLastIndex(edge) + 1).some(by) || (next < 0 ? behind : behind.slice(0, next)).some(by);
+}
 const TOO_LONG = 'Its lines are not read to the end here: this order is too long. Open the chat to see the rest.';
 const FOREVER = '9999-12-31T00:00:00.000Z';
 const NOT_FOLLOWED = 'What it asked other chats for is left out here.';
@@ -1203,8 +1213,10 @@ class Builder {
     if (step.state === 'failed') tag(step, 'problem');
     if (!busy && how?.cut) {
       note(step, CUT_WORDS[how.cut]);
-      tag(step, 'problem');
-      this.facts.wasCut(step.id);
+      if (!wantedCut(rows, last!, how.cut)) {
+        tag(step, 'problem');
+        this.facts.wasCut(step.id);
+      }
     } else if (step.state === 'stopped') note(step, 'The app did not see it end.');
     if (again) {
       const { seq, at, item } = again.line;
@@ -1213,10 +1225,11 @@ class Builder {
       note(step, `It was cut before the chat did anything for it. The chat went on with it together with the next message: "${line(text, 80)}". What it did stands there.`);
       this.leaf({ seq, at, owner: step.id, callId: '' }, 'said', text, { by: item.type === 'user_text' ? item.from : 'app', rows: { chatId: step.chatId, ranges: [[seq, seq]], ...(item.type === 'user_text' && item.messageId ? { messageId: item.messageId } : {}) } });
     }
-    const before = (again ? undefined : w.rows.findLast((e) => e !== last && e.item.type === 'turn_end' && !!e.item.cut && e.item.cut !== 'limit'))?.item;
+    const cutLine = again ? undefined : w.rows.findLast((e) => e !== last && e.item.type === 'turn_end' && !!e.item.cut && e.item.cut !== 'limit');
+    const before = cutLine?.item;
     if (before?.type === 'turn_end' && (busy || !how?.cut)) {
       note(step, `${CUT_BEFORE} ${CUT_WORDS[before.cut!]}`);
-      tag(step, 'problem');
+      if (!wantedCut(w.rows, cutLine!, before.cut!)) tag(step, 'problem');
     }
     // The request or the question that stands in its lines tells it, else this.
     const tell = () => {
@@ -1617,7 +1630,7 @@ class Builder {
         if (start?.item.type === 'user_text') note(step, 'Some of its steps are not in the app: they are older than what was read from its session file.');
       }
       else if (item.type === 'note' && (DECIDED.test(item.text) || TROUBLE.test(item.text))) {
-        const tags: TrailTag[] = [...(DECIDED.test(item.text) ? (['decision'] as const) : []), ...(TROUBLE.test(item.text) ? (['problem'] as const) : [])];
+        const tags: TrailTag[] = [...(DECIDED.test(item.text) ? (['decision'] as const) : []), ...(TROUBLE.test(item.text) && !cutByHim(item.text) ? (['problem'] as const) : [])];
         this.leaf(at(e), 'note', item.text, { by: 'app', tags });
       } else if (item.type === 'shell') {
         const end = answers.get(item.id);
@@ -1629,6 +1642,7 @@ class Builder {
   }
 
   // Calls that are alike are one step: all edits of a file, all runs of a command. Those that only read are counted.
+  // One that was cut is no run of them: it stands apart, also when it would only have looked.
   // asks: the chat waits for the user. Then one without a result is a step of its own that says no more than that: whether it
   // runs, or is what he is asked about, the app does not know.
   private leaves(calls: readonly Call[], live: boolean, asks: boolean): void {
@@ -1652,13 +1666,15 @@ class Builder {
         this.leaf(c, 'permission', asksFor(c.name, c.input), { state: 'stopped', tags: ['decision'], notes: [NOT_ANSWERED], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
         continue;
       }
-      if (asks && !c.end) {
+      const cut = !c.end && !live;
+      if (!c.end && (asks || (cut && isReading(c.kind)))) {
+        if (cut && c.kind === 'look' && isShell(c.name)) this.count(c, this.steps.get(c.owner!)!, live);
         const kind = c.kind === 'file' || c.kind === 'commit' ? c.kind : isShell(c.name) ? 'command' : 'tool';
-        this.leaf(c, kind, kind === 'file' ? editedFile(c.name, c.input) : kind === 'tool' ? describeTool(c.name, c.input) : script(bareCommand(ranIn(c.name, c.input))), { state: 'waiting' });
+        this.leaf(c, kind, kind === 'file' ? editedFile(c.name, c.input) : kind === 'tool' ? describeTool(c.name, c.input) : script(bareCommand(ranIn(c.name, c.input))), { state: cut ? 'stopped' : 'waiting' });
         continue;
       }
       const alike = isReading(c.kind) ? 'reads' : c.kind === 'file' ? `f ${editedFile(c.name, c.input, c.end?.diffs)}` : c.kind === 'tool' ? `t ${c.name}` : `c ${ranIn(c.name, c.input)}`;
-      const key = `${c.owner} ${alike}`;
+      const key = `${c.owner} ${cut ? 'cut ' : ''}${alike}`;
       const g = groups.get(key);
       if (g) g.push(c);
       else groups.set(key, [c]);
