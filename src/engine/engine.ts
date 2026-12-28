@@ -259,6 +259,14 @@ import {
 export const MCP_SERVER_NAME = 'orchestrator';
 const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
 const OF_SETUP = 'setup:'; // and of the task's, for its setup command
+// The number (inode) of a file. 0: there is none. Null: the app may not look there.
+const fileNumber = (file: string): number | null => {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.ino ?? 0;
+  } catch {
+    return null;
+  }
+};
 const PID_KEPT_MS = 10_000; // the number of a process is kept within this after its start, also on a busy Mac
 const OWN_REASON = 'own-reason:'; // in front of a task's id: why the chat suggested it, without what the app said before that
 const JOBS = 3; // how many of a chat's last jobs other chats see
@@ -3985,14 +3993,14 @@ export class Engine {
   }
 
   // Undoes the copy of a move that was not written down: the move failed, or the engine crashed in it. What it returns is for
-  // the transcript: a copy that stays.
+  // the transcript: a copy that stays. No folder that the app may not read or write makes it throw: it runs at the start.
   private undoPendingCopy(chatId: Id): string | null {
     const handoff = this.store.handoff(chatId);
     if (!handoff?.geminiPlan && !handoff?.forkPlan) return null;
     const { geminiPlan, forkPlan, ...rest } = handoff;
     if (geminiPlan) undoGeminiPlan(geminiPlan);
-    const isIts = !!forkPlan && statSync(forkPlan.stagedPath, { throwIfNoEntry: false })?.ino === forkPlan.ino;
-    const stays = isIts ? this.dropUnusedCopy({ fork: { ...forkPlan, sourceAccountId: '', sourceSessionId: '' } }) : null;
+    const is = forkPlan && fileNumber(forkPlan.stagedPath);
+    const stays = forkPlan && (is === null || is === forkPlan.ino) ? this.dropUnusedCopy({ fork: { ...forkPlan, sourceAccountId: '', sourceSessionId: '' } }) : null;
     this.saveHandoff(chatId, rest);
     return stays;
   }
@@ -5280,9 +5288,11 @@ export class Engine {
   // outside the app, or the original may be gone. Else both stay where they are, and the text for the transcript says where.
   private dropUnusedCopy({ fork, geminiCopy: gemini }: Pick<ChatHandoff, 'fork' | 'geminiCopy'>): string | null {
     const stays = (file: string, before = '') => `The copy of this session at ${file} stays there: it may hold more than the original.${before}`;
-    if (fork?.stagedPath && existsSync(fork.stagedPath)) {
-      if (!fork.sourcePath || !hasAllOf(fork.sourcePath, fork.stagedPath)) return stays(fork.stagedPath);
-      removeStagedFork(fork.stagedPath, fork.sourcePath);
+    if (fork?.stagedPath) {
+      const [file, is] = [fork.stagedPath, fileNumber(fork.stagedPath)];
+      if (is && (!fork.sourcePath || !hasAllOf(fork.sourcePath, file))) return stays(file);
+      if (is) removeStagedFork(file, fork.sourcePath);
+      if (is === null || fileNumber(file) !== 0) return `A copy of this session may still be at ${file}: the app could not look there, or not remove it.`;
     }
     if (!gemini) return null;
     // The app writes the database anew when it copies it. The log beside it is the same in both, and grows with each turn.

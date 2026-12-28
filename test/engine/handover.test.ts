@@ -1,6 +1,6 @@
 // The limit of an account cuts a coder in the middle of its work, and another vendor goes on with it: what the first prompt
 // there says, from the app's records and from git. How the summary is written stands in src/engine/handover.test.ts.
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountEntry } from '../../src/engine/accounts.js';
@@ -257,7 +257,7 @@ describe('a chat that moves with its session', () => {
     await expect(says('and here')).rejects.toThrow('open elsewhere');
   });
 
-  it.each(['as it was made', 'gone on with', 'another file'] as const)('the next engine takes back the copy of a move that a hard end cut (claude, the copy %s)', async (how) => {
+  it.each(['as it was made', 'gone on with', 'another file', 'where the app cannot look', 'where it cannot write'] as const)('the next engine takes back the copy of a move that a hard end cut (claude, the copy %s)', async (how) => {
     const { chatId, accounts, fileOf, moves } = await chatWithSession('claude');
     const [original, copy, kept] = [fileOf(0), fileOf(1), path.join(h.dataDir, 'kept')];
     const died = h;
@@ -273,14 +273,22 @@ describe('a chat that moves with its session', () => {
     if (how === 'another file') copyFileSync(kept, copy);
     else linkSync(kept, copy); // this engine took it back, a killed one does not
     if (how === 'gone on with') appendFileSync(copy, 'said outside the app\n');
-    h = await startHarness({ accounts, dataDir: left, home: died.dataDir });
+    const locked = { 'where the app cannot look': 0o000, 'where it cannot write': 0o500 }[how as string];
+    if (locked !== undefined) chmodSync(path.dirname(copy), locked);
     try {
+      h = await startHarness({ accounts, dataDir: left, home: died.dataDir });
+      if (locked !== undefined) {
+        await h.close(true);
+        h = await startHarness({ accounts, dataDir: left, home: died.dataDir }); // nor does it stop the start after that
+        chmodSync(path.dirname(copy), 0o700);
+      }
       const back = how === 'as it was made';
       expect([existsSync(original), existsSync(copy)]).toEqual([true, !back]);
-      expect(notes(chatId).filter((t) => t.includes(copy))).toHaveLength(how === 'gone on with' ? 1 : 0);
+      expect(notes(chatId).filter((t) => t.includes(copy))).toHaveLength(how === 'as it was made' || how === 'another file' ? 0 : 1);
       const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Second').id });
       expect(moved.moved?.mode).toBe(back ? 'fork' : 'brief');
     } finally {
+      chmodSync(path.dirname(copy), 0o700);
       await died.close();
     }
   });
