@@ -203,6 +203,23 @@ describe('a merge on the remote', () => {
     expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Lead').id && m.text.includes(said))).toEqual([]);
   });
 
+  it.each(['merged', 'finished'])('across a wall that went up since, who waited reads that it is over without the name of the task: %s', async (how) => {
+    const { projectId, id, branch } = await pushedTask({ mergeLook: NEVER, stopTimeoutMs: 1_000 });
+    await turn('Other', waits('Merge it', id));
+    await h.cmd({ type: 'open_chat', projectId, taskId: id, parentId: null, name: 'Far', accountId: h.account('Gemini').id, model: 'gemini-neon', effort: null, permissionMode: 'auto', firstMessage: null });
+    await h.cmd({ type: 'set_chats_cross_account', on: false });
+    if (how === 'merged') {
+      mergeThere(branch, 'merge');
+      git(h.repo, 'fetch', '--quiet', 'origin');
+      await h.cmd({ type: 'get_merge', taskId: id });
+      expect((await h.waitFor(() => turnsOf('Other')[1], 'it goes on')).prompt).toBe('[From the app] "Merge it" is done: go on.');
+    } else await h.cmd({ type: 'finish_task', taskId: id, anyway: true });
+    const toOther = h.engine.snapshot().messages.filter((m) => m.to === h.chat('Other').id).map((m) => m.text);
+    if (how === 'finished') expect(toOther).toContain('You waited for "Merge it": the app cannot say whether that was done. Ask the user if you still need it.');
+    expect(toOther.join()).not.toMatch(/fix-import/);
+    expect(needs('Other')).toEqual([]);
+  });
+
   it('reaches the heir of the chat that waited; its other needs stay', async () => {
     const { projectId, id, branch } = await pushedTask({ mergeLook: NEVER });
     await h.cmd({ type: 'open_chat', projectId, taskId: id, parentId: null, name: 'Heir', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
