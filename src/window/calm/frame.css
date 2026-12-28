@@ -19,6 +19,8 @@
 /* the list of all chats comes from the left, as the side does from the right: over the page, which stays */
 [data-pages=new] .body{overflow:clip}
 [data-pages=new] .body>.tree{position:absolute;inset:0 auto 0 0;z-index:6;border-width:0 1px 0 0;border-style:solid;border-color:var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}
+/* silent and used up: white, as on the map */
+[data-pages=new] :is(.tree,.waits) [data-still] :is(.ui-sign,.ui-word){color:var(--c-ink)}[data-pages=new] .tree [data-still] .ui-word{font-weight:500}
 /* Messages: its words are smaller than those of the page (its look: find/find.css) */
 [data-pages=new] .log{--c-words:400 var(--frame)/18px var(--c-font);--c-small:400 var(--rare)/18px var(--c-font)}
 [data-pages=new] .log header{height:36px}[data-pages=new] .log .lr{padding-block:var(--s4)}[data-pages=new] .log .whom>svg{align-self:center}
