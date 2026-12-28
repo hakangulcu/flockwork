@@ -6,7 +6,7 @@ import { toolArgs } from '../shared/describe';
 import { FAILED } from '../shared/says';
 import { asksUser, callKind, CUT_WORDS, editedFile, isReading, readOf } from '../shared/trail';
 import { clock, shortPath, type Model, type Shape } from './model';
-import { mainArg, toolName, type ToolCall } from './rows';
+import { mainArg, toolName, went, type ToolCall } from './rows';
 
 export type TrailFilter = 'all' | TrailTag;
 export const FILTERS: { id: TrailFilter; label: string; none: string }[] = [
@@ -131,13 +131,18 @@ const VERB: Partial<Record<TrailKind, string>> = { ask: 'asked', tell: 'told', s
 // A call without a result, of a chat that waits for the user: it may run, or be what he is asked about.
 const isOpen = (s: TrailStep): boolean => s.state === 'waiting' && !isPart(s) && s.kind !== 'question' && s.kind !== 'permission';
 
+// The user said No: here, or in its terminal. A refusal of the app is not by him.
+export const isHisNo = (s: TrailStep): boolean => s.state === 'failed' && (s.kind === 'permission' || (s.kind === 'refused' && s.by === 'user'));
+const HIS_NO = 'You refused it';
+
 export function verbOf(s: TrailStep): string {
   if (isOpen(s)) return 'no result yet';
+  if (isHisNo(s)) return 'did not run';
   if (s.kind === 'file') return s.state === 'failed' ? 'could not change' : 'changed';
   if (s.kind === 'command' && s.by === 'user') return 'you ran';
   if (s.kind === 'said' && s.by !== 'user') return 'wrote';
   if (s.kind === 'question') return s.state === 'waiting' ? 'asks you' : 'asked you';
-  if (s.kind === 'permission') return { done: 'you allowed', failed: 'you refused', waiting: 'asks to allow' }[s.state as string] ?? 'asked to allow';
+  if (s.kind === 'permission') return { done: 'you allowed', waiting: 'asks to allow' }[s.state as string] ?? 'asked to allow';
   return VERB[s.kind] ?? '';
 }
 
@@ -148,6 +153,7 @@ type Decisions = TrailSummary['decisions'];
 // chat that then said what it needs from the user: the summary has that.
 export function wordOf(model: Pick<Model, 'named' | 'label'>, s: TrailStep, decisions: Decisions = []): [string, Shape] {
   if (isOpen(s)) return ['No result yet', 'paused'];
+  if (isHisNo(s)) return [HIS_NO, 'paused'];
   if (s.state === 'done' && isPart(s) && decisions.some((d) => d.kind === 'waiting' && d.step === s.id)) return STATE.waiting;
   if (s.state === 'waiting' && isPart(s)) {
     // Not every one waits for him.
@@ -229,18 +235,21 @@ export interface Did {
   tools: ToolCall[];
   reads: { text: string; times: number }[];
   open: ToolCall[]; // without a result, of a chat that asks
+  never: ToolCall[]; // that did not begin: refused, by him or by a rule
+  broke: ToolCall[]; // cut before a result came: nobody knows whether it began
 }
 
 // What the calls of one step come to: the files they changed, the commands, other tools, and what was only read.
 export function didOf(calls: readonly ToolCall[], unsure = false): Did {
   const files = new Map<string, ToolCall[]>();
   const reads = new Map<string, number>();
-  const did: Did = { files: [], commands: [], tools: [], reads: [], open: [] };
+  const did: Did = { files: [], commands: [], tools: [], reads: [], open: [], never: [], broke: [] };
   for (const t of calls) {
     const kind = callKind(t.name, t.input);
     if (unsure && t.status === 'running') {
       if (!['quiet', 'message', 'agent'].includes(kind)) did.open.push(t);
-    } else if (kind === 'file') {
+    } else if (['never', 'unsure'].includes(went(t)) && !['quiet', 'agent'].includes(kind)) did[went(t) === 'never' ? 'never' : 'broke'].push(t);
+    else if (kind === 'file') {
       const path = editedFile(t.name, t.input, t.diffs);
       files.set(path, [...(files.get(path) ?? []), t]);
     } else if (kind === 'command' || kind === 'commit') did.commands.push(t);
@@ -263,8 +272,9 @@ export function lineOf(t: ToolCall): { text: string; more: number; whole: string
 
 // Why a call failed, in one line of what it printed.
 export function whyFailed(t: ToolCall): string {
-  if (t.asked === 'no' || /^The user refused this/.test(t.result ?? '')) return 'You refused it';
+  if (t.asked === 'no' || /^\s*(?:The user (?:refused this|doesn't want)|permission check failed for [^]*: user denied permission\b)/.test(t.result ?? '')) return HIS_NO;
   const line = failLine(t.result ?? '');
+  if (line && went(t) === 'never') return line;
   return line ? `Failed: ${line}` : 'Failed';
 }
 
@@ -325,7 +335,7 @@ export function checkRows({ checks }: TrailSummary): CheckRow[] {
 
 export function decisionText(d: TrailSummary['decisions'][number]): string {
   if (d.answer) return `You said: ${d.answer}`;
-  return { question: 'The app does not know your answer', allowed: 'You allowed it', refused: 'You refused it', unknown: 'The app does not know your answer', waiting: 'It waits for you' }[d.kind];
+  return { question: 'The app does not know your answer', allowed: 'You allowed it', refused: HIS_NO, unknown: 'The app does not know your answer', waiting: 'It waits for you' }[d.kind];
 }
 
 export const noTest = (s: TrailSummary): string => `No test run was seen${s.partial ? ', but not all of the work was read' : ''}`;

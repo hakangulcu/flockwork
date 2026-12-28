@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
-import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent } from '../../shared/protocol';
+import { WAITS_FOR_USER } from '../../shared/describe';
+import type { AppState, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
 import { ChatView, type ChatViewProps } from '../components/ChatView';
 import type { Screen } from '../components/Screen';
 import { Model } from '../model';
@@ -156,6 +157,26 @@ test('a side that waits in its terminal says so once, and names the tab', () => 
   expect([field.face, drawn({ field: true }).face]).toEqual(['Chat', 'Terminal']);
   expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
   expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
+  vi.unstubAllGlobals();
+});
+
+test('a chat that asks in a terminal outside the app says for what, and does not tell that command as running', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('ResizeObserver', class {});
+  const says = (step: string, ...calls: string[]) => {
+    const c = chat('there', { found: 'terminal', openElsewhere: true, state: 'working', accountId: 'acc', cwd: '/x', step: { text: step, since: ago(1) }, words: { seq: 9, calls: calls.map((x) => ({ id: x, text: `It wants to run: ${x}` })) } });
+    const items: TranscriptItem[] = [{ type: 'user_text', text: 'Go', from: 'user' }, ...calls.map((x): TranscriptItem => ({ type: 'tool_call', callId: x, name: 'run_command', input: { CommandLine: x }, subagentOf: null }))];
+    const accounts = [{ id: 'acc', name: 'Gemini', provider: 'gemini', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
+    const { app } = modelOf({ chats: [c], accounts, ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] });
+    const model = new Model(app, { there: items.map((item, i) => ({ chatId: c.id, seq: i + 1, at: ago(2), item })) }, new Set(), NOW);
+    const s = { model, room: [300, 900], width: 460, draft: null, tasks: {}, goOn: {} } as unknown as SideProps;
+    const text = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id }, c })).replace(/ (?:title|aria-label)="[^"]*"/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    return [/Running make|Waits for your answer: make|2 steps have not ended/.exec(text)?.[0], /Answer it there\. It wants to run: make|It asks you something: answer it there\./.exec(text)?.[0]];
+  };
+  expect(says(WAITS_FOR_USER, 'make')).toEqual(['Waits for your answer: make', 'Answer it there. It wants to run: make']);
+  expect(says('Running make', 'make')).toEqual(['Running make', undefined]); // allowed there
+  // Two are open, and nobody says which one waits.
+  expect(says(WAITS_FOR_USER, 'make', 'npm test')).toEqual(['2 steps have not ended', 'It asks you something: answer it there.']);
   vi.unstubAllGlobals();
 });
 

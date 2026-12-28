@@ -39,6 +39,7 @@ export interface Whose {
   chatId: Id;
   times: readonly { from: IsoTime; to?: IsoTime | null }[];
   agents?: ReadonlySet<string>;
+  own?: (command: string) => boolean; // and which of its own
 }
 
 export interface Command {
@@ -57,7 +58,7 @@ export async function commandsIn(store: Store, whose: readonly Whose[], known: S
   const pause = pauses();
   const all = new Map<string, Command>(); // the same one again counts as its last run
   const names = new Map<string, string>();
-  for (const { chatId, times, agents } of whose) {
+  for (const { chatId, times, agents, own } of whose) {
     const reader = source.reader(chatId);
     const byCall = new Map<string, Command>();
     const since = times.reduce((a, t) => (t.from < a ? t.from : a), times[0]?.from ?? '9');
@@ -70,10 +71,10 @@ export async function commandsIn(store: Store, whose: readonly Whose[], known: S
           const c = byCall.get(item.callId);
           if (c) c.result = seq;
         }
-        if (item.type !== 'tool_call' || !isShell(item.name) || (agents && !(item.subagentOf && agents.has(item.subagentOf)))) continue;
+        if (item.type !== 'tool_call' || !isShell(item.name) || (agents && (item.subagentOf ? !agents.has(item.subagentOf) : !own))) continue;
         if (!times.some((t) => at >= t.from && (!t.to || at <= t.to)) || isReading(callKind(item.name, item.input))) continue;
         const command = ranIn(item.name, item.input);
-        if (!command) continue;
+        if (!command || (agents && !item.subagentOf && !own!(command))) continue;
         const c: Command = { chatId, seq, at, agent: item.subagentOf, command, result: null };
         byCall.set(item.callId, c);
         all.delete(`${chatId} ${command}`);

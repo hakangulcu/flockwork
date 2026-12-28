@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createGeminiAccountFolder } from '../accounts.js';
 import { processStart } from './common.js';
@@ -1600,7 +1601,6 @@ describe('gemini adapter', () => {
   });
 
   it('copies a Gemini SQLite conversation with WAL consistently without modifying the source or overwriting existing files', async () => {
-    const { DatabaseSync } = await import('node:sqlite');
     const srcHome = tempDir();
     const dstHome = tempDir();
     const convDir = path.join(srcHome, '.gemini/antigravity-cli/conversations');
@@ -1644,8 +1644,35 @@ describe('gemini adapter', () => {
     verifyClean.close();
   });
 
+  it('reads who waits for the user in the list of agy, and leaves no trace there; what it cannot read there it does not know', () => {
+    const home = tempDir();
+    const cli = path.join(home, '.gemini/antigravity-cli');
+    fs.mkdirSync(cli, { recursive: true });
+    const { adapter } = setup({}, { home });
+    const waits = (...ids: string[]) => [...adapter.waitForUser!(account('gemini'), ids)];
+    expect(waits('a')).toEqual([]);
+    const file = path.join(cli, 'conversation_summaries.db');
+    let agy = new DatabaseSync(file);
+    agy.exec("PRAGMA journal_mode = WAL; CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text); INSERT INTO conversation_summaries VALUES ('a', 'x'), ('b', 'x');");
+    expect(waits('a')).toEqual([]); // an older agy
+    agy.exec("ALTER TABLE conversation_summaries ADD COLUMN has_waiting_steps NUMERIC NOT NULL DEFAULT 0; UPDATE conversation_summaries SET has_waiting_steps = 1 WHERE conversation_id = 'b';");
+    const traces = () => fs.readdirSync(cli).map((f) => [f, fs.statSync(path.join(cli, f)).size, fs.statSync(path.join(cli, f)).mtimeMs]);
+    const open = traces();
+    expect(open).toHaveLength(3); // with -wal and -shm
+    expect(waits('a', 'b', 'c')).toEqual(['b']);
+    expect(traces()).toEqual(open);
+    agy.close();
+    const shut = traces();
+    expect(shut).toHaveLength(1);
+    expect(waits('a', 'b')).toEqual(['b']);
+    expect(traces()).toEqual(shut);
+    agy = new DatabaseSync(file);
+    agy.exec('DROP TABLE conversation_summaries');
+    expect(waits('b')).toEqual([]);
+    agy.close();
+  });
+
   it('undoes a copy to the byte wherever the engine died in it, and in the undo itself', async () => {
-    const { DatabaseSync } = await import('node:sqlite');
     const sessionId = 'conv-1';
     const files = ['conversations/conv-1.db', 'conversations/conv-1.db-wal', 'conversations/conv-1.db-shm', 'brain/conv-1/log'];
     // A conversation whose newest row stands only in its -wal, as an agy that was killed leaves it.

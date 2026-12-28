@@ -81,6 +81,9 @@ it('counts as done only what has ended: not what waits for an answer, nor what s
   const now = (...items: TranscriptItem[]) => talkRows(buildRows(events(...items), true), new Set(['p'])).flatMap((r) => (r.kind === 'steps' ? [sayOf(r.steps).text] : []));
   expect(now(...list)).toEqual(['Ran 1 command, 1 step waits for your answer']);
   expect(now(...list.slice(2))).toEqual(['Waits for your answer: one.ts']);
+  // Outside the app no line says that it asks, but the chat does, and which call that is.
+  const there = buildRows(events(...list.slice(0, 3)), true, [], undefined, undefined, '2');
+  expect(talkRows(there).flatMap((r) => (r.kind === 'steps' ? [sayOf(r.steps).text] : []))).toEqual(['Ran 1 command, 1 step waits for your answer']);
   expect(now(...list, { type: 'permission_closed', requestId: 'p', allow: true })).toEqual(['Ran 1 command, 1 step has not ended']);
   expect(now(...list, { type: 'permission_closed', requestId: 'p', allow: true }, back('2'))).toEqual(['Changed 1 file, ran 1 command']);
 });

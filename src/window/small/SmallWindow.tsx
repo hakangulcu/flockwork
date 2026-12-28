@@ -230,7 +230,7 @@ function Head({ h, open, onTurn }: { h: NonNullable<ReturnType<typeof headOf>>; 
   );
 }
 
-const TICKS: Partial<Record<Row['is'], string>> = { came: 'M2 8.7L6.4 13L14 3.6', failed: 'M3 3L13 13M13 3L3 13', stopped: 'M3 8H13' }; // as on Home
+const TICKS: Partial<Record<Row['is'], string>> = { came: 'M2 8.7L6.4 13L14 3.6', failed: 'M3 3L13 13M13 3L3 13', stopped: 'M3 8H13', cut: 'M3 8H13' }; // as on Home
 
 const Line = memo(function Line({ r, group, single, offline, onRow, onSeen }: { r: Row; group: Group; single: boolean; offline: boolean; onRow(r: Row, by: By): void; onSeen(r: Row): void }) {
   const waits = group === 'waits';

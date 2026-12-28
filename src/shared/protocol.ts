@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 79;
+export const PROTOCOL_VERSION = 80;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -554,12 +554,48 @@ export interface DoneFinding {
   did?: UnheardFinding['did'];
 }
 
+// The same two questions for a branch that a Claude chat outside a task pushed, or an agent of it: one look for each commit, never a second
+// one. What is said above of both answers holds here too. It is of that commit and stays as it is, also after the merge: a later push has a look
+// of its own, so of one branch the newest counts. The ten newest of each chat stay, for 14 days,
+// and every one with a loud finding that he did nothing with.
+export interface BranchLook {
+  id: Id;
+  chatId: Id; // the chat that the user talks to, which led the work. It may be off the map
+  chatName: string; // as it was called then
+  projectId: Id;
+  remote: string; // "origin/fix-login": as git has it here
+  branch: string; // "fix-login"
+  commit: string;
+  pushedAt: IsoTime;
+  pull: number | null; // its pull request, where the chat or its agents opened one with `gh`. Null: not known
+  // When the app first saw the commit in the base, as this Mac has that. Missing: not known, as after a squash. It never says "not merged"
+  merged?: IsoTime;
+  at: IsoTime; // since when it has this state
+  // asking: the model reads. looked: at least one of the two questions has its answer: `reports.why` and `change.why` say which has none.
+  // not: neither has one
+  state: 'asking' | 'looked' | 'not';
+  model: string; // "Sonnet"
+  began: IsoTime; // the user's message that the work began with: what he was told counts from here
+  // What the chat told him that speaks of this branch, the newest of it, oldest first, in its own words. It is what the findings go against:
+  // show it as `literal`. Empty: nothing that the app can tell is about it.
+  told: { at: IsoTime; text: string; place: { chatId: Id; seq: number } }[];
+  findings: BranchFinding[]; // the loud ones first
+  // What the question about the agents' reports had. why none: nobody reported anything
+  reports: { read: number; leftOut: number; more?: number; why?: UnheardWhy };
+  // What the question about what was done had, as in DoneAnswer
+  change: { letters: { read: number; of: number }; commands: { read: number; of: number }; unplaced?: number; why?: UnheardDoneWhy };
+}
+
+// A DoneFinding has `what`, an UnheardFinding has `text`. loud: show it by itself; the others only where he looks for more. Of a branch what
+// "can still go wrong" (kind 'open') is never loud. did: only 'known' (branch_look_known), until the window can send one back.
+export type BranchFinding = (UnheardFinding | DoneFinding) & { loud: boolean };
+
 export const UNHEARD_MOST = [5, 10, 20, 50] as const;
 
 // The setting, and what is left of today.
 export interface UnheardSetting {
   on: boolean;
-  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks. One look asks one question or both
+  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks and branches together. One look asks one question or both
   today: number; // since midnight
   ways: { provider: Provider; model: string; effort: Effort }[]; // who is asked: "Sonnet"
   fixed: string | null; // the company's rules switch it off, in a sentence; then `on` says what the user chose
@@ -929,12 +965,14 @@ export interface ChatWords {
   shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  canceledAt?: IsoTime; // when he last cancelled a turn of it in its terminal: canceledThere in says.ts says whether it still rests so
   // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
   asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
   // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
   // a call of one. An empty id: lines were left out, so there may be more.
   calls?: { id: Id; text?: string }[];
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
+  cutAt?: IsoTime; // the quit of the app cut its last turn, as the next start wrote down then; it got no order and ended no turn since
 }
 
 export interface TaskTime {
@@ -1706,7 +1744,8 @@ export interface AppState {
   sameWork?: SameWork[]; // missing: none
   mixes?: MixState[]; // of the projects that have one, or were asked about. Missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
-  unheard?: UnheardSetting; // the switch for Task.unheard. Missing: an older engine
+  unheard?: UnheardSetting; // the switch for Task.unheard and branchLooks. Missing: an older engine
+  branchLooks?: BranchLook[]; // newest first. Missing: an older engine. No chat can read them
 }
 
 // While it is on the app's brakes ask nothing, and a task that a chat suggests starts by itself. Only the user turns it on, in the
@@ -1767,6 +1806,7 @@ export type EngineEvent =
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   | { type: 'policy'; policy: PolicyState | null }
   | { type: 'unheard'; unheard: UnheardSetting } // when the user changes it, after a question, and after midnight
+  | { type: 'branch_looks'; list: BranchLook[] } // all of them, whenever something of them changes
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.
@@ -1844,6 +1884,7 @@ export type WindowCommandBody =
   // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id or DoneFinding.id), or takes that back. That he sent
   // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
   | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
+  | { type: 'branch_look_known'; look: Id; finding: Id; on: boolean } // the same for one of BranchLook.findings
   // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window
   // opens again by itself. It ends the reason 'before', and what a lead outside the task told him since the last
   // answer is compared then (Unheard.toldSince). It does nothing else, and asks nothing twice.

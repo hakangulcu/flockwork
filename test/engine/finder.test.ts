@@ -2347,3 +2347,38 @@ it('shows what a chat in the Claude app starts under it, also while chats do not
   await h.waitFor(() => h.chat('Its run'), 'what it started');
   expect(h.chat('Its run')).toMatchObject({ parentId: h.chat('In the app').id, found: 'command', runsOn: null });
 });
+
+it('looks at a branch that an agent of a chat in a terminal pushed without naming it, with the whole of an order that its own copy cuts', async () => {
+  const dir = repo('code/app');
+  git(home, 'init', '-q', '--bare', 'origin.git');
+  git(dir, 'remote', 'add', 'origin', path.join(home, 'origin.git'));
+  git(dir, 'push', '-q', 'origin', 'main');
+  const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);
+  chat(said(dir, 'u-1', 'Build the refunds'));
+  await openLong('s-1', dir);
+  await start({ unheardMs: 20 });
+  const asked: string[] = [];
+  h.claude.askAlone = async (_account, q) => (asked.push(q.text), { text: '{"unheard": [], "silent": []}', usage: { input: 1, output: 1, cached: 0, costUsd: 0 } });
+  await h.waitFor(() => h.chat('Build the refunds'), 'the chat');
+  const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
+  await h.trust(projectId);
+
+  chat(calls('a-1', 'Agent', { description: 'Refunds', prompt: `${'Keep every field. '.repeat(400)}Branch: refund-cards. The last line of the order.` }));
+  const agent = agentOf('s-1', dir, 'x1', { toolUseId: 'a-1' });
+  chat(launched('a-1'));
+  for (const branch of ['refund-cards', 'by-hand']) {
+    git(dir, 'checkout', '-q', '-b', branch, 'main');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', branch);
+    fs.writeFileSync(path.join(dir, 'pay.ts'), `export const ${branch.replace('-', '')} = 1;\n`);
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', branch);
+    if (branch === 'refund-cards') agent.does({ ...runs('p-1', 'git push -q'), gitBranch: branch });
+    git(dir, 'push', '-q', 'origin', branch);
+  }
+  agent.does(gave('p-1', ''), answered('x1-end', 'It was never tried for real.'));
+  chat(over('x1', 'completed', 'It was never tried for real.'), answered('u-2', 'The refunds are ready.'), { type: 'system', uuid: 'u-3', subtype: 'turn_duration', durationMs: 5 });
+  await h.waitFor(() => ((clock = Date.now()), h.engine.snapshot().branchLooks![0]?.state === 'looked'), 'the look');
+  expect(h.engine.snapshot().branchLooks).toMatchObject([{ chatId: h.chat('Build the refunds').id, branch: 'refund-cards', told: [{ text: 'The refunds are ready.' }] }]);
+  expect(asked.some((t) => t.includes('It was never tried for real.'))).toBe(true);
+  expect(asked.some((t) => t.includes('The last line of the order.'))).toBe(true);
+});

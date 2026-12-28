@@ -6,8 +6,9 @@ import { openTerminal } from '../../../state/opened';
 import { clockOf } from '../../../calm/parts';
 import { MAKING } from '../../../both/words';
 import { limitWords } from '../../../accountWords';
+import { waitsForHim } from '../../../counts';
 import { needCards } from '../../../home';
-import { Model, alternateModel, answersTo, freeMoveAccount, stepText, type OpenQuestion, type Pending } from '../../../model';
+import { Model, alternateModel, answersTo, freeMoveAccount, lastStep, type OpenQuestion, type Pending } from '../../../model';
 import { readWith } from '../../../requestAbout';
 import type { ChatActs } from '../../chatItems';
 import type { TrustAsk } from '../../../trust';
@@ -136,12 +137,11 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {
     case 'crashed':
-      return { ...over, tone: 'failed', word: '', beside: card.can ? 'keeps its work, waits for you' : '', notes: waits, presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
+      return { ...over, tone: 'failed', word: '', beside: card.can ? `keeps its work${waitsForHim(model, c) ? ', waits for you' : ''}` : '', notes: waits, presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
     case 'stuck': {
       // For how long stands on the card, in its first row (wings/world.ts); where he cannot stop it the card says all of it.
       if (!card.can && !waits.length) return null;
-      const last = stepText(c)?.replace(/^Running (?!a )/, '');
-      return { ...over, tone: 'silent', word: '', text: last ? `Last: ${last}` : '', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
+      return { ...over, tone: 'silent', word: '', text: lastStep(c), notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
     }
     case 'limit': {
       const limit = limitOf(acts, c, ours);

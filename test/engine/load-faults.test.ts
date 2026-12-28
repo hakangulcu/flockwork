@@ -3,6 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
@@ -17,7 +18,7 @@ import { loadFollowCursor, saveFollowCursor } from '../../src/engine/outside.js'
 import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
-import type { Account, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Account, Trail, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -189,13 +190,14 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     mkdirSync(path.join(home, 'work'), { recursive: true });
     const real = createGeminiAdapter({ home, command: 'false' });
     const fake = FakeAdapter.prototype as Adapter; // before the engine starts: it asks at once
-    const sessions = { openSessions: fake.openSessions, openElsewhereIds: fake.openElsewhereIds, describeSession: fake.describeSession, openSince: fake.openSince };
+    const sessions = { openSessions: fake.openSessions, openElsewhereIds: fake.openElsewhereIds, describeSession: fake.describeSession, openSince: fake.openSince, waitForUser: fake.waitForUser };
     spies.push(vi.spyOn(FakeAdapter.prototype, 'sessionFile').mockImplementation((a, id, cwd) => real.sessionFile!(a, id, cwd)), vi.spyOn(FakeAdapter.prototype, 'readTranscript').mockImplementation((a, id) => real.readTranscript!(a, id, '')));
     Object.assign(fake, {
       openSessions: async (accounts: { id: string }[]) => [{ pid: 7, sessionId: MAIN, accountId: accounts[0]!.id, cwd: path.join(home, 'work'), name: null, where: 'terminal', headless: false }],
       openElsewhereIds: async (_: unknown, ids: string[]) => new Set(ids),
       describeSession: real.describeSession,
       openSince: () => since,
+      waitForUser: real.waitForUser,
     });
     spies.push({ mockRestore: () => void Object.assign(fake, sessions) });
   });
@@ -392,6 +394,123 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     expect(agents()).toEqual([['one', 'stopped', null, null]]);
     expect(chat()).toMatchObject({ state: 'idle', step: null });
     expect(chat().agents![0]!.result).toBeUndefined(); // half a text is no result
+  });
+
+  // agy's list of its conversations, open as agy has it: what it says there about a question comes up to a second after the log.
+  const summaries = (columns = 'has_waiting_steps NUMERIC NOT NULL DEFAULT 0') => {
+    const db = new DatabaseSync(path.join(root, 'home/.gemini/antigravity-cli/conversation_summaries.db'));
+    spies.push({ mockRestore: () => db.close() });
+    db.exec(`PRAGMA journal_mode = WAL; CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, ${columns})`);
+    return (id: string, asks: boolean) => void db.prepare('INSERT OR REPLACE INTO conversation_summaries (conversation_id, title, has_waiting_steps) VALUES (?, ?, ?)').run(id, 'x', Number(asks));
+  };
+  const card = (text: string | null, state = text ? 'working' : 'idle') => vi.waitFor(() => expect([chat().state, chat().step?.text ?? null]).toEqual([state, text]), { timeout: 5_000, interval: 20 });
+  const ASKS = 'Waiting for your answer in its terminal window';
+
+  it('a chat that asks for permission in its terminal waits for the user until he answers, and rests when he cancels it', async () => {
+    let clock = Date.now();
+    user('go');
+    runs(MAIN, 'npm test');
+    const says = summaries();
+    says(MAIN, false);
+    await start('first', { quietMs: 60_000, quietCheckMs: 10, now: () => clock });
+    await card('Running npm test'); // a command that runs looks the same in the log
+    says(MAIN, true);
+    await card(ASKS);
+    clock += 10 * 60_000;
+    await pause();
+    expect(chat().quietSince).toBeNull();
+    says(MAIN, false); // he allows it
+    await card('Running npm test');
+    log(MAIN, { type: 'GENERIC', content: 'ok' });
+    runs(MAIN, 'npm run lint');
+    says(MAIN, true);
+    await card(ASKS);
+    asking(MAIN); // Esc: the log says so first, the list a moment later
+    await card(null);
+    expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
+    says(MAIN, false);
+    user('go on');
+    await card('Thinking');
+  });
+
+  it('a question of its subagent counts for the chat', async () => {
+    user('go');
+    calls('one');
+    begins('one');
+    runs('one', 'npm test');
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'I wait for it.' });
+    const says = summaries();
+    says(MAIN, false);
+    says('one', true);
+    await start('first');
+    await card(ASKS);
+    says('one', false);
+    await h.waitFor(() => chat().step && chat().step!.text !== ASKS, 'at work again');
+    expect(chat().state).toBe('working');
+  });
+
+  it('knows when the user cancelled a call of the chat in its terminal, and does not tell that call as run or failed', async () => {
+    user('go');
+    runs(MAIN, 'make');
+    log(MAIN, { type: 'GENERIC', status: 'CANCELED', content: 'Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:24+01:00\nStep was canceled' });
+    await start('first');
+    const words = () => chat().words;
+    await h.waitFor(() => words()?.canceledAt, 'the cancel');
+    expect(words()!.canceledAt! >= words()!.orderAt!).toBe(true);
+    const made = (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } })).steps.find((s) => s.text === 'make')!;
+    expect([made.state === 'failed', made.tags]).toEqual([false, []]);
+  });
+
+  // As agy 1.6.4 writes a No on its question: with the words for the model, and nothing after it until the next prompt.
+  const noTo = (command: string, more: object = {}) => {
+    const error = `permission check failed for command "${command}": user denied permission to run command:\n${command}\nDo not attempt to circumvent this denial by rephrasing the command.`;
+    log(MAIN, { type: 'GENERIC', status: 'ERROR', content: `Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:49+01:00\nEncountered error in step execution: ${error}`, error, ...more });
+  };
+
+  it('rests when the user says No to a call of the chat in its terminal, and tells that he refused it', async () => {
+    user('go');
+    runs(MAIN, 'make');
+    await start('first');
+    await card('Running make');
+    noTo('make');
+    await card(null);
+    expect(chat().words!.canceledAt! >= chat().words!.orderAt!).toBe(true);
+    const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
+    expect(made.steps.filter((s) => s.text === 'make').map((s) => [s.kind, s.by])).toEqual([['refused', 'user']]);
+    expect(made.summary.decisions.map((d) => [d.kind, d.text])).toEqual([['refused', 'make']]);
+    expect(made.summary.problems.map((p) => p.text)).toEqual(['Interrupted in its terminal.']); // no command that failed
+  });
+
+  it('two commands of one step: a No to one is not the end while the other is open, and what agy cancels with it does not begin the turn again', async () => {
+    const two = () => log(MAIN, { type: 'PLANNER_RESPONSE', tool_calls: ['make', 'npm test'].map((CommandLine) => ({ name: 'run_command', args: { CommandLine } })) });
+    // The step began long before the No: the time of that is in the line.
+    const began = { created_at: '2026-12-28T11:25:21.000Z' };
+    log(MAIN, { type: 'USER_INPUT', content: '<USER_REQUEST>\ngo\n</USER_REQUEST>', ...began });
+    log(MAIN, { type: 'PLANNER_RESPONSE', tool_calls: ['make', 'npm test'].map((CommandLine) => ({ name: 'run_command', args: { CommandLine } })), ...began });
+    log(MAIN, { type: 'GENERIC', status: 'CANCELED', content: 'Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:49+01:00\nStep was canceled', ...began });
+    noTo('npm test', began);
+    await start('first');
+    await h.waitFor(() => chat().words?.canceledAt, 'the No');
+    expect([chat().state, chat().words!.canceledAt]).toEqual(['idle', '2026-12-28T11:25:49.000Z']);
+    user('again');
+    two();
+    noTo('make');
+    await pause();
+    await card('Running npm test');
+    asking(MAIN);
+    await card(null);
+  });
+
+  it('a question that agy gave up by itself is no No: the turn goes on', async () => {
+    user('go');
+    const command = 'echo "x": user denied permission'; // also when the command has these words
+    runs(MAIN, command);
+    await start('first');
+    const error = `permission check failed for command "${command}": Permission prompt for action 'command' on target '${command}' timed out waiting for user response after 60s; the user did not respond, which is not an explicit denial.`;
+    log(MAIN, { type: 'GENERIC', status: 'ERROR', content: `Encountered error in step execution: ${error}`, error });
+    await card('Thinking');
+    const made = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } });
+    expect([made.steps.filter((s) => s.kind === 'refused'), made.summary.decisions]).toEqual([[], []]);
   });
 
   it('an agent that was killed and gets a message works again, also for an app that starts then, and until it is killed again', async () => {

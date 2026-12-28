@@ -29,6 +29,8 @@
 .k-by .ui-button,.k-turn .ui-button{height:22px;padding:0 6px;color:var(--c-ink2);font:var(--c-small);opacity:0}.k-mine:is(:hover,:focus-within) .ui-button{opacity:1}
 /* what a turn took, on the line that he points at */
 .k-turn{display:flex;align-items:center;gap:8px;height:20px;margin:-10px 0 -10px;font:var(--c-small);color:var(--c-ink3);opacity:0}
+/* a line right behind it, as where the quit cut the turn, leaves no gap for it: then it has room of its own */
+[data-key]:has(>.k-turn):has(+[data-key]>.k-line)>.k-turn{margin:0}
 [data-key]:is(:hover,:focus-within)>.k-turn,[data-key]:hover+[data-key]>.k-turn{opacity:1}[data-key]:is(:hover,:focus-within)>.k-turn .ui-button,[data-key]:hover+[data-key]>.k-turn .ui-button{opacity:1}
 
 /* one line of what the machine did */

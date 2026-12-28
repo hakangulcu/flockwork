@@ -1,6 +1,6 @@
 // The app's words where a turn was cut, in one place: the engine writes them, and what reads a transcript knows them. The
 // end of a turn of the app says it too (turn_end.cut); lines of session files and of older versions have only these.
-import type { TranscriptEvent, TranscriptItem } from './protocol.js';
+import type { Chat, TranscriptEvent, TranscriptItem } from './protocol.js';
 
 export type TurnCut = NonNullable<Extract<TranscriptItem, { type: 'turn_end' }>['cut']>;
 
@@ -13,6 +13,9 @@ export const interruptedBy = (name: string, reason: string): string => `"${name}
 
 // What Claude Code writes where the user pressed Esc, also as the result of a call that waited.
 export const cutByUser = (text: string): boolean => text.startsWith('[Request interrupted by user');
+
+// The result of a call that the user cancelled in the terminal: Claude Code's words, or agy's (1.6.4). Whether it had begun, neither says.
+export const canceledCall = (item: { ok: boolean; text: string }): boolean => !item.ok && (cutByUser(item.text) || /^\s*Step was canceled\s*$/.test(item.text));
 
 export function cutOf(note: string): TurnCut | null {
   if (note === APP_QUIT) return 'quit';
@@ -27,3 +30,7 @@ export function cutByQuit(lines: readonly Pick<TranscriptEvent, 'item'>[]): bool
   const last = lines.findLast((e) => !NO_PART.has(e.item.type))?.item;
   return last?.type === 'note' && cutOf(last.text) === 'quit';
 }
+
+// He has opened a chat that the quit cut off, and it got no order and ended no turn since: it waits for him no more, and still never
+// finished.
+export const staysCutOff = (c: Pick<Chat, 'state'> & { words?: { cutAt?: string } }): boolean => c.state === 'idle' && !!c.words?.cutAt;

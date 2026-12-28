@@ -1,6 +1,6 @@
 // What the home screen shows, worked out from the model alone: who needs the user and in which order, what is at work, what
 // happened since they last looked, and how much of each fits. Home.tsx draws it.
-import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
+import type { Account, Chat, Id, IsoTime, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { presentAgents } from '../shared/says';
@@ -14,6 +14,7 @@ import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
 import { trustAsk, type TrustAsk } from './trust';
+import { waitsSince } from './waitsSince';
 
 const MIN = 60_000;
 const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
@@ -56,6 +57,7 @@ export interface NeedCard {
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   trust: TrustAsk | null; // it asks whether its project is trusted, for all chats of that
   screen: boolean; // something else waits in its terminal: only there he can answer it
+  since: IsoTime | null; // since when it needs him, if known
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
   open: 'Look' | 'Open the chat' | 'See what it asks';
@@ -73,14 +75,14 @@ function kindOf(model: Model, c: Chat): Kind {
   return c.needs?.length ? 'question' : 'cut';
 }
 
-// Since when it needs them, as far as the window knows.
-function neededAt(model: Model, c: Chat, kind: Kind): number {
-  const { open, asks } = model.infoOf(c);
-  const requestId = kind === 'permission' ? open[0]?.requestId : asks[0]?.requestId;
-  const asked = requestId && model.linesOf(c.id).findLast((e) => (e.item.type === 'permission_request' || e.item.type === 'question') && e.item.requestId === requestId)?.at;
-  const at = c.asksTrust ? c.asksTrust.since : kind === 'stuck' ? c.quietSince : asked || (asksThere(c) ? c.step?.since : null) || (kind === 'question' ? c.needs?.[0]?.at : null) || c.lastTurnAt || c.createdAt;
-  return at ? Date.parse(at) : model.now;
+// Since when it needs them. null: nobody tells.
+function neededAt(model: Model, c: Chat, kind: Kind): number | null {
+  if (kind === 'stuck') return Date.parse(c.quietSince!);
+  if (kind === 'crashed' || kind === 'limit') return Date.parse(c.lastTurnAt ?? c.createdAt);
+  return waitsSince(c, kind === 'cut', model.linesOf(c.id));
 }
+// One that asks since nobody knows when comes after all whose question has a time.
+const orderOf = ({ kind, at }: { kind: Kind; at: number | null }): number => (at === null && kind === 'permission' ? ORDER.indexOf('question') + 0.5 : ORDER.indexOf(kind) + (at === null ? 0.5 : 0));
 
 // How many chats go on only once this one does: those that wait for it, those that wait for them, and so on.
 function heldUp(model: Model, c: Chat): number {
@@ -100,11 +102,11 @@ export function needCards(model: Model, chats: readonly Chat[] = needYou(model))
       return { c, kind, held: heldUp(model, c), at: neededAt(model, c, kind) };
     })
     // The trust in a project comes first: all its chats wait for that.
-    .sort((a, b) => Number(!!b.c.asksTrust) - Number(!!a.c.asksTrust) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.held - a.held || a.at - b.at || a.c.id.localeCompare(b.c.id))
-    .map(({ c, kind, held }) => cardOf(model, c, kind, held));
+    .sort((a, b) => Number(!!b.c.asksTrust) - Number(!!a.c.asksTrust) || orderOf(a) - orderOf(b) || b.held - a.held || (a.at ?? 0) - (b.at ?? 0) || (a.c.lastTurnAt ?? '').localeCompare(b.c.lastTurnAt ?? '') || a.c.id.localeCompare(b.c.id))
+    .map(({ c, kind, held, at }) => cardOf(model, c, kind, held, at));
 }
 
-function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
+function cardOf(model: Model, c: Chat, kind: Kind, held: number, at: number | null): NeedCard {
   const task = model.task(c.taskId);
   const { name, look } = model.accountOf(c);
   const info = model.infoOf(c);
@@ -125,6 +127,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     ask: null,
     trust: null,
     screen: false,
+    since: at === null ? null : new Date(at).toISOString(),
     can: null,
     move: null,
     open: 'Open the chat',

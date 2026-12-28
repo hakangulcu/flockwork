@@ -425,7 +425,7 @@ const someRan = (text: string): boolean => GO_RAN.test(text) || RAN.some((re) =>
 // And of a build or a type check, that there was nothing to do.
 const NOTHING = /^make(?:\[\d+\])?: (?:Nothing to be done for|.* is up to date)|No projects matched the filters|No tasks were executed|Missing script/m;
 // It did not begin: refused, or called off with another one (the last two: agy's words, 1.6.4, and the app's own for a question that nobody answered). And killed: by "timeout", or by who knows whom.
-const NEVER = /^\s*(?:<tool_use_error>|Permission (?:for this|to use)|The user doesn't want|This command requires approval|Claude requested permissions|permission check failed for |It did not run: )/;
+const NEVER = /^\s*(?:<tool_use_error>|Permission (?:for this|to use)|The user (?:doesn't want|refused this)|This command requires approval|Claude requested permissions|permission check failed for |It did not run: )/;
 export const neverBegan = (output: string): boolean => NEVER.test(output);
 const KILLED = new Set([124, 137, 143]);
 const OUTPUT_CUT = /\[[\w ]+ (?:characters|lines|chars) truncated\]|characters truncated|truncated output|<truncated|output (?:was )?truncated|lines omitted/i;

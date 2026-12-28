@@ -687,6 +687,7 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(of({ state: 'idle', step: null, lastTurnAt: null, words: undefined, agents: [] }, {}).text).toBe('New');
   expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
   expect(of({ state: 'stopped' }).text).toMatch(/^Stopped \d/);
+  expect(of({ state: 'idle', step: null, lastTurnAt: at(9), words: { seq: 1, orderAt: at(8), canceledAt: at(5) }, agents: [] }).text).toBe(`Stopped ${clock(NOW - 5 * 60_000)}`);
   const failed = of({ state: 'crashed', lastTurnAt: at(5) });
   expect([failed.text, failed.top.rest, silent.top.rest]).toEqual([`Failed ${clock(NOW - 5 * 60_000)}`, false, true]);
   // He starts it again: nobody tells when, but the window sees it.
@@ -2074,6 +2075,10 @@ it('a chat that the quit of the app cut off waits for him as one that asks does,
   const alone = crowded(quit(crowd(25, {}), 'n2'), 1440, 900);
   expect([stateOf(alone, of(alone, 'n2')), heads(alone), topOf(alone).rest, isBusy(alone)]).toEqual([{ k: 'asks', text: 'Cut off' }, 'Work on part 3 waits for you', false, false]);
   expect([wordOf(of(alone, 'n2')), of(alone, 'n2').folded]).toEqual([['cut off', 'waits'], false]);
+  // Once he has opened it, it waits for him no more, and still did not finish.
+  const seen = quit(crowd(25, {}), 'n2');
+  const read = crowded({ ...seen, app: { ...seen.app, chats: seen.app.chats.map((c) => (c.id === 'n2' ? { ...c, state: 'idle' as const, words: { seq: 1, cutAt: c.lastTurnAt! } } : c)) } }, 1440, 900);
+  expect([stateOf(read, of(read, 'n2')), heads(read)]).toEqual([{ k: 'rests', text: 'Cut off' }, undefined]);
   // Beside one that asks since later, that one comes first and is the open one.
   const day = quit(crowd(25, { n19: 3 }), 'n2');
   const both = crowded(day, 1440, 900);

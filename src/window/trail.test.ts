@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { WAITS_FOR_USER } from '../shared/describe';
-import type { Chat, TrailStep, TrailSummary } from '../shared/protocol';
+import type { Chat, TrailStep, TrailSummary, TranscriptEvent } from '../shared/protocol';
 import type { Model } from './model';
-import type { ToolCall } from './rows';
-import { checkRows, courseOf, didOf, foldsAfter, headOf, opensAt, sumLines, trailLines, unsure, verbOf, wordOf, workText } from './trail';
+import { buildRows, type ToolCall } from './rows';
+import { checkRows, courseOf, didOf, foldsAfter, headOf, opensAt, sumLines, trailLines, unsure, verbOf, whyFailed, wordOf, workText } from './trail';
 
 const step = (id: string, parentId: string | null, x: Partial<TrailStep> = {}): TrailStep => ({ id, parentId, kind: 'command', chatId: 'c', by: 'c', text: id, state: 'done', at: '', ms: null, ...x });
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -87,6 +87,10 @@ it('has one word for how a step stands, the one of the other pages, and for a ca
   const words = (...steps: TrailStep[]) => steps.map((s) => wordOf(model, s));
   expect(words(order('there'), order('asks'), order('lead'), order('full'), order('busy', { kind: 'ask' }))).toEqual([['Asks you', 'waiting'], ['Asks you', 'waiting'], ['Waits for Keeper', 'blocked'], ['Used up', 'limit'], ['Waits for Keeper', 'blocked']]);
   expect(words(order('busy', { state: 'working' }), order('busy', { state: 'done' }), order('busy', { state: 'failed' })).map(([word]) => word)).toEqual(['At work', 'Finished', 'Failed']);
+  // His No is no failure: the same words as beside the command at the right.
+  const no = (x: Partial<TrailStep>) => { const s = step('no', 'there', { state: 'failed', ...x }); return [verbOf(s), ...wordOf(model, s)]; };
+  expect([no({ kind: 'refused', by: 'user' }), no({ kind: 'permission' })]).toEqual(Array(2).fill(['did not run', 'You refused it', 'paused']));
+  expect(no({ kind: 'refused' })).toEqual(['not allowed', 'Failed', 'crashed']); // by the app
   const cut = (...notes: string[]) => wordOf(model, order('busy', { state: 'stopped', notes }))[0];
   expect([cut('It was stopped before it was done.'), cut('It was interrupted.'), cut('The app quit before it was done.'), cut('The app did not see it end.')]).toEqual(['Stopped', 'Stopped', 'Cut off', 'Not finished']);
   // One that ended and said what it needs: its answer stays, and it asks.
@@ -104,5 +108,13 @@ it('has one word for how a step stands, the one of the other pages, and for a ca
   expect(run.slice(1).map((l) => l.step.text)).toEqual(['Ran 6 commands, 1 without a result yet', 'd6']);
   const calls = (['ok', 'running'] as const).map((status) => ({ key: status, name: 'Bash', input: { command: 'make' }, status, diffs: [] }) as unknown as ToolCall);
   const did = (steps: TrailStep[]) => { const d = didOf(calls, unsure(steps, steps[0]!)); return [d.commands.length, d.open.length]; };
+  // What he refused, or a rule did, and what he cancelled in agy's terminal: none of these is told as run.
+  const call = (name: string, result: string, x: object = {}): ToolCall => ({ key: result, name, input: { command: 'make', file_path: 'a.ts' }, status: 'failed', result, diffs: [], children: [], ...x }) as unknown as ToolCall;
+  const denied = [call('Bash', "The user doesn't want to proceed with this tool use. The tool use was rejected."), call('Bash', 'x', { asked: 'no' }), call('run_command', 'permission check failed for make: user denied permission'), call('Edit', 'The user refused this in Flockwork.'), call('Bash', 'Permission to use Bash with command make has been denied.')];
+  const ran = call('Bash', 'make: *** Error 1');
+  const [canceled] = buildRows([{ type: 'tool_call', callId: 'x', name: 'run_command', input: { CommandLine: 'make' }, subagentOf: null }, { type: 'tool_result', callId: 'x', ok: false, text: 'Step was canceled' }].map((item, i) => ({ chatId: 'c', seq: i + 1, at: '2026-12-17T10:00:00Z', item }) as TranscriptEvent)).flatMap((r) => (r.kind === 'tool' ? [r.tool] : []));
+  const { never, broke, commands, files } = didOf([...denied, canceled!, ran]);
+  expect([never, broke, commands, files]).toEqual([denied, [canceled], [ran], []]);
+  expect([...denied, ran].map(whyFailed)).toEqual([...Array(4).fill('You refused it'), 'Permission to use Bash with command make has been denied.', expect.stringMatching(/^Failed: /)]);
   expect([did([order('there'), open]), did([open]), did([order('busy', { state: 'working' }), step('c1', 'busy', { state: 'working' })])]).toEqual([[1, 1], [1, 1], [2, 0]]);
 });
