@@ -3,16 +3,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { Meanwhile, MeanwhilePull, Task } from '../../src/shared/protocol.js';
 import { tellParts } from '../../src/shared/meanwhile-words.js';
-import { git, startHarness, type Harness, type Script } from './harness.js';
+import { NO_FIRST_LOOK, fakeGh, git, startHarness, type Harness, type Script } from './harness.js';
 
 vi.setConfig({ testTimeout: 60_000 });
-const FAKE = fileURLToPath(new URL('../../src/engine/adapters/__fixtures__/fake-gh.mjs', import.meta.url));
 const REPO = 'me/app';
 const LINES = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
 const TEXT = `${LINES.join('\n')}\n`;
@@ -45,14 +43,15 @@ interface Pull {
 async function world(opts: { mergeLook?: { firstMs: number; waitingMs: number; usualMs: number }; trusts?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-meanwhile-')));
   roots.push(root);
-  const [dataDir, file, command] = ['data', 'github.json', 'gh'].map((x) => path.join(root, x)) as [string, string, string];
+  const [dataDir, file] = ['data', 'github.json'].map((x) => path.join(root, x)) as [string, string];
+  const gh = fakeGh(path.join(root, 'gh'), file);
   const time = { now: Date.now() };
   const opened: string[][] = [];
   const start = async () => {
-    h = await startHarness({ ...opts, dataDir, now: () => time.now, gh: { command, lookMs: 3_000 }, programs: { folders: [], start: async (args) => void opened.push(args) } });
+    h = await startHarness({ mergeLook: NO_FIRST_LOOK, ...opts, dataDir, now: () => time.now, gh: gh.options, programs: { folders: [], start: async (args) => void opened.push(args) } });
   };
   await start();
-  writeFileSync(command, `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' '${file}' "$@"\n`, { mode: 0o755 });
+  gh.install();
   writeFileSync(file, JSON.stringify({ repo: REPO, account: 'me', visibility: 'PUBLIC', origin: h.origin, pulls: [], next: 7, ways: [], calls: [] }));
   const { projectId } = await h.setup({});
   git(h.repo, 'config', 'remote.origin.pushurl', `git@github.com:${REPO}.git`);
@@ -95,7 +94,7 @@ async function world(opts: { mergeLook?: { firstMs: number; waitingMs: number; u
   const coder = (t: Task) => h.cmd({ type: 'open_chat', projectId, taskId: t.id, parentId: null, coder: true, name: 'Coder', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
   const tell = (t: Task, x: { key: string; state: string }, words = '', from: unknown = { send: () => {} }) =>
     h.engine.handleCommand({ id: randomUUID(), type: 'tell_meanwhile', taskId: t.id, chatId: h.chat('Coder').id, key: x.key, state: x.state, words }, from as never);
-  return { projectId, others, commit, push, task, hub, change, pull, asked, look, again, later, coder, tell, start, opened };
+  return { projectId, others, commit, push, task, hub, change, pull, asked, look, again, later, coder, tell, start, opened, rounds: () => gh.rounds(h) };
 }
 const loose = () => git(h.repo, 'count-objects');
 const says = (p: MeanwhilePull) => [p.number, p.conflict, p.files.map((f) => `${f.path}${f.conflict ? '!' : ''}${f.uncommitted ? '?' : ''}`).join(' ')];
@@ -279,17 +278,16 @@ it('is news once for each pull request and once more when it conflicts, also ove
 
 it('asks once in five minutes for all tasks, and nothing while no task has changed a file or the project is not trusted', async () => {
   const w = await world({ mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 5 * 60_000 } });
-  const rounds = () => new Promise((r) => setTimeout(r, 400));
   const t = await w.task('Mine', {});
-  await rounds();
+  await w.rounds();
   expect(await w.look(t)).toBeNull();
   expect(w.asked()).toBe(0);
   writeFileSync(path.join(t.worktreePath!, 'a.txt'), 'x\n');
   const other = await w.task('Other', { 'b.txt': 'x\n' });
   w.later(5 * 60_000);
-  await vi.waitFor(() => expect(w.asked()).toBe(1), { timeout: 10_000 });
+  await h.waitFor(() => w.asked(), 'the question of the clock');
   await Promise.all([w.look(t), w.look(other), w.look(t)]);
-  await rounds();
+  await w.rounds();
   expect(w.asked()).toBe(1);
   await w.again(t); // he opens one a minute later
   await w.look(other);
@@ -297,13 +295,14 @@ it('asks once in five minutes for all tasks, and nothing while no task has chang
   // After failures the clock asks less often: the first wait is ten minutes then.
   w.change({ ways: ['silent'] });
   w.later(5 * 60_000);
-  await vi.waitFor(() => expect(h.engine.snapshot().tasks.find((x) => x.id === t.id)!.meanwhile!.late).toEqual({ at: expect.any(String) }), { timeout: 10_000 });
+  expect(await h.waitFor(() => h.engine.snapshot().tasks.find((x) => x.id === t.id)!.meanwhile!.late, 'the end of a question without an answer')).toEqual({ at: expect.any(String) });
   expect(w.asked()).toBe(3);
   w.later(5 * 60_000);
-  await rounds();
+  await w.rounds();
   expect(w.asked()).toBe(3);
   w.later(5 * 60_000);
-  await vi.waitFor(() => expect(w.asked()).toBe(4), { timeout: 10_000 });
+  await h.waitFor(() => w.asked() > 3, 'the next question of the clock');
+  expect(w.asked()).toBe(4);
 
   await h.trust(w.projectId, false);
   w.later(20 * 60_000);

@@ -20,6 +20,9 @@ const GIT_CALLS = 6; // for one request
 const GIT_PATHS = 500;
 const NAMES = 5_000; // a folder with more is not searched for a pattern
 const WORDS = 160;
+// What can take a shell to another folder. Looked for without the signs that quote: c'd' is cd.
+const MOVES = /\b(?:cd|chdir|pushd|popd|source|eval)\b|(?:^|[\s;&|(){}!`])\.[ \t]+(?!-\w)[^\s;&|)]/;
+const QUOTES = /\\\n|\$(?=['"])|['"\\]/g;
 
 export interface Asked {
   chat: Chat;
@@ -84,7 +87,7 @@ function folderNow(asked: Asked, disk: Looks): string | null {
   events.forEach(({ item }, n) => {
     if (item.type !== 'tool_call' || item.subagentOf || startsAnew(item.name) || never.has(item.callId)) return;
     const command = commandIn(item.name, item.input);
-    if (!command || !/\b(?:cd|pushd|popd|source|eval)\b|^[ \t]*\. /m.test(command) || (n === last && command === commandIn(tool, input))) return;
+    if (!command || !MOVES.test(command.replace(QUOTES, '')) || (n === last && command === commandIn(tool, input))) return;
     if (disk.late()) return void (at = null);
     // Where it goes on after a command that went elsewhere depends on how that ended.
     const after = folderAfter(command, at, home, disk);

@@ -12,7 +12,7 @@ import { withSideDay } from './demo/side-day';
 import { homeNow, piecesOf } from './home-new/brought';
 import { newModel, valuesOf } from './map/next/wings/model';
 import { sync, topOf } from './map/next/wings/world';
-import { Model } from './model';
+import { Model, troubleOf } from './model';
 import { columnsOf } from './projects/columns';
 import { initialState, reduce } from './state/reducer';
 
@@ -35,6 +35,12 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   const c = countOf(model);
   expect([c.waits.length, c.chats, c.agents]).toEqual(counted);
   expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }); // not connected
+});
+
+it('one without a sign that he has looked at needs him no more, and is not counted as at work: nobody knows whether it is', () => {
+  const c = plain({ state: 'working', quietSince: '2026-12-22T14:00:00Z' });
+  const { waits, chats } = countOf(new Model({ ...app, chats: [c] }, {}, new Set(), Date.now(), undefined, false, [troubleOf(c)!]));
+  expect([waits.length, chats]).toEqual([0, 0]);
 });
 
 it('says them in one way', () => {

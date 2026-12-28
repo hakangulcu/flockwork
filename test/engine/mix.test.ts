@@ -649,8 +649,9 @@ it('runs the product with the command that the user confirmed, says its address,
   await h.waitFor(() => run().is === 'ended', 'it ended by itself');
   expect(run()).toMatchObject({ code: 3, why: 'It ended with exit code 3', last: 'no database' });
 
-  // A Node error says why in its first line, far above the last ones. Behind it npm says that the script failed.
-  await mix({ type: 'set_mix_command', command: `'${process.execPath}' -e 'console.log("Listening soon"); require("left-pad-none")'; echo; printf "n%s error code 1" pm; exit 1` });
+  // A Node error says why in its first line, far above the last ones. Behind it npm says that the script failed. All of it through one
+  // pipe: of two, a busy app can read the later words first.
+  await mix({ type: 'set_mix_command', command: `exec 2>&1; '${process.execPath}' -e 'console.log("Listening soon"); require("left-pad-none")'; echo; printf "n%s error code 1" pm; exit 1` });
   await mix({ type: 'start_mix' });
   await h.waitFor(() => run().is === 'ended' && run().code === 1, 'it fell over');
   expect(run().last).toMatch(/^Error: Cannot find module 'left-pad-none'\nRequire stack:\n/);
