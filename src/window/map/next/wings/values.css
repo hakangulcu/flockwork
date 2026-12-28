@@ -45,7 +45,7 @@
 .wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover{background:var(--c-hover,var(--c-line));color:var(--c-ink)}
 .wings-names{margin-left:14px}
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */
-.wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}
+.wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}.wings-edge [data-is=asks]{color:var(--c-waits)}
 /* where a map ends that is cut or was moved: it fades out below the sentence and above the tools. Nothing under these two can be pressed */
 .wings-band{position:absolute;left:0;z-index:2;background:var(--c-ground);opacity:0;pointer-events:none;transition:opacity .2s}
 .wings-band[data-at=top]{top:0;width:calc(var(--head-right,0px) + 90px);height:calc(var(--head-low,0px) + 20px);mask-image:linear-gradient(90deg,#000 calc(100% - 80px),transparent),linear-gradient(#000 calc(100% - 18px),transparent);mask-composite:intersect}
