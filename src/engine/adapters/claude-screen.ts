@@ -60,9 +60,12 @@ const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and
 const STOP_HOOKS_MS = 10 * 60_000; // no Stop hook of the user's own holds the end of a turn longer than this
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
-// Where the CLI asks, a message waits this long for a tool that has neither asked nor ended. What is still open: a hook of the
-// user's that takes longer than this, and in Auto one that takes longer than ASK_MS.
+// Where the CLI asks, a message waits this long for a tool that has neither asked nor ended, and LATE_WAIT_MS in all: many agents
+// can begin tools without a pause. After that it goes as in Auto, ASK_MS after the last tool that was let go. What is still open:
+// a hook of the user's that takes longer than SLOW_ASK_MS, or than ASK_MS in Auto and, while many agents begin tools, for a message
+// that has waited LATE_WAIT_MS.
 const SLOW_ASK_MS = 5_000;
+const LATE_WAIT_MS = 10_000;
 const ASKS_NOTHING = ['auto', 'bypassPermissions']; // the CLI's modes that are Auto in the app
 const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
@@ -392,11 +395,17 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   }
 
   protected blocked(): string | null {
+    const why = this.inTheWay();
+    if (why === null) return this.waitsLate() ? '' : null;
+    this.wantsNot();
+    return why;
+  }
+
+  private inTheWay(): string | null {
     if (this.requests.size || this.ending || this.justTyped()) return '';
     if (this.status() !== 'waiting') {
       this.limitMenu = null;
-      if (['command', 'unknown'].includes(this.line.state)) return HALF_TYPED;
-      return this.mayAskLate() ? '' : null;
+      return ['command', 'unknown'].includes(this.line.state) ? HALF_TYPED : null;
     }
     if (this.limitMenu === null) return this.account?.mine ? '' : MENU_OPEN;
     if (Date.now() >= this.limitMenu) {
@@ -456,6 +465,18 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     return !auto && [...this.unasked.values()].some((at) => Date.now() - at < SLOW_ASK_MS);
   }
 
+  // Asked each time that only the tools can be in the way of the next message. The time counts for those behind it too, and goes on
+  // when type() puts it back; while a question or the user is in the way it does not count (wantsNot).
+  private waitsLate(): boolean {
+    const now = Date.now();
+    for (const o of this.outbox) o.wanted = { ms: (o.wanted?.ms ?? 0) + (now - (o.wanted?.at ?? now)), at: now };
+    return this.mayAskLate() && (this.outbox[0]?.wanted?.ms ?? 0) < LATE_WAIT_MS;
+  }
+
+  private wantsNot(): void {
+    for (const o of this.outbox) if (o.wanted) o.wanted.at = null;
+  }
+
   // The request names no call, and a hook of the user's can have changed the input: in doubt all of them wait on.
   private hasAsked(body: Json): void {
     const alike = [...this.unasked.keys()].filter((c) => c.body.tool_name === body.tool_name && agentOf(c.body) === agentOf(body));
@@ -477,15 +498,16 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.touched = false;
     const gone = () => this.exited || !this.outbox.includes(out);
     while (!gone() && !this.asks() && this.mayAsk()) await new Promise((r) => setTimeout(r, 20));
-    if (!gone() && (this.asks() || this.mayAskLate())) {
+    if (!gone() && (this.asks() || this.waitsLate())) {
       out.typed = false; // nothing is written yet
       this.releaseKeys();
       return this.pump();
     }
     // A question that opens meanwhile would take the text and its Enter for the answer. What is in the line stays, under it.
     const answered = async () => {
-      while (!gone() && (this.asks() || this.mayAsk() || this.mayAskLate())) {
-        if (this.asks() || this.mayAskLate()) this.releaseKeys(); // the user answers it, or types on
+      while (!gone() && (this.asks() || this.mayAsk() || this.waitsLate())) {
+        if (this.asks()) this.wantsNot();
+        if (this.asks() || this.waitsLate()) this.releaseKeys(); // the user answers it, or types on
         else this.held ??= '';
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -506,11 +528,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       // The user typed next to the image: it goes again, whole, once the line is empty.
       out.stuck = this.line.appText = true;
       this.setWaits(NOT_TAKEN);
+      this.wantsNot();
       this.releaseKeys();
       return this.pump();
     }
     this.held ??= '';
     this.pty.write(keys + typed(out.text));
+    this.wantsNot();
     out.sent = true;
     if (slashName(out.text)) this.command = { at: Date.now() };
     this.after(1_000, () => {

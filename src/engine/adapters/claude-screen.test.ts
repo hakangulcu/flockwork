@@ -186,3 +186,38 @@ it('a message waits for each tool that was let go, and meanwhile the keys of the
   await vi.advanceTimersByTimeAsync(300);
   expect(wrote.slice(1)).toEqual([expect.stringContaining('from another chat')]);
 });
+
+it('a message waits 10 s at most while agents begin one tool after the other, also one behind another; a question that stands open does not count', async () => {
+  vi.useFakeTimers();
+  const { chat, hook, requests, wrote } = begin();
+  hook('StatusLine');
+  let n = 0;
+  const begins = () => hook('PreToolUse', { ...test, ...agent(`a${++n}`), tool_use_id: `t${n}` });
+  const typed = (text: string) => wrote.some((w) => w.includes(text));
+  const secondsUntil = async (text: string) => {
+    for (let s = 0; s < 30; s++) {
+      if (typed(text)) return s;
+      begins();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    return null;
+  };
+  begins();
+  chat.sendNow('the first');
+  chat.sendNow('the second');
+  const first = await secondsUntil('the first');
+  hook('UserPromptSubmit', { prompt: 'the first' });
+  expect([first, await secondsUntil('the second')]).toEqual([10, 1]);
+  hook('UserPromptSubmit', { prompt: 'the second' });
+
+  begins();
+  chat.sendNow('the third');
+  hook('PermissionRequest', { ...test, ...agent(`a${n}`) });
+  await vi.advanceTimersByTimeAsync(60_000);
+  begins();
+  chat.answerPermission(requests()[0]!, true);
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(typed('the third')).toBe(false);
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(typed('the third')).toBe(true);
+});
