@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message, Task } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
-import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
+import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
 import { Tree, runningCount } from './components/chrome';
 import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
@@ -27,7 +27,7 @@ describe('the tabs', () => {
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];
   const nothing = () => {};
-  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
+  const bar = (at: string | null, listIs?: ListIs) => renderToStaticMarkup(createElement(TopBar, { at, projects, listIs, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
   const tabs = (at: string | null) =>
     [...bar(at).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 
@@ -60,6 +60,14 @@ describe('the tabs', () => {
     expect(is({ state: 'asked_you' })).toBe('waiting');
     expect(is({ failedCommand: 'npm test' })).toBe('problem');
     expect(is({ state: 'asked_you', failedCommand: 'npm test' })).toBe('waiting');
+  });
+
+  it('have the button of the list at the left before them: it says what a press does, or why it does nothing now', () => {
+    const button = (is?: ListIs) => /<button[^>]*aria-label="((?:Show|Hide) the list of chats)" title="([^"]*)"[^>]*?( disabled="")?>.*role="tab"/.exec(bar('all', is))?.slice(1);
+    expect(button('hidden')).toEqual(['Show the list of chats', 'Show the list of chats (⌘F)', undefined]);
+    expect(button('shown')).toEqual(['Hide the list of chats', 'Hide the list of chats', undefined]);
+    expect(button('narrow')).toEqual(['Show the list of chats', expect.stringContaining('too narrow'), ' disabled=""']);
+    expect(button()).toBeUndefined();
   });
 
   it('mark none on a page of its own, and stay in reach of the keyboard', () => {
@@ -109,12 +117,9 @@ describe('the chats list', () => {
     ],
   });
   const nothing = () => {};
-  const list = (view: string) =>
-    [
-      ...renderToStaticMarkup(
-        createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing, onClose: nothing }),
-      ).matchAll(/<(?:h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g),
-    ].map((m) => m[1] ?? m[2]);
+  const drawn = (view: string) =>
+    renderToStaticMarkup(createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
+  const list = (view: string) => [...drawn(view).matchAll(/<(?:h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
 
   it('has each chat where the map has it: those in the terminals of the user are not among the shared ones', () => {
     expect(list(project.id)).toEqual(['Tasks', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
@@ -124,6 +129,13 @@ describe('the chats list', () => {
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'tree:openProjs' ? JSON.stringify([project.id]) : null) });
     expect(list('all')).toEqual(['Projects', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
     vi.unstubAllGlobals();
+  });
+
+  it('says how many accounts there are, and at each one only its name', () => {
+    const words = (html: string) => html.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' ');
+    const html = drawn('all');
+    expect(words(/<h3>Accounts.*?<\/h3>/.exec(html)![0])).toBe(`Accounts ${app.accounts.length}`);
+    expect([...html.matchAll(/<button[^>]*data-tree-id="a:.*?<\/button>/g)].map((m) => words(m[0]))).toEqual(app.accounts.map((a) => a.name));
   });
 
   it('Cmd+K names the group of the map too, so typing "terminal" finds those', () => {

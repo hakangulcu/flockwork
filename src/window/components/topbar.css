@@ -4,6 +4,7 @@
 .tb :is(button,.ui-menu){-webkit-app-region:no-drag}
 .tb-lights{display:flex;gap:var(--s8);flex:none;margin-right:var(--s8)}.tb-lights i{width:12px;height:12px;border-radius:var(--r-round);background:var(--line)}
 html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
+.tb-list{margin-right:calc(-1*var(--s4))}
 .tb-tabs{display:flex;align-self:stretch;flex:0 1 auto;overflow:auto hidden;scrollbar-width:none}
 .tb-tabs button{display:flex;align-items:center;gap:var(--s8);flex:none;padding:2px var(--s12) 0;border-bottom:2px solid transparent;color:var(--second);white-space:nowrap;touch-action:none}
 .tb-tabs button:hover{color:var(--text)}.tb-tabs button[aria-selected=true]{border-color:var(--link);color:var(--text);font-weight:600}

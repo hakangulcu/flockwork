@@ -23,6 +23,7 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .tree{width:256px;flex:none;border-width:0 var(--s8) var(--s8);border-radius:var(--s20);padding:var(--s8) var(--s8) var(--s16);overflow-y:auto;scrollbar-width:thin}
 .tree .filter{margin:var(--s4) 0 var(--s8)}
 .tree h3{display:flex;justify-content:space-between;align-items:center;padding:var(--s20) var(--s8) var(--s8);font-size:var(--small);color:var(--second)}.tree h3 button{color:var(--link);font-weight:500}
+.tree h3 span{flex:1;margin-left:var(--s8);font-weight:400}
 .tree .note{padding:var(--s4) var(--s8)}.tree .note.in{padding-left:var(--s32)}.tree-bar{margin:0 0 calc(-1*var(--s8))}
 .tr{display:flex;align-items:center;gap:var(--s8);width:100%;height:32px;padding:0 var(--s8) 0 calc(var(--s8) + var(--d,0)*var(--s16));border-radius:var(--r-card);white-space:nowrap;transition:background var(--fast)}
 .tr:hover{background:var(--hover)}.tr:is(.on,[aria-pressed=true]){background:var(--pick)}
