@@ -258,6 +258,7 @@ import {
 export const MCP_SERVER_NAME = 'orchestrator';
 const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
 const OF_SETUP = 'setup:'; // and of the task's, for its setup command
+const PID_KEPT_MS = 10_000; // the number of a process is kept within this after its start, also on a busy Mac
 const OWN_REASON = 'own-reason:'; // in front of a task's id: why the chat suggested it, without what the app said before that
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
@@ -605,6 +606,7 @@ export class Engine {
   private readonly policy: Policy;
   private quietChecked: number;
   private closing = false;
+  private ownStart: string | null = null; // when this process started, as soon as ps has said it
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
@@ -1477,6 +1479,7 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
+    void processStart(process.pid).then((at) => (this.ownStart = at));
     const [left, ofMixes, ofSetups, ofBoth]: [ChatPid[], ChatPid[], ChatPid[], ChatPid[]] = [[], [], [], []];
     for (const p of this.store.listProcesses()) (p.chatId.startsWith(OF_MIX) ? ofMixes : p.chatId.startsWith(OF_SETUP) ? ofSetups : p.chatId.startsWith(OF_BOTH) || unborn.has(p.chatId) ? ofBoth : left).push(p);
     this.both.start(Promise.all(ofBoth.map((p) => this.endLeftover(p))));
@@ -1591,7 +1594,11 @@ export class Engine {
   private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<boolean> {
     if ((await processStart(engine.pid)) === engine.startedAt) return false;
     const started = await processStart(pid);
-    if (started ? started === startedAt : await startedBy(engine.pid, pid)) {
+    // Kept before ps had answered: it ran at that time, so a process with its number that began later is another one.
+    const keptAt = startedAt.endsWith('Z') ? Date.parse(startedAt) : null;
+    const before = started && keptAt !== null ? keptAt - Date.parse(`${started} UTC`) : null;
+    const isIt = before === null ? started === startedAt : before >= 0 && before < PID_KEPT_MS;
+    if (started ? isIt : await startedBy(engine.pid, pid)) {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     } else if (!started && isPidAlive(-pid)) this.log(`a group ${pid} runs on: it had the number of a command of ${this.who(chatId)}, but nothing shows that the app started it`);
@@ -2694,11 +2701,20 @@ export class Engine {
   // written once there is room.
   private async rememberPid(chatId: Id, pid: number | null | undefined, runs: () => boolean): Promise<void> {
     if (!pid) return;
+    // A setup command first without its start: ps takes a while, and the engine can be killed meanwhile. Not a chat's CLI:
+    // its start says which process it is (started.ts).
+    const early = chatId.startsWith(OF_SETUP) || chatId.startsWith(OF_MIX) ? new Date().toISOString() : '';
+    const keep = (startedAt: string, engineStart: string) => this.store.putProcess({ chatId, pid, startedAt, engine: { pid: process.pid, startedAt: engineStart } });
+    try {
+      if (early && this.ownStart && !this.closing && !this.held.takesNoWrite()) keep(early, this.ownStart);
+    } catch (err) {
+      this.log(`keeping the number of a process failed: ${appError(err)}`);
+    }
     const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
     while (engineStart && !this.closing && runs()) {
       try {
         // No start: a shell that is gone already, with what it started still running in its group.
-        return this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+        return keep(startedAt ?? early, engineStart);
       } catch (err) {
         this.log(`keeping the number of a process failed: ${appError(err)}`); // the CLI runs all the same
         await this.held.takesAgain();

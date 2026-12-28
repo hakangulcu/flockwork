@@ -199,7 +199,8 @@ export function scopeKey(scope: RuleScope): string {
   return `task:${scope.taskId}`;
 }
 
-// A chat's CLI and the engine that runs it. startedAt as processStart() gives it.
+// A chat's CLI and the engine that runs it. startedAt as processStart() gives it, or, of a setup command until
+// ps has said it, the time when the number was kept (ISO): it ran then.
 export interface ChatPid {
   pid: number;
   chatId: Id;
