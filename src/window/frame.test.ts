@@ -7,7 +7,7 @@ import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
 import { Tree, runningCount } from './components/chrome';
-import { waiting } from './components/messages';
+import { Log, waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { projectItems } from './calm/find/ThingMenus';
@@ -270,4 +270,16 @@ it('the messages that wait are the questions without an answer in all projects, 
   const msg = (id: string, from: Chat, to: string, x: Partial<Message> = {}): Message => ({ id, from: from.id, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - Number(id.slice(1)) * 60_000).toISOString(), ...x });
   const messages = [msg('m9', a[0]!, a[1]!.id), msg('m7', b[0]!, b[1]!.id), msg('m5', a[0]!, 'c-gone'), msg('m4', a[0]!, a[1]!.id, { status: 'answered' }), msg('m3', a[1]!, a[0]!.id, { kind: 'tell' }), msg('m2', b[0]!, a[1]!.id)];
   expect(waiting(modelOf({ ...app, messages })).map((e) => e.id)).toEqual(['m9', 'm7', 'm2']);
+});
+
+it('Messages says of which task a chat is, and keeps who it is apart: where room is missing the task gets shorter', () => {
+  const app = day().app!;
+  const task: Task = { ...app.tasks[0]!, id: 't', name: 'Refund flow' };
+  const like: Chat = { ...app.chats[0]!, projectId: task.projectId };
+  const chats: Chat[] = [{ ...like, id: 'a', name: 'Payments engineer', taskId: 't' }, { ...like, id: 'b', name: 'Refund flow · Implementer', taskId: 't' }, { ...like, id: 'c', name: 'Skeptic', taskId: null }];
+  const msg = (id: string, from: string, to: string): Message => ({ id, from, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 60_000).toISOString() });
+  const props = { view: task.projectId, picked: null, height: 200, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onToggle() {}, onOlder() {} };
+  const html = renderToStaticMarkup(createElement(Log, { ...props, model: modelOf({ ...app, tasks: [task], chats, messages: [msg('m1', 'a', 'b'), msg('m2', 'c', 'a')] }) }));
+  const names = [...html.matchAll(/<b class="whom"[^>]*>(.*?)<\/b>/g)].map((x) => [...x[1]!.matchAll(/<span[^>]*>(.*?)<\/span>/g)].map((y) => y[1]));
+  expect(names).toEqual([['Skeptic'], ['Refund flow', '· Payments engineer'], ['Refund flow', '· Payments engineer'], ['Refund flow', '· Implementer']]);
 });

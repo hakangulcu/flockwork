@@ -29,7 +29,9 @@ export const hasDot = (c: Chat): boolean => c.t.st.k === 'works';
 export const nameOf = (m: Model, c: Chat): string[] => {
   const room = mix(m, 176, 212) - 24 - (hasDot(c) ? 10 : 0);
   if (c.builds) return [wrapAt(m, c.name.replace(/ · [^·]*$/, ''), 13, 600, room, 1)[0]!, ...buildsIn(m, c, 13, 600, room, wrapAt)]; // else both of the two would read the same
-  return nameLines(c, c.name, (s) => wrapAt(m, s, 13, 600, room, 2));
+  // Below the lead of its task the line to it says whose it is.
+  const name = c.parent && c.parent.now.taskId === c.now.taskId ? c.role : c.name;
+  return nameLines(c, name, (s) => wrapAt(m, s, 13, 600, room, 2));
 };
 export const wordsHigh = (m: Model, c: Chat): number => nameOf(m, c).length * LINE + (wordOf(c) || m.heard?.chats.has(c.id) ? WORD : 0);
 

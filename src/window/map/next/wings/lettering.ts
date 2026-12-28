@@ -388,7 +388,7 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
   for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && !(p === q.a ? q.b : q.a).away && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return null;
   const [H, Z] = [half(m), m.Z];
   const words = one(m, 'type-words');
-  const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
+  const x = Math.max(p.x + H + 26, p.x + p.bow.R + (p.open < 0.98 ? TEAM + 5 : 14)); // folded its agents are dots without names: TEAM from the last one
   const py = lineY(p);
   const end = Math.min(...p.led.map((q) => q.x - H - (p.led.length === 1 && Math.abs(lineY(q) - py) < 1 ? 0 : wide(m, 'fork')))) - 14; // before the first line bends off
   const w = Math.min(330, end - x);

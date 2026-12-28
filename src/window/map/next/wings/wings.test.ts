@@ -2567,6 +2567,25 @@ it('chats whose names begin the same way are told apart: by names, in the size o
   expect(nameOf(m, chats[5]!)).toEqual(['Print: one page']);
 });
 
+it('by names a chat below the lead of its task says only its role, whole; its lead, and one whose lead is in another task, say the task too', () => {
+  const day = crowd(25, {});
+  const task = (id: string, name: string) => ({ ...day.app.tasks[0], id, name, projectId: 'shop' }) as Task;
+  day.app.tasks = [task('t1', 'Move orders to Postgres'), task('t2', 'Price rounding')];
+  const own: Record<string, Partial<Day['app']['chats'][number]>> = {
+    n0: { taskId: 't1', name: 'Lead' },
+    n1: { taskId: 't1', name: 'Table checker', parentId: 'n0' },
+    n2: { taskId: 't1', name: 'Database engineer', parentId: 'n0' },
+    n3: { taskId: 't2', name: 'Implementer', parentId: 'n0' },
+  };
+  day.app.chats = day.app.chats.map((c) => ({ ...c, ...own[c.id] }));
+  const m = crowded(day, 1440, 900);
+  fit(m);
+  rest(m);
+  expect(m.byName).not.toBeNull();
+  const says = (id: string) => nameOf(m, m.byId.get(id) as Chat).join(' ');
+  expect(['n0', 'n1', 'n2', 'n3'].map(says)).toEqual(['Move orders to Postgres · Lead', 'Table checker', 'Database engineer', 'Price rounding · Implementer']);
+});
+
 it('red is only the last bend of the line to a chat that failed, also when he moved it, by names and in the size of reading', () => {
   const day = crowd(9, {});
   day.app.chats = day.app.chats.map((c) => ({ ...c, parentId: null, ...(c.id === 'n2' && { state: 'crashed' as const }) }));
@@ -3180,6 +3199,14 @@ it('along the line of a lead a long name and the time stand whole, in two rows i
   expect(bad).toEqual([]);
   expect(seen.two).toBeGreaterThan(0);
   expect(seen.alone).toBeGreaterThan(0);
+});
+
+it('on the line of a lead whose agents are folded stands what was said where that has room, and not only how many messages', () => {
+  const m = open(dayOf('four', NOW), 1440, 900);
+  drawn(m);
+  const along = [...m.sayings.values()].map((q) => q.block).filter((b) => /^l\d:up$/.test(b.id));
+  expect(m.chats.filter((c) => c.led.length && c.open < 0.5).length).toBe(3);
+  expect(along.map((b) => [b.id, b.whole])).toEqual([['l0:up', true], ['l1:up', true], ['l2:up', true], ['l3:up', true]]);
 });
 
 it('words along the line of a lead keep clear of its agents, 24 from their names and dots: else they read as words of one of them', () => {
