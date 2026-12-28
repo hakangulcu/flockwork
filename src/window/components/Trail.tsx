@@ -6,13 +6,13 @@ import { appWords, gist, readIncoming } from '../exchanges';
 import { keysInto } from '../focus';
 import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, foundPlace, shortPath, tok } from '../model';
-import { buildRows, diffStats, toolName, unfinished, windowRange, type Row, type ToolCall } from '../rows';
+import { buildRows, diffStats, toolName, unfinished, went, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
-import { FILTERS, courseOf, didOf, foldsAfter, headOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, courseOf, didOf, foldsAfter, headOf, inFolder, isHisNo, isPart, isRun, lineOf, opensAt, took, trailLines, unsure, verbOf, when, whyFailed, wholeTask, wordOf, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { useAnswers, useEnds } from './Gap';
 import { Icon } from './icons';
@@ -332,6 +332,7 @@ function Line({ model, l, on, now, decisions, onPick, onFold }: { model: Model; 
         {s.lines && <Lines {...s.lines} />}
         {s.count && <span className="trail-m">{s.kind === 'file' ? `${s.count} edits` : `${s.count} times`}</span>}
         {bad && <Word is="crashed">Failed</Word>}
+        {isHisNo(s) && <span className="trail-m">{word}</span>}
         {time && <time>{time}</time>}
         <span
           className={'fold-at' + (l.open ? ' open' : '')}
@@ -594,6 +595,8 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
           )}
           <Calls title={`Ran ${many(did.commands.length, 'command')}`} id={step.id} calls={did.commands} run={run} open={!part} />
           <Calls title={`Used ${many(did.tools.length, 'other tool')}`} id={step.id} calls={did.tools} run={run} open={!part} />
+          <Calls title="Did not run" id={step.id} calls={did.never} run={run} open={!part} />
+          <Calls title="Did not finish" id={step.id} calls={did.broke} run={run} open={!part} />
           <Calls title="No result yet" id={step.id} calls={did.open} run={run} open={!part} unsure />
           {others.length > 0 && (
             <Section title="Asked and noted">
@@ -687,17 +690,18 @@ const CALL_SIGN = { running: 'working', ok: 'done', failed: 'crashed', stopped: 
 function Call({ t, run, open: first, unsure }: { t: ToolCall; run: Run; open: boolean; unsure?: boolean }) {
   const [open, setOpen] = useState(first);
   const { text, more, whole } = lineOf(t);
+  const never = went(t) === 'never';
   const time = t.endAt ? took(Date.parse(t.endAt) - Date.parse(t.at)) : '';
   return (
     <div className="trail-f">
       <button className="trail-c" aria-expanded={open} title={text} onClick={() => setOpen(!open)}>
-        {!unsure && <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: unfinished(t), held: 'Held back once by the app' }[t.status]} />}
+        {!unsure && <Sign says is={never ? 'paused' : CALL_SIGN[t.status]} title={never ? 'Did not run' : { running: 'Running', ok: 'Done', failed: 'Failed', stopped: unfinished(t), held: 'Held back once by the app' }[t.status]} />}
         <code>
           {callKind(t.name, t.input) === 'tool' && `${toolName(t.name)} `}
           {text}
         </code>
         {more > 0 && <span className="trail-m">{more} more {more === 1 ? 'line' : 'lines'}</span>}
-        {t.status === 'failed' ? <span className="bad">{whyFailed(t)}</span> : <span className="trail-m">{unsure ? '' : t.status === 'running' ? 'Running' : t.status === 'stopped' ? unfinished(t) : time}</span>}
+        {t.status === 'failed' ? <span className={never ? 'trail-m' : 'bad'}>{whyFailed(t)}</span> : <span className="trail-m">{unsure ? '' : t.status === 'running' ? 'Running' : t.status === 'stopped' ? unfinished(t) : time}</span>}
         <Icon name="chevron" />
       </button>
       {open && (

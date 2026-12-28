@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
+import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { exitCode } from '../../shared/checks.js';
 import { behindNotes } from '../../shared/own-words.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
@@ -52,6 +53,18 @@ function toolName(call: Json, appServer: string, theirs: readonly string[]): str
   return its.length === 1 && its[0] !== appServer ? `mcp__${server(its[0])}__${name.slice(its[0]!.length + 5)}` : name;
 }
 
+// Did the user say No to a call, in agy's own words (1.6.4)? The command stands in the line too and can have the same words, so
+// the other ends count first: nobody answered for 60 s, a rule, a hook.
+const DENIED = /^\s*(?:Encountered error in step execution: )?permission check failed for [^]*: user denied permission\b/;
+const NOT_BY_HIM = /timed out waiting for user response|is denied by your permission settings|denied by pre-tool hook/;
+const deniedByUser = (l: Json, said: string): boolean => l.status === 'ERROR' && DENIED.test(said) && !NOT_BY_HIM.test(said);
+
+// When the step of a line ended, as its text says. Of several calls the next line tells only when that one began.
+const completedAt = (l: Json, began: string): string | null => {
+  const at = Date.parse(/^Completed At: (\S+)/m.exec(String(l.content ?? '').slice(0, 200))?.[1] ?? '');
+  return at >= Date.parse(began) ? new Date(at).toISOString() : null;
+};
+
 // The result of a call. The log does not say which call it is of: results come in the order of the calls.
 export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_result' } {
   const text = String(l.content ?? '').replace(/^(?:(?:Created|Completed) At:?[^\n]*\n)+/, '');
@@ -61,7 +74,7 @@ export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_re
   const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
   const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
   const diffs = !ok || typeof file !== 'string' ? [] : typeof content === 'string' ? (call.args.Overwrite ? [] : [lineDiff(file, null, content)]) : changes.map((c: Json) => lineDiff(file, String(c.Target ?? ''), String(c.Replacement ?? '')));
-  return { type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(diffs.length ? { diffs } : {}), ...(typeof code === 'number' && code ? { exitCode: code } : {}) };
+  return { type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(deniedByUser(l, said) ? { refused: true as const } : {}), ...(diffs.length ? { diffs } : {}), ...(typeof code === 'number' && code ? { exitCode: code } : {}) };
 }
 
 // Subagent sessions recorded under <brain>/<parent>/.system_generated/subagents/<id>.json: not standalone chats.
@@ -104,7 +117,9 @@ export interface GeminiParseResult {
 // agy writes a line when its step is done, with the time the step began in it: a step ends when the next one begins, the
 // last one at `writtenAt`, the time of the file.
 // A turn is over with a word of the model that calls nothing, unless a command or a subagent of it runs on behind it: agy
-// goes on by itself when that one's message comes (SYSTEM_MESSAGE). After an error agy tries again by itself at first, and no
+// goes on by itself when that one's message comes (SYSTEM_MESSAGE). A call that the user cancels, also one that asks for his
+// permission, ends the turn: agy writes nothing more until the next prompt. So does his No to one. While another call of the same step
+// is open, that one tells. A question that agy gives up by itself ends nothing: the model goes on. After an error agy tries again by itself at first, and no
 // line says that it gave up: `failed` holds the error until the model says something, or the next prompt comes.
 export function parseGeminiLines(
   lines: readonly string[],
@@ -202,12 +217,14 @@ export function parseGeminiLines(
           continue;
         }
         if (l.status === 'CANCELED') {
+          if (emit) entries.push({ at: doneAt(i, at), key, item: { type: 'note', text: INTERRUPTED_THERE } });
           turn.begins();
           inTurn = false;
           pending.length = 0;
           step = null;
           continue;
         }
+        if (!inTurn) pending.length = 0; // of a turn that was canceled
         const calls = callsIn(l, sessionId, server);
         const used = usedIn(l, sessionId);
         const first = entries.length;
@@ -256,9 +273,16 @@ export function parseGeminiLines(
         const behind =
           call.name === 'invoke_subagent' ? /"conversationId"\s*:\s*"([\w-]+)"/.exec(String(l.content ?? ''))?.[1] : l.status === 'RUNNING' ? /task id: ([\w/-]+)/.exec(String(l.content ?? ''))?.[1] : undefined;
         if (behind) tasks.push({ id: behind, text: call.stepText, since: call.since });
+        const res = resultOf({ callId: call.callId, name: call.name, args }, l);
+        const over = l.status === 'CANCELED' || (!!res.refused && (!inTurn || !pending.length));
         if (emit) {
-          const res = resultOf({ callId: call.callId, name: call.name, args }, l);
           entries.push({ at: ended, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX) } });
+          if (over && inTurn) entries.push({ at: completedAt(l, at) ?? ended, key, item: { type: 'note', text: INTERRUPTED_THERE } });
+        }
+        if (over) {
+          inTurn = false;
+          step = null;
+          continue;
         }
         inTurn = true;
         step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };
@@ -270,6 +294,7 @@ export function parseGeminiLines(
         tasks = tasks.filter((t) => t.id !== from);
         if (canceled) continue;
         failed = null;
+        if (!inTurn) pending.length = 0;
         inTurn = true; // the model reads it now
         step = { text: 'Thinking', since: at };
       }

@@ -3,7 +3,7 @@
 // searches collapse into one row with a count.
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
 import { neverBegan } from '../shared/checks';
-import { cutOf } from '../shared/cuts';
+import { canceledCall, cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
 import { heldBack } from '../shared/held';
 import { commandIn, fileIn } from '../shared/request';
@@ -70,7 +70,8 @@ const looks = (t: ToolCall) => onlyLooks(t.name) && !t.subagent && !t.diffs.leng
 // working: the calls that started the agents still at work, which a turn's end does not stop.
 // lead: these are the lines of a chat as the window holds them, some may be missing, and these older ones are known. Without it
 // they are picked lines.
-export function buildRows(events: readonly TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set(), lead?: readonly TranscriptEvent[]): Row[] {
+// asks: the call that waits for his answer where the chat is open outside the app: no line says so.
+export function buildRows(events: readonly TranscriptEvent[], live = true, said: readonly Said[] = [], working: ReadonlySet<string> = new Set(), lead?: readonly TranscriptEvent[], asks?: string): Row[] {
   const rows: (Row | { kind: 'tool'; key: string; tool: ToolCall })[] = [];
   const calls = new Map<string, ToolCall>(); // the latest call with each id
   const running = new Set<ToolCall>(); // those of them without a result, oldest first
@@ -227,6 +228,8 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
   say(Infinity);
   // A turn that ended (or a chat that stopped) leaves no call running.
   if (!live) stopAll();
+  const waits = asks === undefined ? undefined : calls.get(asks);
+  if (waits?.status === 'running') waits.asked = 'open';
   for (const tool of calls.values()) tool.children = group(tool.children);
   // A call whose result is not here stands with the missing lines, not as one that was stopped.
   return group((unsure.size ? rows.filter((r) => r.kind !== 'tool' || !unsure.has(r.tool) || r.tool.endAt || r.tool.children.length) : rows) as Row[]);
@@ -248,7 +251,7 @@ const callOf = ({ chatId, seq, at }: TranscriptEvent, { callId, name, input, sub
   children: [],
 });
 const ends = (tool: ToolCall, at: string, item: Extract<TranscriptItem, { type: 'tool_result' }>) =>
-  void Object.assign(tool, { status: item.ok ? 'ok' : callKind(tool.name, tool.input) === 'agent' && heldBack(item) ? 'held' : 'failed', endAt: at, result: item.text, images: item.images ?? [], diffs: item.diffs ?? [] });
+  void Object.assign(tool, { status: item.ok ? 'ok' : callKind(tool.name, tool.input) === 'agent' && heldBack(item) ? 'held' : canceledCall(item) ? 'stopped' : 'failed', endAt: at, result: item.text, images: item.images ?? [], diffs: item.diffs ?? [] });
 const agentIs = (tool: ToolCall, item: Extract<TranscriptItem, { type: 'subagent' }>) =>
   void (tool.subagent = { description: item.description || tool.subagent?.description || '', done: item.status === 'done' || item.status === 'failed' });
 

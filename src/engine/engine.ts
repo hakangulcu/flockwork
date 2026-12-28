@@ -225,7 +225,9 @@ import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
 import { UnheardLook } from './unheard.js';
+import { BranchLooks } from './unheard-branches.js';
 import { readChange } from './unheard-change.js';
+import { wholeCalls } from './adapters/claude-whole.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -697,6 +699,7 @@ export class Engine {
   private readonly both: Both;
   private readonly meanwhile: MeanwhileWatch | null;
   private readonly unheard: UnheardLook;
+  private readonly branches: BranchLooks;
   private readonly search: ChatSearcher;
   private readonly whoHeard: WhoHeardIt;
   private correcting: Promise<unknown> = Promise.resolve(); // one press after the other: the second finds what the first sent
@@ -771,7 +774,7 @@ export class Engine {
       notify: (chat, title, body) => this.notify(chat, title, body),
       changed: () => {
         this.emit({ type: 'policy', policy: this.policy.state() });
-        this.unheard.turn();
+        this.lookAgain();
         this.emitSetup();
         if (!this.policy.acrossAccounts) this.closeWalledAsks('The company\'s rules do not let chats write to chats on another account.');
       },
@@ -1280,7 +1283,7 @@ export class Engine {
         pullWords: async (taskId) => (await this.pulls?.wordsOf(taskId)) ?? null,
         ask: async (account, question, signal) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal })) ?? { why: 'cli' },
         outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
-        used: (what, task, accountId, usage) => this.tally.own(what, task.id, accountId, usage),
+        used: (what, task, accountId, usage) => this.tally.own(what, task?.id ?? null, accountId, usage),
         save: (task) => this.saveTask(task),
         emit: (event) => this.emit(event),
         log: (line) => this.log(line),
@@ -1288,6 +1291,34 @@ export class Engine {
       options.unheardMs,
     );
     this.onEvent((event) => this.unheard.saw(event));
+    this.branches = new BranchLooks(
+      {
+        store: this.store,
+        now: () => this.now(),
+        projects: () => [...this.projects.values()].filter((p) => trusts(p)),
+        tasks: () => this.tasks.values(),
+        task: (id) => this.tasks.get(id),
+        chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+        chats: () => [...this.removed.values(), ...this.chats.values()],
+        account: (id) => this.accounts.get(id ?? ''),
+        sees: (accountId, chat) => !this.wallBetween(accountId, chat),
+        refuses: (lead, account, model) => {
+          const rules = this.rulesOf(lead);
+          return accountRefusal(rules, account) ?? policyModel(rules.policy, account, model);
+        },
+        whole: async (chat, agent, callIds, since) => {
+          const account = this.accounts.get(chat.accountId);
+          const file = account?.provider === 'claude' && chat.sessionId ? this.adapters.claude?.sessionFile?.(account, chat.sessionId, chat.cwd) : null;
+          return file ? wholeCalls(file, agent, callIds, since) : new Map();
+        },
+        outsideAt: (line, agent) => this.whoHeard.outsideAt(line, agent),
+        emit: (event) => this.emit(event),
+        log: (line) => this.log(line),
+      },
+      this.unheard,
+      options.unheardMs,
+    );
+    this.onEvent((event) => this.branches.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -1392,6 +1423,7 @@ export class Engine {
       (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, ...(t.status === 'suggested' ? {} : { reason: withoutWait(t.reason) }), baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     this.unheard.start();
+    this.branches.start();
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
@@ -1570,6 +1602,7 @@ export class Engine {
       busy: () => this.finder.reads,
     });
     this.tally.cutByEnd(cutByEnd);
+    this.unheard.countCut();
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
     for (const [id, state] of listOf(saved(this.store, 'owedTells'), isOwed)) {
@@ -2610,6 +2643,7 @@ export class Engine {
       mixes: this.mixes.states(),
       policy: this.policy.state(),
       unheard: this.unheard.setting,
+      branchLooks: this.branches.list,
     };
   }
 
@@ -2632,7 +2666,7 @@ export class Engine {
     this.called.shutdown();
     this.finder.shutdown();
     this.links.shutdown();
-    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown()]);
+    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown(), this.branches.shutdown()]);
     this.lostEnds.shutdown();
     const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
     clearInterval(this.quietTimer);
@@ -6534,7 +6568,7 @@ export class Engine {
   // Only from the user's window. What a brake holds goes on; what the user said no to stays.
   private setNight(on: boolean): void {
     if (on === this.night.on) return;
-    queueMicrotask(() => this.unheard.turn());
+    queueMicrotask(() => this.lookAgain());
     this.night.turn(on, on ? this.loops.sent() : []);
     if (on) {
       for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (r.pairs.has(id) && (p.who || p.tool === MORE_AGENTS)) this.answerPair(r, id, true, false, 'night');
@@ -8648,6 +8682,12 @@ export class Engine {
     });
   }
 
+  // Night mode, a limit, a rule or the day can have changed what the user may not have heard of.
+  private lookAgain(): void {
+    this.unheard.turn();
+    this.branches.turn();
+  }
+
   // Looks for tasks whose branch was merged elsewhere, on the remote or by hand. The user's own actions go first: a look
   // ends for them (endLook), and none starts where one runs.
   private lookForMerges(): void {
@@ -8658,7 +8698,7 @@ export class Engine {
       .finally(() => {
         this.looking = null;
         this.meanwhile?.turn(); // after it, so that both do not fetch the base at once
-        this.unheard.turn();
+        this.lookAgain();
       });
     this.looking = { stop, done };
   }
@@ -10190,6 +10230,7 @@ export class Engine {
       case 'set_unheard':
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.unheard.set(cmd);
+        this.branches.turn();
         return null;
       case 'unheard_open':
         if (!from) throw new Error('Only the user can do that, in the window.');
@@ -10198,6 +10239,10 @@ export class Engine {
       case 'unheard_known':
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.unheard.know(this.task(cmd.taskId), String(cmd.finding), cmd.on === true);
+        return null;
+      case 'branch_look_known':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.branches.know(String(cmd.look), String(cmd.finding), cmd.on === true);
         return null;
       case 'set_open_with':
         this.opener?.choose(cmd.kind, String(cmd.program));
@@ -10482,7 +10527,7 @@ export class Engine {
       case 'send': {
         const chat = this.chat(cmd.chatId);
         // Words of a report that he sends on are still those of a chat.
-        const quoted = this.unheard.quoted(cmd.text);
+        const quoted = this.unheard.quoted(cmd.text) ?? this.branches.quoted(cmd.text);
         await this.userSend(chat, quoted ? quoteMarkers(cmd.text) : cmd.text, cmd.images, quoted?.outside);
         return null;
       }

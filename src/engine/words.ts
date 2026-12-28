@@ -4,6 +4,7 @@
 import { appError } from '../shared/clean.js';
 import type { Chat, ChatWords, Id, TranscriptEvent } from '../shared/protocol.js';
 import { hasTags, ownWords } from '../shared/own-words.js';
+import { cutByQuit } from '../shared/cuts.js';
 import { heard, skipped } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
 import { onlyBegins, plainName, wordsOf } from './letters.js';
@@ -12,6 +13,7 @@ import type { Store } from './store.js';
 const AT_ONCE = 50; // lines of a chat in one go; of more, as when a long session comes in, only the end is read
 const LOOKED = 'lookedFrom';
 const ENDS = 'endsKept'; // since when the question at the end of a message is kept
+const CUTS = 'cutsKept'; // since when the words say that the quit of the app cut the last turn
 const TAGS = 'tagsRead'; // since when no kept words have the tags of the CLI, only words that name one
 
 export interface WordsDeps {
@@ -42,12 +44,22 @@ export class Words {
     if (!from) store.putSetting(LOOKED, (from = this.deps.iso()));
     const older = !store.setting(ENDS);
     if (older) store.putSetting(ENDS, this.deps.iso());
+    const cuts = !store.setting(CUTS);
+    if (cuts) store.putSetting(CUTS, this.deps.iso());
     const tags = !store.setting(TAGS);
     for (const c of chats) {
       if (c.createdAt < from) c.lookedAt ??= from; // goes to the disk with whatever is kept of the chat next
       if (tags && c.words && hasTags(`${c.words.asked?.text} ${c.words.said?.text}`)) {
         this.tagged.set(c.id, older ? null : c.words);
         delete c.words;
+      }
+      if (cuts && c.words && !c.words.cutAt && ['idle', 'finished_unread'].includes(c.state)) {
+        const last = store.lastTranscriptEvents(c.id, 20);
+        if (cutByQuit(last)) {
+          c.words = { ...c.words, cutAt: last.at(-1)!.at };
+          this.changed.add(c.id);
+          this.soon();
+        }
       }
       if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
       else if (older && c.words && !c.removedAt && !c.leftAt) {

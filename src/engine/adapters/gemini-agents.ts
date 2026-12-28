@@ -142,6 +142,11 @@ export class GeminiAgents {
     return !!child?.working && !this.silent(child) && (child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === id && this.waits(c.id)));
   }
 
+  // The sessions of those with a call that has no result yet: it runs, or it asks the user. at: when the agent last wrote.
+  get unanswered(): { id: string; at: number }[] {
+    return [...this.children.values()].flatMap((c) => (c.working && c.calls.length ? [{ id: c.id, at: c.at }] : []));
+  }
+
   // The session got this message: is it from an agent it started?
   told(session: string, message: string): boolean {
     const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(message)?.[1];
@@ -225,7 +230,7 @@ export class GeminiAgents {
       this.item(result);
       // Where nobody told of the denial (denied()), the log does: in these words, or as a canceled call when the turn ended with it.
       child.canceled = l.status === 'CANCELED';
-      if (l.status === 'ERROR' && /permission check failed for [^]*: user denied permission\b/.test(String(l.content))) child.failed = true;
+      if (result.refused) child.failed = true;
       this.started(child.id, call, result.text);
     }
   }

@@ -3,10 +3,11 @@ import { asksHim, startsNow } from '../shared/map-data';
 import type { Chat } from '../shared/protocol';
 import { SILENT, silentFor, usedUp } from '../shared/says';
 import { usedUpUntil } from './accountWords';
-import { isSilent } from './counts';
+import { isCalm, isSilent, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
-import { clock, CUT_OFF, SIGNS, type Model, type Shape, type Sign } from './model';
+import { clock, CUT_OFF, isWorking, SIGNS, type Model, type Shape, type Sign } from './model';
 import { chatsText, signTogether } from './taskFold';
+import { haltedAt } from './waitsSince';
 
 export interface ListWords {
   sign: Shape;
@@ -46,21 +47,34 @@ export function listWords(model: Model, c: Chat): ListWords {
     case 'crashed':
       return says(dot, short, at(c.words?.failed?.at ?? c.lastTurnAt));
     case 'stopped':
-      return says(dot, short, at(c.stoppedAt ?? c.lastTurnAt));
+      return says(dot, short, at(haltedAt(c) ?? c.lastTurnAt));
     default:
       return says(dot, short, sign === 'chat' ? model.label(c) : SIGNS[sign].label);
   }
 }
 
-// The same of a folded task, or of a project in All projects: the sign of the chat that matters most.
-export function taskWords(model: Model, chats: readonly Chat[]): Pick<ListWords, 'sign' | 'short' | 'still'> & { needCount: number; failed: boolean } {
+// The same of a folded task, or of a project here and in its tab: the sign of the chat that matters most. offers: suggested tasks
+// that wait for him there. calm: nobody of those counted asks.
+export function taskWords(model: Model, chats: readonly Chat[], offers = 0): Pick<ListWords, 'sign' | 'short' | 'still'> & { needCount: number; calm: boolean; failed: boolean } {
   const all = chats.map((c) => listWords(model, c));
   const failed = all.find((x) => x.sign === 'crashed');
   const rest = signTogether(model, chats);
   const one = chats.find((c) => model.dot(c) === rest);
   const waits = all.filter((x) => x.sign === 'waiting');
-  const { sign, short, still } = waits.find((x) => x.full !== CUT_OFF) ?? waits[0] ?? failed ?? all.find((x) => x.still) ?? { sign: rest, short: shortOf(one ? model.sign(one) : 'new'), still: false };
-  return { sign, short, still, needCount: chats.filter((c) => model.needsYou(c)).length, failed: !!failed };
+  const problem = model.problem(chats.filter((c) => !isWorking(c) && !model.needsYou(c))); // also beside one that is silent
+  const says = (sign: Shape, short: string) => ({ sign, short, still: false });
+  const { sign, short, still } = model.offline
+    ? says('offline', shortOf('offline'))
+    : (waits.find((x) => x.full !== CUT_OFF) ??
+      waits[0] ??
+      (offers ? says('waiting', 'Suggested') : null) ??
+      failed ??
+      all.find((x) => x.sign === 'working' || x.sign === 'starting') ??
+      (problem ? says('problem', `${shortOf('done')}, ${problem}`) : null) ??
+      all.find((x) => x.still) ??
+      says(rest, shortOf(one ? model.sign(one) : 'new')));
+  const counted = chats.filter((c) => waitsForHim(model, c));
+  return { sign, short, still, needCount: counted.length, calm: isCalm(model, counted), failed: !!failed };
 }
 
 export function chatsAtWork(model: Model, chats: readonly Chat[], where: string): string {

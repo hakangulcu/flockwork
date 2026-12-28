@@ -12,6 +12,7 @@ import {
   type Account,
   type ChatAgent,
   type AccountLimits,
+  type BranchLook,
   type Chat,
   type Id,
   type IsoTime,
@@ -138,6 +139,12 @@ const MIGRATIONS: string[] = [
   `
   CREATE TRIGGER IF NOT EXISTS accounts_older_version BEFORE INSERT ON accounts WHEN EXISTS (SELECT 1 FROM accounts WHERE id = NEW.id)
     BEGIN SELECT RAISE(ABORT, '${SENTENCE}'); END;
+  `,
+  // What came of the looks at pushed branches, and every commit that had its one look, which is never forgotten (unheard-branches.ts).
+  // sum: of what the commit changes, so that the same change on another base is known again.
+  `
+  CREATE TABLE IF NOT EXISTS branch_looks (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS branch_tried (commit_id TEXT PRIMARY KEY, sum TEXT NOT NULL, at TEXT NOT NULL) WITHOUT ROWID;
   `,
 ];
 
@@ -457,6 +464,29 @@ export class Store {
 
   dropEndedAgent(chatId: Id, id: Id): void {
     this.every('DELETE FROM settings WHERE key = ?').run(`${ENDED_AGENT}${chatId}:${id}`);
+  }
+
+  /* the looks at pushed branches */
+
+  listBranchLooks(): BranchLook[] {
+    return (this.db.prepare('SELECT data FROM branch_looks ORDER BY at DESC, rowid DESC').all() as Row[]).flatMap((r) => parse<BranchLook>(r) ?? []);
+  }
+
+  putBranchLook(look: BranchLook): void {
+    this.db.prepare('INSERT INTO branch_looks (id, chat_id, at, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(look.id, look.chatId, look.at, JSON.stringify(look));
+  }
+
+  dropBranchLook(id: Id): void {
+    this.db.prepare('DELETE FROM branch_looks WHERE id = ?').run(id);
+  }
+
+  // Did this commit have its look, or another one with the same change?
+  branchTried(commit: string, sum = ''): boolean {
+    return !!this.db.prepare("SELECT 1 FROM branch_tried WHERE commit_id = ? OR (sum = ? AND sum <> '')").get(commit, sum);
+  }
+
+  putBranchTried(commit: string, sum: string, at: IsoTime): void {
+    this.db.prepare('INSERT OR IGNORE INTO branch_tried (commit_id, sum, at) VALUES (?, ?, ?)').run(commit, sum, at);
   }
 
   /* projects, tasks, chats: in the order they came into the app, so a write keeps the row (no REPLACE) */

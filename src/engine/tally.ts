@@ -170,8 +170,8 @@ export class Tally {
     store.putSetting(CUT, '[]');
   }
 
-  // A question of the app's own to a model, for a task: no chat used it, so it has a name of its own. Null: nobody knows how much.
-  own(name: string, taskId: Id, accountId: Id, u: LoneUsage | null): void {
+  // A question of the app's own to a model, for a task or a branch without one: no chat used it, so it has a name of its own. Null: nobody knows how much.
+  own(name: string, taskId: Id | null, accountId: Id, u: LoneUsage | null): void {
     const row = { id: `own ${randomUUID()}`, chatId: `app:${name}`, taskId, accountId, at: this.deps.now() };
     this.write([{ ...row, input: u?.input ?? null, output: u?.output ?? null, cached: u?.cached ?? null, cost: u?.costUsd ?? null, fixed: true }]);
   }

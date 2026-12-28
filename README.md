@@ -53,7 +53,7 @@ It shows one project, live. Lines lead from you to the chats you gave work to, a
 
 ### Home
 
-It collects what needs you from all projects: questions, permissions, suggested tasks, crashes, and chats that went silent. You answer right there. Beside it stand the results since you last looked, and what the app noticed by itself, such as a task that is busy without progress.
+It collects what needs you from all projects: questions, permissions, suggested tasks and crashes. You answer right there. Chats that went silent stand on their own below. Beside it stand the results since you last looked, and what the app noticed by itself, such as a task that is busy without progress.
 
 ![Home: the chat Running coach asks what the plan should do after a missed run, with three answers to choose from; beside it three new results and what is at work, each with how many of its agents finished](docs/flock-home.png)
 
@@ -77,7 +77,7 @@ So when a task is ready, the app lets Sonnet compare the reports and the change 
 
 ![The task Refunds over two cards: under "You may not have heard", part of a refund is dropped without an error and a test was taken out, each with the line that shows it; below, beside Merge into main, both stand again as "Done, and perhaps not told", and a third as "Never tried for real"](docs/look-unheard.png)
 
-It is on by default and uses some of your limits: about $0.30 at list price for a usual task, at most 20 times a day. It works where a Claude chat leads the task. **It misses some**: on 58 finished tasks of this project it found 7 or 8 of the 11 clear warnings that nobody had passed on. That number is for warnings in reports; for what was done without a word the trials are still small, and the docs have the numbers. When no line stands here, there may still be something ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-or-did-and-you-may-not-have-heard)).
+It is on by default and uses some of your limits: about $0.30 at list price for a usual task, at most 20 times a day. It works where a Claude chat leads the task. It also looks at each branch that a Claude chat pushes without a task, also one outside the app, but the window does not show those answers yet. **It misses some**: on 58 finished tasks of this project it found 7 or 8 of the 11 clear warnings that nobody had passed on. That number is for warnings in reports; for what was done without a word the trials are still small, and the docs have the numbers. When no line stands here, there may still be something ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-or-did-and-you-may-not-have-heard)).
 
 ### GitHub's answers
 
@@ -163,7 +163,7 @@ To update: `git pull && npm install && npm run open`. If the app was open, press
 
 ## Your data
 
-All of it stays on your Mac. Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal. The app asks your project's remote and GitHub about new commits and pull requests, with your own `git` and `gh`. By itself it asks a model only for what you may not have heard: Sonnet, on the account of the Claude chat that leads the task. It gets the reports, what you wrote and were told, the change and the commands of that task. You can switch that off in **Settings > Chats**.
+All of it stays on your Mac. Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal. The app asks your project's remote and GitHub about new commits and pull requests, with your own `git` and `gh`. By itself it asks a model only for what you may not have heard: Sonnet, on the account of the Claude chat that leads the task, or that pushed a branch without one. It gets the reports, what you wrote and were told, the change and the commands of that work. You can switch that off in **Settings > Chats**.
 
 Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account the app brings that account's [safety files](docs/setup-and-accounts.md#accounts) up to date by itself. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
 
