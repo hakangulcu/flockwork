@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import type { Id } from '../../../../shared/protocol';
 import { lay, letGo, rowsOf, type Bunched, type Laid, type Plan, type Unit } from './column';
 
+const LONG = 120_000; // hundreds of maps, all of it calculation: 35 s on a busy Mac
 const HALF = 160;
 const card = (id: Id, h = 100, kids: Unit[] = []): Unit => ({ id, h, kids, boxes: [[-HALF, -h / 2, HALF, h / 2]], left: HALF, reach: 460 });
 const all = (u: Unit): Unit[] => [u, ...u.kids.flatMap(all)];
@@ -322,7 +323,7 @@ it('any map in which he placed nothing yet: moved a little, nobody goes farther 
       }
     }
   }
-}, 30_000);
+}, LONG);
 
 const boxes = (m: ReturnType<typeof mapOf>) => new Map(m.plan.roots.flatMap(all).map((u) => [u.id, u.boxes.map((b) => [b[0] + m.laid.at.get(u.id)!.x, b[1] + m.laid.at.get(u.id)!.y, b[2] + m.laid.at.get(u.id)!.x, b[3] + m.laid.at.get(u.id)!.y] as const)] as const));
 const lie = (m: ReturnType<typeof mapOf>) => {
@@ -358,7 +359,7 @@ it('any map with 1 to 4 cards placed near each other: moved a little again, or g
     const again = lay(q.plan, null);
     for (const id of near) if (Math.abs(was.at.get(id)!.y - q.plan.places.get(id)!.y - units.find((u) => u.id === id)!.h / 2) < 0.1) expect([map, id, again.at.get(id)]).toEqual([map, id, was.at.get(id)]);
   }
-}, 30_000);
+}, LONG);
 
 it('200 maps with 10 drops each: what he placed stands still, nobody above moves in a group, the order stays, no card lies on another one, and he does not move', () => {
   // In the last two somebody new came where some had already gone past a card for want of room.
@@ -427,4 +428,4 @@ it('200 maps with 10 drops each: what he placed stands still, nobody above moves
       him = m.laid.him;
     }
   }
-}, 30_000);
+}, LONG);

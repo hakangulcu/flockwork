@@ -839,7 +839,12 @@ describe('in the engine', () => {
     // Also while the coder is at work already: nothing is asked then.
     let ends = () => {};
     h.scripts.set('Coder', () => new Promise<string>((r) => (ends = () => r('ok'))));
-    h.scripts.set('Lead', async (_p: string, ctx: TurnContext) => (ctx.emit(text('Know this: it can run twice.')), await ctx.call('tell', { chat: 'Coder', message: 'Mend it' }), 'ok'));
+    h.scripts.set('Lead', async (_p: string, ctx: TurnContext) => {
+      await ctx.call('tell', { chat: 'Coder', message: 'Mend it' });
+      await h.waitFor(() => h.chat('Coder').state === 'working', 'the coder at work');
+      ctx.emit(text('Know this: it can run twice.'));
+      return 'ok';
+    });
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'And?' });
     await h.waitFor(() => unheard()!.toldSince, 'that he was told');
     expect([h.chat('Coder').state, unheard()!.state, questions.length]).toEqual(['working', 'answered', 2]);

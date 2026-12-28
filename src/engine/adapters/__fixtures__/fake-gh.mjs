@@ -22,10 +22,14 @@ const [file, ...args] = process.argv.slice(2);
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const hub = JSON.parse(fs.readFileSync(file, 'utf8'));
 const way = hub.ways.shift() ?? '';
-const save = () => fs.writeFileSync(file, JSON.stringify(hub, null, 1));
+// Whole at any moment, and at once: what the test changes while this call goes on stays.
+const save = () => {
+  fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify(hub, null, 1));
+  fs.renameSync(`${file}.${process.pid}`, file);
+};
 hub.calls.push({ args, input, cwd: process.cwd(), prompts: process.env.GH_PROMPT_DISABLED !== '1' || !!process.stdin.isTTY });
+save();
 const end = (body, said = '', code = said ? 1 : 0) => {
-  save();
   const say = () => {
     if (body) process.stdout.write(JSON.stringify(body));
     if (said) process.stderr.write(said);
@@ -38,10 +42,7 @@ const end = (body, said = '', code = said ? 1 : 0) => {
     say();
   }, 20);
 };
-const never = () => {
-  save();
-  setInterval(() => {}, 1_000);
-};
+const never = () => void setInterval(() => {}, 1_000);
 const branch = (ref) => {
   try {
     return execFileSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: hub.origin, encoding: 'utf8' }).trim();
@@ -106,6 +107,7 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
   else {
     const number = hub.next++;
     hub.pulls.push({ number, repo: hub.repo, from: hub.repo, head, base, title, body });
+    save();
     if (way === 'taken') never();
     else if (way === 'broke') end(null, 'gh: HTTP 502\n');
     else if (way === 'cut') end(null, `Post "https://api.github.com/repos/${hub.repo}/pulls": unexpected EOF\n`);

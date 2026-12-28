@@ -6,8 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { aroundEach } from 'vitest';
+import { aroundEach, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
@@ -358,6 +359,50 @@ export function git(cwd: string, ...args: string[]): string {
       GIT_CONFIG_NOSYSTEM: '1',
     },
   }).trim();
+}
+
+// Writes a shell script for a test, and starts it once without its body: macOS checks each new program before its first start, one
+// after the other for the whole Mac. That takes 0.3 s, with twenty of them waiting 6 s, and each later start 0.01 s. So no limit of
+// the app's counts it.
+export function program(file: string, body: string): string {
+  writeFileSync(file, `#!/bin/sh\n[ -n "$ORCHESTRATOR_FIRST_START" ] && exit 0\n${body}\n`, { mode: 0o755 });
+  execFileSync(file, { env: { ...process.env, ORCHESTRATOR_FIRST_START: '1' } });
+  return file;
+}
+
+// The app's clock as it is, without its first look at the remote 15 s after the start: a slow test would get a question to GitHub that it did not ask.
+export const NO_FIRST_LOOK = { firstMs: 1e8, waitingMs: 60_000, usualMs: 5 * 60_000 };
+
+const FAKE_GH = fileURLToPath(new URL('../../src/engine/adapters/__fixtures__/fake-gh.mjs', import.meta.url));
+
+// A fake `gh` for the engine, whose GitHub stands in `file`. The app waits long for it, and only when no answer will come 3 s.
+export function fakeGh(command: string, file: string) {
+  let begun = 0;
+  const limit = () => (begun++, ['silent', 'taken'].includes(JSON.parse(readFileSync(file, 'utf8')).ways[0]) ? 3_000 : 30_000); // the app reads it once for each question
+  const options: NonNullable<EngineOptions['gh']> = {
+    command,
+    get lookMs() {
+      return limit();
+    },
+    get openMs() {
+      return limit();
+    },
+  };
+  return {
+    options,
+    install: () => void program(command, `exec '${process.execPath}' '${FAKE_GH}' '${file}' "$@"`),
+    // Three times from now the app's clock comes round and it does what is due by then; each question that it began has reached GitHub.
+    async rounds(h: Harness) {
+      const { meanwhile } = h.engine as unknown as { meanwhile: { run(...how: unknown[]): Promise<void> } };
+      const run = vi.spyOn(meanwhile, 'run');
+      try {
+        await h.waitFor(() => run.mock.settledResults.filter((r) => r.type === 'fulfilled').length >= 3, 'three rounds of the clock');
+      } finally {
+        run.mockRestore();
+      }
+      await h.waitFor(() => JSON.parse(readFileSync(file, 'utf8')).calls.length === begun, 'every question to arrive');
+    },
+  };
 }
 
 // A bare origin and a clone of it with one commit on main. Git makes them once for each test file, the tests get copies.
