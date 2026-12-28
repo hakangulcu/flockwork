@@ -22,7 +22,7 @@ import { useDraft } from '../state/drafts';
 import { OPENED, openedOnHome, openTerminal } from '../state/opened';
 import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
+import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, sinceOf, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
 import { LET_GO_ON } from '../night';
@@ -555,7 +555,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
   const thing: Thing = w ? (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id }) : (p.out?.thing ?? p.pair ?? { kind: 'chat', id: p.chatId });
-  const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
+  const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : sinceOf(p);
   const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.card && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
     <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(thing, does.opened) || undefined}>
@@ -895,8 +895,10 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           <h2>{head}</h2>
           <ul>
             {list.map((p) => (
-              <Line key={p.key} item={`work:${p.key}`} most={p.is === 'limit' ? 2 : 1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })}>
+              <Line key={p.key} item={`work:${p.key}`} most={p.is === 'limit' ? 2 : 1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={sinceOf(p)} time={sinceOf(p) ? lasted(does.now - Date.parse(sinceOf(p)!)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })}>
                 <Way way={p.way} does={does} />
+                {p.way && p.ready && <br />}
+                <Review ready={p.ready} does={does} />
               </Line>
             ))}
           </ul>

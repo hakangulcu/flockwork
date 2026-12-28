@@ -580,9 +580,13 @@ function movedLines(model: Model, lookedAt: string): string[] {
 
 export type Answer = { text: string; at: number; restart?: true; night?: true; both?: true }; // restart: no answer, he started it again. both: nor one alone, he let both be built. night: nor here, Night mode let it go on
 // What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
-// not have answered that one, or his answer did not arrive.
+// not have answered that one, or his answer did not arrive. Nor when it rests: it goes on no more, also when its last words were
+// too few to be told. Only one that he started again rests at once.
 export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
-  last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
+  last && !p.waits.length && (p.is !== 'rests' || last.restart) && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
+
+// Since when it is as it says. Nobody knows it of one at its limit: its last words can be much older.
+export const sinceOf = (p: Piece): IsoTime | null => (p.is === 'limit' ? null : p.saysAt);
 
 // The same where a brake asked him, and Night mode went on in his place.
 export function letByNight(model: Model, p: Piece): Answer | null {

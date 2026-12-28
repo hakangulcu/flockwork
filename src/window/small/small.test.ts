@@ -105,6 +105,16 @@ describe('who stands where', () => {
     }
   });
 
+  it('a task that is ready to merge says so and opens, also while a chat of it is at its limit', () => {
+    const { s } = day('usual');
+    const name = 'Weight limits per country';
+    const task = s.app!.tasks.find((t) => t.name === name)!;
+    const held = { ...s.app!.chats.find((c) => c.id === task.coderChatId)!, id: 'held', name: 'Lead', isCoder: false, parentId: null, state: 'account_limit' as const, limitResetsAt: null };
+    const now = shows(reduce(s, { type: 'chat', chat: held }), [task.id]);
+    const row = now.rows.work.find((r) => r.name === name)!;
+    expect([row.word, row.thing, row.label.endsWith('ready to merge, at its limit'), now.held]).toEqual(['Ready to merge', { kind: 'task', id: task.id }, true, 1]);
+  });
+
   it('what failed or was stopped does not count as finished', () => {
     const { s } = day('broken');
     expect(words(shows(s), 'seen')).toBe('8 finished and seen, 1 failed, 1 stopped');
