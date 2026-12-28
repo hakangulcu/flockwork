@@ -14,10 +14,11 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { openDoor } from '../../src/engine/door.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
+import { cutByQuit } from '../../src/shared/cuts.js';
 import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
 import { NOTES_END } from '../../src/shared/own-words.js';
-import { GIVE_WORK, GO_ON, MORE_AGENTS, RING_GO_ON, type Chat, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
-import { forge, gate, git, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
+import { GIVE_WORK, GO_ON, MORE_AGENTS, RING_GO_ON, type Chat, type Message, type TranscriptEvent, type TranscriptItem } from '../../src/shared/protocol.js';
+import { forge, gate, git, killedNow, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -4491,6 +4492,44 @@ describe('after a restart', () => {
     expect(h.chat('Busy')).toMatchObject({ state: 'finished_unread', unread: true });
     const items = (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat('Busy').id, afterSeq: 0 })).map((e) => e.item);
     expect(items.at(-1)).toEqual({ type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
+  });
+
+  it.each(['a hard end', 'a quit'])('a chat that asked the user something at %s is cut off, as one at work is, however it asked', async (how) => {
+    h = await startHarness();
+    const asks: Record<string, (ctx: TurnContext) => void> = {
+      Works: () => {},
+      Permission: (ctx) => {
+        ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: 'make' }, subagentOf: null } });
+        ctx.emit({ type: 'item', item: { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'make' } } });
+      },
+      Question: (ctx) => ctx.emit({ type: 'item', item: { type: 'question', requestId: 'q', questions: [{ question: 'Which?', header: '', options: [], multiSelect: false }] } }),
+      Both: (ctx) => (asks.Permission!(ctx), asks.Question!(ctx)),
+      Screen: (ctx) => ctx.emit({ type: 'waits', why: 'A menu is open on its screen.' }),
+      Need: (ctx) => void ctx.call('need_user', { what: 'Sign in' }).catch(() => {}),
+      Agent: (ctx) => {
+        ctx.emit({ type: 'item', item: { type: 'subagent', callId: 'a', status: 'started', description: 'the tests', agentId: 'A', kind: 'Explore' } });
+        ctx.emit({ type: 'item', item: { type: 'permission_request', requestId: 'of the agent', tool: 'Bash', input: {} } });
+        ctx.emit({ type: 'turn_end', resultText: 'done', open: ['of the agent'], usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+        ctx.emit({ type: 'item', item: { type: 'permission_request', requestId: 'of the agent, later', tool: 'Bash', input: {} } });
+      },
+    };
+    await h.setup(Object.fromEntries([...Object.keys(asks), 'Rests'].map((name) => [name, 'Claude Work'])));
+    for (const name of Object.keys(asks)) {
+      h.scripts.set(name, async (p, ctx) => (p === 'first' ? 'done' : (asks[name]!(ctx), gate().promise.then(() => 'never'))));
+      await say(name, 'first');
+      await h.waitFor(resultOf(name), `${name} did its first order`);
+      await say(name, 'second');
+    }
+    await say('Rests', 'only');
+    await h.waitFor(resultOf('Rests'), 'Rests is done');
+    await h.waitFor(() => ['Permission', 'Both', 'Agent'].every((n) => h.chat(n).state === 'needs_permission') && h.chat('Question').state === 'asked_you' && h.chat('Screen').screenWaits && h.chat('Need').needs?.length, 'all ask');
+    const dataDir = how === 'a quit' ? h.dataDir : killedNow(h);
+    await h.close(how === 'a quit');
+    h = await startHarness({ dataDir });
+    for (const name of [...Object.keys(asks), 'Rests']) {
+      const lines = await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 });
+      expect([name, h.chat(name).state, cutByQuit(lines)]).toEqual([name, 'finished_unread', name !== 'Rests']);
+    }
   });
 
   it('a tell to an idle chat whose CLI is not running starts its turn now, and says so', async () => {
