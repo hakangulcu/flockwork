@@ -9,6 +9,7 @@ import { asMaterial } from './ranks.js';
 import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
 import { CHATS, NAMES, Script } from './__fixtures__/handover-chats.js';
 import { fileState, readCode } from './handover-facts.js';
+import { program } from '../../test/engine/harness.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
@@ -337,12 +338,13 @@ describe('what a summary may say of the work', () => {
   it('waits for git only so long, and says what git did not', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-slow-git-'));
     const before = process.env.PATH;
-    fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n[ "$1" = ls-files ] && exit 0\n[ "$1" = status ] && printf "## x\\0" && exit 0\nexec sleep 8\n', { mode: 0o755 });
+    // It hangs until its folder is gone. Without the limit of the whole, each question of the app's to git waits a minute.
+    program(path.join(dir, 'git'), '[ "$1" = ls-files ] && exit 0\n[ "$1" = status ] && printf "## x\\0" && exit 0\nwhile [ -e "$0" ]; do sleep 0.2; done');
     try {
       process.env.PATH = `${dir}:${before}`;
       const since = performance.now();
       const code = await readCode(dir, 'main', '2026-12-20T10:00:00Z', 2_000);
-      expect(performance.now() - since).toBeLessThan(7_000);
+      expect(performance.now() - since).toBeLessThan(30_000);
       expect(code).toMatchObject({ branch: 'x', uncommitted: [], commits: null });
       expect(fileState(code, 'a.ts').state).toContain('not known');
     } finally {
