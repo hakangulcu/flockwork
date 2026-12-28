@@ -20,6 +20,7 @@ const GIT_PATHS = 500;
 const NAMES = 5_000; // a folder with more is not searched for a pattern
 const WORDS = 160;
 
+type UserText = Extract<TranscriptEvent['item'], { type: 'user_text' }>;
 export interface Asked {
   chat: Chat;
   tool: string;
@@ -31,6 +32,7 @@ export interface Asked {
   home: string;
   events: TranscriptEvent[]; // the last EVENTS_READ, oldest first
   message(id: string): Message | undefined;
+  had(item: UserText): boolean | null; // had the chat read this when it asked? null: not known
   waits: string[];
 }
 
@@ -124,15 +126,18 @@ function whyOf({ input, tool, call, events }: Asked): RequestAbout['why'] {
   return text ? { text, from: 'text' } : null;
 }
 
-// An agent of the chat may do something else than what the chat was asked last.
-function orderOf({ call, events, message }: Asked): RequestAbout['order'] {
+// An agent of the chat may do something else than what the chat was asked last. An order that still waits behind the request is not
+// what it is for; where the app does not know whether the chat has read one, it names none.
+function orderOf({ call, events, message, had }: Asked): RequestAbout['order'] {
   if (call.byAgent) return null;
   for (const { item } of events.toReversed()) {
     if (item.type !== 'user_text' || item.from === 'app') continue;
     const m = item.messageId ? message(item.messageId) : undefined;
     if (m ? ['answer', 'note', 'interrupt'].includes(m.kind) : item.from !== 'user') continue;
     const text = oneLine(m?.summary || (m?.text ?? item.text));
-    if (text) return { from: item.from, text };
+    const read = !!text && had(item);
+    if (read === null) return null;
+    if (read) return { from: item.from, text };
   }
   return null;
 }

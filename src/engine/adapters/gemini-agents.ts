@@ -180,6 +180,8 @@ export class GeminiAgents {
       if (task) child.tasks.add(task);
       const result = resultOf(call, l);
       this.item(result);
+      // agy 1.6.4 ends an agent whose tool the user denied, and writes nothing more; if it goes on after all, its next word says so.
+      if (l.status === 'ERROR' && /permission check failed for [^]*: user denied permission\b/.test(String(l.content))) child.failed = true;
       this.started(child.id, call, result.text);
     }
   }

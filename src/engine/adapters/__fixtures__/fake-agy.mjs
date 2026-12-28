@@ -6,8 +6,8 @@
 // refuses: the value of a config option that it does not take. slowTo: one that it takes 300 ms to answer.
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
-// A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall>, options?: other ones } (waits for the client's answer
-// and records it), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
+// A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall>, options?: other ones, givesUp? } (waits for the client's
+// answer and records it; givesUp: 'call' or 'cancel', it goes on without one after 50 ms and says so as failed call or with $/cancel_request), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
 // that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
 // one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
 // that log once the test lets agents end (letAgentsEnd), while the turn goes on. The scenario's `brain` says where.
@@ -19,6 +19,8 @@
 // Like agy 1.6.0: a prompt sent while another is open ends that one's request at once (end_turn), and the turn goes on
 // under the new one: the steps left of the earlier turn run first, then its own. session/cancel ends the open prompt
 // (stopReason cancelled) and drops its steps. Two prompts open at the same time are recorded.
+// Like agy 1.6.4: while a question waits, and until it has left the question (leavesMs after the answer, 20 when not given), it refuses every
+// prompt; those are recorded as refused, and no turn is used up. takes: only so many prompts are taken, all later ones are refused.
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -205,6 +207,35 @@ async function obey(order, text, sessionId, client) {
 }
 let open = null; // the open prompt: { answer(response), steps (a promise), cancelled }
 let nudge = () => {}; // ends a { hold: true }
+let asking = 0; // questions that it has not left yet
+let taken = 0;
+async function ask(client, sessionId, { permission, options, givesUp }) {
+  asking++;
+  const givenUp = new AbortController();
+  const answer = client.request(
+    'session/request_permission',
+    {
+      sessionId,
+      toolCall: permission,
+      options: options ?? [
+        { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+      ],
+    },
+    { cancellationSignal: givenUp.signal },
+  );
+  const recorded = answer.then((a) => record({ kind: 'answer', answer: a }));
+  if (givesUp) {
+    recorded.catch(() => {});
+    await sleep(50);
+    if (givesUp === 'cancel') givenUp.abort();
+    else await client.notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: permission.toolCallId, status: 'failed', rawOutput: 'timed out waiting for user response after 60s' } });
+  } else {
+    await recorded;
+    await sleep(scenario.leavesMs ?? 20);
+  }
+  asking--;
+}
 let configOptions = scenario.configOptions;
 const app = acp
   .agent()
@@ -243,8 +274,16 @@ const app = acp
     return { configOptions };
   })
   .onRequest('session/prompt', ({ params, client }) => {
-    record({ kind: 'request', method: 'session/prompt', params });
     const text = params.prompt.map((b) => b.text ?? '').join('\n');
+    if (asking || taken >= (scenario.takes ?? Infinity)) {
+      record({ kind: 'refused', text });
+      throw new acp.RequestError(
+        -32603,
+        `Can't add this prompt to session ${params.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`,
+      );
+    }
+    taken++;
+    record({ kind: 'request', method: 'session/prompt', params });
     const order = orderIn(text);
     if (order) return obey(order, text, params.sessionId, client);
     wrote(params.sessionId);
@@ -265,17 +304,7 @@ const app = acp
           if (step.subagent) subagent(params.sessionId, step.subagent);
           if (step.raw) process.stdout.write(`${step.raw}\n`);
           if (step.update) await client.notify('session/update', { sessionId: params.sessionId, update: step.update });
-          if (step.permission) {
-            const answer = await client.request('session/request_permission', {
-              sessionId: params.sessionId,
-              toolCall: step.permission,
-              options: step.options ?? [
-                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
-                { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
-              ],
-            });
-            record({ kind: 'answer', answer });
-          }
+          if (step.permission) await ask(client, params.sessionId, step);
           if (step.fail) {
             open = null;
             return reject(new acp.RequestError(-32603, step.fail));

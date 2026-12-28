@@ -157,7 +157,7 @@ describe('gemini adapter', () => {
       { type: 'item', item: { type: 'tool_result', callId: 'c1', ok: true, text: 'Alpha, Beta' } },
       { type: 'item', item: { type: 'tool_call', callId: 'c2', name: 'run_command', input: { CommandLine: 'ls' }, subagentOf: null } },
       { type: 'state', state: 'needs_permission' },
-      { type: 'item', item: { type: 'permission_request', requestId, tool: 'run_command', input: { CommandLine: 'ls' } } },
+      { type: 'item', item: { type: 'permission_request', requestId, tool: 'run_command', input: { CommandLine: 'ls' } }, call: { waits: [] } },
       { type: 'state', state: 'working' },
       { type: 'item', item: { type: 'tool_result', callId: 'c2', ok: false, text: 'refused' } },
       { type: 'partial', kind: 'assistant_text', text: 'Done' },
@@ -522,6 +522,32 @@ describe('gemini adapter', () => {
     await vi.waitFor(() => expect(said()).toEqual(['started', 'done', 'started', 'done']), 45_000);
   });
 
+  it('a subagent whose tool the user denied, and that agy then ends without a word, is not at work for ever', async () => {
+    const home = tempDir();
+    const lines = [
+      { type: 'USER_INPUT', content: 'touch s.txt' },
+      { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'touch s.txt' } }] },
+      { type: 'GENERIC', status: 'ERROR', content: 'Encountered error in step execution: permission check failed for command "touch s.txt": user denied permission to run command:\ntouch s.txt' },
+    ];
+    const { start } = setup(
+      {
+        brain: geminiBrainDir({ configDir: null }, home),
+        turns: [
+          [
+            { update: { sessionUpdate: 'tool_call', toolCallId: 'inv', name: 'invoke_subagent', title: 'invoke_subagent', status: 'in_progress', rawInput: { Role: 'Toucher' } } },
+            { subagent: { id: 'kid-1', role: 'Toucher', lines } },
+            { update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv', status: 'completed' } },
+          ],
+        ],
+      },
+      { home },
+    );
+    const chat = await start();
+    const { events } = recorder(chat);
+    chat.prompt('go');
+    await vi.waitFor(() => expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : []))).toEqual(['started', 'failed']), 20_000);
+  });
+
   it('gives agy a message while a command runs; the turn ends once, with the last open prompt, and loses no answer', async () => {
     const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });
     const call = (id: string, name: string, rawInput: object) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, status: 'in_progress', rawInput } });
@@ -652,6 +678,73 @@ describe('gemini adapter', () => {
     expect(ends[0]).toMatchObject({ resultText: 'both done' });
     const states = events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state);
     expect(states.slice(0, 4)).toEqual(['working', 'needs_permission', 'working', 'idle']);
+  });
+
+  // agy 1.6.4 refuses a prompt until it has left the question. A no ends its turn, after a yes it goes on.
+  const RUN = { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: { CommandLine: 'touch s.txt' } };
+  const behind = async (body: Record<string, unknown>, leaves: object[] = []) => {
+    const setUp = setup({ promptCapabilities: { image: true }, turns: [[{ permission: RUN }, ...leaves]], ...body });
+    const chat = await setUp.start({ instructions: '' });
+    const rec = recorder(chat);
+    chat.prompt('First');
+    await rec.waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
+    const errors = () => rec.events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []));
+    const ends = () => rec.events.flatMap((e) => (e.type === 'turn_end' ? [e.error ?? 'whole'] : []));
+    const took = () => setUp.requests('session/prompt').map((p) => p.prompt.map((b: { text?: string; type: string }) => b.text ?? b.type).join('+'));
+    const refused = () => setUp.records().filter((r) => r.kind === 'refused').length;
+    return { chat, ...rec, errors, ends, took, refused };
+  };
+
+  it.each([
+    ['yes', 'one message', false],
+    ['no', 'one message', false],
+    ['yes', 'two with a picture, and one right after the answer', true],
+    ['no', 'two with a picture, and one right after the answer', true],
+  ])('after a %s, %s: what waited behind the question goes in once and in order, however often agy refuses it first', async (answer, _, more) => {
+    const { chat, events, waitFor, errors, ends, took, refused } = await behind({ leavesMs: 120 }, answer === 'yes' ? [{ hold: true }] : []);
+    chat.sendNow('Second');
+    if (more) chat.sendNow('Third', [{ mimeType: 'image/png', data: 'AAAA' }]);
+    chat.answerPermission(askedId(events), answer === 'yes');
+    if (more) {
+      await vi.waitFor(() => expect(refused()).toBeGreaterThan(0), 45_000);
+      chat.sendNow('Fourth');
+    }
+    await waitFor((e) => e.type === 'turn_end');
+    expect(took()).toEqual(['First', more ? 'image+Second\n\nThird\n\nFourth' : 'Second']);
+    expect([errors(), ends(), refused() > 0]).toEqual([[], ['whole'], true]);
+  });
+
+  it('a Stop while agy refuses the message that waited hands it back once, and the chat takes the next prompt', async () => {
+    const { chat, events, waitFor, errors, ends, took, refused } = await behind({ leavesMs: 400 }, [{ hold: true }]);
+    chat.sendNow('Second');
+    chat.answerPermission(askedId(events), true);
+    await vi.waitFor(() => expect(refused()).toBeGreaterThan(0), 45_000);
+    expect(await chat.interrupt()).toEqual(['Second']);
+    await waitFor((e) => e.type === 'turn_end');
+    chat.prompt('Third');
+    await waitFor(() => ends().length === 2);
+    expect([took(), errors(), ends()]).toEqual([['First', 'Third'], [], ['whole', 'whole']]);
+  });
+
+  it('a message that agy never takes is tried a few times only; then the turn ends with the reason', async () => {
+    const { chat, events, waitFor, errors, ends, took, refused } = await behind({ takes: 1 });
+    chat.sendNow('Second');
+    chat.answerPermission(askedId(events), true);
+    await waitFor((e) => e.type === 'turn_end');
+    const tries = refused();
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect([took(), refused(), tries <= 10, ends(), errors()]).toEqual([['First'], tries, true, errors(), [expect.stringContaining("Can't add this prompt")]]);
+  });
+
+  it.each(['call', 'cancel'])('a question that agy has given up (%s) closes with a word, a late yes does nothing, and what waited goes in', async (givesUp) => {
+    const { chat, events, waitFor, ends, took } = await behind({ turns: [[{ permission: RUN, givesUp }, { hold: true }]] });
+    const requestId = askedId(events);
+    chat.sendNow('Second');
+    await waitFor((e) => e.type === 'request_closed' && e.requestId === requestId && e.allow === undefined);
+    chat.answerPermission(requestId, true);
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'note' ? [e.item.text] : []))).toEqual([expect.stringContaining('no longer waits for your answer')]);
+    expect([took(), ends()]).toEqual([['First', 'Second'], ['whole']]);
   });
 
   it('says why agy ended a turn before its work was done, and keeps what it wrote', async () => {

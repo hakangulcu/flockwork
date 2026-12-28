@@ -30,6 +30,9 @@ export interface AcpProgram {
   steer: 'prompt' | 'wait' | ((sessionId: string, prompt: acp.ContentBlock[]) => { method: string; params: Json });
   // Is this error of a prompt the account's limit? ACP has no code for it.
   isLimit(error: string): boolean;
+  // Does this error of a prompt say that the program has not taken it, as a question or another prompt holds it for now? The chat
+  // then keeps the message and tries again, a few times. ACP has no code for it. Without this, any error ends the turn.
+  notTaken?(error: string): boolean;
   // Models that have a limit of their own: the name of the one that is full when a chat on `model` hits it. Null: it is the account's.
   limitModel?(model: string): string | null;
   // The MCP server and tool behind a tool call, from the name of the program's own tool and what it was given (rawInput). Null:

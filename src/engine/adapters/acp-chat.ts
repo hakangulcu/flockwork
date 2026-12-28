@@ -46,6 +46,8 @@ export function num(value: unknown): number | null {
 }
 
 interface PendingPermission {
+  callId: string;
+  tool: string;
   options: acp.PermissionOption[];
   resolve: (response: acp.RequestPermissionResponse) => void;
 }
@@ -54,7 +56,13 @@ interface Queued {
   text: string;
   images: PromptImage[];
   byApp?: boolean; // a word from this adapter to the running turn, not a message someone sent
+  refused?: number; // so often the program did not take it, as something else held it (AcpProgram.notTaken)
 }
+
+// What the program did not take goes again after a pause, each one twice as long as the one before: 3 s in all. After the last
+// try it waits for the end of the prompt that runs, and is given up when it is not taken then either.
+const AGAIN_MS = 50;
+const MOST_TRIES = 7;
 
 export class AcpChat implements ChatProcess {
   readonly provider: Provider;
@@ -79,6 +87,8 @@ export class AcpChat implements ChatProcess {
   private queued: Queued[] = []; // sent during the turn, not given to the program yet
   private unseen: string[] = []; // given to the program since the model's last word
   private steered: Queued[] = []; // the same, of what went by a steering call of the vendor's own
+  private unsure: Queued[] = []; // given to it as a second prompt: taken once the first is answered, unless it is refused
+  private goOn: (() => void) | null = null; // ends the pause before what was refused goes again
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
   private readonly names = new Map<string, string>(); // tool call id -> its tool's name
   private readonly inputs = new Map<string, unknown>(); // tool call id -> what it gets, until it ends
@@ -150,7 +160,7 @@ export class AcpChat implements ChatProcess {
           this.unreadable(failedOn((params.update as Json).sessionUpdate, error));
         }
       })
-      .onRequest('session/request_permission', ({ params }) => this.onPermission(params));
+      .onRequest('session/request_permission', ({ params, signal }) => this.onPermission(params, signal));
     for (const [method, handle] of Object.entries(this.aside?.methods ?? {})) {
       const asIs = (params: unknown) => (params ?? {}) as Json;
       app.onRequest(method, asIs, ({ params }) => handle(params));
@@ -307,7 +317,7 @@ export class AcpChat implements ChatProcess {
     this.unseen = [];
     this.steered = [];
     this.setState('working');
-    void this.send({ text, images });
+    void this.send([{ text, images }]);
   }
 
   sendNow(text: string, images: PromptImage[] = []): void {
@@ -317,12 +327,13 @@ export class AcpChat implements ChatProcess {
   }
 
   // Gives the program the messages at the head of the queue, inside the running turn. A slash command waits for the turn's end,
-  // and so does what came after it; nothing goes in while a permission request waits for the user.
+  // and so does what came after it; nothing goes in while a permission request waits for the user, or while it is not known
+  // whether the program took what went before it: so they stay in order.
   private sendQueued(): void {
     const { steer } = this.program;
     if (steer === 'wait' || !this.inTurn || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
-    if (steer === 'prompt') void this.send(this.nextQueued()!);
-    else void this.steer(steer);
+    if (steer !== 'prompt') return void this.steer(steer);
+    if (!this.unsure.length && !this.goOn) void this.send(this.takeQueued());
   }
 
   // The same through a call of the vendor's own. The turn does not end before it is answered: what the program refused, because
@@ -364,6 +375,16 @@ export class AcpChat implements ChatProcess {
     setTimeout(() => this.sendQueued(), 0); // after the answer itself, which the program waits for
   }
 
+  // The program goes on without the user's answer: a later one does nothing. It is told no all the same, should it still listen.
+  private givenUp(requestId: string): void {
+    const pending = this.permissions.get(requestId);
+    if (!pending) return;
+    this.flushText();
+    this.item({ type: 'note', text: `${this.program.name} no longer waits for your answer to ${pending.tool}.` });
+    this.answerPermission(requestId, false);
+    this.hub.emit({ type: 'request_closed', requestId });
+  }
+
   async setModel(model: string): Promise<void> {
     this.program.checkModel?.(model);
     await this.setOption(this.program.optionIds.model, model, true);
@@ -396,11 +417,16 @@ export class AcpChat implements ChatProcess {
     return done;
   }
 
+  private unread(): string[] {
+    return [...this.unseen, ...textsOf(this.queued)];
+  }
+
   async interrupt(): Promise<string[]> {
     if (!this.inTurn) return [];
     this.canceled = true;
-    const unread = [...this.unseen, ...this.queued.filter((q) => !q.byApp).map((q) => q.text)];
+    const unread = this.unread();
     this.queued = [];
+    this.goOn?.();
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
     this.dropPermissions();
     this.aside?.interrupted?.();
@@ -424,14 +450,15 @@ export class AcpChat implements ChatProcess {
 
   // One session/prompt request. A turn has several open when messages came during it: it ends (one turn_end) when the
   // last is answered and nothing is queued.
-  private async send(next: { text: string; images: PromptImage[] }): Promise<void> {
-    this.openPrompts++;
+  private async send(run: Queued[]): Promise<void> {
+    if (this.openPrompts++) this.unsure = run;
+    const next = joined(run);
     this.commandRuns = !!slashName(next.text);
     let body = next.text;
     // The app's instructions go with the first message that is not a slash command.
     const withInstructions = this.instructionsPending && !slashName(next.text);
     if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
-    const prompt = this.content(body, next.images);
+    const prompt = this.content(body, next.images, run.some((q) => q.refused));
     try {
       this.checkModel();
       if (withInstructions) this.instructionsPending = false;
@@ -453,8 +480,9 @@ export class AcpChat implements ChatProcess {
     } catch (error) {
       this.takeLost();
       if (withInstructions) this.instructionsPending = true; // the program has not taken them
-      this.flushText();
       const message = this.errorText(error);
+      if (this.program.notTaken?.(message) && (await this.goesAgain(run))) return this.promptAnswered();
+      this.flushText();
       this.error = message;
       this.limitHit = this.program.isLimit(message);
       if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
@@ -463,30 +491,53 @@ export class AcpChat implements ChatProcess {
     this.promptAnswered();
   }
 
-  private content(text: string, images: PromptImage[]): acp.ContentBlock[] {
+  // The program did not take these: they go back to where they waited, and after a pause this turn goes on with them. False: it
+  // was tried often enough. The refused prompt counts as open until then, so the turn does not end under them.
+  private async goesAgain(run: Queued[]): Promise<boolean> {
+    this.unsure = [];
+    if (this.canceled) return true; // interrupt() gave them back
+    for (const q of run) q.refused = (q.refused ?? 0) + 1;
+    const tries = Math.max(...run.map((q) => q.refused!));
+    if (tries > MOST_TRIES && this.openPrompts === 1) return false;
+    this.giveAgain(run);
+    await new Promise<void>((resolve) => {
+      const timer = tries > MOST_TRIES ? undefined : setTimeout(resolve, AGAIN_MS * 2 ** (tries - 1));
+      this.goOn = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    this.goOn = null;
+    return true;
+  }
+
+  private content(text: string, images: PromptImage[], again = false): acp.ContentBlock[] {
     const prompt: acp.ContentBlock[] = [{ type: 'text', text }];
     if (images.length && this.imageInput) {
       prompt.unshift(...images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
-    } else if (images.length) {
+    } else if (images.length && !again) {
       this.item({ type: 'error', text: `${this.program.name} does not take images in this chat: the message went without them.` });
     }
     return prompt;
   }
 
   private promptAnswered(): void {
-    if (--this.openPrompts > 0) return; // the turn goes on under the newest prompt
+    this.unsure = [];
+    if (--this.openPrompts > 0) {
+      // The turn goes on under the newest prompt, or with what was refused while this one ran.
+      this.goOn?.();
+      if (this.program.steer === 'prompt') this.sendQueued();
+      return;
+    }
     this.flushText();
     this.giveAgain(this.steered); // it took them, and ended without a word on them: once, as a prompt is no steering call
     this.commandRuns = false;
     // A cut or refused answer must not look like a whole one, also when a message goes on after it.
     const why = this.canceled || this.error || this.stopping || this.exited ? undefined : CUT[this.stopReason];
     const cut = why && `${this.program.name} ${why}`;
+    this.stopReason = ''; // said once
     if (cut) this.item({ type: 'error', text: cut });
-    const more = this.stopping || this.exited ? null : this.nextQueued();
-    if (more) {
-      void this.send(more);
-      return;
-    }
+    if (this.queued.length && !this.stopping && !this.exited) return void this.send(this.takeQueued());
     if (cut) this.error = cut;
     this.endTurn();
   }
@@ -530,17 +581,13 @@ export class AcpChat implements ChatProcess {
     if (!this.inTurn) this.setState('idle'); // a listener may already have started the next prompt
   }
 
-  // The messages sent during the turn, joined into one follow-up prompt; a slash command goes alone.
-  private nextQueued(): Queued | null {
-    return this.queued.length ? joined(this.takeQueued()) : null;
-  }
-
+  // The messages sent during the turn, for one follow-up prompt; a slash command goes alone.
   private takeQueued(): Queued[] {
     let n = 0;
     while (n < this.queued.length && !slashName(this.queued[n]!.text)) n++;
     const run = this.queued.splice(0, n || 1);
     this.sentDuring = true;
-    this.unseen.push(...run.filter((q) => !q.byApp).map((q) => q.text));
+    this.unseen.push(...textsOf(run));
     return run;
   }
 
@@ -569,7 +616,7 @@ export class AcpChat implements ChatProcess {
     return nearest(effort, offered) ?? offered[0] ?? effort;
   }
 
-  private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
+  private onPermission(params: acp.RequestPermissionRequest, signal: AbortSignal): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     if (this.canceled) return { outcome: { outcome: 'cancelled' } }; // it crossed the cancel
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
     // A title never counts for that: it can be the text of a command. Nor does a joined name: "orch__x" is another server than "orch".
@@ -596,10 +643,13 @@ export class AcpChat implements ChatProcess {
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
     const tool = params.toolCall;
+    const name = this.toolName(tool);
+    signal.addEventListener('abort', () => !this.connection.signal.aborted && this.givenUp(requestId)); // by $/cancel_request
     return new Promise((resolve) => {
-      this.permissions.set(requestId, { options: params.options, resolve });
+      this.permissions.set(requestId, { callId: tool.toolCallId, tool: name, options: params.options, resolve });
       this.setState('needs_permission'); // first: a listener that answers at once must find the chat waiting
-      this.item({ type: 'permission_request', requestId, tool: this.toolName(tool), input: tool.rawInput ?? this.inputs.get(tool.toolCallId) ?? null });
+      const input = tool.rawInput ?? this.inputs.get(tool.toolCallId) ?? null;
+      this.hub.emit({ type: 'item', item: { type: 'permission_request', requestId, tool: name, input }, call: { waits: this.unread() } });
     });
   }
 
@@ -634,7 +684,7 @@ export class AcpChat implements ChatProcess {
     this.hub.emit({ type: 'alive' });
     // Not an update of a tool call: that is the program saying what the tool did.
     if (/^agent_|^tool_call$/.test(u.sessionUpdate)) {
-      this.unseen = [];
+      this.unseen = textsOf(this.unsure);
       this.steered = [];
       this.hub.emit({ type: 'works' });
     }
@@ -755,6 +805,8 @@ export class AcpChat implements ChatProcess {
   }
 
   private toolResult(u: Json): void {
+    // agy 1.6.4 gives up a subagent's question after 60 s and says so only here: the call has failed. It sends no $/cancel_request.
+    for (const [id, pending] of this.permissions) if (pending.callId === u.toolCallId) this.givenUp(id);
     if (this.toolResults.has(u.toolCallId)) return;
     this.toolResults.add(u.toolCallId);
     this.inputs.delete(u.toolCallId);
@@ -790,6 +842,7 @@ export class AcpChat implements ChatProcess {
     if (this.exited) return;
     this.exited = true;
     this.exitSignal = signal;
+    this.goOn?.();
     this.aside?.exited();
     this.dropPermissions();
     this.connection.close();
@@ -818,6 +871,9 @@ function flatOptions(option: acp.SessionConfigOption): string[] {
   if (option.type !== 'select') return [];
   return (option.options as Json[]).flatMap((o) => (Array.isArray(o.options) ? o.options.map((x: Json) => x.value) : [o.value]));
 }
+
+// What someone sent, without the app's own words.
+const textsOf = (run: Queued[]): string[] => run.filter((q) => !q.byApp).map((q) => q.text);
 
 function joined(run: Queued[]): Queued {
   return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };

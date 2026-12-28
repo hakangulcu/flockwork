@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
-import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
+import type { ChatProcessEvent, RequestCall } from '../../src/engine/adapters/types.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir, geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
@@ -2195,11 +2195,11 @@ describe('permission requests', () => {
     const { cwd, id } = h.chat('Coder');
     fs.mkdirSync(path.join(cwd, 'out/deep'), { recursive: true });
     for (const file of ['out/deep/a', 'note.txt']) fs.writeFileSync(path.join(cwd, file), 'x');
-    const item = (x: TranscriptItem, call?: { byAgent?: boolean }) => h.proc('Coder').emit({ type: 'item', item: x, ...(call ? { call } : {}) });
+    const item = (x: TranscriptItem, call?: RequestCall) => h.proc('Coder').emit({ type: 'item', item: x, ...(call ? { call } : {}) });
     const items = () => h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === id ? [e.event.item] : []));
     let n = 0;
     // What it says at once, and what it says when git has answered.
-    const about = (command: string, more: object = {}, call?: { byAgent?: boolean }) => {
+    const about = (command: string, more: object = {}, call?: RequestCall) => {
       item({ type: 'permission_request', requestId: `about-${++n}`, tool: 'Bash', input: { command, ...more } }, call);
       const asked = items().at(-1)!;
       return asked.type === 'permission_request' ? asked.about! : null!;
@@ -2225,6 +2225,10 @@ describe('permission requests', () => {
     expect(await later()).toMatchObject({ facts: ['Discards changes that are not committed: README.md'], tellsAll: true });
     expect(about(`cd "${h.repo}" && npm run migrate`, { description: 'Run the migration' })).toMatchObject({ place: 'Demo, main folder', branch: 'main', why: { text: 'Run the migration', from: 'call' }, facts: ['Runs in the main folder of Demo'], tellsAll: false });
     expect(about('cd /tmp && ls', {}, { byAgent: true })).toMatchObject({ place: expect.stringMatching(/^Outside the project: .*tmp$/), branch: null, why: null, order: null });
+    // A message that still waits behind the request is not what it is for. Not known whether the chat has read it: no order is named.
+    const order = (call: object) => about('git push', {}, call).order?.text;
+    await say('Coder', 'And what is 2+3?');
+    expect([order({ waits: ['And what is 2+3?'] }), order({ waits: [], unsure: ['And what is 2+3?'] }), order({}), order({ waits: [] })]).toEqual(['Publish the import fix', undefined, undefined, 'And what is 2+3?']);
     // agy names the folder with its command. In a call of Claude such a field means nothing.
     item({ type: 'permission_request', requestId: 'agy', tool: 'run_command', input: { CommandLine: 'ls', Cwd: h.repo } });
     expect(items().at(-1)).toMatchObject({ about: { place: 'Demo, main folder', folder: h.repo } });
@@ -2314,19 +2318,20 @@ describe('permission requests', () => {
     expect(items.flatMap((i) => (i.type === 'turn_end' ? [`open: ${i.open ?? 'none'}`] : i.type === 'permission_closed' ? [i.requestId] : []))).toEqual(['open: of the agent', 'open: none', 'of the agent']);
   });
 
-  it('a request that an older version left open is closed when the app starts: it does not stand in front of a new one', async () => {
+  it('a request that was open when the app ended is closed when it starts, behind the end of its turn: it does not stand in front of a new one', async () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });
-    const [chatId, { dataDir }] = [h.chat('Chat').id, h];
+    const [chatId, { dataDir }, chat] = [h.chat('Chat').id, h, { ...h.chat('Chat') }];
     await h.close(true);
     const store = new Store(dataDir);
     const asks = (requestId: string): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input: {} });
     const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
     for (const item of [asks('of a turn'), end, asks('left'), asks('answered'), { type: 'permission_closed', requestId: 'answered', allow: true }] as TranscriptItem[]) store.appendTranscript(chatId, new Date().toISOString(), item);
+    store.putChat({ ...chat, state: 'needs_permission' });
     store.close();
     h = await startHarness({ dataDir });
     const items = ((await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
-    expect(items.flatMap((i) => (i.type === 'permission_closed' ? [i.requestId] : []))).toEqual(['answered', 'left']);
+    expect(items.flatMap((i) => (i.type === 'permission_closed' ? [i.requestId] : i.type === 'turn_end' ? ['end'] : []))).toEqual(['end', 'answered', 'end', 'left']);
   });
 
   let reply: ReturnType<typeof gate>;
@@ -4053,10 +4058,10 @@ describe('a message that waits', () => {
 
   // The chat's next process is the real adapter with a fake CLI: what it sends is in the shape the CLI sends it. agy's
   // home is a folder of the test's own.
-  function realCli(provider: 'claude' | 'gemini', turns: unknown[][]): (() => string[]) & { letAgentsEnd: () => void; brain: string } {
+  function realCli(provider: 'claude' | 'gemini', turns: unknown[][], more: Record<string, unknown> = {}): (() => string[]) & { letAgentsEnd: () => void; brain: string } {
     const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
     const brain = geminiBrainDir({ configDir: null }, home);
-    const s = scenario(home, { sessionId: 's1', configOptions: [], turns, brain });
+    const s = scenario(home, { sessionId: 's1', configOptions: [], turns, brain, ...more });
     const command = { command: process.execPath, commandArgs: [provider === 'claude' ? FAKE_CLAUDE : FAKE_AGY, s.file] };
     const real = provider === 'claude' ? createClaudeAdapter(command) : createGeminiAdapter({ ...command, home });
     h[provider].start = (o) => real.start({ ...o, screen: null }) as never;
@@ -4116,6 +4121,26 @@ describe('a message that waits', () => {
     await send('G', 'next');
     await h.waitFor(() => status('RESULT-42', 'USERMSG', 'next').every((s) => s === 'delivered'), 'read');
     expect(prompts().at(-1)).toMatch(/RESULT-42\n\nUSERMSG\n\nnext$/);
+  });
+
+  it('behind an open question of a Gemini chat, and a tell right after the answer, are read once and in order, and count as delivered only then', async () => {
+    h = await startHarness();
+    await h.setup({ G: 'Gemini', Boss: 'Claude Work' });
+    await end('a stop', 'G');
+    await h.cmd({ type: 'set_permission_mode', chatId: h.chat('G').id, mode: 'manual' });
+    const answer = [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'ok' } } }];
+    const prompts = realCli('gemini', [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'touch s.txt' } } }], answer, answer], { leavesMs: 400 });
+    await send('G', 'work');
+    const asked = await h.waitFor(() => h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'permission_request' ? [e.event.item.requestId] : []))[0], 'the question');
+    await send('G', 'USERMSG');
+    await h.cmd({ type: 'answer_permission', chatId: h.chat('G').id, requestId: asked, allow: false });
+    await h.engine.toolTell(h.chat('Boss').id, { chat: 'G', message: 'TELLMSG', reason: 'news' });
+    await new Promise((r) => setTimeout(r, 150)); // refused by now
+    expect(status('USERMSG', 'TELLMSG')).toEqual(['queued', 'queued']);
+    await h.waitFor(() => `${status('USERMSG', 'TELLMSG')}` === 'delivered,answered' && h.chat('G').state === 'finished_unread', 'read');
+    const sent = prompts().slice(1).join('\n');
+    expect([sent.split('USERMSG').length, sent.split('TELLMSG').length, sent.indexOf('USERMSG') < sent.indexOf('TELLMSG')]).toEqual([2, 2, true]);
+    expect(h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'error' ? [e.event.item.text] : []))).toEqual([]);
   });
 
   it('of a new Gemini chat in a task goes in: what its own agy writes is no sign of a chat open elsewhere, what an outside one writes later is', async () => {

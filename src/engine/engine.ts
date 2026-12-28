@@ -1399,8 +1399,10 @@ export class Engine {
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
       const last = this.store.lastTranscriptItem(chat.id);
       // Nobody can answer what its last CLI asked: it must not stand in front of what the next one asks.
-      if (!chat.found) for (const requestId of this.store.openPermissions(chat.id)) if (!requestId.startsWith(PAIR)) this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId });
+      const asked = chat.found ? [] : this.store.openPermissions(chat.id).filter((id) => !id.startsWith(PAIR));
+      const closeAsked = () => asked.forEach((requestId) => this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId }));
       if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId) || unreadable.has(chat.projectId) || unreadable.has(chat.taskId ?? '')) {
+        closeAsked();
         chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
         chat.stoppedAt ??= new Date(this.now()).toISOString();
         chat.shell = null;
@@ -1440,6 +1442,7 @@ export class Engine {
         if (chat.state === 'account_limit') this.atLimit.drop(chat);
         chat.state = 'idle';
       }
+      closeAsked(); // behind the turn's end, as when a turn ends with it open: so it stands there that nobody answered
       chat.waitingFor = null;
       if (chat.state !== 'account_limit') {
         chat.limitResetsAt = null;
@@ -6438,7 +6441,7 @@ export class Engine {
       const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
       const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()].filter((t) => !this.both.hides(t.id))];
       const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
-      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits });
+      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), had: (item) => this.hadRead(r, call, item), waits });
       more?.then((now) => {
         if (this.chats.has(chat.id) && r.permissionRequests.has(requestId) && JSON.stringify(now) !== JSON.stringify(about)) this.transcript(chat.id, { type: 'permission_about', requestId, about: now });
       }).catch(failed);
@@ -6447,6 +6450,16 @@ export class Engine {
       failed(err);
       return {};
     }
+  }
+
+  // Had the chat read this message when it asked? Null: its adapter cannot tell.
+  private hadRead(r: Runtime, { waits, unsure = [] }: RequestCall, { messageId, text }: { messageId?: string; text: string }): boolean | null {
+    if (messageId && r.queue.some((d) => d.messageId === messageId)) return false;
+    const sent = messageId ? [...r.sentNow, ...r.during.map((x) => x.d)].find((d) => d.messageId === messageId) : undefined;
+    if (sent && !waits) return null;
+    const words = (sent ? forCli(sent) : text).trim();
+    const isIn = (texts: string[]) => texts.some((t) => t.trim() === words || t.trim().startsWith(`${words}\n`));
+    return isIn(waits ?? []) ? false : isIn(unsure) ? null : true;
   }
 
   // Shows the user the request, and returns the target on a yes. The call, which runs since then, waits no longer than its
