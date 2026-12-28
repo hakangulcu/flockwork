@@ -3,7 +3,7 @@
 // only the shell knows, a third fact) it says that too: `tellsAll` is false. When in doubt it says less.
 import path from 'node:path';
 import { changesFile, commandIn, fileIn, readRequest } from '../shared/request.js';
-import { readShell, SETS_NAMES, type Word } from './shell-read.js';
+import { readShell, runsAsName, SETS_NAMES, type Word } from './shell-read.js';
 
 export const MOST_FACTS = 2;
 
@@ -326,6 +326,7 @@ class Facts {
     // Also a command that only reads: what the user cannot see, they are told.
     if (args.some((w) => w.text === null)) this.untold();
     for (const w of args) if (w.glob && w.text !== null) this.paths(w, cwd);
+    if ((['test', '[', 'exit'].includes(name) || (name === 'printf' && args[0]?.known.startsWith('-v'))) && args.some((w) => runsAsName(w.text))) this.untold();
     if (looks || LOOKS.has(name)) return false;
     const plain = afterOptions(args);
     const { has, short } = options(args);

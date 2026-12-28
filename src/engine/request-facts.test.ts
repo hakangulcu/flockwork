@@ -283,6 +283,20 @@ it.each<[string, string[]]>([
   [`command cd ${main} && rm .env`, ['…']], // bash goes there, zsh does not
   [`chdir ${main}; rm .env`, ['…']], // bash has no chdir and goes on where it was
   [`command "$X" ${main} && rm a.log`, ['…']],
+  // Behind "!" the chain goes on where the move failed; behind "||" it may have been left out.
+  [`! chdir ${main} && rm .env`, ['…']],
+  [`! time -p cd ${main} && rm .env`, ['…']],
+  [`! noglob cd ${main} && rm .env`, ['…']],
+  [`! nocorrect F=.env && rm $F`, ['…']],
+  [`chdir ${main} || rm .env`, ['…']],
+  [`true || cd ${main} && rm .env`, ['…']],
+  [`false &&\ncd ${main}\nrm .env`, ['…']], // && goes on in the next line
+  [`false &\\\n& cd ${main}; rm .env`, ['…']],
+  [`cd ${main} && ls & rm .env`, ['Runs in the main folder of Shop', '…']], // bash is not in that folder then, zsh is
+  [`time F=${main}; cd $F; rm .env`, ['…']],
+  [`time -p ! cd ${main}; rm .env`, ['…']],
+  [`time time cd ${main} && rm .env`, ['…']], // the second is a program
+  [`! time cd ${main} && rm .env`, ['…']],
   [`command -x cd ${main} && rm a.log`, ['…']],
   ['builtin pushd src && rm a.log', ['…']],
   ['builtin . ./env.sh && rm a.log', ['…']],
@@ -295,6 +309,26 @@ it.each<[string, string[]]>([
   ['[[ -e =(rm -rf dist) ]]', ['…']],
   ["[[ a == ' ]]; echo ' ]]; rm -rf dist; echo ' '", ['Deletes files that git does not know: dist']],
   ["[[ a # '\n]]; rm -rf dist # ' ]]", ['…']],
+  ['[[ a <=(rm -rf dist) ]]', ['…']],
+  ['[[ -e <\\\n(rm -rf dist) ]]', ['…']],
+  ['[[ a ]\\\n] && rm -rf dist && [[ b ]]', ['Deletes files that git does not know: dist']],
+  // A command in a text that the shell reads once more
+  ['echo "$\\\n(rm -rf dist)"', ['…']],
+  ["[ -v 'a[$(rm -rf dist)]' ]", ['…']],
+  ["printf -v 'a[$(rm -rf dist)]' x", ['…']],
+  ["exit 'a[$(rm -rf dist)]'", ['…']],
+  ["echo 'a[$(rm -rf dist)]'", []],
+  ["X='a[$(rm -rf dist)]'; echo \"$X\"; ((X))",['…']],
+  ["for x in 'a[$(rm -rf dist)]'; do ((x)); done", ['…']],
+  // A function of zsh without a name runs at once.
+  ['() { rm -rf dist }', ['…']],
+  ['() cd src; rm a.log', ['…']],
+  // Two shells in one another look like arithmetic.
+  ['((rm -rf dist); (rm a.log))', ['…']],
+  ["(( '(((' )); rm -rf dist # )))", ['…']],
+  ['(( "(((" )); rm -rf dist # )))', ['…']],
+  ['(( ${a#(((} )); rm -rf dist # )))', ['…']],
+  ['((1 + (2) > 2)) && git push', [PUSH]],
   ['[[ a =~ ^(a|b) && ! ( a < b )\n ]] && git push', [PUSH]],
 ])('%s', (command, facts) => expect(bash(command)).toEqual(facts));
 
@@ -332,6 +366,7 @@ it('takes no longer for a pattern or a line made to take long', () => {
   expect(bash('$('.repeat(40_000))).toEqual(['…']);
   bash('git push;'.repeat(1_000) + 'rm a.log;'.repeat(1_000));
   bash('a=$(b)\n'.repeat(2_800));
+  bash(`X='${'['.repeat(19_000)}'; exit "$X"`);
   expect(bash(Array.from({ length: 1_500 }, (_, i) => `a${i}=1;`).join('') + '$();'.repeat(2_000))).toEqual(['…']);
   expect(performance.now() - from).toBeLessThan(3_000);
 });
