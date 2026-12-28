@@ -200,7 +200,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const beside = NEXT && isBeside(width, treeOpen); // the page begins at the right of the list
   const room = pageWidth(width, beside);
-  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), room, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)));
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), room, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)), width);
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
   const heard = useMemo(() => new HeardNow(conn), [conn]);

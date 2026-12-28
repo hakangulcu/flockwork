@@ -45,8 +45,9 @@ function keysTo(had: HTMLElement | null): void {
   to.focus({ preventScroll: true });
 }
 
-// toCard: the keys go to that thing on the page, when he had opened it without them.
-export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: string, window: number, toCard: (t: Thing) => void) {
+// wide: of the page. toCard: the keys go to that thing on the page, when he had opened it without them. window: of all of it; over the
+// whole window the side covers the list too, and does not give way to it.
+export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: string, wide: number, toCard: (t: Thing) => void, window = wide) {
   const [paths, setPaths] = useSession('side:paths', NOWHERE, always);
   const [size, onWidth] = usePanelSize('side');
   const [whole, setWhole] = useSession('side:whole', false, always);
@@ -190,8 +191,8 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
 
   const [heardSize, onHeardWidth] = usePanelSize('side:heard');
   const slim = thing?.kind === 'heard';
-  const room = slim ? { min: Math.min(380, window), max: Math.max(Math.min(380, window), window - PAGE) } : sideRoom(window);
+  const room = slim ? { min: Math.min(380, wide), max: Math.max(Math.min(380, wide), wide - PAGE) } : sideRoom(all ? window : wide);
   const width = slim ? clampSize(heardSize, HEARD, room) : clampSize(size, SIDE, room);
   // thing: also while it is hidden. shown: only what he sees. lost: it was hidden, and is gone.
-  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, pin, clear, onGo, onTurn, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
+  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? wide : width, room, open, carry, pin, clear, onGo, onTurn, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
 }
