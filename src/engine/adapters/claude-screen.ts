@@ -664,7 +664,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.follow(event, body);
     this.readTranscript();
     if (!this.ready) this.started();
-    if (main) this.settings({ mode: body.permission_mode });
+    if (main || this.agents.tellsMode(String(body.agent_id), body.permission_mode)) this.settings({ mode: body.permission_mode });
     if (main && typeof body.cwd === 'string') this.folder = body.cwd;
     const callId = String(body.tool_use_id);
     switch (event) {
