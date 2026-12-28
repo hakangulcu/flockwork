@@ -285,7 +285,7 @@
     map: async (to) => {
       if (!(await turn(to))) return null;
       shut();
-      if (!(await rests())) return null;
+      if (!(await rests())) return 'restless';
       const said = buttons();
       const of = (id) => said.find((b) => b.id === id)?.name;
       const chats = said.flatMap(({ id, name }) => {
@@ -300,9 +300,11 @@
       });
       press('0');
       await tick(1_500);
-      if (!(await rests())) return null;
+      if (!(await rests())) return 'restless';
       const outside = [...document.querySelectorAll('.wings-edge')].reduce((n, b) => n + parseInt(b.textContent), 0);
-      const got = { chats, agents, his: [...(of('you') ?? '').matchAll(/\bc\d{3}\b/g)].map(([name]) => name), older: parseInt(of('older') ?? '0'), painted: cardsOf(last).map((c) => c.name), outside };
+      // Also a chat of another project that talks with one of these has a card here, and counts outside the window.
+      const guests = new Set(said.filter((b) => b.id.startsWith('beyond:')).map((b) => b.name)).size;
+      const got = { chats, agents, his: [...(of('you') ?? '').matchAll(/\bc\d{3}\b/g)].map(([name]) => name), older: parseInt(of('older') ?? '0'), painted: cardsOf(last).map((c) => c.name), outside, guests };
       press('0');
       return got;
     },

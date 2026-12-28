@@ -104,14 +104,14 @@ export function chatsAreRight(played, app, tasks, again = false) {
 
   for (const a of played.agents.values()) {
     const it = app.seenAgents.get(a.name);
-    const bad = (what) => wrong.push(fault(`agent ${a.name} ${what}`, a.chat, a.at));
+    const bad = (what) => wrong.push(fault(`agent ${a.name}, begun then, ${what}`, a.chat, a.at));
     if (!it) {
       if (a.end === 'done') bad('was never on the map');
       continue;
     }
     if (it.ids.size > 1) bad(`was there ${it.ids.size} times`);
     if (it.chats.size > 1) bad('stood under two chats');
-    if (it.parent !== a.parent) bad(`stood under ${it.parent ?? 'the chat itself'}, not under ${a.parent ?? 'the chat itself'}`);
+    if (it.parent !== a.parent) bad(`stood under ${it.parent === '?' ? 'one that the app does not know any more' : (it.parent ?? 'the chat itself')}, not under ${a.parent ?? 'the chat itself'}`);
     if (a.end === 'done' && !['done', 'gone'].includes(it.state)) bad(`is done and stood as "${it.state}" at last`);
   }
   for (const name of app.seenAgents.keys()) if (!played.agents.has(name)) wrong.push(fault(`agent "${name}" is in the app and was never started`, name, Date.now()));
@@ -126,7 +126,7 @@ const onMap = (played, project) => [...played.chats.values()].filter((c) => c.pr
 export function mapIsRight(played, project, map) {
   const wrong = [];
   const bad = (what, chat) => wrong.push(fault(`on the map: ${what}`, chat, Date.now()));
-  if (!map) return bad('it cannot be read', `Project ${project + 1}`), wrong;
+  if (!map || map === 'restless') return bad(map ? 'it does not come to rest within 10 s, so it cannot be compared' : 'it cannot be read', `Project ${project + 1}`), wrong;
   const chats = onMap(played, project);
   const byName = Map.groupBy(map.chats, (c) => c.name);
   for (const c of chats) {
@@ -153,7 +153,7 @@ export function mapIsRight(played, project, map) {
   for (const [name, list] of byName) bad(`"${name}" is there ${list.length} times and is no chat of this project`, name);
   if (map.older) bad(`it says that ${map.older} chats are older`, `Project ${project + 1}`);
   const seen = new Set(map.painted).size + map.outside;
-  if (seen !== chats.length) bad(`${seen} chats are in the window or counted beside it, and there are ${chats.length}`, `Project ${project + 1}`);
+  if (seen < chats.length || seen > chats.length + map.guests) bad(`${seen} chats are in the window or counted beside it, and there are ${chats.length}`, `Project ${project + 1}`);
   const names = new Set();
   for (const [name, chat, state] of map.agents) {
     const a = played.agents.get(name);
