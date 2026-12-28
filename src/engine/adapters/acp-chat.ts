@@ -367,6 +367,12 @@ export class AcpChat implements ChatProcess {
   }
 
   answerPermission(requestId: string, allow: boolean): void {
+    const callId = this.permissions.get(requestId)?.callId;
+    this.answer(requestId, allow);
+    if (callId && !allow) this.aside?.denied?.(callId);
+  }
+
+  private answer(requestId: string, allow: boolean): void {
     const pending = this.permissions.get(requestId);
     if (!pending) return;
     this.permissions.delete(requestId);
@@ -381,7 +387,7 @@ export class AcpChat implements ChatProcess {
     if (!pending) return;
     this.flushText();
     this.item({ type: 'note', text: `${this.program.name} no longer waits for your answer to ${pending.tool}.` });
-    this.answerPermission(requestId, false);
+    this.answer(requestId, false);
     this.hub.emit({ type: 'request_closed', requestId });
   }
 
@@ -559,6 +565,7 @@ export class AcpChat implements ChatProcess {
     const lost = this.lost.splice(0);
     this.dropPermissions();
     if (this.exited) return;
+    this.aside?.turnEnded?.();
     this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
     if (!this.error && !this.canceled) this.unreadable(...odd);
     // account_limit first, so the core knows the chat is at its limit when the turn ends.

@@ -101,6 +101,8 @@ export interface AcpAside {
   answered(callId: string, text: string, ok: boolean): void; // after the item of its result
   // The user's answer to a 'question' item that this aside gave the chat, as ChatProcess.answerQuestion().
   answerQuestion?(requestId: string, answers: Record<string, string> | null, note?: string): void;
+  denied?(callId: string): void; // the user refused this call
+  turnEnded?(): void; // also when he stopped it
   interrupted?(): void; // the user ended the turn: what the program still waits for gets no answer any more
   exited(): void; // the process is gone: nothing more may come
 }

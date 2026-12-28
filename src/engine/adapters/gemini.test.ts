@@ -548,6 +548,45 @@ describe('gemini adapter', () => {
     await vi.waitFor(() => expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : []))).toEqual(['started', 'failed']), 20_000);
   });
 
+  it('a subagent whose tool the user denied ends whatever agy writes of it, and one that he stopped too; one whose question agy gave up goes on', async () => {
+    const home = tempDir();
+    const [denied, other] = ['a26b0922-41d5-487f-aea3-1343d30ff4fd', '61f78d4f-c7d0-4218-a5b3-8856c34c6028'];
+    const runs = (CommandLine: string) => ({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine } }] });
+    const invoke = (toolCallId: string, Role: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId, name: 'invoke_subagent', title: 'invoke_subagent', status: 'in_progress', rawInput: { Role } } });
+    const invoked = (toolCallId: string) => ({ update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' } });
+    const asks = (id: string, CommandLine: string) => ({ toolCallId: `${id}:call_1`, title: 'run_command', name: 'run_command', kind: 'execute', rawInput: { CommandLine } });
+    const timedOut = { type: 'GENERIC', status: 'ERROR', content: 'Encountered error in step execution: permission check failed for command "touch b.txt": timed out waiting for user response' };
+    const { start, letAgentsEnd } = setup(
+      {
+        brain: geminiBrainDir({ configDir: null }, home),
+        turns: [
+          [
+            ...[invoke('inv-a', 'A'), { subagent: { id: denied, role: 'A', lines: [runs('touch a.txt')], later: [{ type: 'PLANNER_RESPONSE', content: 'then without it' }] } }, invoked('inv-a')],
+            ...[invoke('inv-b', 'B'), { subagent: { id: other, role: 'B', lines: [runs('touch b.txt'), timedOut, runs('sleep 60')] } }, invoked('inv-b')],
+            { permission: asks(other, 'touch b.txt'), givesUp: 'cancel' },
+            { permission: asks(denied, 'touch a.txt') },
+            { hold: true },
+          ],
+        ],
+      },
+      { home },
+    );
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const said = (callId: string) => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' && e.item.callId === callId ? [e.item.status] : []));
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'request_closed');
+    const asked = await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request' && JSON.stringify(e.item.input).includes('a.txt'));
+    await vi.waitFor(() => expect([said('inv-a'), said('inv-b')]).toEqual([['started'], ['started']]));
+    chat.answerPermission((asked as any).item.requestId, false);
+    await vi.waitFor(() => expect(said('inv-a')).toEqual(['started', 'failed']), 20_000);
+    letAgentsEnd(); // it goes on after all
+    await vi.waitFor(() => expect(said('inv-a')).toEqual(['started', 'failed', 'started', 'done']), 20_000);
+    expect(said('inv-b')).toEqual(['started']);
+    await chat.interrupt();
+    await vi.waitFor(() => expect(said('inv-b')).toEqual(['started', 'failed']), 20_000);
+  });
+
   it('gives agy a message while a command runs; the turn ends once, with the last open prompt, and loses no answer', async () => {
     const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });
     const call = (id: string, name: string, rawInput: object) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, status: 'in_progress', rawInput } });
