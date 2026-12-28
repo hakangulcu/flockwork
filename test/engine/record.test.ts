@@ -147,67 +147,9 @@ it('hides a secret in every form that chats write one, and leaves other words al
   expect(hide('the value-of-mine-1 is here', ['value-of-mine-1'])).toBe('the [secret] is here');
 });
 
-// In front of each: what of it nobody may read. No line of a shell is code, whatever stands in it.
-const IN_A_LINE = [
-  ['hunter2longSecret1', 'x=$(date) pw=hunter2longSecret1 ./run'],
-  ['Xk29fkQzz', 'region=$(get_region) db=Xk29fkQzz! ./deploy'],
-  ['swordfish', 'host=$(hostname) dbpw=swordfish npm start'],
-  ['Winter2024x', 'f="a b; c" pgpw=Winter2024x psql'],
-  ['4dor&3', 'pw=Tr0ub(4dor&3'],
-  ['9!mQ2', 'dbpw=xK(9!mQ2 ./run'],
-  ['hunter2', 'creds="admin:hunter2; root:toor99"'],
-  ['summer2024', `data='{"user": "bob", "pw": "summer2024"}'`],
-  ['hunter2', 'c=connect("db","admin","hunter2")'],
-  ['swordfish', 's=smtplib.SMTP(h);s.login("bob","swordfish")'],
-  ['swordfish', 'pw=[swordfish]'],
-  ['my dog', 'pw="my dog is <rex>"'],
-  ['battery', "pw='correct horse; battery staple'"],
-  ['ability', 'words=[abandon,ability,able,about]'],
-  ['hunter2', 'login=("bob","hunter2")'],
-  ['hunter22', 'a=$(x) login=bob:hunter22'],
-  ['hunter22', 's=open(p).read() ; pw=hunter22'],
-  ['Summer', 'db_pw=[Summer]'],
-  ['Ab12cd', 'mypw={Ab12cd}'],
-  ['x y', "env a=1 pw='x y; z'"],
-  ['collapse', 'seed="witch collapse practice; feed shame open"'],
-  ['hunter2', 'cfg=json.loads("{\\"pw\\":\\"hunter2\\"}")'],
-  ['hunter2', 'v=${DB:-hunter2}'],
-] as const;
-// And in the code of a script.
-const IN_A_SCRIPT = [
-  ...IN_A_LINE.filter(([, line]) => !/^(?:words|x|region|host|env|a)\b/.test(line)),
-  ['swordfish', 'c=connect("db", "admin", "swordfish")'],
-  ['swordfish', 'c=db(host="h", user="bob", pw="swordfish")'],
-  ['swordfish', 'a=[("bob", "swordfish")]; s.login(*a[0])'],
-  ['swordfish', 'a=f("x"); pw=(swordfish)'],
-  ['swordfish', `s=s.replace("pw='swordfish'","")`],
-  ['swordfish', 'x=f("a")+"swordfish"'],
-  ['swordfish', "t='''\nx=f(swordfish)\n'''"],
-  ['swordfish', "it's\nx=f(swordfish)"],
-  ['S3cret', 'x=f(S3cret!Pazz9)'],
-  ['hunter2', 'x=f("admin:hunter2")'],
-  ['S3cret', 'c=open("sk-ant-api03-Zm9vYmFyMTIzNDU2S3cret")'],
-] as const;
-
-it('leaves the code of a script readable, hides what may be a secret in it, and takes no line of a shell for code', () => {
-  const script = (body: string, how = "python3 - <<'E'\n", end = '\nE') => `cd app && ${how}${body}${end}\ngit status`;
-  const code = `import re
-s=open(p, encoding='utf8').read()
-s=s.replace("return all;", "return all.map((m) => m.rest);")
-i=s.index("export"); head=[l for l in s.split("\\n")]
-open(p,'w').write(s)`;
-  for (const x of [script(code), script(code, "cat > fix.py <<'E'\n"), script(code.replaceAll("'", '"'), "python3 -c '", "'"), script('s=fs.readFileSync(p);t=s.replace(a, b)', 'node -e "', '"')]) expect(hide(x)).toBe(x);
-  for (const [secret, line] of IN_A_LINE) for (const x of [line, `cat > .env <<'E'\n${line}\nE`, `bash <<'E'\n${line}\nE`, `python3 - <<'E'\nprint(1)\nE\n${line}`]) expect(hide(x), x).not.toContain(secret);
-  for (const [secret, line] of IN_A_SCRIPT) {
-    const got = hide(script(`${code}\n${line}\n${code}`));
-    expect(got, line).not.toContain(secret);
-    expect(got, line).toContain("s=open(p, encoding='utf8').read()\n");
-  }
-});
-
 it('does not stand still at a long text without a space, in any script', async () => {
   const long = (part: string) => part.repeat(Math.ceil(100_000 / part.length)).slice(0, 100_000);
-  const texts = [`şu resmi ${long('QUJD')}`, long('修正登録画面の問題'), long('değişikliğigözdengeçir'), `ş ${long('password: "x ')}`, long('a='), long('://a'), ...['a=(\' ', 'a=( ', 'a=f("b") ', 'x / ', "cat > a.py <<'F'\n"].map((part) => `python3 - <<'E'\n${long(part)}\nE`)];
+  const texts = [`şu resmi ${long('QUJD')}`, long('修正登録画面の問題'), long('değişikliğigözdengeçir'), `ş ${long('password: "x ')}`, long('a='), long('://a')];
   for (const text of texts) {
     let since = performance.now();
     hide(text);

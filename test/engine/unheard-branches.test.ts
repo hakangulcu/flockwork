@@ -110,7 +110,7 @@ it('looks once at a branch that an agent of a chat pushed, with the words since 
   for (const text of [warned, done]) expect(text).toContain('Plan: refunds, with all fields kept.'); // his "yes" agreed to that
   expect(done).toContain('keep every field of a member');
   expect(done).toContain('Build it on the branch refund-cards');
-  expect(done).toContain('s=open(p).read()');
+  expect(done).toContain("open(p,'w').write(s)");
   expect(done).toContain('+export const note = null;');
   expect(warned).toMatch(/AGENT REPORT 1 of 1 \(Refunds, /);
 
@@ -141,6 +141,7 @@ it('looks once at a branch that an agent of a chat pushed, with the words since 
   await begin(h.dataDir);
   await quiet();
   expect(looks()).toEqual(kept);
+  shift = 2_000; // git's log has whole seconds
   await turn((ctx) => (agent(ctx, 'refund-cards', `Again. ${WARNS}`), says(ctx, 'More of refund-cards.')));
   await looked(2);
   expect(looks()[0]!.findings.filter((f) => f.did).map((f) => f.kind)).toEqual(['never real']);
@@ -329,6 +330,75 @@ const pushAs = (ctx: TurnContext, dir: string, branch: string, command: string, 
 };
 const led = () => looks().map((l) => `${l.branch}: ${l.chatName}`);
 
+// By nobody that a chat shows.
+const byHand = (dir: string, branch: string) => {
+  process.env.GIT_COMMITTER_DATE = `@${Math.floor((Date.now() + shift) / 1000)} +0000`;
+  git(dir, 'push', '-q', '-f', 'origin', branch);
+  delete process.env.GIT_COMMITTER_DATE;
+};
+const BEHIND = 'Command running in background with ID: b1';
+const TWO = 'two chats fit, and the app cannot tell which of them pushed it';
+const UNKNOWN = 'the app does not know which chat pushed it';
+// As long as it takes until the app gives up on a commit of which it knows no chat.
+const settles = async () => {
+  for (const ms of [0, 31_000, 100_000]) {
+    shift += ms;
+    await quiet();
+  }
+};
+
+it('counts a command for the first push of the branch behind its beginning, and for no later one', async () => {
+  await setup({ First: 'Claude Work', Second: 'Claude Work' });
+  const dir = commit('shared-work', 'one\n');
+  await turn((ctx) => (pushAs(ctx, dir, 'shared-work', 'git push -u origin shared-work', BEHIND), says(ctx, 'Pushed.')), 'The first job', 'First');
+  await looked();
+  shift = 40 * 60_000;
+  commit('shared-work', 'two\n');
+  await turn((ctx) => (pushAs(ctx, dir, 'shared-work', `cd ${dir} && git push`, BEHIND), says(ctx, 'Pushed again.')), 'The second job', 'Second');
+  await looked(2);
+  expect(led()[0]).toBe('shared-work: Second');
+  // The user himself.
+  shift += 10 * 60_000;
+  commit('shared-work', 'three\n');
+  byHand(dir, 'shared-work');
+  await settles();
+  expect(logged.filter((l) => l.endsWith(UNKNOWN))).toHaveLength(1);
+
+  // The first one still runs its tests when the second pushes, and the app looks later.
+  shift += 3 * 60 * 60_000;
+  await window({ type: 'set_night_mode', on: true });
+  const long = commit('long-tests', 'four\n');
+  await turn(async (ctx) => {
+    const callId = `call-${calls++}`;
+    ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command: 'git push origin long-tests && npm run e2e' }, subagentOf: null }));
+    byHand(long, 'long-tests');
+    shift += 10 * 60_000;
+    commit('long-tests', 'five\n');
+    h.scripts.set('Second', (_p, other) => (pushAs(other, long, 'long-tests', `cd ${long} && git push`), says(other, 'Pushed.'), 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Second').id, text: 'Push it too' });
+    await h.waitFor(() => h.turns.at(-1)!.chat === 'Second' && h.turns.at(-1)!.result, 'the other push');
+    shift += 10 * 60_000;
+    ctx.emit(item({ type: 'tool_result', callId, ok: true, text: '' }));
+  }, 'Test it', 'First');
+  await window({ type: 'set_night_mode', on: false });
+  await looked(3);
+  expect(led()[0]).toBe('long-tests: Second');
+
+  // A push in another repository, while the user pushes by hand.
+  await turn((ctx) => (pushAs(ctx, commit('by-hand', 'six\n'), 'by-hand', 'cd ~/other-repo && git push'), says(ctx, 'Pushed.')), 'Elsewhere', 'Second');
+  await settles();
+  expect(logged.filter((l) => l.endsWith(UNKNOWN))).toHaveLength(2);
+
+  // Two that name it, one of them behind its turn: nobody can tell.
+  const both = commit('of-both', 'seven\n');
+  await turn((ctx) => bash(ctx, 'npm test && git push origin of-both', BEHIND), 'Push it', 'First');
+  shift += 60_000;
+  await turn((ctx) => (pushAs(ctx, both, 'of-both', `cd ${both} && git push`), says(ctx, 'Pushed.')), 'Push it', 'Second');
+  await settles();
+  expect(logged.filter((l) => l.endsWith(TWO))).toHaveLength(1);
+  expect(looks()).toHaveLength(3);
+});
+
 it('goes to the chat whose command ran when it was pushed, not to one that named the branch before, and to none when two fit', async () => {
   await setup({ First: 'Claude Work', Second: 'Claude Work' });
   const dir = commit('shared-work', 'one\n');
@@ -372,17 +442,21 @@ it('goes to the chat whose command ran when it was pushed, not to one that named
   }, 'Push it', 'First');
   await quiet();
   shift += 180_000;
-  await h.waitFor(() => logged.some((l) => l.endsWith('the app does not know which chat pushed it')), 'the reason');
+  await h.waitFor(() => logged.some((l) => l.endsWith(TWO)), 'the reason');
   expect(looks()).toHaveLength(4);
 });
 
 it('does not look where a chat that is kept apart may have written on the branch, or that no chat of the user is known to have led', async () => {
   await setup({ Lead: 'Claude Work', Other: 'Claude Personal' });
   await window({ type: 'set_chats_cross_account', on: false });
-  const dir = commit('refund-cards', 'one\n');
-  await turn((ctx) => bash(ctx, `cd ${dir} && git commit -qam more`, ''), 'Help', 'Other');
-  await turn((ctx) => (pushAs(ctx, dir, 'refund-cards', 'git push origin refund-cards'), says(ctx, 'Pushed.')));
-  await h.waitFor(() => logged.some((l) => l.endsWith('may have written on the branch')), 'the reason');
+  // By git, by a script, and in a folder that it names from where it stands.
+  const helps = [(dir: string) => `cd ${dir} && git commit -qam more`, (dir: string) => `cd ${dir} && python3 - <<'E'\nopen('a.ts','w').write('x')\nE`, (dir: string) => `echo x > ../${path.basename(dir)}/a.ts`];
+  for (const [n, help] of helps.entries()) {
+    const dir = commit(`refund-${n}`, `${n}\n`);
+    await turn((ctx) => bash(ctx, help(dir), ''), 'Help', 'Other');
+    await turn((ctx) => (pushAs(ctx, dir, `refund-${n}`, `git push origin refund-${n}`), says(ctx, 'Pushed.')));
+    await h.waitFor(() => logged.filter((l) => l.endsWith('may have written on the branch')).length > n, `the reason ${n}`);
+  }
   // It worked elsewhere: that is none of this branch.
   await turn((ctx) => (pushAs(ctx, commit('alone', 'two\n'), 'alone', 'git push origin alone'), says(ctx, 'Pushed.')));
   await looked();

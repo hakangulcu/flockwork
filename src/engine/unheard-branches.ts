@@ -22,7 +22,7 @@ import { askDone, cleaned, findingsIn, type HeardReport, materialOf, MODEL_READ,
 import { readChange } from './unheard-change.js';
 import { type DoneMaterial, partsOf, ranOf, ROOM, sameDone } from './unheard-done.js';
 import { type BranchWork, type Named, type Pusher, type Whole, workOf } from './unheard-lead.js';
-import { baseOfHead, beforeMerge, begunAt, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, pushedAt } from './unheard-pushed.js';
+import { baseOfHead, beforeMerge, begunAt, type Folders, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, type Pushed, pushedAt } from './unheard-pushed.js';
 import { type Around, branchAt, mayHaveWritten, pusherOf } from './unheard-pusher.js';
 import { DONE_SYSTEM, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
@@ -64,7 +64,7 @@ interface Lead {
 interface Waiting {
   first: number; // when the app met it
   later: number; // not before then, unless a chat came to rest
-  at?: number | null; // when it was pushed
+  pushed?: Pushed | null;
   by?: Pusher;
   base?: { of: string; is: string | null }; // what it is compared with, while the base stands at `of`
   came: number; // the last report that the leading chat got
@@ -184,7 +184,7 @@ export class BranchLooks {
     const waiting = new Map<string, Waiting>();
     this.waiting.set(project.id, waiting);
     for (const h of heads) if (!over.has(h.ref)) waiting.set(h.commit, before?.get(h.commit) ?? { first: this.deps.now(), later: 0, came: 0, misses: 0 });
-    let folders: Promise<Map<string, string>> | null = null;
+    let folders: Promise<Folders> | null = null;
     for (const h of heads) {
       const w = waiting.get(h.commit);
       if (over.has(h.ref) || !w) continue;
@@ -202,15 +202,16 @@ export class BranchLooks {
   }
 
   // True: this commit needs nothing more.
-  private async isOver(project: Project, head: Head, w: Waiting, all: Heads, foldersNow: () => Promise<Map<string, string>>): Promise<boolean> {
+  private async isOver(project: Project, head: Head, w: Waiting, all: Heads, foldersNow: () => Promise<Folders>): Promise<boolean> {
     const { deps } = this;
     const now = deps.now();
     if (deps.store.branchTried(head.commit)) return true;
     if (w.later > now) return false;
     const waits = (until: number) => ((w.later = until), false);
     const no = (why: string) => (this.log(`the look at the pushed commit ${head.commit.slice(0, 8)} did not take place: ${why}`), true);
-    const at = (w.at ??= await pushedAt(project, head));
-    if (at === null) return no('git here does not say that this Mac pushed it');
+    const pushed = (w.pushed ??= await pushedAt(project, head));
+    if (!pushed) return no('git here does not say that this Mac pushed it');
+    const { at } = pushed;
     if (at + 999 < Date.parse(this.since)) return true; // git keeps whole seconds
     if (now - at > WAITS_MS) return no('it waited for two days');
     const tip = baseOfHead(project, head.ref, head.branch, all);
@@ -221,9 +222,9 @@ export class BranchLooks {
     if (!base) return no('the base has it already');
     const around = async (): Promise<Around> => ({ store: deps.store, whole: deps.whole, heads: all.heads, folders: await foldersNow() });
     const had = w.by && deps.chat(w.by.chat.id);
-    const by = had ? { ...w.by!, chat: had } : await pusherOf([...deps.chats()].filter((c) => c.projectId === project.id), head, at, await around());
+    const by = had ? { ...w.by!, chat: had } : await pusherOf([...deps.chats()].filter((c) => c.projectId === project.id), head, pushed, await around());
     // The lines of a chat can come some time after its push, also when the app has just begun.
-    if (!by) return now - w.first < LATE_MS ? waits(now + LATE_MS / 4) : no('the app does not know which chat pushed it');
+    if (!by || by === 'two') return now - w.first < LATE_MS ? waits(now + LATE_MS / 4) : no(by ? 'two chats fit, and the app cannot tell which of them pushed it' : 'the app does not know which chat pushed it');
     w.by = by;
     const lead = this.leadOf(by.chat);
     if (!lead) return no('the app does not know for which chat of the user it was pushed');
@@ -238,7 +239,7 @@ export class BranchLooks {
     if (early > now) return waits(early);
     const upTo = `${deps.store.lastSeq(lead.chat.id)} ${deps.store.lastSeq(by.chat.id)}`;
     if (w.work?.upTo !== upTo) {
-      const folders = await foldersNow();
+      const folders = (await foldersNow()).of;
       const names = all.heads.filter((h) => h.branch !== head.branch).sort((a, b) => b.madeAt - a.madeAt).slice(0, OTHERS);
       const named = (branch: string): Named => ({ branch, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null });
       w.work = { upTo, is: await workOf(deps.store, lead.chat, by, named(head.branch), names.map((h) => named(h.branch)), deps.whole, new Date(at - KEPT.ms).toISOString()) };
@@ -250,7 +251,7 @@ export class BranchLooks {
     const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
     if (apart.length) {
       const here = await around();
-      const near = apart.filter((c) => c.projectId === project.id || branchAt(c.cwd, here.folders) !== undefined);
+      const near = apart.filter((c) => c.projectId === project.id || branchAt(c.cwd, here.folders.of) !== undefined);
       const from = Math.max(at - KEPT.ms, (await begunAt(project, base, head.commit)) - DAY_MS);
       if (await mayHaveWritten(near, head, from, at + 1_999, here)) return no("a chat that the leading chat's account may not see may have written on the branch");
     }
