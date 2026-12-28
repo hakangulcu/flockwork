@@ -1,16 +1,16 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and what stands under his name. Home.tsx draws it. Pure.
-import { agentWords, atWorkWords, countOf, NOBODY_WAITS, suggestedWait } from '../counts';
+import { agentWords, atWorkWords, countOf, isSilent, NOBODY_WAITS, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { startsNow } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
-import { BEHIND, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
+import { BEHIND, SILENT, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
 import { letGoOn, morning, notStarted } from '../night';
-import { nextThere, triesAgain, usedUpNow } from '../accountWords';
+import { limitWords, nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
@@ -69,11 +69,11 @@ export interface Offer {
 
 export interface Piece {
   key: string; // "t:…" of a task, else the id of its first chat
-  is: 'waits' | 'works' | 'rests';
+  is: 'waits' | 'works' | 'limit' | 'silent' | 'rests'; // limit, silent: nobody in it is at work as far as the app knows, and one is at its limit, or gave no sign for long
   failed: boolean; // its chat ended with an error, also once he has seen it: red, as on the map and in All projects
   name: string;
   project: { id: Id; name: string };
-  vendor: Provider | null;
+  vendor: Provider | null; // of the one that leads, or that is at its limit or silent
   account: string;
   chatId: Id; // that is opened with it: whose words these are, or its first one. '': of a suggested task
   taskId: Id | null;
@@ -89,6 +89,7 @@ export interface Piece {
   inside: Out[]; // its agents that failed, and what other chats of the task answered him
   lastAt: number;
   ready: ReadyTask | null;
+  way?: { chatId: Id; name: string; to: NonNullable<NeedCard['move']> }; // at its limit: another account has room for that chat
   pair?: Thing; // two tasks that build two answers to one question are one piece: the two side by side
 }
 
@@ -138,19 +139,41 @@ function groups(model: Model, waiting: ReadonlySet<Id>, alone: ReadonlySet<strin
   return out;
 }
 
-const atWork = (c: Chat): boolean => isWorking(c) || (c.state === 'starting' && !c.asksTrust) || c.state === 'waiting_for_chat' || c.state === 'account_limit';
+const atWork = (c: Chat): boolean => !isSilent(c) && (isWorking(c) || (c.state === 'starting' && !c.asksTrust));
+const atLimit = (c: Chat): boolean => c.state === 'account_limit';
+const standsAt = (chats: readonly Chat[]): Exclude<Piece['is'], 'waits'> =>
+  // Who waits for another chat stands as that one does, where it is in the same piece.
+  chats.some(atWork) ? 'works' : chats.some(atLimit) ? 'limit' : chats.some(isSilent) ? 'silent' : chats.some((c) => c.state === 'waiting_for_chat') ? 'works' : 'rests';
+export const AT_LIMIT = 'At its limit';
+// "Coder at its limit until 21:00", "Coder: Haiku on Claude A is used up until 21:00."
+export const ofWhom = (who: string, says: string, between = ' '): string => ([AT_LIMIT, SILENT].some((x) => says.startsWith(x)) ? `${who}${between}${says[0]!.toLowerCase()}${says.slice(1)}` : `${who}: ${says}`);
+
+// Of whom a piece at its limit speaks: one that can go on in another account, else the one that has room again first. Where only one
+// model is used up it says which: another one would do, and nothing else on the page names it.
+function heldOf(model: Model, chats: readonly Chat[]): { c: Chat; says: string; way?: Piece['way'] } | null {
+  const all = chats.filter(atLimit).map((c) => {
+    const at = model.limitReset(c);
+    const [card] = c.found || c.openElsewhere ? [] : needCards(model, [c]);
+    return { c, until: at && Date.parse(at) > model.now ? at : '', way: card?.move ? { chatId: c.id, name: card.name, to: card.move } : undefined };
+  });
+  const [first] = all.sort((a, b) => Number(!!b.way) - Number(!!a.way) || Number(!!b.until) - Number(!!a.until) || Date.parse(a.until) - Date.parse(b.until) || 0);
+  if (!first) return null;
+  const { c, until, way } = first;
+  const { says, next } = limitWords(model, c);
+  return { c, says: c.limitModel ? `${says} ${next}` : until ? `${AT_LIMIT} until ${resetTime(until, model.now).replace(/^at /, '')}` : AT_LIMIT, way };
+}
 // createdAt says little of a chat from outside: it is when the app first saw it.
 const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0))) || Date.parse(c.createdAt);
 
 export function piecesOf(model: Model, merges: Merges = new Map(), opened: ReadonlySet<string> = new Set(), alone: ReadonlySet<string> = new Set()): Piece[] {
-  const cards = needCards(model);
+  const { tasks, waits: his } = countOf(model);
+  const cards = needCards(model, his);
   const cardOf = new Map(cards.map((c) => [c.id, c]));
   const ready = new Map(readyTasks(model, merges).map((r) => [r.taskId, r]));
   const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (iso: string) => resetTime(iso, model.now).replace(/^at /, '') };
   const all = groups(model, new Set(cardOf.keys()), alone);
   const keyOf = new Map([...all].flatMap(([key, chats]) => chats.map((c) => [c.id, key])));
   // After who asks him, before who failed or went silent.
-  const { tasks } = countOf(model);
   const asking = cards.filter((c) => c.kind === 'permission' || c.kind === 'question').length;
   const offers = tasks.map((t, i) => offerOf(model, t, asking - 1 + (i + 1) / (tasks.length + 1), keyOf.get(t.suggestedBy ?? '') ?? null));
   const merged = mergedBy(model);
@@ -158,28 +181,31 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     const task = key.startsWith('t:') ? model.task(key.slice(2)) : undefined;
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
     const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task), turn: cards.indexOf(x) }));
-    const works = !model.offline && !waits.length && chats.some(atWork);
+    const is = waits.length ? 'waits' : model.offline ? 'rests' : standsAt(chats);
+    const quiet = is === 'silent' && chats.find(isSilent);
+    const held = is === 'limit' ? heldOf(model, chats) : quiet ? { c: quiet, says: `${SILENT} since ${clock(quiet.quietSince!, model.now)}` } : null;
     // A task speaks through any of its chats. A chat that leads others speaks for itself: its card has its name.
-    const says = task && chats.length > 1 ? taskSays(chats, model.app.messages, around) : chatSays(lead, around);
+    const says = held ? chatSays(held.c, around) : task && chats.length > 1 ? taskSays(chats, model.app.messages, around) : chatSays(lead, around);
     const name = task?.name ?? nameOf(lead);
     const project = { id: lead.projectId, name: model.project(lead.projectId)?.name ?? '' };
     const shown = chats.find((c) => c.id === says?.chatId) ?? lead;
     const told = chats.find((c) => c.id === says?.over?.chatId); // who only said to him that it is ready
-    const { provider } = model.account(lead.accountId);
+    const its = held?.c ?? lead;
+    const { provider } = model.account(its.accountId);
     const agents = model.offline ? '' : agentWords(chats.flatMap((c) => presentAgents(c)));
     const piece: Piece = {
       key,
-      is: waits.length ? 'waits' : works ? 'works' : 'rests',
+      is,
       failed: !waits.length && shown.state === 'crashed',
       name,
       project,
       vendor: provider,
-      account: model.accountOf(lead).name,
+      account: model.accountOf(its).name,
       chatId: shown.id,
       taskId: task?.id ?? null,
       chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
       waits,
-      says: says ? lineOf(says, around) : startsNow(shown) ? 'Starting' : 'It has not said anything yet.',
+      says: held ? (chats.length > 1 && nameOf(held.c) !== name ? ofWhom(nameOf(held.c), held.says) : held.says) : says ? lineOf(says, around) : startsNow(shown) ? 'Starting' : 'It has not said anything yet.',
       saysAt: says?.at ?? null,
       old: !!says && (says.kind === 'you-asked' || !!says.old),
       order: orderOf(chats, name),
@@ -189,6 +215,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       inside: model.offline ? [] : chats.flatMap((c) => failedOf(model, c, name, project.name, opened)),
       lastAt: Math.max(...chats.map(lastOf)),
       ready: (task && ready.get(task.id)) ?? null,
+      ...(held?.way ? { way: held.way } : {}),
     };
     const behind = piece.is === 'rests' && chats.find((c) => c.asksTrust);
     if (behind) piece.out = outOf(behind, { key: `${key}:trust`, is: 'made', isNew: false, text: `${BEHIND}.`, name, by: '', project: project.name, at: behind.asksTrust!.since, thing: { kind: 'chat', id: behind.id }, waits: true });
@@ -197,8 +224,11 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       const t = merged.get((told ?? shown).id);
       // What it said before the merge, such as "ready for you to merge", is not so any more.
       if (t && piece.out.is === 'came' && !piece.out.asks && Date.parse(piece.out.at) < Date.parse(t.merged!.at)) piece.out = { ...piece.out, key: `${key}:merged:${t.merged!.at}`, isNew: false, text: key === `t:${t.id}` ? `Merged into ${t.baseBranch}.` : `“${t.name}” was merged into ${t.baseBranch}.`, at: t.merged!.at };
-      // Others of the same task that answered him too: what he has not read of them has a line of its own.
-      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && c !== told && isNew([c], { now: model.now }));
+    }
+    // Others of the same task that answered him too: what he has not read of them has a line of its own. Also while one is at its limit
+    // or silent, as that can last for days; while one works, the result comes at the end.
+    if (!behind && ['rests', 'limit', 'silent'].includes(piece.is) && !model.offline && !task?.merged) {
+      const others = chats.filter((c) => c !== shown && c !== told && standsAt([c]) === 'rests' && isNew([c], { now: model.now }));
       piece.inside.push(...others.flatMap((c) => {
         const own = chatSays(c, around);
         return own ? [endOf(model, { ...piece, key: c.id, name: nameOf(c), by: name, ready: null }, c, own, opened)] : [];
@@ -228,16 +258,22 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     const works = two.filter((x) => x.is === 'works').length;
     const [newest] = [...two].sort((x, y) => (y.saysAt ?? '').localeCompare(x.saysAt ?? ''));
     const waits = two.flatMap((x) => x.waits.map((w) => ({ ...w, who: name(x) })));
-    const is = waits.length ? 'waits' : works ? 'works' : 'rests';
+    const held = two.filter((x) => x.is === 'limit' || x.is === 'silent').sort((x, y) => x.is.localeCompare(y.is));
+    const is = waits.length ? 'waits' : works ? 'works' : (held[0]?.is ?? 'rests');
     const outs = two.flatMap((x) => (x.out ? [x.out] : []));
     const [last] = [...outs].sort((x, y) => y.at.localeCompare(x.at));
     const failed = !waits.length && two.some((x) => x.failed);
     const both = saysBoth(stands);
+    const at = is === 'limit' || is === 'silent' ? held[0]! : null;
+    // Not "still at work" of one that is silent: then only the other one speaks.
+    const speaks = works === 2 ? newest! : works && held.some((x) => x.is === 'silent') ? two.find((x) => x.is === 'works')! : null;
+    const says = speaks ? `${name(speaks)}: ${speaks.says}` : at ? held.map((x) => ofWhom(name(x), x.says, ': ')).reduce((a, b) => `${a}${a.endsWith('.') ? '' : ','} ${b}`) : both;
     return [
       {
         ...p,
         ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
-        ...{ says: works === 2 ? `${name(newest!)}: ${newest!.says}` : both, saysAt: newest!.saysAt, old: works === 2 && newest!.old },
+        ...{ says, saysAt: (at ?? speaks ?? newest!).saysAt, old: !!speaks?.old, way: at?.way },
+        ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
         ...{ leads: `Builds “${name(p)}” and “${name(q)}”`, agents: agentWords([...p.chats, ...q.chats].flatMap((id) => presentAgents(model.chat(id)!))) },
         // Its line in Results opens the two side by side, and is new as long as one of them is.
         out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, asks: stands.some((x) => x.is === 'ended') || undefined } : null,
@@ -449,6 +485,8 @@ export interface Beside {
   also: { p: Piece; w: Waiting }[]; // who waits and has no card, or waits for more than his card shows
   out: Out[]; // pieces that failed, results, agents that failed, and those that he has seen
   work: Piece[]; // who works and has no card
+  limit: Piece[]; // who goes on by itself or in Settings
+  silent: Piece[]; // who has given no sign for long: he has looked, and the app does not know
   older: number; // pieces that are not on the page
 }
 
@@ -463,7 +501,8 @@ export function besides(pieces: readonly Piece[], cards: readonly string[], open
   const news = (is: Out['is'], agents = false) => told.filter((x) => x.is === is && x.isNew && !!x.failed === agents).sort(newest);
   const out = [...news('failed'), ...news('came'), ...news('failed', true), ...[...told.filter((x) => x.is === 'stopped' || !x.isNew), ...seen].sort(newest)];
   const shown = new Set(out);
-  return { also, out, work: alone.filter((p) => p.is === 'works').sort((a, b) => b.lastAt - a.lastAt), older: alone.filter((p) => p.is === 'rests' && !(p.out && (p.out.asks || shown.has(p.out)))).length };
+  const at = (is: Piece['is']) => alone.filter((p) => p.is === is).sort((a, b) => b.lastAt - a.lastAt);
+  return { also, out, work: at('works'), limit: at('limit'), silent: at('silent'), older: alone.filter((p) => p.is === 'rests' && !(p.out && (p.out.asks || shown.has(p.out)))).length };
 }
 // Of several requests in one piece, the one that he opened, else the first.
 export const shownOf = (p: Piece, open: string | null): Waiting | undefined => p.waits.find((w) => w.key === open) ?? p.waits[0];

@@ -31,7 +31,8 @@ interface Child {
   answer: string | null; // what it told its parent since it was last woken
   words: string; // its last text
   final: boolean; // its last word called no tool
-  failed: boolean; // its last step is an error
+  failed: boolean; // its last step is an error, or the user denied it
+  canceled: boolean; // its last call was canceled
   at: number; // when its log last grew
   seen: boolean; // it has a log
   endedAt: number;
@@ -79,10 +80,20 @@ export class GeminiAgents {
 
   private begin(parent: string, call: Call, id: string): void {
     if (this.children.has(id) || (this.since && this.wroteAt(id) < this.since)) return;
-    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child), this.unreadable), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
+    const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child), this.unreadable), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, canceled: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
     this.children.set(id, child);
     this.works(child);
     this.read(child);
+  }
+
+  // The user denied a call of the agent with this session: agy 1.6.4 ends that one, and writes no more than how the call ended.
+  // If it goes on after all, its next word says so.
+  denied(id: string): void {
+    this.look(); // what it did before
+    const child = this.children.get(id);
+    if (!child) return;
+    child.failed = true;
+    child.at = Date.now();
   }
 
   // A few times a second, or less often while none works: what no new line tells, and who was woken.
@@ -167,13 +178,14 @@ export class GeminiAgents {
 
   private onLine(child: Child, l: Json): void {
     if (l.type === 'SYSTEM_MESSAGE' || l.type === 'USER_INPUT') {
-      child.final = child.failed = false;
+      child.final = child.failed = child.canceled = false;
       child.answer = null;
       child.read = false;
       child.tasks.delete(/ sender=([\w/-]+) /.exec(String(l.content ?? ''))?.[1] ?? '');
       this.wakes(child);
     } else if (l.type === 'PLANNER_RESPONSE') {
       child.failed = l.status === 'ERROR';
+      child.canceled = false;
       if (child.failed) return;
       const used = usedIn(l, child.id);
       if (used) this.used([{ ...used, agent: child.id }]);
@@ -194,7 +206,8 @@ export class GeminiAgents {
       if (task) child.tasks.add(task);
       const result = resultOf(call, l);
       this.item(result);
-      // agy 1.6.4 ends an agent whose tool the user denied, and writes nothing more; if it goes on after all, its next word says so.
+      // Where nobody told of the denial (denied()), the log does: in these words, or as a canceled call when the turn ended with it.
+      child.canceled = l.status === 'CANCELED';
       if (l.status === 'ERROR' && /permission check failed for [^]*: user denied permission\b/.test(String(l.content))) child.failed = true;
       this.started(child.id, call, result.text);
     }
@@ -266,7 +279,7 @@ export class GeminiAgents {
     const waits = child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === child.id && c.working);
     if (child.final && !waits && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
     if (this.killed(child)) this.ended(child, 'failed', true);
-    else if ((child.failed && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed');
+    else if (((child.failed || (child.canceled && !child.held)) && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed');
   }
 
   private ended(child: Child, status: 'done' | 'failed', stopped = false): void {

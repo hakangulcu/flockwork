@@ -1,14 +1,14 @@
 // How many need him, and how many chats and agents are at work. The one place that counts them: the tabs, the bottom line,
 // Home, All projects and the map all say these numbers.
 import type { Chat, ChatAgent, Id, Task } from '../shared/protocol';
-import { awaitsAnswer, isWorking, type Model } from './model';
+import { awaitsAnswer, isQuiet, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
 export interface Counts {
   waits: Chat[]; // all who need him: who asks, failed or went silent
   asks: Chat[]; // of these, who asks. Only they "wait for you"
   tasks: Task[]; // the suggested ones, the oldest first: each stands still until he presses Start or Dismiss
-  chats: number; // at work. One that waits for him is counted there, not here
+  chats: number; // at work, as far as the app knows: not a silent one. One that waits for him is counted there, not here
   agents: number; // at work, whatever their chat does
   reads: boolean; // the first look at the open chats goes on: what is not found yet does not count as nobody
 }
@@ -16,6 +16,10 @@ export interface Counts {
 // It asks him, or it crashed or went silent and he has not looked. A limit ends by itself or in Settings: it does not wait for his
 // word. The earlier Home lists it with the others.
 export const waitsForHim = (model: Model, c: Chat): boolean => model.needsYou(c) && !(NEXT && c.state === 'account_limit');
+
+// It has given no sign for long: nobody knows whether it is at work, also once he has looked at it. isWorking still says that it may
+// be, for what must not take it for ended. The earlier look counts it as at work.
+export const isSilent = (c: Chat): boolean => NEXT && isQuiet(c);
 
 // Its terminal may show a question: it needs him in any way, waits at its start, or nobody knows. No keys go into it by themselves.
 export const mayAsk = (model: Model, c: Chat): boolean => model.offline || !!c.asksTrust || !!c.screenWaits || model.needsYou(c);
@@ -32,7 +36,7 @@ export function countOf(model: Model, project?: Id): Counts {
     asks: live.filter((c) => waitsForHim(model, c) && (model.waitsForYou(c) || !!c.needs?.length)),
     // The earlier Home does not show them, so there they do not count either.
     tasks: NEXT ? model.tasks.filter((t) => here(t) && t.status === 'suggested').sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) : [],
-    chats: live.filter((c) => isWorking(c) && !waitsForHim(model, c)).length,
+    chats: live.filter((c) => isWorking(c) && !isSilent(c) && !waitsForHim(model, c)).length,
     agents: live.reduce((n, c) => n + (c.agents ?? []).filter((a) => a.state === 'working').length, 0),
     reads: !!model.app.readsOpenChats,
   };

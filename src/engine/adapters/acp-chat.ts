@@ -71,6 +71,7 @@ export class AcpChat implements ChatProcess {
   private readonly stderr = new StderrTail();
   private readonly connection: acp.ClientConnection;
   private readonly permissions = new Map<string, PendingPermission>();
+  private readonly unanswered = new Set<string>(); // calls whose question the program gave up
   private readonly toolCalls = new Set<string>();
   private readonly toolResults = new Set<string>();
   private readonly toolExtras = new Map<string, ToolExtras>(); // until the result
@@ -367,6 +368,12 @@ export class AcpChat implements ChatProcess {
   }
 
   answerPermission(requestId: string, allow: boolean): void {
+    const callId = this.permissions.get(requestId)?.callId;
+    this.answer(requestId, allow);
+    if (callId && !allow) this.aside?.denied?.(callId);
+  }
+
+  private answer(requestId: string, allow: boolean): void {
     const pending = this.permissions.get(requestId);
     if (!pending) return;
     this.permissions.delete(requestId);
@@ -381,7 +388,8 @@ export class AcpChat implements ChatProcess {
     if (!pending) return;
     this.flushText();
     this.item({ type: 'note', text: `${this.program.name} no longer waits for your answer to ${pending.tool}.` });
-    this.answerPermission(requestId, false);
+    this.unanswered.add(pending.callId);
+    this.answer(requestId, false);
     this.hub.emit({ type: 'request_closed', requestId });
   }
 
@@ -559,6 +567,7 @@ export class AcpChat implements ChatProcess {
     const lost = this.lost.splice(0);
     this.dropPermissions();
     if (this.exited) return;
+    this.aside?.turnEnded?.();
     this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
     if (!this.error && !this.canceled) this.unreadable(...odd);
     // account_limit first, so the core knows the chat is at its limit when the turn ends.
@@ -819,6 +828,8 @@ export class AcpChat implements ChatProcess {
     let text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
     const exitCode = this.program.exitCode?.(u, text);
     const ok = u.status === 'completed' && !exitCode;
+    // It never got its yes. The program need not say so: agy gives such a call no word at all when another one of its step was denied.
+    if (this.unanswered.delete(u.toolCallId) && u.status === 'failed') text = [`It did not run: ${this.program.name} no longer waited for your answer.`, text === '{"output":""}' ? '' : text].filter(Boolean).join('\n');
     if (extras?.notes.length) text = [text, ...extras.notes].filter(Boolean).join('\n');
     this.item({
       type: 'tool_result',

@@ -428,6 +428,14 @@ class AgyAgents implements AcpAside {
     this.agents.look();
   }
 
+  denied(callId: string): void {
+    this.agents.denied(callId.split(':')[0]!); // "<the subagent's session>:call_…"; a call of the chat itself names none
+  }
+
+  turnEnded(): void {
+    this.agents.release(this.sessionId);
+  }
+
   // While its subagents work, or one is still to be found: a few times a second. Later one of them can be woken.
   private look(): void {
     this.stopLooking();

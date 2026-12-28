@@ -7,10 +7,12 @@
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall>, options?: other ones, givesUp? } (waits for the client's
-// answer and records it; givesUp: 'call' or 'cancel', it goes on without one after 50 ms and says so as failed call or with $/cancel_request), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
+// answer and records it; givesUp: 'call', 'empty' or 'cancel', it goes on without one after 50 ms and says so as failed call, as one without a word, as for the other questions of a step when one is denied, or with $/cancel_request), { fail: <message> } (the prompt fails), { respond: <prompt response> }, or { hold: true } (a command
 // that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
 // one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
-// that log once the test lets agents end (letAgentsEnd), while the turn goes on. The scenario's `brain` says where.
+// that log once the test lets agents end (letAgentsEnd), while the turn goes on. The scenario's `brain` says where. Like agy 1.6.4:
+// when its question (a permission for "<id>:call_…") is refused, or the turn is cancelled, the call that it is in ends with
+// "Step was canceled", and no other line follows by itself.
 // orders: a file (fake-orders.mjs): each session has an id of its own, a prompt that names one of the orders does that with the
 // client's MCP server, commands and subagents, and what happens stands in the session's log below $HOME, as with the real one.
 // crash: print this to stderr and exit at once.
@@ -140,6 +142,11 @@ const wrote = (sessionId) => {
 };
 
 let turn = 0;
+const inCall = new Map(); // subagent in a call → ends that one as cancelled
+const cancelCall = (id) => {
+  inCall.get(id)?.();
+  inCall.delete(id);
+};
 // One subagent: its file beside the session that started it, and its own log.
 function subagent(parent, { id, role, typeName = 'self', lines, later = [] }) {
   const dir = path.join(scenario.brain, parent, '.system_generated/subagents');
@@ -151,6 +158,7 @@ function subagent(parent, { id, role, typeName = 'self', lines, later = [] }) {
   let step = 0;
   const write = (ls) => fs.appendFileSync(log, ls.map((l) => JSON.stringify({ step_index: step++, status: 'DONE', created_at: new Date().toISOString(), ...l }) + '\n').join(''));
   write(lines);
+  if (lines.at(-1)?.tool_calls) inCall.set(id, () => write([{ type: 'GENERIC', status: 'CANCELED', content: 'Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:24+01:00\nStep was canceled' }]));
   void (async () => {
     while (!fs.existsSync(`${scenario.record}.end`)) await new Promise((r) => setTimeout(r, 10));
     write(later);
@@ -229,9 +237,10 @@ async function ask(client, sessionId, { permission, options, givesUp }) {
     recorded.catch(() => {});
     await sleep(50);
     if (givesUp === 'cancel') givenUp.abort();
-    else await client.notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: permission.toolCallId, status: 'failed', rawOutput: 'timed out waiting for user response after 60s' } });
+    else await client.notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: permission.toolCallId, status: 'failed', rawOutput: givesUp === 'empty' ? { output: '' } : 'timed out waiting for user response after 60s' } });
   } else {
     await recorded;
+    if ((await answer).outcome.optionId !== 'allow') cancelCall(String(permission.toolCallId).split(':')[0]);
     await sleep(scenario.leavesMs ?? 20);
   }
   asking--;
@@ -319,6 +328,7 @@ const app = acp
   })
   .onNotification('session/cancel', () => {
     record({ kind: 'cancel' });
+    for (const id of [...inCall.keys()]) cancelCall(id);
     if (!open) return;
     open.cancelled = true;
     open.answer({ stopReason: 'cancelled' });

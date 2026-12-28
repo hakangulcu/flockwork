@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
-import { leftWords, paceWords } from './accountWords';
+import { leftWords, limitWords, paceWords } from './accountWords';
 import { warningOf } from './calm/dialogs/limits';
 import { allOf } from './calm/find/found';
 import { useWords } from './calm/settings/use';
@@ -15,7 +15,7 @@ import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { homeNow, piecesOf } from './home-new/brought';
-import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
+import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, readyTasks, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
 import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
@@ -245,7 +245,7 @@ describe('the line under the title', () => {
     expect(line(busy)).toContain(`${counted(works.length, 'chat')} are at work in 3 projects`);
   });
 
-  it('counts the chats at work as the bottom line does: not one that also needs the user, but one without a sign that they have looked at', () => {
+  it('counts the chats at work as the bottom line does, not one that also needs the user; the earlier page also one without a sign that they have looked at', () => {
     const { state } = quietDay();
     const chat: Chat = { ...state.app!.chats[0]!, state: 'working', step: null, agents: [], quietSince: null };
     const both = (x: Partial<Chat>, seen: string[] = []) => {
@@ -257,7 +257,7 @@ describe('the line under the title', () => {
     expect(both({})).toEqual(['One chat is', '1']);
     expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nobody']);
     const silent = { ...chat, quietSince: ago(9) };
-    expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
+    expect(both(silent, [troubleOf(silent)!])[0]).toBe('One chat is');
   });
 
   it('says in the bottom line that an account is used up while it is, and only then', () => {
@@ -379,6 +379,16 @@ describe('home', () => {
     expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, merged: { head: 'x', at: ago(1) } } }))).some((a) => a.taskId === taskId)).toBe(false);
   });
 
+  it('asks git anew once another task of the project is merged, and says ready until git answers', () => {
+    const { state } = day('calm');
+    const [first] = mergeAsks(modelOf(state));
+    const { projectId } = state.app!.tasks.find((t) => t.id === first!.taskId)!;
+    const after = (of: string) => modelOf(reduce(state, { type: 'task', task: { ...state.app!.tasks[0]!, id: 'other', projectId: of, status: 'open', merged: { head: 'x', at: ago(0) } } }));
+    const known: Merges = new Map(mergeAsks(modelOf(state)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
+    const its = (m: Model) => [nextMerge(mergeAsks(m).filter((a) => a.taskId === first!.taskId), known, NOW).ask?.taskId, readyTasks(m, known).some((r) => r.taskId === first!.taskId)];
+    expect([its(modelOf(state)), its(after(projectId)), its(after('elsewhere'))]).toEqual([[undefined, true], [first!.taskId, true], [undefined, true]]);
+  });
+
   it('asks git again about a task only a while after a try that failed', () => {
     const asks = [{ taskId: 't1', key: 'k1' }, { taskId: 't2', key: 'k2' }];
     const bad: Merges = new Map([['k1', { step: 'blocked', way: 'merge', again: NOW + 60_000 }]]);
@@ -452,6 +462,11 @@ it('no page names the next try of the app as the end of a limit, and each says w
     for (const x of [alone, night]) for (const [page, text] of Object.entries(x)) if (page !== 'line' && page !== 'search') expect(text, page).toContain(tries);
     for (const text of Object.values(night)) expect(text).not.toMatch(/another account|write to/i);
     for (const text of Object.values(not)) expect(text).not.toContain('tries again');
+    // Without a rule the app still tries what he wrote; at its own next try (limitGuess) a chat that never ran there starts nothing.
+    for (const text of [not.warns, not.brought, not.settings]) if (text) expect(text).toMatch(/tried .*every 5 minutes/);
+    expect(not.card).toContain('It does not start by itself.');
+    const c = { ...state.app!.chats[0]!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: null };
+    expect(limitWords(new Model({ ...state.app!, limits: [], chats: [c] }, {}, new Set(), NOW), c).next).toMatch(/tried every 5 minutes; a turn that was cut off waits/);
   }
   const known = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: null, limitResetsAt: soon };
   expect(searched(new Model({ ...state.app!, chats: [known] }, {}, new Set(), NOW), known)).toBe(`Claude Work is used up until ${clock(soon, NOW)}.`);

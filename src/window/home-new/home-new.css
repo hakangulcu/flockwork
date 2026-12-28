@@ -36,6 +36,8 @@
 .hn-leads[data-vendor=claude]{color:var(--c-claude)}.hn-leads[data-vendor=gemini]{color:var(--c-gemini)}.hn-leads[data-vendor=codex]{color:var(--c-codex)}
 .hn-small{margin-top:6px!important;font:var(--c-small);color:var(--c-ink2)}
 .hn-more{position:relative;z-index:1;display:inline-block;margin-top:10px;font:var(--c-small)}
+/* a guarded button that looks as the links beside it */
+.hn .ui-button.hn-more{display:inline-block;height:auto;padding:0;border-radius:0;background:none;color:var(--c-ink2);font:var(--c-small);opacity:1}.hn .ui-button.hn-more:hover{color:var(--c-ink)}
 .hn-card[data-large]{padding:24px 28px 23px}.hn-card[data-large] .c-name{font:600 22px/28px var(--c-font)}.hn-card[data-large] .c-said{font:400 16px/25px var(--c-font);color:var(--c-ink)}
 .hn-card:has(.hn-open:hover){border-color:var(--c-ink3)}.hn-card[data-lit]{border-color:var(--c-ink2)}
 
