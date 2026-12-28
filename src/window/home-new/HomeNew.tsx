@@ -244,6 +244,14 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     shows.current = null;
   });
 
+  const toGroup = (name: string) => {
+    const head = box.current?.querySelector<HTMLElement>(`[data-group="${name}"]`);
+    const rows = head?.nextElementSibling;
+    rows?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+    head?.scrollIntoView({ block: 'nearest' });
+    rows?.querySelector<HTMLElement>('.hn-open')?.focus({ preventScroll: true });
+  };
+
   const { load } = useContext(LoadLines);
   const there = home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.card && w.where && !w.choices.length ? [w.card.id] : []))).join(' ');
   useEffect(() => {
@@ -411,7 +419,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
           </svg>
           <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
             <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
-            {empty ? <p>What should be done first?</p> : home.lines.map((l, i) => <p key={l}>{l}{!i && <MostReady />}</p>)}
+            {empty ? <p>What should be done first?</p> : home.lines.map((l, i) => <p key={l}>{l}{!i && <Quiet beside={beside} to={toGroup} />}{!i && <MostReady />}</p>)}
             {home.night && (
               <p>
                 {home.night}{' '}
@@ -464,6 +472,18 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     </div>
   );
 }
+
+// Who has stopped and asks nothing can stand below the lower edge: the head says how many, and leads there.
+const Quiet = ({ beside, to }: { beside: Beside; to(group: string): void }) =>
+  ([[USED_UP, beside.limit.length], [SILENT, beside.silent.length]] as const).map(([name, n]) => n > 0 && (
+    <Fragment key={name}>
+      {' · '}
+      <button className="c-link" onClick={() => to(name)}>
+        {n} {name.toLowerCase()}
+      </button>
+    </Fragment>
+  ));
+
 const SETTLED = 8000; // ms after the window opened
 const MOST = 12; // cards that are tried
 
@@ -572,6 +592,14 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
     </button>
   );
 
+// One of the two has to go: it is his turn.
+const LookAtBoth = ({ out, does }: { out: Out; does: Does }) =>
+  out.both && (
+    <button className="c-link hn-more" onClick={() => does.result(out)}>
+      Look at both
+    </button>
+  );
+
 // At its limit, and another account has room.
 const Way = ({ way, does }: { way: Piece['way']; does: Does }) =>
   way && (
@@ -589,7 +617,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   const large = first && !w && width !== undefined && width > 420;
   const thing: Thing = w ? (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id }) : (p.out?.thing ?? p.pair ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : sinceOf(p);
-  const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.card && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.card && w.is === 'waits' && w.card.kind !== 'cut' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
     <article ref={el} className="hn-card" style={{ width, minHeight: !w && stood?.width === width ? stood?.height : undefined }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(thing, does.opened) || undefined}>
       <div className="hn-top">
@@ -639,6 +667,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
               {p.leads}
             </p>
           )}
+          {p.out && <LookAtBoth out={p.out} does={does} />}
           <Way way={p.way} does={does} />
           <Review ready={p.ready} does={does} />
         </>
@@ -830,9 +859,9 @@ const Choices = ({ q }: { q: Waiting['choices'][number] }) => (
 
 /* ---------- what stands beside them ---------- */
 
-const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10', made: 'M2 6H10' };
+const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10', made: 'M2 6H10', unknown: 'M6 1.6a4.4 4.4 0 1 1 0 8.8a4.4 4.4 0 1 1 0-8.8' };
 const Mark = ({ is }: { is: Out['is'] }) => (
-  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped', made: 'New' }[is]}>
+  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped', made: 'New', unknown: 'Not known' }[is]}>
     <path d={MARKS[is]} />
   </svg>
 );
@@ -915,7 +944,8 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           </h2>
           <ul>
             {shown.map((x) => (
-              <Line key={x.key} item={`row:${x.key}`} mark={<Mark is={x.is} />} text={x.text} small={[x.name, x.by, x.project].filter(Boolean).join(' · ')} at={x.at} time={x.waits ? 'Waits' : whenOf(x.at, does.now)} bold={x.isNew} failed={x.is === 'failed'} lit={sameThing(x.thing, does.opened)} cut={x.key === now.cut} onOpen={() => does.result(x)}>
+              <Line key={x.key} item={`row:${x.key}`} mark={<Mark is={x.is} />} text={x.text} small={[x.name, x.by, x.project].filter(Boolean).join(' · ')} at={x.at} time={whenOf(x.at, does.now)} bold={x.isNew} failed={x.is === 'failed'} lit={sameThing(x.thing, does.opened)} cut={x.key === now.cut} onOpen={() => does.result(x)}>
+                <LookAtBoth out={x} does={does} />
                 <Review ready={x.ready} does={does} />
               </Line>
             ))}
@@ -935,7 +965,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
       )}
       {([['At work', work], [USED_UP, limit], [SILENT, silent]] as const).map(([head, list]) => list.length > 0 && (
         <Fragment key={head}>
-          <h2>{head}</h2>
+          <h2 data-group={head}>{head}</h2>
           <ul>
             {list.map((p) => (
               <Line key={p.key} item={`work:${p.key}`} most={p.is === 'limit' ? 2 : 1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={[small(p), p.agents].filter(Boolean).join(' · ')} at={sinceOf(p)} time={sinceOf(p) ? lasted(does.now - Date.parse(sinceOf(p)!)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })}>

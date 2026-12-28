@@ -2,10 +2,11 @@
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { IN_CLAUDE_APP, STILL_READING, isCutOff, stepText } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
-import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
+import { usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
+import { askedAt, waitsSince } from '../../../waitsSince';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
@@ -142,29 +143,11 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
   return out;
 }
 
-// Since when a chat waits for an answer: the oldest request that nobody answered.
-const oldest = new WeakMap<readonly TranscriptEvent[], number | null>();
-function askedAt(lines: readonly TranscriptEvent[] = []): number | null {
-  let at = oldest.get(lines);
-  if (at === undefined) {
-    const open = new Map<string, number>();
-    const own = new Set<string>(); // of the app itself: they outlive the turn
-    for (const { item, at: when } of lines) {
-      if (item.type === 'permission_request' || item.type === 'question') {
-        if (!open.has(item.requestId)) open.set(item.requestId, Date.parse(when));
-        if (item.type === 'permission_request' && OWN_REQUESTS.includes(item.tool)) own.add(item.requestId);
-      } else if (item.type === 'permission_closed' || item.type === 'question_answered') open.delete(item.requestId);
-      else if (item.type === 'turn_end') for (const id of open.keys()) if (!own.has(id) && !item.open?.includes(id)) open.delete(id);
-    }
-    oldest.set(lines, (at = open.size ? Math.min(...open.values()) : null));
-  }
-  return at;
-}
 // Since when it waits for him. A question on its own screen comes without a time: then it is when this window first saw it, kept by the
 // state in which the chat asked. After a reload that is now, so it never stands before one whose time is known.
 const firstSeen = new WeakMap<MapChat, number>();
-function waitsSince(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
-  const known = isCut ? time(lines?.findLast((e) => e.item.type === 'note')?.at) : (time(c.asksTrust?.since) ?? askedAt(lines) ?? time(c.needs?.[0]?.at ?? c.step?.since));
+function sinceOrSeen(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
+  const known = waitsSince(c, isCut, lines);
   if (known !== null) return known;
   const at = firstSeen.get(c) ?? firstSeen.get(before) ?? now;
   firstSeen.set(c, at);
@@ -261,7 +244,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const asked = c.asks !== null;
       c.cut = !offline && !asksHim(now1) && isCutOff(now1, transcripts[c.id]);
       c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? step ?? '') : null;
-      if (c.asks !== null) c.since = waitsSince(now1, before, c.cut, transcripts[c.id], now);
+      if (c.asks !== null) c.since = sinceOrSeen(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.byName) stand(m);
       c.works = !offline && atWork(now1);
