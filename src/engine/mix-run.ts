@@ -52,7 +52,6 @@ interface Its {
   stops: number; // how often somebody ended it: a start that began before the last time does not go on
   now: Running | null;
   output: ShellOutput | null; // of the one that ran last
-  gone: Promise<unknown>; // what an engine that died left running
 }
 
 export class MixRuns {
@@ -134,7 +133,6 @@ export class MixRuns {
     const its = this.of(projectId);
     this.assertMayStart(projectId, readPackage(folder).text);
     await this.end(its, 'It is started again.');
-    await its.gone;
     if (its.stops !== turn || !may()) return this.set(projectId, { ...REST, is: 'off' });
     this.assertMayStart(projectId, readPackage(folder).text); // once more: that took a while
     if (this.closing) throw new Error('The app is closing.');
@@ -205,11 +203,6 @@ export class MixRuns {
     return clean(this.of(projectId).output?.text ?? '');
   }
 
-  // An engine that died left it running: the next start waits until it is gone.
-  left(projectId: Id, gone: Promise<unknown>): void {
-    this.of(projectId).gone = gone.catch(() => {});
-  }
-
   async shutdown(): Promise<void> {
     this.closing = true;
     await Promise.all([...this.all.values()].map((its) => its.now?.run.end('The app closed.')));
@@ -228,7 +221,7 @@ export class MixRuns {
 
   private of(projectId: Id): Its {
     let its = this.all.get(projectId);
-    if (!its) this.all.set(projectId, (its = { state: { command: null, offer: null, confirm: null, is: 'off', ...REST }, confirmed: NOTHING, stops: 0, now: null, output: null, gone: Promise.resolve() }));
+    if (!its) this.all.set(projectId, (its = { state: { command: null, offer: null, confirm: null, is: 'off', ...REST }, confirmed: NOTHING, stops: 0, now: null, output: null }));
     return its;
   }
 

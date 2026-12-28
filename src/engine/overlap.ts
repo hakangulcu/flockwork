@@ -191,6 +191,8 @@ export interface SameWorkDeps {
   repoOf(repoPath: string): Promise<string>;
   leadOf(chat: Chat): Chat; // the chat that manages it, or the chat itself
   canTalk(a: Chat, b: Chat): boolean; // no wall between the accounts that they use, and both are known
+  // Whom a line that names this task tells the reader about. Null: a wall hides the task from it.
+  aboutTask(reader: Chat, taskId: Id): Id[] | null;
   saveMessage(m: Message): void;
   // Takes back a note that its chat has not read. False: a turn has it already.
   takeBack(m: Message): boolean;
@@ -502,13 +504,15 @@ export class SameWorkWatch {
   /* what the leads hear */
 
   private tell(): void {
-    const wanted = new Map<Id, SameWork[]>();
+    const wanted = new Map<Id, (SameWork & { about: Id[] })[]>();
     for (const s of this.list) {
       if (s.usual) continue;
       const chats = s.sides.flatMap((x) => (x.chatId && this.deps.chat(x.chatId)) || []);
       for (const lead of new Set(chats.map((c) => this.deps.leadOf(c)))) {
         if (lead.found || !chats.every((c) => this.deps.canTalk(lead, c))) continue;
-        wanted.set(lead.id, [...(wanted.get(lead.id) ?? []), s]);
+        const about = s.sides.map((x) => (x.taskId ? this.deps.aboutTask(lead, x.taskId) : []));
+        if (about.includes(null)) continue;
+        wanted.set(lead.id, [...(wanted.get(lead.id) ?? []), { ...s, about: [...new Set([...s.sides.flatMap((x) => x.chatId ?? []), ...about.flatMap((ids) => ids ?? [])])] }]);
       }
     }
     for (const id of new Set([...wanted.keys(), ...Object.keys(this.open)])) {
@@ -526,7 +530,7 @@ export class SameWorkWatch {
         delete this.open[id];
       }
       if (!list.length) continue;
-      const parts = list.slice(0, NOTE_LINES).map((s) => ({ text: `${this.words(s)}\n`, about: s.sides.flatMap((x) => x.chatId ?? []) }));
+      const parts = list.slice(0, NOTE_LINES).map((s) => ({ text: `${this.words(s)}\n`, about: s.about }));
       const all = parts.flatMap((p) => p.about);
       const more = list.length - parts.length;
       if (more > 0) parts.push({ text: `And ${more} more pair${more === 1 ? '' : 's'} like these; the user sees them all in the tasks' panels.\n`, about: all });

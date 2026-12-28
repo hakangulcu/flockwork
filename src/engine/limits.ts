@@ -73,7 +73,7 @@ export interface LimitsHost {
   adapterOf(account: Account): Adapter | undefined;
   rulesFor(chat: Chat): MergedRules;
   night(): boolean; // Night mode is on
-  doneText(chat: Chat): string | null; // why it gets no turn any more
+  doneText(chat: Chat, readers?: Iterable<Chat>): string | null; // why it gets no turn any more; readers: the chats that may read it
   heldByMerge(chat: Chat): boolean;
   atWork(r: Runtime): boolean;
   manages(chat: Chat): boolean;
@@ -1245,7 +1245,7 @@ export class AtLimit {
     const { state, stoppedAt } = chat;
     const gone = (): string | null => {
       if (host.closing()) return 'The app is closing.';
-      const done = host.doneText(chat);
+      const done = host.doneText(chat, by ? [by] : []);
       if (done) return done;
       if (!by && host.heldByMerge(chat)) return 'The task is being merged: write to its implementer again in a moment.';
       const stoppedMeanwhile = chat.state === 'stopped' && (state !== 'stopped' || chat.stoppedAt !== stoppedAt);

@@ -11,6 +11,7 @@ import type { Store } from './store.js';
 // How often a CLI with standalone limit checks (agy usage --json) is asked: every 5 min (well inside the window's
 // 15-min "as of" threshold), 5 s after a turn ends (coalescing bursts), with a 15 s timeout so a slow CLI never sticks.
 export const LIMITS_POLL = { intervalMs: 5 * 60_000, afterTurnMs: 5_000, timeoutMs: 15_000 };
+const SAME_RESET = 15 * 60_000; // two CLI words on one reset may differ by this
 
 export interface ReadingsHost {
   store: Pick<Store, 'putLimits' | 'deleteLimits' | 'setting' | 'putSetting'>;
@@ -99,8 +100,9 @@ export class LimitReadings {
     if (!(asked && this.reads.has(accountId))) this.scheduleLimitsRefresh(accountId);
   }
 
-  // The account is signed out or gone: nothing is known of its limits, and no reading that is on its way counts.
+  // The account is signed out, gone or another one: nothing is known of its limits, and a reading that is on its way ends.
   forget(accountId: Id): void {
+    void this.abort(accountId);
     this.gens.set(accountId, (this.gens.get(accountId) ?? 0) + 1);
     this.clearLimitsTimer(accountId);
     this.rerun.delete(accountId);
@@ -131,10 +133,15 @@ export class LimitReadings {
     const prevBlocked = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
     const prevBlockedAt = prev?.blockedAt ?? null;
     const blockedAtMs = prevBlockedAt ? Date.parse(prevBlockedAt) : prevBlocked ? Date.parse(prev!.updatedAt) : 0;
+    // A CLI may name one window only: what is known of the other one stands until that resets.
+    const known = { fiveHour: fiveHour ?? this.unreset(prev?.fiveHour), weekly: weekly ?? this.unreset(prev?.weekly) };
     // A fresh reading started AFTER the rejection that shows room in both windows wins (handles early resets),
     // while an in-flight reading started before the rejection must never reopen a blocked account.
     const hasRoom = (fiveHour !== null || weekly !== null) && (!fiveHour || fiveHour.usedPct < 100) && (!weekly || weekly.usedPct < 100);
-    const clearsBlock = !!prevBlocked && hasRoom && readAt > blockedAtMs;
+    // A reading of one window says so only where the other one is not known, and the block came from this one.
+    const only = !weekly ? 'fiveHour' : !fiveHour ? 'weekly' : null;
+    const saysAll = !only || (!known[only === 'weekly' ? 'fiveHour' : 'weekly'] && this.blockedBy(prev, only, known[only]));
+    const clearsBlock = !!prevBlocked && hasRoom && readAt > blockedAtMs && saysAll;
 
     // Merge per-model limits: keep active model blocks when a reading omits models (normal turn rate_limit_event),
     // and clear a model block only on a fresh reading started AFTER that model's rejection showing usedPct < 100.
@@ -176,8 +183,7 @@ export class LimitReadings {
 
     const limits: AccountLimits = {
       accountId,
-      fiveHour,
-      weekly,
+      ...known,
       updatedAt: this.iso(),
       reported: true,
       ...(prevBlocked && !clearsBlock ? { blockedUntil: prevBlocked, ...(prevBlockedAt ? { blockedAt: prevBlockedAt } : {}) } : {}),
@@ -190,11 +196,27 @@ export class LimitReadings {
       limits.blockedAt ??= this.iso();
     }
     this.marked(limits);
-    const pace = this.paces.read(limits, incomingModels ?? {}, now, asked).filter((p) => !limits.blockedUntil && !(p.model && limits.models?.[p.model]?.blockedUntil));
+    // The pace is of what was read now: a window that only stands is no new reading.
+    const pace = this.paces.read({ ...limits, fiveHour, weekly }, incomingModels ?? {}, now, asked).filter((p) => !limits.blockedUntil && !(p.model && limits.models?.[p.model]?.blockedUntil));
     if (pace.length) limits.pace = pace;
     this.host.store.putLimits(limits);
     this.host.emit({ type: 'limits', limits });
     this.host.read(accountId, clearsBlock, clearedModels, atStart);
+  }
+
+  // A window as it was last read, while it has not reset.
+  private unreset(w: LimitWindow | null | undefined): LimitWindow | null {
+    return w?.resetsAt && Date.parse(w.resetsAt) > this.host.now() ? w : null;
+  }
+
+  // Does the account's block come from this window, which now reads w? Then its end is the reset of that. Where its end is a
+  // guess, the window has to be known since before the block. In doubt it does not, and the block lasts until its end.
+  private blockedBy(prev: AccountLimits | undefined, window: 'fiveHour' | 'weekly', w: LimitWindow | null): boolean {
+    if (!prev?.blockedUntil) return false;
+    const was = prev[window];
+    if (this.isGuess(prev.blockedUntil)) return !!was && !!prev.blockedAt && Date.parse(prev.updatedAt) <= Date.parse(prev.blockedAt);
+    const end = Date.parse(prev.blockedUntil);
+    return [was, w].some((x) => !!x?.resetsAt && Math.abs(Date.parse(x.resetsAt) - end) <= SAME_RESET);
   }
 
   // Marks an account as full until resetsAt (or now + limitRetryMs when unknown), persisted across restarts.
@@ -316,7 +338,7 @@ export class LimitReadings {
     const adapter = this.host.adapterOf(account);
     if (!adapter?.readLimits || account.installed === false || account.signedIn === false || account.auth?.kind === 'signing_out') return Promise.resolve();
     const running = this.reads.get(account.id);
-    if (running) return running.run;
+    if (running && !running.stop.signal.aborted) return running.run; // one that was ended says nothing of the account of now
     this.clearLimitsTimer(account.id);
     const startedAt = this.host.now();
     const gen = (this.gens.get(account.id) ?? 0) + 1;

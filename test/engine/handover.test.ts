@@ -1,10 +1,13 @@
 // The limit of an account cuts a coder in the middle of its work, and another vendor goes on with it: what the first prompt
 // there says, from the app's records and from git. How the summary is written stands in src/engine/handover.test.ts.
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import type { Store } from '../../src/engine/store.js';
 import type { Chat, TranscriptItem } from '../../src/shared/protocol.js';
-import { git, startHarness, type Harness, type TurnContext } from './harness.js';
+import { gate, git, startHarness, type Harness, type TurnContext } from './harness.js';
 
 const FAR = '2099-01-01T00:00:00Z';
 let h: Harness;
@@ -76,4 +79,155 @@ it('a coder cut at its limit goes on with another vendor, and back, with what wa
   expect(onGemini).not.toContain('npm test');
   expect(back).toContain('`npm test`: ended without an error. It printed last: "Tests 3 passed"');
   expect(h.turns).toHaveLength(4);
+});
+
+describe('a chat that moves with its session', () => {
+  // A chat with a session on the first of three accounts. fileOf: its file on each of them. logOn: what grows with each turn,
+  // which for Claude is that file.
+  const chatWithSession = async (provider: 'claude' | 'gemini') => {
+    const dirs = provider === 'claude' ? [null, '~/.claude-personal', '~/.claude-third'] : [null, '~/.gemini-b', '~/.gemini-c'];
+    h = await startHarness({
+      accounts: [
+        { name: 'First', provider, configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Second', provider, configDir: dirs[1]!, look: { color: 'orange', icon: 'person' } },
+        { name: 'Third', provider, configDir: dirs[2]!, look: { color: 'green', icon: 'star' } },
+      ],
+    });
+    await h.setup({ Mover: 'First' });
+    await says('hello');
+    const { id: chatId, cwd, sessionId } = h.chat('Mover');
+    const cli = (n: number) => path.join(h.dataDir, dirs[n]?.slice(2) ?? '', '.gemini/antigravity-cli');
+    const fileOf = (n: 0 | 1 | 2) =>
+      provider === 'claude'
+        ? path.join(claudeConfigRoot({ configDir: dirs[n]! }, h.dataDir), 'projects', encodeClaudeFolder(cwd), `${sessionId}.jsonl`)
+        : path.join(cli(n), 'conversations', `${sessionId}.db`);
+    const logOn = (n: 0 | 1 | 2) => (provider === 'claude' ? fileOf(n) : logOf(path.join(cli(n), 'brain'), sessionId!));
+    for (const file of [fileOf(0), logOn(0)]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ type: 'user', cwd, message: { role: 'user', content: 'hello' } })}\n`);
+    }
+    const moves = (to: 'First' | 'Second' | 'Third') => h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account(to).id });
+    return { chatId, fileOf, logOn, moves };
+  };
+  const says = async (text: string) => {
+    await h.cmd({ type: 'send', chatId: h.chat('Mover').id, text });
+    return (await h.waitFor(() => h.turns.find((t) => t.prompt.includes(text) && t.result !== null && h.chat('Mover').state === 'finished_unread'), text)).prompt;
+  };
+
+  it.each(['claude', 'gemini'] as const)('takes the copy back when the move fails, so that the next one copies it (%s)', async (provider) => {
+    const { fileOf, moves } = await chatWithSession(provider);
+    const engine = h.engine as unknown as { releaseLocalSlot(chatId: string, accountId?: string): void };
+    const breaks = vi.spyOn(engine, 'releaseLocalSlot').mockImplementation((_, accountId) => {
+      if (accountId) throw new Error('it broke'); // the last step before the move is written down
+    });
+    await expect(moves('Second')).rejects.toThrow('it broke');
+    breaks.mockRestore();
+    expect([existsSync(fileOf(0)), existsSync(fileOf(1)), h.chat('Mover').accountId]).toEqual([true, false, h.account('First').id]);
+    expect((await moves('Second')).moved?.mode).toBe('fork');
+    expect(existsSync(fileOf(1))).toBe(true);
+  });
+
+  it('starts fresh before its first turn there: the copy goes, and the summary names the original (claude)', async () => {
+    const { chatId, fileOf, moves } = await chatWithSession('claude');
+    await moves('Second');
+    expect(existsSync(fileOf(1))).toBe(true);
+    await h.cmd({ type: 'start_fresh_chat', chatId });
+    expect([existsSync(fileOf(0)), existsSync(fileOf(1))]).toEqual([true, false]);
+    expect(await says('go on')).toContain(fileOf(0));
+  });
+
+  it('starts fresh before its first turn there: the older copy that lay there is back (gemini)', async () => {
+    const { chatId, fileOf, moves } = await chatWithSession('gemini');
+    const older = readFileSync(fileOf(0), 'utf8');
+    await moves('Second');
+    await says('work there');
+    writeFileSync(fileOf(1), 'newer');
+    await moves('First');
+    expect(readFileSync(fileOf(0), 'utf8')).toBe('newer');
+    await h.cmd({ type: 'start_fresh_chat', chatId });
+    expect([readFileSync(fileOf(0), 'utf8'), readFileSync(fileOf(1), 'utf8')]).toEqual([older, 'newer']);
+    expect(readdirSync(path.dirname(fileOf(0)))).toEqual([path.basename(fileOf(0))]);
+  });
+
+  // From the store: the window reads none of a chat that was removed.
+  const notes = (chatId: string) =>
+    (h.engine as unknown as { store: Store }).store.lastTranscriptEvents(chatId, 100).flatMap(({ item }) => (item.type === 'note' ? [item.text] : []));
+
+  it.each([...(['claude', 'gemini'] as const).flatMap((p) => [[p, 'fresh', 'is alone'], [p, 'fresh', 'went on'], [p, 'move', 'went on']] as const), ['claude', 'remove', 'went on']] as const)(
+    'keeps a copy that may hold more than the original, and says once where it is (%s, %s, the copy %s)',
+    async (provider, way, how) => {
+      const { chatId, fileOf, logOn, moves } = await chatWithSession(provider);
+      const original = readFileSync(logOn(0), 'utf8');
+      await moves('Second');
+      if (how === 'went on') appendFileSync(logOn(1), 'said outside the app\n');
+      else for (const file of [fileOf(0), logOn(0)]) rmSync(file, { force: true });
+      const copy = [fileOf(1), logOn(1)].map((f) => readFileSync(f, 'utf8'));
+      if (way === 'move') await moves('Third');
+      else await h.cmd({ type: way === 'fresh' ? 'start_fresh_chat' : 'remove_chat', chatId });
+      const stays = () => expect([fileOf(1), logOn(1)].map((f) => readFileSync(f, 'utf8'))).toEqual(copy);
+      stays();
+      const said = () => notes(chatId).filter((t) => t.includes(fileOf(1)));
+      expect(said()).toHaveLength(1);
+      if (way !== 'move') return;
+      // It went on from the original, and the way back is open.
+      expect([h.chat('Mover').moved?.mode, readFileSync(logOn(2), 'utf8')]).toEqual(['fork', original]);
+      await says('work there');
+      await moves('Second');
+      await says('and back');
+      expect(h.chat('Mover').accountId).toBe(h.account('Second').id);
+      stays();
+      expect(said()).toHaveLength(1);
+    },
+  );
+
+  it('leaves the older copy where it was set aside when the copy in its place stays, and says where (gemini)', async () => {
+    const { chatId, fileOf, logOn, moves } = await chatWithSession('gemini');
+    writeFileSync(`${fileOf(0)}-wal`, 'older');
+    await moves('Second');
+    await says('work there');
+    await moves('First');
+    appendFileSync(logOn(0), 'said outside the app\n');
+    await h.cmd({ type: 'start_fresh_chat', chatId });
+    expect([existsSync(fileOf(0)), existsSync(`${fileOf(0)}-wal`)]).toEqual([true, false]);
+    const aside = readdirSync(path.dirname(fileOf(0))).filter((f) => f.includes('aside')).sort();
+    expect(aside.map((f) => path.extname(f))).toEqual(['.db', '.db-wal']);
+    expect(notes(chatId).filter((t) => t.includes(path.join(path.dirname(fileOf(0)), aside[0]!)))).toHaveLength(1);
+  });
+
+  it('moves an imported chat from the original when a copy that stays lies beside it on the same account', async () => {
+    h = await startHarness({
+      accounts: [
+        { name: 'First', provider: 'claude', configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+        { name: 'Second', provider: 'claude', configDir: '~/.claude-personal', look: { color: 'orange', icon: 'person' } },
+      ],
+    });
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    const [first, second] = [h.account('First').id, h.account('Second').id];
+    const fileIn = (configDir: string | null, cwd: string) => path.join(claudeConfigRoot({ configDir }, h.dataDir), 'projects', encodeClaudeFolder(cwd), 'outside.jsonl');
+    const original = fileIn(null, h.repo);
+    mkdirSync(path.dirname(original), { recursive: true });
+    writeFileSync(original, `${JSON.stringify({ type: 'user', cwd: h.repo, message: { role: 'user', content: 'hello' } })}\n`);
+    h.claude.existing.push({ accountId: first, sessionId: 'outside', cwd: h.repo, title: 'Mover', model: 'sonnet', lastUsedAt: '2026-12-19T00:00:00Z', openElsewhere: false });
+    await h.cmd({ type: 'import_chats', projectId, taskId, items: [{ accountId: first, sessionId: 'outside', coder: true }] });
+    const { id: chatId, cwd } = h.chat('Mover');
+    const copy = fileIn(null, realpathSync(cwd));
+    expect(existsSync(copy)).toBe(true);
+    appendFileSync(copy, 'said outside the app\n');
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: second });
+    expect(existsSync(copy)).toBe(true);
+    expect(readFileSync(fileIn('~/.claude-personal', realpathSync(cwd)), 'utf8')).toBe(readFileSync(original, 'utf8'));
+  });
+
+  it('does not start fresh in the middle of a move that began while it looked', async () => {
+    const { chatId, fileOf, moves } = await chatWithSession('claude');
+    const engine = h.engine as unknown as { stillOpenElsewhere(): Promise<boolean>; codeFacts(): Promise<undefined> };
+    const began = gate();
+    vi.spyOn(engine, 'stillOpenElsewhere').mockImplementationOnce(async () => (await began.promise, false));
+    const fresh = h.cmd({ type: 'start_fresh_chat', chatId }).then(() => 'started', (e: Error) => e.message);
+    vi.spyOn(engine, 'codeFacts').mockImplementationOnce(async () => (began.open(), await fresh, undefined)); // the move is at work
+    await moves('Second');
+    expect(await fresh).toBe('"Mover" is already moving.');
+    expect(existsSync(fileOf(1))).toBe(true);
+    expect(h.chat('Mover').moved?.mode).toBe('fork');
+  });
 });

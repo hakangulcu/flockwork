@@ -1249,6 +1249,43 @@ describe('Keep separate isolation wall', () => {
     }
   });
 
+  it('names the file of the earlier session only when a wall left nothing out', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const kid = await w.open('Kid', w.personal, lead.id);
+      const fresh = async () => {
+        const sessionId = `s-${Math.random()}`;
+        const folder = path.join(w.home, '.claude-personal', 'projects', kid.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, `${sessionId}.jsonl`), '{}\n');
+        w.emit(kid, { type: 'session', sessionId } as ChatProcessEvent);
+        await w.settle();
+        await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
+        const { brief } = w.store.handoff(kid.id)!;
+        expect(brief).toContain('OWN_WORK');
+        return brief!.includes(`${sessionId}.jsonl`);
+      };
+      await w.say(kid, 'OWN_WORK');
+      await w.end(kid);
+      await w.tighten();
+      expect(await fresh()).toBe(true); // the wall stands, and nothing of the other side is in it
+      await w.engine.handleCommand({ id: 'open', type: 'set_chats_cross_account', on: true });
+      await w.say(kid, 'go on');
+      await w.end(kid);
+      await w.engine.toolTell(lead.id, { chat: kid.id, message: 'LEAD_WORDS', reason: 'r' });
+      await w.settle();
+      await w.end(kid);
+      expect(await fresh()).toBe(true);
+      await w.tighten();
+      await w.say(kid, 'and on');
+      await w.end(kid);
+      expect(await fresh()).toBe(false);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('behind a wall, does not take a finished order for the cut one, and names what the user refused', async () => {
     const w = await wallWorld();
     try {
