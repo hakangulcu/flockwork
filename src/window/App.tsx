@@ -1800,7 +1800,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
           {(NEXT || page === 'map') && treeOpen && <Tree
             model={model}
-            view={view}
+            view={shown}
             sel={sel}
             only={only}
             needsOnly={needsOnly}
