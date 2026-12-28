@@ -686,6 +686,7 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(of({ state: 'idle', step: null, lastTurnAt: null, words: undefined, agents: [] }, {}).text).toBe('New');
   expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
   expect(of({ state: 'stopped' }).text).toMatch(/^Stopped \d/);
+  expect(of({ state: 'idle', step: null, lastTurnAt: at(9), words: { seq: 1, orderAt: at(8), canceledAt: at(5) }, agents: [] }).text).toBe(`Stopped ${clock(NOW - 5 * 60_000)}`);
   const failed = of({ state: 'crashed', lastTurnAt: at(5) });
   expect([failed.text, failed.top.rest, silent.top.rest]).toEqual([`Failed ${clock(NOW - 5 * 60_000)}`, false, true]);
   // He starts it again: nobody tells when, but the window sees it.

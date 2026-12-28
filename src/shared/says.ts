@@ -89,6 +89,12 @@ export function endedAsking(c: Chat): NonNullable<ChatWords['ends']> | null {
   return ends && ends.at === answeredAt && ends.at >= orderAt && !failed && rests(c) && !works(c) && (!c.closedAt || c.found === 'claude_app') && !c.quietSince && c.found !== 'command' && !asksNow(c) ? ends : null;
 }
 
+// When the user cancelled its last turn in its terminal, where nothing came after that. Null: he did not.
+export function canceledThere(c: Pick<Chat, 'state' | 'words'>): IsoTime | null {
+  const { canceledAt, orderAt = '', answeredAt = '' } = c.words ?? {};
+  return c.state === 'idle' && canceledAt && canceledAt >= orderAt && canceledAt >= answeredAt ? canceledAt : null;
+}
+
 // Null: nobody has said anything yet, not even an order.
 export function chatSays(c: Chat, around: Around = {}): Says | null {
   const first = asksNow(c) ?? failedNow(c, around);
@@ -304,6 +310,7 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       return !item.cut ? next : item.cut === 'quit' ? { ...cut(next), cutAt: at } : cut(next);
     }
     case 'note': {
+      if (item.text === INTERRUPTED_THERE) w.canceledAt = at;
       if (item.text === OTHER_SESSION) return { seq, ...(w.name ? { name: w.name } : {}), userAt: at }; // what is above is not its past any more
       if (FROM_CHAT.test(item.text)) return { ...asked(w), orderAt: at, orderBy: w.orderBy ?? 'chat' }; // one that the user gives work too stays theirs
       const how = cutOf(item.text);

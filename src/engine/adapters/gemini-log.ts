@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
+import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { exitCode } from '../../shared/checks.js';
 import { behindNotes } from '../../shared/own-words.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
@@ -203,6 +204,7 @@ export function parseGeminiLines(
           continue;
         }
         if (l.status === 'CANCELED') {
+          if (emit) entries.push({ at: doneAt(i, at), key, item: { type: 'note', text: INTERRUPTED_THERE } });
           turn.begins();
           inTurn = false;
           pending.length = 0;
@@ -261,6 +263,7 @@ export function parseGeminiLines(
         if (emit) {
           const res = resultOf({ callId: call.callId, name: call.name, args }, l);
           entries.push({ at: ended, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX) } });
+          if (l.status === 'CANCELED' && inTurn) entries.push({ at: ended, key, item: { type: 'note', text: INTERRUPTED_THERE } });
         }
         if (l.status === 'CANCELED') {
           inTurn = false;

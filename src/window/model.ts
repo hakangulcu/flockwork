@@ -20,7 +20,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
-import { cutByQuit, cutOf, staysCutOff } from '../shared/cuts';
+import { INTERRUPTED_HERE, INTERRUPTED_THERE, cutByQuit, cutOf, staysCutOff } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { NO_PLACE_OF_AGENT, changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
@@ -31,7 +31,7 @@ export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, MORE_AGENTS, NO_PLACE, RING_GO_ON, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
-import { BEHIND, FAILED, SILENT, failedFor, silentFor } from '../shared/says';
+import { BEHIND, FAILED, SILENT, canceledThere, failedFor, silentFor } from '../shared/says';
 import { asSettings } from './settingsName';
 import { askedOf, present, type Past } from './state/transcript';
 
@@ -173,7 +173,7 @@ export const jobsText = (n: number) => n + (n === 1 ? ' job' : ' jobs');
 // The note of who ended the chat's last turn, a master or the user on its screen, or null.
 const interruptedBy = (items: TranscriptItem[]): string | null => {
   const turn = items.slice(items.findLastIndex((i) => i.type === 'user_text') + 1);
-  const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
+  const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || [INTERRUPTED_HERE, INTERRUPTED_THERE].includes(i.text)));
   return note?.type === 'note' ? note.text : null;
 };
 const CUT_OFF_SAYS = `${CUT_OFF}: your last message may not have been handled`;
@@ -663,6 +663,7 @@ export class Model {
     if (this.waitsForYou(c)) return 'you';
     if (c.asksTrust) return 'trust';
     if (isWorking(c)) return 'working';
+    if (canceledThere(c)) return 'stopped';
     switch (c.state) {
       case 'waiting_for_chat':
         return 'chat';

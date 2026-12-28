@@ -18,7 +18,7 @@ import { loadFollowCursor, saveFollowCursor } from '../../src/engine/outside.js'
 import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
-import type { Account, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Account, Trail, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -447,6 +447,18 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     says('one', false);
     await h.waitFor(() => chat().step && chat().step!.text !== ASKS, 'at work again');
     expect(chat().state).toBe('working');
+  });
+
+  it('knows when the user cancelled a call of the chat in its terminal, and does not tell that call as run or failed', async () => {
+    user('go');
+    runs(MAIN, 'make');
+    log(MAIN, { type: 'GENERIC', status: 'CANCELED', content: 'Created At: 2026-12-28T12:25:21+01:00\nCompleted At: 2026-12-28T12:25:24+01:00\nStep was canceled' });
+    await start('first');
+    const words = () => chat().words;
+    await h.waitFor(() => words()?.canceledAt, 'the cancel');
+    expect(words()!.canceledAt! >= words()!.orderAt!).toBe(true);
+    const made = (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: chat().id } })).steps.find((s) => s.text === 'make')!;
+    expect([made.state === 'failed', made.tags]).toEqual([false, []]);
   });
 
   it('an agent that was killed and gets a message works again, also for an app that starts then, and until it is killed again', async () => {
