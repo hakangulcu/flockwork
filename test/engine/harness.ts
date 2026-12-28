@@ -369,6 +369,9 @@ export function program(file: string, body: string): string {
   return file;
 }
 
+// The app's clock as it is, without its first look at the remote 15 s after the start: a slow test would get a question to GitHub that it did not ask.
+export const NO_FIRST_LOOK = { firstMs: 1e8, waitingMs: 60_000, usualMs: 5 * 60_000 };
+
 const FAKE_GH = fileURLToPath(new URL('../../src/engine/adapters/__fixtures__/fake-gh.mjs', import.meta.url));
 
 // A fake `gh` for the engine, whose GitHub stands in `file`. The app waits long for it, and only when no answer will come 3 s.

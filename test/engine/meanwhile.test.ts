@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { Meanwhile, MeanwhilePull, Task } from '../../src/shared/protocol.js';
 import { tellParts } from '../../src/shared/meanwhile-words.js';
-import { fakeGh, git, startHarness, type Harness, type Script } from './harness.js';
+import { NO_FIRST_LOOK, fakeGh, git, startHarness, type Harness, type Script } from './harness.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 const REPO = 'me/app';
@@ -48,7 +48,7 @@ async function world(opts: { mergeLook?: { firstMs: number; waitingMs: number; u
   const time = { now: Date.now() };
   const opened: string[][] = [];
   const start = async () => {
-    h = await startHarness({ ...opts, dataDir, now: () => time.now, gh: gh.options, programs: { folders: [], start: async (args) => void opened.push(args) } });
+    h = await startHarness({ mergeLook: NO_FIRST_LOOK, ...opts, dataDir, now: () => time.now, gh: gh.options, programs: { folders: [], start: async (args) => void opened.push(args) } });
   };
   await start();
   gh.install();

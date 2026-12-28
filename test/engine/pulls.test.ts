@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { MergeState, PullState, Task } from '../../src/shared/protocol.js';
-import { fakeGh, git, program, startHarness, type Harness } from './harness.js';
+import { NO_FIRST_LOOK, fakeGh, git, program, startHarness, type Harness } from './harness.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 const REPO = 'me/app';
@@ -29,7 +29,7 @@ interface Hub {
   calls: { args: string[]; input: any; cwd: string; prompts: boolean }[];
 }
 
-async function world({ gh = true, mergeLook }: { gh?: boolean; mergeLook?: { firstMs: number; waitingMs: number; usualMs: number } } = {}) {
+async function world({ gh = true, mergeLook = NO_FIRST_LOOK }: { gh?: boolean; mergeLook?: { firstMs: number; waitingMs: number; usualMs: number } } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-pulls-')));
   roots.push(root);
   const dataDir = path.join(root, 'data');
