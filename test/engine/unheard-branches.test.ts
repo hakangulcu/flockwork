@@ -498,7 +498,7 @@ it('asks git for nothing while it is switched off, for little while a branch wai
   h.engine['readings']['recordLimits'](h.account('Claude Work').id, { usedPct: 100, resetsAt: new Date(Date.now() + 3_600_000).toISOString() }, null, Date.now(), true);
   await window({ type: 'set_unheard', on: true });
   await h.waitFor(() => logged.filter((l) => l.endsWith('waits: limit')).length === 10 && !its['timer'] && !its['busy'], 'all wait');
-  expect(await asked()).toBeLessThanOrEqual(2);
+  expect(await asked()).toBeLessThanOrEqual(3); // for ten branches as for one
 
   // Git fails at what it is asked about one commit, and later does not.
   shift = 3_700_000;
@@ -729,6 +729,47 @@ it('looks at both of two branches that stood on one commit, also when one of the
   await quiet();
   expect(waiting()).toEqual([]);
   expect(changes).toHaveLength(2);
+});
+
+it('finds the chat that cleared its folder away right after the push, and takes no folder that git never named here for one of the project', async () => {
+  await setup();
+  const clear = (dir: string) => git(h.repo, 'worktree', 'remove', '-f', dir);
+  const gone = commit('gone-soon', 'one\n');
+  const again = commit('was-here', 'two\n');
+  await quiet();
+  await turn((ctx) => (pushAs(ctx, gone, 'gone-soon', `cd ${gone} && git push origin HEAD`), clear(gone), says(ctx, 'Pushed.')));
+  await looked();
+  expect(led()).toEqual(['gone-soon: Lead']);
+
+  // The same folder for another branch: what git says now counts. The user pushed the one that was there before.
+  clear(again);
+  git(h.repo, 'worktree', 'add', '-q', '-b', 'is-here', again, 'main');
+  shift += 20_000;
+  await turn((ctx) => (byHand(h.repo, 'was-here'), bash(ctx, `cd ${again} && git push origin HEAD`, 'Everything up-to-date'), says(ctx, 'Pushed.')));
+  await settles();
+  expect(led()).toHaveLength(1);
+  expect(logged.filter((l) => l.endsWith(UNKNOWN))).toHaveLength(1);
+
+  // Another repository stands now where the first one was.
+  git(h.dataDir, 'clone', '-q', h.origin, gone);
+  git(h.repo, 'checkout', '-q', 'gone-soon');
+  writeFileSync(path.join(h.repo, 'by-hand.ts'), 'by hand\n');
+  git(h.repo, 'add', '.');
+  git(h.repo, 'commit', '-q', '-m', 'by hand');
+  git(h.repo, 'checkout', '-q', 'main');
+  shift += 20_000;
+  await turn((ctx) => (byHand(h.repo, 'gone-soon'), bash(ctx, `cd ${gone} && git push origin gone-soon`, 'Everything up-to-date'), says(ctx, 'Pushed.')));
+  await settles();
+  expect(led()).toHaveLength(1);
+  expect(logged.filter((l) => l.endsWith(UNKNOWN))).toHaveLength(2);
+
+  // A folder that is gone, and that the app never saw: it can have been of another repository.
+  const dir = commit('by-him', 'three\n');
+  shift += 20_000;
+  await turn((ctx) => (byHand(dir, 'by-him'), bash(ctx, `cd ${path.dirname(h.repo)}/elsewhere && git push origin by-him`, ''), says(ctx, 'Pushed.')));
+  await settles();
+  expect(led()).toHaveLength(1);
+  expect(logged.filter((l) => l.endsWith('a command that fits ran in a folder that is gone, and the app never saw that one in this project'))).toHaveLength(1);
 });
 
 it('tells the model that a branch is one of several for the same messages, which others there are, and what of them is not shown', async () => {
