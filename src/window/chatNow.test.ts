@@ -20,18 +20,18 @@ const now = (...a: Parameters<typeof chat>) => {
 const alerts = (...a: Parameters<typeof chat>) => alertsOf(...chat(...a)).map((x) => `${x.key}: ${x.text}`);
 
 describe('the one thing to do now with a chat', () => {
-  it.each<[string, Partial<Chat>, string | null, 'on' | 'urgent' | 'none']>([
+  it.each<[string, Partial<Chat>, string | null, 'on' | 'none']>([
     ['at work', { state: 'working' }, null, 'on'],
     ['at rest', { state: 'idle' }, null, 'none'],
     ['asks you', { state: 'needs_permission' }, null, 'on'],
-    ['no sign', { state: 'working', quietSince: at(-14) }, null, 'urgent'],
+    ['no sign', { state: 'working', quietSince: at(-14) }, null, 'on'],
     ['crashed', { state: 'crashed' }, 'restart', 'none'],
     ['stopped', { state: 'stopped' }, null, 'none'],
     ['open in a terminal', { state: 'working', openElsewhere: true, found: 'terminal' }, 'go_on', 'none'],
     ['imported, open elsewhere', { state: 'working', openElsewhere: true }, null, 'none'],
   ])('%s', (_, x, wanted, stop) => {
     const s = stopOf(chat('c-guide', x)[1]);
-    expect([now('c-guide', x), !s ? 'none' : s.urgent ? 'urgent' : 'on']).toEqual([wanted, stop]);
+    expect([now('c-guide', x), s ? 'on' : 'none']).toEqual([wanted, stop]);
   });
 
   it('at a limit moves to an account with room, else goes on with a model that has some', () => {

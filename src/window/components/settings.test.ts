@@ -117,3 +117,18 @@ it('rules saved from elsewhere leave what is not saved here as the user has it, 
   const saved = { ...draft, text: 'Ten new lines' };
   expect(rebased({ ...draft, mayPublish: false }, was, saved, draft)).toEqual({ ...saved, mayPublish: false });
 });
+
+it('says what goes along when an account is used up only for a choice that moves the chats, also one from above', () => {
+  const app = demo();
+  const says = (mode: 'off' | 'order' | null, place = '') => {
+    app.rules = mode ? [{ scope: { level: 'app' }, text: '', defaults: {}, handover: { mode, accounts: ['acc-personal'] } } as unknown as RuleSet] : [];
+    return page(app, { place }).split('data-setting="handover"')[1]!.split('data-setting=')[0]!.includes('st-hint">To the same provider');
+  };
+  const project = `p:${app.projects[0]!.id}`;
+  expect([says(null), says('off'), says('order'), says('off', project), says('order', project)]).toEqual([false, false, true, false, true]);
+});
+
+it('says at the line that keeps an account separate, without a press, that git still shows all branches', () => {
+  const html = page(demo(), { place: `a:${demo().accounts[0]!.id}` });
+  expect(/data-setting="separate".*?st-hint">([^<]*)/s.exec(html)![1]).toContain('git branch');
+});

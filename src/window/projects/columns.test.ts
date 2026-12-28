@@ -158,6 +158,24 @@ it('says that a chat was cut off, or stopped, and when: at rest with the time of
   expect(rest({ words, state: 'stopped', stoppedAt: ago(60) })).toEqual(['Stopped', ago(60)]);
 });
 
+it('says of a chat that rests that a command of it, or the chat itself, failed; not once it was stopped, merged or nobody knows', () => {
+  const { id } = state.chats.find((c) => c.name === 'Tidy the release script')!;
+  const rest = (x: Partial<Chat>, offline = false) => {
+    change('Tidy the release script', { lastTurnAt: ago(90), ...x });
+    const { text, sign, word, failed } = columnsOf(new Model(state, {}, new Set(), NOW, undefined, offline, [`${id} crashed`]), new Map()).find((c) => c.id === 'harbor')!.rests.find((r) => r.name === 'Tidy the release script')!;
+    return [text, sign, word, failed];
+  };
+  const words = { seq: 1, orderAt: ago(95), said: { text: 'I ran it.', at: ago(91) } };
+  const lint = 'The command “npm run lint” failed.';
+  expect(rest({ words, failedCommand: 'npm run lint' })).toEqual([lint, 'problem', '', true]);
+  expect(rest({}, true)).toEqual(['', 'offline', '', false]);
+  expect(rest({ words: { ...words, canceledAt: ago(90) } })).toEqual(['', 'paused', 'Stopped', false]);
+  state = { ...state, tasks: [{ ...makeTask, id: 't', projectId: 'harbor', merged: { at: ago(2) } as Task['merged'] }] };
+  change('Tidy the release script', { taskId: 't' });
+  expect(col('harbor').rests.some((r) => r.failed)).toBe(false);
+  expect(rest({ taskId: null, words, state: 'crashed', failedCommand: undefined, lastTurnAt: ago(3000) })).toEqual(['Failed.', 'crashed', 'Failed', true]);
+});
+
 it('says of a chat at its limit until when, and never that it waits for him', () => {
   change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
   expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up until .+\.$/) });
