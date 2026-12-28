@@ -780,6 +780,28 @@ it('Keep separate: a cut turn passes over such an account, and does not leave on
   expect([at('A'), done('A'), at('B'), prompts('B').length]).toEqual(['Fourth', 1, 'Personal', 1]);
 });
 
+it('Keep separate: a tell that waits for the move of a chat is refused without the name of its task, when that finishes meanwhile and a chat across the wall is in it', async () => {
+  await h.close();
+  await start({ accounts: [...ACCOUNTS, { ...ACCOUNTS[1]!, name: 'Third', configDir: '~/.claude-third' }] });
+  const { projectId } = await h.setup({ Lead: 'Work' });
+  const task = await h.cmd<{ id: string }>({ type: 'create_task', projectId, name: 'Pay' });
+  for (const [name, account] of [['W', 'Work'], ['Far', 'Personal']] as const) {
+    await h.cmd({ type: 'open_chat', projectId, taskId: task.id, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+  }
+  await h.waitFor(() => h.chats().every((c) => c.state === 'idle'), 'their CLIs');
+  separate('Personal');
+  const ends = slowEnd('W');
+  const moved = failure(h.cmd({ type: 'move_chat_account', chatId: id('W'), accountId: h.account('Third').id }));
+  await wait();
+  const said = tell('Lead', 'W', 'the job');
+  await wait();
+  const finished = h.cmd({ type: 'finish_task', taskId: task.id, anyway: true });
+  await wait();
+  ends.open();
+  await Promise.all([moved, finished]);
+  expect(await said).toMatch(/^Its task is (finishing|done)\.$/);
+});
+
 it('with the rule off, a chat on an account that reads as full still gets a message: only the account itself says no', async () => {
   await rule('off');
   used = { Work: 100 };

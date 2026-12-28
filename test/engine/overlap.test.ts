@@ -185,6 +185,32 @@ describe('in the engine', () => {
     expect(h.engine.snapshot().messages.filter((m) => m.from === 'app')).toEqual([]);
   });
 
+  it('across a wall it names no task of the other side, also when the chat that wrote there is gone or is one of its own', async () => {
+    const [login, signup] = await two(['Claude Work', 'Claude Personal']);
+    await h.cmd({ type: 'set_chats_cross_account', on: false });
+    await turn('Signup coder', edit('src/form.ts'));
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Signup coder').id });
+    await turn('Login coder', edit('src/form.ts'));
+    await h.waitFor(() => list().length, 'the user sees it');
+    await settled();
+    expect(notes('Login coder')).toEqual([]);
+
+    // The user puts a chat of this side into that task, and it writes there.
+    await open(signup.projectId, signup.id, 'Guest');
+    await h.waitFor(() => h.chat('Guest').state === 'idle', 'started');
+    await turn('Guest', edit('src/other.ts'));
+    await turn('Login coder', edit('src/other.ts'));
+    await h.waitFor(() => list()[0]?.fileCount === 2, 'the user sees that too');
+    await settled();
+    expect(list()[0]!.sides).toContainEqual({ chatId: h.chat('Login coder').id, taskId: login.id });
+    expect(notes('Login coder')).toEqual([]);
+
+    // Without the wall it is told, with the name.
+    await h.cmd({ type: 'set_chats_cross_account', on: true });
+    await turn('Login coder', edit('src/other.ts'));
+    await h.waitFor(() => notes('Login coder').some((m) => m.text.includes('(task "Signup")') || m.text.includes('Task "Signup"')), 'told');
+  });
+
   it('in the main folder: two chats that write there at the same time, and one that changes what a task has changed', async () => {
     const [login] = await two();
     await turn('Login coder', edit('src/form.ts'));

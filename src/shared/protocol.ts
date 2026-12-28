@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 78;
+export const PROTOCOL_VERSION = 79;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -1123,11 +1123,12 @@ export interface SlashCommand {
 export type MessageKind = 'ask' | 'answer' | 'tell' | 'interrupt' | 'open_chat' | 'new_task' | 'user' | 'note' | 'shell'; // shell: what the user's own command printed, for the chat; the window never gets one
 
 // A piece of a note that holds names or words of these chats: it goes to a chat which may hear of all in `about`, and of
-// one in `any`.
+// one in `any`. instead: what a chat reads in its place that may not; missing: nothing.
 export interface MessagePart {
   text: string;
   about: Id[];
   any?: Id[];
+  instead?: string;
 }
 
 export interface Message {
@@ -1151,7 +1152,7 @@ export interface Message {
   byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
   readOutside?: OutsideText; // its sender had text from outside in its work then: the chat that gets it reads that too
   heardOutside?: OutsideText; // without it: its sender had some since the user's last order to it (Chat.heardOutside). No chat reads that
-  parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
+  parts?: MessagePart[]; // from 'app', or byApp: what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   corrects?: string; // from the user, sent with tell_heard: the words that it corrects. `text` names them in its first line
   at: IsoTime;
 }
