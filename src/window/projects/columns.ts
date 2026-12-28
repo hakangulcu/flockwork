@@ -306,7 +306,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     about,
     vendor: account.provider,
     account: account.name,
-    place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
+    place: c.found || c.openElsewhere ? `in ${foundPlace(c)}` : '',
     is,
     text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool, wants.input)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',

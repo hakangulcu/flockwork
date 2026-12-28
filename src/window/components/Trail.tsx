@@ -5,9 +5,10 @@ import { type Chat, type EngineEvent, type Id, NOT_FOUND, type Task, type Trail,
 import { appWords, gist, readIncoming } from '../exchanges';
 import { keysInto } from '../focus';
 import { firstSentence, preview } from '../markdown';
-import { Model, askedTo, clock, shortPath, tok } from '../model';
+import { Model, askedTo, clock, foundPlace, shortPath, tok } from '../model';
 import { buildRows, diffStats, toolName, unfinished, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
+import { WAITS_FOR_USER } from '../../shared/describe';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
@@ -268,6 +269,12 @@ function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Mod
   );
 }
 
+// What it does now, with the words of the other pages for a chat that asks where it is open outside the app.
+const nowOf = (model: Model, s: TrailStep): string | undefined => {
+  const c = s.now === WAITS_FOR_USER ? model.named(s.chatId) : undefined;
+  return c ? `Waiting for your answer in ${foundPlace(c)}` : s.now;
+};
+
 function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLine; on: boolean; now: number; onPick(id: string): void; onFold(id: string, open: boolean): void }) {
   const { step: s } = l;
   const part = isPart(s);
@@ -282,7 +289,7 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
   const who = s.kind === 'agent' ? <b className="whom"><span>{s.name}</span></b> : (part || s.kind === 'opened' || s.kind === 'interrupt') && <Who model={model} id={s.chatId} />;
   const gist = (
     <span className={'gist' + (mono ? ' code' : '')} title={s.kind === 'agent' ? s.name : text}>
-      {l.now && s.now ? s.now : s.kind === 'agent' ? `Agent of ${chat?.name ?? 'a closed chat'}` : text}
+      {(l.now && nowOf(model, s)) || (s.kind === 'agent' ? `Agent of ${chat?.name ?? 'a closed chat'}` : text)}
     </span>
   );
   const kind = s.agentKind && s.agentKind !== s.name && <Chip small>{s.agentKind}</Chip>;
@@ -503,7 +510,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
   const others = drawn.filter((r) => !['tool', 'group', 'turn', 'text', 'thinking'].includes(r.kind));
   const nobody = part && got && !calls.length && !others.length;
   const facts = [
-    !known(step) ? '' : step.now && live ? step.now : STATE_WORDS[step.state],
+    !known(step) ? '' : (live && nowOf(model, step)) || STATE_WORDS[step.state],
     live ? `for ${took(now - Date.parse(step.at)) || 'a moment'}` : step.ms !== null && took(step.ms) && `in ${took(step.ms)}`,
     known(step) && `at ${clock(step.at)}`,
     step.tokens && `${tok(step.tokens.input)} tokens in, ${tok(step.tokens.output)} out`,

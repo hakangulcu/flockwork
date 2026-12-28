@@ -52,7 +52,7 @@ export function saysOf(model: Model, c: Chat, drawn = false): string {
     const how = howOf(p.tool, p.input);
     return `Wants to ${file ? `change ${file.split('/').at(-1)}` : isShell(p.tool) && command ? `run${how && `${how}:`} ${command}` : wantsTo(p.tool, p.input)}`;
   }
-  if (asksThere(c)) return `Asks you in ${foundPlace(c, 'its')}`;
+  if (asksThere(c)) return `Asks you in ${foundPlace(c)}`;
   const failed = drawn ? 0 : model.failed(c); // else its agents say it
   const { working } = countsOf(c.agents ?? []);
   if (working && !drawn) return `${agentsText(working)} at work${failed ? `, ${failed} failed` : ''}`;

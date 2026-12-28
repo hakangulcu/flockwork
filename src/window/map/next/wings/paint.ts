@@ -565,7 +565,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const account = !beyond ? c.account : ([c.account, shortName({ id: '', name: c.account })].find((s) => long(s, 500) <= room - beyond) ?? '');
     text(account, L + 20, yy, small, 500, vendor(c), 'left', a);
     const x1 = L + 28 + long(account, 500);
-    const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
+    const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now)}` : '';
     const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - wl - width(m, st, small, 600) - 16 - x1);
     text(beside, x1, yy, small, 400, C.ink2, 'left', a);
     const loud = t.st.k === 'limit' || t.st.k === 'silent'; // it stands still, but nothing failed

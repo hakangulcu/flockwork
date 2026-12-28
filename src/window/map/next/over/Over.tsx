@@ -7,6 +7,7 @@ import { Said } from '../../../calm/parts';
 import type { Chat, Id } from '../../../../shared/protocol';
 import { RequestButton } from '../../../components/AllowButton';
 import { IN_TERMINAL } from '../../../chatNow';
+import { YOUR_TERMINAL } from '../../../model';
 import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { Trust } from '../../../components/Trust';
@@ -100,7 +101,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   return (
     <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
       {said && <Said old lines={1}>{said}</Said>}
-      {word && <p className={word === IN_TERMINAL ? 'ov-word ov-waits' : 'ov-word'}>{word}</p>}
+      {word && <p className={word === IN_TERMINAL || word === `Waits in ${YOUR_TERMINAL}` ? 'ov-word ov-waits' : 'ov-word'}>{word}</p>}
       {text && (
         <p className={ask ? 'ov-text ov-question' : c.screenWaits ? 'ov-text ov-all' : 'ov-text'} ref={question} title={unread ? text : undefined}>
           {text}

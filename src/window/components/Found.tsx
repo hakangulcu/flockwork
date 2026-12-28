@@ -59,7 +59,7 @@ export function Waiting({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn 
         </RequestButton>
       }
     >
-      <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c, 'its')} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.
+      <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c)} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.
     </MessageBar>
   );
 }

@@ -80,8 +80,9 @@ export const needOf = (c: Chat): string | null => {
   const n = c.needs?.length ?? 0;
   return n ? `Needs you: ${c.needs![n - 1]!.what}${n > 1 ? ` · and ${n - 1} more` : ''}` : null;
 };
-// Where a found chat is open, which the app only shows.
-export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : c.found === 'command' ? 'a command' : `${its} terminal`);
+// Where a chat is open that the app only shows. "Its terminal" is something else: the tab of a chat of the app.
+export const YOUR_TERMINAL = 'your terminal';
+export const foundPlace = (c: Pick<Chat, 'found'>): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : c.found === 'command' ? 'a command' : YOUR_TERMINAL);
 // In place of an account, for a chat in the Claude app whose session file does not say which one it uses.
 export const IN_CLAUDE_APP = { id: 'in-claude-app', name: 'In the Claude app', look: { color: 'gray', icon: 'circle' }, email: null, plan: null, orgName: null } satisfies Partial<Account>;
 // The user waits in its panel to go on with it here: now, not yet, or it is no found chat of the map any more.
@@ -89,7 +90,7 @@ export const goesOnNow = (c: Chat | undefined): boolean | null => (c?.found ? !!
 // A chat that is open outside the app, found there or one the app had already, and asks the user something there.
 export const asksThere = (c: Chat) => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 // The engine's words for that name a terminal window, also when it is open in an app.
-export const stepText = (c: Chat): string | undefined => (asksThere(c) ? `Waiting for your answer in ${foundPlace(c, 'its')}` : c.step?.text);
+export const stepText = (c: Chat): string | undefined => (asksThere(c) ? `Waiting for your answer in ${foundPlace(c)}` : c.step?.text);
 // That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
 export const restsOnYou = (c: Chat) => asksThere(c) || (!!c.needs?.length && (rests(c) || c.state === 'waiting_for_chat'));
 const rests = (c: Chat) => c.state === 'idle' || c.state === 'finished_unread';
@@ -911,7 +912,7 @@ export class Model {
     if (c.screenWaits) return `Needs you: ${asSettings(c.screenWaits)}`;
     if (c.asksTrust) return BEHIND;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool, pending.input)}`;
-    if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
+    if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c)}`;
     const long = this.longStep(c);
     if (long) return long;
     if (ask?.questions[0]) return `Asked you: ${preview(ask.questions[0].question)}`;
