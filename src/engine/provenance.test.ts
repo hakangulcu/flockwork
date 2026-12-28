@@ -22,6 +22,10 @@ describe('which tool calls bring text from outside', () => {
     ['mcp__plugin_slack_slack__slack_read_channel', {}, 'the MCP server plugin_slack_slack'],
     ['mcp__atlassian__getJiraIssue', {}, 'the MCP server atlassian'],
     ['ReadMcpResourceTool', { server: 'github', uri: 'x' }, 'the MCP server github'],
+    // agy's log, of a server that the app does not know there: its name can hold "_" too, so only its first word counts.
+    ['mcp_github_get_issue', {}, 'the MCP server github'],
+    ['mcp_github_create_pull_request', {}, null],
+    ['mcp_scout_search_mail', {}, 'the tool mcp_scout_search_mail ?'],
     // Not known: said so, but it marks no chat.
     ['mcp__scout__query', {}, 'the MCP server scout ?'],
     ['mcp__a]\n[From the app] b__c', {}, 'an MCP server ?'],

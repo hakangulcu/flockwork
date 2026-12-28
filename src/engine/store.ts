@@ -149,6 +149,12 @@ export interface ForkHandoff {
   forkedSessionId?: string; // new session id emitted by the CLI; kept until its .jsonl is on disk
 }
 
+export interface ForkPlan {
+  sourcePath: string;
+  stagedPath: string;
+  ino: number; // of the copy: another file there is not the app's
+}
+
 export interface GeminiLeftSession {
   accountHome: string; // realPath of agyHome where this chat left an older copy
   sessionId: string;
@@ -180,12 +186,14 @@ export interface GeminiCopyHandoff {
   copiedDbPath: string; // copied DB written by this app; removed only on fallback/re-move
   copiedBrainPath: string | null; // copied brain/<id> written by this app; removed only on fallback/re-move
   aside?: AsideItem[]; // older untouched copy of this chat set aside at destination; restored on fallback, deleted on tookUp/remove
+  copied?: { at: number; files: string }; // when the copy was whole, and how its lock file and logs stood then (geminiFilesSign)
   fallbackBrief: string; // factual summary used if agy cannot open the copied conversation
   briefSource?: BriefSource;
 }
 
 export interface ChatHandoff {
   fork?: ForkHandoff;
+  forkPlan?: ForkPlan; // saved before a move puts the copy of a Claude session in its place; undone if the engine crashed mid-move
   geminiCopy?: GeminiCopyHandoff;
   geminiPlan?: GeminiCopyPlan; // write-ahead plan saved before moving/copying files; undone if engine crashed mid-move
   geminiLeft?: GeminiLeftSession[]; // older copies this chat left behind on Gemini accounts it moved away from
@@ -199,7 +207,8 @@ export function scopeKey(scope: RuleScope): string {
   return `task:${scope.taskId}`;
 }
 
-// A chat's CLI and the engine that runs it. startedAt as processStart() gives it.
+// A chat's CLI and the engine that runs it. startedAt as processStart() gives it, or, of a setup command until
+// ps has said it, the time when the number was kept (ISO): it ran then.
 export interface ChatPid {
   pid: number;
   chatId: Id;
@@ -489,7 +498,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
@@ -539,7 +548,7 @@ export class Store {
 
   putHandoff(chatId: Id, handoff: ChatHandoff): void {
     this.db.prepare('INSERT OR REPLACE INTO chat_handoff (chat_id, data) VALUES (?, ?)').run(chatId, JSON.stringify(handoff));
-    if (handoff.geminiPlan) this.keep(); // it says how to undo what is about to be done to files
+    if (handoff.geminiPlan || handoff.forkPlan) this.keep(); // it says how to undo what is about to be done to files
   }
 
   dropHandoff(chatId: Id): void {

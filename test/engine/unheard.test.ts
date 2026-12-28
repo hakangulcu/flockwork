@@ -143,8 +143,9 @@ describe('in the engine', () => {
   const usage = { input: 8_300, output: 500, cached: 0, costUsd: 0.04 };
   const WARNS = 'A refund can run twice when two people press at once.';
 
+  const logged: string[] = [];
   const begin = async (dataDir?: string) => {
-    h = await startHarness({ dataDir, unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
+    h = await startHarness({ dataDir, log: (line) => logged.push(line), unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
     h.claude.askAlone = async (account: Account, q) => {
       if (q.system === DONE_SYSTEM) {
         const check = q.text.startsWith(DONE_CHECKS.c2);
@@ -269,6 +270,15 @@ describe('in the engine', () => {
     await round('Looked again.', 'It is mended, really.');
     await answered(5);
     expect(unheard()).toMatchObject({ answer: { findings: [{ text: WARNS, did: { what: 'back' } }] }, earlier: [] });
+  });
+
+  it('names a task whose change it could not read by its ID in the log, never by its name', async () => {
+    await team();
+    vi.spyOn(h.engine['unheard']['deps'], 'change').mockRejectedValue(new Error('git could not read fix-import'));
+    await round(WARNS, 'Done.');
+    await until('answered');
+    expect(logged.find((l) => l.startsWith('reading what'))).toContain(`reading what task ${taskId.slice(0, 8)} changed failed: Error | `);
+    expect(logged.join('\n')).not.toContain('fix-import');
   });
 
   it('does not ask again when it failed, could not be read or was cut by the end of the app', async () => {

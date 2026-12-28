@@ -26,8 +26,9 @@
 //   "failed" update can come just after. The session takes the next prompt as usual.
 // - Reading chats (readOnly): ACP cannot take tools away from agy, so the session runs in agy's "default" mode,
 //   where agy asks before it changes files, and the adapter refuses every permission request whose tool kind
-//   edits, deletes or moves files; the rest is allowed in auto mode as usual. Checked with the fake agent only:
-//   whether agy 1.6.0 asks for every edit in "default" mode is not confirmed.
+//   edits, deletes or moves files; the rest is allowed in auto mode as usual. Checked with agy 1.6.4: write_file and
+//   edit_file asked first each time, also those of a subagent, and changed nothing once refused. It has no tool that deletes.
+//   Commands that write asked nothing there and failed in agy's own sandbox ("operation not permitted").
 // - ACP has no questions to the user: Gemini chats never reach 'asked_you'.
 // - Slash commands come as available_commands_update ({ name, description, input: { hint } }) and run when sent
 //   as prompt text ("/name args"). Image prompts only when initialize advertises promptCapabilities.image;
@@ -47,7 +48,7 @@ import { num } from './acp-chat.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, ownLimitOf, syncSecondaryGeminiConfig, usedPct } from './gemini-common.js';
 import { GeminiAgents } from './gemini-agents.js';
-import { writeChatFolder } from './gemini-config.js';
+import { serversOf, writeChatFolder } from './gemini-config.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
 import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSigns, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
@@ -150,6 +151,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         brain,
         dir,
         server: o.mcp.name,
+        theirs: serversOf(o, home, share.tools),
         model: model ? (models.find((m) => m.id === o.model)?.label ?? null) : null,
         effort: model ? ((model.slice(o.model.length + 1) || null) as Effort | null) : null,
         permissionMode: o.permissionMode,

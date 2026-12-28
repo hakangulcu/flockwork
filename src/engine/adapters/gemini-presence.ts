@@ -30,6 +30,7 @@ export interface GeminiPresenceOptions {
   ownPids?: ReadonlySet<number>;
   look?: boolean; // answer from `known` while a session's files stay as they were
   ownUntil?: ReadonlyMap<string, number>;
+  copied?: ReadonlyMap<string, string>;
 }
 
 // What lsof said last, by lock file. One call costs about 0.15 s of CPU, the stats next to nothing.
@@ -40,15 +41,34 @@ async function signOf(files: string[]): Promise<string> {
   return stats.map((st) => (st ? `${st.size}:${st.mtimeMs}` : '-')).join(' ');
 }
 
-function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
+function logsOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
   const brain = geminiBrainDir(account, realHome);
+  return [logOf(brain, sessionId), path.join(brain, sessionId, '.system_generated/logs/transcript.jsonl')];
+}
+
+function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string[] {
   const convDir = geminiConversationsDir(account, realHome);
   return [
-    logOf(brain, sessionId),
-    path.join(brain, sessionId, '.system_generated/logs/transcript.jsonl'),
+    ...logsOf(account, realHome, sessionId),
     path.join(convDir, `${sessionId}.db`),
     path.join(convDir, `${sessionId}.db-wal`),
   ];
+}
+
+// How the lock file and the logs of a session stand on disk now. The app keeps it of a copy that it made: as long as nobody
+// opened that session or went on with it, the answer stays the same. Without the database: any agy of the account, also one
+// that the app asks for the limits, writes pages of one that is new in the folder.
+export function geminiFilesSign(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string {
+  return [path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`), ...logsOf(account, realHome, sessionId)]
+    .map((f) => {
+      try {
+        const st = fs.statSync(f);
+        return `${st.size}:${st.mtimeMs}`;
+      } catch {
+        return '-';
+      }
+    })
+    .join(' ');
 }
 
 const isValidSessionId = (id: string): boolean =>
@@ -63,7 +83,9 @@ export function geminiLockFile(account: Pick<Account, 'configDir'>, realHome: st
   return path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`);
 }
 
-// Fallback when lock inspection cannot tell: stat only the session's transcript and DB files (read only).
+// Fallback when lock inspection cannot tell: stat only the session's transcript and DB files (read only). Of a session that
+// the app itself ran (ownUntil) the transcripts alone: agy writes the database again some seconds after its last line, and so
+// does any other agy of the account. One in a terminal holds the lock file, and writes the transcripts from its first prompt.
 export async function hasRecentGeminiWrites(
   account: Pick<Account, 'configDir'>,
   realHome: string,
@@ -73,7 +95,7 @@ export async function hasRecentGeminiWrites(
   ownUntil = 0,
 ): Promise<boolean> {
   if (!isValidSessionId(sessionId)) return false;
-  const stats = await Promise.all(filesOf(account, realHome, sessionId).map((f) => fs.promises.stat(f).catch(() => null)));
+  const stats = await Promise.all((ownUntil ? logsOf : filesOf)(account, realHome, sessionId).map((f) => fs.promises.stat(f).catch(() => null)));
   return stats.some((st) => st !== null && nowMs - st.mtimeMs < recentWriteMs && st.mtimeMs > ownUntil);
 }
 
@@ -135,10 +157,12 @@ export async function geminiOpenElsewhereIds(
     const nowMs = (opts.now ?? Date.now)();
     const recentWriteMs = opts.recentWriteMs ?? GEMINI_RECENT_WRITE_MS;
     const recent = await Promise.all(
-      fallbackIds.map(async (sessionId) => ({
-        sessionId,
-        active: await hasRecentGeminiWrites(account, realHome, sessionId, nowMs, recentWriteMs, (opts.ownUntil?.get(sessionId) ?? -1_000) + 1_000),
-      })),
+      fallbackIds
+        .filter((sessionId) => !opts.copied?.has(sessionId) || opts.copied.get(sessionId) !== geminiFilesSign(account, realHome, sessionId))
+        .map(async (sessionId) => ({
+          sessionId,
+          active: await hasRecentGeminiWrites(account, realHome, sessionId, nowMs, recentWriteMs, (opts.ownUntil?.get(sessionId) ?? -1_000) + 1_000),
+        })),
     );
     for (const r of recent) if (r.active) open.add(r.sessionId);
   }

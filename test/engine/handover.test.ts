@@ -1,13 +1,15 @@
 // The limit of an account cuts a coder in the middle of its work, and another vendor goes on with it: what the first prompt
 // there says, from the app's records and from git. How the summary is written stands in src/engine/handover.test.ts.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { geminiOpenElsewhereIds } from '../../src/engine/adapters/gemini-presence.js';
 import type { Store } from '../../src/engine/store.js';
 import type { Chat, TranscriptItem } from '../../src/shared/protocol.js';
-import { gate, git, startHarness, type Harness, type TurnContext } from './harness.js';
+import { gate, git, killedNow, startHarness, type Harness, type TurnContext } from './harness.js';
 
 const FAR = '2099-01-01T00:00:00Z';
 let h: Harness;
@@ -86,13 +88,12 @@ describe('a chat that moves with its session', () => {
   // which for Claude is that file.
   const chatWithSession = async (provider: 'claude' | 'gemini') => {
     const dirs = provider === 'claude' ? [null, '~/.claude-personal', '~/.claude-third'] : [null, '~/.gemini-b', '~/.gemini-c'];
-    h = await startHarness({
-      accounts: [
-        { name: 'First', provider, configDir: null, look: { color: 'blue', icon: 'briefcase' } },
-        { name: 'Second', provider, configDir: dirs[1]!, look: { color: 'orange', icon: 'person' } },
-        { name: 'Third', provider, configDir: dirs[2]!, look: { color: 'green', icon: 'star' } },
-      ],
-    });
+    const accounts: AccountEntry[] = [
+      { name: 'First', provider, configDir: null, look: { color: 'blue', icon: 'briefcase' } },
+      { name: 'Second', provider, configDir: dirs[1]!, look: { color: 'orange', icon: 'person' } },
+      { name: 'Third', provider, configDir: dirs[2]!, look: { color: 'green', icon: 'star' } },
+    ];
+    h = await startHarness({ accounts });
     await h.setup({ Mover: 'First' });
     await says('hello');
     const { id: chatId, cwd, sessionId } = h.chat('Mover');
@@ -107,7 +108,7 @@ describe('a chat that moves with its session', () => {
       writeFileSync(file, `${JSON.stringify({ type: 'user', cwd, message: { role: 'user', content: 'hello' } })}\n`);
     }
     const moves = (to: 'First' | 'Second' | 'Third') => h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account(to).id });
-    return { chatId, fileOf, logOn, moves };
+    return { chatId, accounts, fileOf, logOn, moves };
   };
   const says = async (text: string) => {
     await h.cmd({ type: 'send', chatId: h.chat('Mover').id, text });
@@ -229,5 +230,88 @@ describe('a chat that moves with its session', () => {
     expect(await fresh).toBe('"Mover" is already moving.');
     expect(existsSync(fileOf(1))).toBe(true);
     expect(h.chat('Mover').moved?.mode).toBe('fork');
+  });
+
+  it('takes messages at once after a move, as only the app wrote the copy, and is read only when somebody else goes on with it (gemini)', async () => {
+    const { chatId, fileOf, logOn, moves } = await chatWithSession('gemini');
+    h.gemini.openElsewhereIds = (account, ids, opts) => geminiOpenElsewhereIds(account, h.dataDir, ids, opts);
+    const engine = h.engine as unknown as { codeFacts(): Promise<undefined> };
+    const slow = vi.spyOn(engine, 'codeFacts').mockImplementation(() => new Promise((r) => setTimeout(r, 1_200))); // the copy comes that long after the end of its CLI
+    await moves('Second');
+    writeFileSync(fileOf(1), readFileSync(fileOf(1), 'utf8').toUpperCase()); // any agy of that account tidies a new database there: as long, other pages, a new time
+    await says('work there');
+    // At a limit it goes on by itself with the message that was cut.
+    const all = { scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, mayPublish: null, maxChatAgeMinutes: null, text: '' };
+    await h.cmd({ type: 'set_rules', rules: { ...all, handover: { mode: 'order', accounts: [h.account('First').id] } } });
+    h.scripts.set('Mover', (_, ctx) => {
+      if (h.chat('Mover').accountId === h.account('First').id) return 'back';
+      ctx.emit({ type: 'account_limit', resetsAt: FAR });
+      return '';
+    });
+    await h.cmd({ type: 'send', chatId, text: 'more' });
+    await h.waitFor(() => h.chat('Mover').openElsewhere || h.turns.at(-1)?.result === 'back', 'it went on');
+    expect(h.chat('Mover')).toMatchObject({ openElsewhere: false, accountId: h.account('First').id });
+    await h.waitFor(() => h.chat('Mover').state === 'finished_unread', 'its turn is over');
+    slow.mockResolvedValue(undefined);
+    await moves('Third');
+    appendFileSync(logOn(2), 'said outside the app\n');
+    await expect(says('and here')).rejects.toThrow('open elsewhere');
+  });
+
+  it.each(['a turn', 'the middle of a turn', 'a turn, and somebody went on with it'])('takes messages at once when the app starts again right after %s, unless an agy outside used it (gemini)', async (after) => {
+    const { chatId, accounts, fileOf, logOn } = await chatWithSession('gemini');
+    if (after === 'the middle of a turn') {
+      h.scripts.set('Mover', () => new Promise(() => {}));
+      await h.cmd({ type: 'send', chatId, text: 'long work' });
+      await h.waitFor(() => h.turns.at(-1)?.prompt.includes('long work'), 'it works');
+    }
+    await new Promise((r) => setTimeout(r, 1_200)); // agy writes its database that long after its last line
+    writeFileSync(fileOf(0), 'its last pages');
+    if (after === 'the middle of a turn') appendFileSync(logOn(0), 'a step\n');
+    const [dataDir, log] = [h.dataDir, logOn(0)];
+    await h.close(true);
+    const soon = new Date(Date.now() + 2_000); // past the second that is granted to the app's own CLI
+    utimesSync(fileOf(0), soon, soon); // any agy of the account may tidy it
+    if (after.includes('somebody')) utimesSync(log, soon, soon);
+    h = await startHarness({ accounts, dataDir });
+    h.gemini.openElsewhereIds = (account, ids, opts) => geminiOpenElsewhereIds(account, dataDir, ids, opts);
+    if (after.includes('somebody')) await expect(says('go on')).rejects.toThrow('open elsewhere');
+    else expect(await says('go on')).toContain('go on');
+  });
+
+  it.each(['as it was made', 'gone on with', 'another file', 'where the app cannot look', 'where it cannot write'] as const)('the next engine takes back the copy of a move that a hard end cut (claude, the copy %s)', async (how) => {
+    const { chatId, accounts, fileOf, moves } = await chatWithSession('claude');
+    const [original, copy, kept] = [fileOf(0), fileOf(1), path.join(h.dataDir, 'kept')];
+    const died = h;
+    let left = '';
+    const engine = h.engine as unknown as { releaseLocalSlot(chatId: string, accountId?: string): void };
+    vi.spyOn(engine, 'releaseLocalSlot').mockImplementation((_, accountId) => {
+      if (!accountId) return;
+      left = killedNow(died); // the last step before the move is written down
+      linkSync(copy, kept);
+      throw new Error('killed');
+    });
+    await expect(moves('Second')).rejects.toThrow('killed');
+    if (how === 'another file') copyFileSync(kept, copy);
+    else linkSync(kept, copy); // this engine took it back, a killed one does not
+    if (how === 'gone on with') appendFileSync(copy, 'said outside the app\n');
+    const locked = { 'where the app cannot look': 0o000, 'where it cannot write': 0o500 }[how as string];
+    if (locked !== undefined) chmodSync(path.dirname(copy), locked);
+    try {
+      h = await startHarness({ accounts, dataDir: left, home: died.dataDir });
+      if (locked !== undefined) {
+        await h.close(true);
+        h = await startHarness({ accounts, dataDir: left, home: died.dataDir }); // nor does it stop the start after that
+        chmodSync(path.dirname(copy), 0o700);
+      }
+      const back = how === 'as it was made';
+      expect([existsSync(original), existsSync(copy)]).toEqual([true, !back]);
+      expect(notes(chatId).filter((t) => t.includes(copy))).toHaveLength(how === 'as it was made' || how === 'another file' ? 0 : 1);
+      const moved = await h.cmd<Chat>({ type: 'move_chat_account', chatId, accountId: h.account('Second').id });
+      expect(moved.moved?.mode).toBe(back ? 'fork' : 'brief');
+    } finally {
+      chmodSync(path.dirname(copy), 0o700);
+      await died.close();
+    }
   });
 });

@@ -169,6 +169,9 @@ export interface PrepareForkOptions {
   sourcePath?: string | null; // the original, where it is known: a copy of it can lie on the same account
   srcCwd?: string;
   dstCwd?: string;
+  // Called when the copy is whole and before it stands at stagedPath, with the number that its file has and keeps there.
+  // When it throws, no copy is made, and prepareFork throws the same.
+  before?: (fork: PreparedFork & { stagedPath: string; ino: number }) => void;
 }
 
 export interface PreparedFork {
@@ -214,12 +217,22 @@ export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
   if (existsSync(dstFile)) return null;
   mkdirSync(dstDir, { recursive: true });
   const tmpFile = path.join(dstDir, `.${options.sessionId}.${randomUUID()}.tmp`);
+  const fork = { sessionId: options.sessionId, sourcePath: found.file, stagedPath: dstFile };
   try {
-    copySession(found.file, tmpFile);
-    linkSync(tmpFile, dstFile); // atomic EEXIST guard: never overwrites a file that was there before
-    return { sessionId: options.sessionId, sourcePath: found.file, stagedPath: dstFile };
-  } catch {
-    return null;
+    let ino: number;
+    try {
+      copySession(found.file, tmpFile);
+      ino = statSync(tmpFile).ino;
+    } catch {
+      return null;
+    }
+    options.before?.({ ...fork, ino });
+    try {
+      linkSync(tmpFile, dstFile); // atomic EEXIST guard: never overwrites a file that was there before
+    } catch {
+      return null;
+    }
+    return fork;
   } finally {
     rmSync(tmpFile, { force: true });
   }

@@ -103,6 +103,6 @@ export class Sleep {
     if (!file || !existsSync(file) || !existsSync(chat.cwd)) return false;
     // A session that came from another account, and that its CLI has not taken over yet.
     const handoff = this.host.store.handoff(chat.id);
-    return !handoff?.fork && !handoff?.geminiCopy && !handoff?.geminiPlan;
+    return !handoff?.fork && !handoff?.geminiCopy && !handoff?.geminiPlan && !handoff?.forkPlan;
   }
 }
