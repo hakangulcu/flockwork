@@ -130,7 +130,7 @@ import {
   undoGeminiPlan,
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
-import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
+import { EFFORTS, hasAllOf, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { usedUp } from '../shared/says.js';
@@ -188,7 +188,7 @@ import { fileIn } from '../shared/request.js';
 import { leadOf } from '../shared/lead.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
-import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type GeminiCopyHandoff, type Store } from './store.js';
+import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { aboutRequest, EVENTS_READ } from './request-about.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
@@ -3441,6 +3441,7 @@ export class Engine {
                 srcConfigRoot: claudeConfigRoot(srcAccount, this.home),
                 dstConfigRoot: claudeConfigRoot(account, this.home),
                 sessionId: fork.sourceSessionId,
+                sourcePath: fork.sourcePath,
                 srcCwd: chat.cwd,
                 dstCwd: chat.cwd,
               })
@@ -4992,7 +4993,7 @@ export class Engine {
       const { account: srcAccount, sessionId: srcSessionId } = this.goesOnFrom(chat, prevHandoff);
 
       // A staged Claude copy that never ran goes first: found again as the source, it would hide what the original gained since.
-      if (oldFork) removeStagedFork(oldFork.stagedPath, oldFork.sourcePath);
+      const stays = [this.dropUnusedCopy({ fork: oldFork })];
 
       let nextLeft = [...(prevHandoff?.geminiLeft ?? [])];
 
@@ -5037,6 +5038,7 @@ export class Engine {
           srcConfigRoot: claudeConfigRoot(srcAccount, this.home),
           dstConfigRoot: claudeConfigRoot(freshTo, this.home),
           sessionId: srcSessionId,
+          sourcePath: oldFork?.sourcePath,
           srcCwd: chat.cwd,
           dstCwd: chat.cwd,
         });
@@ -5192,7 +5194,8 @@ export class Engine {
       // Close any asks/tells/pairs that now cross the wall after moving accounts (manual or automatic handover).
       this.closeWalledAsks(`"${chat.name}" moved to another account.`);
       // An unstarted Gemini copy goes only AFTER the new state is safely committed: its source may be the only other one.
-      if (oldGeminiCopy) this.dropGeminiCopy(oldGeminiCopy);
+      stays.push(this.dropUnusedCopy({ geminiCopy: oldGeminiCopy }));
+      for (const text of stays) if (text) this.transcript(chat.id, { type: 'note', text });
       this.log(`${this.who(chat.id)} moved from ${fromAccount.name} to ${freshTo.name} (${opts.why}, ${mode})`);
     } catch (err) {
       try {
@@ -5218,11 +5221,27 @@ export class Engine {
     return copy ? { account: this.accountConfig(copy.sourceAccountId) ?? own, sessionId: copy.sourceSessionId } : { account: own, sessionId: chat.sessionId };
   }
 
-  // A copy that no turn ran on goes, and what lay there before is back. Only once the disk has it that the chat does not need it.
-  private dropGeminiCopy(copy: GeminiCopyHandoff): void {
-    this.store.keep();
-    removeGeminiCopy(copy.copiedDbPath, copy.copiedBrainPath, copy.sourceDbPath);
-    restoreGeminiAside(copy.aside);
+  // The app needs the copy of a session no more that it made for a chat, as no turn of the chat ran on it. It goes, and what
+  // lay there before is back, but only when the original has all that is in it: the user may have gone on with the copy
+  // outside the app, or the original may be gone. Else both stay where they are, and the text for the transcript says where.
+  private dropUnusedCopy({ fork, geminiCopy: gemini }: Pick<ChatHandoff, 'fork' | 'geminiCopy'>): string | null {
+    const stays = (file: string, before = '') => `The copy of this session at ${file} stays there: it may hold more than the original.${before}`;
+    if (fork?.stagedPath && existsSync(fork.stagedPath)) {
+      if (!fork.sourcePath || !hasAllOf(fork.sourcePath, fork.stagedPath)) return stays(fork.stagedPath);
+      removeStagedFork(fork.stagedPath, fork.sourcePath);
+    }
+    if (!gemini) return null;
+    // The app writes the database anew when it copies it. The log beside it is the same in both, and grows with each turn.
+    const logBeside = (db: string) => logOf(path.join(path.dirname(path.dirname(db)), 'brain'), gemini.sourceSessionId);
+    const isThere = [gemini.copiedDbPath, gemini.copiedBrainPath].some((p) => p && existsSync(p));
+    if (isThere && !(existsSync(gemini.sourceDbPath) && hasAllOf(logBeside(gemini.sourceDbPath), logBeside(gemini.copiedDbPath)))) {
+      const aside = (gemini.aside ?? []).map((a) => a.asidePath).filter((p) => !/-(wal|shm)$/.test(p) && existsSync(p));
+      return stays(gemini.copiedDbPath, aside.length ? ` The older one that lay there before is kept at ${aside.join(' and ')}.` : '');
+    }
+    this.store.keep(); // first the disk has it that the chat does not need the copy
+    removeGeminiCopy(gemini.copiedDbPath, gemini.copiedBrainPath, gemini.sourceDbPath);
+    restoreGeminiAside(gemini.aside);
+    return null;
   }
 
   // Builds a handover/fresh-chat summary omitting every chat, message and relationship walled off from toAccount.
@@ -5401,6 +5420,7 @@ export class Engine {
       this.settleFork(chat);
       const handoff = this.store.handoff(chat.id);
       const src = this.goesOnFrom(chat, handoff);
+      const stays = [this.dropUnusedCopy({ fork: handoff?.fork })]; // before the summary, which names the file that is there
       const built = this.buildSafeBrief(chat, account, account, src.account, src.sessionId, 'user', r, false, code);
       const hasHistory = built.hasHistory;
       const brief = built.brief;
@@ -5422,12 +5442,8 @@ export class Engine {
         this.saveChat(chat);
         this.transcript(chat.id, { type: 'note', text: hasHistory ? 'Started fresh with a summary.' : 'Started a fresh session.' });
       });
-      // It was moved here and no turn ran since: the copy of its session is not needed any more.
-      if (handoff?.fork?.stagedPath) {
-        this.store.keep();
-        removeStagedFork(handoff.fork.stagedPath, handoff.fork.sourcePath);
-      }
-      if (handoff?.geminiCopy) this.dropGeminiCopy(handoff.geminiCopy);
+      stays.push(this.dropUnusedCopy({ geminiCopy: handoff?.geminiCopy }));
+      for (const text of stays) if (text) this.transcript(chat.id, { type: 'note', text });
       this.log(`${this.who(chat.id)} started fresh with a summary`);
     } finally {
       this.atLimit.moveEnds(chat.id);
@@ -9554,7 +9570,8 @@ export class Engine {
     this.undoPendingGeminiPlan(chat.id);
     const handoff = this.store.handoff(chat.id);
     if (handoff?.fork) {
-      removeStagedFork(handoff.fork.stagedPath, handoff.fork.sourcePath);
+      const stays = this.dropUnusedCopy({ fork: handoff.fork });
+      if (stays) this.transcript(chat.id, { type: 'note', text: stays });
       chat.importedFrom ??= { accountId: handoff.fork.sourceAccountId, sessionId: handoff.fork.sourceSessionId }; // so that it is not found
     }
     // Keep the newer copied conversation on disk so bringing the chat back never loses work; drop any obsolete set-aside copy.

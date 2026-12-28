@@ -3950,6 +3950,8 @@ describe('moving a chat to another account', () => {
       db.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('before-leave');");
       db.close();
     }
+    fs.mkdirSync(path.dirname(brainLogOf(home, sid2)), { recursive: true });
+    fs.writeFileSync(brainLogOf(home, sid2), '{"type":"USER_INPUT","content":"before-leave"}\n');
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Manual').id, accountId: bId });
     expect(fs.existsSync(dbPathOf(bDir, sid2))).toBe(true);
     // Second move B -> C before first turn on B: C gets copy from A, B's unstarted copy is removed after commit.
