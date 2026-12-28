@@ -944,7 +944,7 @@ export class UnheardLook {
     for (const text of [task.name, pull?.title ?? '', pull?.text ?? '', ...[...reports, ...words, ...record.told, ...asked, ...orders].map((x) => x.text)]) await secretsIn(text, known, pause);
     const commands = await commandsIn(deps.store, whose, known);
     const change = await deps.change(task, at, known, this.stop.signal).catch((err: unknown) => {
-      if (!this.stop.signal.aborted) deps.log(`reading what "${task.name}" changed failed: ${appError(err)}`);
+      if (!this.stop.signal.aborted) deps.log(`reading what task ${task.id.slice(0, 8)} changed failed: ${appError(err)}`);
       return undefined;
     });
     const secrets = listed(known);

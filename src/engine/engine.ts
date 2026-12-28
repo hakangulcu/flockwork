@@ -1368,7 +1368,7 @@ export class Engine {
           this.log(`recovered pending sharing for ${acc.id} (${acc.provider})`);
         }
       } catch (err) {
-        this.log(`sharing recovery failed for ${acc.id} (${acc.provider}): ${err instanceof Error ? err.message : String(err)}`);
+        this.log(`sharing recovery failed for ${acc.id} (${acc.provider}): ${appError(err)}`);
       }
     }
     const unborn = Both.forget(this.store);
@@ -3721,7 +3721,7 @@ export class Engine {
       }
       case 'waits':
         // agy's own questions come with what it wants to do.
-        if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.trust?.of === 'left' ? leftLog(event.trust.why) : event.why.replace(/^(It asks (?:you|for your permission)): .*/s, '$1 on its screen.')}`);
+        if (event.why) this.log(`${this.who(chatId)} waits for the user: ${event.trust?.of === 'left' ? leftLog(event.trust.why) : event.why.replace(/^(It asks (?:you|for your permission))\b.*/s, '$1 on its screen.')}`);
         else if (this.waitsThere(chat)) this.log(`${this.who(chatId)} waits for the user no more`);
         this.setWaits(chat, r, event);
         return;

@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { appError } from '../shared/clean.js';
 import { literal } from '../shared/literal.js';
 import type { Id, IsoTime, MixRun } from '../shared/protocol.js';
 import { clean } from './handover-facts.js';
@@ -163,7 +164,7 @@ export class MixRuns {
       const why = end.error ? `It could not start: ${end.error}` : end.signal ? `Ended by ${end.signal}` : `It ended with exit code ${end.code}`;
       this.set(projectId, { ...REST, is: 'ended', at: this.deps.now(), code: end.code, why, last: whyIn(clean(output.text)) });
     });
-    over.catch((err: unknown) => this.deps.log(`the product in the Switches folder: ${String(err)}`));
+    over.catch((err: unknown) => this.deps.log(`following the product in the Switches folder failed: ${appError(err)}`));
     its.now = { run, command, files, over };
     its.output = output;
     this.set(projectId, { ...REST, is: 'running', at: this.deps.now() });
