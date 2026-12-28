@@ -419,7 +419,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     await shows(['one', 'stopped', null, null]);
   });
 
-  it('an agent that had ended stays finished when the user kills it after that, also for an app that starts then', async () => {
+  it.each(['at once', 'later'])('an agent that had ended stays finished when the user kills it after that (%s), also for an app that starts after his next prompt', async (when) => {
     user('go');
     calls('one');
     begins('one');
@@ -427,12 +427,17 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     begins('two');
     runs('two', 'npm test');
     await start('first');
+    await h.waitFor(() => agents().length === 2, 'both at work');
     log('one', { type: 'PLANNER_RESPONSE', content: 'That is all.' });
     const now = [['one', 'done', null, null], ['two', 'working', 'Running npm test', null]];
-    await shows(...now);
+    if (when === 'later') await shows(...now);
     file('one');
+    await shows(...now);
     await pause();
     expect(agents()).toEqual(now);
+    user('more');
+    log(MAIN, { type: 'SYSTEM_MESSAGE', content: `[Message] timestamp=x sender=system priority=MESSAGE_PRIORITY_LOW content=${words('one')}` });
+    await pause(); // the app has read it before it ends
     utimesSync(at('one'), new Date(Date.now() - 10_000), new Date(Date.now() - 10_000));
     await killed('first', 'second');
     await shows(...now);

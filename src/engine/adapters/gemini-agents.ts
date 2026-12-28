@@ -152,7 +152,7 @@ export class GeminiAgents {
     else if (child.working) {
       this.readMail();
       // It can have got a message since: the file says when he canceled it, this message comes later.
-      if (!this.cancels.has(child.id) || this.canceled(child)) this.ended(child, 'failed', true);
+      if (!this.cancels.has(child.id) || this.canceled(child)) this.cancel(child);
     }
     return true;
   }
@@ -293,10 +293,21 @@ export class GeminiAgents {
   private settle(child: Child): void {
     if (!child.working) return;
     const quiet = Date.now() - child.at;
-    const waits = child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === child.id && c.working);
-    if (child.final && !waits && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
-    if (this.canceled(child) || this.killed(child)) this.ended(child, 'failed', true);
+    if (this.finished(child) && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
+    if (this.canceled(child)) this.cancel(child);
+    else if (this.killed(child)) this.ended(child, 'failed', true);
     else if (((child.failed || (child.canceled && !child.held)) && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed', child.canceled && !child.failed);
+  }
+
+  // It said its last word, and waits for no command and no agent of its own.
+  private finished({ id, final, tasks }: Child): boolean {
+    return final && !tasks.size && ![...this.children.values()].some((c) => c.parent === id && c.working);
+  }
+
+  // The user canceled it. One that had finished has nothing left to stop.
+  private cancel(child: Child): void {
+    if (this.finished(child)) this.ended(child, 'done');
+    else this.ended(child, 'failed', true);
   }
 
   private ended(child: Child, status: 'done' | 'failed', stopped = false): void {
