@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 81;
+export const PROTOCOL_VERSION = 82;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -587,11 +587,17 @@ export interface BranchLook {
   reports: { read: number; leftOut: number; more?: number; why?: UnheardWhy };
   // What the question about what was done had, as in DoneAnswer
   change: { letters: { read: number; of: number }; commands: { read: number; of: number }; unplaced?: number; why?: UnheardDoneWhy };
+  by?: { chatId: Id; agent: string | null }; // whose command pushed it; agent: the call that started that one. Missing: a look of an older version
+  // The chat that led it asked for the findings (`flockwork unheard`), so that it can tell him: first `at`. got: when it first got loud ones. check:
+  // once its turn is over, a last small question looks which of these he was told by then, and those go quiet. Once for each commit: 'runs' stands
+  // here before the model is asked. Until 'over' they are not new to him on the map and on Home (leadTells in unheard.ts).
+  asked?: { at: IsoTime; got?: IsoTime; check?: 'runs' | 'over' };
 }
 
 // A DoneFinding has `what`, an UnheardFinding has `text`. loud: show it by itself; the others only where he looks for more. Of a branch what
 // "can still go wrong" (kind 'open') is never loud. did: only 'known' (branch_look_known), until the window can send one back.
-export type BranchFinding = (UnheardFinding | DoneFinding) & { loud: boolean };
+// quiet of an UnheardFinding: as in DoneFinding, once the chat that asked for it told him (BranchLook.asked).
+export type BranchFinding = ((UnheardFinding & Pick<DoneFinding, 'quiet'>) | DoneFinding) & { loud: boolean };
 
 export const UNHEARD_MOST = [5, 10, 20, 50] as const;
 

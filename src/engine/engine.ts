@@ -225,7 +225,7 @@ import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
 import { UnheardLook } from './unheard.js';
-import { BranchLooks } from './unheard-branches.js';
+import { type Asked, BranchLooks } from './unheard-branches.js';
 import { readChange } from './unheard-change.js';
 import { wholeCalls } from './adapters/claude-whole.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
@@ -9246,6 +9246,25 @@ export class Engine {
           (c.importedFrom?.accountId === accountId && c.importedFrom?.sessionId === sessionId)),
     );
     return chat && this.removedProjects.get(chat.projectId);
+  }
+
+  // Which chat has its CLI in which of these processes: the app's own, and the Claude sessions that are open outside it (caller.ts). As they are now,
+  // not as at the last look.
+  async chatsIn(processes: readonly Process[]): Promise<Map<number, Set<Id | null>>> {
+    const out = new Map<number, Set<Id | null>>();
+    const add = (pid: number, id: Id | null) => out.set(pid, (out.get(pid) ?? new Set()).add(id));
+    const accounts = [...this.accounts.values()].filter((a) => a.provider === 'claude');
+    for (const s of (await this.adapters.claude?.openSessions?.(accounts, processes)) ?? []) {
+      const its = [...this.chats.values()].filter((c) => !!s.sessionId && c.sessionId === s.sessionId && c.accountId === s.accountId);
+      for (const id of its.length ? its.map((c) => c.id) : [null]) add(s.pid, id);
+    }
+    for (const [id, r] of this.runtimes) if (r.proc?.pid) add(r.proc.pid, id);
+    return out;
+  }
+
+  // For the chat behind `flockwork unheard`.
+  unheardOf(chatId: Id | null, branches: readonly string[], gone: () => boolean): Promise<Asked> {
+    return this.branches.asks(chatId, branches, gone);
   }
 
   private chatWith(accountId: Id, sessionId: string): Chat | undefined {

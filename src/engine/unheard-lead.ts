@@ -66,6 +66,61 @@ interface Ran {
   at: IsoTime;
 }
 
+// Which of his words began a work that the lead gave out at this time. -1: none is known.
+function beginningOf(his: readonly Pick<Said, 'at' | 'text'>[], work: IsoTime): number {
+  let start = his.findLastIndex((s) => s.at <= work);
+  for (let n = 0; n < BACK.steps && start > 0 && his[start]!.text.length < SHORT && Date.parse(his[start]!.at) - Date.parse(his[start - 1]!.at) < BACK.ms; n++) start--;
+  return start;
+}
+const isHis = (s: Pick<Said, 'kind' | 'from' | 'tool' | 'text'>): boolean => s.kind === 'order' && s.from === 'user' && s.tool !== 'shell' && !!s.text.trim();
+
+// When the lead gave out the work that an order to one of its agents is of: that agent may have got it from another one.
+class Orders {
+  private readonly to = new Map<string, { at: IsoTime; from: IsoTime }[]>();
+  add(to: string, from: string | null, at: IsoTime): void {
+    this.to.set(to, [...(this.to.get(to) ?? []), { at, from: this.startOf(from, at) }]);
+  }
+  startOf(agent: string | null, at: IsoTime): IsoTime {
+    return (agent && this.to.get(agent)?.findLast((o) => o.at <= at)?.from) || at;
+  }
+  count(agent: string): number | undefined {
+    return this.to.get(agent)?.length;
+  }
+}
+
+// The user's message that led to a push. '': none is known.
+export async function orderBehind(store: Store, lead: Chat, by: Pusher, since: IsoTime): Promise<IsoTime> {
+  const source = new SayingsIn(store);
+  const reader = source.reader(lead.id);
+  const pause = pauses();
+  const his: Said[] = [];
+  const orders = new Orders();
+  for (let after: number | null = 0; after !== null; await pause()) {
+    const page = source.page(lead.id, after, since);
+    for (const e of page.events) {
+      const s = reader.read(e);
+      if (s && isHis(s as Said)) his.push(s as Said);
+      else if (s?.kind === 'order' && typeof s.from !== 'string' && s.to && typeof s.to !== 'string' && s.to.agent) orders.add(s.to.agent, s.from.agent ?? null, s.at);
+    }
+    after = page.to;
+  }
+  const given = by.chat.id === lead.id ? orders.startOf(by.agent, by.at) : (source.sent(lead.id, since).findLast((m) => m.to === by.chat.id && m.at <= by.at)?.at ?? by.at);
+  return his[beginningOf(his, given)]?.at ?? '';
+}
+
+// Did it say something to the user since then?
+export async function spokeSince(store: Store, lead: Chat, since: IsoTime): Promise<boolean> {
+  const source = new SayingsIn(store);
+  const pause = pauses();
+  for (let after: number | null = source.lastUpTo(lead.id, since); after !== null; await pause()) {
+    const page = source.page(lead.id, after, since);
+    if (page.events.some(({ item, seq }) => (item.type === 'assistant_text' && !!item.text.trim()) || item.type === 'question' || (item.type === 'tool_call' && !item.subagentOf && SHOWS.has(item.name) && ranOutside(lead, seq)))) return true;
+    after = page.to;
+  }
+  return false;
+}
+const ranOutside = (lead: Chat, seq: number): boolean => !!lead.found || !!lead.outside?.some(([from, to]) => seq >= from && (to === null || seq <= to));
+
 // others: the other branches that he may speak of. since: nothing before that is read.
 export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named, others: readonly Named[], commands: Commands, whole: Whole, since: IsoTime): Promise<BranchWork> {
   const source = new SayingsIn(store);
@@ -80,7 +135,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   const pushed: Ran[] = []; // by agents
   const ran: Ran[] = []; // by the lead and its agents, also what only reads
   let own: IsoTime | null = null; // its own first command that has the branch in it
-  const outside = (seq: number) => !!lead.found || !!lead.outside?.some(([from, to]) => seq >= from && (to === null || seq <= to));
+  const outside = (seq: number) => ranOutside(lead, seq);
   const me = { chatId: lead.id };
   for (let after: number | null = 0; after !== null; await pause()) {
     const page = source.page(lead.id, after, since);
@@ -142,12 +197,12 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   // Which agents worked for it. One without a name in its order works for the one that started it.
   const agentIn = (x: Said['from'] | null): string | null => (x && typeof x !== 'string' && x.chatId === lead.id ? (x.agent ?? null) : null);
   const given = new Map<string, Set<Id>>();
-  const begun = new Map<string, { at: IsoTime; from: IsoTime }[]>(); // each order to an agent, and when the lead gave out the work that it is of
-  const startOf = (agent: string | null, at: IsoTime): IsoTime => (agent && begun.get(agent)?.findLast((o) => o.at <= at)?.from) || at;
+  const begun = new Orders();
+  const startOf = (agent: string | null, at: IsoTime): IsoTime => begun.startOf(agent, at);
   for (const s of said) {
     await pause();
     const [from, to] = [agentIn(s.from), agentIn(s.to)];
-    if (s.kind === 'order' && to) begun.set(to, [...(begun.get(to) ?? []), { at: s.at, from: startOf(from, s.at) }]);
+    if (s.kind === 'order' && to) begun.add(to, from, s.at);
     if (s.kind === 'order' && to) given.set(to, new Set([...(given.get(to) ?? (from && given.get(from)) ?? []), ...names.in(read(s.text, s.at))]));
   }
   const agents = new Set([...given].flatMap(([agent, of]) => (of.size === 1 && of.has(mine) ? [agent] : [])));
@@ -157,9 +212,8 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   // The user's message that it began with.
   const isWork = (s: Said) => (s.kind === 'order' && agents.has(agentIn(s.to) ?? '')) || (!!other && s.to !== null && typeof s.to !== 'string' && s.to.chatId === other.id);
   const work = said.find(isWork)?.at ?? (own && own < by.at ? own : by.at);
-  const his = said.filter((s) => s.kind === 'order' && s.from === 'user' && s.tool !== 'shell' && s.text.trim());
-  let start = his.findLastIndex((s) => s.at <= work);
-  for (let n = 0; n < BACK.steps && start > 0 && his[start]!.text.length < SHORT && Date.parse(his[start]!.at) - Date.parse(his[start - 1]!.at) < BACK.ms; n++) start--;
+  const his = said.filter(isHis);
+  const start = beginningOf(his, work);
   const began = his[start]?.at ?? said[0]?.at ?? by.at;
 
   // Long texts as the CLI has them.
@@ -284,7 +338,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     ...then.flatMap((c) => (c.agent && commands.of(c.command).pushes.some(([, to]) => to && besides.has(to)) ? [c.agent] : [])),
     ...beside.flatMap((n) => (n.pushes ?? []).flatMap((p) => (p.agent && p.chat.id === lead.id ? [p.agent] : []))),
   ]);
-  const onlyTheirs = (agent: string): boolean => theirAgents.has(agent) && !given.get(agent)?.has(mine) && ((begun.get(agent)?.length ?? 1) < 2 || given.get(agent)?.size === 1);
+  const onlyTheirs = (agent: string): boolean => theirAgents.has(agent) && !given.get(agent)?.has(mine) && ((begun.count(agent) ?? 1) < 2 || given.get(agent)?.size === 1);
   const ofElse = (agent: string): boolean => ((of) => of?.size === 1 && !of.has(mine) && !theirAgents.has(agent))(given.get(agent));
   // What of the lead and its agents the model gets. A branch alone: as for a task, only what is of it.
   const takes = (c: Ran): 'yes' | 'no' | 'doubt' => {
