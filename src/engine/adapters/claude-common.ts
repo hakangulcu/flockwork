@@ -166,6 +166,7 @@ export interface PrepareForkOptions {
   srcConfigRoot: string;
   dstConfigRoot: string;
   sessionId: string;
+  sourcePath?: string | null; // the original, where it is known: a copy of it can lie on the same account
   srcCwd?: string;
   dstCwd?: string;
 }
@@ -196,7 +197,8 @@ function copySession(from: string, to: string): void {
 // Stages a Claude session's .jsonl for --resume <id> --fork-session in another account or folder.
 // Never overwrites an existing file and never modifies the source.
 export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
-  const found = findTranscript(options.srcConfigRoot, options.sessionId, options.srcCwd);
+  const known = options.sourcePath && existsSync(options.sourcePath) ? { file: options.sourcePath, folder: path.basename(path.dirname(options.sourcePath)) } : null;
+  const found = known ?? findTranscript(options.srcConfigRoot, options.sessionId, options.srcCwd);
   if (!found) return null;
   const matchesDst =
     !options.dstCwd ||
