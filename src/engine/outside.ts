@@ -296,6 +296,7 @@ interface WatchEntry {
   lastSign: number; // of the session file
   agentsSign: number; // of its agents: when one last wrote
   status: OutsideStatus | null;
+  asks: { sessionId: string; since: IsoTime } | null; // Gemini: the session that asks the user something in the terminal, the chat's own or that of an agent
   waits: boolean; // for the user, or for a command behind its turn or that of its agent: no silence to report
   caughtUp: boolean;
   inFlight: Promise<void> | null;
@@ -684,6 +685,7 @@ export class OutsideFollower {
       lastSign: cursor ? Math.min(now, Math.max(Date.parse(cursor.lastAt) || 0, cursor.lastActivityMs ?? 0) || now) : now,
       agentsSign: 0,
       status: null,
+      asks: null,
       waits: false,
       caughtUp: true,
       inFlight: null,
@@ -805,9 +807,21 @@ export class OutsideFollower {
       if (!entry.agy) await this.takeUpAgy(chat, entry);
       if (entry.cursor && !entry.cursor.inTurn) entry.agy?.agents.release(chat.sessionId);
       entry.agy?.agents.look();
+      entry.asks = this.agyAsks(chat, account, entry);
     }
     entry.status = (await this.deps.getAdapter(account.provider)?.outsideStatus?.(chat.sessionId).catch(() => null)) ?? null;
     if (entry.cursor && this.watched.get(chat.id) === entry && !this.deps.closing()) this.applyCardState(chat, entry, entry.cursor);
+  }
+
+  // A call without a result yet runs, or waits for the user's permission: agy's log does not say which.
+  private agyAsks({ sessionId }: Chat, account: Account, { cursor, agy }: WatchEntry): WatchEntry['asks'] {
+    const call = cursor?.inTurn ? cursor.geminiCalls?.[0] : undefined;
+    const open = [
+      ...(call ? [{ sessionId: sessionId!, since: call.since }] : []),
+      ...(agy?.agents.unanswered ?? []).map((a) => ({ sessionId: a.id, since: new Date(a.at).toISOString() })),
+    ];
+    const waiting = open.length ? this.deps.getAdapter('gemini')?.waitForUser?.(account, open.map((o) => o.sessionId)) : undefined;
+    return open.find((o) => waiting?.has(o.sessionId)) ?? null;
   }
 
   // Brings the transcript up to the end of the session file. False: not now.
@@ -1123,7 +1137,7 @@ export class OutsideFollower {
     // Of an agent that was killed, failed or ended without a word, the chat gets no message: what became of it stands with the agents.
     const tasks = (cursor.tasks ?? []).filter((t) => !entry.agy?.agents.over(t.id));
     const behind = tasks.at(-1);
-    const asks = cursor.inTurn && [...(cursor.claudeCalls ?? []), ...(cursor.geminiCalls ?? []), ...(cursor.codexCalls ?? [])].find((c) => ASKS.includes(c.name));
+    const asks = (cursor.inTurn && [...(cursor.claudeCalls ?? []), ...(cursor.geminiCalls ?? []), ...(cursor.codexCalls ?? [])].find((c) => ASKS.includes(c.name))) || entry.asks;
     entry.waits = false;
     let step: Chat['step'] = null;
     if (says === 'waiting' || (asks && says !== 'idle')) {
