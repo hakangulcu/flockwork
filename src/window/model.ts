@@ -172,7 +172,10 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
-const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
+export const CUT_OFF = 'Cut off when the app quit';
+const CUT_OFF_SAYS = `${CUT_OFF}: your last message may not have been handled`;
+// Whether the quit of the app cut off its last turn, and he has not opened it since. lines: the newest ones of its transcript.
+export const isCutOff = (c: Pick<Chat, 'state'>, lines: readonly TranscriptEvent[] = []): boolean => c.state === 'finished_unread' && cutByQuit(lines);
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
@@ -752,8 +755,8 @@ export class Model {
     if (this.offline) return false;
     return awaitsAnswer(c) || !!c.screenWaits || restsOnYou(c) || this.cutOff(c) || (c.state === 'account_limit' && !this.limitEnds(c));
   }
-  private cutOff(c: Chat): boolean {
-    return c.state === 'finished_unread' && cutByQuit(this.transcripts[c.id] ?? []);
+  cutOff(c: Chat): boolean {
+    return isCutOff(c, this.transcripts[c.id]);
   }
   // In Night mode the app goes on with what a limit cut or holds in this chat, on its own account (engine/limits.ts, goesOn).
   goesOnAtNight(c: Chat): boolean {
@@ -942,7 +945,7 @@ export class Model {
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
-        if (this.cutOff(c)) return CUT_OFF;
+        if (this.cutOff(c)) return CUT_OFF_SAYS;
         const note = interruptedBy(items);
         if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Done: ' + preview(lastSaid.text) : 'Done';
@@ -965,7 +968,7 @@ export class Model {
       }
       if (it.type === 'tool_result') results.add(it.callId);
       if (it.type === 'tool_call' && it.subagentOf) continue; // its agent's line says it
-      if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF : 'Stopped';
+      if (it.type === 'tool_call' && ended && !results.has(it.callId)) return quit ? CUT_OFF_SAYS : 'Stopped';
       // Its result is in and nothing came since: it thinks, whatever tool came last, or the turn ended there.
       if (it.type === 'tool_call' && results.has(it.callId)) return c.state === 'working' ? (stepText(c) ?? 'Thinking') : 'Done';
       if (it.type === 'tool_call') return describeTool(it.name, it.input);

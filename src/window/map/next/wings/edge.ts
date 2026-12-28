@@ -5,7 +5,7 @@ import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
-import { askers, plural } from './world';
+import { askers, plural, wantHim } from './world';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
 // the band ends, the first word, the last middle, where a card is closed.
@@ -121,29 +121,34 @@ export const isWhole = (m: Model, c: Chat): boolean => {
   return c.inside > 0.5 && x1 - x0 > 2 * half(m) - 1 && y1 - y0 > c.h! - 1;
 };
 
-// Those beyond that edge who ask him, who waits longest first. While the map shows who heard a sentence nobody is counted as asking.
+// Those beyond that edge who wait for him, in the order of askers. While the map shows who heard a sentence nobody is counted.
 export const askingAt = (m: Model, edge: Edge): Chat[] => (m.heard ? [] : askers(m).filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
 export interface Outside {
   edge: Edge;
   n: number;
   asks: number;
+  cut?: true | undefined;
 }
-// The chats that lie outside the window, in one word for each direction. asks: how many of them ask him.
+// The chats that lie outside the window, in one word for each direction. asks: how many of them wait for him;
+// cut: one of these was cut off, and asks nothing.
 export function outside(m: Model): Outside[] {
   const out = new Map<Edge, number>([['above', 0], ['below', 0], ['left', 0], ['right', 0]]); // always in this order: a word stands where it stood before a press
   // One of another project that talks with two chats here has two cards: it is outside when both are.
   const far = (m.byName ? [] : m.far).filter((f) => !m.heard || m.heard.chats.has(f.id)).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
   const all = [...m.chats.filter((c) => c.vis > 0.5 && (!m.heard || m.heard.chats.has(c.id))).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
-  return [...out].filter(([, n]) => n).map(([edge, n]) => ({ edge, n, asks: askingAt(m, edge).length }));
+  return [...out].filter(([, n]) => n).map(([edge, n]) => {
+    const asks = askingAt(m, edge);
+    return { edge, n, asks: asks.length, cut: asks.some((c) => c.cut) || undefined };
+  });
 }
-// What the tools say of them. yellow: who asks him; whole: what a screen reader hears. isNarrow: beside an open side little is free, and
+// What the tools say of them. yellow: who waits for him; whole: what a screen reader hears. isNarrow: beside an open side little is free, and
 // the tools have to stay in two rows: no "chats", and when somebody asks in more than one direction, there only who asks.
 export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boolean): { edge: Edge; words: string; yellow: string; whole: string }[] {
   const several = all.filter((o) => o.asks).length > 1;
-  return all.map(({ edge, n, asks }) => {
+  return all.map(({ edge, n, asks, cut }) => {
     const where = edge === 'left' || edge === 'right' ? `to the ${edge}` : edge;
-    const [count, yellow] = [isHeard ? `${n} of them` : plural(n, 'chat'), asks ? `${asks} ${asks === 1 ? 'asks' : 'ask'} you` : ''];
+    const [count, yellow] = [isHeard ? `${n} of them` : plural(n, 'chat'), asks ? `${asks} ${wantHim(asks, !!cut)}` : ''];
     const comma = yellow && ', ';
     const whole = `${count} ${where}${comma}${yellow}`;
     if (isNarrow && several && asks) return { edge, words: '', yellow: `${yellow} ${where}`, whole };

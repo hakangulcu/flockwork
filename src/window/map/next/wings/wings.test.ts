@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
+import { APP_QUIT } from '../../../../shared/cuts';
 import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { withBothDay } from '../../../demo/both-day';
@@ -13,7 +14,7 @@ import { Model as ChatModel } from '../../../model';
 import { arrangedOf } from '../hands/arranged';
 import { onMapOf, type OnMap } from '../../../heard';
 import { canName, spread } from './calm';
-import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
+import { BUNCH, carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
@@ -21,14 +22,14 @@ import { canAnswer, closes, isClear, outside, rests, seat, wordsOf } from './edg
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
-import { hasDot, nameOf } from './names';
+import { hasDot, nameOf, wordOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { AGAIN, asLeft, buttonsOn, clock, isBusy, isPast, joinedTo, latest, short, stateOf, sync, topOf } from './world';
+import { AGAIN, asLeft, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -1918,6 +1919,40 @@ it('only where height is missing one question stands open, that of who waits lon
   sync(m, { app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n19' ? { ...c, state: 'working' } : c)) }, transcripts: { ...day.transcripts, n19: [] }, project: 'shop' }, NOW + 1000);
   layout(m);
   expect(folded(m)).toEqual(['n2']);
+});
+
+it('a chat that the quit of the app cut off waits for him as one that asks does, in its own words and after all who ask', () => {
+  const quit = (day: Day, ...ids: Id[]): Day => {
+    const lines = (id: Id) => [{ chatId: id, seq: 1, at: new Date(NOW - 90 * 60_000).toISOString(), item: { type: 'note' as const, text: APP_QUIT } }];
+    const chats = day.app.chats.map((c) => (ids.includes(c.id) ? { ...c, state: 'finished_unread' as const, step: null, lastTurnAt: new Date(NOW - 90 * 60_000).toISOString() } : c));
+    return { ...day, app: { ...day.app, chats }, transcripts: { ...day.transcripts, ...Object.fromEntries(ids.map((id) => [id, lines(id)])) } };
+  };
+  const of = (m: Model, id: Id) => m.byId.get(id) as Chat;
+  const heads = (m: Model) => topOf(m).asks?.text;
+  // Alone. For days nobody may open it: the map is still put in order again.
+  const alone = crowded(quit(crowd(25, {}), 'n2'), 1440, 900);
+  expect([stateOf(alone, of(alone, 'n2')), heads(alone), topOf(alone).rest, isBusy(alone)]).toEqual([{ k: 'asks', text: 'Cut off' }, 'Work on part 3 waits for you', false, false]);
+  expect([wordOf(of(alone, 'n2')), of(alone, 'n2').folded]).toEqual([['cut off', 'waits'], false]);
+  // Beside one that asks since later, that one comes first and is the open one.
+  const day = quit(crowd(25, { n19: 3 }), 'n2');
+  const both = crowded(day, 1440, 900);
+  expect([topOf(both).asks, of(both, 'n19').folded, of(both, 'n2').folded]).toEqual([{ id: 'n19', text: '2 chats wait for you' }, false, true]);
+  const failed = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n19' ? { ...c, state: 'crashed' as const } : c)) } }, 1440, 900);
+  expect(failed.first).toBe('n2');
+  // At the edge of the map, and beside the name of a group.
+  const group = (chats: Id[]) => {
+    const all = (d: Day) => ({ app: d.app, transcripts: d.transcripts, project: 'shop', arranged: { places: new Map(), joins: new Set(chats), groups: [{ id: 'g', name: 'G', chats }] } });
+    sync(both, all(day), NOW);
+    layout(both);
+    return howMany(both, both.bunches[0]!);
+  };
+  expect([group(['n2', 'n19']), group(['n2', 'n0']), group(['n19', 'n0'])]).toEqual(['2 chats, 2 wait for you', '2 chats, 1 waits for you', '2 chats, 1 asks you']);
+  const low = crowded(quit(crowd(60, { n1: 3 }), 'n45'), 1440, 900);
+  const below = () => wordsOf(outside(low), false, false).find((o) => o.edge === 'below')!.yellow;
+  expect(below()).toBe('1 waits for you');
+  // Its lines come after the chat itself: with them it counts.
+  const [was, now] = [{ ...day, transcripts: {}, project: 'shop' }, { ...day, project: 'shop' }];
+  expect(sameHere(was, now)).toBe(false);
 });
 
 it('no question can be answered under a band, half outside, or under the open side', () => {

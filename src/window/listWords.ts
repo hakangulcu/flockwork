@@ -5,7 +5,7 @@ import { SILENT, silentFor, usedUp } from '../shared/says';
 import { usedUpUntil } from './accountWords';
 import { isSilent } from './counts';
 import { cap, lasted } from './map/next/wings/world';
-import { clock, SIGNS, type Model, type Shape, type Sign } from './model';
+import { clock, CUT_OFF, SIGNS, type Model, type Shape, type Sign } from './model';
 import { chatsText, signTogether } from './taskFold';
 
 export interface ListWords {
@@ -13,7 +13,7 @@ export interface ListWords {
   word: string; // beside the sign; '' where that says it alone: at work and finished
   full: string; // for the tooltip and a screen reader
   short: string; // the word also where the list shows none
-  still: boolean; // silent or used up: white, as yellow is only for who asks and red for what failed
+  still: boolean; // silent or used up: white, as yellow is only for who waits for him and red for what failed
 }
 
 const RING: Shape = 'new';
@@ -24,6 +24,7 @@ export function listWords(model: Model, c: Chat): ListWords {
   const says = (sign: Shape, short: string, full = short, still = false): ListWords => ({ sign, word: short, full, short, still });
   if (!model.offline) {
     if (asksHim(c)) return says('waiting', 'Asks you');
+    if (model.cutOff(c)) return says('waiting', 'Cut off', CUT_OFF);
     if (c.state === 'account_limit') {
       const until = c.limitResetsAt && !c.limitGuess && Date.parse(c.limitResetsAt) > model.now ? c.limitResetsAt : null;
       return says(RING, cap(usedUp('')), cap(usedUpUntil(until, model.now)), true);
@@ -57,7 +58,8 @@ export function taskWords(model: Model, chats: readonly Chat[]): Pick<ListWords,
   const failed = all.find((x) => x.sign === 'crashed');
   const rest = signTogether(model, chats);
   const one = chats.find((c) => model.dot(c) === rest);
-  const { sign, short, still } = all.find((x) => x.sign === 'waiting') ?? failed ?? all.find((x) => x.still) ?? { sign: rest, short: shortOf(one ? model.sign(one) : 'new'), still: false };
+  const waits = all.filter((x) => x.sign === 'waiting');
+  const { sign, short, still } = waits.find((x) => x.full !== CUT_OFF) ?? waits[0] ?? failed ?? all.find((x) => x.still) ?? { sign: rest, short: shortOf(one ? model.sign(one) : 'new'), still: false };
   return { sign, short, still, needCount: chats.filter((c) => model.needsYou(c)).length, failed: !!failed };
 }
 

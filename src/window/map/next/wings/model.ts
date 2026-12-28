@@ -145,8 +145,9 @@ export interface Chat {
   ends: { at: number; text: string }[]; // who it wrote with and the engine did not find
   says: Say[]; // the last ones, the newest last
   order: Say | null; // what he told it last
-  asks: string | null; // what it asks him
-  since: number; // when it began to ask, as far as the window knows
+  asks: string | null; // what it asks him, or that it was cut off: it waits for him
+  cut: boolean; // it asks nothing: the quit of the app cut off its turn
+  since: number; // when it began to wait, as far as the window knows
   inShort: string; // the same, or why it failed, in few words: for its card at the edge, where the buttons have no room
   folded: boolean; // its question stands there in few words and without buttons: another one waits longer, and there is no room for both
   works: boolean;

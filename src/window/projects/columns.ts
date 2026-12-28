@@ -269,7 +269,7 @@ function isOf(model: Model, c: Chat): Is {
 const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietSince: null } : c, { now: model.now, account: (id) => model.account(id).name });
 
 // The app quit in the middle of its turn: what it said then is no question to him.
-const wasCut = (model: Model, c: Chat): boolean => c.state === 'finished_unread' && !asksHim(c) && model.waitsForYou(c);
+const wasCut = (model: Model, c: Chat): boolean => !model.offline && !asksHim(c) && model.cutOff(c);
 
 // The engine closes a question in these words when nobody answered it here.
 const NO_ANSWER = ['Skipped.', 'Closed on its screen.', 'Closed: the chat waits for no answer any more.'];

@@ -98,7 +98,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   const key = `${c.id}:${over.key}`;
   if (answer !== null) return <Told>{answer}</Told>;
   return (
-    <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
+    <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${over.key === 'cut' ? 'was cut off' : SAYS[tone]}`}>
       {said && <Said old lines={1}>{said}</Said>}
       {word && <p className={word === IN_TERMINAL ? 'ov-word ov-waits' : 'ov-word'}>{word}</p>}
       {text && (

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { APP_QUIT } from '../shared/cuts';
 import type { Chat } from '../shared/protocol';
 import { DemoEngine } from './demo/engine';
 import { listWords, taskWords } from './listWords';
@@ -11,12 +12,15 @@ const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 const [ended, resets] = [ago(20), ago(-60)];
 let n = 0;
 const chat = (over: Partial<Chat>): Chat => ({ ...app.chats[0]!, id: `c${n++}`, taskId: null, state: 'idle', step: null, screenWaits: undefined, needs: undefined, openRequests: undefined, quietSince: null, found: undefined, agents: [], limitResetsAt: null, lastTurnAt: ended, ...over }) as Chat;
-const modelOf = (chats: Chat[], offline = false) => new Model({ ...app, limits: [], chats }, {}, new Set(), NOW, undefined, offline);
+const quit = { chatId: '', seq: 1, at: ended, item: { type: 'note' as const, text: APP_QUIT } };
+// Each unread one here was cut off by the quit of the app.
+const modelOf = (chats: Chat[], offline = false) => new Model({ ...app, limits: [], chats }, Object.fromEntries(chats.flatMap((c) => (c.state === 'finished_unread' ? [[c.id, [quit]]] : []))), new Set(), NOW, undefined, offline);
 
 const asks = { state: 'asked_you' } as const;
 const silent = { state: 'working', quietSince: ago(14) } as const;
 const usedUp = { state: 'account_limit', limitResetsAt: resets } as const;
 const failed = { state: 'crashed' } as const;
+const cut = { state: 'finished_unread' } as const;
 
 it.each<[string, Partial<Chat>, [sign: string, word: string, full: string, short: string, still: boolean]]>([
   ['at work', { state: 'working' }, ['working', '', 'At work', 'At work', false]],
@@ -24,6 +28,7 @@ it.each<[string, Partial<Chat>, [sign: string, word: string, full: string, short
   ['finished', {}, ['done', '', 'Finished 11:40', 'Finished', false]],
   ['asks', asks, ['waiting', 'Asks you', 'Asks you', 'Asks you', false]],
   ['asks, and went silent', { ...silent, ...asks }, ['waiting', 'Asks you', 'Asks you', 'Asks you', false]],
+  ['cut off by a quit', cut, ['waiting', 'Cut off', 'Cut off when the app quit', 'Cut off', false]],
   ['silent', silent, ['new', 'Silent', 'Silent for 14 min', 'Silent', true]],
   ['a limit with a known end', usedUp, ['new', 'Used up', 'Used up until 13:00', 'Used up', true]],
   ['a limit without one', { state: 'account_limit' }, ['new', 'Used up', 'Used up', 'Used up', true]],
@@ -42,6 +47,8 @@ it('knows of no chat what it does while disconnected', () => {
 
 it.each<[string, Partial<Chat>[], [sign: string, short: string, still: boolean, failed: boolean]]>([
   ['one asks', [failed, silent, asks], ['waiting', 'Asks you', false, true]],
+  ['one asks, another was cut off', [cut, asks], ['waiting', 'Asks you', false, false]],
+  ['one was cut off', [failed, cut], ['waiting', 'Cut off', false, true]],
   ['one failed', [{ state: 'working' }, silent, failed], ['crashed', 'Failed', false, true]],
   ['one is used up', [{ state: 'working' }, usedUp], ['new', 'Used up', true, false]],
   ['one works', [{}, { state: 'working' }], ['working', 'At work', false, false]],
