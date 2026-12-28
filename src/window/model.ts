@@ -20,7 +20,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
-import { cutByQuit, cutOf } from '../shared/cuts';
+import { cutByQuit, cutOf, staysCutOff } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { NO_PLACE_OF_AGENT, changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
@@ -51,8 +51,10 @@ export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Vi
 // How a chat shows, everywhere: its dot (a colour and a shape of its own, see .ui-sign in parts.css), one word on cards and in
 // lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
 // or was stopped. problem: it ended, but not all of it went well (Model.outcome).
-export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'trust' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
+// cut: the quit of the app cut it off, and he has opened it since: nothing waits for him, and it never finished.
+export type Sign = 'cut' | 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'trust' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
 export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'paused';
+export const CUT_OFF = 'Cut off when the app quit';
 export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
@@ -69,6 +71,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   crashed: { dot: 'crashed', word: FAILED, label: FAILED },
   stopping: { dot: 'paused', word: 'Stopping', label: 'Stopping' },
   stopped: { dot: 'paused', word: 'Stopped', label: 'Stopped' },
+  cut: { dot: 'paused', word: 'Cut off', label: CUT_OFF },
 };
 
 // Nothing came from its CLI for minutes: shown like a chat that needs attention, though its master may have it in hand.
@@ -173,7 +176,6 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
-export const CUT_OFF = 'Cut off when the app quit';
 const CUT_OFF_SAYS = `${CUT_OFF}: your last message may not have been handled`;
 // Whether the quit of the app cut off its last turn, and he has not opened it since. lines: the newest ones of its transcript.
 export const isCutOff = (c: Pick<Chat, 'state'>, lines: readonly TranscriptEvent[] = []): boolean => c.state === 'finished_unread' && cutByQuit(lines);
@@ -674,6 +676,7 @@ export class Model {
       case 'crashed':
         return c.state;
       default:
+        if (staysCutOff(c)) return 'cut';
         return c.lastTurnAt || this.infoOf(c).jobs ? 'done' : 'new';
     }
   }
@@ -952,6 +955,7 @@ export class Model {
         return lastSaid?.type === 'assistant_text' ? 'Done: ' + preview(lastSaid.text) : 'Done';
       }
     }
+    if (staysCutOff(c)) return CUT_OFF_SAYS;
     if (c.state !== 'working') {
       const note = interruptedBy(items);
       if (note) return note;

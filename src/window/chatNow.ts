@@ -45,7 +45,7 @@ export function answerTo(info: Pick<ChatInfo, 'open' | 'asks'>): { requestId: st
 
 export interface Alert {
   key: 'quiet' | 'crashed' | 'limit' | 'screen' | 'cut';
-  tone: 'needs' | 'stuck';
+  tone?: 'needs' | 'stuck'; // none: nothing waits for him
   text: string;
   model?: ModelInfo; // go on with this one, beside the thing to do now
 }
@@ -80,7 +80,7 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
   }
   if (asksInTerminal(c)) out.push({ key: 'screen', tone: 'needs', text: asSettings(c.screenWaits) });
   const cut = /Cut off when the app quit[^·]*/.exec(model.infoOf(c).doing);
-  if (cut) out.push({ key: 'cut', tone: 'needs', text: ended(cut[0]) });
+  if (cut) out.push({ key: 'cut', ...(model.cutOff(c) ? { tone: 'needs' as const } : {}), text: ended(cut[0]) });
   return out;
 }
 
@@ -104,6 +104,8 @@ export function doingNow(model: Model, c: Chat, own = false): { word?: string; t
       const when = c.lastTurnAt && ago(c.lastTurnAt, model.now);
       return { text: `Finished${when ? (when === 'now' ? ' just now' : ` ${when} ago`) : ''}${c.state === 'finished_unread' ? ', not read yet' : ''}`, since: null };
     }
+    case 'cut': // what became of his message stands above it
+      return { text: model.word(c), since: null };
     case 'limit': // which model, where only that is used up, stands above it
       return { text: limitSays(model, c), since: null };
     default:

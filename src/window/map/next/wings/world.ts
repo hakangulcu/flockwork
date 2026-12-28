@@ -6,6 +6,7 @@ import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
+import { staysCutOff } from '../../../../shared/cuts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
@@ -122,6 +123,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };
   }
+  if (staysCutOff(c.now)) return { k: 'rests', text: 'Cut off' };
   if (c.now.state !== 'stopped') return { k: 'rests', text: c.now.lastTurnAt || c.says.length ? `Finished ${when(m, c.last)}` : 'New' };
   const at = time(c.now.stoppedAt); // only he stops a chat so
   return at === null ? { k: 'rests', text: `Stopped ${when(m, c.last)}` } : { k: 'rests', text: `Stopped by you ${when(m, at)}`, short: `Stopped ${when(m, at)}` };

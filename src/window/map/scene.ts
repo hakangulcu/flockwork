@@ -63,7 +63,7 @@ export function saysOf(model: Model, c: Chat, drawn = false): string {
 
 // Since when nothing goes on in it; null while something does.
 export function restsSince(model: Model, c: Chat): number | null {
-  if (wantOf(model, c) || !['done', 'new', 'unread', 'stopped'].includes(model.sign(c))) return null;
+  if (wantOf(model, c) || !['done', 'new', 'unread', 'stopped', 'cut'].includes(model.sign(c))) return null;
   return Math.max(...[c.lastTurnAt, c.closedAt, c.createdAt].map((at) => (at ? Date.parse(at) : 0)));
 }
 const isAtRest = (model: Model, c: Chat): boolean => model.now - (restsSince(model, c) ?? Infinity) >= QUIET_AFTER && !model.failed(c);

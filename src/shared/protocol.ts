@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 79;
+export const PROTOCOL_VERSION = 80;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -935,6 +935,7 @@ export interface ChatWords {
   // a call of one. An empty id: lines were left out, so there may be more.
   calls?: { id: Id; text?: string }[];
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
+  cutAt?: IsoTime; // the quit of the app cut its last turn, as the next start wrote down then; it got no order and ended no turn since
 }
 
 export interface TaskTime {
