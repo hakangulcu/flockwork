@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
-import { leftWords, paceWords } from './accountWords';
+import { leftWords, limitWords, paceWords } from './accountWords';
 import { warningOf } from './calm/dialogs/limits';
 import { allOf } from './calm/find/found';
 import { useWords } from './calm/settings/use';
@@ -462,6 +462,11 @@ it('no page names the next try of the app as the end of a limit, and each says w
     for (const x of [alone, night]) for (const [page, text] of Object.entries(x)) if (page !== 'line' && page !== 'search') expect(text, page).toContain(tries);
     for (const text of Object.values(night)) expect(text).not.toMatch(/another account|write to/i);
     for (const text of Object.values(not)) expect(text).not.toContain('tries again');
+    // Without a rule the app still tries what he wrote; at its own next try (limitGuess) a chat that never ran there starts nothing.
+    for (const text of [not.warns, not.brought, not.settings]) if (text) expect(text).toMatch(/tried .*every 5 minutes/);
+    expect(not.card).toContain('It does not start by itself.');
+    const c = { ...state.app!.chats[0]!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: null };
+    expect(limitWords(new Model({ ...state.app!, limits: [], chats: [c] }, {}, new Set(), NOW), c).next).toMatch(/tried every 5 minutes; a turn that was cut off waits/);
   }
   const known = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: null, limitResetsAt: soon };
   expect(searched(new Model({ ...state.app!, chats: [known] }, {}, new Set(), NOW), known)).toBe(`Claude Work is used up until ${clock(soon, NOW)}.`);

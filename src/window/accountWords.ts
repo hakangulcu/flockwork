@@ -40,6 +40,9 @@ export function modelUsedUp(model: Model, a: Account, key: string): { until: str
   return { until, says: `${modelOn(key, a.name)} is ${usedUpUntil(until, model.now)}.` };
 }
 
+// A limit whose end nobody knows, without a rule: the app tries what he wrote again (engine/limits.ts, limitOver), but no cut turn.
+const TRIED = 'is tried every 5 minutes; a turn that was cut off waits for you to write.';
+
 type Place = { projectId: Id | null; taskId?: Id | null };
 // Does this rule let a chat at its limit go on by itself?
 const alone = (rule: LimitHandoverRule | null | undefined): boolean => !!rule && rule.mode !== 'off' && rule.accounts.length > 0;
@@ -55,7 +58,8 @@ export function limitWords(model: Model, c: Chat): { says: string; next: string 
   if (c.found || c.openElsewhere) return { says, next: until ? 'It can go on then.' : 'It can go on once its account has room again.' };
   if (goesOnAlone(model, c)) return { says, next: `It goes on by itself ${until ? 'then, or sooner if another account has room' : 'as soon as an account has room'}.${tries} The app must be open then.` };
   if (model.goesOnAtNight(c)) return { says, next: `It goes on by itself ${until ? 'then' : 'as soon as its account has room'}.${tries} The app must be open then.` };
-  return { says, next: until ? 'Write to it then: it does not start by itself.' : 'It is not known when it can go on. It does not start by itself.' };
+  if (until) return { says, next: 'Write to it then: it does not start by itself.' };
+  return { says, next: `It is not known when it can go on. ${c.limitGuess ? 'It does not start by itself.' : `What you wrote to it ${TRIED}`}` }; // a guess: another chat wrote to it, and it was not refused itself
 }
 
 // An account, or a model on it, is used up and nobody has said until when: when the app tries it again. Only where a chat stands
@@ -75,12 +79,12 @@ export function nextThere(model: Model, known: boolean, at?: Place, tries?: stri
   const open = `${tries ? `${tries} ` : ''}The app must be open then.`;
   const night = !!model.app.night?.since;
   if (at && (night || goesOnAlone(model, at))) return `A chat there goes on by itself ${then}${goesOnAlone(model, at) ? ', or sooner if another account has room' : ''}. ${open}`;
-  if (at) return `A chat there does not start by itself: write to it ${then}.`;
+  if (at) return known ? 'A chat there does not start by itself: write to it then.' : 'What you write to a chat there is tried at once, and then every 5 minutes.';
   const all = [goesOnAlone(model, { projectId: null }), ...model.app.rules.flatMap((r) => (r.scope.level !== 'app' && r.handover ? [alone(r.handover)] : []))];
   if (all.every(Boolean)) return `Its chats go on by themselves ${then}, or sooner if another account has room. ${open}`;
   if (night) return `Its chats go on by themselves ${then}. ${open}`;
   if (all.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.${tries ? ` ${tries}` : ''}`;
-  return `Write to its chats ${then}: they do not start by themselves.`;
+  return known ? 'Write to its chats then: they do not start by themselves.' : `What you wrote to its chats ${TRIED}`;
 }
 
 /* ---------- how it stands ---------- */
