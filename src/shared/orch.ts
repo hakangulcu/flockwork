@@ -1,9 +1,10 @@
 // What the `flockwork` command in a terminal and the engine say to each other: one JSON object per line, over a Unix socket
-// that only the user can open. Far less than a window can do: one new chat per connection, and that chat's screen.
+// that only the user can open. Far less than a window can do: one new chat per connection, and that chat's screen. Beside it a chat may ask what
+// the user was not told of its own branches, and gets a text.
 import os from 'node:os';
 import path from 'node:path';
 
-export const ORCH_VERSION = 2; // raise it with every change here: the app may still run an older build than the command
+export const ORCH_VERSION = 3; // raise it with every change here: the app may still run an older build than the command
 // Characters of one line. A start holds at most a first message of MESSAGE_MAX; keys at most a paste of PASTE_MAX, which
 // JSON may make six times as long. What the engine keeps for each of its terminals stays small.
 export const MESSAGE_MAX = 200_000;
@@ -33,8 +34,22 @@ export interface OrchStart extends Size {
   message: string | null;
 }
 
+// From the shell of a chat that led work: what did the user not hear of its pushed branches? Which chat that is it does not say: the app finds out
+// itself, or answers nothing.
+export interface OrchUnheard {
+  type: 'unheard';
+  version: number;
+  branches: string[]; // none: all of its last work
+}
+export const BRANCHES_MAX = 50;
+export const BRANCH_MAX = 300; // letters
+// What an app says that is older than the question.
+export const NOT_UNDERSTOOD = 'The app did not understand the flockwork command.';
+export const OTHER_VERSION = "The app and the flockwork command are not of the same version. Press Restart in the app's window, or quit the app and start it again.";
+
 export type ToDoor =
   | OrchStart
+  | OrchUnheard
   | { type: 'add_project' } // yes to 'ask_project'
   | { type: 'keys'; data: string }
   | ({ type: 'size' } & Size)
@@ -45,6 +60,7 @@ export type FromDoor =
   | { type: 'ask_project'; folder: string }
   | { type: 'opened'; text: string }
   | { type: 'screen'; data: string; start?: Size; size?: Size } // as the window's 'screen' event
+  | { type: 'unheard'; text: string } // the answer, in lines; the last one too
   | { type: 'end'; ok: boolean; text: string }; // the last one
 
 export const dataDirOf = (env: NodeJS.ProcessEnv): string =>

@@ -8,6 +8,8 @@
 
 import { execFile } from 'node:child_process';
 import type { Socket } from 'node:net';
+import path from 'node:path';
+import type { Id } from '../shared/protocol.js';
 import { listProcesses, type Process } from './adapters/common.js';
 
 export type Proc = Pick<Process, 'pid' | 'ppid' | 'tty'>;
@@ -64,4 +66,39 @@ export async function callerRefusal(socket: Socket): Promise<string | null> {
   if (!callers.length) return UNKNOWN;
   const all = await listProcesses();
   return callers.map((pid) => refusalFor(pid, all, process.pid)).find((why) => why) ?? null;
+}
+
+/* ---------- `flockwork unheard`: which chat calls? ---------- */
+
+// This one a chat runs in its own shell, and it gets only what is of itself. So here the chat must be found, and nothing that the caller says counts:
+// from the process at the other end up, the first CLI is its. One that no session of a chat on the map is known to run in ends the search: a CLI
+// that a chat started is not that chat. So does the app itself, whose own shells belong to no chat. The same limits hold as above: a chat that sets
+// out to be taken for another one of the same user can write what the CLI writes of itself.
+const CLIS = new Set(['claude', 'agy', 'gemini', 'codex', 'grok']);
+
+// What is known of the CLIs that run now. Null: a session of no chat that the app shows.
+export type ChatsByProcess = ReadonlyMap<number, ReadonlySet<Id | null>>;
+
+export function chatAbove(caller: number, all: readonly Proc[], engine: number, chats: ChatsByProcess, isCli: (pid: number) => boolean): Id | null {
+  const byPid = new Map(all.map((p) => [p.pid, p]));
+  const seen = new Set<number>();
+  for (let p = byPid.get(caller); p && p.pid > 1 && p.pid !== engine && !seen.has(p.pid); p = byPid.get(p.ppid)) {
+    const its = chats.get(p.pid);
+    if (its) return its.size === 1 ? [...its][0]! : null;
+    if (isCli(p.pid)) return null;
+    seen.add(p.pid);
+  }
+  return null;
+}
+
+// The chat in whose shell this caller runs. Null: none, or nobody can tell.
+export async function callerChat(socket: Socket, chatsIn: (processes: readonly Process[]) => Promise<ChatsByProcess>): Promise<Id | null> {
+  const callers = await peersOf(socket);
+  if (!callers.length) return null;
+  const all = await listProcesses();
+  const [chats, names] = await Promise.all([chatsIn(all), run('/bin/ps', ['-A', '-o', 'pid=,comm='])]);
+  const clis = new Set(names.split('\n').flatMap((l) => ((m) => (m && CLIS.has(path.basename(m[2]!)) ? [Number(m[1])] : []))(/^\s*(\d+)\s+(.*?)\s*$/.exec(l))));
+  if (!names) return null;
+  const found = new Set(callers.map((pid) => chatAbove(pid, all, process.pid, chats, (p) => clis.has(p))));
+  return found.size === 1 ? [...found][0]! : null;
 }

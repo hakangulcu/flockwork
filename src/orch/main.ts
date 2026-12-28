@@ -1,5 +1,5 @@
 // The `flockwork` command: opens a chat in the running app and shows its CLI's screen in this terminal. It runs no CLI itself.
-// Without words it opens the app.
+// Without words it opens the app. `flockwork unheard` is for a chat: it prints what the user was not told of its work.
 import { execFile, execFileSync } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import net from 'node:net';
@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { StringDecoder } from 'node:string_decoder';
-import { IN_CHAT, ORCH_VERSION, SCREEN_LINE_MAX, dataDirOf, doorPath, lineReader, pathFits, type FromDoor, type ToDoor } from '../shared/orch.js';
-import { USAGE, readArgs, type Args } from './args.js';
+import { IN_CHAT, NOT_UNDERSTOOD, ORCH_VERSION, OTHER_VERSION, SCREEN_LINE_MAX, dataDirOf, doorPath, lineReader, pathFits, type FromDoor, type ToDoor } from '../shared/orch.js';
+import { USAGE, readArgs, readBranches, type Args } from './args.js';
 import { Keys } from './keys.js';
 import { openApp } from './open-app.js';
 import { Picture, type Size } from './picture.js';
@@ -22,6 +22,9 @@ const OPENED_FD = 3; // there it hears that the chat is open
 const COULD_MS = 1_000; // an app that hangs does not hold the user up
 const OPEN_MS = 10_000; // a chat that opens takes a moment, and must not open twice
 const CLIS = new Set(['claude', 'agy', 'codex']);
+const UNHEARD = 'unheard';
+const ANSWER_MS = 130_000; // the app answers `unheard` within two minutes
+const NO_ANSWER = 2; // the exit code when it could not
 
 const stty = (...args: string[]): string => execFileSync('/bin/stty', args, { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
 const ownSize = (): Size => ({ cols: stdout.columns || 80, rows: stdout.rows || 24 });
@@ -207,11 +210,56 @@ function run(args: Args, instead: boolean): void {
   });
 }
 
+// A chat runs this in its own shell, so it needs no terminal and shows nothing of the app's screens. The code says whether there was an answer.
+function unheard(branches: string[]): void {
+  let over = false;
+  let connected = false;
+  let shut = false; // by a sandbox around this shell
+  const end = (text: string, ok = false): void => {
+    if (over) return;
+    over = true;
+    socket.destroy();
+    say(text, ok);
+    process.exit(ok ? 0 : NO_ANSWER);
+  };
+  const socketPath = doorPath(dataDirOf(process.env));
+  const socket = net.connect(pathFits(socketPath) ? socketPath : '/nonexistent');
+  socket.on('connect', () => {
+    connected = true;
+    socket.write(`${JSON.stringify({ type: 'unheard', version: ORCH_VERSION, branches } satisfies ToDoor)}\n`);
+  });
+  socket.on('error', (err: NodeJS.ErrnoException) => (shut = ['EPERM', 'EACCES'].includes(err.code ?? ''))); // 'close' follows
+  socket.on('close', () =>
+    end(connected ? 'Flockwork closed before it answered.' : shut ? 'This shell may not reach Flockwork, as in a sandbox. Run the command outside it.' : 'Flockwork is not open, so it can say nothing of these branches.'),
+  );
+  setTimeout(() => end('Flockwork did not answer in time.'), ANSWER_MS);
+  const decoder = new StringDecoder('utf8');
+  const read = lineReader((line) => {
+    const m = JSON.parse(line) as FromDoor;
+    if (m.type === 'unheard') end(m.text.split('\n').map(plain).join('\n'), true);
+    else if (m.type === 'end') end(m.text === NOT_UNDERSTOOD ? OTHER_VERSION : m.text.split('\n').map(plain).join('\n'));
+  }, () => SCREEN_LINE_MAX);
+  socket.on('data', (chunk) => {
+    try {
+      if (!over && !read(decoder.write(chunk))) throw new Error();
+    } catch {
+      end('The app sent something flockwork does not understand.');
+    }
+  });
+}
+
 try {
   const words = process.argv.slice(2);
+  const asks = words[0] === UNHEARD;
+  if (asks) process.exitCode = NO_ANSWER; // when what follows throws
+  const branches = asks ? readBranches(words.slice(1)) : null;
   const instead = words[0] === CHECKED;
-  const args = words.length ? readArgs(instead ? words.slice(1) : words) : null;
-  if (words.length && !args) say(USAGE, !instead);
+  const args = words.length && !asks ? readArgs(instead ? words.slice(1) : words) : null;
+  if (branches) unheard(branches);
+  else if (words.length && !args) {
+    say(USAGE, !instead);
+    process.exitCode = 0;
+  }
   else if (process.env[IN_CHAT]) throw new Error('flockwork does not run inside a chat of the app. Open a terminal window of your own.');
   else if (!stdin.isTTY || !stdout.isTTY) throw new Error('flockwork needs a terminal window.');
   else if (args) run(args, instead);
@@ -221,5 +269,5 @@ try {
   }
 } catch (err) {
   say(err instanceof Error ? err.message : String(err), false);
-  process.exitCode = 1;
+  process.exitCode ||= 1;
 }
