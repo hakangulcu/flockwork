@@ -30,7 +30,7 @@ Home, All projects, the map of a project and what opens at the right are new, an
 
 | Earlier | Now |
 |---|---|
-| The list at the left | The button at the left of the top bar shows and hides it, on every page; also **…**, List of chats, or `⌘F`. It lies over the page |
+| The list at the left | The button at the left of the top bar shows and hides it, on every page; also **…**, List of chats, or `⌘F`. It lies over the page. A press on an account at its end leaves only the chats of that account, with the tasks and projects that hold one; the first heading of the list says which account it is, and **Show all** beside it, or a second press on the account, brings back the rest. The accounts stay in their place meanwhile, and **New chat** offers the chosen one first |
 | The panel of a chat, full size | The side; the arrows at its top right open it over the whole window |
 | The panel of a task | The side; from the list, from the search, from All projects |
 | Messages of all chats | **Messages** in the bottom line, as before |
@@ -72,7 +72,7 @@ Nothing moves under the pointer. While it is on a column of Home, or the keyboar
 
 A click opens the chat or task on the map of its project; `Esc` closes what you opened last, and then brings you back. **What happened**, on each line, sums up the task and shows everything that was done for it.
 
-**The tabs** at the top are **Home**, **All projects** and one for each project, green while a chat works there, with the number of chats that need you. A tick is only where nothing needs you and nothing ended with a problem. Drag a project to where you want it (or go to its tab with the arrow keys and press `Option+←` or `Option+→`); the order stays. When there are more than fit, they scroll, and the arrow at their end lists all. A right click has **Project settings**, and **+** adds a project. **New chat** and **New task** start in the project whose tab is chosen; on Home and in **All projects** you choose it first. **⋯** has the rest: search, **Import chats**, **History** and **Settings**.
+**The tabs** at the top are **Home**, **All projects** and one for each project, green while a chat works there, with the number of chats that need you. A tick is only where nothing needs you, nothing ended with a problem and nobody is silent or at its limit; an empty circle says that a chat there is at its limit, or has given no sign for long and you have looked at it. Drag a project to where you want it (or go to its tab with the arrow keys and press `Option+←` or `Option+→`); the order stays. When there are more than fit, they scroll, and the arrow at their end lists all. A right click has **Project settings**, and **+** adds a project. **New chat** and **New task** start in the project whose tab is chosen; on Home and in **All projects** you choose it first. **⋯** has the rest: search, **Import chats**, **History** and **Settings**.
 
 **All projects** has an area for each project, with a small card for each of its tasks and of its chats outside tasks: its state and the accounts in it. What needs you comes first in each and has a yellow edge; quiet chats are only counted. Where not all fits, the cards get smaller and some are under **n more**, so that you see what needs you without scrolling. A click goes to the task or chat on its map.
 

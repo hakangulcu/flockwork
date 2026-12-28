@@ -76,6 +76,8 @@ function whoseOf(model: Model, p: Piece, who: Chat | undefined): string[] {
   return [`${who.isCoder ? 'Implementer' : nameOf(who)}: ${saysWho(model, who)}`, `Also here: ${[...shown, ...(others.length > 3 ? [`${others.length - 3} more`] : [])].join('; ')}`];
 }
 
+const readyWord = ({ ready }: Piece): string => (ready ? `Ready to ${ready.push ? 'push' : 'merge'}` : '');
+
 // When he gave it. One that no word of his began: when its first chat came. What a chat says moves nothing.
 function beganAt(model: Model, p: Piece): number {
   const chats = p.chats.flatMap((id) => model.chat(id) ?? []);
@@ -115,7 +117,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     const only = p.is === 'limit' && before.chat(p.chatId)?.limitModel; // another model has room there
     const word = p.is === 'limit' ? (only ? ofWhom(modelLimitLabel(only), AT_LIMIT) : AT_LIMIT) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
-    return row(p, { key: p.key, is: 'works', word, time, asks: word ? p.chatId : undefined, thing: p.pair ?? { kind: 'chat', id: p.chatId }, more: word ? [p.says] : [], says: [(word || 'At work').toLowerCase(), time] });
+    const ready = readyWord(p); // his to do, so it goes before what one chat of it waits for
+    return row(p, { key: p.key, is: 'works', word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: p.ready ? { kind: 'task', id: p.ready.taskId } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
   };
 
   const rows: Small['rows'] = { waits: [], done: [], work: [], seen: [] };
@@ -135,7 +138,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
       const bad = shown.is === 'failed' ? FAILED : shown.is === 'stopped' ? 'Stopped' : '';
-      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
+      const left = p.ready ? readyWord(p) : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({

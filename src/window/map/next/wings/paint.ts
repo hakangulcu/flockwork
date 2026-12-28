@@ -508,8 +508,21 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.lineWidth = asks || m.picked.has(c.id) ? 1.6 : 1;
     const heard = m.heard?.chats.get(c.id)?.heard;
     if (heard && !asks) edgeOf(heard);
+    const says = asks || t.st.k === 'failed' || m.picked.has(c.id) || heard;
+    const bright = c.vis * c.inside; // where he is he sees also on a card that stepped back
+    if (isOn(c.id) && !says) g.globalAlpha = bright;
     g.stroke();
     g.setLineDash([]);
+    // Its edge says something else already: that he is on it, or has it open, stands around it.
+    if (isOn(c.id) && says) {
+      g.globalAlpha = bright;
+      const out = 4 / k;
+      g.strokeStyle = vendor(c);
+      g.lineWidth = 1.6;
+      box(cx - out, cy - out, cx1 - cx + 2 * out, cy1 - cy + 2 * out, r + out);
+      g.stroke();
+    }
+    g.globalAlpha = alpha;
     if (gone) hit(c.id, x, y, 2 * H, h);
     else hit(c.id, cx, cy, cx1 - cx, cy1 - cy);
     // The words of one that stepped back stay as strong as they are today in such a case: 4.5:1.
