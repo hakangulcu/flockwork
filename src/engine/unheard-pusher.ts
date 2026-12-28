@@ -30,7 +30,7 @@ const forms = (folder: string): string[] => [folder, folder.replace(/^\/private/
 // The branch in whose folder it says that it runs: one folder can lie in another.
 const folderIn = (text: string, folders: ReadonlyMap<string, string>): string | undefined =>
   [...folders].filter(([, f]) => forms(f).some((x) => new RegExp(`${x.replace(/[^\w/-]/g, '\\$&')}(?![\\w.-])`).test(text))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
-const branchAt = (cwd: string, folders: ReadonlyMap<string, string>): string | undefined => [...folders].filter(([, f]) => forms(f).some((x) => inside(cwd, x))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
+export const branchAt = (cwd: string, folders: ReadonlyMap<string, string>): string | undefined => [...folders].filter(([, f]) => forms(f).some((x) => inside(cwd, x))).sort(([, a], [, b]) => b.length - a.length)[0]?.[0];
 
 // 4: it names the branch to git, or git named it. 3: it names it. 2: it runs in its folder. 1: it says nothing of a branch. 0: it was another one.
 function fitOf(command: string, printed: string, head: Head, { heads, folders }: Around): number {

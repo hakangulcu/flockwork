@@ -23,7 +23,7 @@ import { readChange } from './unheard-change.js';
 import { type DoneMaterial, partsOf, ranOf, ROOM, sameDone } from './unheard-done.js';
 import { type BranchWork, type Named, type Pusher, type Whole, workOf } from './unheard-lead.js';
 import { baseOfHead, beforeMerge, begunAt, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, pushedAt } from './unheard-pushed.js';
-import { type Around, mayHaveWritten, pusherOf } from './unheard-pusher.js';
+import { type Around, branchAt, mayHaveWritten, pusherOf } from './unheard-pusher.js';
 import { DONE_SYSTEM, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after a chat came to rest
@@ -249,8 +249,10 @@ export class BranchLooks {
     if (until() > now) return waits(until());
     const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
     if (apart.length) {
+      const here = await around();
+      const near = apart.filter((c) => c.projectId === project.id || branchAt(c.cwd, here.folders) !== undefined);
       const from = Math.max(at - KEPT.ms, (await begunAt(project, base, head.commit)) - DAY_MS);
-      if (await mayHaveWritten(apart, head, from, at + 1_999, await around())) return no("a chat that the leading chat's account may not see may have written on the branch");
+      if (await mayHaveWritten(near, head, from, at + 1_999, here)) return no("a chat that the leading chat's account may not see may have written on the branch");
     }
     return this.look(project, head, base, by, lead, w, work, () => !this.held(lead) && until() <= deps.now());
   }
