@@ -109,6 +109,20 @@ export class GeminiAgents {
     return [...this.children.values()].some((c) => c.parent === session && c.held && (c.working ? !this.silent(c) : !c.read && Date.now() - c.endedAt < REPORT_MS));
   }
 
+  // Has the agent with this session ended, so that nobody waits for it? One that told its parent something has not until the
+  // log of that one shows it.
+  over(id: string): boolean {
+    const child = this.children.get(id);
+    if (!child) return this.since > 0 && this.wroteAt(id) < this.since;
+    return !child.working && (child.answer === null || Date.now() - child.endedAt >= REPORT_MS);
+  }
+
+  // Does it, or one that it waits for, wait for a command in the background? Then it writes nothing, and that is no bad sign.
+  waits(id: string): boolean {
+    const child = this.children.get(id);
+    return !!child?.working && !this.silent(child) && (child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === id && this.waits(c.id)));
+  }
+
   // The session got this message: is it from an agent it started?
   told(session: string, message: string): boolean {
     const canceled = / sender=system .*content=Subagent "([\w-]+)" has been explicitly canceled/.exec(message)?.[1];

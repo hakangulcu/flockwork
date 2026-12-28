@@ -295,7 +295,7 @@ interface WatchEntry {
   lastSign: number; // of the session file
   agentsSign: number; // of its agents: when one last wrote
   status: OutsideStatus | null;
-  waits: boolean; // for the user, or for a command behind its turn: no silence to report
+  waits: boolean; // for the user, or for a command behind its turn or that of its agent: no silence to report
   caughtUp: boolean;
   inFlight: Promise<void> | null;
   next: Promise<void> | null; // the read after it
@@ -1111,7 +1111,9 @@ export class OutsideFollower {
     const rests = now - entry.lastSign >= AGREE_MS;
     const says = status && (older <= 0 || (rests && (status.state === 'busy' || !cursor.inTurn || older < 1_000))) ? status.state : null;
     const since = status && new Date(status.at).toISOString();
-    const behind = cursor.tasks?.at(-1);
+    // Of an agent that was killed, failed or ended without a word, the chat gets no message: what became of it stands with the agents.
+    const tasks = (cursor.tasks ?? []).filter((t) => !entry.agy?.agents.over(t.id));
+    const behind = tasks.at(-1);
     const asks = cursor.inTurn && [...(cursor.claudeCalls ?? []), ...(cursor.geminiCalls ?? []), ...(cursor.codexCalls ?? [])].find((c) => ASKS.includes(c.name));
     entry.waits = false;
     let step: Chat['step'] = null;
@@ -1124,7 +1126,8 @@ export class OutsideFollower {
     } else if (says !== 'idle' && (cursor.inTurn || says === 'busy')) {
       step = (cursor.inTurn && cursor.step) || { text: 'Thinking', since: cursor.inTurn ? cursor.lastAt : since! };
     } else if (says !== 'idle' && behind) {
-      entry.waits = true;
+      // A command (<session>/task-<n>) says nothing until its end; an agent writes, unless it waits for a command itself.
+      entry.waits = tasks.some((t) => t.id.includes('/') || entry.agy?.agents.waits(t.id));
       step = { text: behind.text, since: behind.since };
     }
     if (step && step === cursor.step && cursor.codexCalls?.some((c) => !c.behind) && now - Date.parse(step.since) >= UNSURE_STEP_MS) step = { ...step, text: `${step.text}, or waiting for your yes in its terminal` };
