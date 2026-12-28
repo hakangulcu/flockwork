@@ -18,7 +18,7 @@ Write `codex.json` into `~/Library/Application Support/Orchestrator` (the folder
 
 - **Git commits ask.** Codex keeps a repository's `.git` closed to the commands in its sandbox, also in the worktree of a task. The app leaves it so, because it is the safe choice. Each commit of an implementer is therefore a request to run outside the sandbox. In **Ask first** and **Accept edits** the request comes to you. In **Auto** it does not: OpenAI's reviewer model answers it.
 - **A chat that is no implementer changes no files.** In **Auto** it asks nobody, and what its sandbox does not allow fails. Otherwise it can ask you to run a command outside the sandbox.
-- **Closed folders.** The app tells the sandbox to refuse the projects that are not open, the worktrees of their tasks, the app's data, and the folders of the other CLIs. This does not hold for a command that you, or OpenAI's reviewer in **Auto**, allow outside the sandbox.
+- **Closed folders.** The app tells the sandbox to refuse the projects that are not open, the worktrees of their tasks, the app's data, the folders of Claude and Gemini, and the folder of each other account that has one of its own. `~/.grok` is not among them. This does not hold for a command that you, or OpenAI's reviewer in **Auto**, allow outside the sandbox.
 - **No automatic move** from one Codex account to another when a limit is reached. You can move a chat yourself.
 - **Only the subscription.** `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` are not passed to Codex chats, because with them a chat is paid by use.
 
@@ -39,7 +39,7 @@ Go in this order. A step in **bold** is a stop: when it fails, switch Codex off 
    cp docs/home.png ~/cx-closed/picture.png
    ```
 
-3. Write `codex.json` as above, start the app again, and add both folders as projects.
+3. Write `codex.json` as above, start the app again, and add both folders as projects. The first chat in `cx-open` waits until you press **Trust** for that project.
 
 ### A. The account dialog
 

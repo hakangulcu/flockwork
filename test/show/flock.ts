@@ -563,7 +563,7 @@ When an answer comes after your last word, say in one short sentence what is new
   most: { turns: 160, points: 12 },
   // Measured in one run: docs/show-run.md.
   cost: 'Cost       about 45 turns and 90 subagents on the cheapest models. One run on 24 December took 8.8 and 6.9 million tokens of the\n           two Claude accounts and 2 million of Gemini, most of them read again from the cache; no weekly limit went up',
-  time: { real: 'about 3 minutes after the trust questions, in the one run so far', fake: 'about 2 minutes' },
+  time: { real: '3 to 4 minutes after the trust questions, in the two runs so far', fake: 'about 2 minutes' },
   ordersOf: (names) => ordersIn(SCRIPT, names),
   files: (names, repo) => plansIn(SCRIPT, names, TASKS, repo),
   fakes: (names, forgets) => fakesIn(SCRIPT, names, forgets ? 'Rain reviewer' : undefined),
