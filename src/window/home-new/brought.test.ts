@@ -15,7 +15,8 @@ import { mergeAsks } from '../home';
 import { countOf } from '../counts';
 import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
 
-vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
+const git = vi.hoisted(() => ({ says: new Map() })); // where the branches of tasks stand
+vi.mock('../state/merges', () => ({ useMerges: () => git.says }));
 
 const NOW = new Date(2026, 11, 17, 15, 0).getTime();
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -173,6 +174,9 @@ describe('several chats in one', () => {
     expect(answered(p, { text: 'Allow', at: at + 1 })).toMatchObject({ text: 'Allow' });
     expect(answered(p, { text: 'Allow', at: at - 1 })).toBeNull();
     expect(answered(piece(list, 't:t-pdf'), { text: 'Allow', at: NOW })).toBeNull();
+    // It ended without new words: nothing goes on, whatever he answered.
+    expect(answered({ ...p, is: 'rests' }, { text: 'Deny', at: at + 1 })).toBeNull();
+    expect(answered({ ...p, is: 'rests' }, { text: '', at: at + 1, restart: true })).toMatchObject({ restart: true });
   });
 });
 
@@ -289,6 +293,32 @@ it('marks the card of a chat that failed, not of one that is only silent, also o
   expect(['h-slow', 'h-photos', 'h-returns'].map(lineOf)).toEqual(['failed', 'silent', 'waits']);
   const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, ['h-slow crashed']);
   expect(piece(piecesOf(seen), 'h-slow')).toMatchObject({ is: 'rests', failed: true });
+});
+
+it('a task that is ready to merge says so, also while another chat of it is at its limit', () => {
+  const { s: held, since } = day('held');
+  const s = change(change(held, 'h-code', { state: 'idle', lastTurnAt: ago(21) }), 'h-reader', { state: 'account_limit', limitResetsAt: null });
+  git.says = new Map(mergeAsks(modelOf(s)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
+  const html = drawn(s, since);
+  git.says = new Map();
+  expect(/<li[^>]*data-item="work:t:t-voucher"[^]*?<\/li>/.exec(html)![0]).toMatch(/at its limit[^]*Ready to merge: review it/);
+});
+
+it('beside who is at a limit stands no time: that of its last words reads as how long it is there', () => {
+  const { s, since } = day('held');
+  const timed = (x: ClientState) => /<(li|article)[^>]*data-item="(work:)?t:t-voucher"[^]*?<\/\1>/.exec(drawn(x, since))![0].includes('<time');
+  expect([timed(s), timed(change(s, 'h-code', { state: 'working', limitResetsAt: null }))]).toEqual([false, true]);
+});
+
+it('offers to set up the accounts below what came out, also with cards on the page, until that is done or put off', () => {
+  const { s, since } = day('asks');
+  const setUp = (completedAt: string | null, more = {}) => {
+    const html = drawn({ ...s, app: { ...s.app!, setup: { ...s.app!.setup!, completedAt } } }, since, more);
+    expect(html).toContain('<article');
+    return /<section class="hn-right".*?<\/section>/.exec(html)![0].endsWith('>Set up accounts</button></p></section>');
+  };
+  expect([setUp(null), setUp(ago(1))]).toEqual([true, false]);
+  expect(setUp(null, { noAccount: 'No account is signed in.' })).toBe(false); // the headline leads him to Settings first
 });
 
 it('who is at its limit, or silent and he knows it, has no card and is not at work: each stands under its own head, with until or since when', () => {

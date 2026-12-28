@@ -867,7 +867,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   // The New chat dialog, with what is already known filled in; without a project, first the one that makes one. While no account can
   // run a chat it goes to what helps: the first steps on Home, or the accounts.
-  const openNew = (fields: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
+  const openNew = (known: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
+    // On the account whose chats alone the list shows, or the new one would not be in it.
+    const fields = { ...(NEXT && only && listIs === 'shown' && { account: only }), ...known };
     const step = model ? beforeNewChat(model) : 'chat';
     if (step === 'install' || step === 'signin') {
       if (NEXT && isNew(model!)) go('home');

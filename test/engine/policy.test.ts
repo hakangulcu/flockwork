@@ -112,6 +112,19 @@ describe('the file', () => {
   });
 });
 
+it('the log says that the rules fail, and none of the words in the file or in an error', async () => {
+  const logged: string[] = [];
+  const { projectId } = await begin({}, { log: (line) => logged.push(line) });
+  await open(projectId, { name: 'Zebra', permissionMode: 'auto', firstMessage: 'hi' });
+  await h.waitFor(() => h.turns[0]?.result != null, 'its turn');
+  h.proc('Zebra').setPermissionMode = () => Promise.reject(new Error('"Zebra" did not take it'));
+  await put({ permissionModes: ['manual'] });
+  await h.waitFor(() => logged.some((l) => l.startsWith('holding a chat to')), 'the failed change');
+  await put({ Zebra: true });
+  await h.waitFor(() => logged.some((l) => l.includes('no new work starts')), 'the broken file');
+  expect(logged.join('\n')).not.toContain('Zebra');
+});
+
 it('a first file that is broken takes nothing from the asks that are under way', async () => {
   await begin({ Alpha: 'Claude Work', Beta: 'Claude Personal' });
   const hold = gate();

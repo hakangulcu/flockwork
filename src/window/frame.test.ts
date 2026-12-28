@@ -11,7 +11,7 @@ import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { projectItems } from './calm/find/ThingMenus';
-import { Model } from './model';
+import { Model, troubleOf } from './model';
 import { buildPaletteItems, filterPalette } from './palette';
 import { blank } from './ruleDraft';
 import { initialState, reduce } from './state/reducer';
@@ -27,7 +27,8 @@ describe('the tabs', () => {
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];
   const nothing = () => {};
-  const bar = (at: string | null, listIs?: ListIs) => renderToStaticMarkup(createElement(TopBar, { at, projects, listIs, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing }));
+  const props = { onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onSwitches: nothing, switches: () => true, onImport: nothing, onHistory: nothing, onPalette: nothing, night: false, onNight() {}, onSettings: nothing };
+  const bar = (at: string | null, listIs?: ListIs) => renderToStaticMarkup(createElement(TopBar, { ...props, at, projects, listIs }));
   const tabs = (at: string | null) =>
     [...bar(at).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 
@@ -60,6 +61,25 @@ describe('the tabs', () => {
     expect(is({ state: 'asked_you' })).toBe('waiting');
     expect(is({ failedCommand: 'npm test' })).toBe('problem');
     expect(is({ state: 'asked_you', failedCommand: 'npm test' })).toBe('waiting');
+  });
+
+  it('say of a chat that is silent, once he has looked at it, or at its limit neither that it works nor that it is done', () => {
+    const s = day();
+    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, agents: undefined, found: null, openElsewhere: false };
+    const quiet: Chat = { ...rest, state: 'working', quietSince: '2026-12-17T11:46:00Z' };
+    const held: Chat = { ...rest, state: 'account_limit', limitResetsAt: null };
+    const tab = (c: Chat, other?: Partial<Chat>, seen = [troubleOf(quiet)!]) => {
+      const model = new Model({ ...s.app!, tasks: [], chats: [c, ...(other ? [{ ...rest, id: 'other', ...other }] : [])] }, s.transcripts, new Set(), NOW, {}, false, seen);
+      return tabsOf(model, [model.project(rest.projectId)!])[0]!;
+    };
+    expect(tab(quiet, undefined, []).is).toBe('waiting');
+    for (const [c, is, words] of [[quiet, 'silent', 'silent'], [held, 'limit', 'at its limit']] as const) {
+      expect([tab(c).is, tab(c, {}).is, tab(c, { state: 'working' }).is, tab(c, { state: 'asked_you' }).is, tab(c, { state: 'crashed' }).is], is).toEqual([is, is, 'working', 'waiting', 'waiting']);
+      const html = renderToStaticMarkup(createElement(TopBar, { ...props, at: 'home', projects: [{ ...tab(c), name: 'Shop' }] }));
+      const [, said, sign, title] = /<button[^>]*data-tab=[^>]*aria-label="([^"]*)"[^>]*><i class="([^"]*)" title="([^"]*)"/.exec(html)!;
+      expect([said, sign, title]).toEqual([`Shop, ${words}`, 'ui-sign new', `A chat here is ${words}`]);
+    }
+    expect(tab(held, { failedCommand: 'npm test' }).is).toBe('problem');
   });
 
   it('have the button of the list at the left before them: it says what a press does, or why it does nothing now', () => {
@@ -117,9 +137,9 @@ describe('the chats list', () => {
     ],
   });
   const nothing = () => {};
-  const drawn = (view: string) =>
-    renderToStaticMarkup(createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
-  const list = (view: string) => [...drawn(view).matchAll(/<(?:h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
+  const drawn = (view: string, only: string | null = null, of = model) =>
+    renderToStaticMarkup(createElement(Tree, { model: of, view, sel: null, only, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
+  const list = (view: string, only?: string, of?: Model) => [...drawn(view, only, of).matchAll(/<(?:h3><span class="on"[^>]*|h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
 
   it('has each chat where the map has it: those in the terminals of the user are not among the shared ones', () => {
     expect(list(project.id)).toEqual(['Tasks', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
@@ -136,6 +156,35 @@ describe('the chats list', () => {
     const html = drawn('all');
     expect(words(/<h3>Accounts.*?<\/h3>/.exec(html)![0])).toBe(`Accounts ${app.accounts.length}`);
     expect([...html.matchAll(/<button[^>]*data-tree-id="a:.*?<\/button>/g)].map((m) => words(m[0]))).toEqual(app.accounts.map((a) => a.name));
+  });
+
+  it('shows only the chats of the account he pressed, with the tasks and projects that hold one, and all of them again after', () => {
+    const [one, two] = app.accounts.map((a) => a.id) as [string, string];
+    const on = (id: string, accountId: string, more: Partial<Chat> = {}) => chat(id, { accountId, ...more });
+    const of = modelOf({
+      ...app,
+      projects: app.projects.slice(0, 2),
+      tasks: [task, { ...task, id: 't2' }, { ...task, id: 'offer', status: 'suggested' }, { ...task, id: 'over', status: 'done' }, { ...task, id: 'over2', status: 'done' }],
+      chats: [
+        on('lead', one, { taskId: 't1' }),
+        on('code', two, { taskId: 't1', parentId: 'lead' }),
+        on('other', one, { taskId: 't2' }),
+        on('alone', two),
+        on('asks', one, { state: 'asked_you' }),
+        on('was', two, { taskId: 'over', closedAt: '2026-12-17T10:00:00Z' }),
+        on('far', one, { projectId: app.projects[1]!.id }),
+      ],
+    });
+    expect(list(project.id, two, of)).toEqual([`${app.accounts[1]!.name} · Tasks`, 't1', 'code', 'Shared chats', 'alone', 'Done', 'over', 'Accounts']);
+    expect(list(project.id, undefined, of)).toEqual(['Tasks', 't1', 'lead', 'code', 't2', 'other', 'offer', 'Shared chats', 'alone', 'asks', 'Done', 'over', 'over2', 'Accounts']);
+    const projects = (only?: string) => [...drawn('all', only, of).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
+    expect([projects(two), projects()]).toEqual([[project.id], of.projects.map((p) => p.id)]);
+    // What each account has is said of all, whatever shows; and the press says what it does.
+    const title = (only?: string) => [one, two].map((id) => new RegExp(`data-tree-id="a:${id}"[^>]*title="([^"]*)"`).exec(drawn(project.id, only, of))![1]);
+    const [a, b] = app.accounts.map((x) => x.name);
+    expect(title()).toEqual([`Show only the chats on ${a}: 3 chats in this project`, `Show only the chats on ${b}: 2 chats in this project`]);
+    expect(title(two)).toEqual([title()[0], 'Show the chats of all accounts again']);
+    expect(list(of.projects[1]!.id, two, of)).toEqual([`${b} · No chats here`, 'Accounts']);
   });
 
   it('Cmd+K names the group of the map too, so typing "terminal" finds those', () => {
