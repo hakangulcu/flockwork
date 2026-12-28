@@ -11,7 +11,7 @@
 // - The summary (trail-summary.ts) is counted from the lines themselves, also where the tree has no room for their steps.
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
 import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
-import { exitCode, failLine, neverBegan, onlyRuns, wentOn } from './checks.js';
+import { exitCode, failLine, neverBegan, notAnswered, onlyRuns, wentOn } from './checks.js';
 import { canceledCall, cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { heldBack } from './held.js';
@@ -91,6 +91,7 @@ const RUNS_CLI = /(?:^|[\s/;&|("'])(?:claude|agy)(?:\s|$)/;
 const REFUSED = /^(?:Refused|Not sent)\b/; // the app's own words in the reply of its own tools
 const NO_START = /^Could not start: /;
 const DIED = /^The process ended with code /;
+export const NOT_ANSWERED = 'Not answered.';
 const DECIDED = /^(?:Moved from|Started (?:a )?fresh|You )/;
 const TROUBLE = /interrupted|could not|limit|\bcut\b|quit|crash|refused|stopped|no sign|ended before/i;
 const TICKET = /\[Answer to your ask, ticket ([\w-]+)\]/;
@@ -692,7 +693,7 @@ class Builder {
           by: item.from,
           state: !open ? 'done' : live ? 'working' : 'stopped',
           rows: { chatId, ranges: [[seq, seq]], ...(m ? { messageId: m.id } : {}) },
-          ...(!open || live ? {} : this.open(m) ? { notes: ['Not answered yet.'] } : { tags: ['problem'], notes: ['Not answered.'] }),
+          ...(!open || live ? {} : this.open(m) ? { notes: ['Not answered yet.'] } : { tags: ['problem'], notes: [NOT_ANSWERED] }),
         });
       }
     }
@@ -1401,7 +1402,7 @@ class Builder {
       } else {
         step.state = 'stopped';
         tag(step, 'problem');
-        note(step, 'Not answered.');
+        note(step, NOT_ANSWERED);
       }
     } else if (m.statusReason) note(step, m.statusReason);
   }
@@ -1598,16 +1599,17 @@ class Builder {
         // It did not run, or nobody saw that it did: this step tells of it, and no command and no check does.
         const never = c && (c.end ? neverBegan(c.end.text) : !live);
         if (c && (refused || (!known && never))) c.told = true;
+        const silent = !refused && !known && !!c?.end && notAnswered(c.end.text);
         const waits = !refused && !known && live && !closed && !c?.end;
         if (waits) this.asking.add(step.id);
         if (c && waits) c.told = true;
         const night = closed?.type === 'permission_closed' && closed.by === 'night'; // no word of the user
-        if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(asksFor(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
+        if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : silent ? 'unanswered' : 'unknown', text: line(asksFor(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
         this.leaf({ ...at(e), owner: c?.owner ?? step.id }, 'permission', asksFor(item.tool, item.input), {
           tags: refused ? ['decision', 'problem'] : ['decision'],
           state: refused ? 'failed' : known || night ? 'done' : waits ? 'waiting' : 'stopped',
           rows: { chatId, ranges: [[e.seq, e.seq], ...(c ? [[c.seq, c.last] as [number, number]] : [])], ...(c ? { calls: [c.callId] } : {}) },
-          ...(!known && (!live || closed || c?.end) ? { notes: [night ? 'Night mode let it go on.' : closed ? 'It was answered on its own screen, or its CLI took it back: the app does not know which.' : 'The app does not know the answer.'] } : {}),
+          ...(!known && (!live || closed || c?.end) ? { notes: [night ? 'Night mode let it go on.' : silent ? NOT_ANSWERED : closed ? 'It was answered on its own screen, or its CLI took it back: the app does not know which.' : 'The app does not know the answer.'] } : {}),
         });
       } else if (item.type === 'error') this.leaf(at(e), 'error', item.text, { state: 'failed', tags: ['problem'] });
       else if (item.type === 'note' && LEFT_OUT.test(item.text)) {
@@ -1643,6 +1645,11 @@ class Builder {
       if (c.end?.refused) {
         this.facts.decide({ kind: 'refused', text: line(asksFor(c.name, c.input)), chatId, at: c.at, step: stepId(chatId, c.seq) });
         this.leaf(c, 'refused', asksFor(c.name, c.input), { by: 'user', state: 'failed', tags: ['decision', 'problem'], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
+        continue;
+      }
+      if (c.end && notAnswered(c.end.text)) {
+        this.facts.decide({ kind: 'unanswered', text: line(asksFor(c.name, c.input)), chatId, at: c.at, step: stepId(chatId, c.seq) });
+        this.leaf(c, 'permission', asksFor(c.name, c.input), { state: 'stopped', tags: ['decision'], notes: [NOT_ANSWERED], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
         continue;
       }
       if (asks && !c.end) {

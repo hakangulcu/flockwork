@@ -476,6 +476,13 @@ it('takes the answer to a permission from its record, never from what a command 
   const t = await read({ chatId: 'Lead' });
   expect(drawn(t).slice(1)).toEqual(['  permission Lead: git push [done decision]', '  commit Lead: git push [failed problem]', '  permission Lead: make [stopped decision]', '  command Lead: make [failed problem]', '  command Lead: ./run.sh [failed problem]']);
   expect(t.steps[3]!.notes).toEqual([expect.stringContaining('the app does not know which')]);
+  // That nobody answered is known where the CLI says so, also of what an agent asked in a terminal.
+  chat('Gem');
+  const late = `permission check failed for command "touch a": Permission prompt for action 'command' on target 'touch a' timed out waiting for user response after 60s; the user did not respond, which is not an explicit denial.`;
+  lines('Gem', user('Make'), ...asks('1', 'make'), { type: 'permission_closed', requestId: '1' }, back('1', 'It did not run: Gemini no longer waited for your answer.', false), call('a', 'invoke_subagent', { Role: 'Maker', Prompt: 'x' }), { type: 'subagent', callId: 'a', status: 'started', description: '' }, call('2', 'run_command', { CommandLine: 'touch a' }, 'a'), back('2', late, false), { type: 'subagent', callId: 'a', status: 'done', description: '', text: 'No' }, end);
+  const gem = await read({ chatId: 'Gem' });
+  expect(drawn(gem).slice(1).sort()).toEqual(['    permission Gem: touch a [stopped decision]', '  agent Maker: x [done]', '  permission Gem: make [stopped decision]']);
+  expect([gem.steps.filter((s) => s.kind === 'permission').map((s) => s.notes), gem.summary.decisions.map((d) => d.kind), gem.summary.problems]).toEqual([[['Not answered.'], ['Not answered.']], ['unanswered', 'unanswered'], []]);
 });
 
 it('a check that waited for the user when the app quit did not run: no command and no check tells of it', async () => {

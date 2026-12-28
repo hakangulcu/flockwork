@@ -1,19 +1,19 @@
 // The trail of an order as the window lists it: which steps show with this filter and these folds, and the words for them.
 // Pure: no React, no I/O.
 import type { CheckKind, Id, Trail, TrailKind, TrailOf, TrailStep, TrailSummary, TrailTag } from '../shared/protocol';
-import { failLine } from '../shared/checks';
+import { failLine, notAnswered } from '../shared/checks';
 import { toolArgs } from '../shared/describe';
 import { FAILED } from '../shared/says';
-import { asksUser, callKind, CUT_WORDS, editedFile, isReading, readOf } from '../shared/trail';
+import { asksUser, callKind, CUT_WORDS, editedFile, isReading, NOT_ANSWERED, readOf } from '../shared/trail';
 import { clock, shortPath, type Model, type Shape } from './model';
 import { mainArg, toolName, went, type ToolCall } from './rows';
 
 export type TrailFilter = 'all' | TrailTag;
 export const FILTERS: { id: TrailFilter; label: string; none: string }[] = [
   { id: 'all', label: 'Everything', none: '' },
-  { id: 'decision', label: 'Decisions', none: 'Nobody was asked for anything, and nothing was refused or moved.' },
+  { id: 'decision', label: 'Decisions', none: 'You were not asked anything, as far as the app knows.' },
   { id: 'change', label: 'Changes', none: 'No file was changed with an edit tool, and nothing was committed or merged. A command can still have changed files.' },
-  { id: 'problem', label: 'Problems', none: 'Nothing failed or was refused, and every question was answered, as far as the app knows.' },
+  { id: 'problem', label: 'Problems', none: 'Nothing failed, as far as the app knows.' },
 ];
 const MANY = 6; // more commands in a row than this are one line
 const ALL_OPEN = 60; // a trail with no more steps than this shows unfolded
@@ -86,12 +86,21 @@ function runsOf(steps: readonly TrailStep[]): Map<string, TrailStep> {
 }
 export const isRun = (s: TrailStep): boolean => s.id.startsWith('g:');
 
+// The steps that the top of the page lists under this name, so that both say one number. How many: there it is counted whole.
+const foundIn = ({ steps, summary: s }: Trail, filter: TrailTag): Set<string> =>
+  new Set(filter === 'change' ? steps.filter((x) => x.tags?.includes(filter)).map((x) => x.id) : (filter === 'decision' ? s.decisions : s.problems).map((x) => x.step));
+export function foundBy(trail: Trail, filter: TrailTag): number {
+  const { open, maybe, settled } = trail.summary.counts;
+  return filter === 'decision' ? trail.summary.decisions.length : filter === 'problem' ? open + maybe + settled : foundIn(trail, filter).size;
+}
+
 export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<string, boolean>, picked: string | null = null): TrailLine[] {
   const byId = new Map(trail.steps.map((s) => [s.id, s]));
   let keep: Set<string> | null = null;
   if (filter !== 'all') {
     keep = new Set();
-    for (const s of trail.steps) if (s.tags?.includes(filter)) for (let at: TrailStep | undefined = s; at && !keep.has(at.id); at = byId.get(at.parentId ?? '')) keep.add(at.id);
+    const found = foundIn(trail, filter);
+    for (const s of trail.steps) if (found.has(s.id)) for (let at: TrailStep | undefined = s; at && !keep.has(at.id); at = byId.get(at.parentId ?? '')) keep.add(at.id);
   }
   const parents = new Set(trail.steps.flatMap((s) => (!keep || keep.has(s.id) ? (s.parentId ?? []) : [])));
   const depth = new Map<string, number>();
@@ -134,10 +143,13 @@ const isOpen = (s: TrailStep): boolean => s.state === 'waiting' && !isPart(s) &&
 // The user said No: here, or in its terminal. A refusal of the app is not by him.
 export const isHisNo = (s: TrailStep): boolean => s.state === 'failed' && (s.kind === 'permission' || (s.kind === 'refused' && s.by === 'user'));
 const HIS_NO = 'You refused it';
+// Nobody answered whether it may run, so it did not.
+export const isSilent = (s: TrailStep): boolean => s.kind === 'permission' && s.state === 'stopped' && !!s.notes?.includes(NOT_ANSWERED);
+const SILENT = 'Not answered';
 
 export function verbOf(s: TrailStep): string {
   if (isOpen(s)) return 'no result yet';
-  if (isHisNo(s)) return 'did not run';
+  if (isHisNo(s) || isSilent(s)) return 'did not run';
   if (s.kind === 'file') return s.state === 'failed' ? 'could not change' : 'changed';
   if (s.kind === 'command' && s.by === 'user') return 'you ran';
   if (s.kind === 'said' && s.by !== 'user') return 'wrote';
@@ -154,6 +166,7 @@ type Decisions = TrailSummary['decisions'];
 export function wordOf(model: Pick<Model, 'named' | 'label'>, s: TrailStep, decisions: Decisions = []): [string, Shape] {
   if (isOpen(s)) return ['No result yet', 'paused'];
   if (isHisNo(s)) return [HIS_NO, 'paused'];
+  if (isSilent(s)) return [SILENT, 'paused'];
   if (s.state === 'done' && isPart(s) && decisions.some((d) => d.kind === 'waiting' && d.step === s.id)) return STATE.waiting;
   if (s.state === 'waiting' && isPart(s)) {
     // Not every one waits for him.
@@ -273,6 +286,7 @@ export function lineOf(t: ToolCall): { text: string; more: number; whole: string
 // Why a call failed, in one line of what it printed.
 export function whyFailed(t: ToolCall): string {
   if (t.asked === 'no' || /^\s*(?:The user (?:refused this|doesn't want)|permission check failed for [^]*: user denied permission\b)/.test(t.result ?? '')) return HIS_NO;
+  if (notAnswered(t.result ?? '')) return SILENT;
   const line = failLine(t.result ?? '');
   if (line && went(t) === 'never') return line;
   return line ? `Failed: ${line}` : 'Failed';
@@ -335,7 +349,7 @@ export function checkRows({ checks }: TrailSummary): CheckRow[] {
 
 export function decisionText(d: TrailSummary['decisions'][number]): string {
   if (d.answer) return `You said: ${d.answer}`;
-  return { question: 'The app does not know your answer', allowed: 'You allowed it', refused: HIS_NO, unknown: 'The app does not know your answer', waiting: 'It waits for you' }[d.kind];
+  return { question: 'The app does not know your answer', allowed: 'You allowed it', refused: HIS_NO, unanswered: SILENT, unknown: 'The app does not know your answer', waiting: 'It waits for you' }[d.kind];
 }
 
 export const noTest = (s: TrailSummary): string => `No test run was seen${s.partial ? ', but not all of the work was read' : ''}`;

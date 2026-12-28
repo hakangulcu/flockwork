@@ -78,7 +78,7 @@ const TOLD: TrailStep['kind'][] = ['order', 'ask', 'tell', 'started', 'agent', '
 // failed for good. What only read, changed and ran, and what worked later, is not in it.
 export function wayOf({ steps, summary }: Pick<Trail, 'steps' | 'summary'>): WayLine[] {
   const open = new Set(summary.problems.filter((p) => !p.settled && !p.maybe).map((p) => p.step));
-  const said = new Set(summary.decisions.filter((d) => d.kind === 'refused' || d.kind === 'waiting').map((d) => d.step));
+  const said = new Set(summary.decisions.filter((d) => d.kind === 'refused' || d.kind === 'unanswered' || d.kind === 'waiting').map((d) => d.step));
   const out: WayLine[] = [];
   const told = steps.filter((s) => Date.parse(s.at) > 0 && (TOLD.includes(s.kind) || open.has(s.id) || said.has(s.id) || (s.kind === 'note' && !!s.tags?.includes('decision'))));
   for (const step of told.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
