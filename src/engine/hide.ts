@@ -188,13 +188,28 @@ const headers = (text: string): string =>
 
 const SETS = /(?:^|\s)(?:export|env|set|setenv|declare|typeset|local|readonly|sudo|cross-env|then|do|-e|--env|--build-arg|--set|-[a-z]*x|[$%#>])$/;
 
+// A script gives values to its own names in the same form: `s=open(p).read()`. That is no setting, and without it nobody can read what the
+// script did. Code is what calls, opens a bracket or names a file, and, in quotes, a text with the signs of code. In doubt it is a value: so
+// where one word of it looks like a secret. In a long text words with a number are common: there one also needs a sign, or both cases.
+const CALLS = /^(?:[A-Za-z_$][\w$]*(?:\??\.[\w$]+|\[[^\]\s]{0,200}\])*[([]|[[{(]|\$\()/;
+const A_FILE = /^[\w@~./-]*[./][\w./-]*\.[a-z]{1,5}$/i;
+function isCode(value: string, quoted: boolean): boolean {
+  const text = quoted && /\s/.test(value);
+  const secret = (w: string) => isValue(w, false) && (!text || (/\d/.test(w) && /[!@#$%^&*+~]/.test(w)) || (/\d.*\d.*\d/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w)));
+  if (value.split(/[\s"'`()[\]{}<>,;=]+/).some(secret)) return false;
+  return text ? /[()[\]{}<>;=]/.test(value) : quoted ? value.length < 300 && A_FILE.test(value) : CALLS.test(value);
+}
+
 const assignments = (text: string): string =>
   replaced(text, /(?<![\w$.-])([A-Za-z_]\w{0,80})=(?![=>\s]|$)/g, VALUE, (m, last) => {
     let b = m.index;
     while (b > 0 && m.index - b < 200 && /[ \t]/.test(text[b - 1]!)) b--;
     const first = b === 0 || /[\n;|(`"'{]/.test(text[b - 1]!) || (text[b - 1] === '&' && b < m.index) || text.slice(Math.max(0, b - 2), b) === '&&';
-    if (/^[A-Z][A-Z0-9_]*$/.test(m[1]!) || first || (last > 0 && b <= last) || SETS.test(text.slice(Math.max(0, b - 16), b))) return valueAt(text, m.index + m[0].length, false);
-    return null;
+    const from = m.index + m[0].length;
+    if (/^[A-Z][A-Z0-9_]*$/.test(m[1]!) || SETS.test(text.slice(Math.max(0, b - 16), b))) return valueAt(text, from, false);
+    if (!first && !(last > 0 && b <= last)) return null;
+    const v = valueAt(text, from, false);
+    return !isNamed(m[1]!) && isCode(text.slice(v.from, v.to), v.from > from) ? from : v;
   });
 
 // fish, csh and PowerShell.

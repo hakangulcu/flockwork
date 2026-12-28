@@ -147,6 +147,27 @@ it('hides a secret in every form that chats write one, and leaves other words al
   expect(hide('the value-of-mine-1 is here', ['value-of-mine-1'])).toBe('the [secret] is here');
 });
 
+it('leaves the code of a script whole, and still hides a secret that stands in it', () => {
+  const X = 'Sup3rS3cret!';
+  const edit = (more = '') => `python3 - <<'E'
+p='src/members.ts'
+s=open(p).read()
+new='''export function rows(all) {
+  return all.map(({ note, ...rest }) => rest);
+}'''
+s=s.replace("return all;", new)${more}
+i=s.index("export")
+head=[l for l in s.split("\\n")]
+open(p,'w').write(s)
+E`;
+  for (const x of [edit(), 'node -e "s=fs.readFileSync(p);fs.writeFileSync(p,s)"', 'b=$(git rev-parse HEAD)', '<Row is={says.sign} onPress={() => go(1)} />']) expect(hide(x)).toBe(x);
+  for (const more of [`\npassword='${X}'`, `\ntoken=read("${X}")`, `\nc=login("me","${X}")`, `\nDB=open("${X}")`, `\nx='${X}'`, `\nexport x=f(${X})`, `\nnote='''a (b)\n${X}'''`, '\nc=login("sk-ant-api03-Zm9vYmFyMTIzNDU2S3cret")']) {
+    const got = hide(edit(more));
+    expect(got, more).not.toMatch(/S3cret/);
+    expect(got, more).toContain("s=open(p).read()\nnew='''export function rows(all) {");
+  }
+});
+
 it('does not stand still at a long text without a space, in any script', async () => {
   const long = (part: string) => part.repeat(Math.ceil(100_000 / part.length)).slice(0, 100_000);
   const texts = [`şu resmi ${long('QUJD')}`, long('修正登録画面の問題'), long('değişikliğigözdengeçir'), `ş ${long('password: "x ')}`, long('a='), long('://a')];
