@@ -15,7 +15,7 @@
 
 I run many Claude Code and Gemini chats at the same time, and I lost track of them: who works for whom, who is stuck, who waits for me. I could not find a terminal that showed this in a way I liked to look at, so I built one for myself.
 
-I use it every day for my own development, on my own Mac. Nothing is hosted: there is no server, no sign-up and no paid version. You run it from source on your Mac, with the accounts that you already have. Maybe it fits you too.
+I watch my own Claude and Gemini chats with it every day, on my own Mac. Nothing is hosted: there is no server, no sign-up and no paid version. You run it from source on your Mac, with the accounts that you already have. Maybe it fits you too.
 
 ## Is it for you?
 
