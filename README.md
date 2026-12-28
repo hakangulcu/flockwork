@@ -156,7 +156,7 @@ To update: `git pull && npm install && npm run open`. If the app was open, press
 
 ## What it does not do
 
-- It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, but their shell commands and your own MCP servers can still change files. Chats are told not to push unless you allow it in Settings.
+- It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, or the app refuses them (Gemini without a screen), but their shell commands and your own MCP servers can still change files. Chats are told not to push unless you allow it in Settings.
 - It does not install `claude` or `agy`, does not store passwords or tokens, and does not handle billing.
 - Codex and Grok are not supported. The code has groundwork for both, and it is switched off.
 - The map does not fold areas and has no groups without a chat. **Settings > Look > Earlier look** has both.
