@@ -7,8 +7,9 @@ import { limitWords } from '../accountWords';
 import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
 import { countOf, needsHim } from '../counts';
-import { haltedAt, listWords } from '../listWords';
+import { listWords } from '../listWords';
 import { foundPlace, inputText, stepText, wantsTo, type Model, type Shape } from '../model';
+import { haltedAt, waitsSince } from '../waitsSince';
 import { upTo, type Dot } from './wing';
 
 const HOUR = 3_600_000;
@@ -300,6 +301,8 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const limit = is === 'limit' ? limitWords(model, c) : null;
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   const told = ['asks', 'failed', 'limit'].includes(is) ? null : answerOf(model, c);
+  const cut = wasCut(model, c);
+  const cutAt = cut && waitsSince(c, true, model.linesOf(c.id));
   const dotOf = (id: Id): Dot => {
     const { state } = agents.get(id)!;
     return { id, is: state !== 'working' ? state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' };
@@ -312,14 +315,14 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     account: account.name,
     place: c.found || c.openElsewhere ? `in ${foundPlace(c)}` : '',
     is,
-    text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool, wants.input)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
+    text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool, wants.input)}` : cut ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
-    at: told?.at ?? says?.at ?? null,
+    at: cut ? (cutAt ? new Date(cutAt).toISOString() : null) : (told?.at ?? says?.at ?? null),
     since: is === 'quiet' ? c.quietSince : null,
     does: (is === 'quiet' && stepText(c)) || '',
     next: limit?.next ?? '',
     waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
-    word: wasCut(model, c) ? listWords(model, c).short : '',
+    word: cut ? listWords(model, c).short : '',
     agents: {
       working,
       dots: (c.agents ?? []).map((a) => dotOf(a.id)),

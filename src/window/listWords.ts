@@ -1,13 +1,13 @@
 // What the list of chats says of each: the words, the order and the colours of the map (stateOf in map/next/wings/world.ts).
 import { asksHim, startsNow } from '../shared/map-data';
-import { staysCutOff } from '../shared/cuts';
-import type { Chat, IsoTime } from '../shared/protocol';
-import { SILENT, canceledThere, silentFor, usedUp } from '../shared/says';
+import type { Chat } from '../shared/protocol';
+import { SILENT, silentFor, usedUp } from '../shared/says';
 import { usedUpUntil } from './accountWords';
 import { isCalm, isSilent, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
 import { clock, CUT_OFF, isWorking, SIGNS, type Model, type Shape, type Sign } from './model';
 import { chatsText, signTogether } from './taskFold';
+import { haltedAt } from './waitsSince';
 
 export interface ListWords {
   sign: Shape;
@@ -20,9 +20,6 @@ export interface ListWords {
 const RING: Shape = 'new';
 // SIGNS has the words of the earlier look for these two.
 const shortOf = (sign: Sign): string => (sign === 'working' ? 'At work' : sign === 'done' ? 'Finished' : SIGNS[sign].word);
-
-// When its last turn ended before its time: he stopped it, here or in its terminal, or the app quit. Null: it did not, or nobody knows.
-export const haltedAt = (c: Chat): IsoTime | null => (c.state === 'stopped' ? c.stoppedAt : (canceledThere(c) ?? (staysCutOff(c) ? c.words?.cutAt : null))) ?? null;
 
 export function listWords(model: Model, c: Chat): ListWords {
   const says = (sign: Shape, short: string, full = short, still = false): ListWords => ({ sign, word: short, full, short, still });

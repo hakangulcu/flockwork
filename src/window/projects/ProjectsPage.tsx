@@ -650,7 +650,7 @@ function Small({ x, now }: { x: Piece; now: number }) {
   const n = x.agents.working;
   const silent = x.agents.dots.filter((d) => d.is === 'late').length; // the hollow ones
   const small = x.is === 'quiet' ? `${silentFor(lasted(now - Date.parse(x.since!)))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
-  const age = !small && !x.word && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
+  const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
   if (!n && !small && !age && !x.place) return null;
   return (
     <span className="pj-small">

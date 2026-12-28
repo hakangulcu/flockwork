@@ -6,6 +6,7 @@ import { Model, ago, alternateModel, asksThere, awaitsAnswer, freeMoveAccount, i
 import { BEHIND, canceledThere, failedFor, silentFor } from '../shared/says';
 import { limitSays, limitWords } from './accountWords';
 import { asSettings } from './settingsName';
+import { NEXT } from './state/pages';
 
 export type Now =
   | { do: 'restart' | 'go_on' }
@@ -58,10 +59,13 @@ export const asksInTerminal = (c: Chat): c is Chat & { screenWaits: string } => 
 
 const ended = (s: string) => (/[.?!…]$/.test(s) ? s : `${s}.`);
 
+// Silent and used up: red in the earlier look only. There is nothing to answer.
+const STILL: Pick<Alert, 'tone'> = NEXT ? {} : { tone: 'stuck' };
+
 export function alertsOf(model: Model, c: Chat): Alert[] {
   if (model.offline) return [];
   const out: Alert[] = [];
-  if (isQuiet(c)) out.push({ key: 'quiet', tone: 'stuck', text: `${silentFor(span(model.now - Date.parse(c.quietSince!)).replace(/ min$/, ' minutes'))}.${c.step ? ` Last step: ${stepText(c)}` : ''}` });
+  if (isQuiet(c)) out.push({ key: 'quiet', ...STILL, text: `${silentFor(span(model.now - Date.parse(c.quietSince!)).replace(/ min$/, ' minutes'))}.${c.step ? ` Last step: ${stepText(c)}` : ''}` });
   if (c.found) return out; // the rest it says where it is open
   if (c.state === 'crashed') {
     const why = model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.item;
@@ -73,7 +77,7 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
     const now = nowOf(model, c);
     out.push({
       key: 'limit',
-      tone: 'stuck',
+      ...STILL,
       text: `${says} ${next}`,
       ...(other && now?.do === 'move' ? { model: other } : {}),
     });

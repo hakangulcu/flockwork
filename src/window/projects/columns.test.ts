@@ -145,7 +145,7 @@ it('says that a chat was cut off, or stopped, and when: at rest with the time of
   change('Search filters', { state: 'finished_unread' });
   const quit = [{ chatId: id, seq: 1, at: ago(16), item: { type: 'note' as const, text: APP_QUIT } }];
   const cut = flat(columnsOf(new Model(state, { [id]: quit }, new Set(), NOW), new Map()).find((c) => c.id === 'atlas')!.pieces);
-  expect([cut.find((x) => x.id === id), cut.find((x) => x.id !== id)]).toMatchObject([{ is: 'asks', word: 'Cut off' }, { word: '' }]);
+  expect([cut.find((x) => x.id === id), cut.find((x) => x.id !== id)]).toMatchObject([{ is: 'asks', word: 'Cut off', at: ago(16) }, { word: '' }]);
   const rest = (x: Partial<Chat>) => {
     change('Tidy the release script', { lastTurnAt: ago(90), ...x });
     const { word, at } = col('harbor').rests.find((r) => r.name === 'Tidy the release script')!;

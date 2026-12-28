@@ -10,7 +10,6 @@ import { BOTH, LOOK } from '../both/words';
 import { countOf, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
-import { haltedAt, listWords } from '../listWords';
 import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
 import { modelLimitLabel, STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';
@@ -142,17 +141,14 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const news = [p.out, ...p.inside].filter((x) => x.isNew);
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
-      // Cut off by a quit, or cancelled in its terminal: what it said until then is no result.
-      const chat = shown.is === 'came' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
-      const halt = chat && haltedAt(chat);
-      const halted = halt && halt >= shown.at ? { at: halt, is: staysCutOff(chat) ? ('cut' as const) : ('stopped' as const), word: listWords(before, chat).short } : null; // else it was merged since
-      const { is, at } = halted ?? shown;
-      const bad = is === 'failed' ? FAILED : (halted?.word ?? (is === 'stopped' ? 'Stopped' : ''));
+      const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
+      const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
+      const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';
       const left = p.ready ? readyWord(p) : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
-      const when = whenOf(at, now);
+      const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({
-        at: Date.parse(at),
+        at: Date.parse(shown.at),
         todo: news.length > 0 || !!left,
         r: row(p, {
           key: p.key, is, isNew: news.length > 0, word, time: word && !single ? '' : when,

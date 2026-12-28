@@ -140,6 +140,7 @@ it('after the merge the chat that led the task does not say what it said before 
   expect(says(merge({}))).toMatchObject(line); // it suggested the task
   const led = change(s, 'h-know', { parentId: 'h-parcel' });
   expect(says(merge({ suggestedBy: null, coderChatId: 'h-know' }, led))).toMatchObject(line); // it leads the coder
+  expect(says(merge({}, change(s, 'h-parcel', { state: 'idle' }, { cutAt: ago(3) })))).toMatchObject({ ...line, is: 'came' }); // the quit cut it off before the merge
   const later = change(s, 'h-parcel', {}, { said: { text: 'The next one is the zone table.', at: ago(0) }, answeredAt: ago(0) });
   expect(says(merge({}, later)).text).toBe('The next one is the zone table.');
 });
@@ -315,6 +316,16 @@ it('says since when it waits only where that is known: of who was cut off since 
   const screen = change(s, 'h-photos', { screenWaits: 'It asks for your permission on its screen.', step: null, lastTurnAt: ago(50) });
   expect(inTurn(pieces(screen)).filter((p) => p.is === 'waits').map((p) => [p.key, p.waits[0]!.at])).toEqual([['t:t-pdf', ago(2)], ['h-units', ago(19)], ['h-returns', ago(6)], ['h-photos', null], ['h-slow', ago(11)]]);
   expect(cardOf(drawn(screen, since), 'h-photos')).not.toContain('<time');
+});
+
+it('says of one that was cut off, or that he cancelled in its terminal, that it stopped and when, and never that it brought a result', () => {
+  const { s } = day('work');
+  const out = (x: object) => piece(pieces(change(s, 'h-rules', { state: 'idle', step: null, lastTurnAt: ago(50) }, { said: { text: 'Ten rules are covered.', at: ago(50) }, orderAt: ago(60), answeredAt: ago(50), ...x })), 'h-rules').out;
+  expect([out({}), out({ cutAt: ago(30) }), out({ canceledAt: ago(20) })]).toMatchObject([
+    { is: 'came', text: 'Ten rules are covered.', at: ago(50) },
+    { is: 'stopped', text: 'Cut off when the app quit.', at: ago(30) },
+    { is: 'stopped', text: 'You stopped it in its terminal.', at: ago(20) },
+  ]);
 });
 
 it('says the time of its words once: beside them, not in them too', () => {

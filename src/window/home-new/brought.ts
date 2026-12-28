@@ -3,10 +3,11 @@
 import { agentWords, atWorkWords, countOf, isSilent, NOBODY_WAITS, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
+import { staysCutOff } from '../../shared/cuts';
 import { startsNow } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
-import { BEHIND, SILENT, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
-import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
+import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
+import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
 import { letGoOn, morning, notStarted } from '../night';
@@ -14,6 +15,7 @@ import { limitEnds, limitSays, limitWords, nextThere, triesAgain, USED_UP, usedU
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
+import { haltedAt } from '../waitsSince';
 import { askedOf, buildsOf, called, pairOf, pairThing, saysBoth, standing, standsOf, whoBuilds, type Asked } from '../both/words';
 import { endedOf, type Ended } from './Ended';
 import { noticedOf, type Noticed } from './noticed';
@@ -224,8 +226,8 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     else if (piece.is === 'rests') {
       piece.out = endOf(model, told ? { ...piece, by: nameOf(shown) } : piece, shown, says, opened, told);
       const t = merged.get((told ?? shown).id);
-      // What it said before the merge, such as "ready for you to merge", is not so any more.
-      if (t && piece.out.is === 'came' && !piece.out.asks && Date.parse(piece.out.at) < Date.parse(t.merged!.at)) piece.out = { ...piece.out, key: `${key}:merged:${t.merged!.at}`, isNew: false, text: key === `t:${t.id}` ? `Merged into ${t.baseBranch}.` : `“${t.name}” was merged into ${t.baseBranch}.`, at: t.merged!.at };
+      // What it said before the merge, such as "ready for you to merge", is not so any more, nor that a quit cut it off.
+      if (t && (piece.out.is === 'came' || (piece.out.is === 'stopped' && shown.state !== 'stopped')) && !piece.out.asks && Date.parse(piece.out.at) < Date.parse(t.merged!.at)) piece.out = { ...piece.out, is: 'came', key: `${key}:merged:${t.merged!.at}`, isNew: false, text: key === `t:${t.id}` ? `Merged into ${t.baseBranch}.` : `“${t.name}” was merged into ${t.baseBranch}.`, at: t.merged!.at };
     }
     // Others of the same task that answered him too: what he has not read of them has a line of its own. Also while one is at its limit
     // or silent, as that can last for days; while one works, the result comes at the end.
@@ -390,16 +392,18 @@ const outOf = (chat: Chat, x: Omit<Out, 'marks' | 'ready'>): Out => ({ marks: [c
 
 // What a piece ended with: its last words, its error, or that he stopped it.
 function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId' | 'ready'> & { by?: string }, shown: Chat, says: Says | null, opened: ReadonlySet<string>, told = shown): Out {
-  const stopped = shown.state === 'stopped' && says?.kind !== 'failed';
+  // What it said until it was stopped is no result. What another chat of it said after that is one.
+  const halted = haltedAt(shown);
+  const stopped = (shown.state === 'stopped' || (!!halted && halted >= (says?.over?.at ?? says?.at ?? ''))) && says?.kind !== 'failed';
   const failed = says?.kind === 'failed';
-  const at = (stopped && shown.stoppedAt) || says?.over?.at || says?.at || shown.lastTurnAt || shown.createdAt;
+  const at = (stopped && halted) || says?.over?.at || says?.at || shown.lastTurnAt || shown.createdAt;
   const key = `${p.key}:${at}`;
   const merged = !!model.task(p.taskId)?.merged;
   return {
     key,
     is: failed ? 'failed' : stopped ? 'stopped' : says ? 'came' : 'made',
     isNew: !model.offline && !opened.has(key) && isNew([told], { now: model.now, merged }),
-    text: stopped ? (shown.stoppedAt ? 'You stopped it.' : 'It was stopped.') : !says ? 'It has not said anything yet.' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined }),
+    text: stopped ? (staysCutOff(shown) ? `${CUT_OFF}.` : canceledThere(shown) ? 'You stopped it in its terminal.' : halted ? 'You stopped it.' : 'It was stopped.') : !says ? 'It has not said anything yet.' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined }),
     name: p.name,
     by: p.by ?? '',
     project: p.project.name,

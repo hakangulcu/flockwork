@@ -167,7 +167,8 @@ describe('what was wanted and what came of it, at the top of a task', () => {
   type Given = [at: number, by: 'user' | 'lead', text: string, ended?: number, answer?: string];
   const page = (...all: Given[]) => drawn(all);
   // twin: he let both answers to a question be built then, and this is the page of the second task. What stands in `all` is of the first.
-  const drawn = (all: Given[], twin?: number) => {
+  // others: more chats of the task.
+  const drawn = (all: Given[], twin?: number, others: Partial<Chat>[] = []) => {
     const demo = makeDemo(T0).events.reduce(reduce, initialState);
     const goes = all.some((x) => x[3] === undefined);
     const base = { ...demo.app!.chats[0]!, agents: [], step: null, openRequests: undefined, quietSince: null, parentId: null, words: undefined, state: 'idle' as const, cwd: '/shop' };
@@ -193,7 +194,7 @@ describe('what was wanted and what came of it, at the top of a task', () => {
       const told: [number, TranscriptItem][] = [[twin, { type: 'user_text', text: 'You are a copy of that chat now.', from: 'app' }], [twin + 6, { type: 'assistant_text', text: 'The panel is built.' }], [twin + 6, { type: 'turn_end', costUsd: null, inputTokens: 1, outputTokens: 1 }]];
       transcripts.copy = told.map(([min, item], i) => ({ chatId: 'copy', seq: i + 1, at: time(min), item }));
     }
-    const chats = [lead, coder, ...(twin === undefined ? [] : [{ ...coder, id: 'copy', name: 'Builder 2', taskId: 'both', cwd: '/wt2', state: 'idle' as const }])];
+    const chats = [lead, coder, ...(twin === undefined ? [] : [{ ...coder, id: 'copy', name: 'Builder 2', taskId: 'both', cwd: '/wt2', state: 'idle' as const }]), ...others.map((x) => ({ ...coder, isCoder: false, state: 'idle' as const, ...x }))];
     const app = { ...demo.app!, chats, tasks: twin === undefined ? [task] : [{ ...task, pair }, both], messages, removedChats: [] };
     read.state = { ...demo, app, transcripts };
     merging.m = null;
@@ -201,7 +202,7 @@ describe('what was wanted and what came of it, at the top of a task', () => {
     const s = { model, run: async () => {}, conn: {}, whole: false, width: 400, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
     const html = renderToStaticMarkup(createElement(TaskSide, twin === undefined ? { s, thing: { kind: 'task', id: 'gift' }, t: task } : { s, thing: { kind: 'task', id: 'both' }, t: both }));
     const parts = html.split('<section>').slice(1).map((x) => x.replace(/<\/section>.*$/s, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-    return { asked: parts.find((x) => / asked, /.test(x)) ?? '', came: parts.find((x) => x.startsWith('What came out')) ?? '', now: parts.some((x) => x.startsWith('Now ')) };
+    return { asked: parts.find((x) => / asked, /.test(x)) ?? '', came: parts.find((x) => x.startsWith('What came out')) ?? '', now: parts.some((x) => x.startsWith('Now ')), html };
   };
 
   it('is the answer to what a lead outside the task asked last, not to his own order before', () => {
@@ -221,6 +222,22 @@ describe('what was wanted and what came of it, at the top of a task', () => {
     const { asked, came } = page([2, 'lead', 'Sell gift cards.', 5, 'Gift cards are for sale.'], [10, 'user', 'Make the button larger.', 12, 'It is larger.']);
     expect(came).toBe('What came out, after 2 min It is larger.');
     expect(asked).toBe(`You asked, ${clock(time(10))} Make the button larger.`);
+  });
+
+  it('names who has stopped below who asks, with the sign and the words of the list, in no yellow and with nothing to answer', () => {
+    const [name, until] = ['Reviewer', time(107)];
+    const { html, now } = drawn([[1, 'user', 'Sell gift cards.', 5, 'Gift cards are for sale.']], undefined, [
+      { id: 'u', name, state: 'account_limit', limitResetsAt: until },
+      { id: 'q', name: 'Tester', state: 'working', quietSince: time(46), step: { text: 'Running npm test', since: time(45) } },
+      { id: 'a', name: 'Asker', state: 'needs_permission', screenWaits: undefined },
+    ]);
+    const cards = [...html.matchAll(/<(button|div) class="c-card"( data-asks="true")?.*?<\/\1>/gs)].map((m) => [!!m[2], /class="ui-sign (\w+)"/.exec(m[0])?.[1], m[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]);
+    expect(cards).toEqual([
+      [true, undefined, expect.stringMatching(/^Asker .*Press to answer it\.$/)],
+      [false, 'new', 'Tester Silent for 14 min Last: npm test'],
+      [false, 'new', `Reviewer Used up until ${clock(until).replace(/^[A-Z][a-z]+ /, '')} Write to it then: it does not start by itself. Move to Claude Personal`],
+    ]);
+    expect(now).toBe(false); // the silent one is not said to be at work below
   });
 
   it('has its time while newer work goes on, for it is not the newest any more', () => {

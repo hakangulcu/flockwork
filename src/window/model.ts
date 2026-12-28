@@ -94,6 +94,8 @@ export const goesOnNow = (c: Chat | undefined): boolean | null => (c?.found ? !!
 export const asksThere = (c: Chat) => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 // The engine's words for that name a terminal window, also when it is open in an app.
 export const stepText = (c: Chat): string | undefined => (asksThere(c) ? `Waiting for your answer in ${foundPlace(c)}` : c.step?.text);
+// Of one that is silent: what it did when it last gave a sign.
+export const lastStep = (c: Chat): string => (c.step ? `Last: ${stepText(c)!.replace(/^Running (?!a )/, '')}` : '');
 // That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
 export const restsOnYou = (c: Chat) => asksThere(c) || (!!c.needs?.length && (rests(c) || c.state === 'waiting_for_chat'));
 const rests = (c: Chat) => c.state === 'idle' || c.state === 'finished_unread';

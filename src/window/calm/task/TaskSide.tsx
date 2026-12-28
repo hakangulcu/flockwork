@@ -15,12 +15,14 @@ import { useOpenTrail } from '../../components/TrailButton';
 import { Lines } from '../../components/TrailSummary';
 import { Long } from '../../components/chat';
 import { Markdown } from '../../components/Markdown';
-import { Button, IconButton, MenuButton, type MenuItem } from '../../components/parts';
-import { waitsForHim } from '../../counts';
-import { needCards } from '../../home';
+import { Button, IconButton, MenuButton, Sign, type MenuItem } from '../../components/parts';
+import { limitWords } from '../../accountWords';
+import { isSilent, waitsForHim } from '../../counts';
+import { needCards, type NeedCard } from '../../home';
+import { listWords } from '../../listWords';
 import { literal } from '../../literal';
 import { saysOf } from '../../map/scene';
-import { clock, shortPath } from '../../model';
+import { clock, lastStep, shortPath } from '../../model';
 import { notStarted } from '../../night';
 import { openLines, useLink, withOpen } from '../../openIn';
 import { Body, Frame, Named, type SideProps } from '../../side/parts';
@@ -174,21 +176,26 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const lead = leadOf(chats);
   const taker = coder ?? lead; // as in the field of the end
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
+  const busy = chats.filter((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state) && !isSilent(c));
   const asks = chats.filter((c) => model.live(c) && waitsForHim(model, c));
+  const stopped = chats.filter((c) => model.live(c) && listWords(model, c).still); // silent or used up: he sees why nothing moves
   const work = r && lastWork(r.trail.steps, t.coderChatId, (id) => model.named(id)?.taskId === t.id);
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
   return (
     <>
       <Body thing={thing}>
-        {asks.length > 0 && (
+        {asks.length + stopped.length > 0 && (
           <section className="t-asks">
             {needCards(model, asks).map((n) => (
               <Card key={n.id} asks={n.kind !== 'crashed'} onOpen={() => s.onGo({ kind: 'chat', id: n.id })}>
                 <Named model={model} c={model.chat(n.id)!} />
-                <p className="t-word">{n.word}</p>
+                <p className="t-word" data-failed={n.kind === 'crashed' || undefined}>{n.word}</p>
                 <Said lines={5}>{n.text}</Said>
                 <span className="t-quiet">{[n.kind !== 'crashed' && 'Press to answer it.', n.waits].filter(Boolean).join(' ')}</span>
               </Card>
+            ))}
+            {needCards(model, stopped).map((n) => (
+              <Stopped key={n.id} s={s} c={model.chat(n.id)!} card={n} />
             ))}
           </section>
         )}
@@ -199,7 +206,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
           <div>
             {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
             {r && <Asked s={s} r={r} t={t} />}
-            {live && <Now s={s} chats={chats} />}
+            {live && busy.length > 0 && <Now s={s} chats={busy} />}
             {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} />}
             <Unheard
               {...{ model, t, coder, run, r }}
@@ -371,24 +378,46 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
   );
 }
 
+// It is silent or used up: white, and in no number. There is nothing to answer.
+function Stopped({ s, c, card }: { s: SideProps; c: Chat; card: NeedCard }) {
+  const { model } = s;
+  const { sign, full } = listWords(model, c);
+  const { says, next } = limitWords(model, c);
+  const text = c.state !== 'account_limit' ? lastStep(c) : c.limitModel ? `${says} ${next}` : next; // only one model of it: it says which
+  const { move } = card;
+  return (
+    <Card>
+      <Named model={model} c={c} onGo={s.onGo} />
+      <p className="t-word" data-still="">
+        <Sign is={sign} /> {full}
+      </p>
+      {text && <Said lines={5}>{text}</Said>}
+      {card.waits && <span className="t-quiet">{card.waits}</span>}
+      {move && (
+        <RequestButton requestKey={`${c.id}:move:${move.id}`} className="c-link" onPress={() => void s.run({ type: 'move_chat_account', chatId: c.id, accountId: move.id }, `Moved ${c.name} to ${move.name}`).catch(() => {})}>
+          Move to {move.name}
+        </RequestButton>
+      )}
+    </Card>
+  );
+}
+
 function Now({ s, chats }: { s: SideProps; chats: readonly Chat[] }) {
   const { model } = s;
   return (
     <Part title="Now">
-      {chats
-        .filter((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state))
-        .map((c) => {
-          const line = saysOf(model, c);
-          const said = c.words?.said?.text;
-          const same = !!said && line.includes(said); // the line is what it said: once is enough
-          return (
-            <div key={c.id} className="t-now">
-              <Named model={model} c={c} onGo={s.onGo} />
-              {!same && <span>{line}</span>}
-              {said && <p>{same ? line : said}</p>}
-            </div>
-          );
-        })}
+      {chats.map((c) => {
+        const line = saysOf(model, c);
+        const said = c.words?.said?.text;
+        const same = !!said && line.includes(said); // the line is what it said: once is enough
+        return (
+          <div key={c.id} className="t-now">
+            <Named model={model} c={c} onGo={s.onGo} />
+            {!same && <span>{line}</span>}
+            {said && <p>{same ? line : said}</p>}
+          </div>
+        );
+      })}
     </Part>
   );
 }
