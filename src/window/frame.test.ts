@@ -139,7 +139,7 @@ describe('the chats list', () => {
   const nothing = () => {};
   const drawn = (view: string, only: string | null = null, of = model) =>
     renderToStaticMarkup(createElement(Tree, { model: of, view, sel: null, only, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
-  const list = (view: string, only?: string, of?: Model) => [...drawn(view, only, of).matchAll(/<(?:h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
+  const list = (view: string, only?: string, of?: Model) => [...drawn(view, only, of).matchAll(/<(?:h3><span class="on"[^>]*|h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
 
   it('has each chat where the map has it: those in the terminals of the user are not among the shared ones', () => {
     expect(list(project.id)).toEqual(['Tasks', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
@@ -175,7 +175,7 @@ describe('the chats list', () => {
         on('far', one, { projectId: app.projects[1]!.id }),
       ],
     });
-    expect(list(project.id, two, of)).toEqual([`Only ${app.accounts[1]!.name}`, 'Tasks', 't1', 'code', 'Shared chats', 'alone', 'Done', 'over', 'Accounts']);
+    expect(list(project.id, two, of)).toEqual([`${app.accounts[1]!.name} · Tasks`, 't1', 'code', 'Shared chats', 'alone', 'Done', 'over', 'Accounts']);
     expect(list(project.id, undefined, of)).toEqual(['Tasks', 't1', 'lead', 'code', 't2', 'other', 'offer', 'Shared chats', 'alone', 'asks', 'Done', 'over', 'over2', 'Accounts']);
     const projects = (only?: string) => [...drawn('all', only, of).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
     expect([projects(two), projects()]).toEqual([[project.id], of.projects.map((p) => p.id)]);
@@ -184,7 +184,7 @@ describe('the chats list', () => {
     const [a, b] = app.accounts.map((x) => x.name);
     expect(title()).toEqual([`Show only the chats on ${a}: 3 chats in this project`, `Show only the chats on ${b}: 2 chats in this project`]);
     expect(title(two)).toEqual([title()[0], 'Show the chats of all accounts again']);
-    expect(drawn(of.projects[1]!.id, two, of)).toContain(`No chat here is on ${b}.`);
+    expect(list(of.projects[1]!.id, two, of)).toEqual([`${b} · No chats here`, 'Accounts']);
   });
 
   it('Cmd+K names the group of the map too, so typing "terminal" finds those', () => {

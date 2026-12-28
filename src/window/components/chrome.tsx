@@ -1,6 +1,6 @@
 // The parts around the map: the chat tree and the status bar.
 import { countOf } from '../counts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id, type Task } from '../../shared/protocol';
 import { holds } from '../../shared/text';
@@ -42,10 +42,39 @@ export function Tree(props: {
   const live = model.chats.filter((c) => model.live(c));
   const all = view === 'all' ? live : live.filter((c) => c.projectId === view);
   // The account he pressed: the list has only its chats, and what holds one. The earlier look dims the others on its map instead.
-  const picked = NEXT ? model.accounts.find((a) => a.id === only) : undefined;
+  // Below it the accounts stay where they are, under his pointer: the list keeps the height that it has with all of them. It is
+  // measured, once for each list, before he sees anything of it (h: null).
+  const [filter, setFilter] = useState('');
+  const above = useRef<HTMLDivElement>(null);
+  const scrolled = useRef<number | null>(null); // as he pressed: the browser would scroll after a row that moved
+  const list = !NEXT || !only ? '' : JSON.stringify([view, filter, needsOnly, openProjs, [...folded], live.map((c) => [c.id, c.projectId, model.standsIn(c)]), model.tasks.map((t) => t.status), all.filter((c) => model.needsYou(c)).length]);
+  const [kept, setKept] = useState<{ list: string; h: number | null } | null>(null);
+  const measures = kept?.list === list && kept.h === null;
+  const picked = NEXT && !measures ? model.accounts.find((a) => a.id === only) : undefined;
+  useLayoutEffect(() => {
+    if (measures) setKept({ list, h: above.current!.offsetHeight });
+    else if (picked && kept?.list !== list) setKept({ list, h: null });
+    else if (scrolled.current !== null) [navRef.current!.scrollTop, scrolled.current] = [scrolled.current, null];
+  });
   const shows = (c: Chat) => !picked || usedAccount(c) === picked.id;
   const onIt = picked ? `on ${picked.name} ` : '';
+  // The first head of the list says which account it is, on its own line: one more would push the accounts down.
+  let told = false;
+  const headOf = (title: string, all = () => props.onOnly(null)) => {
+    if (!picked || told) return title;
+    told = true;
+    const says = `${picked.name} · ${title}`; // where both have no room, the account stays whole
+    return (
+      <>
+        <span className="on" title={says}>{says}</span>
+        <button title="Show the chats of all accounts again" onClick={all}>
+          Show all
+        </button>
+      </>
+    );
+  };
   const cs = all.filter(shows);
+  const hides = all.length > 0 || model.tasks.some((t) => t.projectId === view); // of what stands there without it
   const needChats = cs.filter((c) => model.needsYou(c));
 
   const row = (c: Chat, d: number, parentRowId?: string, showProj = false) => {
@@ -85,7 +114,6 @@ export function Tree(props: {
   const tasksOf = (projectId: Id) => model.tasks.filter((t) => t.projectId === projectId && (t.status === 'open' || t.status === 'suggested') && holdsOne(t));
   const tasks = tasksOf(view);
   const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done' && holdsOne(t));
-  const [filter, setFilter] = useState('');
   const fits = holds(filter);
   const pool = needsOnly ? needChats : cs;
   const found = fits && pool.filter((c) => fits(c.name));
@@ -239,6 +267,9 @@ export function Tree(props: {
 
   return (
     <nav className="tree" aria-label="Chats" ref={navRef} onKeyDown={onTreeKeyDown}>
+      <div ref={above} style={picked && kept?.h ? { minHeight: kept.h } : undefined}>
+      {/* What is left is in sight also when he had scrolled down to the accounts */}
+      <div style={picked && { position: 'sticky', top: 0 }}>
       {(model.projects.length > 0 || filter) && (
         <Input
           ref={props.filterRef}
@@ -274,31 +305,25 @@ export function Tree(props: {
           </Button>
         </div>
       )}
-      {/* At the top, where it is seen however long the list is */}
-      {picked && (
-        <h3>
-          Only {picked.name}
-          <button title="Show the chats of all accounts again" onClick={() => props.onOnly(null)}>Show all</button>
-        </h3>
-      )}
       {found ? (
         <>
-          <h3>Found</h3>
+          <h3>{headOf('Found')}</h3>
           {found.map((c) => row(c, 0, undefined, view === 'all'))}
           {!found.length && <p className="note">No chat {onIt}matches “{filter.trim()}”.</p>}
         </>
       ) : needsOnly ? (
         <>
           <h3>
-            Needs you
-            <button onClick={() => props.onNeedsOnly(false)}>Show all</button>
+            {headOf('Needs you', () => (props.onNeedsOnly(false), props.onOnly(null)))}
+            {!picked && <button onClick={() => props.onNeedsOnly(false)}>Show all</button>}
           </h3>
           {needChats.map((c) => row(c, 0, undefined, view === 'all'))}
           {!needChats.length && <p className="note">{picked ? `No chat ${onIt}needs you here.` : 'Nothing needs you here.'}</p>}
         </>
       ) : view === 'all' ? (
         <>
-          <h3>Projects</h3>
+          <h3>{headOf('Projects')}</h3>
+          {picked && !cs.length && <p className="note">No chat is {onIt}now.</p>}
           {model.projects.map((p) => {
             const l = cs.filter((c) => c.projectId === p.id);
             if (picked && !l.length) return null;
@@ -353,17 +378,17 @@ export function Tree(props: {
         </>
       ) : (
         <>
-          {tasks.length > 0 && <h3>Tasks</h3>}
+          {tasks.length > 0 && <h3>{headOf('Tasks')}</h3>}
           {tasks.map((t) => renderTask(t, cs, 0))}
           {outsideTasks(cs).map((g) => (
             <div key={g.name} style={{ display: 'contents' }}>
-              <h3>{g.name}</h3>
+              <h3>{headOf(g.name)}</h3>
               {g.chats.filter(isRoot).map((c) => leaf(c, 0))}
             </div>
           ))}
           {done.length > 0 && (
             <>
-              <h3>Done</h3>
+              <h3>{headOf('Done')}</h3>
               {done.map((t) => (
                 <button
                   key={t.id}
@@ -380,16 +405,18 @@ export function Tree(props: {
               ))}
             </>
           )}
+          {picked && !told && hides && <h3>{headOf('No chats here')}</h3>}
         </>
       )}
-      {picked && !found && !needsOnly && !cs.length && !done.length && <p className="note">No chat here is on {picked.name}.</p>}
+      </div>
+      </div>
       <button className={'tr hist-row' + (props.history ? ' on' : '')} data-tree-row="" data-tree-id="history" title="Chats that were open on this Mac and are closed now" onClick={props.onHistory}>
         <span className="n">History</span>
         <span className="q">{chatsText(model.history(view).reduce((n, g) => n + g.chats.length, 0))}</span>
       </button>
       <h3>
         Accounts <span>{model.accounts.length}</span>
-        {only && !picked && <button onClick={() => props.onOnly(null)}>Show all</button>}
+        {only && !told && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
       {model.accounts.map((a) => {
         const has = chatsTitle(all.filter((c) => usedAccount(c) === a.id), view === 'all' ? 'across all projects' : 'in this project');
@@ -402,7 +429,10 @@ export function Tree(props: {
             aria-pressed={only === a.id}
             title={!NEXT ? has : only === a.id ? 'Show the chats of all accounts again' : `Show only the chats on ${a.name}: ${has}`}
             style={{ '--c': accColor(a) } as React.CSSProperties}
-            onClick={() => props.onOnly(only === a.id ? null : a.id)}
+            onClick={() => {
+              if (NEXT) scrolled.current = navRef.current!.scrollTop;
+              props.onOnly(only === a.id ? null : a.id);
+            }}
           >
             <Own account={a} full />
           </button>
