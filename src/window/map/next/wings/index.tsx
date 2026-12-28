@@ -308,9 +308,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       run.current.shown = true;
       resized(m);
       if (m.sel && covered.current) show(m, m.sel, covered.current);
-      if (run.current.drawn) drawAgain();
-      else flushSync(drawAgain); // it got a size only now
-      wake();
+      const { drawn } = run.current;
+      flushSync(drawAgain);
+      if (!drawn) return wake(); // it got a size only now, and was drawn with that
+      // The browser has stretched the last picture to the new size already. This one takes its place before anybody sees that, with
+      // the buttons and the words that lie over it.
+      cancelAnimationFrame(run.current.frame);
+      flushSync(() => step(performance.now()));
+      run.current.last = 0; // the clock of the frames is another one
     });
     eye.observe(root.current!);
     void document.fonts?.ready.then(() => {
@@ -324,7 +329,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       cancelAnimationFrame(run.current.frame);
       run.current.frame = 0;
     };
-  }, [wake]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [wake, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- who is there, and what just happened ---------- */
 
