@@ -556,7 +556,8 @@ export interface DoneFinding {
 
 // The same two questions for a branch that a Claude chat outside a task pushed, or an agent of it: one look for each commit, never a second
 // one. What is said above of both answers holds here too. It is of that commit and stays as it is, also after the merge: a later push has a look
-// of its own, so of one branch the newest counts. The ten newest of each chat stay, for 14 days.
+// of its own, so of one branch the newest counts. The ten newest of each chat stay, for 14 days,
+// and every one with a loud finding that he did nothing with.
 export interface BranchLook {
   id: Id;
   chatId: Id; // the chat that the user talks to, which led the work. It may be off the map

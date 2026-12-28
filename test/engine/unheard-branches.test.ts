@@ -1,6 +1,6 @@
 // The look at a branch that a Claude chat outside a task pushed: for which commits the app asks a model, how often, what that one gets, and
 // what is kept. The repository and its remote are real ones on this Mac; the chats and the model are fakes.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
@@ -141,7 +141,7 @@ it('looks once at a branch that an agent of a chat pushed, with the words since 
   await begin(h.dataDir);
   await quiet();
   expect(looks()).toEqual(kept);
-  shift = 2_000; // git's log has whole seconds
+  shift = 10_000; // without a file of the CLI a line can be some seconds late
   await turn((ctx) => (agent(ctx, 'refund-cards', `Again. ${WARNS}`), says(ctx, 'More of refund-cards.')));
   await looked(2);
   expect(looks()[0]!.findings.filter((f) => f.did).map((f) => f.kind)).toEqual(['never real']);
@@ -199,6 +199,8 @@ it('cannot loop: not after a restart, a failure, the same push again, a rebase o
   await quiet();
   expect(looks()[0]).toMatchObject({ branch: 'two', state: 'not', reports: { why: 'failed' }, change: { why: 'failed' } });
   expect(asked()).toEqual([2, 2, 2]);
+  // Paid for, and nobody knows how much.
+  expect(h.engine['store'].db.prepare("SELECT count(*) AS n FROM used WHERE chat_id LIKE 'app:%'").get()).toEqual({ n: 4 });
   expect(h.turns).toEqual([]); // nothing of it reached a chat
 });
 
@@ -285,6 +287,7 @@ it('looks only at what a Claude chat outside a task pushed since the app does th
   await turn((ctx) => push(ctx, task.worktreePath!, task.branch!));
   await quiet();
   expect([reports, changes, looks()]).toEqual([[], [], []]);
+  expect(logged.filter((l) => l.endsWith('it is of a task, which has a look of its own'))).toHaveLength(1);
 
   await h.trust(projectId, false);
   await turn((ctx) => (agent(ctx, 'new'), says(ctx, 'Done.')));
@@ -536,4 +539,137 @@ it('says when a branch with a finding came into the base, as git here has it, an
   expect(changes.at(-1)!.text).toContain('+export const three = 3;');
   expect(changes.at(-1)!.text).not.toContain('+export const note = null;');
   await h.waitFor(() => at('three').merged, 'its merge');
+});
+
+// A line of a session file, as the CLI writes it, at the time of the engine's clock.
+const lineAt = (file: string, ms: number, content: object, more: object = {}) => {
+  const type = 'tool_use_id' in content ? 'user' : 'assistant';
+  appendFileSync(file, `${JSON.stringify({ type, timestamp: new Date(ms).toISOString(), cwd: h.repo, ...more, message: { role: type, content: [content] } })}\n`);
+};
+// Pushes the branch at once; the app reads of it `late` ms later, both lines together. file: where the CLI wrote when it was.
+const pushRead = (ctx: TurnContext, dir: string, branch: string, late: number, file: string | null, command = `git push origin ${branch}`) => {
+  const callId = `call-${calls++}`;
+  const at = Date.now() + shift;
+  byHand(dir, branch);
+  if (file) {
+    lineAt(file, at, { type: 'tool_use', id: callId, name: 'Bash', input: { command } });
+    lineAt(file, at + 300, { type: 'tool_result', tool_use_id: callId, content: '' });
+  }
+  shift += late;
+  ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command }, subagentOf: null }));
+  ctx.emit(item({ type: 'tool_result', callId, ok: true, text: '' }));
+};
+
+it('finds the chat of the app whose push it read some seconds late, by the times that the CLI wrote down', async () => {
+  await setup({ First: 'Claude Work', Second: 'Claude Work' });
+  const of = (name: string) => path.join(h.dataDir, `${name}.jsonl`);
+  h.claude.onSessionFile = (_account, sessionId) => of(sessionId);
+  const file = (name: string) => of(h.engine['chats'].get(h.chat(name).id)!.sessionId!);
+  await turn((ctx) => (pushRead(ctx, commit('late', 'one\n'), 'late', 3_500, file('First')), says(ctx, 'Pushed.')), 'Push it', 'First');
+  await looked();
+  expect(led()).toEqual(['late: First']);
+
+  // Read behind the push of another chat, which began after it.
+  shift += 60_000;
+  const dir = commit('two-pushes', 'two\n');
+  await turn(async (ctx) => {
+    const callId = `call-${calls++}`;
+    const command = 'git push origin two-pushes';
+    lineAt(file('First'), Date.now() + shift, { type: 'tool_use', id: callId, name: 'Bash', input: { command } });
+    byHand(dir, 'two-pushes');
+    lineAt(file('First'), Date.now() + shift, { type: 'tool_result', tool_use_id: callId, content: '' });
+    shift += 2_000;
+    commit('two-pushes', 'three\n');
+    h.scripts.set('Second', (_p, other) => (pushRead(other, dir, 'two-pushes', 1_000, file('Second'), `cd ${dir} && git push`), says(other, 'Pushed.'), 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Second').id, text: 'Push it too' });
+    await h.waitFor(() => h.turns.at(-1)!.chat === 'Second' && h.turns.at(-1)!.result, 'the other push');
+    ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command }, subagentOf: null }));
+    ctx.emit(item({ type: 'tool_result', callId, ok: true, text: '' }));
+  }, 'Push it', 'First');
+  await looked(2);
+  expect(led()[0]).toBe('two-pushes: Second');
+
+  // It began after the user had pushed by hand, though within the seconds that a line can be late.
+  shift += 60_000;
+  byHand(commit('of-the-user', 'four\n'), 'of-the-user');
+  shift += 1_500;
+  await turn((ctx) => {
+    const callId = `call-${calls}`; // that `bash` gives it
+    for (const c of [{ type: 'tool_use', id: callId, name: 'Bash', input: { command: 'git push origin of-the-user' } }, { type: 'tool_result', tool_use_id: callId, content: '' }]) lineAt(file('First'), Date.now() + shift, c);
+    bash(ctx, 'git push origin of-the-user', 'Everything up-to-date');
+  }, 'Push it', 'First');
+  await settles();
+  expect(led()).toHaveLength(2);
+
+  // No file says when: then the seconds that a line can be late are allowed for.
+  h.claude.onSessionFile = undefined;
+  await turn((ctx) => (pushRead(ctx, commit('no-file', 'five\n'), 'no-file', 3_500, null), says(ctx, 'Pushed.')), 'Push it', 'First');
+  await looked(3);
+  expect(led()[0]).toBe('no-file: First');
+});
+
+// The base on the server takes a branch by a merge, and this Mac fetches it.
+const mergeThere = (branch: string, ...then: string[]) => {
+  const other = path.join(h.dataDir, `clone-${branch}`);
+  git(h.dataDir, 'clone', '-q', h.origin, other);
+  git(other, 'merge', '-q', '--no-ff', '--no-edit', `origin/${branch}`);
+  git(other, 'push', '-q', 'origin', 'main', ...then);
+  git(h.repo, 'fetch', '-q', '--prune');
+};
+
+it('gives the looks that are left to the newest pushes, to merged branches last, and to those of an earlier day only a part', async () => {
+  await setup();
+  await window({ type: 'set_unheard', most: 5 });
+  await window({ type: 'set_night_mode', on: true });
+  const pushes = async (...branches: string[]) => {
+    for (const branch of branches) {
+      await turn((ctx) => (push(ctx, commit(branch, `export const x = '${branch}';\n`), branch), says(ctx, 'Pushed.')));
+      shift += 5_000;
+    }
+  };
+  await pushes('d', 'c', 'b', 'a', 'zz');
+  for (const branch of ['zz', 'a']) mergeThere(branch);
+  await window({ type: 'set_night_mode', on: false });
+  await looked(5);
+  const inOrder = () => looks().map((l) => l.branch).reverse();
+  expect(inOrder()).toEqual(['b', 'c', 'd', 'zz', 'a']);
+
+  // Those of yesterday that are merged leave the half of the day to what comes.
+  await pushes('e', 'f', 'g', 'i');
+  for (const branch of ['e', 'f', 'g', 'i']) mergeThere(branch);
+  shift += 86_400_000;
+  await looked(8);
+  await quiet();
+  expect(inOrder().slice(5)).toEqual(['i', 'g', 'f']);
+  await pushes('new');
+  await looked(9);
+  expect(inOrder().at(-1)).toBe('new');
+});
+
+it('keeps a loud finding that he did nothing with behind ten newer looks, and looks at a branch that is gone here before its look', async () => {
+  await setup();
+  await turn((ctx) => (agent(ctx, 'loud'), says(ctx, 'Ready.')));
+  await looked();
+  finds = () => ({ text: '{"silent": []}', usage });
+  gives = () => ({ text: '{"unheard": []}', usage });
+  await turn((ctx) => {
+    for (let i = 0; i < 11; i++) push(ctx, commit(`small-${i}`, `${i}\n`), `small-${i}`);
+    says(ctx, 'Pushed.');
+  });
+  await h.waitFor(() => changes.length === 12 && looks().every((l) => l.state === 'looked'), 'all looks');
+  expect(looks()).toHaveLength(11);
+  const [loud] = looks().filter((l) => l.branch === 'loud');
+  for (const f of loud!.findings) await window({ type: 'branch_look_known', look: loud!.id, finding: f.id, on: true });
+  await quiet();
+  expect(looks().map((l) => l.branch)).not.toContain('loud');
+
+  // It was merged and deleted on the server while Night mode held its look.
+  await window({ type: 'set_night_mode', on: true });
+  await turn((ctx) => (push(ctx, commit('gone', 'export const gone = 1;\n'), 'gone'), says(ctx, 'Pushed.')));
+  await h.waitFor(() => [...h.engine['branches']['waiting'].values()].some((w) => [...w.values()].some((x) => x.pushed)), 'that it is known');
+  mergeThere('gone', ':gone');
+  expect(git(h.repo, 'branch', '-r')).not.toContain('gone');
+  await window({ type: 'set_night_mode', on: false });
+  await h.waitFor(() => looks()[0]!.branch === 'gone' && looks()[0]!.state === 'looked', 'its look');
+  expect(changes.at(-1)!.text).toContain('+export const gone = 1;');
 });
