@@ -75,6 +75,7 @@
 .hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}.hn-dot[data-is=silent]{background:var(--c-ink3)}
 .hn-row:has(.hn-open:hover),.hn-row[data-lit]{background:var(--c-hover)}
 .hn-row .c-said{font:400 15px/22px var(--c-font);color:var(--c-ink1)}.hn-row[data-new] .c-said{font-weight:600;color:var(--c-ink)}.hn-row[data-new]>.hn-mark[data-is=came]{stroke:var(--c-ink)}
+.hn-row .hn-open:has(.hn-was){display:grid}.hn-row .hn-open:has(.hn-was)>*{grid-area:1/1}.hn-row .hn-was{visibility:hidden}.hn-row .hn-was .c-said{font-weight:600}
 .hn-row[data-failed] .c-said{color:var(--c-failed)}
 .hn-row .hn-small{margin-top:1px!important}.hn-row>.c-time{line-height:22px}
 .hn-row[data-cut]{margin-top:21px}.hn-row[data-cut]::before{content:"";position:absolute;top:-11px;left:12px;right:12px;border-top:1px solid var(--c-line)}

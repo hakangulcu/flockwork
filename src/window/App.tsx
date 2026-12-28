@@ -1858,6 +1858,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   noAccount={noAccount}
                   opened={side.shown}
                   covered={side.covers}
+                  side={side.width}
                   onOpen={openThing}
                   onMap={goMap}
                   onAll={() => go('all')}

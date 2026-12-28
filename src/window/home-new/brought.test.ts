@@ -283,8 +283,21 @@ describe('what stands under his name', () => {
 
 const drawn = (s: ClientState, since: string, more: object = {}, model = modelOf(s)) => {
   const none = () => {};
-  return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
+  return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, side: 700, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
 };
+
+it('stands still when something opens at the right: he and his cards always, and the list too where there is room for it', () => {
+  const { s, since } = day('asks');
+  const [chosen, only] = [day('work'), day('back')];
+  // Without a window the page is 1440 wide, so the side that is open leaves it 1340, 1140 or 740.
+  for (const [side, stays] of [[100, true], [300, true], [700, false]] as const) {
+    for (const x of [{ s, since }, chosen, { s: { ...only.s, app: { ...only.s.app!, chats: only.s.app!.chats.filter((c) => c.id === 'h-ids') } }, since: only.since }]) {
+      const styles = (covered: number) => [...drawn(x.s, x.since, { side, covered }).matchAll(/<(?:div|header|i|section|article|button) class="(hn-[\w-]+)"[^>]*?style="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`).filter((m) => stays || !m.startsWith('hn-right'));
+      expect(styles(0).length).toBeGreaterThan(2);
+      expect(styles(side)).toEqual(styles(0));
+    }
+  }
+});
 
 it('marks the card of a chat that failed, not of one that is only silent, also once he has seen it', () => {
   const { s, since } = day('asks');
