@@ -263,6 +263,7 @@ export class FakeAdapter implements Adapter {
   probeFails = new Set<string>();
   readLimits?: Adapter['readLimits'];
   askAlone?: Adapter['askAlone'];
+  declare openElsewhereIds?: Adapter['openElsewhereIds']; // no field: some tests set it on the prototype
   // Optional hooks for auth tests.
   onSignIn?: (account: Account, opts?: { method?: SignInMethod; screen?: { cols: number; rows: number } }) => Promise<AuthProcess>;
   onSignOut?: (account: Account) => Promise<void>;

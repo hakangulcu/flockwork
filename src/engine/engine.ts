@@ -2,7 +2,7 @@
 // and enforces the app's rules. The window talks to it through handleCommand(); the chats through the tool* methods.
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -130,6 +130,7 @@ import {
   undoGeminiPlan,
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
+import { geminiFilesSign } from './adapters/gemini-presence.js';
 import { EFFORTS, hasAllOf, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
@@ -258,6 +259,15 @@ import {
 export const MCP_SERVER_NAME = 'orchestrator';
 const OF_MIX = 'mix:'; // in front of the project's id, where the store keeps whose process one is
 const OF_SETUP = 'setup:'; // and of the task's, for its setup command
+// The number (inode) of a file. 0: there is none. Null: the app may not look there.
+const fileNumber = (file: string): number | null => {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.ino ?? 0;
+  } catch {
+    return null;
+  }
+};
+const PID_KEPT_MS = 10_000; // the number of a process is kept within this after its start, also on a busy Mac
 const OWN_REASON = 'own-reason:'; // in front of a task's id: why the chat suggested it, without what the app said before that
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
@@ -605,6 +615,7 @@ export class Engine {
   private readonly policy: Policy;
   private quietChecked: number;
   private closing = false;
+  private ownStart: string | null = null; // when this process started, as soon as ps has said it
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
@@ -1484,6 +1495,7 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
+    void processStart(process.pid).then((at) => (this.ownStart = at));
     const [left, ofMixes, ofSetups, ofBoth]: [ChatPid[], ChatPid[], ChatPid[], ChatPid[]] = [[], [], [], []];
     for (const p of this.store.listProcesses()) (p.chatId.startsWith(OF_MIX) ? ofMixes : p.chatId.startsWith(OF_SETUP) ? ofSetups : p.chatId.startsWith(OF_BOTH) || unborn.has(p.chatId) ? ofBoth : left).push(p);
     this.both.start(Promise.all(ofBoth.map((p) => this.endLeftover(p))));
@@ -1498,7 +1510,8 @@ export class Engine {
     const note = (m: Message, text: string) =>
       this.store.putMessage({ id: randomUUID(), from: 'app', to: m.from, kind: 'note', text, replyTo: m.id, status: 'queued', reason: null, at: new Date(this.now()).toISOString() });
     for (const chat of [...this.chats.values(), ...this.removed.values()]) {
-      this.undoPendingGeminiPlan(chat.id);
+      const stays = this.undoPendingCopy(chat.id);
+      if (stays) this.store.appendTranscript(chat.id, new Date(this.now()).toISOString(), { type: 'note', text: stays });
     }
     for (const chat of this.chats.values()) {
       this.settleFork(chat);
@@ -1598,7 +1611,11 @@ export class Engine {
   private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<boolean> {
     if ((await processStart(engine.pid)) === engine.startedAt) return false;
     const started = await processStart(pid);
-    if (started ? started === startedAt : await startedBy(engine.pid, pid)) {
+    // Kept before ps had answered: it ran at that time, so a process with its number that began later is another one.
+    const keptAt = startedAt.endsWith('Z') ? Date.parse(startedAt) : null;
+    const before = started && keptAt !== null ? keptAt - Date.parse(`${started} UTC`) : null;
+    const isIt = before === null ? started === startedAt : before >= 0 && before < PID_KEPT_MS;
+    if (started ? isIt : await startedBy(engine.pid, pid)) {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     } else if (!started && isPidAlive(-pid)) this.log(`a group ${pid} runs on: it had the number of a command of ${this.who(chatId)}, but nothing shows that the app started it`);
@@ -2721,11 +2738,20 @@ export class Engine {
   // written once there is room.
   private async rememberPid(chatId: Id, pid: number | null | undefined, runs: () => boolean): Promise<void> {
     if (!pid) return;
+    // A setup command first without its start: ps takes a while, and the engine can be killed meanwhile. Not a chat's CLI:
+    // its start says which process it is (started.ts).
+    const early = chatId.startsWith(OF_SETUP) || chatId.startsWith(OF_MIX) ? new Date().toISOString() : '';
+    const keep = (startedAt: string, engineStart: string) => this.store.putProcess({ chatId, pid, startedAt, engine: { pid: process.pid, startedAt: engineStart } });
+    try {
+      if (early && this.ownStart && !this.closing && !this.held.takesNoWrite()) keep(early, this.ownStart);
+    } catch (err) {
+      this.log(`keeping the number of a process failed: ${appError(err)}`);
+    }
     const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
     while (engineStart && !this.closing && runs()) {
       try {
         // No start: a shell that is gone already, with what it started still running in its group.
-        return this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+        return keep(startedAt ?? early, engineStart);
       } catch (err) {
         this.log(`keeping the number of a process failed: ${appError(err)}`); // the CLI runs all the same
         await this.held.takesAgain();
@@ -3962,19 +3988,24 @@ export class Engine {
     if (handoff.fork) clean.fork = handoff.fork;
     if (handoff.geminiCopy) clean.geminiCopy = handoff.geminiCopy;
     if (handoff.geminiPlan) clean.geminiPlan = handoff.geminiPlan;
+    if (handoff.forkPlan) clean.forkPlan = handoff.forkPlan;
     if (handoff.geminiLeft?.length) clean.geminiLeft = handoff.geminiLeft;
     if (handoff.brief) Object.assign(clean, { brief: handoff.brief, briefSource: handoff.briefSource });
-    if (clean.fork || clean.geminiCopy || clean.geminiPlan || clean.geminiLeft || clean.brief) this.store.putHandoff(chatId, clean);
+    if (clean.fork || clean.geminiCopy || clean.geminiPlan || clean.forkPlan || clean.geminiLeft || clean.brief) this.store.putHandoff(chatId, clean);
     else this.store.dropHandoff(chatId);
   }
 
-  // Undoes any unfinished write-ahead Gemini copy plan left behind if the engine crashed mid-move.
-  private undoPendingGeminiPlan(chatId: Id): void {
+  // Undoes the copy of a move that was not written down: the move failed, or the engine crashed in it. What it returns is for
+  // the transcript: a copy that stays. No folder that the app may not read or write makes it throw: it runs at the start.
+  private undoPendingCopy(chatId: Id): string | null {
     const handoff = this.store.handoff(chatId);
-    if (!handoff?.geminiPlan) return;
-    undoGeminiPlan(handoff.geminiPlan);
-    const { geminiPlan: _dropped, ...rest } = handoff;
+    if (!handoff?.geminiPlan && !handoff?.forkPlan) return null;
+    const { geminiPlan, forkPlan, ...rest } = handoff;
+    if (geminiPlan) undoGeminiPlan(geminiPlan);
+    const is = forkPlan && fileNumber(forkPlan.stagedPath);
+    const stays = forkPlan && (is === null || is === forkPlan.ino) ? this.dropUnusedCopy({ fork: { ...forkPlan, sourceAccountId: '', sourceSessionId: '' } }) : null;
     this.saveHandoff(chatId, rest);
+    return stays;
   }
 
   // Falls back from a copied Gemini session to the prebuilt summary when agy cannot open the copied conversation.
@@ -4974,7 +5005,7 @@ export class Engine {
 
     const wasStopped = chat.state === 'stopped';
     this.atLimit.moveBegins(chat.id, opts.why, toAccount);
-    let takeBack: (() => void) | null = null; // the copy that this move made, until it is written down
+    let takeBack: (() => string | null) | null = null; // the copy that this move made, until it is written down
     try {
       // Detach any running or starting CLI before awaiting its exit, so two CLIs never overlap and the session file flushes.
       const proc = r.proc;
@@ -5015,14 +5046,14 @@ export class Engine {
       const fromAccount = this.accountOf(chat);
       const oldModel = chat.model;
       this.settleFork(chat);
-      this.undoPendingGeminiPlan(chat.id);
+      const cut = this.undoPendingCopy(chat.id);
       const prevHandoff = this.store.handoff(chat.id);
       const oldFork = prevHandoff?.fork;
       const oldGeminiCopy = prevHandoff?.geminiCopy;
       const { account: srcAccount, sessionId: srcSessionId } = this.goesOnFrom(chat, prevHandoff);
 
       // A staged Claude copy that never ran goes first: found again as the source, it would hide what the original gained since.
-      const stays = [this.dropUnusedCopy({ fork: oldFork })];
+      const stays = [cut, this.dropUnusedCopy({ fork: oldFork })];
 
       let nextLeft = [...(prevHandoff?.geminiLeft ?? [])];
 
@@ -5070,9 +5101,12 @@ export class Engine {
           sourcePath: oldFork?.sourcePath,
           srcCwd: chat.cwd,
           dstCwd: chat.cwd,
+          before: ({ sourcePath, stagedPath, ino }) => {
+            takeBack = () => this.undoPendingCopy(chat.id);
+            this.saveHandoff(chat.id, { ...(prevHandoff ?? {}), forkPlan: { sourcePath, stagedPath, ino } });
+          },
         });
         if (prepared) {
-          takeBack = () => removeStagedFork(prepared.stagedPath, prepared.sourcePath);
           mode = 'fork';
           hasHistory = true;
           nextHandoff = {
@@ -5098,7 +5132,7 @@ export class Engine {
           replaceIfMatches: expectedDst,
         });
         if (plan) {
-          takeBack = () => this.undoPendingGeminiPlan(chat.id);
+          takeBack = () => this.undoPendingCopy(chat.id);
           // Persist the write-ahead plan BEFORE touching any files so an engine crash mid-copy can be undone cleanly.
           this.saveHandoff(chat.id, {
             ...(prevHandoff ?? {}),
@@ -5128,13 +5162,14 @@ export class Engine {
                 sourceDbPath: plan.sourceDbPath,
                 copiedDbPath: plan.copiedDbPath,
                 copiedBrainPath: plan.copiedBrainPath,
+                copied: { files: geminiFilesSign(freshTo, this.home, plan.sessionId), at: Date.now() },
                 ...(plan.aside.length ? { aside: plan.aside } : {}),
                 fallbackBrief: buildFallbackBrief().brief,
                 briefSource,
               },
             };
           } else {
-            this.undoPendingGeminiPlan(chat.id);
+            this.undoPendingCopy(chat.id);
             forkFallback = true;
           }
         } else {
@@ -5228,7 +5263,8 @@ export class Engine {
       this.log(`${this.who(chat.id)} moved from ${fromAccount.name} to ${freshTo.name} (${opts.why}, ${mode})`);
     } catch (err) {
       try {
-        takeBack?.();
+        const left = takeBack?.();
+        if (left) this.transcript(chat.id, { type: 'note', text: left });
       } catch (failed) {
         this.log(`taking back the copy of a move of ${this.who(chat.id)} failed: ${appError(failed)}`);
       }
@@ -5255,9 +5291,11 @@ export class Engine {
   // outside the app, or the original may be gone. Else both stay where they are, and the text for the transcript says where.
   private dropUnusedCopy({ fork, geminiCopy: gemini }: Pick<ChatHandoff, 'fork' | 'geminiCopy'>): string | null {
     const stays = (file: string, before = '') => `The copy of this session at ${file} stays there: it may hold more than the original.${before}`;
-    if (fork?.stagedPath && existsSync(fork.stagedPath)) {
-      if (!fork.sourcePath || !hasAllOf(fork.sourcePath, fork.stagedPath)) return stays(fork.stagedPath);
-      removeStagedFork(fork.stagedPath, fork.sourcePath);
+    if (fork?.stagedPath) {
+      const [file, is] = [fork.stagedPath, fileNumber(fork.stagedPath)];
+      if (is && (!fork.sourcePath || !hasAllOf(fork.sourcePath, file))) return stays(file);
+      if (is) removeStagedFork(file, fork.sourcePath);
+      if (is === null || fileNumber(file) !== 0) return `A copy of this session may still be at ${file}: the app could not look there, or not remove it.`;
     }
     if (!gemini) return null;
     // The app writes the database anew when it copies it. The log beside it is the same in both, and grows with each turn.
@@ -9643,7 +9681,8 @@ export class Engine {
   private async removeChat(chat: Chat): Promise<void> {
     this.outside.stopWatching(chat.id);
     this.dropAsks(chat.id);
-    this.undoPendingGeminiPlan(chat.id);
+    const cut = this.undoPendingCopy(chat.id);
+    if (cut) this.transcript(chat.id, { type: 'note', text: cut });
     const handoff = this.store.handoff(chat.id);
     if (handoff?.fork) {
       const stays = this.dropUnusedCopy({ fork: handoff.fork });

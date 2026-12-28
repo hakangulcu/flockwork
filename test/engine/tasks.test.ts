@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { Store } from '../../src/engine/store.js';
 import { runSetup } from '../../src/engine/worktrees.js';
 import { hisOwn } from '../../src/shared/app-requests.js';
 import type { FinishResult, Id, MergeChanges, MergeState, Task } from '../../src/shared/protocol.js';
@@ -519,10 +520,11 @@ describe('task worktrees', () => {
   });
 
   // A setup whose child ignores SIGTERM and outlives the shell; the child's pid is written outside the worktree.
-  const stubbornSetup = async (projectId: Id, name: string) => {
+  const stubbornSetup = async (projectId: Id, name: string, began = () => {}) => {
     const pidFile = path.join(h.dataDir, `${slugOf(name)}.pid`);
     await h.cmd({ type: 'update_project', projectId, baseBranch: 'main', setupCommand: `(trap '' TERM; sleep 30) & echo $! > '${pidFile}'; wait`, copyFiles: [] });
     const t = await create(projectId, name);
+    began();
     await h.waitFor(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim(), 'setup child started');
     return { t, child: Number(readFileSync(pidFile, 'utf8')) };
   };
@@ -543,20 +545,28 @@ describe('task worktrees', () => {
     expect(alive(child)).toBe(false);
   });
 
-  it('the next engine ends a setup command that one that died left running, before a chat of the task starts, and the log says so', async () => {
+  it.each(['at once', 'a second later', 'while its number is of another program'])('the next engine ends a setup command that one that died left running, before a chat of the task starts, and the log says so (it died %s)', async (when) => {
     h = await startHarness();
     const { projectId } = await h.setup({});
-    const { t, child } = await stubbornSetup(projectId, 'Cut setup');
-    await new Promise((r) => setTimeout(r, 1_000)); // its number is kept by now
+    let left = '';
+    const { t, child } = await stubbornSetup(projectId, 'Cut setup', () => (left = when === 'a second later' ? '' : killedNow(h)));
+    if (!left) await new Promise((r) => setTimeout(r, 1_000)); // when it started is kept too by now
     const died = h;
-    h = await startHarness({ dataDir: killedNow(died) });
+    const dataDir = left || killedNow(died);
+    const other = when === 'while its number is of another program';
+    if (other) {
+      const store = new Store(dataDir);
+      for (const p of store.listProcesses()) store.putProcess({ ...p, startedAt: new Date(Date.now() - 3_600_000).toISOString() }); // the program there began after that
+      store.close();
+    }
+    h = await startHarness({ dataDir });
     try {
       const start = h.claude.start.bind(h.claude);
       let ranOn: boolean | null = null;
       h.claude.start = (o) => ((ranOn = alive(child)), start(o));
       await openChat(projectId, t.id, 'Coder', true);
       await h.waitFor(() => h.chat('Coder').state === 'idle', 'the coder started');
-      expect(ranOn).toBe(false);
+      expect(ranOn).toBe(other);
       expect(task(t.id).log.at(-1)).toMatchObject({ level: 'warning', text: expect.stringMatching(/^The app ended while the setup command ".+" ran: it may not have finished\. Run it again in .+ if it is needed\.$/s) });
     } finally {
       await died.close();

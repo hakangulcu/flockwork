@@ -11,7 +11,7 @@ import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { executeGeminiCopy, fingerprintGeminiSession, geminiBrainDir, geminiEnv, hooksAreWeaker, planGeminiCopy, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig, undoGeminiPlan } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, logOf, readGeminiTranscript, resultOf } from './gemini-log.js';
-import { geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
+import { geminiFilesSign, geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
 import { neverBegan } from '../../shared/checks.js';
@@ -1756,6 +1756,10 @@ describe('gemini adapter', () => {
       expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'stale-1'], { look: true }))]).toEqual(['held-1']);
       // What the app itself wrote is no sign of somebody else.
       expect([...(await adapter.openElsewhereIds!(acc, ['nolock-recent'], { ownUntil: new Map([['nolock-recent', Date.now()]]) }))]).toEqual([]);
+
+      // Nor is a copy that it made, unless a process has it open.
+      const copied = new Map(['held-1', 'nolock-recent'].map((id) => [id, geminiFilesSign(acc, home, id)]));
+      expect([...(await adapter.openElsewhereIds!(acc, ['held-1', 'nolock-recent'], { copied }))]).toEqual(['held-1']);
 
       // A look over all processes finds the conversation of that one, without agy's own list. Of one that runs a prompt only when it is asked for.
       const proc = { pid: holder.pid!, ppid: 1, tty: 'ttys001', startedAt: (await processStart(holder.pid!))!, command: '/opt/bin/agy --model x' };
