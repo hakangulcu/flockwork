@@ -1728,24 +1728,69 @@ it('after a drop the first one in sight who asks stands whole too, with its butt
   const far = let1(END + 17, [0, 0]);
   expect(slid(far.m, MOVED)![1]).toBeGreaterThan(100);
 
-  // The buttons, frame by frame.
-  const { m, q } = a;
-  Object.assign(m, { alive: true, dt: 1 / 60, chats: m.chats.filter((o) => o === q || o === a.c) });
-  let stood: Stood | null = null;
-  let [last, still, first] = [NaN, 0, 0];
-  for (let now = 10_000; now < 12_500; now += 1000 / 60) {
+  // The buttons, frame by frame, also when the card that he moved is the one that asks.
+  const own = let1(END + 17, [0, 500]);
+  expect(slid(own.m, ASKS)).toEqual([0, -17]);
+  for (const { m, q, c } of [a, own]) {
+    Object.assign(m, { alive: true, dt: 1 / 60, chats: m.chats.filter((o) => o === q || o === c) });
+    let stood: Stood | null = null;
+    let [last, still, first] = [NaN, 0, 0];
+    for (let now = 10_000; now < 12_500; now += 1000 / 60) {
+      look(m);
+      drawnAs(m);
+      const [x, y] = [(q.x - half(m)) * m.k + m.tx + 20, (q.y + q.askY) * m.k + m.ty];
+      const place = [x, y + q.askH * m.k - 26, x + 60, y + q.askH * m.k] as const;
+      if (Math.abs(place[1] - last) > 0.01 || Number.isNaN(last)) still = now;
+      last = place[1];
+      stood = standing(stood, 'Allow', canAnswer(m, q, x, y, x + 200, place[3], 0) ? place : null, now);
+      const takes = !!stood && mayAllow({ shownAt: stood.since, lastAllowAt: 0 }, { detail: 1, key: 'Allow', began: { key: 'Allow', at: now } }, now);
+      if (takes && !first) first = now;
+    }
+    expect([isWhole(m, q), still > 10_300]).toEqual([true, true]); // it glided for a while
+    expect([first - still >= 700, first - still < 800]).toEqual([true, true]);
+  }
+});
+
+it.each<[string, (m: Model, day: Day) => void]>([
+  ['nothing', () => {}],
+  ['−', (m) => zoomTo(m, 0.8)],
+  ['a pinch to farther', (m) => { for (let i = 0; i < 8; i++) zoomAt(m, 900, 500, 0.96); }],
+  ['+', (m) => zoomTo(m, 1.25)],
+  ['Fit', fit],
+  ['a drag of the map', (m) => pan(m, 0, 40)],
+  ['another size of the window', (m) => (sized(m, 1500, 900), resized(m))],
+  ['a press on a direction', (m) => slideTo(m, 'below')],
+  ['an answer that is lit, and no more', (m) => (light(m, heardBy(m, ['n1'])), unlight(m))],
+  ['the names and back', (m) => (moreNames(m, m.VW), moreNames(m, m.VW))],
+  ['he answered', (m, day) => sync(m, { app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, state: 'working' })) }, transcripts: {}, project: 'shop' }, NOW)],
+  ['the chat is gone', (m, day) => sync(m, { app: { ...day.app, chats: day.app.chats.filter((c) => c.id !== 'n2') }, transcripts: day.transcripts, project: 'shop' }, NOW)],
+])('whatever ends the way back into sight after a drop, who asks has the buttons once map and card stand, and not before: %s', (_, act) => {
+  const day = crowd(4, { n2: 30 });
+  const m = crowded(day, 2102, 1053);
+  const q = m.byId.get('n2') as Chat;
+  const isHeld = () => !canAnswer(m, { ...q, inside: 1, shut: null, asks: q.asks }, 900, 400, 1000, 500, 0); // a box in the middle, so only the way counts
+  byHand(m);
+  m.chosen = true;
+  m.ty = 1053 - 92 + 60 - (q.y + q.h! / 2) * m.k; // cut at the lower edge
+  whole(m, 'n1', 2102);
+  expect(m.aim).not.toBeNull();
+  Object.assign(m, { alive: true, dt: 1 / 60 });
+  const places: string[] = [];
+  const held: boolean[] = [];
+  for (let i = 0; i < 300; i++) {
+    if (i === 6) act(m, day);
+    layout(m);
+    stays(m);
     look(m);
     drawnAs(m);
-    const [x, y] = [(q.x - half(m)) * m.k + m.tx + 20, (q.y + q.askY) * m.k + m.ty];
-    const place = [x, y + q.askH * m.k - 26, x + 60, y + q.askH * m.k] as const;
-    if (Math.abs(place[1] - last) > 0.01 || Number.isNaN(last)) still = now;
-    last = place[1];
-    stood = standing(stood, 'Allow', canAnswer(m, q, x, y, x + 200, place[3], 0) ? place : null, now);
-    const takes = !!stood && mayAllow({ shownAt: stood.since, lastAllowAt: 0 }, { detail: 1, key: 'Allow', began: { key: 'Allow', at: now } }, now);
-    if (takes && !first) first = now;
+    m.clock += 1000 / 60;
+    places.push([m.k, m.tx + q.x * m.k, m.ty + q.y * m.k].map((n) => n.toFixed(1)).join());
+    held.push(isHeld());
   }
-  expect([isWhole(m, q), still > 10_300]).toEqual([true, true]); // it glided for a while
-  expect([first - still >= 700, first - still < 800]).toEqual([true, true]);
+  const stands = places.findIndex((p) => p === places.at(-1));
+  expect([held[5], held.at(-1), m.byName]).toEqual([true, false, null]);
+  expect(held.lastIndexOf(true)).toBeLessThan(stands + 30);
+  if (_ === 'nothing') expect(held.lastIndexOf(true)).toBeGreaterThanOrEqual(stands - 1);
 });
 
 it('a map that could not be laid out as he arranged it stands in the order of the app, and is his again when that is over', () => {

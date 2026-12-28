@@ -17,6 +17,7 @@ const FADE = 26; // px over which the lower band begins
 export const SIDE = 6; // px at the left and the right where a card is closed
 const LAST = 20; // px between the left edge and him
 const TWO_ROWS = 66; // px: so much of the lower band the tools have
+const STANDS = 1; // px a second: slower than this a card stands
 
 // Where the map ends below. Two rows of tools stand in the lower band; a third one takes its height from the map.
 export const low = (m: Model): number => m.VH - m.foot;
@@ -88,8 +89,13 @@ export const farOut = (m: Model, f: Far): boolean => closes(m) && farEdge(m, f) 
 // At rest nobody stands there with a piece of his card.
 export function ends(m: Model): void {
   m.short = isShort(m);
-  const comes = m.byId.get(m.brings ?? '');
-  if (!m.aim && (comes?.is !== 'chat' || Math.hypot(comes.X - comes.x, comes.Y - comes.y) * m.k < 0.1)) m.brings = null;
+  // Whatever moves the map meanwhile, and whatever stops it: only where the card is drawn counts, so nothing can leave it without buttons.
+  for (const [id, was] of m.brings) {
+    const c = m.byId.get(id);
+    const at: Look | null = c?.is === 'chat' ? [m.k, c.x * m.k + m.tx, c.y * m.k + m.ty] : null;
+    if (!at || (was && Math.abs(at[0] - was[0]) * 900 + Math.hypot(at[1] - was[1], at[2] - was[2]) < STANDS * m.dt)) m.brings.delete(id);
+    else m.brings.set(id, at);
+  }
   for (const c of m.chats) {
     const out = (closes(m) || (!!m.byName && !m.hand.has(c.id))) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
@@ -215,9 +221,9 @@ export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number
   return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= (isLoose(m) ? low(m) - MIDDLE : m.VH);
 }
 // The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
-// the box that has the question and the buttons. One that the map brings back after a drop has them once the map and its card stand: the
+// the box that has the question and the buttons. While the map slides after a drop they come once the map and the card stand: the
 // time that a button has to stand still before a press counts (allowGuard.ts) begins then, and not in the last px of the way.
-export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => !m.byName && c.inside >= 0.99 && !c.shut && m.brings !== c.id && isClear(m, x0, y0, x1, y1, covered);
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => !m.byName && c.inside >= 0.99 && !c.shut && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
 
 /* ---------- him ---------- */
 

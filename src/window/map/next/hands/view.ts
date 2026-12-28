@@ -67,7 +67,7 @@ export function whole(m: Model, id: string, wide: number): void {
   const by = into(m, ...(fits ? both : box(c)), wide);
   if (!by.x && !by.y) return;
   m.aim = [m.k, m.tx + by.x, m.ty + by.y];
-  m.brings = fits ? first!.id : null;
+  m.brings = new Map(askers(m).map((q) => [q.id, null]));
 }
 
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.
