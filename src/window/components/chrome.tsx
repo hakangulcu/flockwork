@@ -2,6 +2,7 @@
 import { countOf } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
+import { FAILED } from '../../shared/says';
 import { usedAccount, type Account, type Chat, type Id, type Task } from '../../shared/protocol';
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
@@ -11,6 +12,7 @@ import { nightHint, nightOn } from '../night';
 import { clock, isRunning, isWorking, limitsText, Model, resetTime, SIGNS, STILL_READING, type Shape } from '../model';
 import { fullUntil } from '../home';
 import { howMuch, paceWords, usedUpUntil } from '../accountWords';
+import { chatsAtWork, listWords, taskWords } from '../listWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -79,6 +81,8 @@ export function Tree(props: {
 
   const row = (c: Chat, d: number, parentRowId?: string, showProj = false) => {
     const pName = showProj ? model.project(c.projectId)?.name : undefined;
+    const name = pName ? `${c.name} (${pName})` : c.name;
+    const says = NEXT ? listWords(model, c) : null;
     return (
       <button
         key={c.id}
@@ -87,16 +91,17 @@ export function Tree(props: {
         data-tree-id={'c:' + c.id}
         data-tree-parent={parentRowId}
         style={{ '--d': d } as React.CSSProperties}
-        title={pName ? `${c.name} (${pName})` : undefined}
+        data-still={says?.still ? '' : undefined}
+        title={says ? `${name}: ${says.full}` : pName && name}
         onClick={() => props.onOpen(c.id)}
         onDoubleClick={() => props.onFull(c.id)}
       >
-        <Sign is={model.dot(c)} title={model.label(c)} />
+        {says ? <Sign says is={says.sign} title={says.word ? undefined : says.full} /> : <Sign is={model.dot(c)} title={model.label(c)} />}
         <span className={'n' + (c.unread ? ' unread' : '')}>
           {c.name}
           {pName && <small className="pmeta"> · {pName}</small>}
         </span>
-        <Word is={model.dot(c)}>{model.word(c)}</Word>
+        {says ? says.word && <Word is={says.sign}>{says.word}</Word> : <Word is={model.dot(c)}>{model.word(c)}</Word>}
         <AccountIcon account={model.accountOf(c)} />
       </button>
     );
@@ -149,7 +154,7 @@ export function Tree(props: {
     const tChats = projChats.filter((c) => model.standsIn(c) === t.id);
     const roots = tChats.filter(isRoot);
     const isFolded = folded.has(t.id);
-    const sum = taskSummary(model, tChats);
+    const sum = foldedSays(model, tChats);
     const listId = `tree-task-${t.id}`;
     return (
       <div key={t.id} style={{ display: 'contents' }}>
@@ -169,23 +174,24 @@ export function Tree(props: {
             data-tree-row=""
             data-tree-id={'t:' + t.id}
             data-tree-parent={parentRowId}
-            title={`${t.name}: ${chatsTitle(tChats, `${onIt}in this task`)}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
+            data-still={isFolded && sum.still ? '' : undefined}
+            title={`${t.name}: ${titleOf(model, tChats, `${onIt}in this task`)}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
             onClick={pickTask}
           >
-            {isFolded ? <Sign says is={sum.dot} title={sum.needCount || sum.badCount ? undefined : shapeWord(sum.dot)} /> : <Icon name="branch" />}
+            {isFolded ? <Sign says is={sum.sign} title={sum.needCount || sum.bad ? undefined : sum.short} /> : <Icon name="branch" />}
             <span className="n">{t.name}</span>
             {isFolded && sum.needCount > 0 && (
               <Chip
                 small
                 says
-                tone={sum.border === 'bad' ? 'stuck' : 'needs'}
-                title={sum.border === 'bad' ? 'Failed or at its limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
+                tone={sum.red ? 'stuck' : 'needs'}
+                title={sum.red ? sum.bad : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
                 {sum.needCount}
               </Chip>
             )}
-            {isFolded && !sum.needCount && sum.badCount > 0 && (
-              <Chip small says tone="stuck" title="Failed or at its limit">
+            {isFolded && !sum.needCount && sum.bad && (
+              <Chip small says tone="stuck" title={sum.bad}>
                 !
               </Chip>
             )}
@@ -331,6 +337,7 @@ export function Tree(props: {
             const pTasks = tasksOf(p.id);
             const outside = outsideTasks(l);
             const listId = `tree-proj-${p.id}`;
+            const { still, ...sign } = projectSign(model, l);
             return (
               <div key={p.id} style={{ display: 'contents' }}>
                 <div className="tr fold-row">
@@ -348,10 +355,11 @@ export function Tree(props: {
                     className="task-btn"
                     data-tree-row=""
                     data-tree-id={'p:' + p.id}
-                    title={chatsTitle(l, `${onIt}in ${p.name}`)}
+                    data-still={still ? '' : undefined}
+                    title={titleOf(model, l, `${onIt}in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <Sign says {...projectSign(model, l)} />
+                    <Sign says {...sign} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
@@ -419,7 +427,7 @@ export function Tree(props: {
         {only && !told && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
       {model.accounts.map((a) => {
-        const has = chatsTitle(all.filter((c) => usedAccount(c) === a.id), view === 'all' ? 'across all projects' : 'in this project');
+        const has = titleOf(model, all.filter((c) => usedAccount(c) === a.id), view === 'all' ? 'across all projects' : 'in this project');
         return (
           <button
             key={a.id}
@@ -617,8 +625,23 @@ export const runningCount = (chats: Chat[]) => chats.filter((c) => isRunning(c) 
 
 // The state of a task or a project, where no word stands beside its sign.
 const shapeWord = (is: Shape): string | undefined => Object.values(SIGNS).find((s) => s.dot === is)?.word;
-function projectSign(model: Model, l: Chat[]): { is: Shape; title?: string } {
+function projectSign(model: Model, l: Chat[]): { is: Shape; title?: string; still: boolean } {
   const need = l.filter((c) => model.needsYou(c)).length;
+  const needs = need ? `${need} ${need === 1 ? 'needs' : 'need'} you` : undefined;
+  if (NEXT) {
+    const { sign, short, still } = taskWords(model, l);
+    return { is: sign, title: needs ?? (l.length ? short : undefined), still };
+  }
   const is = need ? 'waiting' : taskSummary(model, l).dot;
-  return { is, title: need ? `${need} ${need === 1 ? 'needs' : 'need'} you` : is === 'new' ? undefined : shapeWord(is) };
+  return { is, title: needs ?? (is === 'new' ? undefined : shapeWord(is)), still: false };
 }
+// A folded task. bad: what a red "!" stands for; red: the number is red too.
+function foldedSays(model: Model, l: Chat[]): { sign: Shape; short?: string; still: boolean; needCount: number; bad: string; red: boolean } {
+  if (NEXT) {
+    const { failed, ...says } = taskWords(model, l);
+    return { ...says, bad: failed ? FAILED : '', red: false };
+  }
+  const { dot, needCount, badCount, border } = taskSummary(model, l);
+  return { sign: dot, short: shapeWord(dot), still: false, needCount, bad: badCount ? 'Failed or at its limit' : '', red: border === 'bad' };
+}
+const titleOf = (model: Model, l: Chat[], where: string): string => (NEXT ? chatsAtWork(model, l, where) : chatsTitle(l, where));

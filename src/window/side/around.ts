@@ -31,7 +31,7 @@ const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one
 
 // Its project, its task, and where it runs: beside the account.
 export function placeOf(model: Model, c: Chat): string {
-  const place = c.closedAt ? 'closed' : c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : null;
+  const place = c.closedAt ? 'closed' : c.found || c.openElsewhere ? `in ${foundPlace(c)}` : null;
   return [model.project(c.projectId)?.name, model.task(c.taskId)?.name, place].filter(Boolean).join(' · ');
 }
 

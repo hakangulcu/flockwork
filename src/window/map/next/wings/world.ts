@@ -1,6 +1,6 @@
 // Who is on the map: from the state of the app to chats, agents and talks. Whoever was there stays the same object and keeps his
 // place; who is new comes behind the others. No sizes and no drawing here.
-import { IN_CLAUDE_APP, STILL_READING } from '../../../model';
+import { IN_CLAUDE_APP, STILL_READING, isCutOff, stepText } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
@@ -25,6 +25,7 @@ export interface Input {
 
 const NOT_FOUND = 'not-found:'; // the id of a chat that the engine did not find begins so; the name the other side gave follows
 const SAYS = 14; // sentences that are kept of a chat
+const CUT = 'The app quit in the middle of its turn. Your last message may not have been handled.'; // as on Home
 const FEW = 9; // up to so many agents stand on one side
 const MANY = 12; // from here on a chat has many: one line for each, and a list of what came out
 const MARKS = 90; // of those that ended: more are only counted
@@ -107,7 +108,7 @@ const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt && !
 export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
 export function stateOf(m: Model, c: Chat): ChatState {
   if (m.offline) return { k: 'rests', text: 'Not known' };
-  if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
+  if (c.asks !== null) return { k: 'asks', text: c.cut ? 'Cut off' : 'Asks you' };
   if (c.now.state === 'crashed') {
     const at = time(c.now.words?.failed?.at ?? c.now.lastTurnAt);
     return { k: 'failed', text: at === null ? FAILED : `${FAILED} ${when(m, at)}`, short: FAILED };
@@ -159,19 +160,35 @@ function askedAt(lines: readonly TranscriptEvent[] = []): number | null {
   }
   return at;
 }
+// Since when it waits for him. A question on its own screen comes without a time: then it is when this window first saw it, kept by the
+// state in which the chat asked. After a reload that is now, so it never stands before one whose time is known.
+const firstSeen = new WeakMap<MapChat, number>();
+function waitsSince(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
+  const known = isCut ? time(lines?.findLast((e) => e.item.type === 'note')?.at) : (time(c.asksTrust?.since) ?? askedAt(lines) ?? time(c.needs?.[0]?.at ?? c.step?.since));
+  if (known !== null) return known;
+  const at = firstSeen.get(c) ?? firstSeen.get(before) ?? now;
+  firstSeen.set(c, at);
+  return at;
+}
 // When it failed.
 export const failedAt = (c: Chat): number => time(c.now.words?.failed?.at ?? c.now.lastTurnAt) ?? c.born;
-// The question whether the project is trusted holds up all its chats: it comes before the others.
-const holdsMost = (c: Chat): number => Number(c.asks !== null && !!c.now.asksTrust);
-// Those who ask him, who waits longest first.
-export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => holdsMost(b) - holdsMost(a) || a.since - b.since || (a.id < b.id ? -1 : 1));
+// The question whether the project is trusted holds up all its chats: it comes before the others. One that was cut off asks nothing: it
+// comes after all who ask.
+const holdsMost = (c: Chat): number => (c.cut ? -1 : Number(c.asks !== null && !!c.now.asksTrust));
+const restedAt = (c: Chat): number => time(c.now.lastTurnAt) ?? c.born;
+// Those who wait for him, who waits longest first. Of several that the window saw at once and whose time nobody tells, the one whose
+// last turn ended first: none began to ask before that.
+export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => holdsMost(b) - holdsMost(a) || a.since - b.since || restedAt(a) - restedAt(b) || (a.id < b.id ? -1 : 1));
+// What so many of them do. cut: one of them was cut off, and asks nothing. "2 ask you", "1 waits for you".
+export const wantHim = (n: number, cut: boolean): string => (cut ? `${n === 1 ? 'waits' : 'wait'} for you` : `${n === 1 ? 'asks' : 'ask'} you`);
 
 // Nothing new for this map: only another project moved on, or a chat ran a command between two sentences.
 export function sameHere(was: Input, now: Input): boolean {
   if (was.project !== now.project || was.app.messages !== now.app.messages || was.app.tasks !== now.app.tasks || was.app.removedChats !== now.app.removedChats || was.app.accounts !== now.app.accounts) return false;
   const [a, b] = [was, now].map((x) => x.app.chats.filter((c) => c.projectId === x.project)) as [MapChat[], MapChat[]];
   const says = (x: Input, id: Id) => saysOf(x.transcripts[id]);
-  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at);
+  const waits = (x: Input, c: MapChat) => (asksHim(c) ? askedAt(x.transcripts[c.id]) : isCutOff(c, x.transcripts[c.id])); // its lines can come after it
+  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at && waits(was, c) === waits(now, c));
 }
 
 /* ---------- him, and who is there ---------- */
@@ -222,6 +239,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.kids = [];
       // Nobody tells when a chat was started again: the window sees that it stands no longer as failed.
       if (knew && c.now.state === 'crashed' && ['starting', 'idle'].includes(now1.state) && c.now.moved?.at === now1.moved?.at) c.restarted = now;
+      const before = c.now;
       c.now = now1;
       c.name = called(c.id);
       const pair = pairOfWho(tasks.get(now1.taskId ?? ''), c.id);
@@ -235,13 +253,15 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
       const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
-      c.says = says.length || !now1.step?.text || startsNow(now1) ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
+      const step = stepText(now1 as Protocol);
+      c.says = says.length || !step || startsNow(now1) ? says : [{ at: time(now1.step!.since) ?? now, text: step }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
       const asked = c.asks !== null;
-      c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
-      if (c.asks !== null) c.since = time(now1.asksTrust?.since) ?? askedAt(transcripts[c.id]) ?? time(now1.needs?.[0]?.at ?? now1.step?.since ?? now1.lastTurnAt) ?? c.born;
+      c.cut = !offline && !asksHim(now1) && isCutOff(now1, transcripts[c.id]);
+      c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? step ?? '') : null;
+      if (c.asks !== null) c.since = waitsSince(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.byName) stand(m);
       c.works = !offline && atWork(now1);
@@ -267,8 +287,8 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
   m.places = arranged?.places ?? m.places;
-  // One looks first at who asks him, then at what failed, then where most goes on.
-  const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
+  // One looks first at who asks him, then at what was cut off, then at what failed, then where most goes on.
+  const urgent = (c: Chat): number => (c.asks !== null ? (c.cut ? 5e5 : 1e6) : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
   const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || holdsMost(b) - holdsMost(a) || (a.asks !== null ? a.since - b.since : 0) || b.last - a.last)[0]?.id ?? null;
   if (chats.length) m.opened ??= now;
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
@@ -399,8 +419,9 @@ export function isPast(m: Model, input: Input, at: number): boolean {
   const rows = (all: readonly Chat[]): unknown[] => all.map((c) => [c.id, rows(c.kids)]);
   return JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
 }
-// Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group.
-export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || !!m.heard || m.chats.some((c) => c.asks !== null);
+// Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group. One that was cut off does not
+// count: it can wait for days.
+export const isBusy = (m: Model): boolean => !!m.held || !!m.naming || !!m.heard || m.chats.some((c) => c.asks !== null && !c.cut);
 
 const OPENS = 1500; // ms in which it is still opening: what comes later has no movement
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
@@ -411,7 +432,7 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, cut: false, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
@@ -751,7 +772,7 @@ export interface Top {
   failed: number;
   hush: { id: Id; text: string } | null; // chats without a sign
   silent: string | null; // the same of agents
-  rest: boolean; // nobody asks, and nothing on the map failed
+  rest: boolean; // nobody waits for him, and nothing on the map failed
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
 // All that ended and did not fail, by their ids, and how many they are in words. Of those that the chat's own list has no room for the
@@ -761,7 +782,7 @@ export function overWords(m: Model, c: Chat, what = ''): string[] {
   const { done, stopped } = countOf(m, c.agents, c.past);
   return [done && `${what ? plural(done, what) : done} finished`, stopped && `${stopped} stopped`, c.now.agentsMore && `${c.now.agentsMore} more ended`].filter((x): x is string => !!x);
 }
-// at: who asks him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
+// at: who waits for him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
 export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
@@ -776,7 +797,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
   const title = `${who} and ${plural(agents, 'agent')} at work`;
   return {
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
-    asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
+    asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} ${wantHim(1, asks[0].cut)}` } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
     failed: failedOnes(m).length + crashed,
     hush: hush[0] ? { id: hush[0].id, text: hush.length > 1 ? `${hush.length} chats silent` : `${short(hush[0])} silent for ${lasted(m.now - Date.parse(hush[0].now.quietSince!))}` } : null,

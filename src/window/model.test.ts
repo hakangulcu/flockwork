@@ -183,7 +183,11 @@ describe('a chat card after a restart', () => {
     // So it is when a command of the user ran in the chat, whose end is recorded after that.
     const ran = add(cut, { type: 'shell_end', id: 'sh1', exitCode: null, ended: 'The app closed', text: '' });
     expect(info(ran).doing).toBe(info(cut).doing);
-    expect(new Model(ran.app!, ran.transcripts, new Set(), NOW).needsYou(ran.app!.chats.find((c) => c.id === 'c-tcode')!)).toBe(true);
+    const needs = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW).needsYou(s.app!.chats.find((c) => c.id === 'c-tcode')!);
+    expect(needs(ran)).toBe(true);
+    // And when it asked something: the engine closes that behind the note. Once he has read it, it no longer counts.
+    const asked = add(cut, { type: 'permission_closed', requestId: 'perm-1' });
+    expect([info(asked).doing, needs(asked), needs(setState(asked, 'idle'))]).toEqual([info(cut).doing, true, false]);
   });
 
   it('never says a cut call still runs once the chat is read (idle)', () => {

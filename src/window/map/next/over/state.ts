@@ -82,7 +82,7 @@ export function foldedOf({ model }: OverActs, c: Chat): string {
   if (!card) return '';
   const about = card.pending?.input as { description?: unknown } | undefined;
   const what = typeof about?.description === 'string' && about.description.trim() ? about.description : card.text;
-  return clean([!card.ask && !card.trust && (card.kind === 'permission' && !card.pending && asksInTerminal(c) ? IN_TERMINAL : card.word), what].filter(Boolean).join(': '));
+  return clean([!card.ask && !card.trust && (card.kind === 'permission' && !card.pending && asksInTerminal(c) ? IN_TERMINAL : card.kind !== 'cut' && card.word), what].filter(Boolean).join(': '));
 }
 
 export function overOf(acts: OverActs, c: Chat): Over | null {
@@ -147,8 +147,8 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
       const limit = limitOf(acts, c, ours);
       return { ...over, said, tone: 'limit', word: '', ...limit, notes: [...limit.notes, ...waits] };
     }
-    case 'cut': // the app quit in the middle of its turn
-      return { ...over, notes: waits, presses: [{ ...look, label: 'Open the chat' }] };
+    case 'cut': // the app quit in the middle of its turn: the word stands at the top of the card
+      return { ...over, word: '', notes: waits, presses: [{ ...look, label: 'Open the chat' }] };
     default:
       return { ...over, word: card.kind === 'question' && ours ? '' : card.word, notes: waits, presses: [look] };
   }

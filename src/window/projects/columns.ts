@@ -269,7 +269,7 @@ function isOf(model: Model, c: Chat): Is {
 const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietSince: null } : c, { now: model.now, account: (id) => model.account(id).name });
 
 // The app quit in the middle of its turn: what it said then is no question to him.
-const wasCut = (model: Model, c: Chat): boolean => c.state === 'finished_unread' && !asksHim(c) && model.waitsForYou(c);
+const wasCut = (model: Model, c: Chat): boolean => !model.offline && !asksHim(c) && model.cutOff(c);
 
 // The engine closes a question in these words when nobody answered it here.
 const NO_ANSWER = ['Skipped.', 'Closed on its screen.', 'Closed: the chat waits for no answer any more.'];
@@ -306,7 +306,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     about,
     vendor: account.provider,
     account: account.name,
-    place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
+    place: c.found || c.openElsewhere ? `in ${foundPlace(c)}` : '',
     is,
     text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool, wants.input)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',

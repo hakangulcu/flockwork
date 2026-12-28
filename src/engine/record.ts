@@ -468,7 +468,7 @@ class Collector {
     const runs = s.count ?? 1;
     if (s.kind === 'agent') o.agents.push({ kind: s.agentKind ?? '', name: (s.name ?? '').replace(/^(.{70,}\s)\S*$/, '$1…'), state: s.state, ms: s.ms });
     else if (s.kind === 'file' && s.tags?.includes('change')) o.files.push({ path: s.text, edits: runs, added: s.lines?.added ?? null, removed: s.lines?.removed ?? null });
-    else if ((s.kind === 'command' && s.by !== 'user') || s.kind === 'commit') {
+    else if (((s.kind === 'command' && s.by !== 'user') || s.kind === 'commit') && s.state !== 'waiting') { // whether that one runs nobody knows
       const does = s.kind === 'commit' ? gitDoes(s.text) : [];
       const did = { command: uncut(s.text), runs, state: s.background && s.state === 'done' ? ('background' as const) : s.state };
       if (does.length) o.git.push({ does, ...did });

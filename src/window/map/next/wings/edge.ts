@@ -5,6 +5,7 @@ import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
+import { askers, plural, wantHim } from './world';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
 // the band ends, the first word, the last middle, where a card is closed.
@@ -13,7 +14,7 @@ const [BAND, FIRST, HIGHEST, OPENS] = [20, 16, 14, 22];
 // In a card at rest: how far below the sentence its first word begins, how far above the lower edge its last one stands.
 const [BEGINS, ENDS] = [34, 100];
 const FADE = 26; // px over which the lower band begins
-const SIDE = 6; // px at the left and the right where a card is closed
+export const SIDE = 6; // px at the left and the right where a card is closed
 const LAST = 20; // px between the left edge and him
 
 export const isCut = (m: Model): boolean => (m.byName ? m.byName.over : m.cut);
@@ -120,14 +121,39 @@ export const isWhole = (m: Model, c: Chat): boolean => {
   return c.inside > 0.5 && x1 - x0 > 2 * half(m) - 1 && y1 - y0 > c.h! - 1;
 };
 
-// The chats that lie outside the window, in one word for each direction.
-export function outside(m: Model): { edge: Edge; n: number }[] {
+// Those beyond that edge who wait for him, in the order of askers. While the map shows who heard a sentence nobody is counted.
+export const askingAt = (m: Model, edge: Edge): Chat[] => (m.heard ? [] : askers(m).filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
+export interface Outside {
+  edge: Edge;
+  n: number;
+  asks: number;
+  cut?: true | undefined;
+}
+// The chats that lie outside the window, in one word for each direction. asks: how many of them wait for him;
+// cut: one of these was cut off, and asks nothing.
+export function outside(m: Model): Outside[] {
   const out = new Map<Edge, number>([['above', 0], ['below', 0], ['left', 0], ['right', 0]]); // always in this order: a word stands where it stood before a press
   // One of another project that talks with two chats here has two cards: it is outside when both are.
   const far = (m.byName ? [] : m.far).filter((f) => !m.heard || m.heard.chats.has(f.id)).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
   const all = [...m.chats.filter((c) => c.vis > 0.5 && (!m.heard || m.heard.chats.has(c.id))).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
-  return [...out].filter(([, n]) => n).map(([edge, n]) => ({ edge, n }));
+  return [...out].filter(([, n]) => n).map(([edge, n]) => {
+    const asks = askingAt(m, edge);
+    return { edge, n, asks: asks.length, cut: asks.some((c) => c.cut) || undefined };
+  });
+}
+// What the tools say of them. yellow: who waits for him; whole: what a screen reader hears. isNarrow: beside an open side little is free, and
+// the tools have to stay in two rows: no "chats", and when somebody asks in more than one direction, there only who asks.
+export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boolean): { edge: Edge; words: string; yellow: string; whole: string }[] {
+  const several = all.filter((o) => o.asks).length > 1;
+  return all.map(({ edge, n, asks, cut }) => {
+    const where = edge === 'left' || edge === 'right' ? `to the ${edge}` : edge;
+    const [count, yellow] = [isHeard ? `${n} of them` : plural(n, 'chat'), asks ? `${asks} ${wantHim(asks, !!cut)}` : ''];
+    const comma = yellow && ', ';
+    const whole = `${count} ${where}${comma}${yellow}`;
+    if (isNarrow && several && asks) return { edge, words: '', yellow: `${yellow} ${where}`, whole };
+    return { edge, words: `${isNarrow && !isHeard ? n : count} ${where}${comma}`, yellow, whole };
+  });
 }
 // Whether no card at all is in sight when he looks at it so, with everybody at his place.
 export function isBare(m: Model, [k, tx, ty]: Look): boolean {
@@ -184,11 +210,17 @@ export function seat(m: Model): Seat | null {
     moved(m);
     return { ...own, y: m.hisY };
   }
-  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there.
+  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there. Above or below the
+  // window that is the end next to his place: it is where he stood before the window got narrower, as the list of chats makes it.
   const first = Math.min(...m.roots.filter((c) => c.vis > 0.3 && !c.away).map((c) => X(c.x - half(m))));
-  if (X(forkX(m)) > 0 && free(Y(own.y)) && first > at + R + 20) {
+  const y = Y(own.y);
+  const high = (closes(m) && y < hi ? [hi, lo] : closes(m) && y > lo ? [lo, hi] : [y]).find((v) => free(v));
+  if (X(forkX(m)) > 0 && high !== undefined && first > at + R + 20) {
     m.hisX = (at - m.tx) / m.k;
-    return { ...own, x: m.hisX };
+    if (high === y) return { ...own, x: m.hisX };
+    m.hisY = (high - m.ty) / m.k;
+    moved(m);
+    return { ...own, x: m.hisX, y: m.hisY };
   }
   // Its line comes from the left at its own height.
   const comes = (c: Chat) => {

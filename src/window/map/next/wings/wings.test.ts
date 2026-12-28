@@ -2,32 +2,35 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
+import { WAITS_FOR_USER } from '../../../../shared/describe';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
+import { APP_QUIT } from '../../../../shared/cuts';
 import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { withBothDay } from '../../../demo/both-day';
 import { makeDemo } from '../../../demo/data';
+import { withMapDay } from '../../../demo/map-day';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { Model as ChatModel } from '../../../model';
 import { arrangedOf } from '../hands/arranged';
 import { onMapOf, type OnMap } from '../../../heard';
 import { canName, spread } from './calm';
-import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
+import { BUNCH, carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, light, look, pan, resized, settle, show, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
-import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
+import { canAnswer, closes, isClear, outside, rests, seat, wordsOf } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
-import { hasDot, nameOf } from './names';
+import { hasDot, nameOf, wordOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { AGAIN, asLeft, buttonsOn, clock, isBusy, isPast, joinedTo, latest, short, stateOf, sync, topOf } from './world';
+import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -676,6 +679,9 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(of({ state: 'working', lastTurnAt: at(30), step: { text: 'Running npm test', since: at(20) } }).text).toBe('At work');
   const behind = of({ state: 'working', asksTrust: { since: at(1), first: false } });
   expect([behind.text, behind.words.includes('Starts once you trust the project.')]).toEqual(['Waits', true]);
+  // "Its terminal" is the tab of a chat of the app.
+  const there = of({ found: 'terminal', state: 'working', words: undefined, agents: [], step: { text: WAITS_FOR_USER, since: at(6) } });
+  expect([there.text, (there.m.byId.get('a') as Chat).asks]).toEqual(['Asks you', 'Waiting for your answer in your terminal']);
   // It has started, and nobody wrote to it yet: it finished nothing.
   expect(of({ state: 'idle', step: null, lastTurnAt: null, words: undefined, agents: [] }, {}).text).toBe('New');
   expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
@@ -1919,6 +1925,65 @@ it('only where height is missing one question stands open, that of who waits lon
   expect(folded(m)).toEqual(['n2']);
 });
 
+it('a chat that the quit of the app cut off waits for him as one that asks does, in its own words and after all who ask', () => {
+  const quit = (day: Day, ...ids: Id[]): Day => {
+    const lines = (id: Id) => [{ chatId: id, seq: 1, at: new Date(NOW - 90 * 60_000).toISOString(), item: { type: 'note' as const, text: APP_QUIT } }];
+    const chats = day.app.chats.map((c) => (ids.includes(c.id) ? { ...c, state: 'finished_unread' as const, step: null, lastTurnAt: new Date(NOW - 90 * 60_000).toISOString() } : c));
+    return { ...day, app: { ...day.app, chats }, transcripts: { ...day.transcripts, ...Object.fromEntries(ids.map((id) => [id, lines(id)])) } };
+  };
+  const of = (m: Model, id: Id) => m.byId.get(id) as Chat;
+  const heads = (m: Model) => topOf(m).asks?.text;
+  // Alone. For days nobody may open it: the map is still put in order again.
+  const alone = crowded(quit(crowd(25, {}), 'n2'), 1440, 900);
+  expect([stateOf(alone, of(alone, 'n2')), heads(alone), topOf(alone).rest, isBusy(alone)]).toEqual([{ k: 'asks', text: 'Cut off' }, 'Work on part 3 waits for you', false, false]);
+  expect([wordOf(of(alone, 'n2')), of(alone, 'n2').folded]).toEqual([['cut off', 'waits'], false]);
+  // Beside one that asks since later, that one comes first and is the open one.
+  const day = quit(crowd(25, { n19: 3 }), 'n2');
+  const both = crowded(day, 1440, 900);
+  expect([topOf(both).asks, of(both, 'n19').folded, of(both, 'n2').folded]).toEqual([{ id: 'n19', text: '2 chats wait for you' }, false, true]);
+  const failed = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n19' ? { ...c, state: 'crashed' as const } : c)) } }, 1440, 900);
+  expect(failed.first).toBe('n2');
+  // At the edge of the map, and beside the name of a group.
+  const group = (chats: Id[]) => {
+    const all = (d: Day) => ({ app: d.app, transcripts: d.transcripts, project: 'shop', arranged: { places: new Map(), joins: new Set(chats), groups: [{ id: 'g', name: 'G', chats }] } });
+    sync(both, all(day), NOW);
+    layout(both);
+    return howMany(both, both.bunches[0]!);
+  };
+  expect([group(['n2', 'n19']), group(['n2', 'n0']), group(['n19', 'n0'])]).toEqual(['2 chats, 2 wait for you', '2 chats, 1 waits for you', '2 chats, 1 asks you']);
+  const low = crowded(quit(crowd(60, { n1: 3 }), 'n45'), 1440, 900);
+  const below = () => wordsOf(outside(low), false, false).find((o) => o.edge === 'below')!.yellow;
+  expect(below()).toBe('1 waits for you');
+  // Its lines come after the chat itself: with them it counts.
+  const [was, now] = [{ ...day, transcripts: {}, project: 'shop' }, { ...day, project: 'shop' }];
+  expect(sameHere(was, now)).toBe(false);
+});
+
+it('who waits longest is right also with a question on the own screen of a chat, whose time nobody tells, and with chats that were cut off', () => {
+  const day = crowd(25, { n2: 2 });
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const with1 = (d: Day, id: Id, x: Partial<MapChat>): Day => ({ ...d, app: { ...d.app, chats: d.app.chats.map((c) => (c.id === id ? { ...c, ...x } : c)) } });
+  const order = (m: Model, d: Day, sec: number) => (sync(m, { app: d.app, transcripts: d.transcripts, project: 'shop' }, NOW + sec * 1000), askers(m).map((c) => c.id));
+  const works = with1(day, 'n19', { state: 'working', step: null, lastTurnAt: at(10) });
+  const m = open(works, 1440, 900);
+  // It begins to ask after n2; that its turn before ended long ago says nothing.
+  const asks = with1(works, 'n19', { screenWaits: 'It asks for your permission on its screen.' });
+  expect(order(m, asks, 1)).toEqual(['n2', 'n19']);
+  // It keeps its place while it asks, whatever else changes in it, and on a map that opens again.
+  const third = (d: Day): Day => ({ ...with1(d, 'n5', { state: 'needs_permission', step: null }), transcripts: { ...d.transcripts, n5: [{ ...d.transcripts.n2![0]!, chatId: 'n5', at: new Date(NOW + 5000).toISOString() }] } });
+  const later = third(with1(asks, 'n19', { model: 'other' } as Partial<MapChat>));
+  expect([order(m, later, 6), order(newModel(values, measure, NOW), later, 7)]).toEqual([['n2', 'n19', 'n5'], ['n2', 'n19', 'n5']]);
+  // The lines that say since when one asks can come after the chat itself.
+  expect(sameHere({ ...later, project: 'shop' }, { ...later, transcripts: { ...later.transcripts, n2: [] }, project: 'shop' })).toBe(false);
+  // The next question is another one.
+  order(m, third(works), 8);
+  expect(order(m, third(with1(works, 'n19', { screenWaits: 'It asks again.' })), 9)).toEqual(['n2', 'n5', 'n19']);
+  // The window was loaded again: it does not know since when, so whose time is known comes first.
+  expect(order(newModel(values, measure, NOW), structuredClone(later), 10)).toEqual(['n2', 'n5', 'n19']);
+  const cut = (d: Day, id: Id, min: number): Day => ({ ...with1(d, id, { state: 'finished_unread', step: null, lastTurnAt: at(90 - min) }), transcripts: { ...d.transcripts, [id]: [{ chatId: id, seq: 1, at: at(min), item: { type: 'note', text: APP_QUIT } }] } });
+  expect(order(newModel(values, measure, NOW), cut(cut(day, 'n7', 5), 'n8', 9), 0)).toEqual(['n2', 'n8', 'n7']);
+});
+
 it('no question can be answered under a band, half outside, or under the open side', () => {
   const m = crowded(crowd(60, { n2: 2 }), 1440, 900);
   const clear = (x: number, y: number, covered = 0) => isClear(m, x, y, x + 260, y + 120, covered);
@@ -2074,6 +2139,28 @@ it('as long as the place where his lines fork is in the window he stands at the 
   expect(slid).toBeGreaterThan(30);
 });
 
+it('where the list of chats takes 256 px of a map that is cut, he keeps his height at the edge below, and his lines begin at him', () => {
+  const [first, ...lines23] = withMapDay(makeDemo(NOW), NOW, 23).events;
+  if (first?.type !== 'snapshot') throw new Error('no state');
+  const m = newModel(values, measure, NOW);
+  m.top = { right: 460, bottom: 80 };
+  const transcripts: Record<Id, Day['transcripts'][Id][number][]> = {}; // they say since when a chat asks
+  for (const e of lines23) if (e.type === 'transcript') (transcripts[e.event.chatId] ??= []).push(e.event);
+  sync(m, { app: first.state, transcripts, project: 'p-shop' }, NOW);
+  const to = (width: number) => {
+    sized(m, width, 816);
+    resized(m);
+    rest(m);
+    const { words, lines } = drawn(m);
+    const you = words.find((q) => q.s === 'You')!;
+    const [x, y, r] = [(you.x0 + you.x1) / 2, (you.y0 + you.y1) / 2, Math.max(m.v['him-r']![0]! * m.k, 17)];
+    return { y: Math.round(you.y0), own: m.him.x * m.k + m.tx, begin: lines.filter((l) => l.colour === 'ink' && Math.hypot(l.points[0]![0] - x, l.points[0]![1] - y) < r + 6).length };
+  };
+  const [wide, beside, again] = [to(1440), to(1440 - 256), to(1440)];
+  expect([m.cut, wide.own > 20, beside.own < 0]).toEqual([true, true, true]);
+  expect([beside.y, again.y, beside.begin > 0]).toEqual([wide.y, wide.y, true]);
+});
+
 it('a chat that is only counted takes its whole wing along: no name and no title of its agents stands without it, and none can be pressed', () => {
   let seen = 0;
   for (const [w, h] of [[1440, 900], [2324, 1189], [1440, 520]] as const)
@@ -2152,6 +2239,49 @@ it('the directions stand in one order, and what a press on one of them shows end
         expect(m.chats.every((c) => c.inside === 1 && !c.shut)).toBe(true);
       }
   expect([views > 40, answers > 0, cards > 100]).toEqual([true, true, true]);
+});
+
+it('a direction says how many ask him there, and a press on it brings the one who waits longest into sight, whole; where nobody asks it goes one window far', () => {
+  for (const [w, h] of [[1440, 900], [2324, 1189], [1054, 739]] as const) {
+    // It opens on n45, far below, and he goes up to the first ones; n20 stands nearer to them and asks since later.
+    const m = crowded(crowd(60, { n45: 30, n20: 9 }), w, h);
+    const to = (edge: ReturnType<typeof outside>[number]['edge']) => {
+      slideTo(m, edge);
+      const { aim } = m;
+      m.alive = false;
+      for (let i = 0; i < 3; i++) (look(m), drawn(m));
+      return aim;
+    };
+    const asks = () => Object.fromEntries(outside(m).map((o) => [o.edge, o.asks]));
+    for (let i = 0; i < 20 && outside(m).some((o) => o.edge === 'above'); i++) {
+      const [k, tx, ty] = [m.k, m.tx, m.ty];
+      const [free, end] = [!asks().above, m.top.bottom + 30 - Math.min(...m.chats.map((c) => c.y - c.h! / 2)) * k];
+      const aim = to('above');
+      if (free) expect(aim).toEqual([k, tx, expect.closeTo(Math.min(ty + h - 220, end), 3)]);
+    }
+    expect([w, asks().below, Object.values(asks()).reduce((a, b) => a + b, 0)]).toEqual([w, 2, 2]);
+    const { k } = m;
+    to('below');
+    const c = m.byId.get('n45') as Chat;
+    expect([w, m.k, isWhole(m, c), asks()]).toEqual([w, k, true, expect.objectContaining({ above: 1 })]);
+    expect(Object.values(asks()).reduce((a, b) => a + b, 0)).toBe(1);
+    to('above');
+    expect([w, isWhole(m, m.byId.get('n20') as Chat)]).toEqual([w, true]);
+  }
+  // Beside an open side with little room, when somebody asks in more than one direction: there only who asks, but a screen reader hears all.
+  const said = wordsOf([{ edge: 'above', n: 11, asks: 1 }, { edge: 'right', n: 2, asks: 0 }, { edge: 'below', n: 12, asks: 2 }], false, true);
+  expect(said.map((o) => [o.words + o.yellow, o.whole])).toEqual([['1 asks you above', '11 chats above, 1 asks you'], ['2 to the right', '2 chats to the right'], ['2 ask you below', '12 chats below, 2 ask you']]);
+  // Sideways, beside an open side: it comes out from under it, and the map moves neither up nor down.
+  const m = crowded(crowd(60, { n5: 30 }), 1440, 900);
+  m.side = 500;
+  drawn(m);
+  const { ty } = m;
+  const c = m.byId.get('n5') as Chat;
+  expect(outside(m).filter((o) => o.asks)).toEqual([{ edge: 'right', n: expect.any(Number), asks: 1 }]);
+  slideTo(m, 'right');
+  m.alive = false;
+  for (let i = 0; i < 3; i++) (look(m), drawn(m));
+  expect([m.ty, isWhole(m, c), inWindow(m, c)[2] <= 940]).toEqual([ty, true, true]);
 });
 
 it('the map ends as at rest with a chat open at the side and after he answered one, until he drags or zooms', () => {

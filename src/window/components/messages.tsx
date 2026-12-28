@@ -6,6 +6,8 @@ import { outsideSaid } from '../../shared/describe';
 import { gist, senderOf, type Exchange, type ExchangeState } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
+import { listWords } from '../listWords';
+import { NEXT } from '../state/pages';
 import type { Limits } from '../state/sizes';
 import { Long } from './chat';
 import { Icon, Mark, accColor } from './icons';
@@ -119,6 +121,7 @@ export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: 
               const m = e.ask!;
               const from = model.chat(m.from)!;
               const to = model.chat(m.to)!;
+              const does = NEXT ? listWords(model, to) : { sign: model.dot(to), full: model.label(to), short: model.word(to), still: false };
               const [here, there] = [from, to].map((c) => model.project(c.projectId)?.name ?? '');
               return (
                 <li key={e.id}>
@@ -136,8 +139,8 @@ export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: 
                       <small>
                         {inTask(model, m.from)} asks {inTask(model, m.to)}
                         {there !== here ? ` in ${there}` : ''}{' '}
-                        <span>
-                          <Sign is={model.dot(to)} title={model.label(to)} /> <Word is={model.dot(to)}>{model.word(to)}</Word>
+                        <span data-still={does.still ? '' : undefined}>
+                          <Sign is={does.sign} title={does.full} /> <Word is={does.sign}>{does.short}</Word>
                         </span>
                       </small>
                       <small>

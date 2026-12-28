@@ -1,6 +1,7 @@
 import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { APP_QUIT } from '../../../../shared/cuts';
 import type { Chat, Task, TranscriptItem } from '../../../../shared/protocol';
 import { countOf } from '../../../counts';
 import { stateDay, type StateDay } from '../../../demo/map-states';
@@ -65,6 +66,21 @@ it('folded, a question is only read there: what it asks in few words, with nothi
   expect(question).toContain(`>${actsOf(day).over('q').text}<`);
   for (const x of [command, question]) expect(x).not.toMatch(/<(button|a|input)|tabindex/i);
   expect(html('u', true, stateDay('failed', NOW))).toContain('Restart');
+});
+
+it('a chat that the quit of the app cut off says what happened, also to a screen reader, and its button only opens it', () => {
+  const day = stateDay('asks', NOW);
+  say(day, 's', { type: 'note', text: APP_QUIT });
+  day.app.chats = day.app.chats.map((c): Chat => (c.id === 's' ? { ...c, state: 'finished_unread', unread: true, step: null } : c));
+  const { acts, over, did } = actsOf(day);
+  const html = (folded: boolean) => renderToStaticMarkup(createElement(Fragment, null, overChat(acts, 's', folded)));
+  const what = 'The app quit in the middle of its turn. Your last message may not have been handled.';
+  expect(over('s')).toMatchObject({ tone: 'asks', word: '', text: what, pending: null });
+  expect(html(false)).toMatch(/aria-label="[^"]+ was cut off"/);
+  expect(html(true)).toBe(`<div class="ov" data-is="asks"><p class="ov-text ov-folded">${what}</p></div>`);
+  expect(over('s').presses.map((p) => [p.is, p.label])).toEqual([['main', 'Open the chat']]);
+  press(over('s'), 'Open the chat');
+  expect(did.mock.calls).toEqual([['onOpenChat', 's']]);
 });
 
 it('one chat of a project asks for his trust in all of it, with the folder whole, and gives the button only for what he can read', () => {

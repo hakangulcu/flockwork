@@ -20,7 +20,7 @@ export const newNames = (): NamesView => ({ key: '', box: [0, 0, 0, 0], heads: n
 
 // Below the name stands only what he has to know.
 export function wordOf(c: Chat): [string, 'waits' | 'failed' | 'vendor'] | null {
-  if (c.t.st.k === 'asks') return ['asks you', 'waits'];
+  if (c.t.st.k === 'asks') return [c.cut ? 'cut off' : 'asks you', 'waits'];
   if (c.t.st.k === 'failed') return ['failed', 'failed'];
   return c.t.n.work ? [`${c.t.n.work} at work`, 'vendor'] : null;
 }

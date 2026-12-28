@@ -3,7 +3,8 @@
 import type { CheckKind, Id, Trail, TrailKind, TrailOf, TrailStep, TrailSummary, TrailTag } from '../shared/protocol';
 import { failLine } from '../shared/checks';
 import { toolArgs } from '../shared/describe';
-import { callKind, editedFile, isReading, readOf } from '../shared/trail';
+import { FAILED } from '../shared/says';
+import { asksUser, callKind, CUT_WORDS, editedFile, isReading, readOf } from '../shared/trail';
 import { clock, shortPath, type Model, type Shape } from './model';
 import { mainArg, toolName, type ToolCall } from './rows';
 
@@ -63,14 +64,15 @@ function runsOf(steps: readonly TrailStep[]): Map<string, TrailStep> {
   for (const row of all) {
     if (row.length <= MANY) continue;
     const first = row[0]!;
-    const [failed, cut] = ['failed', 'stopped'].map((is) => row.filter((s) => s.state === is).length) as [number, number];
+    const [failed, cut, open] = ['failed', 'stopped', 'waiting'].map((is) => row.filter((s) => s.state === is).length) as [number, number, number];
+    const ran = row.length - cut - open;
     const spans = row.flatMap((s) => s.rows?.ranges ?? []);
     const times = row.map((s) => s.ms).filter((ms) => ms !== null);
     const run: TrailStep = {
       ...first,
       id: `g:${first.id}`,
       kind: 'command',
-      text: [cut < row.length ? `Ran ${row.length - cut} commands` : '', failed && `${failed} failed`, cut && (cut < row.length ? `${cut} did not finish` : `${cut} commands did not finish`)].filter(Boolean).join(', '),
+      text: [ran > 0 && `Ran ${ran} commands`, failed && `${failed} failed`, cut && (ran ? `${cut} did not finish` : `${cut} commands did not finish`), open && `${open} without a result yet`].filter(Boolean).join(', '),
       state: row.some((s) => s.state === 'working') ? 'working' : 'done',
       ms: times.length ? times.reduce((a, b) => a + b, 0) : null,
       count: undefined,
@@ -126,7 +128,11 @@ export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<
 }
 
 const VERB: Partial<Record<TrailKind, string>> = { ask: 'asked', tell: 'told', started: 'ran', opened: 'opened', interrupt: 'interrupted', task: 'suggested a task', command: 'ran', commit: 'ran', tool: 'used', said: 'you added', refused: 'not allowed', note: 'noted', error: 'failed' };
+// A call without a result, of a chat that waits for the user: it may run, or be what he is asked about.
+const isOpen = (s: TrailStep): boolean => s.state === 'waiting' && !isPart(s) && s.kind !== 'question' && s.kind !== 'permission';
+
 export function verbOf(s: TrailStep): string {
+  if (isOpen(s)) return 'no result yet';
   if (s.kind === 'file') return s.state === 'failed' ? 'could not change' : 'changed';
   if (s.kind === 'command' && s.by === 'user') return 'you ran';
   if (s.kind === 'said' && s.by !== 'user') return 'wrote';
@@ -135,9 +141,37 @@ export function verbOf(s: TrailStep): string {
   return VERB[s.kind] ?? '';
 }
 
-export const STATE_WORDS: Record<TrailStep['state'], string> = { queued: 'Not read yet', working: 'Working', waiting: 'Waiting', done: 'Finished', failed: 'Failed', stopped: 'Not finished' };
-// The dot of a step, as chats have them.
-export const STATE_DOT: Record<TrailStep['state'], Shape> = { queued: 'starting', working: 'working', waiting: 'waiting', done: 'done', failed: 'crashed', stopped: 'paused' };
+const STATE: Record<TrailStep['state'], [string, Shape]> = { queued: ['Not read yet', 'starting'], working: ['At work', 'working'], waiting: ['Asks you', 'waiting'], done: ['Finished', 'done'], failed: [FAILED, 'crashed'], stopped: ['Not finished', 'paused'] };
+
+type Decisions = TrailSummary['decisions'];
+// How a step stands, in the word and with the sign that a chat has for it on the other pages. An order can have ended, with a
+// chat that then said what it needs from the user: the summary has that.
+export function wordOf(model: Pick<Model, 'named' | 'label'>, s: TrailStep, decisions: Decisions = []): [string, Shape] {
+  if (isOpen(s)) return ['No result yet', 'paused'];
+  if (s.state === 'done' && isPart(s) && decisions.some((d) => d.kind === 'waiting' && d.step === s.id)) return STATE.waiting;
+  if (s.state === 'waiting' && isPart(s)) {
+    // Not every one waits for him.
+    const c = model.named(s.chatId);
+    if (c && !asksUser(c)) {
+      if (c.state === 'waiting_for_chat') return [model.label(c), 'blocked'];
+      if (c.state === 'account_limit') return ['Used up', 'limit'];
+      if (s.kind === 'ask') return [`Waits for ${c.name}`, 'blocked']; // that has not come to it yet
+    }
+  }
+  const [word, sign] = STATE[s.state];
+  if (s.state !== 'stopped') return [word, sign];
+  const cut = (how: keyof typeof CUT_WORDS) => !!s.notes?.includes(CUT_WORDS[how]);
+  return [cut('stopped') || cut('interrupted') ? 'Stopped' : cut('quit') ? 'Cut off' : word, sign];
+}
+
+// The step whose word stands at the top: the newest order. Of a task that goes on first one that asks him, then one at work.
+export function headOf(model: Pick<Model, 'named' | 'label'>, steps: readonly TrailStep[], task: boolean, decisions: Decisions = []): TrailStep {
+  const newest = steps.findLast((s) => !s.parentId)!;
+  return (task && (steps.find((s) => isPart(s) && wordOf(model, s, decisions)[1] === 'waiting') ?? steps.find((s) => s.state === 'working'))) || newest;
+}
+
+// The chat of this step waits for the user: of its calls without a result the app does not know whether they run.
+export const unsure = (steps: readonly TrailStep[], of: TrailStep): boolean => steps.some((s) => (s.id === of.id || s.parentId === of.id) && s.state === 'waiting' && !isPart(s));
 
 // "8 s", "4 min", "1 h 20 min"; nothing for less than a second.
 export function took(ms: number | null): string {
@@ -174,7 +208,7 @@ export function courseOf(trail: Trail): CourseLine[] {
 
 // "12 files read, 3 files changed, 6 commands run"
 export function workText(work: readonly TrailStep[]): string {
-  const of = (kind: TrailKind) => work.filter((s) => s.kind === kind);
+  const of = (kind: TrailKind) => work.filter((s) => s.kind === kind && s.state !== 'waiting');
   const n = (list: readonly TrailStep[]) => list.reduce((sum, s) => sum + (s.count ?? 1), 0);
   const count = (x: number, one: string, many: string) => x > 0 && `${x} ${x === 1 ? one : many}`;
   return [
@@ -182,6 +216,7 @@ export function workText(work: readonly TrailStep[]): string {
     count(of('file').length, 'file changed', 'files changed'),
     count(n(of('command')), 'command run', 'commands run'),
     count(n(of('tool')), 'other tool used', 'other tools used'),
+    count(work.filter((s) => s.state === 'waiting').length, 'step without a result yet', 'steps without a result yet'),
   ].filter(Boolean).join(', ');
 }
 
@@ -193,16 +228,19 @@ export interface Did {
   commands: ToolCall[];
   tools: ToolCall[];
   reads: { text: string; times: number }[];
+  open: ToolCall[]; // without a result, of a chat that asks
 }
 
 // What the calls of one step come to: the files they changed, the commands, other tools, and what was only read.
-export function didOf(calls: readonly ToolCall[]): Did {
+export function didOf(calls: readonly ToolCall[], unsure = false): Did {
   const files = new Map<string, ToolCall[]>();
   const reads = new Map<string, number>();
-  const did: Did = { files: [], commands: [], tools: [], reads: [] };
+  const did: Did = { files: [], commands: [], tools: [], reads: [], open: [] };
   for (const t of calls) {
     const kind = callKind(t.name, t.input);
-    if (kind === 'file') {
+    if (unsure && t.status === 'running') {
+      if (!['quiet', 'message', 'agent'].includes(kind)) did.open.push(t);
+    } else if (kind === 'file') {
       const path = editedFile(t.name, t.input, t.diffs);
       files.set(path, [...(files.get(path) ?? []), t]);
     } else if (kind === 'command' || kind === 'commit') did.commands.push(t);
@@ -217,10 +255,10 @@ export function didOf(calls: readonly ToolCall[]): Did {
 }
 
 // A call in one line, and how many more its text has.
-export function lineOf(t: ToolCall): { text: string; more: number } {
+export function lineOf(t: ToolCall): { text: string; more: number; whole: string } {
   const text = mainArg(t.name, t.input);
   const whole = Object.values(toolArgs(t.input)).find((v): v is string => typeof v === 'string' && v.trimStart().startsWith(text)) ?? text;
-  return { text, more: whole.split('\n').filter((l) => l.trim()).length - 1 };
+  return { text, whole, more: whole.split('\n').filter((l) => l.trim()).length - 1 };
 }
 
 // Why a call failed, in one line of what it printed.

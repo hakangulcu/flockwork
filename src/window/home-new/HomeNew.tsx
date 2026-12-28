@@ -6,6 +6,7 @@ import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { Trust } from '../components/Trust';
 import { QuestionCard } from '../components/chat';
+import { USED_UP } from '../accountWords';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
 import { isTold } from '../../shared/request';
@@ -890,7 +891,7 @@ const Right = memo(function Right({ beside, ended, noticed, was, keep, most, any
           )}
         </div>
       )}
-      {([['At work', work], ['At a limit', limit], [SILENT, silent]] as const).map(([head, list]) => list.length > 0 && (
+      {([['At work', work], [USED_UP, limit], [SILENT, silent]] as const).map(([head, list]) => list.length > 0 && (
         <Fragment key={head}>
           <h2>{head}</h2>
           <ul>

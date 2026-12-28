@@ -81,7 +81,7 @@ import { switchOf } from './switches/parts';
 import { switchesOn } from './switches/on';
 import { WaysTo, readyIn, type Ways } from './switches/ways';
 import { tabOf, type Tab } from './state/tab';
-import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
+import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, logLimits, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
 import { RequestButton } from './components/AllowButton';
 import { Actions, Button, Empty, MessageBar, bringDialogsBack, putDialogsAway } from './components/parts';
@@ -198,7 +198,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), width, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)));
+  const beside = NEXT && isBeside(width, treeOpen); // the page begins at the right of the list
+  const room = pageWidth(width, beside);
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), room, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)), width);
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
   const heard = useMemo(() => new HeardNow(conn), [conn]);
@@ -639,7 +641,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const inSight = opensAtRight && !side.off && !settings && !trailOf;
   const sideIs = !NEXT ? undefined : inSight ? 'shown' : opensAtRight ? 'hidden' : side.lost ? 'lost' : 'none';
   const listIs: ListIs | undefined =
-    !NEXT && page !== 'map' ? undefined : settings ? 'settings' : trailOf ? 'trail' : width <= NO_TREE ? 'narrow' : NEXT && side.covers >= width ? 'covered' : treeOpen ? 'shown' : 'hidden';
+    !NEXT && page !== 'map' ? undefined : settings ? 'settings' : trailOf ? 'trail' : width <= NO_TREE ? 'narrow' : NEXT && side.covers >= room ? 'covered' : treeOpen ? 'shown' : 'hidden';
   const turnSide = () => (inSight ? side.onHide() : opensAtRight && leaveSettings(() => (setTrail(null), side.onShow()), 'show what is open'));
   const sideTurns = useRef(turnSide);
   sideTurns.current = turnSide;
@@ -1027,7 +1029,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           e.preventDefault();
           sideBack();
         }
-        else if (NEXT && treeOpen) setTreeOpen(false); // it lies over the page
+        else if (NEXT && treeOpen && !beside) setTreeOpen(false); // it lies over the page
         else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
         else if (shuts === 'full') {
@@ -1794,7 +1796,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         side={sideIs}
         onSide={turnSide}
       />
-      <div className="body" ref={bodyRef}>
+      <div className="body" ref={bodyRef} data-beside={beside || undefined}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
           {(NEXT || page === 'map') && treeOpen && <Tree
             model={model}
