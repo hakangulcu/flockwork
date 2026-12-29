@@ -131,32 +131,47 @@ export async function orderBehind(store: Store, lead: Chat, by: Pusher, since: I
   return his[beginningOf(his, given)]?.at ?? '';
 }
 
-// The lines that the lead wrote in a turn for the user: one that he began, or the report of an agent of its own. Not in one that another chat or
-// the app began, or of which nobody knows who did: what it says there it says to that one. began: when he began the work.
-export async function turnsForHim(store: Store, lead: Chat, began: IsoTime): Promise<(seq: number) => boolean> {
+// To whom the lead speaks at a line, by who began the turn. him: the user did, or the report of an agent of its own. other: another chat did, and
+// what it says there it says to that one. null: the app does not know, or it can be to both: the app began it, a command in the background or
+// nothing that is written down, a chat came back that it had given work itself, or another one wrote into a turn that ran. Only 'him' takes a
+// finding away that it was given to tell him; only 'other' keeps its words from counting as told, or he would be shown what he has read.
+export type SpeaksTo = 'him' | 'other' | null;
+export async function turnsOf(store: Store, lead: Chat, since: IsoTime): Promise<(seq: number) => SpeaksTo> {
   const source = new SayingsIn(store);
   const pause = pauses();
-  const from: { seq: number; his: boolean }[] = [];
+  const gave = source.sent(lead.id, since).filter((m) => m.kind !== 'answer' && m.kind !== 'note');
+  const got = source.got(lead.id, since, '9');
+  const isOther = (item: TranscriptItem, at: IsoTime): boolean => {
+    // Outside the app the line of a message is a note, without its sender.
+    const m = item.type !== 'user_text' ? got.findLast((x) => x.at <= at && item.type === 'note' && item.text.includes(x.text.slice(0, SHORT))) : item.messageId ? store.getMessage(item.messageId) : undefined;
+    const by = item.type === 'user_text' ? item.from : m?.from;
+    return by !== 'app' && (m?.kind === 'ask' || !gave.some((g) => g.to === by && g.at <= at));
+  };
+  const from: { seq: number; to: SpeaksTo }[] = [];
+  const shown = new Set<number>(); // what it asks him or shows him he sees, whoever began the turn
   let [runs, reported] = [false, false]; // reported: while the last turn ran, and that can begin the next one
   for (let after: number | null = 0; after !== null; await pause()) {
-    const page = source.page(lead.id, after, began);
-    for (const { item, seq } of page.events) {
+    const page = source.page(lead.id, after, since);
+    for (const { item, seq, at } of page.events) {
+      const now = from.at(-1)?.to ?? null;
+      const ended = item.type === 'turn_end';
       if (item.type === 'user_text' || isPeerNote(item)) {
-        runs = true;
-        reported = false;
-        from.push({ seq, his: item.type === 'user_text' && item.from === 'user' });
-      } else if (item.type === 'turn_end') {
-        runs = false;
-        from.push({ seq, his: reported });
-        reported = false;
+        const his = item.type === 'user_text' && item.from === 'user';
+        from.push({ seq, to: his ? 'him' : runs ? (now === 'other' ? now : null) : isOther(item, at) ? 'other' : null });
+        [runs, reported] = [true, false];
+      } else if (ended || (item.type === 'assistant_text' && !item.goesOn && ranOutside(lead, seq))) {
+        // What ran outside has no end of a turn but its last words. Behind those of a turn of his nobody knows more than before.
+        if (ended || (runs && (reported || now === 'other'))) from.push({ seq, to: reported ? 'him' : null });
+        [runs, reported] = [false, false];
       } else if (item.type === 'subagent' && (item.status === 'done' || item.status === 'failed')) {
         if (runs) reported = true;
-        else from.push({ seq, his: true });
-      }
+        else from.push({ seq, to: 'him' });
+      } else if (item.type === 'tool_call' && !item.subagentOf && ranOutside(lead, seq)) runs = true;
+      if (now === 'other' && item.type !== 'assistant_text') shown.add(seq);
     }
     after = page.to;
   }
-  return (seq) => !!from.findLast((t) => t.seq < seq)?.his;
+  return (seq) => ((to) => (to === 'other' && shown.has(seq) ? null : to))(from.findLast((t) => t.seq < seq)?.to ?? null);
 }
 
 // Did it say something to him since then, in a turn that was for him?

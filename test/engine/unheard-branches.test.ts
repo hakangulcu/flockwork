@@ -302,8 +302,8 @@ it('looks only at what a Claude chat outside a task pushed since the app does th
   expect(looks()[0]!.branch).toBe('new');
 });
 
-it('waits until the chat had its turn to tell him what came back, and takes what an agent of another branch did for nothing of this one', async () => {
-  await setup();
+it('waits until the chat had its turn to tell him what came back, takes what an agent of another branch did for nothing of this one, and what the chat wrote to another chat for nothing that he was told', async () => {
+  await setup({ Lead: 'Claude Work', Other: 'Claude Work', Helper: 'Claude Work' });
   let go = () => {};
   const held = new Promise<void>((r) => (go = r));
   h.scripts.set('Lead', async (_p, ctx) => {
@@ -323,6 +323,44 @@ it('waits until the chat had its turn to tell him what came back, and takes what
   for (const text of of('The first part is done.')) expect(text).not.toContain('The second part. ');
   expect(of('The first part is done.')).toHaveLength(2);
   expect(changes.every((q) => q.text.includes('The branch first-part is ready'))).toBe(true);
+
+  // The turns of the chat after its push, before the look. Another chat asks it; one that it gave work itself comes back; one begins of which nobody
+  // knows by what; and outside the app, where the message of another chat is a note and no turn has an end, until its own agent comes back.
+  await window({ type: 'set_unheard', on: false });
+  await turn((ctx) => (agent(ctx, 'third-part', WARNS, 'export const third = 3;\n'), void says(ctx, 'The branch third-part is pushed.')), 'And a third part');
+  const lead = h.chat('Lead').id;
+  const wrote = (text: string) => h.waitFor(() => h.engine['store'].transcriptAfter(lead, 0).some(({ item }) => item.type === 'assistant_text' && item.text === text), text);
+  h.scripts.set('Lead', async (p, ctx) => {
+    if (p.includes('Give it on')) await ctx.call('tell', { chat: 'Helper', message: 'Look at the third part' });
+    const text = p.includes('What is wrong') ? 'To Other: no real card was tried.' : p.includes('I looked') ? 'To him: Helper looked at it.' : p.includes('Give it on') ? 'To him: Helper looks at it.' : '';
+    if (text) says(ctx, text);
+    return 'ok';
+  });
+  h.scripts.set('Helper', async (_p, ctx) => (await ctx.call('tell', { chat: 'Lead', message: 'I looked at it.' }), 'ok'));
+  h.scripts.set('Other', async (_p, ctx) => (await ctx.call('ask', { chat: 'Lead', message: 'What is wrong with it?' }), 'ok'));
+  await h.cmd({ type: 'send', chatId: h.chat('Other').id, text: 'Ask the lead' });
+  await wrote('To Other: no real card was tried.');
+  await h.waitFor(() => h.chat('Lead').state !== 'working', 'the end of that turn');
+  await h.cmd({ type: 'send', chatId: lead, text: 'Give it on' });
+  await wrote('To him: Helper looked at it.');
+  await h.waitFor(() => h.chat('Lead').state !== 'working', 'the end of its last turn');
+  const line = (i: object) => h.engine['transcript'](lead, i as TranscriptItem);
+  line({ type: 'assistant_text', text: 'To him: the tests ran in the background.' });
+  Object.assign(h.engine['chats'].get(lead)!, { outside: [[h.engine['store'].lastSeq(lead) + 1, null]] });
+  line({ type: 'note', text: 'Message from "Other": and what else?' });
+  line({ type: 'assistant_text', text: 'To Other: I look.', goesOn: true });
+  line({ type: 'assistant_text', text: 'To Other: nothing was tried.' });
+  line({ type: 'subagent', callId: 'late', status: 'done', description: 'Review', text: 'Looks good.' });
+  line({ type: 'assistant_text', text: 'To him: the review is good.' });
+  const before = [reports.length, changes.length];
+  await window({ type: 'set_unheard', on: true });
+  await looked(3);
+  for (const { text } of [reports.at(-1)!, changes.at(-1)!]) {
+    const told = text.split('TOLD THE USER =====').at(-1)!.split('WHAT THE USER WAS TOLD =====').at(-1)!;
+    expect(told.match(/To [^\n]*/g)).toEqual(['To him: Helper looks at it.', 'To him: Helper looked at it.', 'To him: the tests ran in the background.', 'To him: the review is good.']);
+  }
+  await quiet();
+  expect([reports.length, changes.length]).toEqual([before[0]! + 1, before[1]! + 1]); // no question more
 });
 
 // Pushed by this command, which can say less than what git does.

@@ -720,10 +720,14 @@ describe('in the engine', () => {
     expect(leadOf(h.engine.snapshot().chats.filter((c) => c.taskId === taskId))!.name).toBe('Coder');
   });
 
-  it('counts what the lead told the user since it gave the work with `tell`, and what it showed him with need_user', async () => {
+  it('counts what the lead told the user since it gave the work with `tell`, and what it showed him with need_user, but not what it wrote to a chat that asked it', async () => {
     await team();
+    await open('Other', { taskId: null });
+    h.scripts.set('Other', async (_p: string, ctx: TurnContext) => (await ctx.call('ask', { chat: 'Lead', message: 'What is wrong?' }), 'ok'));
     h.scripts.set('Coder', async (_p: string, ctx: TurnContext) => {
       await h.waitFor(() => h.turns.find((t) => t.chat === 'Lead')?.result, 'the lead to end its turn');
+      await h.cmd({ type: 'send', chatId: h.chat('Other').id, text: 'Ask the lead' });
+      await h.waitFor(() => h.turns.find((t) => t.chat === 'Other')?.result, 'the answer of the lead');
       writeFileSync(path.join(task().worktreePath!, 'a.txt'), 'x\n');
       git(task().worktreePath!, 'add', '.');
       git(task().worktreePath!, 'commit', '-q', '-m', 'a');
@@ -733,7 +737,8 @@ describe('in the engine', () => {
       return 'Done.';
     });
     h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
-      if (p !== 'Build it') return 'ok'; // it hears that the coder is done
+      if (p.includes('What is wrong?')) return ctx.emit(text('To Other: it can run twice.')), 'ok';
+      if (p !== 'Build it') return ctx.emit(text('Noted.')), 'ok'; // it hears that the coder is done
       await ctx.call('tell', { chat: 'Coder', message: 'Build it' });
       ctx.emit(text('A refund may still run twice, know that.'));
       ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'n', name: 'mcp__orchestrator__need_user', input: { what: 'Decide whether that may go in' }, subagentOf: null } });
@@ -741,7 +746,9 @@ describe('in the engine', () => {
     });
     await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build it' });
     await until('answered');
-    expect(questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1]).toMatch(/A refund may still run twice, know that\.\n\n.*Decide whether that may go in/);
+    const told = questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1];
+    expect(told).toMatch(/A refund may still run twice, know that\.\n\n.*Decide whether that may go in/);
+    expect(told).not.toContain('To Other');
   });
 
   it('counts what another chat showed him as told, also when its answer says it too, but not the words of that answer', async () => {
