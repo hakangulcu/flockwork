@@ -44,6 +44,13 @@ export function defaultChatName(e: ExistingChat, provider: Provider | undefined,
   return cut(title, NAME_MAX) || `Chat ${e.sessionId.slice(0, 8)}`;
 }
 
+// A second chat of a name says what it is about: "side: Is the tax added twice?". Null: there is no room for it, or no words.
+export function withAbout(name: string, about: string): string | null {
+  const room = NAME_MAX - name.length - 2;
+  const words = cut(plainName(about), room);
+  return room >= 15 && words && !words.startsWith(name) ? `${name}: ${words}` : null;
+}
+
 // Whether this name is what an earlier version of the app made of a first message: all of it, or of its first line, or its
 // beginning, cut at the longest name or with a sign. A shorter beginning can be a name that the user typed.
 export function fromFirstWords(name: string, first: string): boolean {
