@@ -18,13 +18,13 @@ describe('from when to when a chat was at work', () => {
     spansOf(text ? lines(text) : [], { from: DAY, now: at('15:00'), works: false, own: false, worked: () => false, ...more }).map((s) => `${clockOf(s.from)}-${clockOf(s.to)}${s.open ? ' now' : ''}`);
 
   it('joins what lies close together, and leaves out what he took to answer', () => {
-    expect(spans('09:00 order, 09:03 call, 09:06 back, 09:07 said, 09:11 order, 09:12 said, 10:40 order, 10:44 call, 10:45 said')).toEqual(['09:00-09:12', '10:40-10:45']);
+    expect(spans('09:00 order, 09:03 call, 09:06 back, 09:07 said, 09:10 order, 09:12 said, 10:40 order, 10:44 call, 10:45 said, 10:49 order, 10:50 said')).toEqual(['09:00-09:12', '10:40-10:45', '10:49-10:50']);
   });
 
   it('believes a longer silence of a turn outside the app for a while, and only when the turn went on', () => {
-    expect(spans('09:00 order, 09:09 call, 09:18 back, 09:19 said')).toEqual(['09:00-09:19']); // a slow command
+    expect(spans('09:00 order, 09:08 call, 09:10 back, 09:19 said')).toEqual(['09:00-09:19']); // it thought
     expect(spans('09:00 order, 09:01 said, 09:09 call, 09:10 said')).toEqual(['09:00-09:01', '09:09-09:10']); // it had ended, and something woke it
-    expect(spans('09:00 order, 09:02 call, 09:40 back, 09:41 said')).toEqual(['09:00-09:02', '09:40-09:41']); // it may have waited for his Allow
+    expect(spans('09:00 order, 09:02 call, 09:09 back, 09:10 said')).toEqual(['09:00-09:02', '09:09-09:10']); // it may have waited for his Allow
     expect(spans('09:00 order, 09:02 asks q, 09:10 back q, 09:11 said')).toEqual(['09:00-09:02', '09:10-09:11']); // it asked him
   });
 

@@ -8,8 +8,8 @@ import { ASKS } from './outside.js';
 import type { Store } from './store.js';
 import { SLOT_MS } from './use.js';
 
-const SHORT_MS = 5 * 60_000; // what lies closer together is one stretch
-const TRUST_MS = 10 * 60_000; // a turn outside the app went on through such a silence: no command of a CLI runs longer in front of it
+const SHORT_MS = 3 * 60_000; // what lies closer together is one stretch
+const TRUST_MS = 10 * 60_000; // a model can think for so long without a line, and then its turn goes on
 const LONGEST_MS = 3 * 86_400_000; // nobody asks for more
 const SLICE_MS = 12; // of work before the engine may do something else
 
@@ -58,12 +58,13 @@ export function spansOf(lines: readonly DayLine[], { from, now, works, own, work
   const through = (i: number, to: number, goesOn: boolean): boolean => {
     const gap = to - all[i]!.at;
     if (gap <= SHORT_MS) return true;
-    if (asks.size || !(known[i] || goesOn)) return false;
+    if (asks.size || !(known[i] || goesOn)) return false; // it waited for him, or nothing went on
     return gap <= TRUST_MS || (known[i]! && worked(all[i]!.at, to));
   };
   all.forEach((x, i) => {
     const before = all[i - 1];
-    if (before && !through(i - 1, x.at, x.is !== 'order' && before.is !== 'said' && before.is !== 'end')) close();
+    // Behind a call in a terminal it may have waited for his Allow as well: no line there says so.
+    if (before && !through(i - 1, x.at, x.is !== 'order' && !['said', 'end', 'call'].includes(before.is))) close();
     if (span) span.to = x.at;
     else span = { from: x.at, to: x.at };
     proven ||= x.is !== 'order';
