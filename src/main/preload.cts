@@ -46,7 +46,7 @@ const bridge: OrchestratorBridge = {
   setAwake: (on) => ipcRenderer.send(CH.awake, on === true),
   setUnsaved: (on) => ipcRenderer.send(CH.unsaved, on === true),
   notify: (n) => ipcRenderer.send(CH.notify, { chatId: String(n.chatId), title: String(n.title), body: String(n.body) }),
-  setNeedsYou: (chatIds) => ipcRenderer.send(CH.needsYou, chatIds.map(String)),
+  setNeedsYou: (ids, more) => ipcRenderer.send(CH.needsYou, ids.map(String), Number(more)),
   onNotesOff: (listener) => {
     void (ipcRenderer.invoke(CH.notesOff) as Promise<NotesOff | null>).then(listener);
     return listen<NotesOff | null>(CH.notesOff, listener);

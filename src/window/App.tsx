@@ -511,11 +511,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   const since = useLookedAt(model?.now ?? Date.now(), lookedAt, small); // here, not in Home: the user looks at the map too
   const counts = model && countOf(model);
-  const needing: Extract<Thing, { kind: 'chat' | 'task' }>[] = counts ? [...counts.waits.map(({ id }) => ({ kind: 'chat' as const, id })), ...counts.tasks.map(({ id }) => ({ kind: 'task' as const, id }))] : [];
-  const needs = demo ? '' : model && !offline ? needing.map((x) => x.id).join(' ') : null; // null: not known, so the Dock keeps its badge
+  const needing: Extract<Thing, { kind: 'chat' | 'task' }>[] = counts ? [...counts.waits.map(({ id }) => ({ kind: 'chat' as const, id })), ...counts.tasks.map(({ id }) => ({ kind: 'task' as const, id })), ...counts.ended.map(({ id }) => ({ kind: 'chat' as const, id }))] : [];
+  // Who only ended with a question counts in the badge, but the Dock does not jump for him.
+  const asked = demo || !counts ? 0 : counts.ended.length;
+  const needs = demo ? '' : model && !offline ? needing.slice(0, needing.length - asked).map((x) => x.id).join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
-    if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
-  }, [bridge, needs]);
+    if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : [], asked);
+  }, [bridge, needs, asked]);
 
   // All projects, until the user chooses one, and again when that one is gone.
   useEffect(() => {

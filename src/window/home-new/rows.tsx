@@ -67,6 +67,7 @@ export function Heard({ looks, does }: { looks: readonly LookRow[]; does: Does }
   );
 }
 
+export const OVER = 'It does not wait for you any more.';
 const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   <button type="button" className="c-link" title="Answered, or not needed any more" onClick={() => does.seen(x)}>
     Seen
@@ -157,6 +158,7 @@ export const PieceLine = memo(function PieceLine({ row, lit, job, does }: { row:
         item={`piece:${p.key}`}
         is={p.is === 'works' ? 'works' : 'open'}
         still={p.is !== 'works'}
+        vendor={p.lit}
         name={p.name}
         project={p.project.name}
         onProject={() => does.map(p.project.id)}
@@ -170,7 +172,7 @@ export const PieceLine = memo(function PieceLine({ row, lit, job, does }: { row:
       >
         <Heard looks={row.looks} does={does} />
       </WorkRow>
-      <JobRows of={p.key} jobs={p.jobs} shut={p.is !== 'works' && !p.jobs?.some(goesOn)} now={does.now} lit={job} onOpen={does.job} />
+      <JobRows of={p.key} vendor={p.lit} jobs={p.jobs} shut={p.is !== 'works' && !p.jobs?.some(goesOn)} now={does.now} lit={job} onOpen={does.job} />
     </>
   );
 });
@@ -213,21 +215,22 @@ export const ResultLine = memo(function ResultLine({ row, before, dim, lit, job,
       >
         <Heard looks={looks} does={does} />
       </WorkRow>
-      {!row.inside && <JobRows of={p?.key ?? ''} jobs={p?.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
+      {!row.inside && <JobRows of={p?.key ?? ''} vendor={p?.lit} jobs={p?.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
     </>
   );
 });
 
-export const EndedLine = memo(function EndedLine({ row, lit, job, does }: { row: EndedRow; lit: boolean; job: string | null; does: Does }) {
+// gone: he answered it or put it away while he pointed there: it keeps its place until he looks away, and has nothing to press.
+export const EndedLine = memo(function EndedLine({ row, gone, lit, job, does }: { row: EndedRow; gone: boolean; lit: boolean; job: string | null; does: Does }) {
   const { x, p } = row;
   return (
     <>
-      <WorkRow item={row.key} is="ended" name={row.name} project={row.project.name} onProject={() => does.map(row.project.id)} state={ageOf(x.at, does.now)} at={x.at} text={row.who ? `${row.who}: ${x.text}` : x.text} most={3} title={x.text} lit={lit} onOpen={() => does.open({ kind: 'chat', id: x.chatId })}
-        far={<>{p && row.only && hasFar({ p, found: row.found }) && <><Far p={p} found={row.found} does={does} short /> · </>}<SeenEnded x={x} does={does} /></>}
+      <WorkRow item={row.key} is={gone ? 'done' : 'ended'} dim={gone} name={row.name} project={row.project.name} onProject={() => does.map(row.project.id)} state={ageOf(x.at, does.now)} at={x.at} text={row.who ? `${row.who}: ${x.text}` : x.text} most={3} title={x.text} lit={lit} onOpen={() => does.open({ kind: 'chat', id: x.chatId })}
+        far={<>{p && row.only && hasFar({ p, found: row.found }) && <><Far p={p} found={row.found} does={does} short /> · </>}{gone ? OVER : <SeenEnded x={x} does={does} />}</>}
       >
         <Heard looks={row.looks} does={does} />
       </WorkRow>
-      {row.only && <JobRows of={p!.key} jobs={p!.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
+      {row.only && <JobRows of={p!.key} vendor={p!.lit} jobs={p!.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
     </>
   );
 });

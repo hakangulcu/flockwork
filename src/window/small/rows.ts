@@ -3,11 +3,11 @@
 import { staysCutOff } from '../../shared/cuts';
 import type { Chat, Id, Provider } from '../../shared/protocol';
 import { usedAccount } from '../../shared/protocol';
-import { endsAsking, FAILED, nameOf, SILENT } from '../../shared/says';
+import { FAILED, nameOf, SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
-import { countOf, endedWords, needsHim } from '../counts';
+import { countOf, needsHim, onlyFailed } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/ended';
 import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
@@ -18,10 +18,11 @@ import type { Thing } from '../side/thing';
 export type Group = 'waits' | 'done' | 'work' | 'seen';
 export interface Row {
   key: string;
-  is: 'asks' | 'failed' | 'silent' | 'works' | 'cut' | Out['is']; // its dot, its tick, or nothing: it goes on by itself
+  is: 'asks' | 'ended' | 'failed' | 'silent' | 'works' | 'cut' | Out['is']; // its sign. ended: with a question to him
   isNew: boolean;
   over?: true; // it is not so any more, and stays only while he points into the window
   vendor: Provider | null;
+  lit?: Provider | null; // whose colour the sign of one at work has (modelAtWork)
   project: string;
   name: string;
   word: string; // why it waits, or what is left to do
@@ -44,8 +45,7 @@ export interface Small {
   empty: boolean; // no project yet
   reads: string; // the first look at the open chats goes on: nobody knows yet that there is nothing
   needs: number;
-  asks: boolean; // somebody asks him, so the number is yellow. Not for one that only failed or went silent
-  ended: { says: string; opens: Id } | null; // chats that ended with a question to him, in the words of Home, and the one that asked last
+  asks: boolean; // somebody asks him, also at the end of a turn, so the number is yellow. Not for one that only failed
   rows: Record<Group, Row[]>;
   held: number; // of those at work, at their limit
   silent: number; // and without a sign for long
@@ -62,6 +62,7 @@ export function ageOf(ms: number): string {
 
 const WORDS: Record<string, string> = { permission: 'Permission', question: 'Question', stuck: SILENT, crashed: FAILED, cut: 'Cut off' };
 const NAMES: Record<Provider, string> = { claude: 'Claude', gemini: 'Gemini', local: 'A model on this Mac', codex: 'Codex', grok: 'Grok' };
+const LEFT = 'Left a question';
 const LONG = 1000; // letters of a command in a tooltip
 const PROJECT = 24; // letters of its name in the sentence
 const FOOT = 3; // lines
@@ -95,9 +96,9 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
   const counts = countOf(before);
   const { offline } = model;
   const single = before.projects.length === 1;
-  const ended = new Map(endedOf(before).map((x) => [x.chatId, x.text]));
+  const at = new Map(endedOf(before).map((x) => [x.chatId, x]));
 
-  const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[]; opens?: Id[] }): Row => {
+  const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'lit' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[]; opens?: Id[] }): Row => {
     const { asks, more, says, isNew = false, marks = [], opens = [], ...rest } = x;
     const who = whoOf(before, p, asks);
     const vendor = who ? vendorOf(before, who) : p.vendor;
@@ -124,14 +125,21 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     const word = held ? (only ? ofWhom(modelLimitLabel(only), limitSays(before, held)) : limitSays(before, held)) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
     const ready = wordOn(p); // his to do, so it goes before what one chat of it waits for
-    return row(p, { key: p.key, is: 'works', word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: toTask(p) ? { kind: 'task', id: p.taskId! } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
+    return row(p, { key: p.key, is: word ? 'silent' : 'works', lit: p.lit, word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: toTask(p) ? { kind: 'task', id: p.taskId! } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
+  };
+
+  // One that ended with a question: a row of its own, wherever the piece of that chat stands.
+  const asked = (p: Piece, id: Id): Row => {
+    const time = offline ? '' : ageOf(now - Date.parse(at.get(id)!.at));
+    return row(p, { key: `ended:${id}`, is: 'ended', word: LEFT, time, asks: id, thing: { kind: 'chat', id }, more: [at.get(id)!.text], says: [LEFT.toLowerCase(), time] });
   };
 
   const rows: Small['rows'] = { waits: [], done: [], work: [], seen: [] };
   const turn: number[] = [];
   const work: { p: Piece; at: number }[] = [];
   const over: { r: Row; todo: boolean; at: number }[] = [];
-  for (const p of piecesOf(before, merges, opened)) {
+  const pieces = piecesOf(before, merges, opened);
+  for (const p of pieces) {
     if (p.waits.length) {
       for (const w of p.waits) {
         rows.waits.push(asking(p, w));
@@ -140,32 +148,33 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     } else if (p.is !== 'rests') work.push({ p, at: beganAt(before, p) });
     // One that never got an order, or stands behind his trust in the project, did not end.
     else if (p.out && p.out.is !== 'made') {
-      const news = [p.out, ...p.inside].filter((x) => x.isNew);
+      const news = [p.out, ...p.inside].filter((x) => x.isNew && !x.asks); // a question to him stands among those that need him
       const shown = news[0] ?? p.out;
-      const asks = p.chats.find((id) => ended.has(id));
-      const last = !!asks && !!endsAsking(before.chat(asks)!); // nothing came after its question
+      if (p.out.asks && !news.length) continue;
       const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
       const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
       const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';
-      const left = p.verdict ? wordOn(p) : asks && !bad ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
+      const left = p.verdict ? wordOn(p) : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({
         at: Date.parse(shown.at),
-        todo: news.length > 0 || !!left || !!asks,
+        todo: news.length > 0 || !!left,
         r: row(p, {
           key: p.key, is, isNew: news.length > 0, word, time: word && !single ? '' : when,
-          thing: toTask(p) ? { kind: 'task', id: p.taskId! } : asks && !news.length ? { kind: 'chat', id: asks } : shown.thing,
+          thing: toTask(p) ? { kind: 'task', id: p.taskId! } : shown.thing,
           marks: [...new Set(news.flatMap((x) => x.marks))],
           // The side of a task shows the one result of the task, not that of each of its chats.
           opens: (toTask(p) ? [p.out] : [shown]).flatMap((x) => (x.isNew ? x.marks : [])),
-          more: [...(last ? [] : [p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`]), ...(asks ? [ended.get(asks)!] : [])],
+          more: [p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`],
           says: [bad ? bad.toLowerCase() : 'finished', news.length ? 'new' : '', left.toLowerCase(), left ? '' : when],
         }),
       });
     }
   }
   rows.waits = rows.waits.map((r, i) => ({ r, at: turn[i]! })).sort((a, b) => a.at - b.at).map((x) => x.r);
+  // As on Home below the others, the newest first.
+  rows.waits.push(...counts.ended.flatMap(({ id }) => pieces.filter((p) => p.chats.includes(id)).slice(0, 1).map((p) => asked(p, id))));
   const place = new Map(projects.map((id, i) => [id, i]));
   const placeOf = (p: Piece) => place.get(p.project.id) ?? Infinity;
   work.sort((a, b) => placeOf(a.p) - placeOf(b.p) || a.at - b.at || a.p.key.localeCompare(b.p.key));
@@ -182,8 +191,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     empty: !before.projects.length && !counts.reads,
     reads: counts.reads ? STILL_READING : '',
     needs: needsHim(counts),
-    asks: !offline && counts.asks.length + counts.tasks.length > 0,
-    ended: counts.ended[0] ? { says: endedWords(counts.ended.length), opens: counts.ended[0].id } : null,
+    asks: !offline && !onlyFailed(counts),
     rows,
     held: work.filter((x) => x.p.is === 'limit').length,
     silent: work.filter((x) => x.p.is === 'silent').length,

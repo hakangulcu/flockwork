@@ -162,7 +162,7 @@ function main() {
   let newBuild: string | null = null; // a newer one that is ready, as the window was told
   const notes = new Set<Notification>(); // a notification nobody references can lose its click
   let notesOff: NotesOff | null = null; // once macOS refused one, until it shows one
-  let needing: Set<string> | null = null; // the chats that need the user, as the window said
+  let needing: Set<string> | null = null; // the chats and tasks that stand still for the user, as the window said
 
   const tell = (state: EngineState) => win?.webContents.send(CHANNELS.engineState, state);
   const setConnection = (next: ConnectionInfo) => {
@@ -405,11 +405,12 @@ function main() {
     lastRun = null;
     return text;
   });
-  ipcMain.on(CHANNELS.needsYou, (e, ids: unknown) => {
+  ipcMain.on(CHANNELS.needsYou, (e, ids: unknown, more: unknown) => {
     if (!fromWindow(e) || !Array.isArray(ids)) return;
     const before = needing;
     needing = new Set(ids.map(String));
-    app.dock?.setBadge(needing.size ? String(needing.size) : '');
+    const all = needing.size + (Number(more) || 0);
+    app.dock?.setBadge(all ? String(all) : '');
     // The first list after a start is old news: the badge is enough.
     if (before && !win?.isFocused() && [...needing].some((id) => !before.has(id))) app.dock?.bounce();
   });

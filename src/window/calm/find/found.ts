@@ -2,7 +2,7 @@
 // from the engine and stands under it (Find.tsx). Nothing here answers a request: a chat that waits is only opened. Pure.
 import type { Chat, ChatAgent, Id, IsoTime } from '../../../shared/protocol';
 import { chatSays, nameOf } from '../../../shared/says';
-import { waitsForHim } from '../../counts';
+import { needsUser } from '../../counts';
 import { listWords } from '../../listWords';
 import { clock, isWorking, resetTime, type Model } from '../../model';
 import { buildPaletteItems, type PaletteAction, type PaletteContext } from '../../palette';
@@ -82,10 +82,10 @@ export function allOf(ctx: PaletteContext): Found[] {
     const a = model.accountOf(c);
     const name = nameOf(c);
     const [project, task] = [model.project(c.projectId)?.name ?? '', model.task(c.taskId)?.name ?? ''];
-    const live = !left && !c.closedAt && model.live(c);
-    const needs = live && waitsForHim(model, c);
+    const needs = !left && model.live(c) && needsUser(model, c); // also of one that the Claude app has closed
+    const live = needs || (!left && !c.closedAt && model.live(c));
     const { sign, still } = listWords(model, c);
-    const is: Found['is'] = !live ? 'over' : sign === 'waiting' ? 'waits' : sign === 'crashed' ? 'failed' : still ? 'silent' : !model.offline && isWorking(c) ? 'works' : null;
+    const is: Found['is'] = !live ? 'over' : sign === 'waiting' || sign === 'ended' ? 'waits' : sign === 'crashed' ? 'failed' : still ? 'silent' : !model.offline && isWorking(c) ? 'works' : null;
     const at = signAt(c);
     const vendor: Vendor = 'provider' in a ? a.provider : null;
     all.push({
