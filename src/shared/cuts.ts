@@ -23,6 +23,9 @@ export function cutOf(note: string): TurnCut | null {
   return note === INTERRUPTED_THERE || note === INTERRUPTED_HERE || /^".*" interrupted this turn: /.test(note) ? 'interrupted' : null;
 }
 
+// Did he end the turn himself, with Esc or a No, or by closing its screen? Then it went as he wanted.
+export const cutByHim = (note: string): boolean => [INTERRUPTED_THERE, INTERRUPTED_HERE, ENDED_HERE].includes(note);
+
 // Did the quit of the app cut the last turn in these lines? Behind the note of that may stand the end of a command of the
 // user, which is no part of the turn, and that nobody answered what the chat had asked: the engine closes it at its start.
 const NO_PART = new Set<TranscriptItem['type']>(['shell', 'shell_end', 'permission_closed']);

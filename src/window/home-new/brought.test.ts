@@ -2,16 +2,20 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { APP_QUIT } from '../../shared/cuts';
-import type { AppState, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
+import { WAITS_FOR_USER } from '../../shared/describe';
+import type { AppState, BranchLook, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, answersHere, around, besides, fitting, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
+import { answered, answersHere, around, besides, fitting, holds, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
+import { toldRows } from './ToldList';
+import { toldOn, type OnCard } from '../map/next/hands';
+import { newLooks } from '../told';
 import { mergeAsks } from '../home';
 import { countOf } from '../counts';
 import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
@@ -207,6 +211,25 @@ describe('where each stands', () => {
 
   it('puts the first one in the middle and the next ones below and above it in turn', () => {
     expect(around(['a', 'b', 'c', 'd', 'e'])).toEqual(['e', 'c', 'a', 'b', 'd']);
+  });
+
+  it('a card that asks stands still while those above it get higher and lower: the free room goes first, then the page, and that comes back first', () => {
+    const [least, before] = [104, 137];
+    let at = { top: 109, up: 0 };
+    let above = before;
+    const stands = () => at.top + above - at.up; // in the window
+    const says = (height: number, scrolled = at.up) => {
+      at = holds(at, at.top - (height - above), least, scrolled);
+      above = height;
+      return at;
+    };
+    const place = stands();
+    expect([says(116), stands()]).toEqual([{ top: 130, up: 0 }, place]);
+    expect([says(200), stands()]).toEqual([{ top: 104, up: 58 }, place]);
+    expect([says(before), stands()]).toEqual([{ top: 109, up: 0 }, place]);
+    // He has scrolled up himself: the page has nothing to give back.
+    says(200);
+    expect(says(before, 0)).toEqual({ top: 167, up: 58 });
   });
 
   it('who waits takes the middle once the one there is done, never from one that works or is open', () => {
@@ -739,4 +762,65 @@ it('has the two that build both answers of a question as one piece, that opens b
 it('says in one line how a command would run, where the command alone would hide it', () => {
   const line = (input: object) => inOneLine({ question: 'npm start', card: { word: 'Wants to run a command so', pending: { requestId: 'r', tool: 'Bash', input } } } as unknown as Waiting);
   expect([{}, { dangerouslyDisableSandbox: true }, { run_in_background: true }].map((flags) => line({ command: 'npm start', ...flags }))).toEqual(['npm start', 'Wants to run a command so: npm start', 'Wants to run a command so: npm start']);
+});
+
+describe('what nobody told him about a pushed branch', () => {
+  const { s } = day('told');
+  const looks = s.app!.branchLooks!.slice(0, 2);
+  const withLooks = (list: BranchLook[]) => modelOf(reduce(s, { type: 'branch_looks', list }));
+  const rows = (list = looks, opened: string[] = [], open: string | null = null) => toldRows(withLooks(list), new Set(opened), open);
+  const [autumn, greet] = looks as [BranchLook, BranchLook];
+
+  it('has a row until he opened its page, and as long as that page is open', () => {
+    expect(rows().map((x) => [x.id, x.kind, x.text, x.small])).toEqual([
+      ['l-autumn', 'Left out', 'Only the first 20 of the 214 prices were compared with the new list.', `Autumn prices · web-shop · merged ${clock(autumn.merged!, NOW)} · 1 more`],
+      // An agent's own words stand in quote marks.
+      ['l-greet', 'Never tried for real', '“Not tried on a phone: I only read the texts.”', 'Shorter greetings · help-bot'],
+    ]);
+    expect(rows(looks, ['l-autumn'], 'l-autumn')).toHaveLength(2);
+    expect(rows(looks, ['l-autumn'], null).map((x) => x.id)).toEqual(['l-greet']);
+  });
+
+  it('counts only what is worth a stop and what he does not know, and nothing older than three days', () => {
+    const quiet = { ...autumn, findings: autumn.findings.map((f) => ({ ...f, loud: false })) };
+    const known = { ...greet, findings: greet.findings.map((f) => ({ ...f, did: { what: 'known' as const, at: ago(1) } })) };
+    expect(rows([quiet, known])).toEqual([]);
+    expect(rows([{ ...autumn, at: ago(3 * 24 * 60 + 1) }, greet]).map((x) => x.id)).toEqual(['l-greet']);
+  });
+
+  it('leaves out what the chat that led it asked for, until that had its time to tell him', () => {
+    const asked = (minutes: number, more: object = {}) => [{ ...autumn, asked: { at: ago(minutes), ...more } }, greet];
+    expect(rows(asked(9)).map((x) => x.id)).toEqual(['l-greet']);
+    expect(rows(asked(10))).toHaveLength(2);
+    expect(rows(asked(1, { check: 'over' }))).toHaveLength(2); // and it did not tell him
+    expect(rows(asked(1), [], 'l-autumn')).toHaveLength(2); // its page is open
+  });
+
+  it('has one row for a branch, of its newest look, and keeps it while a later push is read', () => {
+    const later = { ...autumn, id: 'l-later', at: ago(2), findings: autumn.findings.slice(1) };
+    expect(rows([later, autumn]).map((x) => [x.id, x.kind])).toEqual([['l-later', 'For you to decide']]);
+    expect(rows([{ ...later, findings: [] }, autumn])).toEqual([]);
+    expect(rows([{ ...later, state: 'asking', findings: [] }, autumn]).map((x) => x.id)).toEqual(['l-autumn']);
+  });
+
+  it('stays in its own group on Home: in no question, no count and no yellow, also when its chat is closed', () => {
+    const gone = { ...s, app: { ...s.app!, chats: s.app!.chats.filter((c) => c.id !== 'o-greet') } };
+    const none = piecesOf(withLooks([]), new Map(), new Set());
+    expect(piecesOf(modelOf(s), new Map(), new Set()).map((p) => [p.key, p.is])).toEqual(none.map((p) => [p.key, p.is]));
+    expect(countOf(modelOf(s))).toEqual(countOf(withLooks([])));
+    expect(toldRows(modelOf(gone), new Set(), null).map((x) => x.small)).toContain('Shorter greetings · help-bot');
+  });
+
+  it('leaves the card of a chat to a question, an end with a question and what stands still', () => {
+    const on = (state: ClientState, id = 'o-autumn') => {
+      const model = modelOf(state);
+      const x = { acts: { model }, ready: new Map(), offered: new Map() } as unknown as OnCard;
+      return toldOn(x, newLooks(model, new Set(), null), id)?.text ?? null;
+    };
+    expect(on(s)).toBe('Only the first 20 of the 214 prices were compared with the new list.');
+    expect(on(change(s, 'o-autumn', { state: 'working', step: { text: WAITS_FOR_USER, since: ago(3) } }))).toBeNull();
+    expect(on(change(s, 'o-autumn', { state: 'crashed' }))).toBeNull();
+    const { answeredAt } = s.app!.chats.find((c) => c.id === 'o-autumn')!.words!;
+    expect(on(change(s, 'o-autumn', {}, { ends: { id: 'e', text: 'Shall I merge it?', at: answeredAt! } }))).toBeNull();
+  });
 });

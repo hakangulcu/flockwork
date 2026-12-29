@@ -14,6 +14,7 @@ export interface Heads {
   heads: Head[]; // all branches on the remotes, as last seen here, but for the base
   bases: ReadonlyMap<string, string>; // the base on the remotes and here, by the name of the ref: its commit
   follows: string | null; // the ref that the local base follows
+  here: ReadonlyMap<string, string>; // the branches of this Mac, each with the ref that it follows, or ''
 }
 export type Repo = Pick<Project, 'repoPath' | 'baseBranch'>;
 
@@ -25,15 +26,17 @@ const answered = (r: GitResult): GitResult => {
 
 // Null: git does not say, as in a folder that is no repository.
 export async function headsOf({ repoPath, baseBranch }: Repo): Promise<Heads | null> {
-  const here = `refs/heads/${baseBranch}`;
-  const refs = await git(repoPath, ['for-each-ref', '--format=%(refname) %(objectname) %(committerdate:unix) %(symref) %(upstream)', 'refs/remotes', here]);
+  const [HERE, here] = ['refs/heads/', `refs/heads/${baseBranch}`];
+  const refs = await git(repoPath, ['for-each-ref', '--format=%(refname) %(objectname) %(committerdate:unix) %(symref) %(upstream)', 'refs/remotes', 'refs/heads']);
   const names = await git(repoPath, ['remote']);
   if (!refs.ok || !names.ok) return null;
   const remotes = names.out.split('\n').filter(Boolean).sort((a, b) => b.length - a.length); // a name can have a slash
   const bases = new Map<string, string>();
   let follows: string | null = null;
+  const locals = new Map<string, string>();
   const heads = refs.raw.split('\n').flatMap((line): Head[] => {
     const [ref = '', commit = '', at = '', points, upstream] = line.split(' ');
+    if (ref.startsWith(HERE)) locals.set(ref.slice(HERE.length), upstream ?? '');
     if (ref === here) {
       follows = upstream || null;
       bases.set(ref, commit);
@@ -45,7 +48,7 @@ export async function headsOf({ repoPath, baseBranch }: Repo): Promise<Heads | n
     bases.set(ref, commit);
     return [];
   });
-  return { heads, bases, follows };
+  return { heads, bases, follows, here: locals };
 }
 
 // The commit of the base that a branch is compared with. Null: there is none here.
@@ -88,9 +91,10 @@ export async function begunAt({ repoPath }: Repo, base: string, commit: string):
 export interface Folders {
   of: ReadonlyMap<string, string>;
   all: readonly string[];
+  now: readonly { path: string; branch: string | null; head: string }[]; // as git has them at this moment
 }
 export async function foldersOf({ repoPath }: Repo): Promise<Folders> {
   const all = await listWorktrees(repoPath);
   if (!all.length) throw new NoAnswer(); // it always has one
-  return { of: new Map(all.flatMap((w) => (w.branch ? [[w.branch, w.path]] : []))), all: [repoPath, ...all.map((w) => w.path)] };
+  return { of: new Map(all.flatMap((w) => (w.branch ? [[w.branch, w.path]] : []))), all: [repoPath, ...all.map((w) => w.path)], now: all };
 }

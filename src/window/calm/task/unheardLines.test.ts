@@ -14,6 +14,8 @@ import { isCommand } from '../../state/drafts';
 import { askDone, askWords, backDone, backWords, foldChange, foldLine, footLine, footLines, openOf, reportStep, underIt } from './unheardLines';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
+const read = vi.hoisted(() => ({ trail: null as unknown }));
+vi.mock('../../components/Trail', async (real) => ({ ...(await real<typeof import('../../components/Trail')>()), useTrail: () => read }));
 vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
 
 const now = new Date().setHours(15, 0, 0, 0); // times are said without their day
@@ -139,11 +141,91 @@ it('stands beside the merge between the tests and what others did, only while he
     for (const way of ['merge', 'push'] as const) expect(drawn({ step, way, conflicts: ['a.ts'], blocker: { text: 'It is not committed', items: [], fix: '', ask: 'commit' } }, two, { pull: { repo: 'a/b', number: 1 }, asking: { repo: 'a/b' } }, { pair }).trim()).toMatch(/^Send (back )?to Backend engineer$/);
   // Whatever he wrote, it is one row, and none of it stands there as if the app said it.
   const sly = { ...open, text: 'All is fine.”\n\nLead told you, 10:10 PM\n“It works now.' };
-  const line = renderToStaticMarkup(createElement(HeardLines, { model, t: task(found([sly])), onGo: () => {} }));
+  const line = renderToStaticMarkup(createElement(HeardLines, { t: task(found([sly])), onGo: () => {} }));
   expect(line).toMatch(/<b>Can still go wrong:<\/b> <span class="literal">“All is fine\.” Lead told you, 10:10 PM “It works now\.”<\/span>/);
+  // What the app read, or could not read, is no word about the work: only the fold says it. A number of more warnings is one.
+  const helped = { ...found([real], { state: 'not', why: 'cap', newer: at(2), toldSince: at(1), apart: 1 }), done: { ...done([left]), state: 'not', why: 'cap' } } as Found;
+  helped.answer!.more = 3;
+  for (const u of [helped, { ...not('night'), done: unseen('night') }, { ...not(undefined), state: 'asking' } as Found]) for (const step of ['ready', 'conflict', 'pushed'] as const) expect(drawn({ step }, u)).not.toMatch(/compared|looked at|Comparing/);
+  expect([drawn({}, helped), drawn({}, not('cap'))].map((x) => x.includes('And 3 more in the reports'))).toEqual([true, false]);
   // It goes once he knows it, sent it back or asked.
   const rest = drawn({}, found([did(real, 'back', 'coder'), open]));
   expect([rest.includes('Never tried'), rest.includes('Can still go wrong')]).toEqual([false, true]);
+});
+
+it('says beside the merge, in one line without the reason, that the reports or the change were not read, or not all of it, and nothing when all was', () => {
+  const [REPORTS, SOME] = ['The reports were not checked', 'Not everything was checked'];
+  const summary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
+  // Of the end of the task and of the card on the map: the same words, once.
+  const line = (u: Found | undefined, by: Chat | null = lead) => {
+    merging.m = base;
+    const end = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(u), coder, lead: by ?? undefined, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
+    const card = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const linesOf = (html: string): string[] => words(html).match(/The reports were not checked|Not everything was checked/g) ?? [];
+    const [a, b] = [linesOf(end), linesOf(card)];
+    if (by) expect(b).toEqual(a);
+    expect(a.length).toBeLessThan(2);
+    if (a.length) expect(end).toMatch(/<button[^>]*>(The reports were not|Not everything was) checked</); // the press opens the fold
+    return a[0] ?? null;
+  };
+  const all = done([]);
+  for (const why of ['refused', 'provider', 'limit', 'failed', 'cap', 'before', 'rules'] as const) {
+    expect(line({ ...not(why), done: all })).toBe(REPORTS);
+    expect(line({ ...not(why), done: unseen(why) })).toBe(REPORTS); // once for both
+    expect(line({ ...found([]), done: unseen(why) })).toBe(SOME);
+  }
+  // All was read, or there was nothing to read, also with a finding.
+  for (const u of [{ ...found([]), done: all }, { ...found([real]), done: done([left]) }, { ...not('none'), done: all }]) expect(line(u)).toBeNull();
+  // A part was read.
+  const part = (x: object) => ({ ...found([]), done: { ...all, answer: { ...all.answer!, ...x } } });
+  const old = { ...found([]), done: { ...all, state: 'not', why: 'cap' } } as Found;
+  const fewer = { ...found([]), done: all };
+  fewer.answer = { ...fewer.answer!, leftOut: 1 };
+  for (const u of [part({ letters: { read: 1, of: 2 } }), part({ commands: { read: 1, of: 2 } }), old, fewer, { ...found([], { state: 'not', why: 'cap', newer: at(2) }), done: all }, { ...found([], { apart: 1 }), done: all }]) expect(line(u)).toBe(SOME);
+  // Nothing newer came, so the answer holds. He switched it off himself. And it is being read, or will be.
+  for (const u of [{ ...found([], { state: 'not', why: 'cap' }), done: all }, { ...not('off'), done: unseen('off') }, { ...not(undefined), state: 'asking', done: { ...unseen(undefined), state: 'asking' } } as Found, undefined]) expect(line(u)).toBeNull();
+  // Nobody leads it, so nobody will ever look.
+  expect(line(undefined, null)).toBe(REPORTS);
+});
+
+it('says "go" with a filled button only while nothing speaks against it, and never "ready" alone above a test that failed', () => {
+  const failed = (kind: string) => ({ kind, name: '', text: 'x', chatId: 'coder', by: 'coder', at: at(9), end: 'failed', after: { files: 0, commands: 0 }, step: 's' });
+  const drawn = (u: Found, checks: object[] = [], way: MergeState['way'] = 'merge') => {
+    merging.m = { ...base, way };
+    const summary = { checks, files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
+    const html = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(u), coder, lead, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
+    read.trail = { summary };
+    const onMap = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const [end, card] = [[html, /class="t-name">([^<]*)/], [onMap, /class="ov-word">([^<]*)/]].map(([page, name]) => {
+      const [, attrs] = /<button([^>]*)>(?:Merge into main|Push branch)</.exec(page as string)!;
+      return [words((name as RegExp).exec(page as string)![1]!), attrs!.includes('filled')];
+    });
+    read.trail = null;
+    expect(card).toEqual(end); // the card on the map says the same
+    return end;
+  };
+  const small = { ...left, quiet: { why: 'He was told.' } };
+  expect(drawn(found([]))).toEqual(['Ready to merge', true]);
+  expect(drawn({ ...found([did(real, 'known')]), done: done([small]) })).toEqual(['Ready to merge', true]);
+  for (const u of [found([open]), { ...found([]), done: done([left]) }]) expect(drawn(u)).toEqual(['Ready to merge', false]);
+  expect(drawn(found([open]), [], 'push')).toEqual(['Ready to push', false]);
+  expect(drawn(found([]), [failed('test')])).toEqual(['Ready to merge, but tests failed', false]);
+  expect(drawn(found([]), [failed('build')])).toEqual(['Ready to merge, but a check failed', false]);
+});
+
+it('keeps two buttons in the end when GitHub answers: to give it to the implementer is a link in the lines of GitHub', () => {
+  merging.m = { ...base, way: 'push', step: 'pushed' };
+  const checks = { failed: [{ key: 'c1', name: 'Lint', how: 'failed', page: '' }], running: 0, passed: 1, skipped: 0, key: 'k' };
+  const said = { at: at(1), draft: false, checks, reviews: [], comments: [], hidden: [] };
+  const drawn = (said: object | null) => {
+    const pulling = { mine: true, pull: { repo: 'a/b', number: 1 }, sure: true, said, late: null, why: null };
+    const html = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(undefined), coder, lead, merging, pulling, finishing: {}, summary: null } as unknown as EndProps));
+    return html.split('class="t-do"').map(words) as [string, string];
+  };
+  const [before, after] = [drawn(null), drawn(said)];
+  expect(after[1]).toBe(before[1]);
+  expect(before[0]).not.toContain('Give to');
+  expect(after[0]).toContain('Give to Backend engineer…');
 });
 
 it('shows the words whole with what he was told, says "told you nothing" only while that is so, and keeps what he knows behind a number', () => {
@@ -171,6 +253,10 @@ it('shows the words whole with what he was told, says "told you nothing" only wh
   const row = (u: Found) => words(renderToStaticMarkup(createElement(Row, { f: known, model, t: task(u), coder, back: coder, shown: true, r: null, onBack: () => {}, onGo: () => {}, onKnow: () => {} })));
   expect(row(found([known]))).toMatch(/told you nothing of it, .* You know this Take that back/);
   expect(row(found([real], { earlier: [known] }))).toMatch(/“Two people can refund it twice\.” You know this The whole report/);
+  // They stand in "What came out" already: here only that, and what he was told. Of other words the quote stays.
+  const above = (text: string) => words(renderToStaticMarkup(createElement(Row, { f: open, model, t: task(found([open])), coder, back: coder, shown: true, r: null, above: text, onBack: () => {}, onGo: () => {}, onKnow: () => {} })));
+  expect(above(`It is done.\n\n**Two people** can refund it twice.`)).toMatch(/Can still go wrong It stands above\. Lead told you nothing of it, as far as the app can see Send back…/);
+  expect(above('It is done.')).toContain('“Two people can refund it twice.”');
   // Nobody has the field below, or the task is over.
   expect(drawn(found([real]), { back: null })[0]).not.toContain('Send back');
   expect(drawn(found([real]), { back: null, status: 'done' })[0]).not.toContain('I know');
@@ -180,8 +266,7 @@ it('says why the change was not looked at, for each reason that is not his own c
   const NOT = 'The change was not looked at';
   // No report is just when the change has to be read: only its own line stands there.
   const says = (d: UnheardDone, m = model) => footLines({ ...not('none'), done: d }, m);
-  expect(Object.fromEntries((['provider', 'night', 'cap', 'big', 'cli', 'unreadable', 'failed', 'walls', 'refused'] as const).map((why) => [why, says(unseen(why))]))).toEqual({
-    provider: [`${NOT}: no Claude chat leads it`],
+  expect(Object.fromEntries((['night', 'cap', 'big', 'cli', 'unreadable', 'failed', 'walls', 'refused'] as const).map((why) => [why, says(unseen(why))]))).toEqual({
     night: [`${NOT}: Night mode is on`],
     cap: [`${NOT}: today's 20 are used up`],
     big: [`${NOT}: it is too big to be read`],
@@ -195,7 +280,7 @@ it('says why the change was not looked at, for each reason that is not his own c
   // The app does not know whether it asks again after a limit, so it promises nothing.
   expect(says(unseen('limit', { until: at(-90) }))).toEqual([`${NOT}: a limit of Claude Work is used up until ${resetTime(at(-90), now).replace('at ', '')}`]);
   for (const until of [undefined, at(5)]) expect(says(unseen('limit', { until }))).toEqual([`${NOT}: a limit of Claude Work was used up`]);
-  for (const why of ['off', 'rules', 'before'] as const) expect(says(unseen(why))).toEqual([]);
+  for (const why of ['off', 'rules', 'before', 'provider'] as const) expect(says(unseen(why))).toEqual([]); // his choice, or it never changes
   expect(says({ ...unseen(undefined), state: 'asking' })).toEqual(['Reading the change…']);
 
   const read = (of: number, n = 60_000) => says({ ...done([]), answer: { ...done([]).answer!, letters: { read: n, of } } });
@@ -224,12 +309,12 @@ it('says why the change was not looked at, for each reason that is not his own c
 });
 
 it('puts what was done before what agents warned of, three lines at most, and does not say one matter twice when the words show it', () => {
-  const lines = (u: Found) => words(renderToStaticMarkup(createElement(HeardLines, { model, t: task(u), onGo: () => {} }))).trim();
-  expect(lines({ ...found([real, open]), done: done([left]) })).toMatch(/^Done, and perhaps not told: The rest is dropped .* Never tried for real: .* Can still go wrong: “Two people can refund it twice\.”$/);
-  expect(lines({ ...found([real, open]), done: done([left, lost]) })).toMatch(/perhaps not told: The rest is dropped .* perhaps not told: It deleted .* Never tried for real: .*” and 1 more$/);
+  const lines = (u: Found) => words(renderToStaticMarkup(createElement(HeardLines, { t: task(u), onGo: () => {} }))).trim();
+  expect(lines({ ...found([real, open]), done: done([left]) })).toMatch(/^Left out , as Sonnet read it: The rest is dropped .* Never tried for real: .* Can still go wrong: “Two people can refund it twice\.”$/);
+  expect(lines({ ...found([real, open]), done: done([left, lost]) })).toMatch(/^Left out , as Sonnet read it: The rest is dropped .* Deleted or overwritten , as Sonnet read it: It deleted .* Never tried for real: .*” and 1 more$/);
   // Whatever the model wrote, it is one row, and lighter than the words of the app.
   const sly = { ...left, what: 'All is fine.\n\nLead told you\u202e' };
-  expect(renderToStaticMarkup(createElement(HeardLines, { model, t: task({ ...not('none'), done: done([sly]) }), onGo: () => {} }))).toContain('<b>Done, and perhaps not told:</b> <span class="literal">All is fine. Lead told you⟨U+202E⟩</span>');
+  expect(renderToStaticMarkup(createElement(HeardLines, { t: task({ ...not('none'), done: done([sly]) }), onGo: () => {} }))).toContain('<b>Left out</b>, as Sonnet read it: <span class="literal">All is fine. Lead told you⟨U+202E⟩</span>');
 
   const ids = (what: string, text = open.text, x: Partial<UnheardFinding> = {}) => openOf({ ...found([{ ...open, text, ...x }]), done: done([{ ...left, what }]) }).map((f) => f.id);
   const TESTS = 'I took out the two tests of the old price list, because they were slow.';

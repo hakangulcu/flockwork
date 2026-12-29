@@ -1,12 +1,13 @@
 // On the card of the chat that leads a task: its work is ready to merge or to push, with the button that the task has.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { Chat, Task } from '../../../../shared/protocol';
 import { Said } from '../../../calm/parts';
 import { Mark } from '../../../calm/task/Mark';
 import { MergeButton } from '../../../calm/task/MergeButton';
 import { baseGone, useMerge } from '../../../calm/task/useMerge';
+import { useUnchecked } from '../../../calm/task/Unheard';
 import { openOf } from '../../../calm/task/unheardLines';
-import { testsOf } from '../../../calm/task/words';
+import { readyTo, testsOf } from '../../../calm/task/words';
 import type { Run } from '../../../components/chat';
 import { Button } from '../../../components/parts';
 import { useTrail } from '../../../components/Trail';
@@ -16,15 +17,17 @@ export function Ready({ t, coder, said, run, may, conn, onTask }: { t: Task; cod
   const merging = useMerge(t, coder, run, may);
   const { m, doing, changed } = merging;
   const { trail } = useTrail(conn, useMemo(() => ({ taskId: t.id }), [t.id]), { brief: true });
+  const [held, setHeld] = useState(false); // he points at it
+  const unchecked = useUnchecked(t.unheard, held); // the reason stands in the task
   const tests = trail && testsOf(trail.summary);
   const running = doing === 'merge' || doing === 'push' ? doing : m?.running;
   if (!m || (m.step !== 'ready' && !running)) return said ? <div className="ov"><Said old>{said}</Said></div> : null;
   const push = m.way === 'push';
   const gone = baseGone(t, m);
   const unheard = openOf(t.unheard).length; // the words stand in the task: to look there comes first then
-  const word = running ? (running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…') : `Ready to ${m.way}`;
+  const word = running ? (running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…') : readyTo(m.way, trail?.summary ?? null);
   return (
-    <div className="ov" data-is="ready" role="group" aria-label={`${t.name}: ${word}`}>
+    <div className="ov" data-is="ready" role="group" aria-label={`${t.name}: ${word}`} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
       {said && <Said old>{said}</Said>}
       <p className="ov-word">{word}</p>
       <p className="ov-note">
@@ -36,6 +39,7 @@ export function Ready({ t, coder, said, run, may, conn, onTask }: { t: Task; cod
         </p>
       )}
       {unheard > 0 && <p className="ov-note">{unheard === 1 ? '1 thing' : `${unheard} things`} that you may not have heard</p>}
+      {unchecked && <p className="ov-note">{unchecked}</p>}
       {gone && <p className="ov-note">{gone}</p>}
       {push && m.conflicts.length > 0 && <p className="ov-note">It conflicts with {m.base}.</p>}
       {changed && <p className="ov-note">Nothing was {push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.</p>}

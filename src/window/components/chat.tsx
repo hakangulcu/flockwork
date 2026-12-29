@@ -892,7 +892,7 @@ export function DiffView({ diff, id }: { diff: FileDiff; id: string }) {
 }
 
 // Anything tall, folded to `height` pixels with "Show all".
-export function Long({ id, height, children }: { id: string; height: number; children: React.ReactNode }) {
+export function Long({ id, height, children, onCut }: { id: string; height: number; children: React.ReactNode; onCut?(cut: boolean): void }) {
   const [all, showAll] = useUnfolded(id);
   const [tall, setTall] = useState(false);
   const inner = useRef<HTMLDivElement>(null);
@@ -906,6 +906,7 @@ export function Long({ id, height, children }: { id: string; height: number; chi
     return () => ro.disconnect();
   }, [all, height]);
   const cut = tall && !all;
+  useLayoutEffect(() => onCut?.(cut), [cut, onCut]);
   return (
     <>
       <div className={cut ? 'long cut' : 'long'} style={cut ? { maxHeight: height } : undefined}>

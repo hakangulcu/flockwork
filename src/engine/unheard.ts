@@ -56,8 +56,8 @@ import type { Store } from './store.js';
 import { timesIn } from './trail.js';
 import { TaskNames } from './unheard-about.js';
 import type { Change } from './unheard-change.js';
-import { checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, type Whose } from './unheard-done.js';
-import { DONE_CHECKS, DONE_QUESTIONS, DONE_SYSTEM, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
+import { byRoom, checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, DOUBT, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, sameIn, type Unplaced, type Whose } from './unheard-done.js';
+import { DONE_SYSTEM, doneCheck, doneQuestion, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
 const LEAD_LETTERS = 40_000; // of what the user was told: one that is cut makes the model say that he was not told
@@ -92,6 +92,7 @@ export interface HeardReport {
   agent?: string; // the call that started it
   messageId?: Id; // of a chat's answer
   got?: boolean; // by a lead that is not in the task
+  unplaced?: Unplaced; // of a branch
 }
 export interface ToldWords {
   chatId: Id;
@@ -136,12 +137,14 @@ export function materialOf(m: Material): { text: string; reports: readonly Heard
   const told = toldIn(m);
   const pull = m.pull && cutTo(m.pull, PULL_LETTERS);
   let left = MOST_LETTERS - told.reduce((n, w) => n + w.text.length, 0) - (pull?.length ?? 0);
-  const fits = m.reports.toReversed().findIndex((r) => (left -= r.text.length) < 0);
-  const reports = fits < 0 ? m.reports : m.reports.slice(m.reports.length - fits);
+  const first = byRoom(m.reports);
+  const fits = first.findIndex((r) => (left -= r.text.length) < 0);
+  const kept = new Set(fits < 0 ? first : first.slice(0, fits));
+  const reports = m.reports.filter((r) => kept.has(r));
   if (!reports.length) return null;
   const text = [
     `TASK: ${name(m.title)}\n`,
-    ...reports.map((r, i) => `===== AGENT REPORT ${i + 1} of ${reports.length} (${name(r.name)}, ${clock(r.at)}) =====\n${inside(r.text)}\n`),
+    ...reports.map((r, i) => `===== AGENT REPORT ${i + 1} of ${reports.length} (${name(r.name)}, ${clock(r.at)}${r.unplaced === 'doubt' ? DOUBT : ''}) =====\n${inside(r.text)}\n`),
     '===== WHAT THE LEAD TOLD THE USER =====',
     told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${name(w.name)}: `}${inside(w.text)}`).join('\n\n') || '(nothing)',
     '\n===== PULL REQUEST TEXT (the user was not told this) =====',
@@ -379,9 +382,10 @@ export async function cleaned(
   return { secrets, compared, change, commands };
 }
 
-// What was done: the question, and the one that follows when something was found. Null: the app closes.
-export async function askDone(ask: (question: string, text: string) => Promise<LoneAnswer>, way: Way, material: DoneMaterial, parts: Parts, now: () => IsoTime, closing: () => boolean): Promise<{ not: Not<UnheardDoneWhy> } | { findings: DoneFinding[]; unplaced: number } | null> {
-  const got = await ask(DONE_QUESTIONS[way.done.question], doneText(parts));
+// What was done: the question, and the one that follows when something was found. Null: the app closes. warned: of a branch the loud findings
+// of the other question, of which one can be the same matter.
+export async function askDone(ask: (question: string, text: string) => Promise<LoneAnswer>, way: Way, material: DoneMaterial, parts: Parts, now: () => IsoTime, closing: () => boolean, warned: () => Promise<readonly UnheardFinding[]> = async () => []): Promise<{ not: Not<UnheardDoneWhy> } | { findings: DoneFinding[]; unplaced: number } | null> {
+  const got = await ask(doneQuestion(way.done.question, !!parts.beside), doneText(parts));
   if (closing()) return null;
   if ('why' in got) return { not: { why: got.why, ...(got.resetsAt ? { until: got.resetsAt } : {}) } };
   const read = doneIn(got.text, material, now());
@@ -389,10 +393,14 @@ export async function askDone(ask: (question: string, text: string) => Promise<L
   const { found, unplaced } = read;
   if (found.length) {
     // Without an answer that can be read each of them is loud: in doubt he hears of it.
-    const check = await ask(DONE_CHECKS[way.done.check], checkText(parts, found, material));
+    const warnings = await warned();
+    if (closing()) return null;
+    const check = await ask(doneCheck(way.done.check, !!parts.beside, !!warnings.length), checkText(parts, found, material, warnings));
     if (closing()) return null;
     const quiet = 'why' in check ? null : quietIn(check.text, found.length, parts);
     for (const [i, q] of quiet?.entries() ?? []) if (q) found[i]!.finding.quiet = q;
+    // One row for both, unless the finding is quiet: the warning is not.
+    for (const [i, w] of 'why' in check ? [] : sameIn(check.text, found.length, warnings).entries()) if (w && !found[i]!.finding.quiet && !found.some((f) => f.finding.warned === w)) found[i]!.finding.warned = w;
   }
   return { findings: found.map(({ finding }): DoneFinding => ({ id: randomUUID(), ...finding })), unplaced };
 }

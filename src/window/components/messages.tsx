@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
 import { outsideSaid } from '../../shared/describe';
+import { nameIn } from '../../shared/says';
 import { gist, senderOf, type Exchange, type ExchangeState } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
@@ -32,20 +33,25 @@ const VERB: Record<MessageKind, string> = {
 const STATE: Record<ExchangeState, string> = { waiting: 'Waiting', answered: 'Answered', failed: 'Failed', queued: 'Queued', sent: '' };
 const WHY: Partial<Record<MessageKind, string>> = { ask: 'Why this chat', tell: 'Why this chat', open_chat: 'Why a new chat', new_task: 'Why' };
 
-// A chat by its name, in its account's colour and with its icon, as on the map.
-export function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
+// A chat by its name, in its account's colour and with its icon, as on the map. withTask: where several tasks stand below each other also
+// the task, "Price rounding · Implementer": in Messages that goes on in a second row where room is missing, and nothing of it is cut.
+export function Who({ model, id, view, withTask = false }: { model: Model; id: Side; view?: string; withTask?: boolean }) {
   if (id === 'user' || id === 'app') return <b className="whom">{id === 'user' ? 'You' : 'App'}</b>;
   const c = model.named(id);
   if (!c) return <b className="whom">A closed chat</b>;
   const a = model.accountOf(c);
   const where = view !== undefined && c.projectId !== view ? (model.project(c.projectId)?.name ?? '') : '';
+  const task = withTask ? model.task(c.taskId) : undefined;
+  const name = withTask ? nameIn(c, task) : c.name;
+  const own = task && name.startsWith(`${task.name} · `) ? name.slice(task.name.length + 1) : '';
   return (
-    <b className="whom" style={{ '--c': accColor(a) } as React.CSSProperties} title={`${c.name}, ${a.name}${where && `, in ${where}`}`}>
+    <b className="whom" style={{ '--c': accColor(a) } as React.CSSProperties} title={`${name}, ${a.name}${where && `, in ${where}`}`}>
       <Mark account={a} />
       <span>
         {where && <i>{where} / </i>}
-        {c.name}
-      </span>
+        {own ? task!.name : name}
+      </span>{' '}
+      {own && <span className="whom-own">{own}</span>}
     </b>
   );
 }
@@ -54,9 +60,9 @@ export function Who({ model, id, view }: { model: Model; id: Side; view?: string
 function Title({ model, m, view }: { model: Model; m: Message; view?: string }) {
   return (
     <>
-      <Who model={model} id={senderOf(m)} view={view} />
+      <Who model={model} id={senderOf(m)} view={view} withTask={NEXT} />
       <span className="verb">{VERB[m.kind]}</span>
-      {m.kind !== 'new_task' && <Who model={model} id={m.to} view={view} />}
+      {m.kind !== 'new_task' && <Who model={model} id={m.to} view={view} withTask={NEXT} />}
     </>
   );
 }

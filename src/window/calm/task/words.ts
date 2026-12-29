@@ -1,5 +1,6 @@
 // What a task says of itself, for the one who judges it: the claim about its tests, and what happened on the way. Pure.
 import { hisOwn } from '../../../shared/app-requests';
+import { cutByHim } from '../../../shared/cuts';
 import { span } from '../../../shared/describe';
 import type { Chat, Id, MergeLook, MergeState, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
 import { chatSays, nameOf, onlyReady, silentFor } from '../../../shared/says';
@@ -8,7 +9,7 @@ import { usedUpUntil } from '../../accountWords';
 import { workingAgents } from '../../agents';
 import { answerTo } from '../../chatNow';
 import { awaitsAnswer, clock, isQuiet, stepText, type ChatInfo, type Model } from '../../model';
-import { checkRows, noTest, type CheckRow } from '../../trail';
+import { checkRows, isHisNo, noTest, type CheckRow } from '../../trail';
 
 export type Is = 'good' | 'bad' | 'open' | 'unknown' | 'waits'; // open: nothing proves it. unknown: it ran, and nobody can say how it ended
 
@@ -31,6 +32,12 @@ export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string 
   }
   const part = tests[0];
   return part ? { text: `${of(part).words}, but no run of all tests was seen`, is: 'open', step: part.step } : { text: noTest(s), is: 'open' };
+}
+
+// The state of its branch, which does not say "ready" alone when something failed.
+export function readyTo(way: MergeState['way'], s: TrailSummary | null): string {
+  const failed = s?.checks.filter((c) => c.end === 'failed' && !c.covered) ?? [];
+  return `Ready to ${way}${failed.some((c) => c.kind === 'test') ? ', but tests failed' : failed.length ? `, but ${failed.length === 1 ? 'a check' : 'checks'} failed` : ''}`;
 }
 
 // The same for others to read, when there is a tick beside it: without a folder of this Mac.
@@ -78,12 +85,12 @@ const TOLD: TrailStep['kind'][] = ['order', 'ask', 'tell', 'started', 'agent', '
 // failed for good. What only read, changed and ran, and what worked later, is not in it.
 export function wayOf({ steps, summary }: Pick<Trail, 'steps' | 'summary'>): WayLine[] {
   const open = new Set(summary.problems.filter((p) => !p.settled && !p.maybe).map((p) => p.step));
-  const said = new Set(summary.decisions.filter((d) => d.kind === 'refused' || d.kind === 'waiting').map((d) => d.step));
+  const said = new Set(summary.decisions.filter((d) => d.kind === 'refused' || d.kind === 'unanswered' || d.kind === 'waiting').map((d) => d.step));
   const out: WayLine[] = [];
-  const told = steps.filter((s) => Date.parse(s.at) > 0 && (TOLD.includes(s.kind) || open.has(s.id) || said.has(s.id) || (s.kind === 'note' && !!s.tags?.includes('decision'))));
+  const told = steps.filter((s) => Date.parse(s.at) > 0 && (TOLD.includes(s.kind) || open.has(s.id) || said.has(s.id) || (s.kind === 'note' && (!!s.tags?.includes('decision') || cutByHim(s.text)))));
   for (const step of told.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
     const last = out.at(-1);
-    const is: Is | undefined = open.has(step.id) || step.kind === 'refused' ? 'bad' : step.state === 'waiting' && (step.kind === 'question' || step.kind === 'permission') ? 'waits' : undefined;
+    const is: Is | undefined = open.has(step.id) || (step.kind === 'refused' && !isHisNo(step)) ? 'bad' : step.state === 'waiting' && (step.kind === 'question' || step.kind === 'permission') ? 'waits' : undefined;
     if (step.kind === 'agent' && !is && last?.agents.length && !last.is && last.step.parentId === step.parentId) last.agents.push(step);
     else out.push({ key: step.id, step, agents: step.kind === 'agent' ? [step] : [], ...(is ? { is } : {}) });
   }

@@ -142,8 +142,8 @@ p.pj-team{font:var(--c-small);color:var(--c-ink2)}
 .pj-rest-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pj-rest b{font:var(--c-small);font-weight:500;color:var(--c-ink)}
 .pj-rest[data-whole]{position:relative;padding:5px 0 9px 26px}.pj-rest[data-whole] .pj-rest-name{font:var(--c-small);color:var(--c-ink3)}
-.pj-rest .c-said{grid-column:1/3;margin:0;color:var(--c-ink2)}.pj-rest[data-new] .c-said{color:var(--c-ink);font-weight:500}
-.pj-rest{position:relative}.pj-rest>.ui-sign{position:absolute;left:0;top:9px;color:var(--c-ink3)}.pj-rest:not([data-whole])>.ui-sign{top:8px}
+.pj-rest .c-said{grid-column:1/3;margin:0;color:var(--c-ink2)}.pj-rest[data-new] .c-said{color:var(--c-ink);font-weight:500}.pj-rest[data-failed] .c-said{color:var(--c-failed)}
+.pj-rest{position:relative}.pj-rest>.ui-sign{position:absolute;left:0;top:9px;color:var(--c-ink3)}.pj-rest:not([data-whole])>.ui-sign{top:8px}.pj-rest[data-failed]>.ui-sign{color:var(--c-failed)}
 .pj-rest svg{position:absolute;left:0;top:9px;fill:none;stroke:var(--c-ink3);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.pj-rest[data-new] svg{stroke:var(--c-ink)}
 .pj-rest:is(:hover,[data-lit]) .pj-rest-name{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 

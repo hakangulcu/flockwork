@@ -33,7 +33,7 @@ const PICTURES = [
   { file: 'look-projects.png', day: '', steps: [tab(2)], see: 'Update quickstart' },
   { file: 'look-task.png', day: '', steps: [{ key: 'k', mod: ['meta'] }, type('dark mode'), { key: 'Enter' }], see: 'Add dark mode' },
   { file: 'look-heard.png', day: 'heard=usual', steps: [tab(3), press('Order expiry · Lead'), mark('Cancel unpaid orders after 14 days'), click('[role=menuitem]', 'Who heard this?'), click('.c-side button', '14 days')], see: '8 chats have it' },
-  { file: 'look-unheard.png', day: 'task=ready', steps: [tab(3), scroll('I did not look at orders', 14)], see: 'Done, and perhaps not told' },
+  { file: 'look-unheard.png', day: 'task=ready', steps: [tab(3), scroll('I did not look at orders', 14)], see: 'Left out, as Sonnet read it' },
   { file: 'look-github.png', day: 'task=answers', steps: [scroll('Meanwhile, in', 20)], see: '2 of 12 checks failed' },
   { file: 'look-both.png', day: 'both=rest&on=pair', steps: [tab(3), whole, scroll('Finished ', 36)], see: 'Side by side' },
   { file: 'look-switches.png', day: 'switches=usual', size: [1200, 780], steps: [click('[role=switch][aria-checked=false]', ''), click('button', 'Output')], see: 'Does not fit' },

@@ -3,16 +3,16 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { SIDE, askingAt, isBare, isCut, isWhole, rests, rightOf, those, type Edge } from './edge';
+import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
-import { calm, clamp, level, mix, one, viewOf, wide, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
+import { calm, clamp, level, mix, one, viewOf, wide, type Agent, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, HEAD, isPair } from '../hands/places';
 import { lookAtNames, newNames } from './names';
 import { half, winged } from './paths';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
-import { askers, failedAt, opens } from './world';
+import { askers, failedAt, failedOnes, opens, silentOnes } from './world';
 
 const [LEAST, MOST] = [0.12, 2.6];
 type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -21,6 +21,7 @@ const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])),
 export const SMALL = 0.93; // down to here no letter grows, and 13 px are 12
 const WHOLE = 11.95; // px of a word on the screen: when it would be smaller, all of the map cannot be read
 const CUTS = [0.84, 0.8, 0.76, 0.72, 0.68]; // how small a map is drawn that is cut: letters and cards grow against it
+const NAMED = 80; // of the map: a card down to below its name
 const [ROOF, FOOT, EDGE] = [22, 88, 24]; // px that stay free below the sentence, above the lower edge, at the sides
 
 // What the map wants to show by itself: all of it if that can be read, else the part that he needs, with letters that he can read.
@@ -86,6 +87,12 @@ function part(m: Model): Look {
     for (const all of [its, [...its, ...(first.parent ? [first.parent] : [])]]) {
       const more = around(all.map(card));
       if (hasRoom(more)) [there, l, u, r, d] = [all, ...more];
+      else if (all !== its && first.parent && first.parent.y > first.y) {
+        // Who leads it stands lower, and as a whole it has no room: at least its name, else the line comes from nobody.
+        const [x0, y0, x1] = card(first.parent);
+        const named = around([[l, u, r, d], [x0, y0, x1, y0 + NAMED]]);
+        if (hasRoom(named)) [there, l, u, r, d] = [all, ...named];
+      }
     }
   // In the middle; what is larger than the window shows where it begins.
   const put = (lo: number, hi: number, a: number, b: number, from: number, long: number) => ((hi - lo) * k <= long ? from + (long - (lo + hi) * k) / 2 : clamp(Math.max(from + long / 2 - ((a + b) / 2) * k, from - a * k), from + long - hi * k, from - lo * k));
@@ -467,7 +474,7 @@ function toRead(m: Model, x: number, y: number): void {
   });
   turn(m);
   [m.byName, m.auto, m.chosen] = [null, false, true];
-  m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, m.VH - 92 - h)) - Y * k];
+  m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, low(m) - 92 - h)) - Y * k];
 }
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
   if (m.clock < m.turned) return; // the same pinch that brought him here
@@ -554,12 +561,31 @@ const RETURNS = 1.6; // seconds
 export function show(m: Model, id: string, covered: number): void {
   m.shows = { id, covered };
 }
+// Of a list of agents: the chat of the one that stands first in it (ListSide.tsx).
+function firstIn(m: Model, id: string): Chat | undefined {
+  if (id === 'silent') return silentOnes(m)[0]?.chat;
+  return m.chats.find((c) => c.now.state === 'crashed') ?? failedOnes(m).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0]?.chat;
+}
+// An agent, with the card of its chat: while that lies outside neither of them is drawn. ITS_NAME: px of the screen beside its dot. With no
+// room for both beside each other only the card comes; above each other as much of the way to the agent as has room.
+const ITS_NAME = 180;
+function withItsChat(m: Model, a: Agent, covered: number): void {
+  const c = a.chat;
+  const [H, h] = [half(m), (c.h ?? 0) / 2];
+  const [x, y] = [a.x - c.x + c.X, a.y - c.y + c.Y];
+  const k = m.auto ? wanted(m)[0] : (m.aim?.[0] ?? m.k);
+  const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / k), Math.max(c.X + H, x + ITS_NAME / k)];
+  if ((x1 - x0) * k > m.VW - covered - 2 * EDGE) return reveal(m, c.X, c.Y, H, covered, h);
+  const long = Math.max(2 * h, (low(m) - 92 - m.top.bottom - ROOF) / k);
+  const [y0, y1] = [Math.max(Math.min(c.Y - h, y - 24), c.Y + h - long), Math.min(Math.max(c.Y + h, y + 24), c.Y - h + long)];
+  reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
+}
 function follow(m: Model): void {
   const { id, covered } = m.shows!;
   if (!m.moving) m.shows = null;
-  const o = m.byId.get(id.replace(/^done:/, ''));
+  const o = id === 'silent' || id === 'failed' ? firstIn(m, id) : m.byId.get(id.replace(/^done:/, ''));
   const t = m.talks.get(id);
-  if (o?.is === 'agent' && !o.listed && !m.byName) reveal(m, o.x, o.y, 170, covered);
+  if (o?.is === 'agent' && !o.listed && !m.byName) withItsChat(m, o, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
     reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
@@ -599,7 +625,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
   // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
   const least = high * k + (isCut(m) || sx + dx - w < m.top.right + 14 ? m.top.bottom + ROOF : 20);
-  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 92)) - sy);
+  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, low(m) - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
   m.chosen = rests(m);
@@ -625,13 +651,13 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
     return a >= lo - spare && b <= hi + spare ? was : clamp(was, lo + long / 2 - at, Math.max(lo + long / 2, hi - long / 2) - at);
   };
   const { k, tx, ty } = m;
-  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, m.VH - FOOT, 0)];
+  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
 // Goes to those that lie outside in that direction, at the size one looks at now: to the one of them who waits longest for him, and when
-// nobody there asks at most one window far.
-export function slideTo(m: Model, edge: Edge): void {
+// nobody there asks at most one window far. Says whether the map goes anywhere for it.
+export function slideTo(m: Model, edge: Edge): boolean {
   const its = those(m, edge);
-  if (!its.length) return;
+  if (!its.length) return false;
   const { k, tx, ty, VW, VH } = m;
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
@@ -642,8 +668,16 @@ export function slideTo(m: Model, edge: Edge): void {
   byHand(m);
   m.chosen = true;
   m.swift = 0.9;
-  if (edge === 'below') m.aim = [k, x, Math.max(to ? y : ty - page, VH - 120 - far((b) => b.y1, Math.max))];
+  if (edge === 'below') m.aim = [k, x, Math.max(to ? y : ty - page, low(m) - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, x, Math.min(to ? y : ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
   else if (edge === 'left') m.aim = [k, Math.min(to ? x : tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), y];
   else m.aim = [k, Math.max(to ? x : tx - VW * 0.7, right - 40 - far((b) => b.x1, Math.max)), y];
+  return Math.hypot(m.aim[1] - tx, m.aim[2] - ty) >= 1;
+}
+// A press at the same place soon after one on a word below the map goes on in its direction (sameWay). Says what the next press is measured
+// by; null: this one means what it says. One that moved nothing does not begin the time again, or he would press without end.
+export function slideAgain(m: Model, was: Pressed | null, now: Omit<Pressed, 'edge'>): Pressed | null {
+  const edge = sameWay(was, now);
+  if (!edge) return null;
+  return slideTo(m, edge) ? { edge, ...now } : was;
 }

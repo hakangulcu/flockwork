@@ -87,17 +87,19 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
   const claude = provider === 'claude';
   const main = claude ? '~/.claude' : '~/.gemini';
   const already = (x?: { linkedAlready: boolean }) => x?.linkedAlready && <Chip small>Linked already</Chip>;
+  const git = 'In a project that both use, “git branch” still shows all branches, and with them the names of tasks.';
   return (
     <>
       <Line
         setting="separate"
         words="Keep it separate from the other accounts"
+        hint={`${provider === 'local' ? 'No messages to or from other accounts, and no chats or small jobs of them' : `Its ${isSecondary ? 'files, ' : ''}chats and messages stay apart`}. ${git}`}
         about={
           provider === 'local'
-            ? 'No messages to or from chats on other accounts, no chats moved here, and no small jobs for it.'
+            ? `No messages to or from chats on other accounts, no chats moved here, and no small jobs for it. ${git}`
             : isSecondary
-              ? 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
-              : `Its chats and messages stay apart, and no chat of another account goes on here. Accounts that use the settings or tools of ${main} go on using these files until you turn that off there.`
+              ? `Its files, chats and messages stay apart, and no chat of another account goes on here. ${git}`
+              : `Its chats and messages stay apart, and no chat of another account goes on here. Accounts that use the settings or tools of ${main} go on using these files until you turn that off there. ${git}`
         }
       >
         <Switch disabled={disabled} on={c.separate} onSwitch={(separate) => onChange({ separate })} />

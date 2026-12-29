@@ -1,7 +1,7 @@
 // One task, near, for the one who has to judge it in a minute: what he asked for, what came out, what was checked and how it
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { hisOwn } from '../../../shared/app-requests';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
@@ -161,11 +161,13 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   }, [thing, run, t.id]);
   const [going, setGoing] = useState<Going | null>(null);
   const [heard, setHeard] = useState<Going | null>(null);
+  const [facts, setFacts] = useState<object | null>(null); // another one with each press that leads to the fold
   // He comes from the line above Keep of the other one.
   useEffect(() => {
     const to = takeHeard(t.id);
     if (to) setHeard(to);
   }, [t.id]);
+  const [above, setAbove] = useState('');
   const [writing, setWriting] = useState(false);
   const written = useCallback(() => setWriting(false), []);
   const [atEnd, setAtEnd] = useState(false);
@@ -207,9 +209,9 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
             {r && <Asked s={s} r={r} t={t} />}
             {live && busy.length > 0 && <Now s={s} chats={busy} />}
-            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} />}
+            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} onWhole={setAbove} />}
             <Unheard
-              {...{ model, t, coder, run, r }}
+              {...{ model, t, coder, run, r, above }}
               back={t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null}
               shown={showsChange(t, merging.m)}
               going={heard}
@@ -238,7 +240,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
               </section>
             )}
             <Who s={s} t={t} chats={chats} />
-            <Where s={s} t={t} coder={coder} hasLead={!!lead} />
+            <Where s={s} t={t} coder={coder} hasLead={!!lead} going={facts} />
           </div>
         </div>
       </Body>
@@ -248,7 +250,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             <KeepFoot s={s} two={two} t={t} onHeard={setHeard} />
           </div>
         )}
-        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} onWhy={() => setFacts({})} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );
@@ -341,8 +343,9 @@ function Orders({ s, t, of, trail, coder, onStep }: { s: SideProps; t: Task; of:
 
 const SHORT = 160;
 // What came back for the work that ended last, in the words of who gave it. When the lead says little, what it had from
-// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone.
-function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean }) {
+// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone. onWhole: his words, once they
+// stand here to their end.
+function Came({ s, r, t, live, last, newer, onWhole }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean; onWhole(text: string): void }) {
   const { got, error } = useDetail(s.conn, r.of, r.trail, last.id);
   const text = got?.answer ?? '';
   const from = got && text.length < SHORT && last.chatId !== t.coderChatId ? r.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0) : undefined;
@@ -351,6 +354,12 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
   const coder = alone ?? (his?.answer ? s.model.named(t.coderChatId) : undefined);
   const came = alone ? { lead: '', coder: text } : cameOf(text, coder ? his!.answer! : '');
   const comes = !!from && !his && !none && onlyReady(text); // the words of the coder are on their way: "ready" does not stand there before them
+  const [cut, setCut] = useState(true);
+  const whole = coder && !cut ? came.coder : '';
+  useEffect(() => {
+    onWhole(whole);
+    return () => onWhole('');
+  }, [whole, onWhole]);
   return (
     <Part title={['What came out', newer && clock(new Date(Date.parse(last.at) + (last.ms ?? 0)).toISOString()), took(last.ms) && `after ${took(last.ms)}`].filter(Boolean).join(', ')}>
       {last.state !== 'done' && (
@@ -369,7 +378,7 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
       {coder && came.coder && (
         <div className="t-from">
           <Named model={s.model} c={coder} onGo={s.onGo} />
-          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220}>
+          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220} onCut={setCut}>
             <Markdown text={came.coder} />
           </Long>
         </div>
@@ -539,13 +548,21 @@ function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] })
   );
 }
 
-function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean }) {
+function Where({ s, t, coder, hasLead, going }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean; going: object | null }) {
   const { model } = s;
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const other = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
   const looks = t.status === 'open' && !t.merged && hasLead;
   const [compared, read] = [foldLine(t.unheard, model, looks), foldChange(t.unheard, model, looks)];
+  const fold = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    const at = fold.current;
+    if (!going || !at) return;
+    at.open = true;
+    at.scrollIntoView({ block: 'start', behavior: 'instant' });
+    at.querySelector('summary')!.focus({ preventScroll: true });
+  }, [going]);
   const [use, progress] = [useText(model, t.id), t.status === 'open' ? progressText(model, t.id) : null];
   return (
     <>
@@ -564,7 +581,7 @@ function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | 
           <span>{progress.text}.</span>
         </p>
       )}
-      <details className="t-facts">
+      <details ref={fold} className="t-facts">
         <summary>Where its code is, and what it used</summary>
         <dl>
           <dt>Branch</dt>

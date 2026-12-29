@@ -427,6 +427,9 @@ const NOTHING = /^make(?:\[\d+\])?: (?:Nothing to be done for|.* is up to date)|
 // It did not begin: refused, or called off with another one (the last two: agy's words, 1.6.4, and the app's own for a question that nobody answered). And killed: by "timeout", or by who knows whom.
 const NEVER = /^\s*(?:<tool_use_error>|Permission (?:for this|to use)|The user (?:doesn't want|refused this)|This command requires approval|Claude requested permissions|permission check failed for |It did not run: )/;
 export const neverBegan = (output: string): boolean => NEVER.test(output);
+// Nobody answered whether it may run, and the CLI no longer waited: agy's words (1.6.4), and the app's own.
+const SILENT = /^\s*(?:(?:Encountered error in step execution: )?permission check failed for [^]*: (?:Permission prompt for [^]* )?timed out waiting for user response\b|It did not run: .+ no longer waited for your answer\.)/;
+export const notAnswered = (output: string): boolean => SILENT.test(output);
 const KILLED = new Set([124, 137, 143]);
 const OUTPUT_CUT = /\[[\w ]+ (?:characters|lines|chars) truncated\]|characters truncated|truncated output|<truncated|output (?:was )?truncated|lines omitted/i;
 

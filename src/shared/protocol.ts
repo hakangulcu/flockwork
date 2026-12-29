@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 80;
+export const PROTOCOL_VERSION = 83;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -496,6 +496,7 @@ export interface UnheardFinding {
   // What he did with it. back, asked: he sent a message that holds these words, to the implementer or to another chat.
   did?: { what: 'known' | 'back' | 'asked'; at: IsoTime; chatId?: Id };
   outside?: OutsideText; // who wrote it had text from outside then. A message that holds these words takes the mark along by itself
+  unplaced?: true; // of a branch: the app cannot tell for which of several this agent worked, so the report can be about another one
 }
 
 // Did an agent do something that he did not ask for, or only a part of what he asked for, and did nobody tell him? The model gets what
@@ -545,10 +546,14 @@ export interface DoneFinding {
   // command that ran, or what it printed: the line of the chat that has it. agent: the name of the one that ran it.
   place: { file: string; line: number | null; gone: boolean } | { chatId: Id; seq: number; agent?: string };
   at: IsoTime; // when that command ran; of a line in the change, when it was looked at
+  unplaced?: true; // as in UnheardFinding, of that command. Never of a line in the change
   // Missing: it is loud. Only such ones count: beside Merge, above Keep, in Switches and on the map. The app drops none: a second look of the
   // model found of this one that he was told, or that he would not mind, so it stands only in the task, with that look's reason. why: a
   // sentence of the MODEL. told, asked: words that he was told, or wrote himself, as the app found them there.
   quiet?: { why: string; told?: string; asked?: string };
+  // Only in a BranchLook, and only of a loud one: the warning of an agent about the very same matter, as a second look of the model says. It
+  // stands nowhere else in the look: show both in one row, `warned.text` as the agent's own words. What he does with the row counts for both.
+  warned?: UnheardFinding;
   // What he did with it, as in UnheardFinding. back, asked: he sent a message that holds the model's sentence. The app marks that message:
   // they are the words of a model that read the change, not his and not an agent's.
   did?: UnheardFinding['did'];
@@ -584,11 +589,17 @@ export interface BranchLook {
   reports: { read: number; leftOut: number; more?: number; why?: UnheardWhy };
   // What the question about what was done had, as in DoneAnswer
   change: { letters: { read: number; of: number }; commands: { read: number; of: number }; unplaced?: number; why?: UnheardDoneWhy };
+  by?: { chatId: Id; agent: string | null }; // whose command pushed it; agent: the call that started that one. Missing: a look of an older version
+  // The chat that led it asked for the findings (`flockwork unheard`), so that it can tell him: first `at`. got: when it first got loud ones. check:
+  // once its turn is over, a last small question looks which of these he was told by then, and those go quiet. Once for each commit: 'runs' stands
+  // here before the model is asked. Until 'over' they are not new to him on the map and on Home (leadTells in unheard.ts).
+  asked?: { at: IsoTime; got?: IsoTime; check?: 'runs' | 'over' };
 }
 
 // A DoneFinding has `what`, an UnheardFinding has `text`. loud: show it by itself; the others only where he looks for more. Of a branch what
 // "can still go wrong" (kind 'open') is never loud. did: only 'known' (branch_look_known), until the window can send one back.
-export type BranchFinding = (UnheardFinding | DoneFinding) & { loud: boolean };
+// quiet of an UnheardFinding: as in DoneFinding, once the chat that asked for it told him (BranchLook.asked).
+export type BranchFinding = ((UnheardFinding & Pick<DoneFinding, 'quiet'>) | DoneFinding) & { loud: boolean };
 
 export const UNHEARD_MOST = [5, 10, 20, 50] as const;
 
@@ -1579,8 +1590,8 @@ export interface TrailSummary {
   // What went wrong: first what never worked after that, then what may have, then what is settled.
   problems: { kind: TrailKind; text: string; folder?: string | null; chatId: Id; at: IsoTime; why?: string; settled?: true; maybe?: string; step: string }[]; // maybe: what speaks for it: "It ended without an error later"
   counts: { open: number; maybe: number; settled: number };
-  // What the user was asked, oldest first. No answer: it waits, or the app does not know it.
-  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
+  // What the user was asked, oldest first. No answer: it waits, or the app does not know it. unanswered: nobody did, and the CLI went on.
+  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unanswered' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
   partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
 }
 

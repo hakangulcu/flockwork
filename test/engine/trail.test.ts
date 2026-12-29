@@ -476,6 +476,13 @@ it('takes the answer to a permission from its record, never from what a command 
   const t = await read({ chatId: 'Lead' });
   expect(drawn(t).slice(1)).toEqual(['  permission Lead: git push [done decision]', '  commit Lead: git push [failed problem]', '  permission Lead: make [stopped decision]', '  command Lead: make [failed problem]', '  command Lead: ./run.sh [failed problem]']);
   expect(t.steps[3]!.notes).toEqual([expect.stringContaining('the app does not know which')]);
+  // That nobody answered is known where the CLI says so, also of what an agent asked in a terminal.
+  chat('Gem');
+  const late = `permission check failed for command "touch a": Permission prompt for action 'command' on target 'touch a' timed out waiting for user response after 60s; the user did not respond, which is not an explicit denial.`;
+  lines('Gem', user('Make'), ...asks('1', 'make'), { type: 'permission_closed', requestId: '1' }, back('1', 'It did not run: Gemini no longer waited for your answer.', false), call('a', 'invoke_subagent', { Role: 'Maker', Prompt: 'x' }), { type: 'subagent', callId: 'a', status: 'started', description: '' }, call('2', 'run_command', { CommandLine: 'touch a' }, 'a'), back('2', late, false), { type: 'subagent', callId: 'a', status: 'done', description: '', text: 'No' }, end);
+  const gem = await read({ chatId: 'Gem' });
+  expect(drawn(gem).slice(1).sort()).toEqual(['    permission Gem: touch a [stopped decision]', '  agent Maker: x [done]', '  permission Gem: make [stopped decision]']);
+  expect([gem.steps.filter((s) => s.kind === 'permission').map((s) => s.notes), gem.summary.decisions.map((d) => d.kind), gem.summary.problems]).toEqual([[['Not answered.'], ['Not answered.']], ['unanswered', 'unanswered'], []]);
 });
 
 it('a check that waited for the user when the app quit did not run: no command and no check tells of it', async () => {
@@ -846,10 +853,20 @@ it('never shows a turn that was cut as finished: interrupted, stopped, at a limi
     await h.close();
   }
   chat('Lead');
-  for (const text of ['Interrupted in its terminal.', '"Boss" interrupted this turn: wrong branch']) {
-    lines('Lead', user('Do it'), says('I start'), { type: 'note', text }, end);
-    expect((await read({ chatId: 'Lead' })).steps[0]).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
+  // It is a problem when another chat did it, or a limit; not when the user did.
+  const interrupted = { ...end, cut: 'interrupted' } as TranscriptItem;
+  for (const [text, last, problems] of [['Interrupted in its terminal.', end, 0], ['You interrupted it on its screen.', interrupted, 0], ['"Boss" interrupted this turn: wrong branch', interrupted, 1]] as const) {
+    lines('Lead', user('Do it'), says('I start'), { type: 'note', text }, last);
+    const t = await read({ chatId: 'Lead' });
+    expect(t.steps[0]).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
+    expect([t.steps.map((s) => !!s.tags?.includes('problem')), t.summary.problems.length], text).toEqual([[!!problems, !!problems], problems]);
   }
+});
+
+it('keeps a call that was cut apart from those that ended, also one that would only look', async () => {
+  chat('Lead');
+  lines('Lead', user('Look at it'), call('1', 'Bash', { command: 'make' }), back('1'), call('2', 'Bash', { command: 'git status' }), back('2'), call('3', 'Bash', { command: 'make' }), call('4', 'Bash', { command: 'git status' }), back('4', '[Request interrupted by user for tool use]', false), { type: 'note', text: 'Interrupted in its terminal.' });
+  expect(drawn(await read({ chatId: 'Lead' })).slice(1).sort()).toEqual(['  command Lead: git status [stopped]', '  command Lead: make [done]', '  command Lead: make [stopped]', '  note Lead: Interrupted in its terminal. [done]', '  reads Lead: 1 other look [done]']);
 });
 
 // A line that names the message it brought.

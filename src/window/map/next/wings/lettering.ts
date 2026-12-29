@@ -388,7 +388,7 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
   for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && !(p === q.a ? q.b : q.a).away && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return null;
   const [H, Z] = [half(m), m.Z];
   const words = one(m, 'type-words');
-  const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
+  const x = Math.max(p.x + H + 26, p.x + p.bow.R + (p.open < 0.98 ? TEAM + 5 : 14)); // folded its agents are dots without names: TEAM from the last one
   const py = lineY(p);
   const end = Math.min(...p.led.map((q) => q.x - H - (p.led.length === 1 && Math.abs(lineY(q) - py) < 1 ? 0 : wide(m, 'fork')))) - 14; // before the first line bends off
   const w = Math.min(330, end - x);
@@ -474,10 +474,11 @@ const farthest = (a: readonly number[], b: readonly number[]): number => {
 const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), titles: new Map(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false, heard: null });
 
 // Called once in each frame, before anything is drawn. By hand he slides along the left edge while the map moves: the words stand beside
-// his lines as they are without that, and paint.ts leaves out those that a line of his meets then.
+// his lines as those were at rest, and paint.ts leaves out the words that a line of his meets then.
 export function lettering(m: Model): Lettering {
   const slid = m.hisX;
-  if (!rests(m)) m.hisX = null;
+  if (rests(m)) m.restX = slid;
+  else m.hisX = m.restX;
   const out = letters(m);
   m.hisX = slid;
   return out;
@@ -492,7 +493,7 @@ function letters(m: Model): Lettering {
   const talks = talkLines(m);
   const news = newsOf(m, talks);
   // Pressed Fit, or in a window of another size, or the side opened or shut: what stood outside may stand inside now.
-  const window = `${m.VW} ${m.VH} ${m.side}`;
+  const window = `${m.VW} ${m.VH} ${m.side} ${m.foot}`;
   const { looked } = known;
   // One came near enough to read: the lines go around fewer words from the next frame on (paths.ts).
   const [reads, came] = [m.near >= 0.5, known.came];

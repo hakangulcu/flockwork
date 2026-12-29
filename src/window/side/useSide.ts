@@ -27,7 +27,7 @@ const NOWHERE: Record<string, Path> = {};
 function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
   const chats = new Map(app.chats.filter((c) => !hidden?.has(c.id)).map((c) => [c.id, c]));
   const named = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
-  const model = { chat: (id: Id | null | undefined) => chats.get(id!), named: (id: Id | null | undefined) => named.get(id!), task: (id: Id | null | undefined) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) };
+  const model = { chat: (id: Id | null | undefined) => chats.get(id!), named: (id: Id | null | undefined) => named.get(id!), task: (id: Id | null | undefined) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)), look: (id: Id) => app.branchLooks?.find((x) => x.id === id) };
   return still(nowIn(path, (t) => nowOf(model, t)), (t) => isThere(model, t));
 }
 

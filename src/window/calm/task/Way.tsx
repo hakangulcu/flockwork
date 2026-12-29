@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import type { Id, TrailSummary } from '../../../shared/protocol';
 import { Named, type SideProps } from '../../side/parts';
 import { shortPath } from '../../model';
-import { decisionText, inFolder, took, when } from '../../trail';
+import { decisionText, inFolder, took, verbOf, when } from '../../trail';
 import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import { More, type Read } from './Proof';
@@ -133,7 +133,7 @@ function Line({ s, r, l, answer }: { s: SideProps; r: Read; l: WayLine; answer?:
       case 'said':
         return [<>{who(x.by)} added</>, x.text];
       case 'commit':
-        return [<>{who(x.by)} ran</>, x.text, true];
+        return [<>{who(x.by)} {verbOf(x)}</>, x.text, true];
       case 'interrupt':
         return [<>{who(x.by)} interrupted {who(x.chatId)}</>, x.text];
       case 'task':

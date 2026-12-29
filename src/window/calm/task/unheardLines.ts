@@ -4,20 +4,13 @@
 // words here say it as a fact, and none say that all is told. Pure.
 import { literal } from '../../../shared/literal';
 import { chatsWords } from '../../../shared/others';
-import type { DoneAnswer, DoneFinding, IsoTime, TrailStep, Unheard, UnheardDone, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
+import type { BranchFinding, BranchLook, DoneAnswer, DoneFinding, IsoTime, TrailStep, Unheard, UnheardDone, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
+import { isDone, same, type Finding } from '../../../shared/unheard';
 import { clock, resetTime, type Model } from '../../model';
 import { isCommand } from '../../state/drafts';
 
-export type Finding = UnheardFinding | DoneFinding;
-export const isDone = (f: object): f is DoneFinding => 'what' in f;
-
-export const KIND: Record<Finding['kind'], string> = {
-  ...{ 'never real': 'Never tried for real', open: 'Can still go wrong', decision: 'For you to decide' },
-  ...{ 'left out': 'Left out', test: 'A test was changed', invented: 'Made-up value', hidden: 'An error is hidden', lost: 'Deleted or overwritten' },
-};
-// Beside the button all of what was done has one name, as it stands there without the line that shows it.
-export const DONE = 'Done, and perhaps not told';
+export { isDone, KIND, onceOf, type Finding } from '../../../shared/unheard';
 
 // What was done comes first: it goes in with the press. The answers have the most important one first.
 const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.findings.filter((f) => !toldIn(u, f)) ?? []), ...(u.answer?.findings ?? [])] : []);
@@ -33,19 +26,6 @@ export const knownOf = (u: Unheard | undefined): Finding[] => [...all(u), ...(u?
 // Of an answer before this one.
 export const isOld = (u: Unheard, f: Finding): boolean => ![...(u.answer?.findings ?? []), ...(u.done?.answer?.findings ?? [])].some((x) => x.id === f.id);
 
-/* ---------- the same matter in both answers ---------- */
-
-// Only when each word that counts of the one stands in what the agent wrote, and no "not" stands there beside it: in doubt both show.
-// The agent's own words stay then, with the line of the other one (proofOf).
-const SMALL = new Set(['were', 'been', 'have', 'that', 'this', 'with', 'from', 'they', 'them', 'there', 'which', 'when']);
-const NOT_SO = new Set(['not', 'no', 'never', 'none', 'nor', 'nothing', 'without', 'cannot', 't', 'değil', 'yok', 'hiç']);
-const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-function within(part: string, whole: string): boolean {
-  const [small, large] = [tokens(part), new Set(tokens(whole))];
-  const count = new Set(small.filter((w) => /\p{N}/u.test(w) || (w.length > 3 && !SMALL.has(w))));
-  return count.size > 3 && [...count].every((w) => large.has(w)) && [...NOT_SO].every((w) => large.has(w) === small.includes(w));
-}
-const same = (f: DoneFinding, r: UnheardFinding): boolean => within(f.what, r.text) || within(f.line, r.text);
 // Also when he did something with that report: this one does not come in its place.
 const toldIn = (u: Unheard, f: DoneFinding): boolean => !f.did && [...(u.answer?.findings ?? []), ...(u.earlier ?? [])].some((r) => same(f, r));
 export const proofOf = (u: Unheard, r: UnheardFinding): DoneFinding | undefined => u.done?.answer?.findings.find((f) => !f.did && same(f, r));
@@ -130,6 +110,8 @@ export function footLine(u: Unheard | undefined, model: Model): string | null {
 // What the lead told him since matters there only to a finding of the reports that is still open. The change has its own look (changeLine).
 const saysTold = (u: Unheard): boolean => u.state !== 'asking' && !!u.answer && !!u.toldSince && openOf(u).some((f) => !isDone(f));
 const both = (...said: (string | null)[]): string | null => said.filter(Boolean).join('. ') || null;
+// Beside the button only a number of more warnings, and that not all was read (uncheckedLine): what the app read, and why not more, stands in the fold.
+export const moreLine = (u: Unheard | undefined): string | null => (openOf(u).length ? more(u!) : null);
 // The model counted more than the two that it may give: a number, as far as it says so.
 const more = ({ answer }: Unheard): string | null => (answer?.more ? `And ${answer.more} more in the reports` : null);
 // Agents that a lead with other tasks too started itself, and of which nobody can tell whether they worked for this one.
@@ -172,8 +154,8 @@ function whyNot(u: Unheard, d: UnheardDone, model: Model): string {
   return `a limit of ${accountOf(u, model)?.name ?? 'its account'} ${ends}`;
 }
 const notLooked = (u: Unheard, d: UnheardDone, model: Model): string => `he change ${d.answer ? 'as it is now ' : ''}was not looked at${d.why === 'rules' || d.why === 'account' ? '.' : ':'} ${whyNot(u, d, model)}`;
-// His own choice, or a task from before: silent, unless a finding of an older change still stands there.
-const HIS: UnheardDoneWhy[] = ['before', 'off', 'rules'];
+// His own choice, a task from before, or one that no Claude chat leads: silent, unless a finding of an older change still stands there.
+const HIS: UnheardDoneWhy[] = ['before', 'off', 'rules', 'provider'];
 const openDone = (u: Unheard): boolean => openOf(u).some(isDone);
 
 // The change, below the findings; null: nobody has to know more of it here. tells: what he was told since is not said yet.
@@ -184,7 +166,8 @@ function changeLine(u: Unheard, model: Model, tells: boolean): string | null {
   const part = d.answer && partOf(d.answer);
   return [part && `${d.answer!.model} read ${part} of the change`, tells && openDone(u) && d.toldSince && `W${toldAt(d.toldSince, u, model)} was not compared`].filter(Boolean).join('. ') || null;
 }
-// All that stands quiet beside the merge: of the reports and of the change, and what holds for both only once.
+// What the app read and could not read, of the reports and of the change, and what holds for both only once: quiet beside the merge of several
+// tasks (Switches). The end of a task says only that not all was read (uncheckedLine) and leaves the reason to the fold.
 export function footLines(u: Unheard | undefined, model: Model): string[] {
   const reports = footLine(u, model);
   const d = u?.done;
@@ -194,6 +177,19 @@ export function footLines(u: Unheard | undefined, model: Model): string[] {
   const once = reports && change && u.state === 'not' && d.state === 'not' && !u.answer && !d.answer && u.why === d.why && u.says === d.says && !['big', 'refused'].includes(d.why!);
   if (once) return [`The reports were ${NOT}, and t${notLooked(u, d, model)}`];
   return [reports, change].filter((x) => x !== null);
+}
+
+// Beside the button, and only when the reports or the change were not read, or not all of it: an empty place there would read as "nothing found".
+// never: no chat leads the task, so nobody ever looks. Null: all was read, there was nothing to read, he switched it off, or a look at it is
+// still to end or to begin.
+export function uncheckedLine(u: Unheard | undefined, never = false): string | null {
+  const reports = !u ? never : u.state === 'not' && !u.answer && u.why !== 'none' && u.why !== 'off';
+  if (reports) return 'The reports were not checked';
+  if (!u) return null;
+  const { answer, done: d } = u;
+  const missed = u.state !== 'asking' && u.why !== 'off' && !!(u.newer || answer?.leftOut || u.apart);
+  const change = !d ? never : d.state === 'not' ? d.why !== 'off' : d.state === 'looked' && !!(partOf(d.answer!) ?? commandsOf(d.answer!));
+  return missed || change ? 'Not everything was checked' : null;
 }
 
 // Always one, so that no empty place reads as "all is well". open: the engine can still look at this task. Null: it looks at none.
@@ -286,10 +282,15 @@ const shows = (f: DoneFinding, to: string, ran: string): string => {
 const read = (f: DoneFinding, model: string, to: string, ran: string): string => `${model} read the change and says: ${quoted(f.what)} ${shows(f, to, ran)}`;
 // ran: the name of the chat that has the command.
 export const backDone = (f: DoneFinding, model: string, to: string, ran: string): string => `${read(f, model, to, ran)} ${ASKS[f.kind]}`;
-export const askDone = (f: DoneFinding, model: string, to: string, ran: string, since = false): string => `${read(f, model, to, ran)} ${since ? '' : 'I did not read that from you. '}Is it so, and what does it mean for me?`;
+// by: the name of the chat with the warning that belongs to it. Only a finding of a branch outside a task has one, never one of a task.
+export const askDone = (f: DoneFinding, model: string, to: string, ran: string, since = false, by = ''): string => {
+  const { warned: w } = f;
+  const told = since || !!w?.told || (!!w && w.by.chatId === to && !w.by.agent);
+  return `${read(f, model, to, ran)} ${w ? `${wrote(w, to, by)} ` : ''}${told ? '' : 'I did not read that from you. '}Is it so, and what does it mean for me?`;
+};
 
 // Why a quiet one is quiet, by the model: words that told him, as they stand there, or that he would not mind. And what he wrote of it.
-export const whyQuiet = ({ quiet: q }: DoneFinding, model: string): string =>
+export const whyQuiet = ({ quiet: q }: Pick<DoneFinding, 'quiet'>, model: string): string =>
   literal(`${model} thinks that ${q!.told ? `these words told you: “${q!.told}”` : `you would not mind${q!.why ? `: ${sentence(q!.why)}` : '.'}`}${q!.asked ? ` You wrote: “${q!.asked}”` : ''}`);
 // Of a file that went as a whole, or that is no text, the engine has no line: only its own head for the model.
 export const lineOf = ({ place, line }: DoneFinding): string | null => ('file' in place && place.line === null && line.startsWith('--- FILE ') ? null : line.trim());
@@ -305,4 +306,26 @@ export function reportStep(steps: readonly TrailStep[], { place, by }: UnheardFi
     ? (agents.findLast((s) => s.name === by.agent && ends(s)) ?? agents.findLast((s) => s.name === by.agent) ?? agents.findLast(ends))
     : holds.findLast((s) => ['order', 'ask', 'tell', 'started'].includes(s.kind));
   return step?.id;
+}
+
+/* ---------- a branch that belongs to no task ---------- */
+
+export const proofFor = (l: BranchLook, r: UnheardFinding): DoneFinding | undefined => l.findings.find((f): f is DoneFinding & BranchFinding => isDone(f) && !f.did && !f.warned && same(f, r));
+
+// The last line of its page: what the model compared, and what it did not get. chat: who told him.
+export function underLook(l: BranchLook, chat: string, model: Model): string {
+  const { why, ...read } = l.change;
+  const done: DoneAnswer = { ...read, at: l.at, model: l.model, commit: l.commit, findings: l.findings.filter((f): f is DoneFinding & BranchFinding => isDone(f)) };
+  const u: Unheard = { state: 'not', why: l.reports.why, at: l.at, leadId: l.chatId, asked: null, newer: null, toldSince: null, answer: null, earlier: [] };
+  const part = partOf(done);
+  const what = [!l.reports.why && l.reports.read > 0 && reports({ reports: l.reports.read, leftOut: l.reports.leftOut }), !why && (part ? `${part} of the change` : 'the change'), !why && commandsOf(done)].filter((x) => !!x);
+  const all = [what.slice(0, -1).join(', '), what.at(-1)].filter(Boolean).join(' and ');
+  return [
+    ...(what.length ? [`${l.model} compared ${all} with what ${chat} told you, ${at(l.at, model.now)}.`] : []),
+    `${CAN_MISS}.`,
+    ...(l.reports.more ? [`And ${l.reports.more} more in the reports.`] : []),
+    ...(read.unplaced ? [sentence(named(done))] : []),
+    ...(l.reports.why && l.reports.why !== 'none' ? [sentence(`The reports were ${NOT}${because(u, model, false)}`)] : []),
+    ...(why ? [sentence(`T${notLooked(u, { state: 'not', at: l.at, why, toldSince: null, answer: null, earlier: [] }, model)}`)] : []),
+  ].join(' ');
 }

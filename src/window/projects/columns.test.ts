@@ -116,6 +116,18 @@ it('says what he answered until the chat speaks again', () => {
   expect(textAfter('Yes, for one release', { said: { text: 'The old table stays.', at: ago(2) } })).toBe('The old table stays.');
 });
 
+it('says of a chat on a new order what it does now, and its answer to the order before only as the last one', () => {
+  const words = { seq: 9, said: { text: 'The command finished after 40 seconds.', at: ago(12) }, answeredAt: ago(12), orderAt: ago(2) };
+  const now = (x: Partial<Chat>) => {
+    change('Sign-in flow', { state: 'working', agents: [], step: { text: 'Running npm test', since: ago(1) }, words, ...x });
+    const { text, at } = flat(col('harbor').pieces).find((p) => p.name === 'Sign-in flow')!;
+    return [text, at];
+  };
+  expect(now({})).toEqual(['Running npm test', null]); // no "12 min ago" beside it
+  expect(now({ words: { ...words, orderAt: ago(14) } })).toEqual(['The command finished after 40 seconds.', ago(12)]);
+  for (const x of [{ step: null }, { quietSince: ago(1) }]) expect(now(x)).toEqual([expect.stringMatching(/^Its last answer, \d.*: The command finished after 40 seconds\.$/), null]);
+});
+
 it('says of a command what it wants, and its first line', () => {
   change('Search filters', { state: 'needs_permission' });
   const id = state.chats.find((c) => c.name === 'Search filters')!.id;
@@ -158,6 +170,24 @@ it('says that a chat was cut off, or stopped, and when: at rest with the time of
   expect(rest({ words: { ...words, cutAt: ago(40) } })).toEqual(['Cut off', ago(40)]); // he has opened it since
   expect(rest({ words: { ...words, canceledAt: ago(50) } })).toEqual(['Stopped', ago(50)]); // in its terminal
   expect(rest({ words, state: 'stopped', stoppedAt: ago(60) })).toEqual(['Stopped', ago(60)]);
+});
+
+it('says of a chat that rests that a command of it, or the chat itself, failed; not once it was stopped, merged or nobody knows', () => {
+  const { id } = state.chats.find((c) => c.name === 'Tidy the release script')!;
+  const rest = (x: Partial<Chat>, offline = false) => {
+    change('Tidy the release script', { lastTurnAt: ago(90), ...x });
+    const { text, sign, word, failed } = columnsOf(new Model(state, {}, new Set(), NOW, undefined, offline, [`${id} crashed`]), new Map()).find((c) => c.id === 'harbor')!.rests.find((r) => r.name === 'Tidy the release script')!;
+    return [text, sign, word, failed];
+  };
+  const words = { seq: 1, orderAt: ago(95), said: { text: 'I ran it.', at: ago(91) } };
+  const lint = 'The command “npm run lint” failed.';
+  expect(rest({ words, failedCommand: 'npm run lint' })).toEqual([lint, 'problem', '', true]);
+  expect(rest({}, true)).toEqual(['', 'offline', '', false]);
+  expect(rest({ words: { ...words, canceledAt: ago(90) } })).toEqual(['', 'paused', 'Stopped', false]);
+  state = { ...state, tasks: [{ ...makeTask, id: 't', projectId: 'harbor', merged: { at: ago(2) } as Task['merged'] }] };
+  change('Tidy the release script', { taskId: 't' });
+  expect(col('harbor').rests.some((r) => r.failed)).toBe(false);
+  expect(rest({ taskId: null, words, state: 'crashed', failedCommand: undefined, lastTurnAt: ago(3000) })).toEqual(['Failed.', 'crashed', 'Failed', true]);
 });
 
 it('says of a chat at its limit until when, and never that it waits for him', () => {

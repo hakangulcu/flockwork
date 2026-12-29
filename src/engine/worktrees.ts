@@ -729,7 +729,7 @@ export async function findCode(
 }
 
 // The real path of a file that may not exist (yet): its nearest existing folder, resolved, plus the rest.
-function realParent(p: string): string {
+export function realParent(p: string): string {
   let cur = path.resolve(p);
   const rest: string[] = [];
   while (!existsSync(cur)) {

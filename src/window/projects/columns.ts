@@ -8,7 +8,7 @@ import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
 import { countOf, needsHim } from '../counts';
 import { listWords } from '../listWords';
-import { foundPlace, inputText, stepText, wantsTo, type Model, type Shape } from '../model';
+import { clock, foundPlace, inputText, stepText, wantsTo, type Model, type Shape } from '../model';
 import { haltedAt, waitsSince } from '../waitsSince';
 import { upTo, type Dot } from './wing';
 
@@ -81,11 +81,12 @@ export interface Rest {
   name: string;
   about: string; // '' or which answer it builds
   vendor: Provider | null;
-  text: string; // what came out, in its words; '' when it said nothing that tells it
+  text: string; // what came out, in its words, or what failed; '' when it said nothing that tells it
+  failed: boolean; // the text says so: a command of it, or the chat itself
   fresh: boolean; // he has not looked at it yet
   at: IsoTime;
   ready: string; // '' or "Ready to merge"
-  sign: Shape; // that of the list of chats
+  sign: Shape; // that of the list of chats, and of the tab when a command failed
   word: string; // '' or how it ended when it did not finish: "Stopped", "Cut off", "Failed"
 }
 export interface Column {
@@ -302,6 +303,8 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   const told = ['asks', 'failed', 'limit'].includes(is) ? null : answerOf(model, c);
   const cut = wasCut(model, c);
+  // On a new order: what it does now, and its answer to the one before only as the last one.
+  const old = says?.kind === 'said' && !!says.old && (is === 'works' || is === 'quiet') ? ((is === 'works' && stepText(c)) || lineOf(says, { clock: (at) => clock(at, model.now) })) : '';
   const cutAt = cut && waitsSince(c, true, model.linesOf(c.id));
   const dotOf = (id: Id): Dot => {
     const { state } = agents.get(id)!;
@@ -315,9 +318,9 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     account: account.name,
     place: c.found || c.openElsewhere ? `in ${foundPlace(c)}` : '',
     is,
-    text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool, wants.input)}` : cut ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
+    text: c.asksTrust && is === 'waits' ? `${BEHIND}.` : told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool, wants.input)}` : cut ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : old || (says.asks ? lineOf(says) : says.text),
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
-    at: cut ? (cutAt ? new Date(cutAt).toISOString() : null) : (told?.at ?? says?.at ?? null),
+    at: cut ? (cutAt ? new Date(cutAt).toISOString() : null) : (told?.at ?? (old ? null : (says?.at ?? null))),
     since: is === 'quiet' ? c.quietSince : null,
     does: (is === 'quiet' && stepText(c)) || '',
     next: limit?.next ?? '',
@@ -349,16 +352,19 @@ const restedAt = (c: Chat): IsoTime => haltedAt(c) || [c.words?.said?.at, c.last
 function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   const says = saysOf(model, c);
   const { sign, short } = listWords(model, c);
+  // As in the tab: not of one that was stopped, and what was merged is settled. Not connected, nobody knows.
+  const failed = says?.kind === 'failed' && !model.offline && (sign === 'crashed' || (sign !== 'paused' && !model.task(c.taskId)?.merged));
   return {
     id: c.id,
     name: nameOf(model, c),
     about: buildsIn(model, c),
     vendor: model.accountOf(c).provider,
-    text: says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? (says.asks ? lineOf(says) : says.text) : '', // from the middle of its work, before his last order, or only that it is ready: no result
+    text: failed ? says.text : says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? (says.asks ? lineOf(says) : says.text) : '', // from the middle of its work, before his last order, or only that it is ready: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
     at: restedAt(c),
     ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
-    sign,
+    failed,
+    sign: failed && sign !== 'crashed' ? 'problem' : sign,
     word: ['crashed', 'paused'].includes(sign) ? short : '',
   };
 }

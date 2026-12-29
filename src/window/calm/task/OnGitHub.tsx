@@ -25,8 +25,9 @@ const Says = ({ text, is, children }: Line & { children?: ReactNode }) => (
   </div>
 );
 
-// others: what stands between what GitHub says and since when that is.
-export function OnGitHub({ t, said, late, why, others, run }: { t: Task; said: PullSaid | null; late: PullLate | null; why: string | null; others?: ReactNode; run: Run }) {
+// others: what stands between what GitHub says and since when that is. give: a link in GitHub's lines, as another button in the end would move
+// the others when GitHub answers.
+export function OnGitHub({ t, said, late, why, others, give, run }: { t: Task; said: PullSaid | null; late: PullLate | null; why: string | null; others?: ReactNode; give?: { to: string; onGive(): void } | false; run: Run }) {
   const [allChecks, setAllChecks] = useState(false);
   const [open, setOpen] = useState(false);
   const failed = said?.checks.failed ?? [];
@@ -74,6 +75,11 @@ export function OnGitHub({ t, said, late, why, others, run }: { t: Task; said: P
             </button>
           ) : (
             (said.more || said.hidden.includes('comments')) && <Says text={commentsLine(said)} />
+          )}
+          {give && (
+            <button className="t-tests" title="Shows all of it first" onClick={give.onGive}>
+              <span className="s-link t-to">Give to {give.to}…</span>
+            </button>
           )}
         </div>
       )}

@@ -2,7 +2,7 @@
 // which. The engine keeps the few words it needs of each chat (Chat.words, made by `heard` from the lines of its transcript),
 // so that a page can show all chats without loading their transcripts. Pure.
 import { span, toolArgs, WAITS_FOR_USER } from './describe.js';
-import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE, OTHER_SESSION } from './cuts.js';
+import { cutByHim, cutOf, INTERRUPTED_THERE, OTHER_SESSION } from './cuts.js';
 import { OWN_REQUESTS, type Chat, type ChatAgent, type ChatWords, type Id, type IsoTime, type Message, type TranscriptItem } from './protocol.js';
 import { ownWords, withoutNote } from './own-words.js';
 import { howItRuns, readRequest } from './request.js';
@@ -321,9 +321,8 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       const how = cutOf(item.text);
       if (!how) return w;
       ownCallsOver(w);
-      const byUser = [INTERRUPTED_THERE, INTERRUPTED_HERE, ENDED_HERE].includes(item.text);
       const next = how === 'quit' ? { ...cut(w), cutAt: w.cutAt ?? at } : offCut(cut(w));
-      return byUser ? { ...next, userAt: at } : next;
+      return cutByHim(item.text) ? { ...next, userAt: at } : next;
     }
     case 'error':
       return { ...w, failed: { text: sentenceOf(item.text)?.text ?? short(plain(item.text)), at } };

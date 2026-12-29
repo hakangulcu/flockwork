@@ -254,7 +254,9 @@ export async function collect(store: Store, known: Known, { of, from = EVER, to,
     }
     await pause();
   }
-  return { said: said.sort((a, b) => a.at.localeCompare(b.at)), agents, lines };
+  // In the same millisecond a message comes before a line: what its sender wrote right behind it counts as said after it.
+  const line = (s: Said) => Number(s.seq !== undefined);
+  return { said: said.sort((a, b) => a.at.localeCompare(b.at) || line(a) - line(b)), agents, lines };
 }
 
 /* ---------- what came back, and what the user was told ---------- */

@@ -10,6 +10,7 @@ import { ChatSide } from './ChatSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
 import { HeardSide } from './HeardSide';
 import { TalkSide } from './TalkSide';
+import { ToldSide } from './ToldSide';
 import type { SideProps } from './parts';
 import { keyOf, type Thing } from './thing';
 import './side.css';
@@ -46,6 +47,10 @@ function Shown({ s, thing, off }: { s: SideProps; thing: Thing; off: boolean }) 
       return c && <TeamSide s={s} thing={thing} c={c} />;
     case 'talk':
       return <TalkSide s={s} thing={thing} />;
+    case 'told': {
+      const l = s.model.look(thing.look);
+      return l && <ToldSide s={s} thing={thing} l={l} />;
+    }
     case 'heard':
       return <HeardSide s={s} thing={thing} />;
     case 'you':
