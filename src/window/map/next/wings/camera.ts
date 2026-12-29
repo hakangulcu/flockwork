@@ -1,5 +1,5 @@
-// How one looks at the map: at all of it, as near as it fits, until the hand takes over. A small map is shown in a closer way
-// before its words get small. The sentence at the top left stays free.
+// How one looks at the map: at all of it, as near as it fits, until the hand takes over: that goes as far out as it likes, and stays
+// there. A small map is shown in a closer way before its words get small. The sentence at the top left stays free.
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
@@ -14,7 +14,7 @@ import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
 import { askers, failedAt, failedOnes, opens, silentOnes } from './world';
 
-const [LEAST, MOST] = [0.12, 2.6];
+const [LEAST, MOST] = [0.1, 2.6];
 type Box = [x0: number, y0: number, x1: number, y1: number];
 const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.max(...all.map((b) => b[2])), Math.max(...all.map((b) => b[3]))];
 
@@ -420,9 +420,13 @@ export function look(m: Model): boolean {
     return m.low > 0;
   }
   const e = 1 - Math.exp(-m.dt * ((m.auto || !m.aim) && !m.swift ? 2.6 : 7));
-  m.k *= (to[0] / m.k) ** e;
-  m.tx += (to[1] - m.tx) * e;
-  m.ty += (to[2] - m.ty) * e;
+  // The point that stands in both looks at the same place stays there on the way too: from far it is a straight way, and no swing.
+  const all = to[0] / m.k;
+  const by = all ** e;
+  const part = Math.abs(all - 1) < 1e-6 ? e : (1 - by) / (1 - all);
+  m.k *= by;
+  m.tx = m.tx * by + (to[1] - m.tx * all) * part;
+  m.ty = m.ty * by + (to[2] - m.ty * all) * part;
   m.still = 0;
   return true;
 }
@@ -445,13 +449,11 @@ export function pan(m: Model, dx: number, dy: number): void {
   m.tx += dx;
   m.ty += dy;
 }
-// Farther ends where all of it is in the window, or its names are.
-const whole = (m: Model, n: number, by: number): boolean => {
-  if (by >= 1 || n > (m.cut ? cutSize(m) * 0.86 : fitted(m)[0] * 1.002)) return false;
-  if (m.cut || !isRead(m, fitted(m)[0])) allOf(m);
-  else [m.auto, m.back, m.shows, m.swift] = [true, null, null, 0.9];
-  return true;
-};
+// Where the zoom ends: -1 it goes no farther out, 1 no nearer. From the view by names both ways are open.
+export function endOf(m: Model): -1 | 0 | 1 {
+  const k = m.auto ? m.k : (m.aim?.[0] ?? m.k);
+  return m.byName ? 0 : k <= LEAST ? -1 : k >= MOST ? 1 : 0;
+}
 const TURN = 430; // ms
 function turn(m: Model): void {
   [m.back, m.shows, m.aim, m.low, m.still, m.moving] = [null, null, null, 0, 0, true];
@@ -476,28 +478,42 @@ function toRead(m: Model, x: number, y: number): void {
   [m.byName, m.auto, m.chosen] = [null, false, true];
   m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, low(m) - 92 - h)) - Y * k];
 }
+// And farther out: all of it as it stands in the size of reading, in the middle, one step smaller than it would fit. Everybody is in sight
+// before and after it, so nobody is lost, and from there it goes on as from any other place.
+const OUT = 0.8;
+function toFar(m: Model): void {
+  const top = m.top.bottom + ROOF;
+  const [w, h] = [freeOf(m) - 2 * EDGE, m.VH - top - FOOT];
+  const [x0, y0, x1, y1] = asIfStill(m, () => {
+    m.byName = null;
+    layout(m);
+    return bounds(m);
+  });
+  const k = clamp(Math.min(w / (x1 - x0), h / (y1 - y0), cutSize(m)) * OUT, LEAST, MOST);
+  turn(m);
+  [m.byName, m.auto, m.chosen, m.fills] = [null, false, false, false];
+  m.aim = [k, EDGE + (w - (x0 + x1) * k) / 2, top + (h - (y0 + y1) * k) / 2];
+}
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
   if (m.clock < m.turned) return; // the same pinch that brought him here
-  if (m.byName) return void (by > 1.004 && toRead(m, x, y));
+  if (m.byName) return by > 1.004 ? toRead(m, x, y) : by < 0.996 ? toFar(m) : undefined;
   const n = clamp(m.k * by, LEAST, MOST);
-  if (whole(m, n, by)) return;
   m.tx = x - ((x - m.tx) * n) / m.k;
   m.ty = y - ((y - m.ty) * n) / m.k;
   m.k = n;
   byHand(m);
 }
 export function zoomTo(m: Model, by: number): void {
-  if (m.byName) return void (by > 1 && toRead(m, m.VW / 2, m.VH / 2));
+  if (m.byName) return by > 1 ? toRead(m, m.VW / 2, m.VH / 2) : toFar(m);
   const [k, tx, ty] = m.aim ?? [m.k, m.tx, m.ty];
   const n = clamp(k * by, LEAST, MOST);
-  if (whole(m, n, by)) return;
   const [x, y] = [m.VW / 2, m.VH / 2];
   byHand(m);
   m.aim = [n, x - ((x - tx) * n) / k, y - ((y - ty) * n) / k];
 }
 export function goTo(m: Model, x: number, y: number): void {
   if (m.byName) return toRead(m, x * m.k + m.tx, y * m.k + m.ty);
-  const k = Math.max(1.15, m.k * 1.3);
+  const k = Math.min(MOST, Math.max(1.15, m.k * 1.3));
   byHand(m);
   m.aim = [k, m.VW / 2 - x * k, m.VH / 2 - y * k];
 }

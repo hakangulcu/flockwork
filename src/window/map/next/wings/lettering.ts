@@ -120,7 +120,8 @@ export function headed(way: readonly Curve[], wide: number, k: number): { line: 
   const [dx, dy] = [e[6] - e[4], e[7] - e[5]];
   const d = Math.hypot(dx, dy) || 1;
   const [ux, uy, q] = [dx / d, dy / d, Math.max(1, 0.8 / k)];
-  const [long, high] = [(9 + wide) * q, (3.6 + wide * 0.62) * q];
+  const w = wide * Math.min(1, k / 0.8); // from far the line grows against the map already, and its head only once
+  const [long, high] = [(9 + w) * q, (3.6 + w * 0.62) * q];
   const cut = Math.min(long + 1.3, d * 2);
   const near = Math.min(cut, d * 0.6);
   return { line: [...way.slice(0, -1), [e[0], e[1], e[2], e[3], e[4] - ux * near, e[5] - uy * near, e[6] - ux * cut, e[7] - uy * cut]], ux, uy, long, high };
