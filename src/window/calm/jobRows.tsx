@@ -7,7 +7,7 @@ import { clock } from '../model';
 import { dayOf } from '../projects/columns';
 import { useSession } from '../state/session';
 import { JOB_SIGN, jobSays, jobsWords, shownOf, type JobsShown } from './jobs';
-import { lasted } from './parts';
+import { lasted, type Vendor } from './parts';
 import { WorkRow } from './work';
 
 const age = (j: JobNow, now: number): string => (j.at && now - Date.parse(j.at) >= 60_000 ? lasted(now - Date.parse(j.at)) : '');
@@ -73,6 +73,7 @@ export const JobsFold = ({ jobs, open, onTurn }: { jobs: readonly JobNow[]; open
 export interface JobRowsProps {
   of: string; // the piece of the one who leads them
   jobs: readonly JobNow[] | undefined;
+  vendor?: Vendor; // of the one who leads them: the colour of those at work
   shut?: boolean; // who leads them is at rest: one line says how they stand, and opens them in place
   keeps?: boolean; // it never gets lower: a lane stands below it
   now: number;
@@ -82,7 +83,7 @@ export interface JobRowsProps {
 }
 export const JobRows = (props: JobRowsProps) => (props.jobs?.length ? <Rows {...props} jobs={props.jobs} /> : null);
 
-function Rows({ of, jobs, shut, keeps, now, lit, over, onOpen }: JobRowsProps & { jobs: readonly JobNow[] }) {
+function Rows({ of, jobs, vendor, shut, keeps, now, lit, over, onOpen }: JobRowsProps & { jobs: readonly JobNow[] }) {
   const box = useRef<HTMLLIElement>(null);
   const [open, setOpen] = useSession(`jobs:${of}`, false);
   const [all, setAll] = useSession(`jobs:${of}:done`, false);
@@ -96,7 +97,7 @@ function Rows({ of, jobs, shut, keeps, now, lit, over, onOpen }: JobRowsProps & 
     if (keeps) tallest.current = Math.max(tallest.current, box.current!.offsetHeight);
   });
   const row = (j: JobNow, tall: boolean) => (
-    <WorkRow key={j.key} job item={j.key} is={JOB_SIGN[j.is]} says={jobSays(j)} name={j.name} state={stateOf(j, now)} at={j.at} text={tall && (j.does || ' ')} most={1} title={[j.name, j.does, j.branch && `On the branch ${j.branch}`].filter(Boolean).join('\n')} lit={lit === j.key || over === j.key} onOpen={() => onOpen(j)} />
+    <WorkRow key={j.key} job item={j.key} is={JOB_SIGN[j.is]} vendor={vendor} says={jobSays(j)} name={j.name} state={stateOf(j, now)} at={j.at} text={tall && (j.does || ' ')} most={1} title={[j.name, j.does, j.branch && `On the branch ${j.branch}`].filter(Boolean).join('\n')} lit={lit === j.key || over === j.key} onOpen={() => onOpen(j)} />
   );
   return (
     <li className="cw-jobs" ref={box} style={keeps && tallest.current ? { minHeight: tallest.current } : undefined}>

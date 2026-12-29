@@ -930,7 +930,7 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const items = [...home.fresh, ...home.ended].filter((r) => r.p?.key === key).map((r) => r.key).concat([`piece:${key}`, `row:${key}`]);
     const onHome = items.map((item) => rowOf(html, item)).find(Boolean)!;
     const c = columnsOf(model).find((x) => x.id === 'p-shop')!;
-    const [rest, goes] = [c.rests.find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];
+    const [rest, goes] = [[...c.lanes.flatMap((l) => l.q?.row ?? []), ...c.rests].find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];
     const [inList] = listOf(model).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === key);
     const map = mapOf(now, model);
     const far = rowsOfMap(map).find((p) => p.id === `piece:${key.replace('t:', '')}`)!;
@@ -953,7 +953,7 @@ describe('Home, All projects, the list, the map from afar and the page of a task
       const [inList] = listOf(model).groups.flatMap((g) => g.pieces).filter((p) => p.key === alone);
       const map = mapOf(now, model);
       map.now += 5 * 60_000; // the window has seen it for so long
-      return [w!.w.at, inList!.end, rowsOfMap(map).find((p) => p.id === `piece:${alone}`)!.state];
+      return [w!.w!.at, inList!.end, rowsOfMap(map).find((p) => p.id === `piece:${alone}`)!.state];
     };
     expect(times({ found: 'terminal' })).toEqual([ago(5), '5 min', 'Asks you, 10 min']);
     expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', 'Asks you']);

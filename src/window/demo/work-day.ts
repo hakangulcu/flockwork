@@ -13,6 +13,7 @@ interface Work {
   a?: 'w' | 'p' | 'g';
   spans: [from: number, to?: number][];
   says?: string;
+  ends?: string; // the question that its last words end with
   asks?: [question: string, ...answers: string[]];
   runs?: string;
   failed?: string;
@@ -51,7 +52,7 @@ const DAYS: Record<string, { order: [string, number]; works: Work[]; old: number
     ],
   },
   'recipe-box': { order: ['Sort the list as the shop is built.', 100], old: 9, works: [{ n: 'Shopping list by aisle', spans: [[99]], says: 'Milk and eggs stand together now.' }] },
-  'field-notes': { order: ['An index, so that I find things again.', 80], old: 12, works: [{ n: 'Index of the notes', spans: [[80, 20]], asks: ['Birds by their name or by the day?', 'By name', 'By day'] }, { n: 'Dates in German', spans: [[200, 150]], says: 'Every date has its weekday.' }] },
+  'field-notes': { order: ['An index, so that I find things again.', 80], old: 12, works: [{ n: 'Index of the notes', spans: [[80, 20]], asks: ['Birds by their name or by the day?', 'By name', 'By day'] }, { n: 'Dates in German', spans: [[200, 150]], says: 'Every date has its weekday.', ends: 'Shall the months stand in words too?' }] },
   'tool-box': { order: ['The logs are too long.', 60], old: 5, works: [{ n: 'Shorter logs: only what failed, with ten lines around it, and never the same line twice in a row', spans: [[60, 25]], says: 'Aynı satır artık iki kez yazılmıyor; kayıtlar yarı yarıya kısaldı.' }] },
 };
 const NAMES = ['web-shop', 'help-bot', 'recipe-box', 'field-notes', 'tool-box', 'old-site'];
@@ -92,6 +93,7 @@ export function workDay(data: DemoData, state: AppState, busy: number, now: numb
           agents: w.agents ? Array.from({ length: w.agents }, (_, k) => agent(k)) : undefined,
           words: {
             seq: 9, asked: { text: asked, at: ago(from) }, orderAt: ago(from), userAt: ago(from), ...(goes ? {} : { answeredAt: ago(end) }), ...(text && { said: { text, at: ago(end) } }),
+            ...(w.ends && { ends: { id: `ends:${id}`, text: w.ends, at: ago(end), over: true as const } }),
             ...(w.asks && { asks: { id: 'q', text: w.asks[0], at: ago(end) } }), ...(w.failed && { failed: { text: w.failed, at: ago(end) } }),
           },
         }),

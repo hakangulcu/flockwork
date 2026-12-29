@@ -49,11 +49,10 @@ describe('how a project goes', () => {
       { taskId: 'a', isCoder: true, words: said(9) }, { taskId: 'b', isCoder: true, words: said(48) }, { taskId: 'c', isCoder: true, words: said(110) },
       { words: said(200, 'It works.') }, { words: said(30, 'Which one?', { ends: { id: 'e', text: 'Which one?', at: ago(30), over: true } }) }, { state: 'stopped', stoppedAt: ago(40), words: said(50) }, { words: said(24 * 60) });
     state = { ...state, tasks: state.tasks.map((t) => (t.id === 'c' ? t : { ...t, coderChatId: `harbor-x${t.id === 'a' ? 0 : 1}` })) };
-    expect(goes(col('harbor', ready('a', 'b')))).toBe('4 finished today: 1 merged · 2 ready to merge');
+    expect(goes(col('harbor', ready('a', 'b')))).toBe('1 asks you · 4 finished today: 1 merged · 2 ready to merge');
     const { now, head, yesterday } = daysOf(col('harbor', ready('a')).rests, NOW);
     expect(now.map((r) => [r.name, r.is, r.word, r.link?.says ?? r.text])).toEqual([
       ['Slow start', 'done', '', 'Ready to merge'],
-      ['Chat 4', 'ended', '', 'Ended with a question: Which one?'],
       ['Chat 5', 'stopped', 'Stopped', 'You stopped it.'],
       ['Limits', 'done', '', 'Two prices were rounded twice.'],
       ['Prices', 'done', 'Merged', 'Two prices were rounded twice.'],
@@ -109,6 +108,18 @@ describe('how a project goes', () => {
     };
     expect(of(failed, works)).toEqual(['1 failed · 1 at work', ['works', '13:40']]);
     expect(of(failed, asks)).toEqual(['1 asks you · 1 failed', ['asks', '13:40']]);
+  });
+
+  it('puts a chat that ended with a question to those that ask, once, and leaves the row of what goes on or came after it', () => {
+    const asks = (min: number, x: Partial<Chat['words']> = {}) => said(min, 'Which one?', { ends: { id: `e${min}`, text: 'Which one?', at: ago(min), over: true }, ...x });
+    tasks({ id: 'a', name: 'Refunds', coderChatId: 'harbor-x0' });
+    only('harbor', { taskId: 'a', isCoder: true, words: asks(90, { answeredAt: ago(20), said: { text: 'Three are left.', at: ago(20) } }) }, { taskId: 'a', words: said(300) }, { words: asks(200) }, { state: 'working', words: asks(50, { orderAt: ago(10) }) }, { state: 'asked_you', words: said(1, '', { asks: { id: 'q', text: 'Now?', at: ago(1) } }) }, { state: 'crashed', words: said(2) });
+    const c = col('harbor');
+    expect(c.lanes.map((l) => [l.p.name, l.q ? `${l.q.who}|${l.q.text}|${!!l.q.row}` : l.w.is])).toEqual([['Chat 4', 'waits'], ['Chat 3', '|Which one?|false'], ['Refunds', 'Chat 0|Which one?|false'], ['Chat 2', '|Which one?|true'], ['Chat 5', 'failed']]);
+    expect([c.works.map((p) => p.name), c.rests.map((x) => x.name)]).toEqual([['Chat 3'], ['Refunds']]);
+    expect(goes(c)).toBe('4 ask you · 1 failed · 1 at work · 1 finished today');
+    expect(workersOf(c).map((w) => [w.name, w.is])).toEqual([['Chat 4', 'asks'], ['Chat 5', 'over'], ['Chat 3', 'works'], ['Chat 2', 'over'], ['Refunds', 'over']]);
+    expect(col('harbor', undefined, true).lanes).toEqual([]); // not connected: nobody knows
   });
 
   it('has no line in the strip for a task that is only suggested', () => {

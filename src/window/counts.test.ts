@@ -106,7 +106,7 @@ it.each([
   expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
-  const askers = columns.map((c) => c.lanes.filter((l) => l.w.is === 'waits' && l.w.card).length);
+  const askers = columns.map((c) => c.lanes.filter((l) => l.w?.is === 'waits' && l.w.card).length);
   heads.forEach((h, i) => askers[i]! > 1 && expect(h.asks!.text).toBe(`${askers[i]} chats wait for you`));
 });
 
@@ -140,8 +140,8 @@ it('the head of a map, All projects and the small window say like Home that chat
     const html = renderToStaticMarkup(createElement(SmallWindow, small));
     expect([said, NOBODY_WAITS].map((x) => html.includes(x))).toEqual([true, !ended]);
     expect(new RegExp(`<button class="[^"]*"( title="[^"]*")?>${said}</button>`).test(html)).toBe(!!ended); // one can press it, and it is not yellow
-    const there = columnsOf(model).flatMap((c) => goesOf(c, Date.now()).ended ?? []);
-    expect(there).toEqual(ended ? [{ says: said.replace(/ chats?/, ''), chatId: ended.id }] : []);
+    const there = columnsOf(model).flatMap((c) => goesOf(c, Date.now()).parts.filter((p) => p.is === 'asks').map((p) => p.says));
+    expect(there).toEqual(ended ? [/^1 /.test(said) ? '1 asks you' : `${said[0]} ask you`] : []);
     return [ended, asks, rest, homeNow(model, piecesOf(model), at(0)).title];
   };
   expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);
