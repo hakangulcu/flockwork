@@ -121,10 +121,11 @@ it('shows agents with a worktree and changes of their own as jobs, with the agen
   tax.ends('failed');
   await w.shows(['worktree-agent-login "Job of login" of lead [login helper] working', 'worktree-agent-tax "Job of tax" of lead [tax] failed']);
   // Its helper asks for a yes.
-  w.jobs().asks('lead', 'r1', 'helper');
+  w.jobs().asks('lead', 'r1', 'helper', 'It wants to run: npm test');
   Object.assign(w.chats.get('lead')!, { state: 'needs_permission' });
   w.jobs().saw({ type: 'chat', chat: w.chats.get('lead')! });
   await w.shows(['worktree-agent-login "Job of login" of lead [login helper] asks', 'worktree-agent-tax "Job of tax" of lead [tax] failed']);
+  expect(w.projects.get('shop')!.jobs![0]).toMatchObject({ asks: 'It wants to run: npm test', doer: 'login', unnamed: true });
   w.follow('lead', { type: 'permission_closed', requestId: 'r1' });
   helper.ends('done', '');
   await w.shows(['worktree-agent-login "Job of login" of lead [login helper] finished', 'worktree-agent-tax "Job of tax" of lead [tax] failed']);
@@ -181,6 +182,9 @@ it('says that a branch is pushed only while the remote has all of it, and takes 
   push(); // its lead does it, to a remote that is not GitHub
   await w.shows(['fix-login "Job of a" of lead [a] pushed']);
   expect(w.hub().calls).toEqual([]);
+  const { went, since, unnamed } = w.projects.get('shop')!.jobs![0]!;
+  const [doer] = w.chats.get('lead')!.agents!;
+  expect([went, since, unnamed]).toEqual([{ started: doer!.startedAt, changed: doer!.worktree!.changedAt, pushed: expect.any(String) }, doer!.endedAt, undefined]);
 
   // Without an answer of GitHub the app knows only the number, from the command that opened it.
   git(repo, 'config', 'remote.origin.pushurl', 'https://github.com/mira-k/shop.git');
@@ -198,6 +202,8 @@ it('says that a branch is pushed only while the remote has all of it, and takes 
   w.later(60_000); // too soon
   w.later(5 * 60_000);
   await w.shows(['fix-login "Fix the login" of lead [a] merged #7']);
+  const merged = w.projects.get('shop')!.jobs![0]!;
+  expect(merged).toMatchObject({ since: merged.went.merged, pushed: true, went: { ...went, opened: '2026-12-20T09:00:00Z', merged: expect.any(String) } });
   const asked = w.hub().calls.length;
   w.later(60 * 60_000);
 

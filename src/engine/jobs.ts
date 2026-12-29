@@ -8,6 +8,7 @@
 //   another name; for each project at most once in five seconds. GitHub is asked only for trusted projects: all branches of one in one
 //   question, at most once a minute after such news, and else every five minutes while one of them is pushed and not merged.
 // - What the app opened for a task, and the worktrees inside of it, are the task's and no jobs.
+import path from 'node:path';
 import type { AgentJob, AgentJobState, Chat, ChatAgent, EngineEvent, Id, IsoTime, JobPull, Project, Task } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { isShell, ranIn } from '../shared/request.js';
@@ -33,7 +34,13 @@ const OPENED = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 export interface BranchFacts {
   head: string | null; // its commit here; null: it is not here any more
   pushed: boolean;
-  pull: (JobPull & Partial<Pick<FoundPull, 'mergedAt' | 'head'>>) | null;
+  pushedAt?: IsoTime; // missing: it was there before the app looked
+  gone?: true; // neither here nor on a remote
+  pull: (JobPull & Partial<Pick<FoundPull, 'openedAt' | 'mergedAt' | 'head'>>) | null;
+}
+interface Asked {
+  what: string; // it wants, in one line
+  at: IsoTime;
 }
 type Lead = Pick<Chat, 'id' | 'agents'>;
 interface Member {
@@ -43,7 +50,7 @@ interface Member {
 }
 
 // chats: of one project. branchOf: of the worktree of an agent; null: it is no job, or the app is in doubt. asking: agents that wait for a yes.
-export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: Id) => string | null, facts: ReadonlyMap<string, BranchFacts>, asking: ReadonlySet<Id> = new Set()): AgentJob[] {
+export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: Id) => string | null, facts: ReadonlyMap<string, BranchFacts>, asking: ReadonlyMap<Id, Asked> = new Map()): AgentJob[] {
   const all = new Map(chats.flatMap((c) => (c.agents ?? []).map((a): [Id, Member] => [a.id, { chatId: c.id, a, own: false }])));
   const at = new Map([...all.values()].flatMap(({ a }) => (a.worktree ? [[a.worktree.path, a.id]] : [])));
   const homes = new Map<Id, string | null>();
@@ -70,10 +77,23 @@ export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: 
     if (!first) return [];
     const known = facts.get(branch);
     const pull = known?.pull && holds(known.pull, known.head, own) ? known.pull : null;
+    const [state, since, doer, asks] = standing(members, own, asking, pull, !!known?.pushed);
+    const changed = own.flatMap(({ a }) => a.worktree!.changedAt ?? []).sort()[0];
     return [
       {
         ...{ branch, name: pull?.title || first.a.name, leadId: first.chatId, agents: members.map(({ chatId, a }) => ({ chatId, id: a.id })) },
-        state: stateOf(members, own, asking, pull, !!known?.pushed),
+        ...{ doer, state, since },
+        ...(asks ? { asks } : {}),
+        went: {
+          started: first.a.startedAt,
+          ...(changed ? { changed } : {}),
+          ...(known?.pushedAt ? { pushed: known.pushedAt } : {}),
+          ...(pull?.openedAt ? { opened: pull.openedAt } : {}),
+          ...(pull?.mergedAt ? { merged: pull.mergedAt } : {}),
+        },
+        ...(own.some(({ a }) => branch === `worktree-${path.basename(a.worktree!.path)}`) ? { unnamed: true as const } : {}),
+        ...(known?.pushed ? { pushed: true as const } : {}),
+        ...(known?.gone ? { gone: true as const } : {}),
         pull: pull && { repo: pull.repo, number: pull.number, url: pull.url, title: pull.title, state: pull.state },
       },
     ];
@@ -82,17 +102,21 @@ export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: 
 
 // One that was merged is of this work only when no agent began on the branch after that, or the branch has not gone on since.
 const holds = (pull: BranchFacts['pull'] & object, head: string | null, own: readonly Member[]): boolean =>
-  pull.state !== 'merged' || (!!head && head === pull.head) || own.every(({ a }) => (a.wokenAt ?? a.startedAt) < (pull.mergedAt ?? ''));
+  pull.state !== 'merged' || (!!head && head === pull.head) || own.every(({ a }) => beganAt(a) < (pull.mergedAt ?? ''));
 
-function stateOf(members: readonly Member[], own: readonly Member[], asking: ReadonlySet<Id>, pull: BranchFacts['pull'], pushed: boolean): AgentJobState {
-  if (members.some(({ a }) => a.state === 'working' && asking.has(a.id))) return 'asks';
-  if (members.some(({ a }) => a.state === 'working')) return 'working';
-  if (pull?.state === 'merged') return 'merged';
-  const { a: last } = own.reduce((x, y) => ((y.a.endedAt ?? '') >= (x.a.endedAt ?? '') ? y : x));
-  if (last.state === 'failed' || last.state === 'stopped') return last.state;
-  if (pull?.state === 'open') return 'pull_open';
-  if (pushed) return 'pushed';
-  return last.result ? 'finished' : 'no_report';
+const beganAt = (a: ChatAgent): IsoTime => a.wokenAt ?? a.startedAt;
+
+// How it stands, since when, who does it, and what it asks.
+function standing(members: readonly Member[], own: readonly Member[], asking: ReadonlyMap<Id, Asked>, pull: BranchFacts['pull'], pushed: boolean): [AgentJobState, IsoTime, Id, string?] {
+  const work = members.filter(({ a }) => a.state === 'working').map(({ a }) => a);
+  const last = own.map(({ a }) => a).reduce((x, y) => ((y.endedAt ?? '~') >= (x.endedAt ?? '~') ? y : x)); // one that works comes after all that ended
+  const asks = work.flatMap((a) => asking.get(a.id) ?? []).sort((x, y) => (x.at < y.at ? -1 : 1))[0];
+  if (asks) return ['asks', asks.at, last.id, asks.what];
+  if (work.length) return ['working', work.map(beganAt).sort()[0]!, last.id];
+  const end = last.endedAt!;
+  if (pull?.state === 'merged') return ['merged', pull.mergedAt ?? end, last.id];
+  if (last.state === 'failed' || last.state === 'stopped') return [last.state, end, last.id];
+  return [pull?.state === 'open' ? 'pull_open' : pushed ? 'pushed' : last.result ? 'finished' : 'no_report', end, last.id];
 }
 
 /* ---------- what happens ---------- */
@@ -131,8 +155,9 @@ export class AgentJobs {
   private readonly kept = new Map<Id, Kept>(); // by project
   private readonly before = new Map<Id, ReadonlySet<string>>(); // agents -> the branches that were there when git was asked first
   private readonly calls = new Map<string, { command: string; agent: string | null; opens: boolean }>(); // still running
-  private readonly opened = new Map<Id, { command: string; agent: string | null; pull: JobPull }[]>(); // by project: pull requests whose branch is not known yet
-  private readonly requests = new Map<string, { chatId: Id; agentId: Id }>(); // open ones
+  private readonly opened = new Map<Id, { command: string; agent: string | null; pull: JobPull & { openedAt: IsoTime } }[]>(); // by project: pull requests whose branch is not known yet
+  private readonly requests = new Map<string, { chatId: Id; agentId: Id } & Asked>(); // open ones
+  private readonly remotes = new Map<Id, ReadonlySet<string>>(); // by project: the branches on its remotes, as git said last
   private readonly timers = new Map<Id, NodeJS.Timeout>();
   private readonly readAt = new Map<Id, number>();
   private readonly askedAt = new Map<Id, number>();
@@ -174,9 +199,9 @@ export class AgentJobs {
   }
 
   // An agent of a chat in the app wants a yes of the user.
-  asks(chatId: Id, requestId: string, agentId: Id): void {
+  asks(chatId: Id, requestId: string, agentId: Id, what: string): void {
     if (!this.seen.has(chatId)) return;
-    this.requests.set(requestId, { chatId, agentId });
+    this.requests.set(requestId, { chatId, agentId, what, at: new Date(this.deps.now()).toISOString() });
     this.tell(this.seen.get(chatId)!.projectId);
   }
 
@@ -207,7 +232,7 @@ export class AgentJobs {
     }
     let [changed, moved] = [false, false];
     for (const a of some ?? agents) {
-      const is = `${a.state === 'working'} ${a.worktree?.changed} ${a.wokenAt}`;
+      const is = `${a.state === 'working'} ${!!a.worktree?.changedAt} ${a.wokenAt}`;
       const all = JSON.stringify([is, a.state, a.within, !!a.result, a.name, a.parentId]);
       const was = known.news.get(a.id);
       if (was === all) continue;
@@ -225,7 +250,7 @@ export class AgentJobs {
   }
 
   // The commands of such a chat and its agents that say something of a branch. The steps of agents outside the app come by here too.
-  private line({ chatId, item }: Extract<EngineEvent, { type: 'transcript' }>['event']): void {
+  private line({ chatId, item, at }: Extract<EngineEvent, { type: 'transcript' }>['event']): void {
     const chat = this.seen.get(chatId);
     if (!chat) return;
     if (item.type === 'permission_closed' && this.requests.delete(item.requestId)) this.tell(chat.projectId);
@@ -240,7 +265,7 @@ export class AgentJobs {
       if (!call) return;
       this.calls.delete(item.callId);
       const [url, repo, number] = (call.opens && item.ok && OPENED.exec(item.text)) || [];
-      if (url) this.opened.set(chat.projectId, [...(this.opened.get(chat.projectId) ?? []), { ...call, pull: { repo: repo!, number: Number(number), url: pullPage({ repo: repo!, number: Number(number) }), title: null, state: null } }]);
+      if (url) this.opened.set(chat.projectId, [...(this.opened.get(chat.projectId) ?? []), { ...call, pull: { repo: repo!, number: Number(number), url: pullPage({ repo: repo!, number: Number(number) }), title: null, state: null, openedAt: at || new Date(this.deps.now()).toISOString() } }]);
       this.due(chat.projectId);
     }
   }
@@ -289,11 +314,16 @@ export class AgentJobs {
       if (!branch || was?.branch === branch) continue;
       kept.agents[id] = { branch, at, ...(branch !== first && then && !then.has(branch) ? { own: true } : {}) };
     }
+    const before = this.remotes.get(project.id);
     for (const branch of new Set(mine.flatMap(({ id }) => kept.agents[id]?.branch ?? []))) {
       const [head, on, was] = [here.get(branch) ?? null, there.get(branch), kept.branches[branch]];
-      const is = { head, pushed: on ? !head || on.includes(head) : !head && !!was?.pushed, pull: was?.pull ?? null };
-      if (!was || was.head !== head || was.pushed !== is.pushed) kept.branches[branch] = { ...is, at };
+      const pushed = on ? !head || on.includes(head) : !head && !!was?.pushed;
+      const came = pushed && !was?.pushedAt && (was ? !was.pushed : before && !before.has(branch)); // since the app looked last
+      const pushedAt = came ? at : was?.pushedAt;
+      const is: Known = { head, pushed, ...(pushedAt ? { pushedAt } : {}), ...(head || on ? {} : { gone: true }), pull: was?.pull ?? null, at };
+      if (JSON.stringify({ ...was, at }) !== JSON.stringify(is)) kept.branches[branch] = is;
     }
+    this.remotes.set(project.id, new Set(there.keys()));
     this.placeOpened(project, kept, at);
     this.keep(project.id, mine);
     this.tell(project.id);
@@ -378,10 +408,10 @@ export class AgentJobs {
     const byId = new Map(chats.map((c) => [c.id, c]));
     const branchOf = (a: ChatAgent, chatId: Id): string | null => {
       const stood = agents[a.id];
-      if (!stood || taken.has(stood.branch) || !(stood.own || a.worktree!.changed) || this.isOfTask(project, byId.get(chatId)!, a)) return null;
+      if (!stood || taken.has(stood.branch) || !(stood.own || a.worktree!.changedAt) || this.isOfTask(project, byId.get(chatId)!, a)) return null;
       return stood.branch;
     };
-    const asking = new Set([...this.requests.values()].map((r) => r.agentId));
+    const asking = new Map([...this.requests.values()].reverse().map((r) => [r.agentId, r]));
     return jobsOf(chats, branchOf, new Map(Object.entries(branches)), asking);
   }
 
