@@ -23,7 +23,7 @@ import { useDraft } from '../state/drafts';
 import { OPENED, onLookOpened, openedLooks, openedOnHome, openTerminal } from '../state/opened';
 import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, answersHere, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, type Look, type LookedAt, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, sinceOf, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
+import { type Answer, answered, answersHere, around, type Asking, type Beside, besides, fitting, holds, homeNow, type HomeNow, type Look, type LookedAt, inOneLine, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, sinceOf, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
 import { TOLD, ToldList, type ToldRow, toldRows, useStill } from './ToldList';
@@ -59,7 +59,10 @@ interface Places {
   main: string; // the card that he reads first
   wide: boolean; // it is larger than the others
   dense: boolean;
+  beside: boolean; // his order stands on the line, not in the card: it was the only one, and what comes later does not change that
   top: number; // of the first card
+  up?: number; // how far the page went up, so that a card that asks stood still
+  down?: number; // the same where all stands in one column: free above the first card
   right: number | null; // of what stands beside them; null: not measured yet
 }
 // The lines of what came out: the keys as they stand, and the first one that he knew when he came.
@@ -99,6 +102,7 @@ const DISC = 56;
 const NARROW = 620; // below this everything stands one under the other, without him
 const BESIDE = 900; // below this what came out stands under the cards
 const FOOT = 40; // free under the last card
+const ON_LINE = 150; // a line longer than this has room for his order
 interface Room {
   width: number; // free of what is open at the right, or will be
   stands: 'all' | 'cards' | null; // what keeps its place when something opens there: all, he and his cards, or nothing
@@ -202,7 +206,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const made = places && places.of === of && !(settles && places.all !== all) && (places.keys.some((key) => byKey.has(key)) || !turn.length) ? places : null;
   const first = (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
   const wanted = made ? open : first; // open while they are measured
-  const dense = made ? made.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
+  // The places are made anew in the same window, and the first one asks and is in sight: it stands still all the same.
+  const stands = useRef<{ places: Places; all: Stands[] } | null>(null);
+  const stays = !made && !room.narrow && places?.of === of && stands.current?.all.find((c) => c.key === turn[0]?.key && isSeen(c, scroller.current!));
+  const dense = made ? made.dense : stays ? places!.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
+  // With his order on the line, whoever comes stands below: a line to a card above would go through the words.
+  const onLine = made ? made.beside : stays ? places!.beside : null; // null: as many cards as there are now say it
   const cards = (made ? made.keys : placed(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
   const main = made?.main ?? turn[0]?.key ?? '';
   const wide = made?.wide ?? (turn[0]?.is === 'waits' || turn.length < 3);
@@ -212,16 +221,17 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     if (made || !box.current) return;
     const el = box.current;
     const heights = turn.map((p) => el.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`)?.offsetHeight ?? 0);
-    const head = el.querySelector<HTMLElement>('.hn-head');
-    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
-    const fit = room.narrow ? turn : fitting(turn, heights, gap, size.h - least - FOOT);
-    if (!dense && fit.length < turn.length && turn[fit.length]!.is === 'waits') return setTight(of);
-    const keys = placed(fit.map((p) => p.key));
+    const least = leastOf(el);
+    const below = stays && onLine; // the first one stays the uppermost
+    const fit = room.narrow ? turn : fitting(turn, heights, gap, size.h - (below ? stays.y - scroller.current!.scrollTop : least) - FOOT);
+    if (!dense && !stays && fit.length < turn.length && turn[fit.length]!.is === 'waits') return setTight(of);
+    const keys = below ? fit.map((p) => p.key) : placed(fit.map((p) => p.key));
     const tall = (key: string) => heights[turn.findIndex((p) => p.key === key)]! + gap;
     const sum = keys.reduce((n, key) => n + tall(key), -gap);
     const above = keys.slice(0, Math.max(0, keys.indexOf(fit[0]?.key ?? ''))).reduce((sum, key) => sum + tall(key), 0);
     const middle = Math.round(size.h * 0.49 - (heights[0] ?? 0) / 2 - above);
-    setPlaces({ of, all, keys, main: fit[0]?.key ?? '', wide, dense, top: Math.max(least, Math.min(middle, size.h - FOOT - sum)), right: null });
+    const at = stays ? holds(places!, stays.y - above, least, scroller.current!.scrollTop) : { top: Math.max(least, Math.min(middle, size.h - FOOT - sum)) };
+    setPlaces({ of, all, keys, main: fit[0]?.key ?? '', wide, dense, beside: onLine ?? (keys.length === 1 && room.line > ON_LINE), ...at, right: null });
     setOpen(first);
   });
   useLayoutEffect(() => {
@@ -229,10 +239,42 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     const el = box.current;
     const card = el.querySelector<HTMLElement>(`[data-item="${CSS.escape(places.main)}"]`);
     const tall = el.querySelector<HTMLElement>('.hn-right')?.offsetHeight ?? 0;
-    const head = el.querySelector<HTMLElement>('.hn-head');
-    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+    const least = leastOf(el);
     const at = card ? card.offsetTop + 12 : Math.round(size.h * 0.49) - 46; // on one line with the first words of the card
-    setPlaces({ ...places, right: Math.max(least, Math.min(at, size.h - tall - FOOT)) });
+    setPlaces({ ...places, right: Math.max(least, Math.min(at - (places.up ?? 0), size.h - tall - FOOT)) });
+  });
+
+  // While a card that asks is in sight, what goes on elsewhere does not move it: a card above it that says more or less, comes or
+  // goes, moves those above it and not the one with his buttons.
+  const wentUp = useRef(came?.places?.up ?? 0);
+  useLayoutEffect(() => {
+    const by = (places?.up ?? 0) - wentUp.current;
+    if (!by || !scroller.current) return;
+    wentUp.current += by;
+    scroller.current.scrollTop += by;
+  });
+  const noAnchor = () => {
+    const el = scroller.current;
+    if (el) el.style.overflowAnchor = stands.current?.all.some((c) => isSeen(c, el)) ? 'none' : ''; // else the browser moves the page for it too
+  };
+  useLayoutEffect(() => {
+    if (!made || !box.current || !scroller.current) return;
+    const el = scroller.current;
+    const now = asking(box.current);
+    const was = stands.current;
+    if (was?.places === made) {
+      const held = now.map((c) => ({ c, y: was.all.find((x) => x.key === c.key && isSeen(x, el))?.y })).find((x) => x.y !== undefined);
+      const by = held ? held.c.y - held.y! : 0;
+      if (Math.abs(by) > 0.1 && room.narrow) {
+        const { top: down, up } = holds({ top: made.down ?? 0, up: made.up }, (made.down ?? 0) - by, 0, el.scrollTop);
+        return setPlaces({ ...made, down, up });
+      }
+      if (Math.abs(by) > 0.1) return setPlaces({ ...made, ...holds(made, made.top - by, leastOf(box.current), el.scrollTop) });
+    }
+    stands.current = { places: made, all: now };
+    noAnchor();
+    // Nobody asks any more: the head comes back into sight.
+    if (made.up && !now.length && !points.current && el.scrollTop >= made.up) setPlaces({ ...made, up: 0 });
   });
 
   // The card that he pressed stays under his hand, also when one above it gets smaller; and all of it shows, with its buttons.
@@ -244,8 +286,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     const was = held.current;
     held.current = null;
     if (was) {
-      const head = box.current.querySelector<HTMLElement>('.hn-head');
-      const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+      const least = leastOf(box.current);
       const top = Math.max(least, places.top + was.y - (cardOf(was.key)?.offsetTop ?? was.y));
       if (top !== places.top) return setPlaces({ ...places, top }); // then it is shown
     }
@@ -417,11 +458,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   };
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
   useBack(scroller, covered > 0, room.stands !== 'all');
-  const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
+  const alone = (onLine ?? cards.length === 1) && cards[0]?.key === main && room.line > ON_LINE ? mainCard?.order : null;
 
   return (
     <div className="hn-box">
-      <main className="hn c-page" aria-label="Home" ref={scroller} onKeyDown={(e) => ((touched.current = true), arrows(e))} onPointerDown={() => (touched.current = true)} onWheel={() => (touched.current = true)}>
+      <main className="hn c-page" aria-label="Home" ref={scroller} onKeyDown={(e) => ((touched.current = true), arrows(e))} onPointerDown={() => (touched.current = true)} onWheel={() => (touched.current = true)} onScroll={noAnchor}>
         <div className="hn-in" data-narrow={room.narrow || undefined} data-under={room.under || undefined} data-dense={dense || undefined} ref={box} style={room.narrow ? { width: room.width } : { paddingLeft: x + DISC + room.line }}>
           <svg className="hn-lines" aria-hidden="true">
             {drawn.lines.map((l) => (
@@ -459,7 +500,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
             </button>
           )}
           {any && (
-            <section className="hn-chats" aria-label="Your chats" onBlur={leaves} style={{ width: room.narrow ? undefined : column, gap, paddingTop: made?.top ?? 120 }}>
+            <section className="hn-chats" aria-label="Your chats" onBlur={leaves} style={{ width: room.narrow ? undefined : column, gap, paddingTop: made?.top ?? 120, marginTop: room.narrow ? made?.down : undefined }}>
               {empty ? (
                 <First noAccount={noAccount} chooses={chooses} projects={model.ownProjects} does={does} />
               ) : (
@@ -468,7 +509,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
             </section>
           )}
           {(!empty || told.length > 0) && (
-            <section className="hn-right" aria-label="Results" onMouseMove={() => setOnList(true)} onMouseLeave={() => setOnList(false)} style={room.narrow ? undefined : { width: list, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
+            <section className="hn-right" aria-label="Results" onMouseMove={() => setOnList(true)} onMouseLeave={() => setOnList(false)} style={room.narrow ? undefined : { width: list, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) + (places?.up ?? 0) }}>
               <Right beside={beside} ended={home.ended} told={told} noticed={home.noticed} was={kept} keep={keep} most={Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - Math.min(home.noticed.length, NOTICED) - beside.work.length - beside.limit.length - beside.silent.length} any={any} does={does} />
               {chooses && (
                 <p className="hn-setup" data-item="setup">
@@ -478,6 +519,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
             </section>
           )}
         </div>
+        {!!places?.up && <div aria-hidden="true" style={{ height: places.up }} />}
       </main>
       {children}
     </div>
@@ -504,6 +546,25 @@ function onCards(box: HTMLElement, { target, clientY: y }: MouseEvent): boolean 
   if (!cards.length || !(target as Element | null)?.closest?.('.hn-chats')) return false;
   return y >= cards[0]!.getBoundingClientRect().top && y <= cards[cards.length - 1]!.getBoundingClientRect().bottom;
 }
+
+// The highest place for a card: below the head.
+function leastOf(box: HTMLElement): number {
+  const head = box.querySelector<HTMLElement>('.hn-head');
+  return (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+}
+
+// The cards that ask, each with its place in the page: first the one he points at, then the open one.
+interface Stands {
+  key: string;
+  y: number;
+  h: number;
+}
+function asking(box: HTMLElement): Stands[] {
+  const from = box.getBoundingClientRect().top;
+  const first = (x: HTMLElement) => (x.matches(':hover') ? 0 : x.dataset.open ? 1 : 2);
+  return [...box.querySelectorAll<HTMLElement>('.hn-chats :is([data-line=waits],[data-open])')].sort((a, b) => first(a) - first(b)).map((x) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight }));
+}
+const isSeen = ({ y, h }: Stands, page: HTMLElement): boolean => y + h > page.scrollTop && y < page.scrollTop + page.clientHeight;
 
 interface Does {
   now: number;

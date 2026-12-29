@@ -6,7 +6,7 @@ import { outsideSaid } from '../../shared/describe';
 import { literal } from '../../shared/literal';
 import type { BranchFinding, BranchLook, Chat, DoneFinding, Id, UnheardFinding } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
-import { UNPLACED } from '../../shared/unheard';
+import { mayBeTold, UNPLACED } from '../../shared/unheard';
 import { whenOf } from '../calm/parts';
 import { Mark } from '../calm/task/Mark';
 import { Act, By, Proves, Words } from '../calm/task/Unheard';
@@ -137,7 +137,7 @@ export function ToldSide({ s, thing, l }: { s: SideProps; thing: Extract<Thing, 
 // The question for the chat that led the work. It marks what it quotes, as in a task.
 export function questionOf(model: Model, l: BranchLook, f: BranchFinding): string {
   const by = (id: Id) => nameOf(model.named(id) ?? ({ name: id === l.chatId ? l.chatName : 'a closed chat' } as Chat));
-  const words = isDone(f) ? askDone(f, l.model, l.chatId, 'chatId' in f.place ? by(f.place.chatId) : '', !!f.quiet?.told, f.warned && by(f.warned.by.chatId)) : askWords(f, l.chatId, by(f.by.chatId), !!f.told || !!f.quiet?.told);
+  const words = isDone(f) ? askDone(f, l.model, l.chatId, 'chatId' in f.place ? by(f.place.chatId) : '', !!f.quiet?.told, f.warned && by(f.warned.by.chatId)) : askWords(f, l.chatId, by(f.by.chatId), !!f.told || !!f.quiet?.told || mayBeTold(l, f));
   if (!l.merged) return words;
   const asks = words.lastIndexOf('Is it '); // the last sentence of it
   return `${words.slice(0, asks)}The branch is merged already. ${words.slice(asks)}`;
@@ -293,7 +293,7 @@ function Reported({ model, f, l }: { model: Model; f: Exclude<BranchFinding, Don
       {f.told ? (
         <WasTold model={model} told={f.told} />
       ) : (
-        !f.quiet && (
+        !f.quiet && !mayBeTold(l, f) && (
           <p className="t-quiet">
             <span>Nobody told you, as far as the app can see</span>
           </p>

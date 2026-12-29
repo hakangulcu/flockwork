@@ -34,7 +34,7 @@ const STATE: Record<ExchangeState, string> = { waiting: 'Waiting', answered: 'An
 const WHY: Partial<Record<MessageKind, string>> = { ask: 'Why this chat', tell: 'Why this chat', open_chat: 'Why a new chat', new_task: 'Why' };
 
 // A chat by its name, in its account's colour and with its icon, as on the map. withTask: where several tasks stand below each other also
-// the task, "Price rounding · Implementer"; where room is missing that gets shorter, never who it is.
+// the task, "Price rounding · Implementer": in Messages that goes on in a second row where room is missing, and nothing of it is cut.
 export function Who({ model, id, view, withTask = false }: { model: Model; id: Side; view?: string; withTask?: boolean }) {
   if (id === 'user' || id === 'app') return <b className="whom">{id === 'user' ? 'You' : 'App'}</b>;
   const c = model.named(id);
@@ -50,7 +50,7 @@ export function Who({ model, id, view, withTask = false }: { model: Model; id: S
       <span>
         {where && <i>{where} / </i>}
         {own ? task!.name : name}
-      </span>
+      </span>{' '}
       {own && <span className="whom-own">{own}</span>}
     </b>
   );

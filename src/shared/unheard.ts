@@ -33,6 +33,10 @@ export const same = (f: DoneFinding, r: UnheardFinding): boolean => within(f.wha
 // stand nowhere else.
 export const onceOf = (l: BranchLook): BranchFinding[] => l.findings.filter((f) => !isDone(f) || !!f.did || !!f.warned || !l.findings.some((r) => !isDone(r) && r.loud >= f.loud && same(f, r)));
 
+// The app looked once more whether he was told, and he was of something: a quiet report was not asked about then, so that nobody told him of it is
+// not known any more.
+export const mayBeTold = (l: BranchLook, f: BranchFinding): boolean => !f.loud && !isDone(f) && l.asked?.check === 'over' && l.findings.some((x) => !!x.quiet?.told);
+
 const TELLS_MS = 10 * 60_000;
 // The chat that led it has asked for the findings (`flockwork unheard`) and may be telling him just now: they are not new to him on the map and on
 // Home until the app has looked whether he was told, and no longer than this.

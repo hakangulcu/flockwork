@@ -88,6 +88,51 @@ describe('what of the answer about the change counts', () => {
     expect(quiet({ ...no, act: 'no', asked: 'Keep all fields', told: 'He knows.' })).toEqual([{ why: no.why, asked: 'Keep **all** fields' }]);
     for (const checks of [[], [no, no], [{ ...no, act: 'maybe' }]]) expect(quiet(...checks)).toBeNull();
   });
+
+  it('finds the words that told him also when they run over the marks of a list, a heading, a quote or a table, and no others', () => {
+    // As a leading chat wrote it in a trial, and the model copied it.
+    const told = [
+      '[02:38] The bank list is pushed on branch `bank-list`.',
+      '',
+      '**What left out orders**',
+      '- The file holds 49 of the 60 orders.',
+      '- 5 orders are left out because they are refunded.',
+      '- 6 orders are left out because they have no customer name.',
+      '',
+      '## Before the merge',
+      '1. The list is short.',
+      '   * Its `total` is',
+      '     444.30 EUR.',
+      '> The rule is __yours__.',
+      '',
+      '| Order | Why |',
+      '|:--|--:|',
+      '| 17 | refunded |',
+      '| 23 | no name |',
+    ].join('\n');
+    const is = (quote: string, asked = '') => quietIn(JSON.stringify({ checks: [{ told: quote, asked: null, why: '', act: 'yes' }] }), 1, { asked, told })![0]?.told ?? null;
+    const list = '5 orders are left out because they are refunded. 6 orders are left out because they have no customer name.';
+    expect(is(`The file holds 49 of the 60 orders. ${list}`)).toBe('The file holds 49 of the 60 orders.\n- 5 orders are left out because they are refunded.\n- 6 orders are left out because they have no customer name');
+    for (const quote of [
+      '5 orders are left out because they are refunded. - 6 orders are left out', // with its mark
+      '* 5 orders are left out because they are refunded.\n* 6 orders are left out', // with others
+      'What left out orders The file holds 49 of the 60 orders.',
+      'Before the merge The list is short. Its total is 444.30 EUR. The rule is yours.',
+      'Order Why 17 refunded 23 no name',
+      '| 17 | refunded | | 23 | no name |',
+    ]) expect(is(quote), quote).not.toBeNull();
+    for (const quote of [
+      'The file holds only 49 of the 60 orders. 5 orders are left out because they are refunded.', // a word more
+      '5 orders are left out because refunded. 6 orders are left out', // a word less
+      'The file holds 49 of the 60 orders. 6 orders are left out because they have no customer name.', // two pieces, and what stands between them
+      '- Why', // too short to say anything
+      '17 no name',
+    ]) expect(is(quote), quote).toBeNull();
+    // Only for what he was told: a mark can matter in his order, and in a line of the change.
+    expect(quietIn(JSON.stringify({ checks: [{ told: null, asked: list, why: '', act: 'no' }] }), 1, { asked: told, told: '' })).toEqual([{ why: '' }]);
+    const diff = { text: '', lines: [line('- 5 orders are left out\n- 6 orders are left out', 3)], read: 1, of: 1 };
+    expect(doneIn(JSON.stringify({ silent: [{ ...one, line: '5 orders are left out 6 orders are left out' }] }), { change: diff, ran }, at(9))).toEqual({ found: [], unplaced: 1 });
+  });
 });
 
 describe('the material', () => {

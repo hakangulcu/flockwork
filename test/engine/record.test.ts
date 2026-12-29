@@ -225,6 +225,20 @@ it('leaves out what an account that is kept separate or a removed project had a 
   expect(named.md).not.toContain('left out');
 });
 
+it('says "at least" where agents worked, as the end of a turn has only the tokens of the chat itself', async () => {
+  chat('Lead');
+  chat('Beta', { accountId: 'g', model: 'neon' });
+  const agent = (status: 'started' | 'done'): TranscriptItem => ({ type: 'subagent', callId: 'x', status, description: 'Look' });
+  lines('Lead', user('One'), call('x', 'Agent', { description: 'Look', prompt: 'Look' }), agent('started'), agent('done'), back('x'), says('ok'), end());
+  lines('Beta', user('Two'), says('ok'), end('g', 'neon'));
+  const r = await record();
+  expect(r.of('order').map((o) => [o.to, o.tokens])).toEqual([['Lead', { input: 100, output: 20, atLeast: true }], ['Beta', { input: 100, output: 20, atLeast: false }]]);
+  expect(r.facts.at(-1)).toMatchObject({ tokens: { input: 200, output: 40, atLeast: true } });
+  expect(r.md).toContain('by chats. at least 200 tokens in, 40 out');
+  expect(r.md).toContain('| Claude Work | 1 | at least 100 | at least 20 | 0 |');
+  expect(r.md).toContain('| Gemini | 1 | 100 | 20 | 0 |');
+});
+
 it('says nothing that the app does not know: tokens, a model, an account, a guessed link, an end', async () => {
   chat('Lead', { moved: { fromAccountId: 'g', at: '2026-12-21T10:01:00.000Z', why: 'user', mode: 'brief' } });
   chat('Gem', { accountId: 'g', found: 'command' });

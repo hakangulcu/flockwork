@@ -349,6 +349,23 @@ it('hears what it tells him in a turn that the report of its own agent began', a
   expect([checks.length, loud()]).toEqual([2, []]);
 });
 
+it('takes what is quiet with it when he was told of the same matter, and only then', async () => {
+  await h.setup({ Lead: 'Claude Work' });
+  judges = (t) => (t.includes(TELLS) ? { told: 'the notes of the members are gone in it' } : {});
+  await turn(async (ctx) => {
+    agent(ctx, 'refund-cards');
+    await ask('Lead');
+    const l = looks()[0]!;
+    const { loud: _, ...report } = l.findings.find((f) => f.kind === 'never real')!;
+    const small = (id: string, text: string) => ({ ...report, id, kind: 'open', text, loud: false }) as BranchLook['findings'][number];
+    h.engine['branches']['put']({ ...l, findings: [...l.findings, small('same', 'Open: the note of each member is dropped in the new file.'), small('else', 'A refund can run twice when two people press at once.')] });
+    says(ctx, TELLS);
+  });
+  await h.waitFor(() => looks()[0]!.asked!.check === 'over', 'the check');
+  expect(checks.at(-1)!.match(/^FINDING \d/gm)).toHaveLength(2); // no word more for the model
+  expect(looks()[0]!.findings.map((f) => [f.id, f.quiet?.told]).slice(-2)).toEqual([['same', 'the notes of the members are gone in it'], ['else', undefined]]);
+});
+
 it('hears what it told him also when the look came after its answer', async () => {
   await h.setup({ Lead: 'Claude Work' });
   let go = () => {};

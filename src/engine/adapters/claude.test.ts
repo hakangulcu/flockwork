@@ -286,8 +286,9 @@ describe('claude adapter', () => {
       expect(first.args).not.toContain('--settings');
       const told = JSON.parse(flag(second.args, '--settings')!).hooks.SubagentStart[0].hooks[0].command;
       // More than a pipe holds: a hook that ends without reading it all is an error for the CLI, and the subagent hears nothing.
+      // The timeout: node and the shell once waited for each other, and no time limit of a test ends a call that holds node.
       const input = JSON.stringify({ hook_event_name: 'SubagentStart', prompt: 'x'.repeat(1_000_000) });
-      expect(JSON.parse(execFileSync('/bin/sh', ['-c', told], { encoding: 'utf8', input })).hookSpecificOutput).toEqual({ hookEventName: 'SubagentStart', additionalContext: expect.stringContaining('Never write, change or delete files') });
+      expect(JSON.parse(execFileSync('/bin/sh', ['-c', told], { encoding: 'utf8', input, timeout: 30_000 })).hookSpecificOutput).toEqual({ hookEventName: 'SubagentStart', additionalContext: expect.stringContaining('Never write, change or delete files') });
       for (const { args } of [first, second]) {
         expect(args).not.toContain('--strict-mcp-config');
         // The chat's token is in a file only the user can read: any program can list a command line.

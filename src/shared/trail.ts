@@ -367,11 +367,15 @@ class Builder {
     return e.item.type === 'subagent' && own?.item.type === 'assistant_text' && this.outside(own) !== null && this.over([own]) && this.reports(e);
   }
 
-  // The last line of the chat's own turn. Outside it is the latest one: what an agent did before comes in behind it.
+  // The last line of the chat's own turn. Outside, a call or a result can come in late, behind what the chat did since: those of
+  // its agents, whose files are read apart. There the later time counts. A word or a cut is always the chat's own and stands in
+  // its place, also with a time before that of the line above it: agy writes whole seconds, and the app knows by the millisecond
+  // when a result came.
   private lastOwn(rows: readonly TranscriptEvent[]): TranscriptEvent | undefined {
     const inner = new Set<string>();
     let last: TranscriptEvent | undefined;
-    for (const e of rows) if (ownLine(e, inner) && !behindEnd(last, e) && !(last && last.at > e.at && this.outside(e) !== null && this.outside(e) === this.outside(last))) last = e;
+    const late = (e: TranscriptEvent) => (e.item.type === 'tool_call' || e.item.type === 'tool_result') && !!last && last.at > e.at && this.outside(e) !== null && this.outside(e) === this.outside(last);
+    for (const e of rows) if (ownLine(e, inner) && !behindEnd(last, e) && !late(e)) last = e;
     return last;
   }
 

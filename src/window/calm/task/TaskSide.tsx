@@ -1,7 +1,7 @@
 // One task, near, for the one who has to judge it in a minute: what he asked for, what came out, what was checked and how it
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { hisOwn } from '../../../shared/app-requests';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
@@ -161,6 +161,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   }, [thing, run, t.id]);
   const [going, setGoing] = useState<Going | null>(null);
   const [heard, setHeard] = useState<Going | null>(null);
+  const [facts, setFacts] = useState<object | null>(null); // another one with each press that leads to the fold
   // He comes from the line above Keep of the other one.
   useEffect(() => {
     const to = takeHeard(t.id);
@@ -239,7 +240,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
               </section>
             )}
             <Who s={s} t={t} chats={chats} />
-            <Where s={s} t={t} coder={coder} hasLead={!!lead} />
+            <Where s={s} t={t} coder={coder} hasLead={!!lead} going={facts} />
           </div>
         </div>
       </Body>
@@ -249,7 +250,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
             <KeepFoot s={s} two={two} t={t} onHeard={setHeard} />
           </div>
         )}
-        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
+        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} onWhy={() => setFacts({})} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );
@@ -547,13 +548,21 @@ function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] })
   );
 }
 
-function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean }) {
+function Where({ s, t, coder, hasLead, going }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean; going: object | null }) {
   const { model } = s;
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const other = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
   const looks = t.status === 'open' && !t.merged && hasLead;
   const [compared, read] = [foldLine(t.unheard, model, looks), foldChange(t.unheard, model, looks)];
+  const fold = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    const at = fold.current;
+    if (!going || !at) return;
+    at.open = true;
+    at.scrollIntoView({ block: 'start', behavior: 'instant' });
+    at.querySelector('summary')!.focus({ preventScroll: true });
+  }, [going]);
   const [use, progress] = [useText(model, t.id), t.status === 'open' ? progressText(model, t.id) : null];
   return (
     <>
@@ -572,7 +581,7 @@ function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | 
           <span>{progress.text}.</span>
         </p>
       )}
-      <details className="t-facts">
+      <details ref={fold} className="t-facts">
         <summary>Where its code is, and what it used</summary>
         <dl>
           <dt>Branch</dt>
