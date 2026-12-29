@@ -24,7 +24,7 @@ export interface Does {
   open(thing: Thing): void;
   job(j: JobNow): void;
   result(r: ResultRow): void;
-  look(l: LookRow): void;
+  looks(all: readonly LookRow[]): void; // opens the page of them
   noticed(x: Noticed): void;
   away(x: Noticed): void;
   known(x: NonNullable<Noticed['watched']>): void; // he knows these: the engine leaves them out from now on
@@ -45,14 +45,27 @@ export function ageOf(at: string, now: number): string {
   return ms < 3_600_000 || ms >= 48 * 3_600_000 ? lasted(ms) : `${Math.floor((ms + 60_000) / 3_600_000)} h`;
 }
 
-// What nobody told him of the branches of this work. Each opens the page of what it speaks of.
-export const Heard = ({ looks, does }: { looks: readonly LookRow[]; does: Does }) =>
-  looks.map((l) => (
-    <button key={l.id} type="button" className="cw-more" title={l.whole} onClick={() => does.look(l)}>
-      <b>You may not have heard:</b> {l.text}
-      {l.more > 0 && ` · ${l.more} more`}
-    </button>
-  ));
+// What nobody told him of the branches of this work, the newest first. Each opens the page of what it speaks of. More than two branches
+// would push the other pieces out of sight: a line says how much that is, and opens the page with all of them.
+const BRANCHES = 2;
+export function Heard({ looks, does }: { looks: readonly LookRow[]; does: Does }) {
+  const more = looks.slice(BRANCHES).reduce((n, l) => n + 1 + l.more, 0);
+  return (
+    <>
+      {looks.slice(0, BRANCHES).map((l) => (
+        <button key={l.id} type="button" className="cw-more" title={l.whole} onClick={() => does.looks([l])}>
+          <b>You may not have heard:</b> {l.text}
+          {l.more > 0 && ` · ${l.more} more`}
+        </button>
+      ))}
+      {more > 0 && (
+        <button type="button" className="cw-more" onClick={() => does.looks(looks)}>
+          {more === 1 ? '1 more thing' : `${more} more things`} you may not have heard
+        </button>
+      )}
+    </>
+  );
+}
 
 const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   <button type="button" className="c-link" title="Answered, or not needed any more" onClick={() => does.seen(x)}>

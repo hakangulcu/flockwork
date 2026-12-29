@@ -52,10 +52,8 @@ function Shown({ s, thing, off }: { s: SideProps; thing: Thing; off: boolean }) 
       return c && <TeamSide s={s} thing={thing} c={c} />;
     case 'talk':
       return <TalkSide s={s} thing={thing} />;
-    case 'told': {
-      const l = s.model.look(thing.look);
-      return l && <ToldSide s={s} thing={thing} l={l} />;
-    }
+    case 'told':
+      return <ToldSide s={s} thing={thing} />;
     case 'heard':
       return <HeardSide s={s} thing={thing} />;
     case 'you':

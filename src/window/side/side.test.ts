@@ -300,7 +300,7 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
     const s = { model: modelOf({ ...app, branchLooks: [l], ...x }), room: [300, 900], width: 460, onMap: () => {} } as unknown as SideProps;
     const c = s.model.chat(l.chatId);
     const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');
-    return { page: text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: l.chatId, look: l.id }, l }))), line: c ? text(renderToStaticMarkup(createElement(ToldLine, { s, c }))) : '' };
+    return { page: text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: l.chatId, look: l.id } }))), line: c ? text(renderToStaticMarkup(createElement(ToldLine, { s, c }))) : '' };
   };
   const known = (l: BranchLook, ...ids: string[]): BranchLook => ({ ...l, findings: l.findings.map((f): BranchFinding => (ids.includes(f.id) ? { ...f, did: { what: 'known', at: ago(1) } } : f)) });
 
@@ -323,6 +323,12 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   const over = drawn(known(autumn, 'f-left')).page;
   expect(over).toContain('1 that you know');
   expect(over).not.toContain('Only the first 20');
+
+  // Several of one piece of work, each below its branch: that of what he was told stands on the page of that one.
+  const both = createElement(ToldSide, { s: { model: modelOf(app), room: [300, 900], width: 460 } as unknown as SideProps, thing: { kind: 'told', chatId: autumn.chatId, look: autumn.id, with: [greet.id, 'gone'] } });
+  const all = renderToStaticMarkup(both).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  expect(all).toMatch(/In 2 branches Autumn prices, branch autumn-prices .*Only the first 20 .*Your call: three .*Shorter greetings, branch \S+ .*Not tried on a phone/);
+  expect(all).not.toContain('What you were told');
 
   // The chat told him since: of a small thing that nobody asked about again the page does not say that nobody did.
   const nobody = /under 3 cents.*Nobody told you, as far as the app can see/;
@@ -365,7 +371,7 @@ test('what the model read in a pushed branch and the warning of an agent about i
     const s = { model: modelOf({ ...app, branchLooks: [x] }), room: [300, 900], width: 460 } as unknown as SideProps;
     const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     return [
-      text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: x.chatId, look: x.id }, l: x }))),
+      text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: x.chatId, look: x.id } }))),
       text(renderToStaticMarkup(createElement(ToldLine, { s, c: s.model.chat(x.chatId)! }))),
     ] as const;
   };

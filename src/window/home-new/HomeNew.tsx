@@ -14,7 +14,7 @@ import type { HomeAct } from '../components/Home';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { LET_GO_ON, letGoOn } from '../night';
-import { sameThing, type Thing } from '../side/thing';
+import { looksIn, sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useDraft } from '../state/drafts';
 import { useSession } from '../state/session';
@@ -26,7 +26,7 @@ import { CARD_LINES, LoadLines } from '../state/transcript';
 import { MostReady } from '../switches/ways';
 import { homeNow, piecesOf, restarts, type Answer, type HomeNow } from './brought';
 import { LaneRow } from './Lane';
-import { looksOnHome } from './looks';
+import { looksOnHome, pageOf } from './looks';
 import { NOTICED, besideRows, openedAs, type Noticed } from './noticed';
 import { holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type Lanes, type Places, type ResultRow } from './places';
 import { awayFromHome, useAway, useVisit, type Visit } from './visit';
@@ -126,9 +126,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const laned = lanes.all.map((l) => l.p.key).join(' ');
 
   const openedOnes = useSyncExternalStore(onLookOpened, openedLooks, openedLooks);
-  const openLook = opened?.kind === 'told' ? opened.look : null;
-  const heard = useMemo(() => new Set(openLook ? [...openedOnes, openLook] : openedOnes), [openedOnes, openLook]);
-  const looks = useMemo(() => looksOnHome(model, visit.looks, openLook), [model, visit, openLook]);
+  const openLooks = useMemo(() => looksIn(opened), [opened]);
+  const heard = useMemo(() => new Set([...openedOnes, ...openLooks]), [openedOnes, openLooks]);
+  const looks = useMemo(() => looksOnHome(model, visit.looks, openLooks), [model, visit, openLooks]);
   const places = useMemo(
     () => (was.current.places = share(was.current.places as Places, placesOf(model, { pieces: home.pieces, ended: home.ended, looks, heard, visit, laned: new Set(laned.split(' ').filter(Boolean)), stand: before?.rows ?? [] }))),
     [model, home, looks, heard, visit, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
@@ -174,12 +174,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     },
     job: (j) => now.open(opensJob(model, j)),
     result: ({ key, out, looks: [first], taskId, project }) => {
-      if (!out) return first ? now.look(first) : now.act({ do: 'task', taskId: taskId!, projectId: project.id });
+      if (!out) return first ? now.looks([first]) : now.act({ do: 'task', taskId: taskId!, projectId: project.id });
       markOpened(key);
       if (out.thing.kind === 'chat' || out.thing.kind === 'pair') for (const chatId of out.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
       now.open(out.thing);
     },
-    look: (l) => now.open({ kind: 'told', chatId: l.chatId, look: l.id }),
+    looks: (all) => now.open(pageOf(all)),
     noticed: (x) => {
       markOpened(openedAs(x));
       now.open(x.thing);

@@ -42,6 +42,7 @@ import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
 import { countOf } from './counts';
 import { readyTasks, readyWords } from './home';
+import { loadedAhead } from './state/ahead';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { useAllMerges } from './state/merges';
@@ -105,8 +106,8 @@ interface Toast {
   resume?: () => void;
 }
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
-const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew })));
-const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
+const NextHome = loadedAhead(() => import('./home-new/HomeNew').then((m) => m.HomeNew));
+const NextProjects = loadedAhead(() => import('./projects/ProjectsPage').then((m) => m.ProjectsPage));
 const NextSwitches = lazy(() => import('./switches/SwitchesPage').then((m) => ({ default: m.SwitchesPage })));
 const NextMap = lazy(() => import('./map/next/hands').then((m) => ({ default: m.MapNext })));
 const LATELY = 12 * 3600_000;
@@ -391,6 +392,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     [app, client.transcripts, client.past, client.answered, hidden, tick, offline, seen],
   );
   latest.current = model;
+  const isIn = !!model;
+  useEffect(() => {
+    if (NEXT && isIn) [NextHome, NextProjects].forEach((page) => page.ahead()); // he goes there next, and must not see an empty page
+  }, [isIn]);
   useForgets(model);
   const stateNow = useRef(client.app); // as the engine said it last, with what is on its way out
   stateNow.current = client.app;

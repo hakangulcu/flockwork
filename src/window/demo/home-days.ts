@@ -191,6 +191,19 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     const more = { told: [], by: { chatId: 'r-greet', agent: 'Implementer' } };
     const demo = make(150, [{ ...task('t-ref', 'Refunds over two cards', 'r-ref-pay'), pull: { repo: 'demo/web-shop', number: 212 } }, task('t-night', 'Nightly import', 'r-night'), { ...task('t-del', 'Delivery page in four sizes', 'r-del-ui'), pull: { repo: 'demo/web-shop', number: 218 }, pullNews: { at: ago(3), failed: null, asks: { by: ['mira-k'], at: ago(70), of: 'review 1' }, now: true, checks: { count: 2, running: 0, asks: 0, passed: 2, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false } }, start, { ...limits, unheard }], {
       branchLooks: [
+        // One chat pushed six branches and told him nothing of what is left.
+        ...(day === 'full'
+          ? ([
+              ['late-answers', 'An answer that takes longer than 90 seconds is still sent twice.', 'The new limit was tried with invented questions only.'],
+              ['night-hours', 'The hours of public holidays are not in it: I did not find where they stand.'],
+              ['short-names', 'Two questions with the same first words still get one answer.'],
+              ['same-question', 'The third question in a row is counted as the second.'],
+              ['quiet-hours', 'I set the quiet hours to 22:00 without asking.'],
+              ['old-answers', 'Answers from before October were not read.'],
+            ] as const).map(([branch, ...said], i) =>
+              look(`r-l-${branch}`, 'r-wrong', 'Fewer wrong answers at night', 'p-bot', branch, 14 + 9 * i, { told: [], findings: said.map((text, j) => ({ id: `r-w${i}${j}`, kind: 'open' as const, by: { chatId: 'r-wrong', agent: 'Implementer' }, at: ago(16 + 9 * i), text, place: { chatId: 'r-wrong', seq: 2 }, told: null, loud: true })) }),
+            )
+          : []),
         look('r-l-autumn', 'r-autumn', 'Autumn prices', 'p-shop', 'autumn-prices', 60, { merged: ago(59), told: [], findings: [{ id: 'r-f', kind: 'left out', what: 'Only the first 20 of the 214 prices were compared with the new list.', line: 'head -20 prices.csv', place: { chatId: 'r-autumn', seq: 2 }, at: ago(63), loud: true }] }),
         look('r-l-greet', 'r-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 128, { told: more.told, findings: [{ id: 'r-g', kind: 'never real', by: more.by, at: ago(131), text: 'Not tried on a phone: I only read the texts.', place: { chatId: 'r-greet', seq: 2 }, told: null, loud: true }] }),
       ],

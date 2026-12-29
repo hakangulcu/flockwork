@@ -16,7 +16,9 @@ export type Thing =
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
   | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
   | { kind: 'pair'; id: Id; other: Id } // two tasks that build two answers to one question, the first one's id first: both/PairSide.tsx
-  | { kind: 'told'; chatId: Id; look: Id } // what nobody told him about a branch that this chat pushed: ToldSide.tsx. It opens also when the chat is closed
+  // What nobody told him about a branch that this chat pushed: ToldSide.tsx. It opens also when the chat is closed.
+  // with: other looks that stand below it, of the branches of the same piece of work.
+  | { kind: 'told'; chatId: Id; look: Id; with?: readonly Id[] }
   | { kind: 'heard'; of: HeardOf } // who heard words of that line: HeardSide.tsx, and the map
   | { kind: 'you' } // what he asked for, the newest first
   | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
@@ -37,7 +39,7 @@ export function keyOf(t: Thing): string {
     case 'team':
       return `team ${t.chatId} ${t.name}`;
     case 'told':
-      return `told ${t.look}`;
+      return `told ${looksIn(t).join(' ')}`;
     case 'heard':
       return `heard ${t.of.chatId} ${t.of.seq} ${t.of.text}`;
     case 'talk':
@@ -50,6 +52,8 @@ export function keyOf(t: Thing): string {
       return t.kind;
   }
 }
+// The looks at pushed branches whose page it is.
+export const looksIn = (t: Thing | null): readonly Id[] => (t?.kind === 'told' ? [t.look, ...(t.with ?? [])] : []);
 export const sameThing = (a: Thing | null, b: Thing | null): boolean => (a && b ? keyOf(a) === keyOf(b) : a === b);
 
 // The chats it is about: where "On the map" goes.
@@ -78,7 +82,7 @@ export function isThere(model: Pick<Model, 'app' | 'chat' | 'named' | 'task' | '
   if (t.kind === 'chat') return !!model.chat(t.id);
   if (t.kind === 'task') return !!model.task(t.id);
   if (t.kind === 'pair') return !!model.task(t.id) && !!model.task(t.other);
-  if (t.kind === 'told') return !!model.look(t.look);
+  if (t.kind === 'told') return looksIn(t).some((id) => !!model.look(id));
   if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
   return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
 }

@@ -1,6 +1,6 @@
 // While the small window shows, the whole one is still there behind it, and a page can be behind another one, and the side can be hidden. React runs the effects of both for real, on a page that is
 // only what these need of one.
-import { act, createElement, useEffect, useState, type ReactNode } from 'react';
+import { act, createElement, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState, Chat } from '../../shared/protocol';
@@ -18,6 +18,7 @@ import { ChatSide } from '../side/ChatSide';
 import type { SideProps } from '../side/parts';
 import { keyOf, type Thing } from '../side/thing';
 import { useSide } from '../side/useSide';
+import { loadedAhead } from '../state/ahead';
 import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useAllMerges, useMerges } from '../state/merges';
@@ -443,4 +444,30 @@ it('a check that failed again after all had passed is news on Home, also when th
   await show(null, false);
   await show('b', true);
   expect(away).toEqual([]);
+});
+
+it('a page whose file was loaded ahead is there with the first drawing, and one that he came to before that stays the same when its file is there', async () => {
+  const seen: string[] = [];
+  const Said = ({ text }: { text: string }) => (seen.push(text), null);
+  const Home = ({ text }: { text: string }) => (useEffect(() => void seen.push('began'), []), createElement(Said, { text }));
+  let tries = 0;
+  const load = async () => {
+    if (!tries++) throw new Error('no file yet');
+    return Home;
+  };
+  const Page = loadedAhead(load);
+  const show = (page: ReactNode) => act(async () => root.render(createElement(Suspense, { fallback: createElement(Said, { text: 'nothing' }) }, page)));
+  // The first try fails, and nobody hears of it: it is loaded again when it is needed.
+  await act(async () => Page.ahead());
+  await show(null);
+  await act(async () => Page.ahead());
+  await show(createElement(Page, { text: 'the page' }));
+  expect(seen).toEqual(['the page', 'began']);
+
+  await show(null);
+  seen.length = 0;
+  const Late = loadedAhead(async () => Home);
+  await show(createElement(Late, { text: 'one' }));
+  await show(createElement(Late, { text: 'two' }));
+  expect(seen).toEqual(['nothing', 'one', 'began', 'two']);
 });

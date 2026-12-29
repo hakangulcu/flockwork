@@ -4,5 +4,7 @@
 .t-told-page .t-un-all{display:flex;gap:0 16px}.t-told-page .t-un-all .s-link{color:var(--c-ink2);font:var(--c-small)}
 .t-told-page .t-pair .long+.t-quiet{margin-top:8px}
 .t-told-you{margin-top:4px}.t-told-you>.c-row{grid-template-columns:60px minmax(0,1fr);border-top:0;padding-top:3px}.t-told-you .literal{color:var(--c-ink1)}
+/* of several branches: the head of each */
+.t-told-page:not(:last-child){padding-bottom:16px;border-bottom:1px solid var(--c-line)}.t-branch+.t-claim>.c-row{padding-top:3px}.t-branch{flex-wrap:wrap;gap:2px 12px;margin-top:18px}.t-branch>h3{flex:none!important;max-width:100%}.t-branch .s-link{font:inherit;color:var(--c-ink)}
 /* in the head of the open chat */
 .s-told .s-link{max-width:100%}.s-told .t-mark{margin:0 8px 0 0;vertical-align:-2px}.s-told>span::before{content:"·";margin:0 7px;color:var(--c-ink3)}
