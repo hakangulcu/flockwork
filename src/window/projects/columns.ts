@@ -84,7 +84,7 @@ function orderOf(model: Model, project: Id): Column['order'] {
 
 const heardOf = (n: number): string => (n ? `${n} ${n === 1 ? 'thing' : 'things'} you may not have heard` : '');
 
-// The verdict of a task that rests: only what the app knows, and as at the foot of the task.
+// The verdict of a task that rests: only what the app knows, and as at the foot of the task. The one place on this page that words it.
 function verdictOf(t: Task | undefined, ready: Piece['ready']): Row['link'] {
   const says = [ready && `Ready to ${ready.push ? 'push' : 'merge'}`, heardOf(foundIn(t))].filter(Boolean).join(', ');
   return t && says ? { says, thing: { kind: 'task', id: t.id } } : null;
