@@ -7,6 +7,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const JOINED = 3 * MIN; // a gap that is shorter is none
 const FREE = 3 * MIN; // so long a line is free before the next stretch begins on it
+export const READ_MS = 5 * MIN; // while somebody works, the engine is asked again so often
 const LANES = 8;
 const ROOM = 640; // px, about how wide the strip is
 const LEAST = 5; // px of a stretch
@@ -97,7 +98,8 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
     }
     // What was at work when the engine read it goes on until now, as long as the piece does.
     const last = joined.at(-1);
-    const works = w.is === 'works' && !!last?.open;
+    // Not when that was long ago: the Mac slept, or the window did, and nobody knows what went on.
+    const works = w.is === 'works' && !!last?.open && to - Date.parse(day.to) <= 2 * READ_MS;
     if (works) last.to = to;
     const asks = w.is === 'asks' ? w.at : null;
     const bar = (from: number, to: number, is: Bar['is']) => ({ ...its, from, to, since: from, until: to, is });

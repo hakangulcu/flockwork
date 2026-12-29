@@ -32,6 +32,8 @@ describe('from when to when a chat was at work', () => {
     const long = '09:00 order, 09:02 call, 09:50 back, 09:51 said, 09:51 end';
     expect(spans(long, { own: true, worked: () => true })).toEqual(['09:00-09:51']);
     expect(spans(long, { own: true })).toEqual(['09:00-09:02', '09:50-09:51']); // the Mac slept
+    expect(spans('09:00 order, 09:02 call, 09:09 back, 09:10 said, 09:10 end', { own: true })).toEqual(['09:00-09:02', '09:09-09:10']); // for a few minutes too
+    expect(spans('14:50 order, 14:52 call', { own: true, works: true })).toEqual(['14:50-14:52']); // it sleeps, or slept, since then
     expect(spans('09:00 order, 09:01 said, 09:01 end, 09:09 order, 09:10 end', { own: true, worked: () => true })).toEqual(['09:00-09:01', '09:09-09:10']);
   });
 
@@ -93,8 +95,8 @@ describe('the day of a project', () => {
     for (const id of ['slept', 'woke']) {
       put(id, '08:30', { type: 'note', text: 'New.' });
       put(id, '08:35', order);
-      put(id, '08:36', call('4'));
-      put(id, '08:48', back('4'));
+      put(id, '08:36', call(`${id} 4`));
+      put(id, '08:48', back(`${id} 4`));
       put(id, '08:49', end);
     }
     const work = store.db.prepare('INSERT INTO worked (chat_id, task_id, account_id, slot, ms) VALUES (?, ?, ?, ?, ?)');
@@ -105,6 +107,25 @@ describe('the day of a project', () => {
     const chats = [chat('lead'), chat('found', { found: 'terminal' }), chat('closed', { removedAt: new Date(at('08:05')).toISOString() }), chat('elsewhere', { projectId: 'q' }), chat('quiet'), chat('quit'), ...['slept', 'woke'].map((id) => chat(id, { createdAt: new Date(at('08:35')).toISOString() }))];
     const day = await readDay(store, chats, { projectId: 'p', since: new Date(at('08:01')).toISOString() }, at('12:00'));
     const said = day.chats.map((c) => `${c.chatId} ${c.spans.map((s) => `${s.from.slice(11, 16)}-${s.to.slice(11, 16)}`).join(' ')}`);
-    expect(said).toEqual(['lead 09:00-09:33', 'found 10:30-10:31 11:00-11:09', 'closed 08:01-08:01', 'quit 08:10-08:12', 'slept 08:35-08:36 08:48-08:49', 'woke 08:35-08:49']);
+    expect(new Set(said)).toEqual(new Set(['lead 09:00-09:33', 'found 10:30-10:31 11:00-11:09', 'closed 08:01-08:01', 'quit 08:10-08:12', 'slept 08:35-08:36 08:48-08:49', 'woke 08:35-08:49']));
+  });
+
+  it('gives work that stands in two chats, as one is a copy of the other, to the one that was there first', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'orch-day-'));
+    store = new Store(dir);
+    const line = (chatId: string, clock: string, item: TranscriptItem) => store.appendTranscript(chatId, new Date(at(clock)).toISOString(), item);
+    for (const id of ['copy', 'first']) {
+      line(id, '09:00', { type: 'user_text', text: 'Fix it', from: 'user' });
+      line(id, '09:01', { type: 'tool_call', callId: 'a', name: 'Read', input: {}, subagentOf: null });
+      line(id, '09:02', { type: 'assistant_text', text: 'Done.' });
+      line(id, '10:00', { type: 'user_text', text: 'To both of you: stop.', from: 'user' });
+      line(id, '10:01', { type: 'assistant_text', text: `I am ${id}.` });
+    }
+    line('late', '10:00', { type: 'user_text', text: 'To both of you: stop.', from: 'user' }); // the same words at the same time are no copy
+    line('late', '10:01', { type: 'assistant_text', text: 'I stop.' });
+    const chat = (id: string, clock: string) => ({ id, projectId: 'p', state: 'idle', found: 'terminal', createdAt: new Date(at(clock)).toISOString() }) as Chat;
+    const day = await readDay(store, [chat('copy', '09:30'), chat('late', '11:00'), chat('first', '09:01')], { projectId: 'p', since: new Date(DAY).toISOString() }, at('12:00'));
+    const said = day.chats.map((c) => `${c.chatId} ${c.spans.map((s) => `${s.from.slice(11, 16)}-${s.to.slice(11, 16)}`).join(' ')}`);
+    expect(said).toEqual(['first 09:00-09:02 10:00-10:01', 'copy 10:01-10:01', 'late 10:00-10:01']);
   });
 });

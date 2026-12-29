@@ -24,6 +24,7 @@ export interface DayLine {
   is: 'order' | 'said' | 'goes' | 'call' | 'back' | 'asks' | 'closed' | 'end' | 'cut';
   id?: string;
   more?: true; // of an end: agents of it went on
+  key?: string; // the same in two chats: one is a copy of the other
 }
 export interface Span {
   from: number;
@@ -73,7 +74,7 @@ export function spansOf(lines: readonly DayLine[], { from, now, works, own, born
     const gap = to - all[i]!.at;
     if (gap <= SHORT_MS) return true;
     if (asks.size || !(known[i] || goesOn)) return false; // it waited for him, or nothing went on
-    return gap <= TRUST_MS || (known[i]! && worked(all[i]!.at, to, rests));
+    return known[i] ? worked(all[i]!.at, to, rests) : gap <= TRUST_MS; // of its own turns the app knows it
   };
   all.forEach((x, i) => {
     const before = all[i - 1];
@@ -149,22 +150,30 @@ export async function readDay(store: Store, chats: Iterable<Chat>, { projectId, 
     await breath();
     began = performance.now();
   };
-  for (const c of chats) {
-    if (c.projectId !== projectId) continue;
+  // A session that was forked, or went on in a new file, has the lines of the first one, with their times: they count there only.
+  const had = new Set<string>();
+  for (const c of [...chats].filter((x) => x.projectId === projectId).sort((x, y) => (x.createdAt ?? '').localeCompare(y.createdAt ?? ''))) {
     await pause();
     const end = last.get(c.id) as { seq: number; at: string } | undefined;
     if (!end || ((c.lastTurnAt ?? '') < first && end.at < first)) continue;
     const all: DayLine[] = [];
     for (let seq = 0; seq < end.seq; seq += STEP) {
-      for (const r of lines.all(c.id, seq, Math.min(seq + STEP, end.seq), first) as { at: string; item: string }[]) all.push(...[lineOf(Date.parse(r.at), r.item)].filter((x) => x !== null));
+      for (const r of lines.all(c.id, seq, Math.min(seq + STEP, end.seq), first) as { at: string; item: string }[]) {
+        const x = lineOf(Date.parse(r.at), r.item);
+        if (x) all.push({ ...x, key: r.at + (x.id ? x.is + x.id : r.item.slice(0, 200)) });
+      }
       await pause();
     }
-    const spans = spansOf(all, {
+    // He can write the same to two chats at once. Work is never the same.
+    const twice = (x: DayLine) => !!x.key && had.has(x.key);
+    const mine = all.some((x) => x.is !== 'order' && twice(x)) ? all.filter((x) => !twice(x)) : all;
+    for (const { key } of mine) if (key) had.add(key);
+    const spans = spansOf(mine, {
       from,
       now,
       works: !c.removedAt && !c.closedAt && atWork(c),
       own: !c.found && !c.openElsewhere,
-      ...(c.createdAt && !c.found ? { born: Date.parse(c.createdAt) } : {}),
+      ...(c.createdAt && all[0] && all[0].at >= Date.parse(c.createdAt) ? { born: Date.parse(c.createdAt) } : {}),
       // Of the slots at both ends only a part lies in this time: what is missing there counts, unless it surely rested then.
       worked: (a, b, rests) => {
         for (let slot = Math.floor(a / SLOT_MS); slot * SLOT_MS < b; slot++) {
