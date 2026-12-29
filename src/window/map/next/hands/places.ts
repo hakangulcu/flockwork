@@ -9,6 +9,7 @@ import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { talkRoom, wantHim } from '../wings/world';
+import { groundOf as groundOfJob, roomOf } from '../wings/tracks';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
 export interface Arranged {
@@ -56,7 +57,9 @@ export function ground(m: Model, c: Chat): Box[] {
 // around it moves when its buttons go.
 const highOf = (c: Chat): number => Math.max(c.h ?? 0, c.kept);
 function planOf(m: Model): Plan {
-  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
+  // Its jobs stand below whom it leads, each on so much ground that the lines are as far apart as they should be.
+  const jobs = (c: Chat): Unit[] => c.jobs.map((t) => ({ id: t.id, kids: [], boxes: [[-half(m), -roomOf(m, t), half(m), roomOf(m, t)]], left: half(m), reach: half(m), h: 2 * roomOf(m, t) }));
+  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
   // Beside a wing there is room for what he said; before a bare card it needs some.
   const n = m.roots.length;
   const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
@@ -102,6 +105,7 @@ export function stand(m: Model): Laid['him'] | null {
     m.stood = new Map([...m.stood, [arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks, him: m.laid.him }]]); // not changed in place, as m.rooms
   }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
+  for (const t of m.jobs) ({ x: t.X, y: t.Y } = m.laid.at.get(t.id) ?? { x: t.X, y: t.Y });
   return m.laid.him;
 }
 
@@ -178,7 +182,7 @@ export function dropped(m: Model, held: Held): Arrange | null {
   if (!m.laid || (!g && c?.is !== 'chat')) return null; // it left the map meanwhile
   const dx = held.by.x + beside(m, held);
   const its = held.all.filter(([q]) => (g ? g.chats.includes(q) : q === c)).map(([q, x, y]): [Id, Spot] => [q.id, { x: x + dx, y: y + held.by.y }]);
-  const put = letGo(planOf(m), m.laid, { its: new Map(its), by: { x: dx, y: held.by.y }, hand: new Set(held.all.map(([q]) => q.id)), group: g?.id ?? null, into: g ? null : into });
+  const put = letGo(planOf(m), m.laid, { its: new Map(its), by: { x: dx, y: held.by.y }, hand: new Set(held.all.flatMap(([q]) => [q.id, ...q.jobs.map((t) => t.id)])), group: g?.id ?? null, into: g ? null : into });
   const places: Arrange['places'] = Object.assign({}, ...[...put].map(([k, at]) => cornerOf(m, m.byId.get(k) as Chat, at)));
   return { places, tasks: g || groupOf(m, id) === into ? {} : allInto(m, id, into) };
 }
@@ -204,8 +208,9 @@ export function outOfGroup(m: Model, id: Id): Arrange | null {
   const c = m.byId.get(id);
   if (c?.is !== 'chat') return null;
   const all = withLed(c);
-  const own = around(all.map((q) => boxOf(q)));
-  const there = [...m.chats.filter((q) => !all.includes(q)).map((q) => boxOf(q)), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y, g.frame.x + g.frame.w, g.frame.y + g.frame.h])];
+  const at = (q: Chat): Box[] => [boxOf(q), ...q.jobs.map((t) => groundOfJob(m, t, t.X, t.Y))];
+  const own = around(all.flatMap(at));
+  const there = [...m.chats.filter((q) => !all.includes(q)).flatMap(at), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y, g.frame.x + g.frame.w, g.frame.y + g.frame.h])];
   const spots = [0, ...there.flatMap((t) => [t[2] + ROOM - own[0], t[0] - ROOM - own[2]])].flatMap((x) => [0, ...there.flatMap((t) => [t[3] + ROOM - own[1], t[1] - ROOM - own[3]])].map((y) => ({ x, y })));
   const near = spots.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y)).find(({ x, y }) => !down([by(own, x, y)], there))!;
   return { places: cornerOf(m, c, { x: c.X + near.x, y: c.Y + near.y }), tasks: allInto(m, id, null) };

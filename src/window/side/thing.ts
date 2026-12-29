@@ -9,6 +9,7 @@ export type Thing =
   // field: words were put into its field: that shows, with the keys, and not its terminal.
   | { kind: 'chat'; id: Id; seq?: number; words?: string; field?: true }
   | { kind: 'agent'; chatId: Id; agentId: Id } // a result is the agent that gave it
+  | { kind: 'job'; key: string } // of agents, on a branch of its own (shared/jobs.ts)
   | { kind: 'team'; chatId: Id; name: string; agentIds: readonly Id[] } // agents that a chat called for one purpose
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
   | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
@@ -29,6 +30,8 @@ export function keyOf(t: Thing): string {
       return `${t.kind} ${t.id}`;
     case 'agent':
       return `agent ${t.chatId} ${t.agentId}`;
+    case 'job':
+      return `job ${t.key}`;
     case 'team':
       return `team ${t.chatId} ${t.name}`;
     case 'told':

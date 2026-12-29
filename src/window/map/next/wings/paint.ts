@@ -8,17 +8,18 @@ import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
-import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
-import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
+import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
+import { agentCurve, at, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
-import { LETTERS, awayOf, cardsOf, isAfar, rowsAt, sentenceOf, stepOf, type Afar, type Piece, type Row, type Slice, type Stands } from './pieces';
+import { INTO, LETTERS, awayOf, cardsOf, isAfar, rowsAt, sentenceOf, stepOf, type Afar, type Piece, type Row, type Slice, type Stands } from './pieces';
 import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords, RING } from './layout';
+import { DOWN, UP, branchOf, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
 import { NOT_HEARD } from '../../../told';
 import { calls, doing, lasted, overWords, questionState, plural, short, since, TOLD, when, why } from './world';
 
@@ -41,7 +42,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const lit = (...ids: string[]) => (!onTop && m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, m.heard ? 'dim-heard' : 'dim') : 1);
   const inHand = (a: string, b: string) => m.hand.has(a) && m.hand.has(b);
   const both = (a: string, b: string) => (inHand(a, b) ? 1 : Math.min(lit(a), lit(b)));
-  const isOn = (id: string) => id === m.hov || id === m.sel;
+  const open = trackAt(m, m.sel)?.id; // the line of the job that is open at the side
+  const isOn = (id: string) => id === m.hov || id === m.sel || id === open;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
   const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
   m.near = near;
@@ -172,6 +174,18 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         if (n) sets.get(key)!.ways.push(way.slice(0, n));
       } else sets.get(key)!.ways.push(way);
     }
+    const jobs: { alpha: number; way: Curve[]; colour: string }[] = []; // to a job at work, that asks or failed: also behind the fork
+    for (const t of m.jobs) {
+      const [way, look] = [jobCurves(m, t), lineLook(t)];
+      const e = way.at(-1)!;
+      const there = Math.min(inWindow(e[6], e[7]) ? t.inside : 1, inWindow(way[0]![0], way[0]![1]) ? t.lead.inside : 1);
+      const alpha = t.vis * both(t.id, t.lead.id) * there;
+      const n = look.own ? lastBend(way) : way.length;
+      if (look.own) jobs.push({ alpha: alpha * look.ink, way: way.slice(n), colour: look.colour });
+      const key = t.lead.id + alpha.toFixed(2);
+      if (n && !sets.has(key)) sets.set(key, { alpha, ways: [] });
+      if (n) sets.get(key)!.ways.push(way.slice(0, n));
+    }
     g.strokeStyle = C.ink;
     g.lineWidth = Math.max(1, one(m, 'line-lead') * k);
     for (const { alpha, ways } of [...sets.values()].sort((a, b) => a.alpha - b.alpha)) {
@@ -186,6 +200,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (!failed) g.setLineDash([0.5, 6 * k]);
       stroke(way);
       g.setLineDash([]);
+    }
+    for (const { alpha, way, colour } of jobs) {
+      g.globalAlpha = alpha;
+      g.strokeStyle = colour;
+      stroke(way);
     }
   }
 
@@ -486,6 +505,118 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
   }
 
+  /* ---------- a job of agents: no card, but the line of its lead that goes on, as a branch in git (tracks.ts) ---------- */
+
+  // At work it has the colour of the model, as the line to an agent.
+  function lineLook(t: Track): { colour: string; ink: number; own: boolean } {
+    const is = wayOf(m, t);
+    if (is === 'works') return { colour: vendor(t.lead), ink: ink[1]!, own: true };
+    if (is === 'asks' || is === 'failed') return { colour: is === 'asks' ? C.waits : C.failed, ink: 0.85, own: true };
+    return { colour: C.ink, ink: inkLead, own: false };
+  }
+  // The sign of a branch, as the menus have it: a line, and one that leaves it. x, y: px of the window, the middle of the line; u: one of 12.
+  function branchSign(x: number, y: number, u: number, colour: string, alpha: number): void {
+    if (alpha < 0.02) return;
+    const circle = (cx: number, cy: number) => {
+      g.moveTo(cx + 1.7 * u, cy);
+      g.arc(cx, cy, 1.7 * u, 0, 7);
+    };
+    g.globalAlpha = alpha;
+    g.strokeStyle = colour;
+    g.lineWidth = Math.max(0.9, 1.25 * u);
+    g.beginPath();
+    circle(x, y + 4.4 * u);
+    circle(x, y - 4.4 * u);
+    circle(x + 7 * u, y - 3 * u);
+    g.moveTo(x, y - 2.7 * u);
+    g.lineTo(x, y + 2.7 * u);
+    g.moveTo(x + 7 * u, y - 1.3 * u);
+    g.bezierCurveTo(x + 7 * u, y + 1.6 * u, x, y - 0.4 * u, x, y + 2.7 * u);
+    g.stroke();
+  }
+  const [FIRST, NEXT, APART, MANY] = [5.2, 3.6, 17, 12]; // px: the bead of the one that does the job, those of the others, from one to the next; so many have room
+  function track(t: Track): void {
+    const alpha = t.vis * lit(t.id) * t.inside;
+    const [x0, x1, y] = [t.x - H, t.x + H, t.y];
+    const [is, { colour, ink: strong }, hot] = [wayOf(m, t), lineLook(t), isOn(t.id)];
+    const words1 = (1 - shows) * smooth(0.5, 1, cards) * smooth(0.6, 0, near); // how strong its few words are when the cards have some too, and no rows stand beside them
+    gone = t.inside < 0.5;
+    const [, top, , low] = groundOf(m, t);
+    hit(t.id, x0 - 6, top, 2 * H + 16, low - top);
+    gone = false;
+    if (alpha < 0.01) return;
+    if (hot) {
+      const [up, dn] = near >= 0.6 ? [y - top, low - y] : words1 > 0.5 ? [28 / k, 30 / k] : [9 / k, 9 / k];
+      g.globalAlpha = alpha;
+      g.fillStyle = C.card;
+      box(x0 - 6, y - up, 2 * H + 16, up + dn, 10);
+      g.fill();
+    }
+    // At work its end is open: it fades out. Else it ends at the sign of how it stands.
+    const [opens, ground] = [is === 'works' || is === 'unknown', hot ? C.card : C.ground];
+    const end = X(x1 - (opens || !t.now ? 0 : 20));
+    const fade = opens ? g.createLinearGradient(X(x0), 0, end, 0) : null;
+    for (const [at, c] of [[0, colour], [0.45, colour], [1, ground]] as const) fade?.addColorStop(at, c);
+    g.globalAlpha = alpha * strong;
+    g.lineWidth = Math.max(1, one(m, 'line-lead') * k);
+    g.strokeStyle = fade ?? colour;
+    g.beginPath();
+    g.moveTo(X(x0), Y(y));
+    g.lineTo(end, Y(y));
+    g.stroke();
+    const r = Math.max(3.2, 6.5 * k);
+    if (is === 'silent') shape('bar', end, Y(y), r, alpha);
+    else if (!opens && t.now) shape(is === 'asks' || is === 'failed' ? is : 'over', X(x1 - 7), Y(y), r, alpha * (is === 'asks' || is === 'failed' ? 1 : 0.9));
+    // Its agents: the first one does the job, the others in the order in which they came.
+    const all = t.now?.agents ?? [];
+    const beads = all.length > MANY ? all.slice(0, MANY - 1) : all;
+    const a = alpha * smooth(0.4, 1, near);
+    beads.forEach((o, i) => {
+      const [x, r] = [x0 + 12 + i * APART, i ? NEXT : FIRST];
+      dot(x, y, (r + 1.6) * k, ground, alpha);
+      if (o.state === 'failed' && i) return shape('failed', X(x), Y(y), 5.4 * k, alpha);
+      dot(x, y, Math.max(1.4, r * k), o.state === 'failed' ? C.failed : o.state === 'working' && !m.offline ? vendor(t.lead) : C.ink3, alpha); // the cross of the first one stands at the end of the line
+    });
+    if (all.length > beads.length) {
+      const [s, x] = [`+${all.length - beads.length}`, x0 + 12 + beads.length * APART - NEXT];
+      if (a > 0.02) {
+        g.globalAlpha = alpha;
+        g.fillStyle = ground;
+        g.fillRect(X(x - 3), Y(y - 8 * Z), (width(m, s, small) + 6) * k, 16 * Z * k);
+      }
+      text(s, x, y + 4.5 * Z, small, 400, C.ink3, 'left', a);
+    }
+    if (words1 > 0.02) fewWords(t, is, alpha * words1);
+    if (a < 0.02) return;
+    const [L, says, room] = [x0 + 6, doesOf(t), 2 * H - 6];
+    if (!t.now) {
+      text(nameOf(t), L, y - 12 * Z, words, 400, C.ink2, 'left', a);
+      return void text(wrap(m, says, small, 400, room, 1)[0], L, y + 25 * Z, small, 400, C.ink3, 'left', a);
+    }
+    const [st, calls] = [wordOf(m, t), is === 'asks' || is === 'failed'];
+    text(st, x1, y - 15 * Z, small, calls ? 600 : 400, calls ? colour : C.ink3, 'right', a);
+    text(wrap(m, nameOf(t), 16, 600, room - width(m, st, small, 600) - 14, 1)[0], L, y - 14 * Z, 16, 600, C.ink, 'left', a);
+    text(wrap(m, says, words, 400, room, 1)[0], L, y + 27 * Z, words, 400, opens || calls ? C.ink : C.ink2, 'left', a);
+    const [pull, branch] = [t.now.pull?.text ?? '', branchOf(t)];
+    text(pull, x1, y + 48 * Z, small, 400, t.now.job.pull?.state === 'open' ? C.ink1 : C.ink3, 'right', a);
+    const left = room - 16 * Z - (pull ? width(m, pull, small) + 16 : 0);
+    if (text(wrap(m, branch, small, 400, left, 1)[0], L + 16 * Z, y + 48 * Z, small, 400, C.ink3, 'left', a)) branchSign(X(L + 3), Y(y + 43.5 * Z), 1.05 * Z * k, C.ink3, a);
+  }
+  // Its name, and what it does or what came of it, as on a small card.
+  function fewWords(t: Track, is: Way, alpha: number): void {
+    const [x, room] = [X(t.x - H) + 4, Math.floor(2 * H * k - 8)];
+    if (loose && !stands(m, Y(t.y) - 22, Y(t.y) + 20)) return;
+    g.textAlign = 'left';
+    g.globalAlpha = alpha;
+    g.fillStyle = C.ink;
+    g.font = font(14, 600);
+    g.fillText(wrapAt(m, nameOf(t), 14, 600, room, 1)[0]!, px(x), px(Y(t.y) - 10));
+    g.fillStyle = is === 'failed' ? C.failed : is === 'asks' ? C.waits : is === 'works' ? C.ink1 : C.ink2;
+    g.font = font(13);
+    const [says] = wrapAt(m, doesOf(t), 13, 400, room, 1);
+    if (says) g.fillText(says, px(x), px(Y(t.y) + 20));
+  }
+
   /* ---------- a chat ---------- */
 
   function card(c: Chat): void {
@@ -694,10 +825,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   const INK: Record<Stands, string> = { asks: C.waits, failed: C.failed, works: C.ink, still: C.ink, ended: C.ink, over: C.ink2, rests: C.ink2 };
   // The signs of the tabs and the list of chats. x, y, r: px of the window.
-  function shape(is: Stands, x: number, y: number, r: number, alpha: number): void {
+  // stopped: of a job that ended without a report, never the tick; bar: the same at the end of its line.
+  function shape(is: Stands | 'stopped' | 'bar', x: number, y: number, r: number, alpha: number): void {
     const way = (all: readonly (readonly [number, number])[]) => all.forEach(([dx, dy], i) => (i ? g.lineTo(x + dx * r, y + dy * r) : g.moveTo(x + dx * r, y + dy * r)));
     g.globalAlpha = alpha;
-    g.fillStyle = g.strokeStyle = INK[is];
+    g.fillStyle = g.strokeStyle = is === 'stopped' || is === 'bar' ? C.ink2 : INK[is];
     g.lineJoin = 'round';
     g.beginPath();
     if (is === 'asks') {
@@ -711,6 +843,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     g.lineWidth = r * (is === 'failed' ? 0.44 : is === 'over' ? 0.36 : 0.3);
     if (is === 'failed') for (const d of [1, -1]) way([[-0.72, -0.72 * d], [0.72, 0.72 * d]]);
+    else if (is === 'stopped') way([[-0.75, 0], [0.75, 0]]);
+    else if (is === 'bar') way([[0, -0.85], [0, 0.85]]);
     else if (is === 'over') way([[-0.85, 0.08], [-0.22, 0.7], [0.95, -0.72]]);
     else g.arc(x, y, r * 0.66, 0, 7);
     g.stroke();
@@ -782,7 +916,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function pieces({ rows, lanes, quiet, more: rest, over: hides }: Afar): void {
     const presses = isAfar(m);
     const press = (id: string, x0: number, y0: number, x1: number, y1: number) => m.hits.push([id, (x0 - m.tx) / k, (y0 - m.ty) / k, (x1 - x0) / k, (y1 - y0) / k]);
-    const cards = (p: Piece) => p.chats.forEach((c) => m.hits.push([p.id, c.x - H, c.y - c.h! / 2, 2 * H, c.h!]));
+    const cards = (p: Piece) => {
+      p.chats.forEach((c) => m.hits.push([p.id, c.x - H, c.y - c.h! / 2, 2 * H, c.h!]));
+      for (const t of p.jobs) {
+        const [x0, y0, x1, y1] = groundOf(m, t);
+        m.hits.push([t.id, x0 - 6, y0, x1 - x0 + 16, y1 - y0]);
+      }
+    };
     // What lies above wins: the lanes, on them the lines of the talks (he points at one and reads it), the cards, and the words of all rows.
     // Under the words that lie over the small map nothing can be pressed.
     if (presses) {
@@ -793,6 +933,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const until = hides ? (hides.x0 - m.tx) / k : Infinity;
       m.hits = m.hits.flatMap(([id, x, y, w, h]) => (x < until ? [[id, x, y, Math.min(w, until - x), h] as (typeof m.hits)[number]] : []));
       for (const { p, lane: l } of rows) press(p.id, l.at(-1)!.x0, l.at(-1)!.y0, l.at(-1)!.x1, l.at(-1)!.y1);
+      for (const { x, right, jobs } of rows) for (const j of jobs) press(j.t.id, x + LETTERS - 10, j.y, right + 6, j.y + j.high);
     }
     g.textAlign = 'left';
     const say = (s: string, x: number, y: number, size: number, weight: number, colour: string) => {
@@ -802,7 +943,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.fillText(s, px(x), px(y));
     };
     if (rest) say(rest.text, rest.x, rest.y, 13, 400, C.ink3);
-    for (const { p, x, y, words: all } of rows) {
+    for (const { p, x, y, right, words: all, jobs } of rows) {
       if (!lanes && p.id === m.hov)
         for (const c of p.chats) {
           box(c.x - H, c.y - c.h! / 2, 2 * H, c.h!, one(m, 'card-r'));
@@ -813,8 +954,25 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         }
       shape(p.sign, x + 6.5, y + all[0]!.y - all[0]!.size * 0.35, 6.5, shows);
       for (const w of all) say(w.s, x + LETTERS + w.x, y + w.y, w.size, w.weight, w.ink === 'state' ? INK[p.is] : C[w.ink]);
+      for (const { t, is, y, high, words: all } of jobs) {
+        const at = x + LETTERS;
+        if (isOn(t.id)) {
+          g.globalAlpha = shows;
+          g.fillStyle = C.card;
+          g.beginPath();
+          g.roundRect(at - 10, y + 1, right + 16 - at, high - 2, 8);
+          g.fill();
+        }
+        const stands = JOB_IS[is];
+        shape(is === 'silent' ? 'stopped' : stands, at + INTO + 5.5 - LETTERS, y + all[0]!.y - 5, 5.5, shows);
+        for (const w of all) {
+          if (w.branch) branchSign(at + w.x - 13, y + w.y - 4.5, 0.95, C.ink3, shows);
+          say(w.s, at + w.x, y + w.y, w.size, w.weight, w.ink === 'state' ? INK[stands] : C[w.ink]);
+        }
+      }
     }
   }
+  const JOB_IS: Record<Way, Stands> = { asks: 'asks', works: 'works', failed: 'failed', silent: 'rests', finished: 'over', merged: 'over', unknown: 'still' };
 
   // What came out, under the one it came back to. One chat alone shows what it said before instead.
   function cameOut(c: Chat): void {
@@ -926,8 +1084,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const list = foldedWords(m, c);
     list.forEach((s, i) => {
       const colour = s.endsWith('failed') ? C.failed : s.endsWith('finished') ? C.ink3 : C.ink2;
-      const lines = c.kids.length ? c.foldH + 20 : 5 - (list.length - 1) * 9;
-      const [x, y] = [c.x + H + (c.kids.length ? 34 : c.foldW + 14), c.y + lines + i * 18 * Z];
+      const lines = ahead(c) ? c.foldH + 20 : 5 - (list.length - 1) * 9;
+      const [x, y] = [c.x + H + (ahead(c) ? 34 : c.foldW + 14), c.y + lines + i * 18 * Z];
       if (alpha > 0.5) clear(x, y - 12, width(m, s, small), 16); // a talk between others may come by
       text(s, x, y, small, 400, colour, 'left', alpha * lit(c.id));
     });
@@ -1071,13 +1229,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     for (const q of c.groups) {
       const l = q.list.filter((a) => a.app > 0.05);
-      const a = q.up ? (l.filter((x) => x.half === 'up').at(-1) ?? (c.kids.length ? undefined : l[0])) : l[0]; // words stand on the line to those it leads
+      const a = q.up ? (l.filter((x) => x.half === 'up').at(-1) ?? (ahead(c) ? undefined : l[0])) : l[0]; // words stand on the line to those it leads
       if (!a) continue;
       const [x, y] = [a.x + 14, over(a) - (q.up ? 18 : 26)];
       const alpha = near * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
       text(q.name, x, y, words, 600, C.ink, 'left', alpha);
       const x1 = x + width(m, q.name, words, 600) + 12;
-      const room = (c.kids.length ? Math.min(...c.kids.map((o) => o.x)) - H - wide(m, 'fork') : c.x + c.ext.R + 60) - x1 - 14;
+      const room = (ahead(c) ? Math.min(...c.kids.map((o) => o.x), ...c.jobs.map((t) => t.x)) - H - wide(m, 'fork') : c.x + c.ext.R + 60) - x1 - 14;
       text(counts(l, room), x1, y, small, 400, C.ink3, 'left', alpha);
     }
   }
@@ -1203,6 +1361,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const orderSpot = orderAt.get(m.hov ?? '');
     const his = order && orderOf(m, order.c);
     if (his && orderSpot && !dragged) return tipOf(`You to ${short(order.c)}`, his.text, when(m, his.at), orderSpot);
+    const job = dragged ? undefined : trackAt(m, m.hov);
+    if (job?.now && near >= 0.5 && job.inside > 0.5) {
+      const [name, says, branch] = [nameOf(job), doesOf(job), job.now.branch ?? ''];
+      const st = wordOf(m, job);
+      // Only when something of it is cut on the map.
+      const cut = width(m, name, 16, 600) > 2 * H - 20 - width(m, st, small, 600) || width(m, says, words) > 2 * H - 6 || width(m, branch, small) > 2 * H - 22 - width(m, job.now.pull?.text ?? '', small);
+      if (cut) return tipOf(name, says, [st, branch].filter(Boolean).join(' · '), [job.x + H, job.y]);
+    }
     const a = m.hov ? m.byId.get(m.hov) : undefined;
     if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
     const result = a.now.result ? clean(a.now.result) : '';
@@ -1264,6 +1430,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
     if (!hand) trips();
     names(of(m.bunches, (b) => [BUNCH + b.id]));
+    for (const t of of(m.jobs, (t) => [t.lead.id])) track(t);
     for (const c of chats) {
       gone = c.inside < 0.5;
       card(c);

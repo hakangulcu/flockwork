@@ -13,10 +13,11 @@ import { MIN, clamp, ease, isLive, one, type Chat, type Look, type Model } from 
 import { half } from './paths';
 import { countsOf } from './questions';
 import { clean, grown, widthAt, wrapAt } from './text';
+import { allOf, atWorkIn, doesOf, failedIn, groundOf, leadsLine, nameOf, readerOf, wayOf, wordOf, type Track, type Way } from './tracks';
 import { askers, failedOnes, lasted, plural, wantHim, when } from './world';
 
 export type Stands = 'asks' | 'failed' | 'works' | 'still' | 'ended' | 'over' | 'rests'; // still: silent, or its limit is used up; ended: with a question to him; over: finished or merged
-interface Bit { s: string; bad?: boolean } // bad: something failed
+interface Bit { s: string; bad?: boolean; joined?: boolean } // bad: something failed. joined: a comma stands before it, and no point
 export interface Piece {
   id: string; // piece:<task>, or piece:<chat>
   first: Chat; // it leads the others
@@ -34,6 +35,8 @@ export interface Piece {
   state: string;
   goes: Bit[]; // what goes on: what it asks, why it failed, its step, or at rest how far it came
   then: string; // the next step of its plan
+  jobs: Track[]; // of agents, from top to bottom: each has a row of its own below that of the piece
+  leads: Bit[]; // how many jobs these are, and how they stand
   who: Bit[]; // who works on it, and what of its pull request goes on did not say
   came: { at: string; text: string }[]; // the last two things that came of it, the newest first
 }
@@ -134,7 +137,8 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const task = m.tasks.get(taskOf(m, first) ?? '') ?? null;
   const its = (...k: Chat['t']['st']['k'][]) => chats.filter((c) => k.includes(c.t.st.k));
   const [failed, works, still, over, ended] = [its('failed'), its('works'), its('limit', 'silent'), chats.filter(isOver), chats.filter((c) => question(m, c))];
-  const isWork = !!works[0] || whole.some((c) => isShort(c.now) && c.works);
+  const jobs = whole.some((c) => c.jobs.length) ? whole.flatMap((c) => c.jobs).sort((a, b) => a.y - b.y) : [];
+  const isWork = !!works[0] || whole.some((c) => (isShort(c.now) && c.works) || atWorkIn(m, c));
   const is: Stands = asks[0] ? 'asks' : failed[0] ? 'failed' : isWork ? 'works' : still[0] ? 'still' : task?.merged ? 'over' : ended[0] ? 'ended' : isOver(first) ? 'over' : 'rests';
   const by = (c: Chat, s: string) => (s ? `${c !== first ? `${c.role}: ` : ''}${clean(s.slice(0, MOST_SAID))}` : '');
   const one1 = asks[0] ?? failed[0] ?? still[0] ?? first;
@@ -166,9 +170,10 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const forChats = !!helps(m, first);
   const marks = whole.flatMap((c) => c.agents.filter((a) => a.app > 0.5 && (isLive(a) || c.open > 0.5)).map((a) => a.gx));
   return {
-    id, first, chats: whole, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is, state, failed: broken + lost > 0 || whole.some((c) => c.asked?.some((q) => q.is === 'failed')),
-    x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8)),
-    y0: Math.min(...whole.map((c) => c.y - c.U)), y1: Math.max(...whole.map((c) => c.y + c.D)),
+    id, first, chats: whole, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is, state, failed: broken + lost > 0 || whole.some((c) => failedIn(c) > 0) || whole.some((c) => c.asked?.some((q) => q.is === 'failed')),
+    jobs, leads: leadsLine(m, whole.flatMap(allOf)),
+    x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8), ...jobs.map((t) => t.x + H)),
+    y0: Math.min(...whole.map((c) => c.y - c.U), ...jobs.map((t) => groundOf(m, t)[1])), y1: Math.max(...whole.map((c) => c.y + c.D), ...jobs.map((t) => groundOf(m, t)[3])),
     name: task?.name ?? first.name,
     goes: says ? [{ s: says }] : rests ? far : [],
     then: next ? `Then: ${next}` : '',
@@ -211,25 +216,27 @@ export function stepOf(m: Model, key: string, v: number, off: number, on: number
 
 /* ---------- the words of one row, in px from its first letter's left and from its upper edge ---------- */
 
-export interface Word { s: string; x: number; y: number; size: number; weight: number; ink: 'ink' | 'ink1' | 'ink2' | 'ink3' | 'failed' | 'state' }
+export interface Word { s: string; x: number; y: number; size: number; weight: number; ink: 'ink' | 'ink1' | 'ink2' | 'ink3' | 'failed' | 'state'; branch?: true } // branch: its sign stands before it
 interface Columns { wide: number; two: boolean; left: number; state: number; time: number; behind: number } // wide: all of it; left: the first part; state, behind: where the state begins, and what stands behind that
 const [FIRST, LOW, LINE, BETWEEN] = [28, 14, 26, 48]; // px: the first baseline, below the last one, a row of one line, between the two parts
 const TWO = 1000; // px: from here on a row has two parts
-type Level = 0 | 1 | 2 | 3; // 1: each sentence in one line, without the next step, and of who works on it only what failed; 2: one line; 3: no words
+// 0.3: the rows of jobs at rest go; 0.6: each job has one line; 1: each sentence in one line, without the next step, and of who works on it only what failed; 2: one line, and of its jobs only who asks or failed; 2.5: also these go; 3: no words
+type Level = 0 | 0.3 | 0.6 | 1 | 2 | 2.5 | 3;
 
 // Words that are joined by a point, in so many lines at most. One that has no room at all is cut.
 function flow(m: Model, bits: readonly Bit[], x: number, y: number, room: number, size: number, most: number, high: number, ink: Word['ink']): { words: Word[]; lines: number } {
   const words: Word[] = [];
-  const dot = widthAt(m, ' · ', size);
+  const point = widthAt(m, ' · ', size);
   let [at, line] = [0, 0];
-  for (const { s, bad } of bits) {
+  for (const { s, bad, joined } of bits) {
+    const dot = joined ? widthAt(m, ', ', size) : point;
     const long = widthAt(m, s, size, bad ? 500 : 400);
     const beside = at > 0 && at + dot + long <= room;
     if (at > 0 && !beside) {
       if (line + 1 >= most) break;
       [at, line] = [0, line + 1];
     }
-    if (beside) words.push({ s: '·', x: x + at + widthAt(m, ' ', size), y: y + line * high, size, weight: 400, ink });
+    if (beside) words.push({ s: joined ? ',' : '·', x: x + at + (joined ? 0 : widthAt(m, ' ', size)), y: y + line * high, size, weight: 400, ink });
     if (beside) at += dot;
     const all = long <= room ? [s] : wrapAt(m, s, size, bad ? 500 : 400, room, most - line);
     all.forEach((t, i) => words.push({ s: t, x: x + at, y: y + (line + i) * high, size, weight: bad ? 500 : 400, ink: bad ? 'failed' : ink }));
@@ -238,8 +245,53 @@ function flow(m: Model, bits: readonly Bit[], x: number, y: number, room: number
   }
   return { words, lines: words.length ? line + 1 : 0 };
 }
-function wordsOf(m: Model, p: Piece, level: Level, c: Columns): { words: Word[]; high: number } {
-  if (level === 3) return { words: [], high: 0 };
+export interface JobRow { t: Track; is: Way; y: number; high: number; words: Word[] } // y: of the window
+interface Said { words: Word[]; high: number; jobs: JobRow[] } // high: with the rows of its jobs
+export const INTO = 20; // px: so much farther right than its lead a job stands
+const SPARE = 8; // px: between the row of the lead and the first job, and as much below the last one
+const ends = (t: Track): boolean => !t.now || !['asks', 'works', 'failed'].includes(t.now.is);
+const calls = (t: Track): boolean => t.now?.is === 'asks' || t.now?.is === 'failed';
+const stateIn = (m: Model, t: Track): string => {
+  const [says, ms] = [wordOf(m, t), m.now - time(t.now?.at)];
+  return wayOf(m, t) === 'asks' && ms >= MIN && ms < Infinity ? `${says}, ${lasted(ms)}` : says;
+};
+// One job: its name and state in the columns of the pieces, below it what it does or what came of it; at the right its branch, its pull
+// request and who works on it.
+function jobRow(m: Model, t: Track, one1: boolean, c: Columns): JobRow {
+  const [is, goes] = [wayOf(m, t), { s: doesOf(t) }];
+  if (!t.now) return { t, is, y: 0, high: LINE, words: flow(m, [{ s: nameOf(t) }, goes].filter((b) => b.s), INTO, 18, c.wide - INTO, 14, 1, 22, 'ink2').words };
+  const y = one1 ? 18 : 24;
+  const [name] = wrapAt(m, nameOf(t), 15, 600, Math.max(30, c.state - INTO - 18), 1);
+  const words: Word[] = [{ s: name!, x: INTO, y, size: 15, weight: 600, ink: 'ink' }, { s: stateIn(m, t), x: c.state, y, size: 14, weight: 600, ink: 'state' }];
+  const ink = ends(t) ? 'ink2' : 'ink1';
+  if (one1) {
+    if (goes.s && c.wide - c.behind >= 120) words.push(...flow(m, [goes], c.behind, y, c.wide - c.behind, 14, 1, 22, ink).words);
+    return { t, is, y: 0, high: LINE, words };
+  }
+  const n = m.offline ? 0 : t.now.atWork;
+  const [pull, agents, branch] = [t.now.pull?.text ?? '', n ? `${plural(n, 'agent')} at work` : '', t.now.branch ?? ''];
+  const some = (...all: string[]): Bit[] => all.filter(Boolean).map((s) => ({ s }));
+  const room = (c.two ? c.left : c.wide) - INTO;
+  if (goes.s) words.push(...flow(m, [goes], INTO, y + 22, room, 14, 1, 22, ink).words);
+  if (!c.two) {
+    words.push(...flow(m, some(pull, agents, branch), INTO, y + 42, room, 13, 1, 20, 'ink3').words);
+    return { t, is, y: 0, high: y + 42 + 10, words };
+  }
+  const x = c.left + BETWEEN + c.time;
+  if (branch) words.push({ s: wrapAt(m, branch, 13, 400, c.wide - x - 17, 1)[0]!, x: x + 17, y, size: 13, weight: 400, ink: 'ink2', branch: true });
+  const open = t.now.job.pull?.state === 'open';
+  words.push(...flow(m, some(pull, agents), x, branch ? y + 22 : y, c.wide - x, 13, 1, 20, 'ink3').words.map((w) => (open && w.s === pull ? { ...w, ink: 'ink1' as const } : w)));
+  return { t, is, y: 0, high: y + 22 + 12, words };
+}
+function wordsOf(m: Model, p: Piece, level: Level, c: Columns): Said {
+  if (level === 3) return { words: [], high: 0, jobs: [] };
+  if (!p.jobs.length) return { ...pieceWords(m, p, level === 2.5 ? 2 : level < 1 ? 0 : (level as 1 | 2), c), jobs: [] };
+  const jobs = p.jobs.filter((t) => (level === 0 ? true : level <= 1 ? !ends(t) : level === 2 && calls(t))).map((t) => jobRow(m, t, level >= 0.6, c));
+  const own = pieceWords(m, p, level < 1 ? 0 : level === 1 ? 1 : 2, c);
+  return { words: own.words, high: own.high + jobs.reduce((a, j) => a + j.high, 0) + (jobs.length ? 2 * SPARE : 0), jobs };
+}
+// Its own words. A lead in one line says only what its jobs do.
+function pieceWords(m: Model, p: Piece, level: 0 | 1 | 2, c: Columns): { words: Word[]; high: number } {
   const one1 = level === 2;
   const y = one1 ? 18 : FIRST;
   const [name] = wrapAt(m, p.name, one1 ? 15 : 18, 600, Math.max(30, c.state - 18), 1);
@@ -250,7 +302,7 @@ function wordsOf(m: Model, p: Piece, level: Level, c: Columns): { words: Word[];
     const bad = flow(m, p.who.filter((b) => b.bad), c.behind, y, c.wide - c.behind, 14, 1, 22, goes).words;
     words.push(...bad);
     const x = bad.length ? Math.max(...bad.map((w) => w.x + widthAt(m, w.s, 14, w.weight))) + 16 : c.behind;
-    if (c.wide - x >= 120) words.push(...flow(m, p.goes.length ? p.goes : newest ? [{ s: newest.text }] : [], x, y, c.wide - x, 14, 1, 22, goes).words);
+    if (c.wide - x >= 120) words.push(...flow(m, p.leads.length ? p.leads : p.goes.length ? p.goes : newest ? [{ s: newest.text }] : [], x, y, c.wide - x, 14, 1, 22, goes).words);
     return { words, high: LINE };
   }
   const [lines, right] = [level ? 1 : 2, c.two ? p.came : []];
@@ -269,7 +321,7 @@ function wordsOf(m: Model, p: Piece, level: Level, c: Columns): { words: Word[];
     if (at) words.push({ s: at, x: 0, y: low + 22, size: 13, weight: 400, ink: 'ink3' });
     add([{ s: newest.text }], 14, goes, lines, at ? widthAt(m, at, 13) + 12 : 0);
   }
-  const who = level ? p.who.filter((b) => b.bad) : p.who;
+  const who = [...p.leads, ...(level ? p.who.filter((b) => b.bad) : p.who)];
   if (who.length) add(who, 13, 'ink3', level ? 1 : 2);
   let down = y;
   right.forEach((q, i) => {
@@ -285,9 +337,11 @@ function wordsOf(m: Model, p: Piece, level: Level, c: Columns): { words: Word[];
 // The columns are the same in all rows. wide: from the first letter to the end.
 function columnsOf(m: Model, all: readonly Piece[], wide: number): Columns {
   const most = (of: (p: Piece) => number) => Math.max(0, ...all.map(of));
-  const [name, state] = [most((p) => widthAt(m, p.name, 18, 600)), most((p) => widthAt(m, p.state, 14, 600))];
+  const jobs = all.flatMap((p) => p.jobs.filter((t) => t.now));
+  const name = Math.max(most((p) => widthAt(m, p.name, 18, 600)), ...jobs.map((t) => INTO + widthAt(m, nameOf(t), 15, 600)));
+  const state = Math.max(most((p) => widthAt(m, p.state, 14, 600)), ...jobs.map((t) => widthAt(m, stateIn(m, t), 14, 600)));
   const two = wide >= TWO;
-  const who = most((p) => p.who.reduce((w, b) => w + widthAt(m, b.s, 13, b.bad ? 500 : 400) + widthAt(m, ' · ', 13), 0));
+  const who = most((p) => [...p.leads, ...p.who].reduce((w, b) => w + widthAt(m, b.s, 13, b.bad ? 500 : 400) + widthAt(m, ' · ', 13), 0));
   const left = two ? clamp(Math.max(name + 22 + state, who), Math.min(480, 0.45 * wide), 0.45 * wide) : wide;
   const at = Math.max(60, Math.min(name + 22, left - state));
   return { wide, two, left, state: at, behind: at + state + 26, time: most((p) => Math.max(0, ...p.came.map((q) => widthAt(m, q.at, 13)))) + 12 };
@@ -306,6 +360,7 @@ export interface Row {
   right: number;
   y: number; // where its words begin: they stand in the middle of its height
   words: Word[];
+  jobs: JobRow[];
 }
 export const LETTERS = 22;
 export interface Afar {
@@ -355,40 +410,70 @@ export function rowsAt(m: Model, [k, tx, ty]: Look, step: Step = (key, v, off, o
   const [quiet, own] = [every.filter((p) => !says.get(p)!.high), every.filter((p) => says.get(p)!.high)];
 
   const parts: Part[] = every.map((p) => {
-    const boxes = p.chats.flatMap(boxesOf);
+    const boxes = [...p.chats.flatMap(boxesOf), ...p.jobs.map((t): Box => [X(t.x - H), Y(t.y - 34 * m.Z), X(t.x + H), Y(t.y + (2 * H * k < CARD[0] ? 34 : 58) * m.Z)])];
     const has = !quiet.includes(p);
     return { p: has ? p : null, boxes, x0: Math.min(...boxes.map((b) => b[0])) - (has ? PAD : 0), x1: has ? Infinity : Math.max(...boxes.map((b) => b[2])), y: Y(p.first.y) };
   });
   const lanes = lanesOf(parts, from, gap);
-  const spots = apart(own.map((p) => {
+  const wants = own.map((p) => {
     const l = lanes?.get(p)?.at(-1);
-    return { p, y0: l?.y0 ?? Y(p.y0), y1: l?.y1 ?? Math.min(Y(p.y1), Y(p.y0) + 84) };
-  }), (p) => says.get(p)!.high, gap, low - high - (quiet.length ? LINE : 0), high);
+    const [y0, y1] = [l?.y0 ?? Y(p.y0), l?.y1 ?? Math.min(Y(p.y1), Y(p.y0) + 84)];
+    const { jobs, high } = says.get(p)!;
+    const [first, end] = [jobs[0], jobs.at(-1)];
+    if (!first || !end) return { p, y0, y1 };
+    // The row of a job stands at the height of its line, and that of its lead above all of them.
+    return { p, y0: Math.min(y0, Y(first.t.y) - first.high / 2 - leadHigh(jobs, high)), y1: Math.max(y1, Y(end.t.y) + end.high / 2 + SPARE) };
+  });
+  // For that the lanes beside it give the height away that their own words do not need.
+  if (own.some((p) => says.get(p)!.jobs.length)) {
+    wants.sort((a, b) => a.y0 + a.y1 - b.y0 - b.y1);
+    wants.forEach((w, i) => {
+      if (!says.get(w.p)!.jobs.length) return;
+      const [up, dn] = [wants[i - 1], wants[i + 1]];
+      if (up) up.y1 = Math.max(up.y0 + says.get(up.p)!.high, Math.min(up.y1, w.y0 - gap));
+      if (dn) dn.y0 = Math.min(dn.y1 - says.get(dn.p)!.high, Math.max(dn.y0, w.y1 + gap));
+    });
+  }
+  const spots = apart(wants, (p) => says.get(p)!.high, gap, low - high - (quiet.length ? LINE : 0), high);
   const rows = spots.map(({ p, y0, y1 }): Row => {
     const lane = lanes?.get(p) ?? [];
     const near = lane.at(-1);
     if (near && Math.abs(near.y0 - y0) < 4) near.y0 = y0; // no step for a hair's breadth
     if (near && Math.abs(near.y1 - y1) < 4) near.y1 = y1;
-    const { words, high } = says.get(p)!;
-    return { p, lane: [...lane, { x0: lanes ? from : x - 12, x1: right + PAD, y0, y1 }], y0, y1, x, right, y: (y0 + y1 - high) / 2, words };
+    const { words, high, jobs: all } = says.get(p)!;
+    const jobs = placed(all, y0 + leadHigh(all, high), y1 - SPARE, (t) => Y(t.y));
+    return { p, lane: [...lane, { x0: lanes ? from : x - 12, x1: right + PAD, y0, y1 }], y0, y1, x, right, y: jobs[0] ? Math.max(y0, jobs[0].y - leadHigh(all, high)) : (y0 + y1 - high) / 2, words, jobs };
   });
   const ys = [...parts.flatMap((p) => p.boxes.flatMap((b) => [b[1], b[3]])), ...spots.flatMap((q) => [q.y0, q.y1])];
   const n = moreOf(quiet);
   return { there, rows, quiet, more: n ? { text: n, x: x + LETTERS, y: Math.max(...spots.map((q) => q.y1)) + gap + 17 } : null, over: from < end - GAP / 2 ? { x0: from, x1: right + PAD, y0: Math.min(...ys) - 12, y1: Math.max(...ys) + 12 } : null, lanes: !!lanes };
 }
 
-// More words than there is room for go in three steps (Level), each time first of those at rest, then of who is silent, at work, failed;
+// How high the words of the lead are, down to the first job.
+const leadHigh = (jobs: readonly JobRow[], high: number): number => high - SPARE - jobs.reduce((a, j) => a + j.high, 0);
+// Each as near to the height of its line as it can be, one below the other, between top and end.
+function placed(all: readonly JobRow[], top: number, end: number, at: (t: Track) => number): JobRow[] {
+  const out = all.map((j) => ({ ...j, y: at(j.t) - j.high / 2 }));
+  let y = top;
+  for (const j of out) y = (j.y = Math.max(j.y, y)) + j.high;
+  y = end;
+  for (const j of [...out].reverse()) y = j.y = Math.min(j.y, y - j.high);
+  return out;
+}
+
+// More words than there is room for go in steps (Level), each time first of those at rest, then of who is silent, at work, failed;
 // who asks him loses them last, and in each the oldest first. One row always stays.
 const RANK: readonly Stands[] = ['asks', 'failed', 'works', 'still', 'ended', 'over', 'rests'];
 const rankOf = (p: Piece): number => Math.min(p.failed ? 1 : 4, [0, 1, 2, 3, 3, 4, 4][RANK.indexOf(p.is)]!);
-function fitted(m: Model, all: readonly Piece[], columns: Columns, gap: number, free: number): Map<Piece, { words: Word[]; high: number }> {
+function fitted(m: Model, all: readonly Piece[], columns: Columns, gap: number, free: number): Map<Piece, Said> {
   const out = new Map(all.map((p) => [p, wordsOf(m, p, 0, columns)]));
   let sum = [...out.values()].reduce((a, w) => a + w.high + gap, -gap);
   const newest = new Map(all.map((p) => [p, Math.max(...p.chats.map((c) => c.last))]));
   const order = [...all].sort((a, b) => rankOf(b) - rankOf(a) || newest.get(a)! - newest.get(b)!);
-  for (const level of [1, 2, 3] as const)
+  for (const level of [0.3, 0.6, 1, 2, 2.5, 3] as const)
     for (const [i, p] of (level === 3 ? order.slice(0, -1) : order).entries()) {
       if (sum + (level === 3 && i ? LINE : 0) <= free) return out; // the line that counts the others has room too
+      if ((level < 1 || level === 2.5) && !p.jobs.length) continue;
       const w = wordsOf(m, p, level, columns);
       sum += w.high - out.get(p)!.high - (level === 3 ? gap : 0);
       out.set(p, w);
@@ -499,6 +584,6 @@ function apart<T extends { p: Piece; y0: number; y1: number }>(all: readonly T[]
 
 // What a screen reader says of each, from top to bottom: the pieces stand there in the place of the chats.
 export function afarReader(m: Model): { id: string; name: string }[] {
-  const says = (p: Piece) => [p.name, p.state, p.goes.map((b) => b.s).join(', '), p.then, ...p.came.map((q) => q.text), p.who.map((b) => b.s).join(', ')].filter(Boolean).map((t) => t.replace(/[.]$/, '')).join('. ');
-  return piecesOf(m).sort((a, b) => a.y0 + a.y1 - b.y0 - b.y1).map((p) => ({ id: p.id, name: says(p) }));
+  const says = (p: Piece) => [p.name, p.state, p.goes.map((b) => b.s).join(', '), p.then, ...p.came.map((q) => q.text), [...p.leads, ...p.who].map((b) => b.s).join(', ')].filter(Boolean).map((t) => t.replace(/[.]$/, '')).join('. ');
+  return piecesOf(m).sort((a, b) => a.y0 + a.y1 - b.y0 - b.y1).flatMap((p) => [{ id: p.id, name: says(p) }, ...p.jobs.map((t) => ({ id: t.id, name: readerOf(m, t, p.name) }))]);
 }

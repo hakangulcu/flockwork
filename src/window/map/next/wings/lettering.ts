@@ -9,9 +9,10 @@ import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { isOnWay, orderOf, waysOf } from './heard';
-import { calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
-import { elsewhere, half, inLine, hisX, hisY, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
+import { ahead, calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
+import { elsewhere, half, inLine, hisX, hisY, jobCurves, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
+import { groundOf } from './tracks';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
 
 export interface Row {
@@ -157,6 +158,7 @@ function wiresOf(m: Model, known: Known, talks: readonly TalkLine[]): Map<string
   const out = new Map<string, Line>();
   const put = (id: string, way: readonly Curve[]) => out.set(id, lineOf(id, way, known.lines.get(id)));
   for (const c of m.chats) if ((c.parent || c.his) && !m.loud.has(c.id)) put(c.parent ? pair(c, c.parent) : `you|${c.id}`, leadCurves(m, c));
+  for (const t of m.jobs) put(t.id, jobCurves(m, t));
   for (const { id, way } of waysOf(m)) put(`heard ${id}`, way); // no words stand on a way
   for (const l of talks) if (l.t.now || l.hot || !l.lead) put(l.t.key, l.from ? headed(l.way, thick(m, { t: l.t, hot: false }), 1).line : l.way);
   return (known.lines = out);
@@ -183,9 +185,10 @@ function thingsOf(m: Model): Thing[] {
       if (winged(m, c, 'L')) for (const [y0, y1] of [[-c.wing.up, -40], [40, c.wing.dn]] as const) if (y0 < y1) put(-c.ext.L - 120, y0, -c.ext.L, y1);
       if (c.groups.length && winged(m, c, 'R')) put(c.ext.R, -c.wing.up, c.ext.R + 60, c.wing.dn);
     }
-    const folded = c.open < 0.98 && c.kids.length ? foldedWords(m, c) : [];
+    const folded = c.open < 0.98 && ahead(c) ? foldedWords(m, c) : [];
     if (folded.length) put(H + 34, c.foldH + 8, H + 34 + Math.max(...folded.map((s) => width(m, s, one(m, 'type-small')))), c.foldH + 24 + (folded.length - 1) * 18 * Z);
   }
+  for (const t of m.jobs) out.push({ id: t.id, box: groundOf(m, t) });
   for (const { frame: f, chats } of m.bunches) {
     const x = Math.min(...chats.map((c) => c.x - H));
     out.push({ id: '', box: [x, f.y, x + 2 * H, f.y + m.head] });
@@ -433,7 +436,7 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
     if (msg !== last) return;
     if (fits) yield* steps(`${last.at}|${who}`, COUNT, long, py - 28 * Z - more, py - 11 * Z, head('ink3', 400));
     // A number names nobody: only on the line to one chat.
-    if (p.kids.length === 1) yield* steps(String(last.at), NUMBER, small(m, count), py - 28 * Z, py - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
+    if (ahead(p) === 1) yield* steps(String(last.at), NUMBER, small(m, count), py - 28 * Z, py - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
   }
   const [up, dn] = winged(m, p, 'R') ? [last, null] : [lastOf(t, p), lastOf(t, c)];
   // The newest chooses first. Alone the older one would read as the last word.
@@ -457,6 +460,7 @@ function numbers(m: Model): { cards: number[]; wings: number[]; lines: number[] 
     lines.push(lineY(c) - c.y);
     wings.push(c.ext.L, c.ext.R, c.bow.L, c.bow.R, c.wing.up, c.wing.dn);
   }
+  for (const t of m.jobs) cards.push(t.x, t.y, t.vis > 0.3 ? 100 : 0);
   for (const { frame } of m.bunches) cards.push(frame.x, frame.y);
   return { cards, wings, lines };
 }

@@ -5,6 +5,7 @@ import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
+import { DOWN, UP, groundOf, type Track } from './tracks';
 import { askers, plural, wantHim } from './world';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
@@ -38,15 +39,15 @@ export const closes = (m: Model): boolean => rests(m) && (isCut(m) || m.short); 
 export const rightOf = (m: Model): number => m.VW - m.side; // the side counts as outside
 // Whether the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
 const isUnder = (m: Model, x0: number): boolean => isCut(m) || x0 < m.top.right + 90;
-export const isTopped = (m: Model, c: Chat): boolean => isUnder(m, (c.x - half(m)) * m.k + m.tx);
+export const isTopped = (m: Model, c: { x: number }): boolean => isUnder(m, (c.x - half(m)) * m.k + m.tx);
 function isShort(m: Model): boolean {
   if (!rests(m) || isCut(m) || (m.auto && !m.side)) return false;
-  return m.chats.some((c) => {
-    if (c.vis < 0.5) return false;
-    const [x, y, H, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
+  const goesOut = (c: { x: number }, y0: number, y1: number) => {
+    const [x, H, top, end] = [c.x * m.k + m.tx, half(m) * m.k, y0 * m.k + m.ty, y1 * m.k + m.ty];
     if (x - H < -0.5 || x + H > rightOf(m) + 0.5) return true;
-    return !m.auto && (y + h > low(m) - SHUT + 0.5 || (y - h < m.top.bottom + OPENS - 0.5 && isTopped(m, c)));
-  });
+    return !m.auto && (end > low(m) - SHUT + 0.5 || (top < m.top.bottom + OPENS - 0.5 && isTopped(m, c)));
+  };
+  return m.chats.some((c) => c.vis >= 0.5 && goesOut(c, c.y - c.h! / 2, c.y + c.h! / 2)) || m.jobs.some((t) => t.vis >= 0.5 && goesOut(t, t.y - UP * m.Z, t.y + DOWN * m.Z));
 }
 const floor = (m: Model): number => (isLoose(m) ? low(m) - WORDS : Infinity);
 export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < rightOf(m) && y > (isUnder(m, x) ? m.top.bottom : 0) && y < (isLoose(m) ? low(m) - MIDDLE + FADE : m.VH); // a point, at least a little of it
@@ -63,19 +64,25 @@ interface Body {
   h: number;
 }
 // Beyond which edge it lies, more than half of it. On a map that is cut also when its name would not stand there, or sideways a word of it.
-function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number): Edge | null {
+// pad: px between its side and its words.
+function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number, pad = one(m, 'card-pad')): Edge | null {
   if (!isLoose(m)) return null;
   const [mid, X, H] = [y * m.k + m.ty, x * m.k + m.tx, half(m) * m.k];
   const top = mid - (h / 2) * m.k;
   if (mid > low(m) - MIDDLE || (closes(m) && top + last * m.k > low(m) - ENDS)) return 'below';
   const head = (closes(m) ? isUnder(m, X - H) : isCut(m) || X - H < m.top.right + 16) ? m.top.bottom : -HIGHEST;
   if (mid < head + HIGHEST || (closes(m) && top + first * m.k < head + BEGINS)) return 'above';
-  const over = closes(m) ? (one(m, 'card-pad') - 4) * m.k - H : 0;
+  const over = closes(m) ? (pad - 4) * m.k - H : 0;
   return X + over < 0 ? 'left' : X - over > rightOf(m) ? 'right' : null;
 }
 // first, last: how far below its upper edge its name begins, and the last line of it stands, as paint.ts draws them.
 export function edgeOf(m: Model, c: Chat): Edge | null {
   return beyondEdge(m, { x: c.x, y: c.y, h: c.h ?? 0 }, 39 + 10 * m.Z, 39 + 24 * m.Z * Math.max(1, c.t?.name.length ?? 1));
+}
+// A job stands there whole, or it is counted.
+export function trackEdge(m: Model, t: Track): Edge | null {
+  const [, y0, , y1] = groundOf(m, t);
+  return beyondEdge(m, { x: t.x, y: (y0 + y1) / 2, h: y1 - y0 }, 12 * m.Z, (UP + (t.now ? 48 : 25)) * m.Z, 10);
 }
 const farEdge = (m: Model, f: Far): Edge | null => (closes(m) ? edgeOf(m, f.here) : null) ?? beyondEdge(m, { x: f.here.x, y: farY(f), h: f.h }, (BEGINS - OPENS) / m.k, 47 * m.Z); // with its chat, and all of it or nothing
 export const farOut = (m: Model, f: Far): boolean => closes(m) && farEdge(m, f) !== null;
@@ -90,6 +97,7 @@ export function ends(m: Model): void {
     if (!at || (was && Math.abs(at[0] - was[0]) * 900 + Math.hypot(at[1] - was[1], at[2] - was[2]) < STANDS * m.dt)) m.brings.delete(id);
     else m.brings.set(id, at);
   }
+  for (const t of m.jobs) ease(m, t, 'inside', closes(m) && trackEdge(m, t) ? 0 : 1, 13);
   for (const c of m.chats) {
     const out = closes(m) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
@@ -156,6 +164,7 @@ export interface Outside {
   n: number;
   asks: number;
   cut?: true | undefined;
+  jobs?: number; // of agents, beside these chats
 }
 // The chats that lie outside the window, in one word for each direction. asks: how many of them wait for him;
 // cut: one of these was cut off, and asks nothing.
@@ -165,9 +174,14 @@ export function outside(m: Model): Outside[] {
   const far = m.far.filter((f) => !m.heard || m.heard.chats.has(f.id)).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
   const all = [...m.chats.filter((c) => c.vis > 0.5 && (!m.heard || m.heard.chats.has(c.id))).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
-  return [...out].filter(([, n]) => n).map(([edge, n]) => {
+  const jobs = new Map<Edge, number>();
+  for (const t of m.heard ? [] : m.jobs) {
+    const edge = t.vis > 0.5 ? trackEdge(m, t) : null;
+    if (edge) jobs.set(edge, (jobs.get(edge) ?? 0) + (t.now ? 1 : t.rest.length));
+  }
+  return [...out].filter(([edge, n]) => n || jobs.has(edge)).map(([edge, n]) => {
     const asks = askingAt(m, edge);
-    return { edge, n, asks: asks.length, cut: asks.some((c) => c.cut) || undefined };
+    return { edge, n, asks: asks.length, cut: asks.some((c) => c.cut) || undefined, ...(jobs.has(edge) ? { jobs: jobs.get(edge)! } : {}) };
   });
 }
 // Where he pressed one of these words, and when. The words move when one of them goes, so another one comes under the pointer: a press at
@@ -184,13 +198,13 @@ export const sameWay = (was: Pressed | null, now: Omit<Pressed, 'edge'>): Edge |
 // the tools have to stay in two rows: no "chats", and when somebody asks in more than one direction, there only who asks.
 export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boolean): { edge: Edge; words: string; yellow: string; whole: string }[] {
   const several = all.filter((o) => o.asks).length > 1;
-  return all.map(({ edge, n, asks, cut }) => {
+  return all.map(({ edge, n, asks, cut, jobs = 0 }) => {
     const where = edge === 'left' || edge === 'right' ? `to the ${edge}` : edge;
-    const [count, yellow] = [isHeard ? `${n} of them` : plural(n, 'chat'), asks ? `${asks} ${wantHim(asks, !!cut)}` : ''];
+    const [count, yellow] = [isHeard ? `${n} of them` : [n || !jobs ? plural(n, 'chat') : '', jobs ? plural(jobs, 'job') : ''].filter(Boolean).join(' and '), asks ? `${asks} ${wantHim(asks, !!cut)}` : ''];
     const comma = yellow && ', ';
     const whole = `${count} ${where}${comma}${yellow}`;
     if (isNarrow && several && asks) return { edge, words: '', yellow: `${yellow} ${where}`, whole };
-    return { edge, words: `${isNarrow && !isHeard ? n : count} ${where}${comma}`, yellow, whole };
+    return { edge, words: `${isNarrow && !isHeard ? n + jobs : count} ${where}${comma}`, yellow, whole };
   });
 }
 // Whether no card at all is in sight when he looks at it so, with everybody at his place.
@@ -200,8 +214,9 @@ export function isBare(m: Model, [k, tx, ty]: Look): boolean {
   then.short = isShort(then);
   return chats.length > 0 && chats.every((c) => edgeOf(then, c) !== null);
 }
-// Which chats these are, as they stand on the map.
+// Which chats and jobs these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
+  ...m.jobs.filter((t) => !m.heard && trackEdge(m, t) === edge).map((t) => groundOf(m, t)).map(([x0, y0, x1, y1]) => ({ x0, y0, x1, y1 })),
   ...m.chats.filter((c) => edgeOf(m, c) === edge && (!m.heard || m.heard.chats.has(c.id))).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
   ...m.far.filter((f) => farEdge(m, f) === edge && (!m.heard || m.heard.chats.has(f.id))).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
 ];
@@ -240,7 +255,7 @@ export function seat(m: Model): Seat | null {
   const at = LAST + R;
   const own: Seat = { x: m.him.x, y: m.him.y, on: null };
   const [X, Y] = [(v: number) => v * m.k + m.tx, (v: number) => v * m.k + m.ty];
-  const cards = m.chats.filter((c) => c.inside > 0.5 && c.vis > 0.3).map((c) => closed(m, c));
+  const cards = [...m.chats.filter((c) => c.inside > 0.5 && c.vis > 0.3).map((c) => closed(m, c)), ...m.jobs.filter((t) => t.inside > 0.5 && t.vis > 0.3).map((t) => groundOf(m, t))];
   const [hi, lo] = [m.top.bottom + BAND + R, low(m) - WORDS - R];
   const free = (y: number, x = at) => y >= hi && y <= lo && !cards.some(([x0, y0, x1, y1]) => X(x0) < x + R + 10 && X(x1) > x - at && Y(y0) < y + R + 4 && Y(y1) > y - R - 4);
   if (X(own.x) >= at - 0.5 || !m.roots.length) {
