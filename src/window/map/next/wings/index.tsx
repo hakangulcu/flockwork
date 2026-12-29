@@ -32,6 +32,7 @@ import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
 import type { Verdict } from '../../../../shared/verdict';
+import { dealAgain } from './groups';
 import { PIECE } from './pieces';
 import { toggle } from './questions';
 import { recountRows } from './rows';
@@ -65,7 +66,7 @@ export interface WingsProps {
   arranged?: Arranged; // where he put chats, and his groups
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
-  tools?: ReactNode; // more words among the tools at the foot
+  tools?(old: boolean): ReactNode; // more words among the tools at the foot. old: somebody came or went since the columns were dealt
   more?: ReactNode; // more words under the head
   under?: ReactNode; // a line of its own below these
   wantsInShort?(chat: Id): string; // the same in few words, for a card at the edge of the window that has no room for the buttons
@@ -77,7 +78,7 @@ export interface WingsHandle {
   fit(): void;
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
-  stay(): void; // he goes on looking where he looks, while the chats go elsewhere
+  tidy(): void; // he goes on looking where he looks, while the chats go back in the order of the app, in columns that are dealt anew
   focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
   model(): Model;
@@ -733,7 +734,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       full: () => act((m) => zoomTo(m, 1 / (m.aim?.[0] ?? m.k))),
       slide: (edge: Edge) => act((m) => slideTo(m, edge)),
-      stay: () => act((m) => stay(m, m.VW - covered.current)),
+      tidy: () =>
+        act((m) => {
+          stay(m, m.VW - covered.current);
+          dealAgain(m);
+          drawAgain();
+        }),
       focus: (what: string | Thing) => {
         const id = typeof what === 'string' ? what : named.current(what);
         if (!id) return;
@@ -860,7 +866,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             {yellow && <span data-is="asks">{yellow}</span>}
           </button>
         ))}
-        {moreTools}
+        {moreTools?.(!!model.current?.deal?.old)}
         <span className="wings-zoom">
           <button ref={size} className="wings-size" onClick={tools.full} title="Show 100 %" />
           <button disabled={end < 0} onClick={() => tools.zoom(0.8)} aria-label="Zoom out">

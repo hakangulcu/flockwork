@@ -10,6 +10,7 @@ import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { isOnWay, orderOf, waysOf } from './heard';
 import { ahead, calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
+import { isBetween, isOver, toldBy } from './groups';
 import { elsewhere, half, inLine, hisX, hisY, jobCurves, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { across, width, wrap } from './text';
 import { groundOf } from './tracks';
@@ -146,7 +147,8 @@ function talkLines(m: Model): TalkLine[] {
     const [lead, hot] = [leadOf(t), isOn(t.key)];
     const all = talkCurves(m, a, b);
     // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
-    const passing = many && !t.now && !lead && !inLine(m, a, b) && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
+    // Between two groups those show whose words stand there.
+    const passing = isBetween(m, t) ? !!last && toldBy(m, last.to.group ?? last.to) !== last : many && !t.now && !lead && !inLine(m, a, b) && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
     if (passing && !hot && ![t.a.id, t.b.id].some(isOn)) continue;
     const shares = lead && newest.get(lead)! > t.last && all.length > 1 && !(t.a === lead ? t.b : t.a).away;
     out.push({ t, way: shares ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all, from: shown ? a : null, hot, lead, passing });
@@ -176,7 +178,7 @@ function thingsOf(m: Model): Thing[] {
   const out: Thing[] = [{ id: 'you', box: [hisX(m) - 64, hisY(m) - 40, hisX(m) + 64, hisY(m) + 62] }];
   for (const c of m.chats) {
     const put = (x0: number, y0: number, x1: number, y1: number) => out.push({ id: c.id, box: [c.x + x0, c.y + y0, c.x + x1, c.y + y1] });
-    for (const b of ground(m, c)) put(...b);
+    for (const b of ground(m, c)) put(b[0], b[1], b[2], b[3]);
     if (c.open > 0.02 && c.agents.length)
       for (const [x0, x1, up] of [[-c.ext.L, -H, level(m, 'lane') * Z], [H, c.ext.R, level(m, 'lane') * Z * (c.lane ?? 0)]] as const)
         for (const [y0, y1] of [[-c.wing.up, -up - ROOM], [34 + ROOM, c.wing.dn]] as const) if (x1 - x0 > 5 && y0 < y1) out.push({ id: c.id, lane: true, box: [c.x + x0, c.y + y0, c.x + x1, c.y + y1] });
@@ -303,6 +305,10 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
       continue;
     }
     if (!line) continue;
+    if (isBetween(m, t)) {
+      tips.set(t.key, { t, last, at: along(line, 0.5) }); // its words stand with who was told
+      continue;
+    }
     const colour: Colour = t.now ? 'ink' : 'ink2';
     const weight = t.now ? 500 : 400;
     const end = lies(known, last);
@@ -317,7 +323,7 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
   }
   for (const c of m.roots) {
     const order = orderOf(m, c);
-    if (!order || !c.his || c.vis < 0.05) continue;
+    if (!order || !c.his || c.vis < 0.05 || c.group || isOver(m, c)) continue;
     const id = `you|${c.id}`;
     const lines = kept(id, [order.at, order.text, Z, m.KF].join('|'), () => formsOf(m, order.text, 400, `You, ${when(m, order.at)}`, true, 'ink', ''));
     out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c, order) });

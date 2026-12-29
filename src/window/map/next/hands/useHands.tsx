@@ -64,8 +64,10 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   const undo = (which?: Act): Promise<boolean> => (map.current?.model().held ? Promise.resolve(false) : (mine.undo(KEPT, VIEW, which)?.done ?? Promise.resolve(true)));
   const again = useRef(undo);
   again.current = undo;
+  const moved = !!arranged?.places.size;
   const tidy = () => {
-    map.current?.stay();
+    map.current?.tidy();
+    if (!moved) return;
     void mine.tidy(KEPT, VIEW).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
   };
   const make = (ids: readonly Id[]) => {
@@ -104,9 +106,8 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Remove the group', title: 'Its chats stay on the map', onPick: () => mine.remove(id, KEPT) }] };
   };
 
-  const moved = !!arranged?.places.size;
-  const tools: ReactNode = moved && !model.offline && (
-    <button className="hands-tidy" onClick={tidy} title="Puts all that you moved back in the order of the app. Groups stay">
+  const tools = (old: boolean): ReactNode => (moved || old) && !model.offline && (
+    <button className="hands-tidy" onClick={tidy} title="Puts all that you moved back in the order of the app, and what goes on into even columns. Groups stay">
       Tidy up
     </button>
   );

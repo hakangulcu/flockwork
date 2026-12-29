@@ -1,7 +1,8 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
 import { WINGS, ahead, calm, clamp, lerp, one, talkOf, wide, type Agent, type Chat, type Half, type Model, type Talk, type Trip } from './model';
 import { width } from './text';
-import { doing, talkRoom } from './world';
+import { doing, latest, talkRoom } from './world';
+import { between, isBetween, isSecond, overTop } from './groups';
 import { groundOf, type Track } from './tracks';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
@@ -24,7 +25,8 @@ export const half = (m: Model): number => (wide(m, 'card-w') / 2) * m.Z;
 export const hisX = (m: Model): number => m.hisX ?? m.him.x; // where he is drawn, and his lines start
 export const hisY = (m: Model): number => m.hisY ?? m.him.y;
 // Where his lines go to several chats: to more than three along a trunk.
-export const forkX = (m: Model, x = hisX(m)): number => x + m.v['him-r'][0]! + (m.roots.length > 3 ? 44 : 0);
+const hasTrunk = (m: Model): boolean => m.roots.length > 3 || !!m.deal?.framed;
+export const forkX = (m: Model, x = hisX(m)): number => x + m.v['him-r'][0]! + (hasTrunk(m) ? 44 : 0);
 // Where a line comes in: the middle of its card, or higher when that is closed at the edge of the window.
 export const lineY = (c: Chat): number => c.shut?.enter ?? c.y;
 // Its upper edge, as it is seen: a line that comes from above ends there, and none begins beside it higher than that.
@@ -66,8 +68,9 @@ function trunk(m: Model, c: Chat): Curve[] {
   const [px, py, cy] = [hisX(m) + m.v['him-r'][0]!, hisY(m), lineY(c)];
   const line = (x0: number, y0: number, x1: number, y1: number): Curve => [x0, y0, lerp(x0, x1, 0.33), lerp(y0, y1, 0.33), lerp(x0, x1, 0.67), lerp(y0, y1, 0.67), x1, y1];
   const cl = c.x - half(m);
+  if (isSecond(m, c)) return bent(overTop(m, c, [px, py], forkX(m), cy));
   if (Math.abs(cy - py) < 1) return [line(px, py, cl, py)];
-  const t = px + Math.min(44, (cl - px) / 3);
+  const t = m.deal?.framed ? forkX(m) : px + Math.min(44, (cl - px) / 3);
   const r = Math.min(22, Math.abs(cy - py) / 2, t - px);
   const s = cy > py ? 1 : -1;
   return [line(px, py, t - r, py), [t - r, py, t - r / 2, py, t, py + (s * r) / 2, t, py + s * r], line(t, py + s * r, t, cy - s * r), [t, cy - s * r, t, cy - (s * r) / 2, t + r / 2, cy, t + r, cy], line(t + r, cy, cl, cy)];
@@ -397,6 +400,8 @@ export function moved(m: Model): void {
     ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
     ...m.jobs.flatMap((t) => [t.id, t.x, t.y, t.vis > 0.3]),
     ...m.talks.keys(),
+    ...m.frames.flatMap((f) => [f.x0, f.y0, f.x1, f.y1]),
+    ...(m.frames.length ? [m.deal?.top, ...[...m.talks.values()].map((t) => latest(t)?.to.id)] : []),
   ].join();
   const was = known.get(m);
   if (was?.at === at) return;
@@ -436,7 +441,7 @@ function findOwn(m: Model, c: Chat, way: readonly Curve[]): number {
 }
 // Whether this level or upright piece of its line lies on the trunk or on the line of another chat. One that only crosses it does not.
 function isShared(m: Model, c: Chat, s: Curve): boolean {
-  if (!c.parent && m.roots.length > 3 && Math.abs(s[0] - s[6]) < 1 && Math.abs(s[0] - forkX(m)) < 2) return true;
+  if (!c.parent && hasTrunk(m) && Math.abs(s[0] - s[6]) < 1 && Math.abs(s[0] - forkX(m)) < 2) return true;
   const long = Math.hypot(s[6] - s[0], s[7] - s[1]);
   if (long < 1) return false; // nothing stands between its two bends: one point that touches another line is no piece
   const n = Math.ceil(long / 3);
@@ -470,7 +475,7 @@ function lead(m: Model, c: Chat): Curve[] {
   const x = hisX(m) + m.v['him-r'][0]!;
   const [p, y] = [c.parent, c.parent ? lineY(c.parent) : hisY(m)];
   if (c.away) return around(m, y, c, p);
-  return past(m, p ? fork(m, p.x + half(m), y, c.x, lineY(c), p, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, y, c.x, lineY(c), null, true), c, p);
+  return past(m, p ? fork(m, p.x + half(m), y, c.x, lineY(c), p, false) : hasTrunk(m) ? trunk(m, c) : fork(m, x, y, c.x, lineY(c), null, true), c, p);
 }
 // The line to a job comes in where its own line begins. It goes around what stands in its way, as that to a card does.
 export const jobCurves = (m: Model, t: Track): Curve[] => kept(m, t.id, () => past(m, fork(m, t.lead.x + half(m), lineY(t.lead), t.x, t.y, t.lead, false), asEnd(m, t), t.lead));
@@ -508,6 +513,13 @@ function talkWays(m: Model): Map<string, Curve[]> {
 }
 // As the app draws it when that way is free.
 function talk(m: Model, a: Chat, b: Chat, runs: Runs): Curve[] {
+  const t = talkOf(m, a, b);
+  if (t && isBetween(m, t) && !elsewhere(a) && !elsewhere(b)) {
+    const all = [...m.talks.values()].filter((q) => isBetween(m, q));
+    const way = bent(between(m, t, 7 * (all.indexOf(t) % 3)));
+    // Where he put something in the lane it goes around, as every line does.
+    if (!runsInto(m, way, b, a, false)) return latest(t)?.to === a ? reversed(way) : way;
+  }
   const [id, now] = [`${a.id}|${b.id}`, known.get(m)];
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   const next = Math.abs(row.indexOf(a) - row.indexOf(b)) === 1;

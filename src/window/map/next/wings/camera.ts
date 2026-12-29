@@ -9,6 +9,7 @@ import { calm, clamp, level, mix, one, viewOf, wide, ease, type Agent, type Befo
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, HEAD, isPair } from '../hands/places';
 import { half, winged } from './paths';
+import { deal, isOver } from './groups';
 import { piecesOf } from './pieces';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { across, farAt, grown, width, wrap } from './text';
@@ -170,7 +171,7 @@ function part(m: Model): Look {
   let under = 0;
   for (const c of m.chats) {
     if (c.vis < 0.5) continue;
-    const said = c.his && c.order ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 30 : 0;
+    const said = c.his && c.order && !c.group && !isOver(m, c) ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 30 : 0;
     const high = Math.min(c.y - c.h! / 2, c.y - said);
     if (high * k + ty < top && (c.y + c.h! / 2) * k + ty > top - 6) under = Math.max(under, top - high * k - ty);
   }
@@ -225,7 +226,7 @@ export function fitted(m: Model, spare = 0): Look {
     if (c.vis < 0.3) continue;
     // His line to it, with his words on it.
     if (c.his) {
-      const said = c.order ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 34 : 0;
+      const said = c.order && !c.group && !isOver(m, c) ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 34 : 0;
       see(m.him.x + (Math.abs(m.him.y - c.y) < 1 ? 0 : 60), c.y - said - 8);
     }
     if (!winged(m, c, 'L')) {
@@ -335,11 +336,15 @@ export function settle(m: Model, soft = false): void {
   // Else each try begins with what the map remembered before the first one.
   const from = opens(m) ? null : m.laid;
   const layAll = () => {
-    m.laid = from;
+    [m.laid, m.second] = [from, 0];
     layout(m);
   };
   setScale(m, 1);
   m.head = HEAD;
+  if (!m.deal || (opens(m) && !m.deal.kept)) {
+    setLevel(m, 2);
+    deal(m, layAll);
+  }
   for (let l = 0; l < 3; l++) {
     setLevel(m, l);
     layAll();
@@ -395,6 +400,7 @@ function goOver(m: Model, { KF, rows, ...way }: Way): void {
   Object.assign(m, way);
   m.rows = Math.min(m.rows, rows);
   anew(m);
+  m.second = 0;
   [m.auto, m.moving, m.recount, m.low] = [true, true, true, 0];
   m.loose = GLIDES; // the cards glide to their new size: how large they were does not count
 }
@@ -555,7 +561,7 @@ function anewOf(m: Model): void {
   m.auto = false;
   allOf(m);
 }
-const LOOKS = ['auto', 'chosen', 'all', 'back', 'k', 'columns', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills', 'laid', 'rooms', 'stood'] as const satisfies readonly (keyof Before)[];
+const LOOKS = ['auto', 'chosen', 'all', 'back', 'k', 'columns', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills', 'laid', 'deal', 'second', 'rooms', 'stood'] as const satisfies readonly (keyof Before)[];
 // The answer came: so he looked at the map before it.
 export function light(m: Model, heard: OnMap): void {
   const [k, tx, ty] = (m.returns && m.aim) ?? [m.k, m.tx, m.ty]; // on his way back from the last one

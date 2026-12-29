@@ -4,7 +4,8 @@
 import type { Id } from '../../../../shared/protocol';
 import type { Spot } from '../../arrange';
 
-export type Box = readonly [x0: number, y0: number, x1: number, y1: number];
+// of: the group with a frame that it belongs to; frame: it is that frame. A frame lies on nothing but what stands in it.
+export type Box = readonly [x0: number, y0: number, x1: number, y1: number, of?: Id, frame?: true];
 export const ROOM = 34; // px between two that he put somewhere
 const NEAR = 0.6; // px: so much nearer is no fault
 const LEVEL = 12; // px: middles so near to each other say nothing about who stands above
@@ -20,6 +21,7 @@ export interface Unit extends Kin {
   left: number; // how far its ground goes to the left
   reach: number; // how far behind its middle the column of those it leads begins
   h: number; // of the card alone
+  frame?: { pad: number; head: number; foot: number }; // it stands with all whom it leads in a frame: px around them, and more above and below
 }
 export interface Bunched {
   id: Id;
@@ -36,6 +38,14 @@ export interface Plan {
   gap: number; // px between two
   you: { left: number; card: number; r: number; foot?: number }; // he himself: how far before the ground and before the cards of his column, how large, and what the words below him take
   talks: ReadonlyMap<string, number>; // px that two need below each other for what they say, by a|b
+  sides?: Columns | null; // his own column stands in one or two, each from above; none: around the one in the middle
+}
+// Who stands in the second one. top: where both begin. x: the middle of the second one stands at least so far to the right. lane: between them.
+export interface Columns {
+  second: { has(id: Id): boolean };
+  top: number;
+  x: number;
+  lane: number;
 }
 
 /* ---------- who stands in which column ---------- */
@@ -94,7 +104,7 @@ export function rowsOf(roots: readonly Kin[], mid: Id | null, his: { has(id: Id)
 
 /* ---------- as close as they can ---------- */
 
-const over = (a: Box, ax: number, b: Box, bx: number, room = ROOM): boolean => a[0] + ax < b[2] + bx + room && b[0] + bx < a[2] + ax + room;
+const over = (a: Box, ax: number, b: Box, bx: number, room = ROOM): boolean => a[0] + ax < b[2] + bx + room && b[0] + bx < a[2] + ax + room && !((a[5] || b[5]) && a[4] === b[4]);
 interface Node {
   id: Id;
   u: Unit;
@@ -111,6 +121,13 @@ interface Frame {
   units: ReadonlyMap<Id, Unit>;
   packed: Set<Id>; // who has a place already: whatever the rows say, this comes to an end
 }
+const framed = (all: readonly Node[], { x, y, id, u }: Node): Box => {
+  const { pad, head, foot } = u.frame!;
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const n of all) for (const b of n.boxes) [x0, y0, x1, y1] = [Math.min(x0, n.x + b[0]), Math.min(y0, n.y + b[1]), Math.max(x1, n.x + b[2]), Math.max(y1, n.y + b[3])];
+  return [x0 - x - pad, y0 - y - head, x1 - x + pad, y1 - y + pad + foot, id, true];
+};
+const wider = (all: readonly Box[], x0: number, x1: number): Box[] => all.map((b) => (b[5] ? [Math.min(b[0], x0), b[1], Math.max(b[2], x1), b[3], b[4], true] : b));
 // Two that talk have the room of their talk between them, when nobody stands there and they stand exactly below each other.
 const talk = (p: Plan, a: Id, b: Id): number => p.talks.get(a < b ? `${a}|${b}` : `${b}|${a}`) ?? 0;
 const between = (p: Plan, a: Node | Thing, b: Node | Thing): number => (Math.abs(a.x - b.x) < 1 && talk(p, a.id, b.id)) || p.gap;
@@ -136,19 +153,39 @@ function pack(f: Frame, lead: Id | '', x: number, at?: { id: Id; y: number }): N
   const { p } = f;
   const entries = (f.rows.get(lead) ?? []).filter((e) => !f.packed.has(e.id));
   for (const e of entries) f.packed.add(e.id);
+  const sides = (!lead && p.sides) || null;
+  const isSecond = (id: Id) => !!sides?.second.has(id);
   const row = entries.map((e) => {
     const u = f.units.get(e.id)!;
-    const name = (): Box => {
-      const top = Math.min(...u.boxes.map((b) => b[1]));
-      const edge = Math.min(...entries.filter((o) => o.group === e.group).map((o) => f.units.get(o.id)!.left)) - u.left; // of the card farthest to the left
-      return [edge - p.half, top - p.head, edge + p.half, top];
-    };
-    const me: Node = { id: e.id, u, x: x + u.left, y: 0, boxes: e.first ? [...u.boxes, name()] : u.boxes, lead: null, group: e.group, all: [] };
+    const me: Node = { id: e.id, u, x: x + u.left, y: 0, boxes: u.boxes, lead: null, group: e.group, all: [] };
     const all = (me.all = [me, ...pack(f, e.id, me.x + u.reach)]);
     for (const n of all.slice(1)) n.lead ??= me;
-    return { me, all };
+    if (u.frame) me.boxes = [...me.boxes, framed(all, me)];
+    return { me, all, e };
   });
   if (!row.length) return [];
+  const edges = (all: readonly Node[]): [number, number] => [Math.min(...all.flatMap((n) => n.boxes.map((b) => n.x + b[0]))), Math.max(...all.flatMap((n) => n.boxes.map((b) => n.x + b[2])))];
+  const columns = [false, true].map((second) => row.filter(({ me }) => isSecond(me.id) === second));
+  // The frames of a column are all as wide as the widest of them.
+  for (const col of columns) {
+    if (!col.some(({ me }) => me.boxes.some((b) => b[5]))) continue;
+    const [x0, x1] = edges(col.filter(({ me }) => me.boxes.some((b) => b[5])).flatMap(({ all }) => all));
+    for (const { me } of col) me.boxes = wider(me.boxes, x0 - me.x, x1 - me.x);
+  }
+  for (const { me, e } of row) {
+    if (!e.first) continue;
+    const top = Math.min(...me.boxes.map((b) => b[1]));
+    const edge = Math.min(...entries.filter((o) => o.group === e.group).map((o) => f.units.get(o.id)!.left)) - me.u.left; // of the card farthest to the left
+    me.boxes = [...me.boxes, [edge - p.half, top - p.head, edge + p.half, top]];
+  }
+  if (sides) {
+    if (columns[0]!.length && columns[1]!.length) {
+      const by = Math.max(edges(columns[0]!.flatMap(({ all }) => all))[1] + sides.lane - edges(columns[1]!.flatMap(({ all }) => all))[0], sides.x);
+      for (const { all } of columns[1]!) for (const n of all) n.x += by;
+    }
+    for (const col of columns) stack(p, col, sides.top);
+    return row.flatMap((r) => r.all);
+  }
   const there: Node[] = [];
   const put = ({ all }: (typeof row)[number], y: number) => {
     for (const n of all) n.y += y;
@@ -160,10 +197,21 @@ function pack(f: Frame, lead: Id | '', x: number, at?: { id: Id; y: number }): N
   for (let i = i0 - 1; i >= 0; i--) put(row[i]!, near(p, row[i]!.all, there, -1));
   const all = row.flatMap((r) => r.all);
   if (!at) {
-    const [top, end] = [Math.min(...row.flatMap(({ me }) => me.u.boxes.map((b) => me.y + b[1]))), Math.max(...row.flatMap(({ me }) => me.u.boxes.map((b) => me.y + b[3])))];
+    const own = (me: Node) => (me.u.frame ? me.boxes : me.u.boxes); // without the name of a group
+    const [top, end] = [Math.min(...row.flatMap(({ me }) => own(me).map((b) => me.y + b[1]))), Math.max(...row.flatMap(({ me }) => own(me).map((b) => me.y + b[3])))];
     for (const n of all) n.y -= (top + end) / 2;
   }
   return all;
+}
+
+// From above, each as near to the one before as the room lets it.
+function stack(p: Plan, row: readonly { me: Node; all: readonly Node[] }[], top: number): void {
+  const there: Node[] = [];
+  for (const { me, all } of row) {
+    const y = there.length ? near(p, all, there, 1) : top - me.y - ends(me.boxes)[0];
+    for (const n of all) n.y += y;
+    there.push(...all);
+  }
 }
 
 /* ---------- rooms ---------- */
@@ -187,6 +235,14 @@ function close(p: Plan, nodes: readonly Node[], his: ReadonlySet<Id>, gone: { ha
   const visit = (row: readonly Node[], lead: Id | '', y0: number, mid?: Id): void => {
     if (!row.length) return;
     const stays = (n: Node | undefined) => !!n && !gone.has(n.id);
+    if (!lead && p.sides) {
+      // From above: who goes leaves no room.
+      for (const second of [false, true]) stack(p, row.filter((n) => p.sides!.second.has(n.id) === second && stays(n)).map((me) => ({ me, all: me.all })), p.sides.top);
+      const first = row.find((n) => stays(n) && !p.sides!.second.has(n.id)) ?? row.find(stays);
+      if (first) out.set(lead, { id: first.id, y: first.y });
+      for (const n of row) if (!his.has(n.id)) visit(n.all.filter((q) => q.lead === n), n.id, n.y);
+      return;
+    }
     let m = mid === undefined ? -1 : row.findIndex((n) => n.id === mid);
     if (m < 0) m = (row.length - 1) >> 1;
     // Did one of them leave, then who holds the middle stands still from then on. Did that one leave, then the one above it holds it
@@ -256,12 +312,13 @@ export interface Laid {
   blocks: readonly Bunched[]; // the groups that stand in a column, or stood there when he took them: there they have their rooms
   own: ReadonlyMap<Id, number>; // how high each stands before it gives way to what he placed
   him: Spot;
+  second?: number; // where the second column begins, seen from the first
   sides: Sides;
   past: Sides; // the same after some had to go past a card because there was no room between two
   his: readonly { key: string; group: Id | null; spots: readonly string[]; y: number; by: number; above: boolean; turn: number }[]; // what he placed, from above; turn: whom he placed first has the lowest one; by: how much lower than there it stands; above: than he himself
 }
 
-const move = (b: Box, x: number, y: number): Box => [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
+const move = (b: Box, x: number, y: number): Box => (b[4] === undefined ? [b[0] + x, b[1] + y, b[2] + x, b[3] + y] : [b[0] + x, b[1] + y, b[2] + x, b[3] + y, b[4], b[5]]);
 const ends = (all: readonly Box[]): [number, number] => [Math.min(...all.map((b) => b[1])), Math.max(...all.map((b) => b[3]))];
 const middle = (all: readonly Box[]): number => (ends(all)[0] + ends(all)[1]) / 2;
 // How far down it has to go until nothing of it lies on what stands there.
@@ -295,7 +352,8 @@ function clear(own: readonly Box[], above: boolean, him: Box, there: readonly Bo
 // seen him yet: then he gives way to what is placed, and takes the free height that is nearest to the middle.
 function himIn(p: Plan, own: readonly Node[], stacks: readonly Stack[], was: Laid | null): Spot {
   const x = Math.min(Math.min(...own.map((q) => q.x - q.u.left)) - p.you.left, Math.min(...own.map((q) => q.x - p.half)) - p.you.card);
-  const y = own.length ? (own[0]!.y + own.at(-1)!.y) / 2 : 0;
+  const first = own.filter((q) => !p.sides?.second.has(q.id));
+  const y = first.length ? (first[0]!.y + first.at(-1)!.y) / 2 : 0;
   if (!stacks.length) return { x, y };
   if (was) return { x: Math.min(x, was.him.x), y: was.him.y };
   const there: Box[] = [];
@@ -327,7 +385,14 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
   const base = nodes.map((q) => q.y);
   const linked = (i: number, k: number) => nodes[i]!.boxes.some((a) => nodes[k]!.boxes.some((b) => over(a, nodes[i]!.x, b, nodes[k]!.x)));
   const link = nodes.map((_, i) => nodes.map((_, k) => i < k && linked(i, k)));
-  const mates = nodes.map((q, i) => (q.group ? nodes.flatMap((o, k) => (o.group === q.group ? [k] : [])) : [i]));
+  // Who goes to one side of a thing together: those of a group, and all that stand in one frame, unless the thing stands in it too.
+  const own = nodes.map((q, i) => (q.group ? nodes.flatMap((o, k) => (o.group === q.group ? [k] : [])) : [i]));
+  const frames = new Map(nodes.flatMap((q, i) => (q.boxes.some((b) => b[5]) ? [[q.id, { lead: i, all: nodes.flatMap((o, k) => (o.boxes[0]![4] === q.id ? [k] : [])) }] as const] : [])));
+  const frameOf = (i: number, j: number) => (things[j]!.boxes[0]![4] === nodes[i]!.boxes[0]![4] ? undefined : frames.get(nodes[i]!.boxes[0]![4] ?? ''));
+  const mates = (i: number, j: number): readonly number[] => {
+    const f = frameOf(i, j);
+    return f ? own[f.lead]!.flatMap((k) => frameOf(k, j)?.all ?? [k]) : own[i]!;
+  };
   const meets = things.map((t) => nodes.map((q) => t.boxes.some((b) => q.boxes.some((a) => over(a, q.x, b, 0)))));
 
   // How far below a the middle of b has to stand at least; first: between their cards, where two that talk need more.
@@ -358,26 +423,36 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
       if (side === up && meets[j]![i]) y = up ? Math.min(y, over) : Math.max(y, below);
     }
   };
+  // Nobody comes between those that he placed in one frame: all of them stand on the side of the one that leads them.
+  const leadOf = things.map((t, j) => {
+    const at = t.boxes[0]![4];
+    const lead = at === undefined ? -1 : things.findIndex((o) => o.boxes.some((b) => b[5] && b[4] === at));
+    return lead < 0 ? j : lead;
+  });
+  const asLead = (above: boolean[][]) => things.forEach((t, j) => leadOf[j] !== j && nodes.forEach((q, i) => q.boxes[0]![4] !== t.boxes[0]![4] && (above[j]![i] = above[leadOf[j]!]![i]!)));
   // above[j][i]: the free one i stands above the thing j. Nobody passes another one.
-  const spread = (a: boolean[]) => {
-    for (let i = n - 1; i > 0; i--) if (a[i]) for (let k = 0; k < i; k++) if (link[k]![i]) for (const q of mates[k]!) a[q] = true;
+  const spread = (a: boolean[], j: number) => {
+    for (const f of frames.values()) if (frameOf(f.lead, j)) for (const q of f.all) a[q] = a[f.lead]!;
+    for (let i = n - 1; i > 0; i--) if (a[i]) for (let k = 0; k < i; k++) if (link[k]![i]) for (const q of mates(k, j)) a[q] = true;
   };
   const settle = (sides: Sides | undefined): boolean[][] => {
-    const above = things.map((t) => {
+    const above = things.map((t, j) => {
       const known = sides?.get(t.key);
       return nodes.map((q, i) => {
         const side = known?.get(q.id + of);
         if (side !== undefined) return side;
         // He sees where it stood until now. Who only came back into the column goes by its own place there.
         const high = (k: number) => seen(nodes[k]!.id, !!known) ?? base[k]!;
-        const mine = middle(mates[i]!.map((k) => move(card[k]!, 0, high(k))));
-        const its = t.cards.filter((b) => over(b, 0, card[i]!, 0, 0));
+        const frame = frameOf(i, j) && q.boxes.find((b) => b[5]);
+        const mine = frame ? middle([move(frame, 0, high(i))]) : middle(own[i]!.map((k) => move(card[k]!, 0, high(k))));
+        const its = frame ? [] : t.cards.filter((b) => over(b, 0, card[i]!, 0, 0));
         const d = mine - middle(its.length ? its : t.cards) + t.low;
         return Math.abs(d) < LEVEL ? before0[i]! : d < 0;
       });
     });
     nodes.forEach((q, i) => sides && was && !first && !was.at.has(q.id) && comes(i, above, sides));
     above.forEach(spread);
+    asLead(above);
     return above;
   };
   const keep = (sides: Sides) => things.forEach((t, j) => sides.set(t.key, new Map([...(sides.get(t.key) ?? []), ...nodes.map((q, i) => [q.id + of, above[j]![i]!] as const)])));
@@ -440,11 +515,13 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
       const [may, up] = [way[z]! >= 0, way[a]! <= 0];
       const to = low[tight]!.t < 0 || (z > mid && may) ? 1 : a < mid && up ? -1 : may && (!up || low[tight]!.y - base[tight]! < base[tight]! - high[tight]!.y) ? 1 : up ? -1 : 1;
       if (!may && !up) way.fill(1);
-      const [who, j] = to > 0 ? [z, high[tight]!.t] : [a, low[tight]!.t];
-      for (const q of mates[who]!) [above[j]![q], way[q]] = [to < 0, to];
+      const [who, met] = to > 0 ? [z, high[tight]!.t] : [a, low[tight]!.t];
+      const j = nodes[who]!.boxes[0]![4] !== undefined && nodes[who]!.boxes[0]![4] === things[met]!.boxes[0]![4] ? met : leadOf[met]!;
+      for (const q of mates(who, j)) [above[j]![q], way[q]] = [to < 0, to];
       [more, aside.length] = [null, 0]; // perhaps there is room now
-      if (to < 0) spread(above[j]!);
-      else for (let i = 0; i < n; i++) if (!above[j]![i]) for (let k = i + 1; k < n; k++) if (link[i]![k]) for (const q of mates[k]!) above[j]![q] = false;
+      if (to < 0) spread(above[j]!, j);
+      else for (let i = 0; i < n; i++) if (!above[j]![i]) for (let k = i + 1; k < n; k++) if (link[i]![k]) for (const q of mates(k, j)) above[j]![q] = false;
+      asLead(above);
       continue;
     }
 
@@ -475,9 +552,13 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
 
 /* ---------- all of it ---------- */
 
+// Each box says to which frame it belongs.
 const unitsOf = (p: Plan): ReadonlyMap<Id, Unit> => {
-  const all = (u: Unit): [Id, Unit][] => [[u.id, u], ...u.kids.flatMap(all)];
-  return new Map(p.roots.flatMap(all));
+  const all = (u: Unit, of?: Id): [Id, Unit][] => {
+    const its = of ?? (u.frame && u.id);
+    return [[u.id, its === undefined ? u : { ...u, boxes: u.boxes.map((b): Box => [b[0], b[1], b[2], b[3], its]) }], ...u.kids.flatMap((k) => all(k, its))];
+  };
+  return new Map(p.roots.flatMap((u) => all(u)));
 };
 
 const HIM = 'you';
@@ -529,12 +610,20 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   const old = (before?.blocks ?? []).map((g) => ({ id: g.id, chats: g.chats.filter((id) => his.has(id) && units.has(id)) }));
   const blocks: Bunched[] = [...loose.map((g) => ({ ...g, chats: [...g.chats, ...(old.find((o) => o.id === g.id)?.chats ?? [])] })), ...old.filter((o) => o.chats.length && !loose.some((g) => g.id === o.id))];
 
+  // One that he put down brings its frame along: that lies on nothing of the others.
+  const rows = rowsOf(p.roots, p.mid?.id ?? null, his, blocks);
+  const frameOf = (u: Unit): Box[] => {
+    if (!u.frame) return [];
+    const me: Node = { id: u.id, u, x: 0, y: 0, boxes: u.boxes, lead: null, group: null, all: [] };
+    return [framed([me, ...pack({ p, units, rows, packed: new Set([u.id]) }, u.id, u.reach).filter((n) => !his.has(n.id))], me)];
+  };
+
   // What he put down, each group as one.
   const inOne = new Set(p.groups.flatMap((g) => g.chats));
   const placed = [
     ...[...p.places.keys()].filter((id) => units.has(id) && !inOne.has(id)).map((id) => ({ ids: [id], group: null })),
     ...p.groups.filter((g) => g.chats.some((id) => p.places.has(id))).map((g) => ({ ids: [...g.chats], group: g.id })),
-  ].map((h) => stackOf(p, units, h.group, h.ids));
+  ].map((h) => stackOf(p, units, h.group, h.ids, frameOf));
   // He put something elsewhere: from now on that counts which he sees.
   const same = !!before && before.his.length === placed.length && placed.every((h) => before.his.some((o) => o.key === h.key));
   const was = before && !same ? { ...before, sides: before.past } : before;
@@ -602,13 +691,16 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
 
   // The app's own.
   const free = new Set<Id>();
+  let second: number | undefined;
   if (p.roots.length) {
     const [every, nodes] = ownPlaces('', 0, 0, p.mid ?? undefined);
+    const one = every.find((q) => !q.lead && p.sides?.second.has(q.id));
+    if (one) second = one.x - one.u.left;
     yieldTo(p, every, nodes, things, holds, '', gone, out, was, '', (k, known) => (!known && was?.free.has(k) ? was.at.get(k)!.y : undefined), first);
     for (const q of nodes) at.set(q.id, { x: q.x, y: q.y }), free.add(q.id);
   }
   for (const t of things) for (const [now, old] of [[sides, was?.sides], [past, was?.past]] as const) if (!now.has(t.key)) now.set(t.key, old?.get(t.key) ?? new Map());
-  const laid: Laid = { sides, past, at, free, holds, took, blocks, own: heights, him, his: stacks.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards), by: lower.get(h.key)!, above: beside.get(h.key)!, turn: inTurn.indexOf(h) })) };
+  const laid: Laid = { ...(second === undefined ? {} : { second }), sides, past, at, free, holds, took, blocks, own: heights, him, his: stacks.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards), by: lower.get(h.key)!, above: beside.get(h.key)!, turn: inTurn.indexOf(h) })) };
   return [laid, out, new Map(things.map((t) => [t.key, t.y]))];
 }
 
@@ -622,7 +714,7 @@ interface Stack {
   inside: Box[]; // between its cards, in their column: never a card that is not in the group
 }
 // One card, or a group: who has a place stands there, the others below; when one grows, those below it go down.
-function stackOf(p: Plan, units: ReadonlyMap<Id, Unit>, group: Id | null, all: Id[]): Stack {
+function stackOf(p: Plan, units: ReadonlyMap<Id, Unit>, group: Id | null, all: Id[], frameOf: (u: Unit) => Box[]): Stack {
   const [put, more] = [all.filter((id) => p.places.has(id)).sort((a, b) => p.places.get(a)!.y - p.places.get(b)!.y), all.filter((id) => !p.places.has(id))];
   const ids = [...put, ...more];
   const cards: Stack['cards'] = [];
@@ -630,9 +722,10 @@ function stackOf(p: Plan, units: ReadonlyMap<Id, Unit>, group: Id | null, all: I
   for (const id of ids) {
     const u = units.get(id)!;
     const corner = p.places.get(id);
+    const its = [...u.boxes, ...frameOf(u)];
     const x = corner ? corner.x + p.half : cards[0]!.x;
-    const y = corner ? corner.y + u.h / 2 : ends(boxes)[1] + ROOM - Math.min(...u.boxes.map((b) => b[1]));
-    const own = u.boxes.map((b) => move(b, x, y));
+    const y = corner ? corner.y + u.h / 2 : ends(boxes)[1] + ROOM - Math.min(...its.map((b) => b[1]));
+    const own = its.map((b) => move(b, x, y));
     const by = down(own, boxes);
     cards.push({ id, u, x, y: y + by });
     boxes.push(...own.map((b) => move(b, 0, by)));

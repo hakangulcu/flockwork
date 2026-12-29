@@ -27,6 +27,7 @@ export interface Piece {
   is: Stands;
   sign: Stands; // that of the verdict on its task where it rests
   state: string;
+  vendor: Chat['vendor']; // whose colour its dot has while it is at work
   count: string; // how many of its chats or jobs work: "2 of 3 chats at work"
 }
 export const PIECE = 'piece:';
@@ -42,7 +43,7 @@ function taskOf(m: Model, c: Chat): Id | null {
 }
 // It begins at a chat that nobody on the map leads, at one that another chat only started for another job (Chat.startedBy), and at one
 // whose lead stands in another task or in none.
-const begins = (m: Model, c: Chat): boolean => !c.parent || !c.now.parentId || (!!c.now.taskId && taskOf(m, c.parent) !== taskOf(m, c));
+export const begins = (m: Model, c: Chat): boolean => !c.parent || !c.now.parentId || (!!c.now.taskId && taskOf(m, c.parent) !== taskOf(m, c));
 
 export function piecesOf(m: Model): Piece[] {
   const all = new Map<string, Chat[]>();
@@ -104,6 +105,12 @@ export function sentenceOf(m: Model, c: Chat): { s: string; is: Stands } {
   return { s: [later, asked && (later ? `Ended with a question: ${asked}` : asked)].filter(Boolean).join(' '), is: asked ? 'ended' : 'rests' };
 }
 
+// The same as in the list (pieceAtWork in counts.ts): its lead while he or his agents work, else who works longest.
+function atWorkOf(m: Model, [lead, ...others]: readonly Chat[]): Chat {
+  const isLit = (c: Chat) => c.works || atWorkIn(m, c) || c.agents.some((a) => a.st === 'work');
+  const since = ({ now }: Chat) => now.words?.orderAt ?? now.lastTurnAt ?? now.createdAt;
+  return (isLit(lead!) ? undefined : others.filter(isLit).sort((a, b) => since(a).localeCompare(since(b)))[0]) ?? lead!;
+}
 function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const H = half(m);
   const [first] = whole as [Chat];
@@ -132,7 +139,7 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
     id, first, chats: whole, jobs, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is === 'rests' && (waits || m.offline) ? 'still' : is, state,
     x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8), ...jobs.map((t) => t.x + H)),
     y0: Math.min(...whole.map((c) => c.y - c.U), ...jobs.map((t) => groundOf(m, t)[1])), y1: Math.max(...whole.map((c) => c.y + c.D), ...jobs.map((t) => groundOf(m, t)[3])),
-    name: task?.name ?? first.name,
+    name: task?.name ?? first.name, vendor: atWorkOf(m, chats).vendor,
     count: !busy ? '' : own.length ? `${busy} of ${own.length} jobs at work` : chats.length > 1 ? `${busy} of ${chats.length} chats at work` : '',
   };
 }

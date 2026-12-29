@@ -403,6 +403,7 @@ export function bounds(m: Model): [number, number, number, number] {
     [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   }
   for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
+  for (const f of m.frames) [x0, y0, x1, y1] = [Math.min(x0, f.x0), Math.min(y0, f.y0), Math.max(x1, f.x1), Math.max(y1, f.y1)];
   return [x0, y0, x1, y1];
 }
 

@@ -7,11 +7,12 @@ import { usedAccount } from '../../../../shared/protocol';
 import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
-import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
+import { closed, closes, ends, farOut, highest, isClear, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
+import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Frame, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
+import { HEAD, PAD, SAID, isBetween, isOver, toldBy } from './groups';
 import { piecesOf, question, sentenceOf, type Stands } from './pieces';
 import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
@@ -21,7 +22,7 @@ import { across, clean, font, grown, width, widthAt, wrap, wrapAt } from './text
 import { foldedWords, RING } from './layout';
 import { atWorkIn, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
 import { NOT_HEARD } from '../../../told';
-import { calls, doing, lasted, latest, overWords, questionState, plural, short, since, TOLD, when, why } from './world';
+import { calls, doing, inFrame, lasted, latest, overWords, questionState, plural, short, since, TOLD, when, why } from './world';
 
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -48,8 +49,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that its letters can not be read
   m.near = near;
   const far = 1 - smooth(0.3, 0.62, near); // 1: then the same cards say less, in letters that keep their size
-  const pieces = far > 0.01 ? piecesOf(m) : [];
-  const titles = new Map(pieces.map((p) => [p.first.id, p.name])); // the first card of a piece has its name, those it leads their role
+  const pieces = far > 0.01 || m.frames.length ? piecesOf(m) : [];
+  const titles = new Map(pieces.map((p) => [p.first.id, p.first.group ? inFrame(p.first) : p.name])); // the first card of a piece has its name, those it leads their role
   m.hits = [];
   m.gone = [];
   let gone = false; // what is painted now belongs to a card outside: nobody presses it there, but the keyboard finds it
@@ -1010,12 +1011,104 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (near > 0.5) hit(id, c.x - H, y - 19 * Z, 2 * H, MORE * Z);
   }
 
+  /* ---------- several pieces of work: each in its frame (groups.ts), near and from afar ---------- */
+
+  const occupied: Area[] = []; // where other words have no room
+  // Neither behind the sentence, nor under a band, nor half outside.
+  const clears = (x: number, y0: number, y1: number): boolean => (loose ? stands(m, y0, y1, null) : isClear(m, Math.max(0, x), y0, Math.max(0, x) + 1, y1, 0));
+  const orderIn = near >= 0.5 ? 1 : smooth(0.42, 0.46, k); // what he ordered goes first when the map gets smaller
+  const sized = (least: number, size: number) => Math.max(least, grown(m, size) * k);
+  function frameOf({ root, x0, y0, x1, y1 }: Frame): void {
+    const p = pieces.find((q) => q.first === root);
+    const [l, t, r, b] = [X(x0), Y(y0), X(x1), Y(y1)];
+    if (!p || r < 0 || b < 0 || l > m.VW || t > m.VH) return;
+    const [quiet, loud] = [p.is === 'over' || p.is === 'rests', p.is === 'asks' || p.is === 'failed' || p.is === 'ended'];
+    const needs = p.is === 'asks' || p.is === 'ended';
+    const alpha = root.vis * Math.max(...p.chats.map((c) => lit(c.id)));
+    g.beginPath();
+    g.roundRect(l, t, r - l, b - t, 14);
+    g.globalAlpha = alpha * (quiet ? 0.22 : 0.42);
+    g.fillStyle = C.card;
+    g.fill();
+    g.globalAlpha = alpha * (loud ? 1 : quiet ? 0.85 : 0.6);
+    g.strokeStyle = needs ? C['waits-edge'] : p.is === 'failed' ? C.failed : quiet ? C.edge : C.ink3;
+    g.lineWidth = loud ? 1.5 : 1;
+    g.stroke();
+    // Its head: how it stands, its name, how many of it work, and what he ordered.
+    const high = HEAD * m.Z * k * 0.94;
+    const order = root.his ? root.order : null;
+    const two = order ? orderIn * smooth(39, 44, high) : 0;
+    const [big, small] = [Math.max(least, Math.min(sized(15, 17), high * 0.8)), Math.max(least, Math.min(sized(13, 14), high * 0.75))];
+    const y = t + lerp(high / 2 + big * 0.36, high / 2 - 4, two);
+    const [sx, R] = [l + PAD * kx + 7, Math.min(r - PAD * kx, sides ? rightOf(m) - 16 : Infinity)];
+    if (behind(l, t, t + high) || high < least || (sides && sx < 12)) return;
+    if (!clears(sx, y - big, y + 4)) return;
+    const grey = quiet ? C.ink3 : C.ink;
+    if (p.is === 'works') light(sx, y - big * 0.34, vendor(p), alpha);
+    else if (p.is === 'ended') say('?', sx, y, big, 600, C.waits, 40, alpha, 'center');
+    else shape(p.sign === 'works' || p.sign === 'ended' ? 'rests' : p.sign, sx, y - big * 0.34, 5.6, alpha);
+    const [state, room] = [p.is === 'works' ? 'At work' : p.state, R - sx - 16];
+    const name = widthAt(m, p.name, big, 600);
+    const wide = widthAt(m, state, small, quiet ? 400 : 600);
+    const has = room - wide - 16 >= Math.min(name, 90);
+    if (has) say(state, R, y, small, quiet ? 400 : 600, needs ? C.waits : p.is === 'failed' ? C.failed : grey, wide + 8, alpha, 'right');
+    const count = widthAt(m, p.count, small);
+    const under = Math.min(Infinity, ...p.jobs.map((t) => (X(t.x + H) > R - wide - 14 - count ? Y(t.y) - 20 : Infinity))); // the name of the first job
+    const both = has && !!p.count && room - wide - count - 44 >= name && y + 2 < under;
+    if (both) say(p.count, R - wide - 14, y, small, 400, C.ink3, count + 8, alpha, 'right');
+    const long = say(p.name, sx + 16, y, big, 600, quiet ? C.ink2 : C.ink, room - (has ? wide + 16 : 0) - (both ? count + 14 : 0), alpha);
+    if (m.hov === p.id) {
+      g.fillStyle = C.ink;
+      g.globalAlpha = alpha;
+      g.fillRect(px(sx + 16), px(y) + 3, long, m.keyed ? 2 : 1);
+    }
+    const press = (id: string, x: number, y: number, w: number, h: number) => (root.inside < 0.5 && p.chats.every((c) => c.inside < 0.5) ? m.gone : m.hits).push([id, (x - m.tx) / kx, (y - m.ty) / k, w / kx, h / k]);
+    press(p.id, l, t, r - l, high);
+    occupied.push([l, t, r, t + high]);
+    const ey = y + small + 7;
+    if (order && two > 0.02 && clears(sx, ey - small, ey + 4)) {
+      const w = say(`You, ${when(m, order.at)}: ${clean(order.text)}`, sx + 16, ey, small, 400, C.ink2, R - sx - 16, alpha * two * both2(root));
+      if (w && two > 0.5) press(`you|${root.id}`, sx + 12, ey - small, w + 8, small + 6);
+    }
+    const told = toldBy(m, root);
+    if (told) toldAt(told, l + PAD * kx, b - 30 * m.Z * k, R, alpha);
+  }
+  const both2 = (c: Chat): number => both(c.id, 'you');
+  // What another group told it: who, and the words, behind the end of the line.
+  function toldAt(x: Msg, x0: number, y: number, R: number, alpha: number): void {
+    const size = sized(12, 13);
+    if ((SAID + (x.to.group ? PAD : 0)) * m.Z * k < size + 3 || behind(x0, y - size, y + 4) || !clears(x0, y - size, y + 5)) return;
+    const from = titles.get((x.from.group ?? x.from).id) && x.from.group ? (pieces.find((p) => p.first === x.from.group)?.name ?? short(x.from)) : short(x.from);
+    const base = y + size * 0.35;
+    const w = say(`${from}:`, x0 + 12, base, size, 600, C.ink2, (R - x0) / 2, alpha) + 6;
+    const s = say(clean(x.text), x0 + 12 + w, base, size, 400, C.ink2, R - x0 - 12 - w, alpha);
+    const key = x.from.id < x.to.id ? `${x.from.id}|${x.to.id}` : `${x.to.id}|${x.from.id}`;
+    if (s) (x.to.inside < 0.5 ? m.gone : m.hits).push([key, (x0 + 8 - m.tx) / kx, (y - size - m.ty) / k, (w + s + 8) / kx, (2 * size) / k]);
+  }
+  // A single chat has no head: his order stands above its card where the lines have no room, and what another group told it below.
+  function wordsBeside(): void {
+    for (const c of m.chats) {
+      if (c.group || c.inside < 0.5) continue;
+      const [l, r] = [X(c.x - H), X(c.x + H)];
+      if (isOver(m, c)) {
+        const [size, y] = [sized(12, 13), Y(c.y - c.h! / 2) - 7];
+        const alpha = orderIn * c.vis * both2(c);
+        if (alpha > 0.02 && !behind(l, y - size, y) && clears(l, y - size, y + 4)) {
+          const w = say(`You, ${when(m, c.order!.at)}: ${clean(c.order!.text)}`, l + 2, y, size, 400, C.ink2, r - l - 4, alpha);
+          if (w && alpha > 0.5) hit(`you|${c.id}`, c.x - H, (y - size - m.ty) / k, w / kx, (size + 4) / k);
+        }
+      }
+      const told = toldBy(m, c);
+      if (told) toldAt(told, l, Y(c.y + c.h! / 2) + (SAID / 2) * m.Z * k, r, c.vis * lit(c.id));
+    }
+  }
+
   /* ---------- from afar: the words between the cards, one line each, where nothing else stands ---------- */
 
   type Area = readonly [x0: number, y0: number, x1: number, y1: number]; // px of the window
   function wordsBetween(): void {
     const cards = m.chats.filter((c) => c.vis > 0.3).map((c): Area => [X(c.x - H) - 4, Y(c.y - c.h! / 2) - 3, X(c.x + H) + 4, Y(c.y + c.h! / 2) + 3]);
-    const taken: Area[] = [...cards, ...m.jobs.map((t): Area => [X(t.x - H) - 4, Y(t.y) - 20, X(t.x + H) + 4, Y(t.y) + 8])];
+    const taken: Area[] = [...cards, ...occupied, ...m.jobs.map((t): Area => [X(t.x - H) - 4, Y(t.y) - 20, X(t.x + H) + 4, Y(t.y) + 8])];
     const right = rightOf(m) - 12;
     // Up to the next thing at that height.
     const roomAt = (x: number, y: number) => Math.min(right, ...taken.filter((b) => b[0] > x && b[1] < y + 5 && b[3] > y - 12).map((b) => b[0] - 6)) - x;
@@ -1044,7 +1137,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // The last words of a talk: beside its line, or above it.
     for (const { t, way } of [...letters.lines].reverse()) {
       const last = lost.has(t.key) || (m.heard && isOnWay(m, t.key)) ? undefined : latest(t);
-      if (!last) continue;
+      if (!last || isBetween(m, t)) continue;
       const alpha = far * lit(t.key) * Math.min(t.a.vis, t.b.vis);
       const colour = t.now ? C.ink1 : C.ink2;
       const pieces1 = way.map((s) => [X(s[0]), Y(s[1]), X(s[6]), Y(s[7])] as const).sort((p, q) => Math.hypot(q[2] - q[0], q[3] - q[1]) - Math.hypot(p[2] - p[0], p[3] - p[1]));
@@ -1059,7 +1152,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const orders = far * smooth(0.42, 0.46, k);
     if (orders > 0.02)
       for (const c of m.chats) {
-        const [part] = c.his && c.order && !m.loud.has(c.id) && c.inside > 0.5 ? leadCurves(m, c).slice(-1) : [];
+        const [part] = c.his && c.order && !c.group && !isOver(m, c) && !m.loud.has(c.id) && c.inside > 0.5 ? leadCurves(m, c).slice(-1) : [];
         if (!part || Math.abs(part[1] - part[7]) > 1) continue;
         const [x, y] = [X(part[0]) + 10, Y(part[7]) - 6];
         put(`you|${c.id}`, clean(c.order!.text), x, y, X(part[6]) - x - 10, C.ink2, orders * both(c.id, 'you') * c.vis);
@@ -1445,6 +1538,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
     const chats = of(m.chats, (c) => [c.id]);
+    if (!hand) for (const f of m.frames) frameOf(f);
     if (!hand) leads(); // a line never runs over a card, also not one between two that he holds
     for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
     if (!hand) for (const l of letters.lines) if (!m.heard || !isOnWay(m, l.t.key)) talkLine(l);
@@ -1466,6 +1560,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       wings(c);
     }
     gone = false;
+    if (!hand && m.frames.length) wordsBeside();
     if (!hand && far > 0.01) wordsBetween();
     if (!hand && (m.chats.length || m.older.length)) him();
   };
