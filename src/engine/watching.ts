@@ -1,5 +1,6 @@
 // The chats, the clock and the database for watch.ts: it gives it every event of the engine, puts what it found on the chat (Chat.watched),
 // and keeps what it knows over a restart. It asks no model, runs nothing and writes to no chat, so it needs no trust.
+import { createHash } from 'node:crypto';
 import { asksUser } from '../shared/trail.js';
 import type { Chat, EngineEvent, Id, IsoTime } from '../shared/protocol.js';
 import type { Store } from './store.js';
@@ -18,6 +19,8 @@ const standsOf = (c: Chat): Stands => (c.closedAt || CUT.includes(c.state) ? 'cu
 // Nothing of it runs any more, also not in the background.
 const isGone = (c: Chat): boolean => (c.found || c.openElsewhere ? !!c.closedAt : !c.runs);
 
+const hashOf = (row: string): string => createHash('sha1').update(row).digest('base64');
+
 export interface WatchingDeps {
   store: Store;
   now(): number;
@@ -30,6 +33,7 @@ export class Watching {
   on: boolean;
   private readonly watch = new Watch();
   private readonly unkept = new Set<Id>();
+  private readonly rows = new Map<Id, string>(); // the hash of what the database has
   private closed = false;
   private soon: NodeJS.Timeout | null = null;
   private keeps: NodeJS.Timeout | null = null;
@@ -51,13 +55,20 @@ export class Watching {
         const chat = this.deps.chat(id);
         if (!chat) continue;
         const { store } = this.deps;
-        const upTo = this.watch.takeUp(id, value);
-        if (upTo) for (const e of store.transcriptAfter(id, Math.max(upTo, store.lastSeq(id) - MISSED), MISSED)) this.watch.line(e, chat.cwd);
-        this.stands(chat);
+        try {
+          const upTo = this.watch.takeUp(id, value);
+          if (!upTo) throw new Error('its shape');
+          this.rows.set(id, hashOf(value));
+          for (const e of store.transcriptAfter(id, Math.max(upTo, store.lastSeq(id) - MISSED), MISSED)) this.watch.line(e, chat.cwd);
+          this.stands(chat);
+        } catch (err) {
+          this.forget(id); // it begins anew
+          this.deps.log(`what was watched of a chat cannot be read: ${(err as Error).name}`);
+        }
       }
     this.show();
     this.tick = setInterval(() => {
-      for (const id of this.watch.running()) this.watch.changed.add(id);
+      for (const id of this.watch.goesBy(this.deps.now())) this.look(id);
       this.show();
     }, this.tickMs);
     this.tick.unref();
@@ -67,6 +78,7 @@ export class Watching {
     this.closed = true; // the CLIs end now, and that says nothing
     for (const t of [this.soon, this.keeps, this.tick]) clearTimeout(t ?? undefined);
     this.soon = this.keeps = this.tick = null;
+    for (const id of this.watch.changed) this.unkept.add(id);
     this.keep();
   }
 
@@ -104,6 +116,7 @@ export class Watching {
     if (!on) {
       for (const { key } of this.deps.store.settingsFrom(KEPT)) this.deps.store.dropSetting(key);
       this.unkept.clear();
+      this.rows.clear();
       this.watch.clear();
       for (const chat of chats) this.put(chat, []);
     }
@@ -117,6 +130,7 @@ export class Watching {
   private forget(id: Id): void {
     this.watch.forget(id);
     this.unkept.delete(id);
+    this.rows.delete(id);
     this.deps.store.dropSetting(KEPT + id);
   }
 
@@ -130,10 +144,14 @@ export class Watching {
     this.watch.changed.clear();
     for (const id of ids) {
       this.unkept.add(id);
-      const chat = this.deps.chat(id);
-      if (chat) this.put(chat, this.watch.list(id, this.deps.now()));
+      this.look(id);
     }
     if (this.unkept.size) this.keeps ??= setTimeout(() => ((this.keeps = null), this.keep()), KEEP_MS).unref();
+  }
+
+  private look(id: Id): void {
+    const chat = this.deps.chat(id);
+    if (chat) this.put(chat, this.watch.list(id, this.deps.now()));
   }
 
   private put(chat: Chat, found: Chat['watched'] & object): void {
@@ -145,13 +163,14 @@ export class Watching {
 
   private keep(): void {
     const { store } = this.deps;
+    const rows = [...this.unkept].flatMap((id) => {
+      const row = this.deps.chat(id) && this.watch.kept(id);
+      const hash = row && hashOf(row);
+      return row && hash && hash !== this.rows.get(id) ? [{ id, row, hash }] : [];
+    });
     try {
-      store.atomic(() => {
-        for (const id of this.unkept) {
-          const kept = this.deps.chat(id) && this.watch.kept(id);
-          if (kept) store.putSetting(KEPT + id, kept);
-        }
-      });
+      if (rows.length) store.atomic(() => rows.forEach(({ id, row }) => store.putSetting(KEPT + id, row)));
+      for (const { id, hash } of rows) this.rows.set(id, hash);
       this.unkept.clear();
     } catch (err) {
       this.deps.log(`keeping what was watched failed: ${(err as Error).name}`); // a full disk: once more with the next one

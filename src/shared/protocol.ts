@@ -1159,9 +1159,9 @@ export interface ChatAgent {
 export interface Watched {
   id: Id; // for watched_known
   kind: 'again' | 'long' | 'taken' | 'red' | 'lost'; // a command that fails again and again, or runs for hours; a check that was taken away; an end while a check was red; an agent that ended without a report
-  what: string; // the command, the line that was added, or the file, without secrets. lost: the agent's name
-  how?: 'skip' | 'deleted' | 'unchecked' | 'forced'; // of 'taken': a test is skipped now, a test file was deleted, --no-verify, a push with force
-  times?: number; // of 'again': in a row
+  what: string; // the command, or the line that was added, without secrets. lost: the agent's name
+  how?: 'skip' | 'unchecked' | 'forced'; // of 'taken': a test is skipped now, --no-verify, a push with force
+  times?: number; // of 'again': in a row. Of 'lost': so many agents that ended together, and then `what` is empty
   since: IsoTime;
   agent?: { callId: string; name: string }; // the agent that did it. Missing: the chat itself
   seq: number; // the line of the transcript that shows it

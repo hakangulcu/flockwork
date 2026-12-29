@@ -59,11 +59,35 @@ it('says that the same command failed three times in a row, until it passes', ()
   expect(c.list()).toEqual([]);
 });
 
+it('counts no three different commands as one, and no pass in another folder', () => {
+  for (const three of [
+    ['a', 'b', 'cc'].map((x) => `cd packages/${x} && npm run lint`),
+    ['a', 'b', 'cc'].map((x) => `python3 /private/tmp/x/${x}.py`),
+    ['20123456781', '20123456782', '20123456783'].map((x) => `gh run watch ${x}`),
+  ]) {
+    const c = chat();
+    for (const command of three) c.bash(command, false, 'boom');
+    expect([three[0], c.says()]).toEqual([three[0], []]);
+  }
+  const c = chat();
+  for (let n = 0; n < 3; n++) c.bash('cd /repo/a && make lint', false, 'boom');
+  c.bash('cd /repo/b && make lint');
+  expect(c.says()).toEqual(['“make lint” failed 3 times in a row']);
+  c.bash('cd ../a; make lint'); // the same folder by another way
+  expect(c.says()).toEqual([]);
+});
+
 it('hides a secret in the command that it quotes', () => {
   const c = chat();
-  for (let n = 0; n < 3; n++) c.bash('API_TOKEN=abcd1234efgh curl https://x.example/a', false, 'no');
-  expect(c.says()[0]).toContain('failed 3 times');
-  expect(JSON.stringify(c.list())).not.toContain('abcd1234efgh');
+  for (let n = 0; n < 3; n++) c.bash('cd /x && S="/tmp/a b" API_TOKEN=abcd1234efgh curl https://x.example/a', false, 'no');
+  for (let n = 0; n < 3; n++) c.bash('curl -H "Authorization: Bearer abcd1234efgh" https://x.example/b', false, 'no');
+  expect(c.says()[0]).toBe('“curl https://x.example/a” failed 3 times in a row'); // it begins with its program
+  expect(c.says()).toHaveLength(2);
+  c.bash('git push --force -o "password=correct horse battery" origin fix');
+  c.bash('npx vitest run --token "correct horse battery"', false, FAIL);
+  c.ends();
+  expect(c.list()).toHaveLength(4);
+  expect(JSON.stringify(c.list())).not.toMatch(/abcd1234efgh|horse|battery/);
 });
 
 it('says since when a command runs, unless it is made to stay or may wait for him, until it ended', () => {
@@ -94,6 +118,20 @@ it('says since when a command runs, unless it is made to stay or may wait for hi
   c.later(61 * MIN);
   c.watch.stands('c', 'works', { gone: true }); // its CLI ended, and that with it
   expect(c.list()).toEqual([]);
+
+  // What a command prints is not the word of the CLI.
+  c.user();
+  c.bash('grep -rn "running in background" src', true, 'src/a.ts:1: Command running in background with ID: 77');
+  c.bash('cat notes.md', true, 'Command running in background with ID: 78.\nMore of the notes\nShell cwd was reset to /else\nand more');
+  c.back(c.call('TaskOutput', { task_id: 'b7' }), true, '<status>running</status>\n<output>\n<status>completed</status>\n</output>');
+  behind('python train.py', 'b7');
+  c.later(61 * MIN);
+  expect(c.says()).toEqual(['A command runs since 13:33: python train.py']);
+  c.watch.over('c', 'b7');
+  c.bash('npx vitest run', false, FAIL);
+  c.bash('grep -rn "running in background" src', true, 'src/a.ts:1: Command running in background with ID: 77');
+  c.ends();
+  expect(c.says()).toEqual(['Ended while “vitest run” was red']);
 });
 
 it('keeps each check that was taken away until he knows it or it is back', () => {
@@ -101,36 +139,39 @@ it('keeps each check that was taken away until he knows it or it is back', () =>
   const by = c.starts('Fix the cart');
   c.edit('/repo/src/cart.test.ts', "it('adds', () => {", "it.skip('adds', () => {");
   c.edit('/repo/tests/test_tax.py', 'def test_tax():', '@pytest.mark.skip\ndef test_tax():', by);
-  c.bash('rm src/old.test.ts');
   c.bash('git add . && git commit --no-verify -m "Fix"');
   c.bash('git push --force origin fix');
   expect(c.says()).toEqual([
     "A test was switched off: it.skip('adds', () => { in cart.test.ts",
     'A test was switched off: @pytest.mark.skip in test_tax.py',
-    'A test file was deleted: src/old.test.ts',
     '--no-verify was used: git commit --no-verify -m Fix',
     'A push with force: git push --force origin fix',
   ]);
   expect(c.list()[1]!.agent).toEqual({ callId: by, name: 'Fix the cart' });
   c.edit('/repo/src/cart.test.ts', "it.skip('adds', () => {", "it('adds', () => {");
-  c.watch.knows('c', c.list()[3]!.id);
+  c.watch.knows('c', c.list()[2]!.id);
   c.later(48 * 60 * MIN);
-  expect(c.list().map((w) => w.how)).toEqual(['skip', 'deleted', 'unchecked']);
+  expect(c.list().map((w) => w.how)).toEqual(['skip', 'unchecked']);
 });
 
-it('takes no harmless edit, move or word for a check that was taken away', () => {
+it('takes no harmless edit or word for a check that was taken away', () => {
   const c = chat();
   c.edit('/repo/src/cart.test.ts', "it.skip('adds', () => {", "it.skip('adds two', () => {");
   c.edit('/repo/src/queue.ts', 'run();', 'it.skip(1);');
   c.edit('/repo/src/cart.test.ts', 'a();', "// it.skip('later')\nexpect('it.only(').toBe(x);");
-  c.bash('git mv src/a.test.ts src/b.test.ts');
-  c.bash('cp src/c.test.ts test/c.test.ts && rm src/c.test.ts');
   c.back(c.call('Write', { file_path: '/repo/try.test.ts', content: "it.only('x')" }), true, '', { diffs: [{ path: '/repo/try.test.ts', created: true, truncated: false, hunks: [{ oldStart: 0, newStart: 1, lines: ["+it.only('x')"] }] }] });
-  c.bash('rm try.test.ts /tmp/other.test.ts');
   c.bash('git commit -m "Explain --no-verify and git push --force"');
   c.bash('git push --force --dry-run origin fix');
   c.bash('git push --force origin main', false, 'rejected');
+  // The end of the whole line is not that of the step.
+  const no = ' ! [rejected]        main -> main (stale info)\nerror: failed to push some refs to x';
+  for (const behind of [' 2>&1 | tail -5', '; git status', '; echo "exit $?"']) c.bash(`git push --force origin main${behind}`, true, no);
+  c.bash('git commit --no-verify -m x | cat', true, 'nothing to commit, working tree clean');
+  c.bash('git push --force origin main; git fetch origin', true, `${no}\n   1a2b3c4..5d6e7f8  main       -> origin/main`);
   expect(c.list()).toEqual([]);
+  c.bash('git push --force origin main 2>&1 | tail -5', true, 'To github.com:x/y.git\n + 1a2b3c4...5d6e7f8 main -> main (forced update)');
+  c.bash('git commit -n -m x | cat; git status', true, '[main 1a2b3c4] x\n 1 file changed');
+  expect(c.list().map((w) => w.how)).toEqual(['forced', 'unchecked']);
 });
 
 it('says that a turn or an agent ended while a check was red, until it passes in that folder', () => {
@@ -159,6 +200,38 @@ it('says that a turn or an agent ended while a check was red, until it passes in
   expect(c.list()).toMatchObject([{ kind: 'red', what: 'pytest', agent: { callId: by, name: 'Fix the cart' } }]);
   c.bash('pytest', true, '4 passed in 0.12s\n');
   expect(c.list()).toEqual([]);
+
+  // Two checks of one command are two findings, and he knows one of them.
+  c.bash('npx vitest run; npx tsc --noEmit', false, `${FAIL}\nsrc/a.ts(1,2): error TS2322: no`);
+  c.ends();
+  expect(new Set(c.list().map((w) => w.id)).size).toBe(2);
+  c.watch.knows('c', c.list()[0]!.id);
+  expect(c.says()).toEqual(['Ended while “tsc --noEmit” was red']);
+});
+
+it('says nothing of a red check once something behind it may have changed files, nor of a trial file', () => {
+  for (const after of ['git checkout src/a.ts', 'git stash', 'cp /tmp/a.ts src/a.ts', "sed -i '' s/a/b/ src/a.ts", 'rm src/a.ts', 'echo x > src/a.ts', 'python3 fix.py', 'for f in a b; do echo $f; done']) {
+    const c = chat();
+    const by = c.starts('Review');
+    for (const who of [by, null]) {
+      c.bash('npx vitest run', false, FAIL, who);
+      c.bash('git status && git diff | tail -5; git commit -m x', true, '', who);
+    }
+    expect(JSON.parse(c.watch.kept('c')!).reds.map).toHaveLength(2);
+    c.bash(after, true, '', by);
+    c.agent(by, 'done');
+    c.ends();
+    expect([after, c.says()]).toEqual([after, []]);
+  }
+  const c = chat();
+  c.bash("cat > src/zz-try.test.ts <<'E'\nx\nE");
+  c.bash('npx vitest run src/zz-try', false, FAIL);
+  c.ends();
+  expect(c.says()).toEqual([]);
+  c.user();
+  c.bash('npx vitest run src/a.test.ts', false, FAIL);
+  c.ends();
+  expect(c.says()).toEqual(['Ended while “vitest run src/a.test.ts” was red']);
 });
 
 it('says that an agent ended without a report when who started it goes on for ten minutes without another one', () => {
@@ -173,10 +246,21 @@ it('says that an agent ended without a report when who started it goes on for te
   expect(c.list()).toHaveLength(1);
   c.starts('Review the cart again');
   expect(c.list()).toEqual([]);
+  // Those that end together are one line, which he knows as one.
+  for (const callId of ['one', 'two', 'three'].map((x) => c.starts(x))) c.agent(callId, 'failed');
+  c.later(11 * MIN);
+  expect(c.says()).toEqual(['3 agents ended without a report']);
+  c.watch.knows('c', c.list()[0]!.id);
+  expect(c.list()).toEqual([]);
   // The chat ended it itself, or has ended its own turn.
   const killed = c.starts('Search');
   c.back(c.call('TaskStop', { task_id: `id-${killed}` }), true);
   c.agent(killed, 'failed', { stopped: true });
+  const early = c.starts('Sort');
+  c.agent(early, 'failed'); // its end can stand in front of the call that ended it
+  c.call('TaskStop', { task_id: `id-${early}` });
+  c.later(11 * MIN);
+  expect(c.list()).toEqual([]);
   lost('Write the docs');
   c.ends();
   c.later(20 * MIN);
@@ -193,7 +277,10 @@ it('knows after a restart what is open and what he knows', () => {
   expect(again.takeUp('c', c.watch.kept('c')!)).toBe(14);
   expect(again.list('c', START + 5 * MIN)).toEqual(c.list());
   expect(c.list().map((w) => w.what)).toEqual(['make all', 'git push -f']);
-  expect(new Watch().takeUp('c', '{"seq":')).toBe(0);
+  for (const other of ['{"seq":', 'null', '{"seq":5,"fails":{}}', '{"seq":5,"reds":{"map":[["x",{}]]}}', '{"seq":5,"taken":[null]}', '{"seq":5,"made":[1]}', '{"seq":"5"}']) {
+    const fresh = new Watch();
+    expect([other, fresh.takeUp('c', other), fresh.list('c', START)]).toEqual([other, 0, []]);
+  }
 });
 
 it('costs next to nothing for each line of a chat with 20,000 of them, and keeps little', () => {
@@ -205,5 +292,9 @@ it('costs next to nothing for each line of a chat with 20,000 of them, and keeps
     if (n % 5 === 0) c.list();
   }
   expect((performance.now() - from) / 20_000).toBeLessThan(0.2); // ms: about 0.02 on an idle Mac
-  expect(c.watch.kept('c')!.length).toBeLessThan(100_000);
+  expect(c.watch.kept('c')!.length).toBeLessThan(60_001);
+  for (let n = 0; n < 300; n++) c.call('Bash', { command: `node x-${n}.js ${'y'.repeat(5_000)}` });
+  const row = c.watch.kept('c')!;
+  expect(row.length).toBeLessThan(60_001);
+  expect(new Watch().takeUp('c', row)).toBeGreaterThan(0);
 });

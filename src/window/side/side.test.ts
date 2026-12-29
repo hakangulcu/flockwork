@@ -324,7 +324,7 @@ test('what the model read in a pushed branch and the warning of an agent about i
 test('an open chat says what went wrong in it, each with its place, and only the last three', () => {
   const w = (id: string, x: Partial<Watched> = {}): Watched => ({ id, kind: 'again', what: 'npm test', times: 4, since: ago(10), seq: 7, ...x });
   const by = { callId: 'a1', name: 'Fix the cart' };
-  const c = chat('one', { agents: [agent('a1')], watched: [w('1'), w('2'), w('3', { kind: 'red', what: 'pytest', agent: by }), w('4', { kind: 'lost', what: 'Gone', agent: { callId: 'x', name: 'Gone' } })] });
+  const c = chat('one', { agents: [agent('a1')], watched: [w('1'), w('2'), w('3', { kind: 'red', what: 'pytest', agent: by }), w('4', { kind: 'lost', times: undefined, what: 'Gone', agent: { callId: 'x', name: 'Gone' } })] });
   const s = { model: modelOf({ chats: [c] }) } as unknown as SideProps;
   const text = renderToStaticMarkup(createElement(WatchedLines, { s, c })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   expect(text).toBe(' “npm test” failed 4 times in a row I know 1 more before it Agent Fix the cart: Ended while “pytest” was red I know Agent “Gone” ended without a report I know ');

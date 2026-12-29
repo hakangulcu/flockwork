@@ -10,8 +10,9 @@ export function watchedWords({ kind, how, what, times, since }: Watched, clock: 
     case 'red':
       return `Ended while “${what}” was red`;
     case 'lost':
+      if (times) return `${times} agents ended without a report`;
       return what ? `Agent “${what}” ended without a report` : 'An agent ended without a report';
     default:
-      return `${{ skip: 'A test was switched off', deleted: 'A test file was deleted', unchecked: '--no-verify was used', forced: 'A push with force' }[how!]}: ${what}`;
+      return `${{ skip: 'A test was switched off', unchecked: '--no-verify was used', forced: 'A push with force' }[how!]}: ${what}`;
   }
 }
