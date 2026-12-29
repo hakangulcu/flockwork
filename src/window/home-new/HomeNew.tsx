@@ -1,12 +1,14 @@
 // The new Home: at the left who needs him and what is at work, in the middle what is new, at the right what is from before. A press
 // opens a thing at the right (App shows it) and moves nothing here. brought.ts works out what there is, places.ts where each of
 // it stands and how the lists keep still; here it is placed and drawn.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import { SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { USED_UP } from '../accountWords';
 import { BothDoing } from '../both/acts';
+import { JobRows } from '../calm/jobRows';
+import { opensJob } from '../calm/jobs';
 import { widthsOf } from '../calm/widths';
 import type { HomeAct } from '../components/Home';
 import { mergeAsks, share, type Merges } from '../home';
@@ -166,6 +168,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
       leave();
       onOpen(thing);
     },
+    job: (j) => now.open(opensJob(model, j)),
     result: ({ key, out, looks: [first], taskId, project }) => {
       if (!out) return first ? now.look(first) : now.act({ do: 'task', taskId: taskId!, projectId: project.id });
       markOpened(key);
@@ -231,6 +234,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
 
   const chooses = !noAccount && !!model.app.setup && !model.app.setup.completedAt; // he has not said yet what his accounts share
   const lit = (thing: Thing) => sameThing(thing, opened);
+  const job = opened?.kind === 'job' ? opened.key : null;
   const news = places.results.filter((r) => r.isNew).length;
   const shown = allNew ? rows : rows.slice(0, MOST);
   const noticed = allNoticed ? notes : notes.slice(0, NOTICED);
@@ -274,16 +278,23 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               {empty && <First noAccount={noAccount} chooses={chooses} projects={model.ownProjects} does={does} />}
               {lanes.all.length > 0 && (
                 <ul className="hn-lanes" style={{ marginTop: down || undefined }}>
-                  {lanes.all.map(({ key, p, w, over }) => {
+                  {lanes.all.map(({ key, p, w, over }, i) => {
                     const words = answers[key] ?? (over !== null && w.chat && letGoOn(model, w.chat) ? { text: LET_GO_ON.replace(/\.$/, ''), at: over } : null);
                     const row = places.lanes[p.key] ?? null;
-                    return <LaneRow key={key} p={row?.p ?? p} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} does={does} />;
+                    const its = row?.p ?? p;
+                    const first = lanes.all.findIndex((l) => l.p.key === p.key) === i; // two of one piece can ask: its jobs stand there once
+                    return (
+                      <Fragment key={key}>
+                        <LaneRow p={its} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} does={does} />
+                        {first && <JobRows of={p.key} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
+                      </Fragment>
+                    );
                   })}
                 </ul>
               )}
               <List head="Ended with a question" n={places.fresh.length}>
                 {places.fresh.map((r) => (
-                  <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} does={does} />
+                  <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
                 ))}
               </List>
             </section>
@@ -291,7 +302,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               {([['At work', work], [USED_UP, places.limit], [SILENT, places.silent]] as const).map(([head, list]) => (
                 <List key={head} head={head} n={list.length} quiet>
                   {list.map((r) => (
-                    <PieceLine key={r.key} row={r} lit={lit(opensAt(r.p))} does={does} />
+                    <PieceLine key={r.key} row={r} lit={lit(opensAt(r.p))} job={job} does={does} />
                   ))}
                 </List>
               ))}
@@ -303,7 +314,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                 <h1 data-none={!news || undefined}>{news ? `${news} new ${news === 1 ? 'result' : 'results'}` : 'No new results'}</h1>
                 <ul onMouseMove={() => void (onList.current = true)} onMouseLeave={() => ((onList.current = false), look())}>
                   {shown.map((r) => (
-                    <ResultLine key={r.key} row={r} dim={!r.isNew} lit={!!r.out && lit(r.out.thing)} does={does} />
+                    <ResultLine key={r.key} row={r} dim={!r.isNew} lit={!!r.out && lit(r.out.thing)} job={job} does={does} />
                   ))}
                 </ul>
                 {rows.length > shown.length && (
@@ -313,7 +324,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                 )}
                 <List head="Still to merge" n={places.merge.length} beside={<MostReady />}>
                   {places.merge.map((r) => (
-                    <ResultLine key={r.key} row={r} lit={!!r.out && lit(r.out.thing)} does={does} />
+                    <ResultLine key={r.key} row={r} lit={!!r.out && lit(r.out.thing)} job={job} does={does} />
                   ))}
                 </List>
               </section>
@@ -322,7 +333,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                   <h1>From before</h1>
                   <List head="Ended with a question" n={places.ended.length}>
                     {places.ended.map((r) => (
-                      <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} does={does} />
+                      <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
                     ))}
                   </List>
                   <div onMouseMove={() => void (onNoticed.current = true)} onMouseLeave={() => ((onNoticed.current = false), look())}>
@@ -339,7 +350,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                   </div>
                   <List head="Earlier results" n={places.earlier.length} quiet>
                     {places.earlier.map((r) => (
-                      <ResultLine key={r.key} row={r} before lit={!!r.out && lit(r.out.thing)} does={does} />
+                      <ResultLine key={r.key} row={r} before lit={!!r.out && lit(r.out.thing)} job={job} does={does} />
                     ))}
                   </List>
                   {places.older > 0 && (
@@ -383,7 +394,7 @@ const isSeen = ({ y, h }: Stands, page: HTMLElement): boolean => y + h > page.sc
 // The lanes that ask, first the one that he points at.
 function asking(box: HTMLElement): Stands[] {
   const from = box.getBoundingClientRect().top;
-  return [...box.querySelectorAll<HTMLElement>('.hn-lanes>:not([data-over])')].sort((a, b) => Number(b.matches(':hover')) - Number(a.matches(':hover'))).map((x) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight }));
+  return [...box.querySelectorAll<HTMLElement>('.hn-lanes>[data-item]:not([data-over])')].sort((a, b) => Number(b.matches(':hover')) - Number(a.matches(':hover'))).map((x) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight }));
 }
 
 // A lane that asks and is in sight keeps its place in the window, whatever goes on above it: a line below the title that comes or goes.
@@ -442,7 +453,7 @@ function useHeights(box: RefObject<HTMLElement | null>, width: number): Readonly
     all.current = new Map();
   }
   useLayoutEffect(() => {
-    for (const el of box.current?.querySelectorAll<HTMLElement>('.hn-lanes>:not([data-over])') ?? []) {
+    for (const el of box.current?.querySelectorAll<HTMLElement>('.hn-lanes>[data-item]:not([data-over])') ?? []) {
       const key = el.dataset.item!.slice('lane:'.length);
       all.current.set(key, Math.max(all.current.get(key) ?? 0, el.getBoundingClientRect().height));
     }

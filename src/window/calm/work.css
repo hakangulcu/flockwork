@@ -27,12 +27,21 @@
 .cw-text{margin-top:1px!important;font:var(--c-words);color:var(--c-ink1);display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .cw-far{margin-top:2px!important;font:var(--c-small);color:var(--c-ink3);overflow-wrap:anywhere}
 .cw-far .c-link{position:relative;z-index:1;text-align:left;color:var(--c-ink1)}.cw-far .c-link:hover{color:var(--c-ink)}
-.cw-far .c-link[data-is=failed]{color:var(--c-failed)}.cw-far em{font-style:normal;color:var(--c-failed)}
+.cw-far .c-link[data-is=failed]{color:var(--c-failed)}.cw-far em{white-space:nowrap;font-style:normal;color:var(--c-failed)}
 .cw-by .c-sign{margin-right:6px;vertical-align:-1px}
 
 /* a line of its own that opens something else: what he may not have heard, a question from before */
 .cw-more{position:relative;z-index:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:3px;padding-bottom:1px;text-align:left;font:var(--c-words);color:var(--c-ink1);overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
 .cw-more b{font-weight:500;color:var(--c-ink)}.cw-more:hover{color:var(--c-ink);text-decoration-color:var(--c-ink3)}
+
+/* the jobs of its agents, below it: smaller, and 20 px further in */
+.cw-jobs{margin:-4px 0 0 20px;padding-bottom:4px;list-style:none}
+.cw-jobs .cw-row{gap:0 11px;padding-block:3px 4px}.cw-jobs .cw-sign{margin-top:3px}.cw-jobs .cw-sign[data-is=asks]{margin-top:2px}.cw-jobs .cw-sign[data-is=works]{width:8px;height:8px;margin:6px 2.5px 0}
+.cw-jobs .cw-row .cw-name{font:500 14px/20px var(--c-font)}
+.cw-jobs .cw-text{margin-top:0!important;font:var(--c-small);color:var(--c-ink2)}
+.cw-jobs .cw-row[data-is=asks] .cw-state{color:var(--c-waits)}.cw-jobs .cw-state b{margin-right:10px;font-weight:400;color:var(--c-ink1)}
+.cw-fold button{display:flex;padding:0;align-items:center;gap:11px;width:100%;height:27px;text-align:left;font:var(--c-small);color:var(--c-ink2)}.cw-fold button:hover{color:var(--c-ink)}.cw-fold em{font-style:normal;color:var(--c-failed)}
+.cw-fold button svg{flex:none;width:13px;height:13px;color:var(--c-ink3)}.cw-fold [aria-expanded=true] svg{transform:rotate(90deg)}
 
 /* a lane */
 .cw-row[data-lane]{margin:0;padding:15px 18px 17px;border:1.4px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card)}

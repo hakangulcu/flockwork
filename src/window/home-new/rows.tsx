@@ -2,11 +2,14 @@
 import { Fragment, memo, type ReactNode } from 'react';
 import type { Id } from '../../shared/protocol';
 import type { BothDoes } from '../both/acts';
+import { JobRows } from '../calm/jobRows';
+import { goesOn } from '../calm/jobs';
 import { Sign, lasted } from '../calm/parts';
 import { WorkRow, type WorkIs } from '../calm/work';
 import { RequestButton } from '../components/AllowButton';
 import type { HomeAct } from '../components/Home';
 import { CUT_OFF, clock } from '../model';
+import type { JobNow } from '../../shared/jobs';
 import type { Thing } from '../side/thing';
 import { besideOf, heardOf, signOf, whenOf, type Out, type Piece, type Waiting } from './brought';
 import type { Ended } from './ended';
@@ -18,6 +21,7 @@ import type { EndedRow, PieceRow, ResultRow } from './places';
 export interface Does {
   now: number;
   open(thing: Thing): void;
+  job(j: JobNow): void;
   result(r: ResultRow): void;
   look(l: LookRow): void;
   noticed(x: Noticed): void;
@@ -55,7 +59,7 @@ const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   </button>
 );
 
-export const howFar = ({ far }: Piece): ReactNode[] => far.more.map((x) => (x.failed ? <em key={x.says}>{x.says}</em> : x.says));
+export const howFar = ({ far }: Piece): ReactNode[] => far.more.map((x) => (x.failed ? <em key={x.says}>{x.says}</em> : x.bad ? <Fragment key={x.bad}>{x.says}<em>{x.bad}</em></Fragment> : x.says));
 export const joined = (parts: readonly ReactNode[]): ReactNode =>
   parts.map((x, i) => (
     <Fragment key={i}>
@@ -107,9 +111,10 @@ const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || 
 export const opensAt = (p: Piece): Thing => p.pair ?? (p.is === 'works' && p.taskId ? { kind: 'task', id: p.taskId } : { kind: 'chat', id: p.chatId });
 
 // One that goes on, or that nobody can say more of now.
-export const PieceLine = memo(function PieceLine({ row, lit, does }: { row: PieceRow; lit: boolean; does: Does }) {
+export const PieceLine = memo(function PieceLine({ row, lit, job, does }: { row: PieceRow; lit: boolean; job: string | null; does: Does }) {
   const { p } = row;
   return (
+    <>
     <WorkRow
       item={`piece:${p.key}`}
       is={p.is === 'works' ? 'works' : 'open'}
@@ -127,6 +132,8 @@ export const PieceLine = memo(function PieceLine({ row, lit, does }: { row: Piec
     >
       <Heard looks={row.looks} does={does} />
     </WorkRow>
+    <JobRows of={p.key} jobs={p.jobs} shut={p.is !== 'works' && !p.jobs?.some(goesOn)} now={does.now} lit={job} onOpen={does.job} />
+    </>
   );
 });
 
@@ -134,7 +141,7 @@ const SIGN: Record<Out['is'], WorkIs> = { came: 'done', failed: 'failed', stoppe
 const WORD: Partial<Record<Out['is'], string>> = { failed: 'Failed', stopped: 'Stopped', made: 'New' };
 
 // before: under Earlier results. dim: he opened it since he came, and it keeps its place and its height.
-export const ResultLine = memo(function ResultLine({ row, before, dim, lit, does }: { row: ResultRow; before?: boolean; dim?: boolean; lit: boolean; does: Does }) {
+export const ResultLine = memo(function ResultLine({ row, before, dim, lit, job, does }: { row: ResultRow; before?: boolean; dim?: boolean; lit: boolean; job: string | null; does: Does }) {
   const { p, out, looks, found, project } = row;
   const merged = [out?.merged && out.at, ...looks.map((l) => l.merged)].flatMap((x) => (x && x >= (out?.at ?? '') ? [x] : [])).sort().at(-1);
   const cut = out?.is === 'stopped' && out.text === `${CUT_OFF}.`;
@@ -148,6 +155,7 @@ export const ResultLine = memo(function ResultLine({ row, before, dim, lit, does
     </button>
   );
   return (
+    <>
     <WorkRow
       item={`row:${row.key}`}
       is={is}
@@ -166,17 +174,22 @@ export const ResultLine = memo(function ResultLine({ row, before, dim, lit, does
     >
       <Heard looks={looks} does={does} />
     </WorkRow>
+    {!row.inside && <JobRows of={p?.key ?? ''} jobs={p?.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
+    </>
   );
 });
 
-export const EndedLine = memo(function EndedLine({ row, lit, does }: { row: EndedRow; lit: boolean; does: Does }) {
+export const EndedLine = memo(function EndedLine({ row, lit, job, does }: { row: EndedRow; lit: boolean; job: string | null; does: Does }) {
   const { x, p } = row;
   return (
+    <>
     <WorkRow item={row.key} is="ended" name={row.name} project={row.project.name} onProject={() => does.map(row.project.id)} state={ageOf(x.at, does.now)} at={x.at} text={row.who ? `${row.who}: ${x.text}` : x.text} most={3} title={x.text} lit={lit} onOpen={() => does.open({ kind: 'chat', id: x.chatId })}
       far={<>{p && row.only && hasFar({ p, found: row.found }) && <><Far p={p} found={row.found} does={does} short /> · </>}<SeenEnded x={x} does={does} /></>}
     >
       <Heard looks={row.looks} does={does} />
     </WorkRow>
+    {row.only && <JobRows of={p!.key} jobs={p!.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
+    </>
   );
 });
 

@@ -184,19 +184,20 @@ export function holds({ down, up }: { down: number; up: number }, want: number, 
 /* ---------- the arrow keys ---------- */
 
 export interface Spot {
-  x: number; // its middle: the same for all of one column
+  x: number; // its middle: about the same for all of one column
   y: number;
   h: number;
 }
+const COLUMN = 40; // px: rows of one column can begin further in than others
 // Up and down in a column, left and right to the row at the same height in the next one. null: there is none.
 export function nextSpot(all: readonly Spot[], at: number, key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'): number | null {
   const me = all[at];
   if (!me) return all.length ? 0 : null;
-  const same = (x: Spot) => Math.abs(x.x - me.x) < 8;
+  const same = (x: Spot) => Math.abs(x.x - me.x) < COLUMN;
   const best = (of: (x: Spot) => boolean, far: (x: Spot) => number) => all.reduce<number | null>((n, x, i) => (i !== at && of(x) && (n === null || far(x) < far(all[n]!)) ? i : n), null);
   if (key === 'ArrowDown') return best((x) => same(x) && x.y > me.y, (x) => x.y);
   if (key === 'ArrowUp') return best((x) => same(x) && x.y < me.y, (x) => -x.y);
   const side = key === 'ArrowRight' ? 1 : -1;
-  const next = Math.min(...all.filter((x) => (x.x - me.x) * side >= 8).map((x) => (x.x - me.x) * side));
-  return best((x) => Math.abs((x.x - me.x) * side - next) < 8, (x) => (x.y > me.y ? x.y - me.y : Math.max(0, me.y - x.y - x.h + 1)));
+  const next = Math.min(...all.filter((x) => (x.x - me.x) * side >= COLUMN).map((x) => (x.x - me.x) * side));
+  return best((x) => Math.abs((x.x - me.x) * side - next) < COLUMN, (x) => (x.y > me.y ? x.y - me.y : Math.max(0, me.y - x.y - x.h + 1)));
 }

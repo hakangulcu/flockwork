@@ -94,9 +94,15 @@ function Asks({ p, w, restarting, does }: { p: Piece; w: Asking; restarting: boo
   const word = card.head || card.word;
   const quiet = card.kind === 'question' || !!card.trust;
   const what = w.is === 'failed' || card.kind === 'cut' ? '' : quiet ? w.who && `${w.who} asks` : w.who ? `${w.who} ${lower(word)}` : word;
+  const job = card.pending && p.jobs?.find((j) => j.is === 'asks' && j.job.agents.some((a) => a.chatId === card.id));
   return (
     <>
-      {what && <p className="hn-what">{what}</p>}
+      {what && (
+        <p className="hn-what">
+          {what}
+          {job && `, from its job ${job.name}`}
+        </p>
+      )}
       <Ask p={p} w={w} restarting={restarting} does={does} />
       {card.waits && <p className="hn-small">{card.waits}</p>}
     </>
@@ -146,7 +152,7 @@ function Ask({ p, w, restarting, does }: { p: Piece; w: Asking; restarting: bool
           <RequestButton requestKey={key} onPress={() => does.answer(w, SAID[says.no] ?? `You answered: ${says.no}`, { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
             {all || says.no !== 'Deny' ? says.no : 'Do not allow'}
           </RequestButton>
-          {p.far.more.length > 0 && <span className="hn-end">{joined(howFar(p))}</span>}
+          {p.far.more.length > 0 && <span className="hn-end" data-own={!!p.jobs || undefined}>{joined(howFar(p))}</span>}
         </div>
       </div>
     );

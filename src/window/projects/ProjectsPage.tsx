@@ -3,11 +3,14 @@
 // columns.ts says what there is, useColumns.ts which have an area, kept.ts what he did by hand.
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
+import type { JobNow } from '../../shared/jobs';
 import { howItRuns, isShell } from '../../shared/request';
 import { Icon } from '../components/icons';
 import { RequestButton } from '../components/AllowButton';
 import { Menu } from '../components/parts';
 import { useCut } from '../components/useCut';
+import { JobRows } from '../calm/jobRows';
+import { goesOn, opensJob } from '../calm/jobs';
 import { Sign, lasted } from '../calm/parts';
 import { WorkRow } from '../calm/work';
 import { EDGE, widthsOf } from '../calm/widths';
@@ -260,16 +263,16 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
   const { now: ended, head, yesterday, before } = useMemo(() => daysOf(c.rests, now), [c.rests, now]);
   const model = acts.model;
   const bars = useMemo(() => (day && axis ? barsOf(day, workersOf(c), axis, (id) => model.named(id)?.name) : []), [c, day, axis]); // eslint-disable-line react-hooks/exhaustive-deps
-  const things = new Map<string, Thing>([...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
-  const row = (r: Row) => <Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />;
+  const things = new Map<string, Thing>([...c.jobs.map((j) => [j.key, opensJob(model, j)] as const), ...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
+  // The jobs of its agents, directly below it.
+  const jobs = (of: string, all: JobNow[] | undefined, shut = false) => all && <JobRows key={`jobs ${of}`} of={of} jobs={all} shut={shut} now={now} lit={opened?.kind === 'job' ? opened.key : null} over={over} onOpen={(j) => act.open(opensJob(acts.model, j))} />;
+  const row = (r: Row) => [<Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />, jobs(r.key, r.jobs, true)];
   const list = (name: string, all: readonly Piece[]) =>
     all.length > 0 && (
       <>
         <h2>{name}</h2>
         <ul>
-          {all.map((p) => (
-            <Goes key={p.key} p={p} now={now} over={over === p.key} opened={opened} act={act} />
-          ))}
+          {all.map((p) => [<Goes key={p.key} p={p} now={now} over={over === p.key} opened={opened} act={act} />, jobs(p.key, p.jobs, p.is !== 'works' && !p.jobs?.some(goesOn))])}
         </ul>
       </>
     );
@@ -303,9 +306,7 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
       {axis && bars.length > 0 && <Strip bars={bars} axis={axis} over={over} onOver={setOver} onOpen={(b) => act.open(things.get(b.key) ?? { kind: 'chat', id: b.key })} />}
       {c.lanes.length > 0 && (
         <ul className="pj-lanes">
-          {c.lanes.map((l) => (
-            <LaneRow key={l.w.key} l={l} now={now} lit={over === l.p.key || lit(opened, thingOf(l))} acts={acts} act={act} />
-          ))}
+          {c.lanes.map((l, i) => [<LaneRow key={l.w.key} l={l} now={now} lit={over === l.p.key || lit(opened, thingOf(l))} acts={acts} act={act} />, c.lanes.findIndex((x) => x.p.key === l.p.key) === i && jobs(l.p.key, l.p.jobs)])}
         </ul>
       )}
       {list('At work', c.works)}
@@ -336,7 +337,7 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
 function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ways = useContext(WaysTo);
   if (offline) return <p className="pj-goes">Not known</p>;
-  const { parts, ended, done, ready } = goesOf(c, now);
+  const { parts, ended, done, ready, jobs } = goesOf(c, now);
   const see = () => (ways && switchesOn(ways.model, c.id) ? ways.open(c.id) : act.open(ready!.rows[0]!.link!.thing));
   return (
     <p className="pj-goes">
@@ -360,8 +361,10 @@ function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: 
               </button>
             </>
           )}
+          {jobs && ` · ${jobs}`}
         </span>
       )}
+      {jobs && !done && <span>{jobs}</span>}
       {!parts.length && !ended && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
     </p>
   );

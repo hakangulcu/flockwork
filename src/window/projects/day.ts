@@ -1,6 +1,6 @@
 // The strip of the day in the head of a project: a line for each stretch in which a piece of work was at work, as the engine read it
 // (engine/day.ts), as many on top of each other as went on at once. No look. Pure; Strip.tsx draws it.
-import type { Id, ProjectDay } from '../../shared/protocol';
+import type { ChatAgent, Id, ProjectDay } from '../../shared/protocol';
 import { clock } from '../model';
 
 const MIN = 60_000;
@@ -22,7 +22,10 @@ export interface Worker {
   is: 'works' | 'asks' | 'over';
   at: number | null;
   failed: number | null;
+  job?: true; // of agents (shared/jobs.ts): where there is no room, it is left out before a piece
+  agents?: readonly Stretch[]; // when agents of its jobs were at work, as the window knows it itself
 }
+type Stretch = Pick<ChatAgent, 'startedAt' | 'wokenAt' | 'endedAt' | 'lastAt' | 'state'>;
 export interface Bar {
   key: string; // of the piece; of a chat that is on the page no more, its id
   name: string;
@@ -32,6 +35,7 @@ export interface Bar {
   until: number;
   is: Worker['is'] | 'failed';
   lane: number; // from above
+  job?: true;
 }
 export interface Axis {
   from: number;
@@ -83,10 +87,23 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
     spans.set(w.key, mine);
     mine.all.push(...c.spans.map((s) => ({ ...s, from: Date.parse(s.from), to: Date.parse(s.to) })));
   }
+  // The engine says only when whole chats were at work. Of an agent that was called again nobody knows when it ended before.
+  const fresh = to - Date.parse(day.to) <= 2 * READ_MS;
+  for (const w of workers) {
+    const all = (w.agents ?? []).flatMap((a) => {
+      const began = Date.parse(a.wokenAt ?? a.startedAt);
+      if (a.endedAt) return [{ from: began, to: Date.parse(a.endedAt) }];
+      return a.state === 'working' ? [{ from: began, to: fresh ? to : Date.parse(a.lastAt ?? '') || began, open: true as const }] : [];
+    });
+    if (!all.length) continue;
+    const mine = spans.get(w.key) ?? { w, all: [] };
+    spans.set(w.key, mine);
+    mine.all.push(...all);
+  }
   for (const w of workers) if (!spans.has(w.key) && (w.at !== null || w.failed !== null)) spans.set(w.key, { w, all: [] });
   const least = (LEAST / ROOM) * (to - from);
   const bars = [...spans.values()].flatMap(({ w, all }): Omit<Bar, 'lane'>[] => {
-    const its = { key: w.key, name: w.name };
+    const its = { key: w.key, name: w.name, ...(w.job && { job: w.job }) };
     const joined: { from: number; to: number; open?: true }[] = [];
     for (const s of all.sort((a, b) => a.from - b.from)) {
       const last = joined.at(-1);
@@ -99,7 +116,7 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
     // What was at work when the engine read it goes on until now, as long as the piece does.
     const last = joined.at(-1);
     // Not when that was long ago: the Mac slept, or the window did, and nobody knows what went on.
-    const works = w.is === 'works' && !!last?.open && to - Date.parse(day.to) <= 2 * READ_MS;
+    const works = w.is === 'works' && !!last?.open && fresh;
     if (works) last.to = to;
     const asks = w.is === 'asks' ? w.at : null;
     const bar = (from: number, to: number, is: Bar['is']) => ({ ...its, from, to, since: from, until: to, is });
@@ -112,11 +129,11 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
     const end = Math.min(to, Math.max(b.to, Math.max(from, b.from) + least));
     return [{ ...b, from: Math.max(from, Math.min(b.from, end - least)), to: end }];
   });
-  // More than fit at once: who works, who asks and what failed come first, then the longest.
+  // More than fit at once: pieces come before jobs, then who works, who asks and what failed, then the longest.
   const rank = { works: 0, asks: 1, failed: 2, over: 3 };
   const kept: typeof drawn = [];
   const crowd = (b: (typeof drawn)[number]) => Math.max(...[b, ...kept].map((x) => (x.from >= b.from && x.from < b.to + FREE ? kept.filter((k) => k.from <= x.from && k.to + FREE > x.from).length : 0)));
-  for (const b of drawn.toSorted((a, c) => rank[a.is] - rank[c.is] || c.to - c.from - (a.to - a.from))) if (crowd(b) < LANES) kept.push(b);
+  for (const b of drawn.toSorted((a, c) => Number(!!a.job) - Number(!!c.job) || rank[a.is] - rank[c.is] || c.to - c.from - (a.to - a.from))) if (crowd(b) < LANES) kept.push(b);
   const free: number[] = [];
   return kept
     .sort((a, b) => a.from - b.from || b.to - a.to || a.key.localeCompare(b.key))

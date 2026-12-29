@@ -1,8 +1,10 @@
 // What All projects says of each project, from the state of the app: how it goes, who needs him, what is at work, what came of it and
 // when. A piece of work is what it is on Home (brought.ts), so both pages count the same. No look, no sizes. Pure. ProjectsPage.tsx
 // draws it.
+import type { JobNow } from '../../shared/jobs';
 import type { Chat, Id, IsoTime, Task } from '../../shared/protocol';
 import { lineOf, nameOf, onlyReady, taskSays } from '../../shared/says';
+import { goesOn as jobGoesOn, jobsIn } from '../calm/jobs';
 import type { WorkIs } from '../calm/work';
 import { countOf, isSilent, needsHim } from '../counts';
 import type { Merges } from '../home';
@@ -30,6 +32,7 @@ export interface Row {
   finished: boolean; // it came to its end by itself, and with no question to him
   merged: boolean;
   ready: 'merge' | 'push' | null;
+  jobs?: JobNow[]; // as of a piece
 }
 export interface Lane {
   p: Piece;
@@ -50,6 +53,7 @@ export interface Column {
   limit: Piece[];
   silent: Piece[];
   rests: Row[]; // the newest first
+  jobs: JobNow[]; // of all its chats, for the strip of the day also those that stand in no row. No pieces of work: they are in none of these numbers
 }
 
 // opened: the results that he opened on Home. looks: what he opened of the branches.
@@ -58,6 +62,7 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
   for (const p of piecesOf(model, merges, opened)) by.set(p.project.id, [...(by.get(p.project.id) ?? []), p]);
   const closed = new Map(model.history('').map((g) => [g.key, g.chats]));
   const told = new Map(newLooks(model, looks, null).map((l) => [l.chatId, l]));
+  const jobs = [...jobsIn(model)].map(([lead, { stand, more }]) => ({ in: model.chat(lead)?.projectId, of: [...stand, ...more] }));
   return model.projects.map((project): Column => {
     const pieces = by.get(project.id) ?? [];
     const at = countOf(model, project.id);
@@ -69,7 +74,7 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
       ...model.tasks.filter((t) => t.projectId === project.id && t.status === 'done').map((t) => doneOf(model, t)),
       ...(closed.get(project.id) ?? []).filter((c) => !there.has(c.id) && !model.task(c.taskId)).map((c) => closedOf(model, c)),
     ].sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
-    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests };
+    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests, jobs: jobs.flatMap((x) => (x.in === project.id ? x.of : [])) };
   });
 }
 
@@ -108,7 +113,7 @@ function restOf(model: Model, p: Piece, told: ReadonlyMap<Id, { id: Id }>): Row 
         : null;
   const text = onlyReady(out.text) ? '' : out.by && out.text ? `${out.by}: ${out.text}` : out.text;
   const is = model.offline ? 'unknown' : out.asks ? 'ended' : out.is !== 'came' ? SIGNS[out.is] : verdict && !beside ? signOf(verdict) : link ? (verdict?.sign === 'cross' ? 'failed' : 'open') : 'done';
-  return { key: p.key, name: p.name, is, word: merged ? 'Merged' : model.offline ? '' : WORDS[out.is], at: out.at, text: merged ? saidOf(model, p.chats.flatMap((id) => model.chat(id) ?? [])) : text, link, isNew: out.isNew || is === 'open', thing: p.pair ?? out.thing, chats: p.chats, finished: !model.offline && out.is === 'came' && !out.asks, merged, ready: p.ready && isReady(p.ready) ? (p.ready.push ? 'push' : 'merge') : null };
+  return { key: p.key, name: p.name, is, word: merged ? 'Merged' : model.offline ? '' : WORDS[out.is], at: out.at, text: merged ? saidOf(model, p.chats.flatMap((id) => model.chat(id) ?? [])) : text, link, isNew: out.isNew || is === 'open', thing: p.pair ?? out.thing, chats: p.chats, finished: !model.offline && out.is === 'came' && !out.asks, merged, ready: p.ready && isReady(p.ready) ? (p.ready.push ? 'push' : 'merge') : null, ...(p.jobs && { jobs: p.jobs }) };
 }
 
 // What these chats said last, when it says more than that it is ready.
@@ -157,6 +162,7 @@ export interface HowItGoes {
   done: string; // "6 finished today: 2 merged"
   ready: { says: string; rows: Row[] } | null; // "2 ready to merge", behind it
   ended: { says: string; chatId: Id } | null; // "1 ended with a question", and the newest of them
+  jobs: string; // "3 jobs at work": beside the pieces, and in none of their numbers
 }
 // Pieces of work, not chats. Of one piece several can be true: a chat of it asks, another one failed, a third is at work.
 export function goesOf(c: Column, now: number): HowItGoes {
@@ -170,7 +176,9 @@ export function goesOf(c: Column, now: number): HowItGoes {
   const merged = today.filter((r) => r.merged).length;
   const rows = today.filter((r) => r.ready);
   const ended = new Set(c.ended.map((id) => [...c.lanes.map((l) => l.p), ...c.works, ...c.limit, ...c.silent, ...c.rests].find((x) => x.chats.includes(id))?.key ?? id)).size;
+  const jobs = c.jobs.filter((j) => j.is === 'works').length;
   return {
+    jobs: jobs ? `${jobs} ${jobs === 1 ? 'job' : 'jobs'} at work` : '',
     ended: ended ? { says: `${ended} ended with a question`, chatId: c.ended[0]! } : null,
     parts: [...part('asks', asks.size, asks.size === 1 ? 'asks you' : 'ask you'), ...part('failed', failed, 'failed'), ...part('works', works, 'at work'), ...part('quiet', c.limit.length, 'used up'), ...part('quiet', c.silent.length, 'silent')],
     done: today.length ? `${today.length} finished today${merged ? `: ${merged} merged` : ''}` : '',
@@ -203,9 +211,12 @@ export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => n
   return { of, quiet: ids.length && ids.length < places ? places - 1 : shortest() };
 }
 
-// The pieces for the strip of the day. A suggested task has no line: nobody has worked on it.
+// The pieces for the strip of the day, then the jobs of their agents. A suggested task has no line: nobody has worked on it.
 export function workersOf(c: Column): Worker[] {
-  const now = ({ key, name, chats }: Pick<Worker, 'key' | 'name' | 'chats'>, is: Worker['is'], at: number | null = null, failed: number | null = null): Worker => ({ key, name, chats, is, at, failed });
+  const now = ({ key, name, chats }: Pick<Worker, 'key' | 'name' | 'chats'>, is: Worker['is'], at: number | null = null, failed: number | null = null): Worker => {
+    const its = c.jobs.filter((j) => chats.includes(j.leadId)); // while one of them goes on, its lead does
+    return { key, name, chats, is: is === 'over' && its.some(jobGoesOn) ? 'works' : is, at, failed, ...(its.length && { agents: its.flatMap((j) => j.agents) }) };
+  };
   const since = (l: Lane | undefined) => (l?.w.at ? Date.parse(l.w.at) : null);
   const asked = c.lanes.filter((l) => !l.w.offer);
   const lanes = [...new Set(asked.map((l) => l.p.key))].map((key) => {
@@ -213,7 +224,9 @@ export function workersOf(c: Column): Worker[] {
     const asks = of.find((l) => l.w.is === 'waits');
     return now(of[0]!.p, asks ? 'asks' : of[0]!.works ? 'works' : 'over', since(asks), since(of.find((l) => l.w.is === 'failed')));
   });
-  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null))];
+  const at = (j: JobNow, is: JobNow['is']) => (j.is === is && j.at ? Date.parse(j.at) : null);
+  const jobs = c.jobs.map((j): Worker => ({ key: j.key, name: j.name, chats: [], is: j.is === 'asks' || j.is === 'works' ? j.is : 'over', at: at(j, 'asks'), failed: at(j, 'failed'), job: true, agents: j.agents }));
+  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null)), ...jobs];
 }
 
 /* ---------- in words ---------- */

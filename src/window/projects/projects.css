@@ -62,6 +62,8 @@
 .pj-answers .ui-button{height:28px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:var(--c-card);color:var(--c-ink);font:500 13px/18px var(--c-font)}.pj-answers .ui-button:hover{border-color:var(--c-ink3)}
 .pj-answers small{font:var(--c-small);color:var(--c-ink2)}
 
+.pj-lanes>.cw-jobs{margin-top:-4px}
+
 /* the quiet ones */
 .pj-quiet h1{margin-bottom:7px;font:var(--c-top);letter-spacing:-.01em;color:var(--c-ink2)}
 .pj-quiet li{position:relative;display:flex;align-items:baseline;gap:12px;min-height:36px;margin:0 -12px;padding:7px 12px;border-radius:var(--c-r-tip)}

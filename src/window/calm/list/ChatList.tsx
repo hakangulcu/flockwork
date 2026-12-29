@@ -1,6 +1,6 @@
 // The list at the left of the new pages: each project with its pieces of work, one row for each, in the order of Home. A row opens to
-// its chats, its agents at work and its short questions to other models. What it says: pieces.ts.
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+// its chats, the jobs of its agents, its other agents at work and its short questions to other models. What it says: pieces.ts.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usedAccount, type Chat, type Id } from '../../../shared/protocol';
 import { Icon, Own, accColor } from '../../components/icons';
 import { treeKeys } from '../../components/treeKeys';
@@ -45,7 +45,7 @@ const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
   ) : (
     <WorkSign is={is} />
   );
-const opensOf = (k: Kid): Thing => (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
+const opensOf = (k: Kid): Thing => k.job?.opens ?? (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
 
 export function ChatList(props: ChatListProps) {
   const { model, view, merges, shown, only, needsOnly } = props;
@@ -94,6 +94,13 @@ export function ChatList(props: ChatListProps) {
       return { ...next, ...Object.fromEntries(keys.map((k) => [k, open])) };
     });
 
+  // Who leads jobs opens by itself once, with the first of them that goes on, unless he shut it before. Never while he is in the list, as
+  // that would move the rows under his pointer.
+  const opens = over || keys || model.offline ? '' : live.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => (p.jobs && byHand[p.key] === undefined ? [p.key] : [])).join(' ');
+  useEffect(() => {
+    if (opens) turn(opens.split(' '), true);
+  }, [opens]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The first head says which account it is, on its own line: one more would push the accounts down.
   let told = false;
   const headOf = (title: string, back = () => props.onOnly(null)): ReactNode => {
@@ -138,9 +145,9 @@ export function ChatList(props: ChatListProps) {
     const thing = opensOf(k);
     const says = k.says?.();
     return (
-      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
+      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-job={k.job?.is} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
         <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} {...leftOr(k.gone, () => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing)))} onDoubleClick={k.kind === 'chat' && !k.gone ? () => props.onFull(thing) : undefined}>
-          <i className="wl-v">{k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
+          <i className="wl-v">{k.job ? <WorkSign is={k.job.is} says={k.job.says} /> : k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
           <span className="wl-end">{says?.end}</span>
         </button>
