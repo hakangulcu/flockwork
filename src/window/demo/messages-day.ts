@@ -40,7 +40,7 @@ export function withMessagesDay(data: DemoData, now = Date.now()): DemoData {
   ];
   const messages: Message[] = [];
   const said = (from: Id, to: Id, min: number, text: string, answer?: string, x: Partial<Message> = {}): void => {
-    const id = `m${messages.length}`;
+    const id = x.id ?? `m${messages.length}`;
     messages.push({ id, from, to, kind: 'ask', text, replyTo: null, status: answer ? 'answered' : 'delivered', reason: null, at: ago(min), ...x });
     if (answer) messages.push({ id: `${id}-answer`, from: to, to: from, kind: 'answer', text: answer, replyTo: id, status: 'delivered', reason: null, at: ago(min - 1) });
   };
@@ -49,7 +49,7 @@ export function withMessagesDay(data: DemoData, now = Date.now()): DemoData {
   said('m-ref', 'm-pay', 40, 'The shops have different rounding. Take the one of the order.', undefined, { kind: 'tell' });
   said('m-ref', 'm-read', 34, 'Do both cards get the right part back?', 'Two cards are right. Three cards were never tried.');
   said('m-del', 'm-look', 22, 'Is the wide size right with and without the map?', 'The wide size is right. Without the map the address stands alone.');
-  for (const [i, [min, , question, answer]] of [...SHORT.entries()].reverse()) said('o-stock', `m-run${i}`, min, RULES + question, answer);
+  for (const [i, [min, , question, answer]] of [...SHORT.entries()].reverse()) said('o-stock', `m-run${i}`, min, RULES + question, answer, i ? {} : { id: 'run-m-run0-1', reason: 'Its agent "Read the stock" ran the command.' });
   said('m-del', 'm-ui', 2, 'Does a long street name still fit beside the map on the narrow size?');
   const events = [{ ...snap, state: { ...state, chats, tasks: [...tasks, task('t-del', 'Delivery page in four sizes', 'm-ui'), task('t-ref', 'Refunds over two cards', 'm-pay')], messages } }, ...day.events.slice(1)];
   return { ...day, events };
