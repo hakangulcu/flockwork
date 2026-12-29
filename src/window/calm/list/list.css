@@ -1,8 +1,8 @@
 /* The list at the left of the new pages (ChatList.tsx). Colours and type: values.css. The signs: work.css. */
 .tree.wl{width:280px;padding:10px 8px 20px;color:var(--c-ink1);font:var(--c-small);background:var(--c-bar)}
-.wl .filter{height:30px;margin:0 2px 6px;width:calc(100% - 4px);font:var(--c-small)}
-.wl .tree-bar{margin:0}.wl .tree-bar .ui-button{height:28px;font:var(--c-small)}.wl .tree-bar .cw-sign{width:12px;height:12px}
-.wl h3{padding:20px 8px 4px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}
+.tree.wl .filter{height:30px;margin:0 2px 6px;width:calc(100% - 4px);font:var(--c-small)}
+.tree.wl .tree-bar{margin:0}.tree.wl .tree-bar .ui-button{height:28px;font:var(--c-small)}.tree.wl .tree-bar .ui-chip{padding:0;background:none;font-size:var(--small);font-weight:600}
+.tree.wl h3{padding:20px 8px 4px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}
 
 .wl section{margin-top:12px}.wl section[data-quiet]+section[data-quiet]{margin-top:0}
 .wl-row{display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 7px;align-items:center;height:27px;padding:0 0 0 4px;border-radius:var(--c-r-control)}
@@ -22,11 +22,11 @@
 
 .wl-project .n{font-weight:600;color:var(--c-ink)}[data-quiet]>.wl-project .n{font-weight:500;color:var(--c-ink2)}[data-quiet]>.wl-project:is([data-is],[data-fresh]) .n{font-weight:600;color:var(--c-ink)}
 .wl-project .wl-name:not(:has(>.cw-sign)){grid-template-columns:minmax(0,1fr) auto}
-.wl-project h3{padding:0 8px 0 0;color:var(--c-ink)}
+.tree.wl .wl-project h3{padding:0 8px 0 0;color:var(--c-ink)}
 .wl-older .wl-name{grid-template-columns:minmax(0,1fr)}.wl-older .n{color:var(--c-ink2)}
 
 /* what is in a piece */
-.wl-kid{grid-template-columns:minmax(0,1fr);height:24px;padding-left:24px}.wl-kid .n{color:var(--c-ink2)}.wl-kid[data-hit] .n{color:var(--c-ink);font-weight:500}
+.wl-kid{grid-template-columns:minmax(0,1fr);height:24px;padding-left:31px}.wl-kid .n{color:var(--c-ink2)}.wl-kid[data-hit] .n{color:var(--c-ink);font-weight:500}
 .wl-v{display:grid;place-items:center}
 .wl-row[data-gone]{opacity:.45}.wl-row[data-gone]:hover{background:none}
 .wl-note{padding:4px 8px 4px 25px;color:var(--c-ink3)}

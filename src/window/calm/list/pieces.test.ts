@@ -29,7 +29,7 @@ const agent = (id: string, state: ChatAgent['state']): ChatAgent => ({ id, paren
 const run = (id: string, by: string | null, x: Partial<Chat> = {}) => chat(id, 5, { found: 'command', parentId: by, accountId: GEMINI, ...x });
 const modelOf = (chats: Chat[], tasks: Task[] = [], projects = [shop], offline = false) => new Model({ ...app, projects, chats, tasks, removedChats: [], messages: [], limits: [] }, {}, new Set(), NOW, undefined, offline, chats.filter((c) => c.lookedAt && !c.unread).flatMap((c) => troubleOf(c) ?? []));
 const names = (l: WorkList) => l.groups.flatMap((g) => g.pieces.map((p) => p.name));
-const kids = (l: WorkList, key: string) => l.groups.flatMap((g) => g.pieces).find((p) => p.key === key)!.kids.map((k) => [k.name, k.end]);
+const kids = (l: WorkList, key: string) => l.groups.flatMap((g) => g.pieces).find((p) => p.key === key)!.kids.map((k) => [k.name, k.says?.().end ?? '']);
 
 describe('the order', () => {
   const chats = [
@@ -63,6 +63,9 @@ describe('the order', () => {
       ['yesterday', 'done', 'Yesterday', false],
     ]);
     expect(g!.older.map((p) => p.name)).toEqual(['Chat old']);
+    // One that ended outside and still stands here is in History too: it counts once.
+    const left = listOf(modelOf([chat('left', 3 * DAY, { found: 'terminal', closedAt: ago(3 * DAY) })])).groups[0]!;
+    expect([left.older.flatMap((p) => p.chats).length + left.closed, left.older.map((p) => p.name)]).toEqual([1, ['Chat left']]);
   });
 
   it('waits while he points at the list: nothing goes, comes or changes its place, but each row says what is so now', () => {
@@ -96,7 +99,7 @@ describe('a piece', () => {
     expect(kids(l, 't:t')).toEqual([['Lead', '11:51'], ['UI engineer', 'At work']]);
     expect(kids(l, 'alone')).toEqual([['Lead', '11:53'], ['Chat helper', '11:54']]);
     expect(kids(l, 'beside')).toEqual([]);
-    expect(l.groups[0]!.pieces.find((p) => p.key === 'beside')!.title).toContain('In the Claude app');
+    expect(l.groups[0]!.pieces.find((p) => p.key === 'beside')!.title()).toContain('In the Claude app');
   });
 
   it('has its agents only while they work, and its short questions to one model in one row from two on', () => {
@@ -141,6 +144,9 @@ describe('nothing gets lost', () => {
     const l = listOf(model, (c) => c.accountId === GEMINI);
     expect(l.groups.map((g) => g.pieces.map((p) => [p.name, p.chats]))).toEqual([[['Task t', ['b']]]]);
     expect(listOf(model, () => false).groups).toEqual([]);
+    // Also where the chat that leads the piece runs on another one.
+    const asked = listOf(modelOf([chat('lead', 9), run('r1', 'lead'), run('r2', 'lead')]), (c) => c.accountId === GEMINI);
+    expect(asked.groups[0]!.pieces.map((p) => [p.key, p.name, p.opens, p.kids.map((k) => k.name)])).toEqual([['lead', 'Chat lead', { kind: 'chat', id: 'lead' }, ['2 questions to Gemini, all answered']]]);
   });
 
   it('a chat is found by its own name: its piece stands open, and a short question has a row then', () => {

@@ -110,7 +110,7 @@ export function ChatList(props: ChatListProps) {
       <div key={p.key} className="wl-piece">
         <div className="wl-row" data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
           {kids.length > 0 ? arrow(p.key, open, p.name, open ? 'Shut it (Option+click: all of this project)' : 'Show its chats and agents (Option+click: all of this project)', () => (siblings ?? [p]).filter((x) => x.kids.length).map((x) => x.key)) : <i />}
-          <button type="button" className="wl-name" data-tree-row="" data-tree-id={p.taskId ? p.key : `c:${p.key}`} data-tree-parent={parent} title={p.title} disabled={p.gone} onClick={() => props.onOpen(p.opens)} onDoubleClick={() => props.onFull(p.opens)}>
+          <button type="button" className="wl-name" data-tree-row="" data-tree-id={p.taskId ? p.key : `c:${p.key}`} data-tree-parent={parent} title={p.title()} disabled={p.gone} onClick={() => props.onOpen(p.opens)} onDoubleClick={() => props.onFull(p.opens)}>
             <WorkSign is={p.is} />
             <span className="n">
               {p.name}
@@ -125,12 +125,13 @@ export function ChatList(props: ChatListProps) {
   };
   const kidRow = (k: Kid, parent: string) => {
     const thing = opensOf(k);
+    const says = k.says?.();
     return (
-      <div key={k.key} className="wl-row wl-kid" data-tone={k.tone || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
-        <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title} disabled={k.gone} onClick={() => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing))} onDoubleClick={k.kind === 'chat' ? () => props.onFull(thing) : undefined}>
+      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
+        <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} disabled={k.gone} onClick={() => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing))} onDoubleClick={k.kind === 'chat' ? () => props.onFull(thing) : undefined}>
           <i className="wl-v">{k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
-          <span className="wl-end">{k.end}</span>
+          <span className="wl-end">{says?.end}</span>
         </button>
       </div>
     );
@@ -151,7 +152,7 @@ export function ChatList(props: ChatListProps) {
           {picked && !told ? (
             <h3>{headOf(g.name)}</h3>
           ) : (
-            <button type="button" className="wl-name" data-tree-row="" data-tree-id={id} title={g.title} onClick={() => props.onGo(g.id)}>
+            <button type="button" className="wl-name" data-tree-row="" data-tree-id={id} title={g.title()} onClick={() => props.onGo(g.id)}>
               {is && <WorkSign is={is} />}
               <span className="n">{g.name}</span>
               {!open && <span className="wl-end">{g.end}</span>}
@@ -239,7 +240,7 @@ export function ChatList(props: ChatListProps) {
                 return (
                   <div key={x.id} className="wl-row" data-is={x.is} data-strong="" data-lit={(!!shown && sameThing(shown, thing)) || undefined} data-gone={x.gone}>
                     <i />
-                    <button type="button" className="wl-name" data-tree-row="" data-tree-id={`c:${x.id}`} title={x.title} disabled={x.gone} onClick={() => props.onOpen(thing)} onDoubleClick={() => props.onFull(thing)}>
+                    <button type="button" className="wl-name" data-tree-row="" data-tree-id={`c:${x.id}`} title={x.title()} disabled={x.gone} onClick={() => props.onOpen(thing)} onDoubleClick={() => props.onFull(thing)}>
                       <WorkSign is={x.is} />
                       <span className="n">
                         {x.name}
