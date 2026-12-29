@@ -11,6 +11,7 @@ const SWITCH = 'watches'; // setting: 'off'
 const KEPT = 'watched:'; // and the id of the chat
 const SOON_MS = 200;
 const KEEP_MS = 10_000;
+const SLICE_MS = 12; // of this work before the engine may do something else
 const TICK_MS = 60_000;
 const MISSED = 2_000; // lines that an engine which died had not kept
 
@@ -34,6 +35,8 @@ export class Watching {
   private readonly watch = new Watch();
   private readonly unkept = new Set<Id>();
   private readonly rows = new Map<Id, string>(); // the hash of what the database has
+  private steps: (() => void)[] = []; // what came and is not read yet, in its order
+  private reads: NodeJS.Immediate | null = null;
   private closed = false;
   private soon: NodeJS.Timeout | null = null;
   private keeps: NodeJS.Timeout | null = null;
@@ -49,23 +52,9 @@ export class Watching {
 
   // Once the chats are there, and before the first event.
   start(): void {
-    if (this.on)
-      for (const { key, value } of this.deps.store.settingsFrom(KEPT)) {
-        const id = key.slice(KEPT.length);
-        const chat = this.deps.chat(id);
-        if (!chat) continue;
-        const { store } = this.deps;
-        try {
-          const upTo = this.watch.takeUp(id, value);
-          if (!upTo) throw new Error('its shape');
-          this.rows.set(id, hashOf(value));
-          for (const e of store.transcriptAfter(id, Math.max(upTo, store.lastSeq(id) - MISSED), MISSED)) this.watch.line(e, chat.cwd);
-          this.stands(chat);
-        } catch (err) {
-          this.forget(id); // it begins anew
-          this.deps.log(`what was watched of a chat cannot be read: ${(err as Error).name}`);
-        }
-      }
+    const rows = this.on ? this.deps.store.settingsFrom(KEPT) : [];
+    this.later(...rows.map(({ key, value }) => () => this.takesUp(key.slice(KEPT.length), value)), ...this.steps.splice(0)); // the older lines first
+    this.read(SLICE_MS);
     this.show();
     this.tick = setInterval(() => {
       for (const id of this.watch.goesBy(this.deps.now())) this.look(id);
@@ -74,7 +63,24 @@ export class Watching {
     this.tick.unref();
   }
 
+  private takesUp(id: Id, row: string): void {
+    const { store } = this.deps;
+    const chat = this.deps.chat(id);
+    if (!chat) return;
+    try {
+      const upTo = this.watch.takeUp(id, row);
+      if (!upTo) throw new Error('its shape');
+      this.rows.set(id, hashOf(row));
+      for (const e of store.transcriptAfter(id, Math.max(upTo, store.lastSeq(id) - MISSED), MISSED)) this.watch.line(e, chat.cwd);
+      this.stands(chat);
+    } catch (err) {
+      this.forget(id); // it begins anew
+      this.deps.log(`what was watched of a chat cannot be read: ${(err as Error).name}`);
+    }
+  }
+
   shutdown(): void {
+    this.read(Infinity);
     this.closed = true; // the CLIs end now, and that says nothing
     for (const t of [this.soon, this.keeps, this.tick]) clearTimeout(t ?? undefined);
     this.soon = this.keeps = this.tick = null;
@@ -85,20 +91,38 @@ export class Watching {
   // Every event of the engine comes by here: nothing is read, and nothing grows with the length of a chat.
   saw(event: EngineEvent): void {
     if (!this.on || this.closed) return;
-    if (event.type === 'transcript') this.watch.line(event.event, this.deps.chat(event.event.chatId)?.cwd);
+    if (event.type === 'transcript') this.later(() => this.watch.line(event.event, this.deps.chat(event.event.chatId)?.cwd));
     else if (event.type === 'chat') {
       const { id, removedAt, leftAt } = event.chat;
-      if (removedAt || leftAt) return this.forget(id);
-      this.stands(event.chat as Chat);
-    } else return;
+      this.later(() => (removedAt || leftAt ? this.forget(id) : this.stands(event.chat as Chat)));
+    }
+  }
+
+  // A session that comes in can have thousands of lines at once.
+  private later(...steps: (() => void)[]): void {
+    this.steps.push(...steps);
+    this.reads ??= setImmediate(() => this.read(SLICE_MS)).unref();
+  }
+
+  private read(ms: number): void {
+    if (this.reads) clearImmediate(this.reads);
+    this.reads = null;
+    let n = 0;
+    for (const since = performance.now(); n < this.steps.length && performance.now() - since < ms; n++)
+      try {
+        this.steps[n]!();
+      } catch (err) {
+        this.deps.log(`watching a chat failed: ${(err as Error).name}`);
+      }
+    this.steps.splice(0, n);
+    if (this.steps.length) this.later();
     this.wait();
   }
 
   // The CLI said that a command of the chat in the background has ended.
   over(chatId: Id, task: string): void {
     if (!this.on || this.closed) return;
-    this.watch.over(chatId, task);
-    this.wait();
+    this.later(() => this.watch.over(chatId, task));
   }
 
   knows(chatId: Id, finding: Id): void {
@@ -115,6 +139,7 @@ export class Watching {
     this.deps.store.putSetting(SWITCH, on ? 'on' : 'off');
     if (!on) {
       for (const { key } of this.deps.store.settingsFrom(KEPT)) this.deps.store.dropSetting(key);
+      this.steps = [];
       this.unkept.clear();
       this.rows.clear();
       this.watch.clear();

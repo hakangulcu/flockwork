@@ -2,6 +2,8 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
+// 85: Chat.plan, Chat.pulls and Chat.watched with its switch, whose turn a question at the end is of (ChatWords.ends, hisAt), and what
+// the app threw away of an answer about unheard findings (alreadyTold, unplaced).
 export const PROTOCOL_VERSION = 85;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
