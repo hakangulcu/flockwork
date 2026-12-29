@@ -136,16 +136,17 @@ export interface Shut {
 }
 
 // The size of the map from which each detail of a card stands there (steps.ts).
-export interface Ladder {
-  key: string;
+export type Detail = 'state' | 'account' | 'name' | 'row' | 'foot' | 'all';
+export interface Ladder extends Record<Detail, number> {
+  of: unknown[]; // made from these
   says: number[]; // what it does now, or what came of it: the first line of that, the second one, of a question the third one
   state: number; // how it stands in a word, beside its sign
   account: number;
   name: number; // all of its name, as near
   row: number; // its first row as near: its state in all words, and no sign beside them
   foot: number; // whom it leads, and who failed
-  footGap: number;
   all: number; // the rest: all that it says, or its command with the buttons
+  gaps: Partial<Record<Detail, number>>; // how much farther out it goes, where that is not as usual
 }
 // One of them, or a word beside a line: whether it is there, and how far that has come.
 export interface Step {

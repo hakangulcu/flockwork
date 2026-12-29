@@ -8,7 +8,7 @@ import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
-import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Step, type Talk } from './model';
+import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Detail, type Step, type Talk } from './model';
 import { agentCurve, at, forkX, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
@@ -17,7 +17,7 @@ import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
-import { CLOSE, GAP, LINE, apart as pitchAt, below as gapAt, hasName, ladderOf, lettersAt, nameAt } from './steps';
+import { CLOSE, GAP, LINE, BESIDE, DETAILS, apart as pitchAt, below as gapAt, hasName, ladderOf, lettersAt, nameAt, type Named } from './steps';
 import { clean, cut as cutAt, farAt, font, grown, linesAt, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords, RING } from './layout';
 import { atWorkIn, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
@@ -62,8 +62,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     s.on = k >= (m.alive && s.on ? size / gap : size);
     return (s.a = toward(s.a, s.on));
   };
-  const all = farAt(m);
-  const near = (m.near = comes(m.steps, 'near', all, CLOSE)); // 0: so far away that its letters can not be read
+  const readable = farAt(m);
+  const near = (m.near = comes(m.steps, 'near', readable, CLOSE)); // 0: so far away that its letters can not be read
   const far = 1 - smooth(0.3, 0.62, near); // 1: then the same cards say less, in letters that keep their size
   const pieces = far > 0.01 ? piecesOf(m) : [];
   const held = heldOf(m, pieces);
@@ -93,6 +93,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
   // px of the window: letters stay as large as one can read them, however small the map is
   const drawn = (size: number): number => Math.max(least, grown(m, size) * k);
+  // How much of the map a word takes: a little farther out than its letters can be read it is drawn larger than the map.
+  const spanOf = (s: string, size: number, weight = 400): number => (k < readable ? widthAt(m, s, drawn(size), weight) / k : width(m, s, size, weight));
   // Says whether it stands there.
   function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): boolean {
     if (alpha <= 0.01 || !s) return false;
@@ -668,7 +670,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     const [st, calls] = [wordOf(m, t), is === 'asks' || is === 'failed'];
     text(st, x1, y - 15 * Z, small, calls ? 600 : 400, calls ? colour : C.ink3, 'right', a);
-    text(wrap(m, nameOf(t), 16, 600, room - width(m, st, small, 600) - 14, 1)[0], L, y - 14 * Z, 16, 600, C.ink, 'left', a);
+    text(wrap(m, nameOf(t), 16, 600, room - spanOf(st, small, 600) - 14, 1)[0], L, y - 14 * Z, 16, 600, C.ink, 'left', a);
     text(wrap(m, says, words, 400, room, 1)[0], L, y + 27 * Z, words, 400, opens || calls ? C.ink : C.ink2, 'left', a);
     const [pull, branch] = [t.now.pull?.text ?? '', branchOf(t)];
     text(pull, x1, y + 48 * Z, small, 400, t.now.job.pull?.state === 'open' ? C.ink1 : C.ink3, 'right', a);
@@ -688,9 +690,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (works) light(x0 + 5, y, colour, alpha);
     else dot(t.x - H + 5 / k, t.y, 3.4, colour, alpha);
     if (loose && !stands(m, y - 20, y + 8)) return;
-    const near1 = k >= all * MENDS;
+    const near1 = k >= readable * MENDS;
     const [weight, size] = [near1 && t.now ? 600 : works || calls ? 600 : 400, lettersAt(m, k, t.now ? 16 : words)];
-    const left = x0 + Math.max(6 * k, 15 - 9 * smooth(all * 0.75, all, k));
+    const left = x0 + Math.max(6 * k, 15 - 9 * smooth(readable * 0.75, readable, k));
     const base = y - Math.max(7.5, (t.now ? 14 : 12) * high);
     const name = nameOf(t);
     const long = widthAt(m, name, size, weight);
@@ -703,18 +705,18 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const st = wordOf(m, t);
     const stSize = lettersAt(m, k, small);
     const stLong = widthAt(m, st, stSize, calls ? 600 : 400);
-    const stated = st ? comes(t.steps, 'state', Math.min(all, (k * (left - x0 + long + 14 + stLong)) / (x1 - x0))) : 0;
-    const shown = cutAt(m, name, size, weight, t.steps.state?.on ? Math.max(long, x1 - stLong - 14 - left) : end - left);
+    const stated = st ? comes(t.steps, 'state', Math.min(readable, (GAP * k * (left - x0 + long + 14 + stLong)) / (x1 - x0))) : 0;
+    const shown = cutAt(m, name, size, weight, t.steps.state?.on ? x1 - stLong - 14 - left : end - left);
     put(shown, left, base, size, weight, weight === 600 ? C.ink : C.ink2, alpha);
     labels.push([left - 3, top - 2, left + widthAt(m, shown, size, weight) + 3, base + 4]);
     put(st, x1, base - high, stSize, calls ? 600 : 400, calls ? colour : C.ink3, alpha * stated, 'right');
-    const does = comes(t.steps, 'does', Math.max(all * 0.56, (size * 1.5 + LINE + 12) / ((t.now ? 116 : 92) * Z)));
+    const does = comes(t.steps, 'does', Math.max(readable * 0.56, (size * 1.5 + LINE + 12) / ((t.now ? 116 : 92) * Z)));
     const under = y + Math.max(15, (t.now ? 27 : 25) * high);
     const [doesSize, says] = [lettersAt(m, k, t.now ? words : small), doesOf(t)];
     if (says) put(cutAt(m, says, doesSize, 400, x1 - left), left, under, doesSize, 400, near1 && (works || calls) ? C.ink : C.ink2, alpha * does);
     if (does) labels.push([left - 3, under - 11, x1, under + 4]);
     const branch = branchOf(t);
-    const rest = comes(t.steps, 'branch', all * 0.93);
+    const rest = comes(t.steps, 'branch', readable * 0.93);
     if (rest < 0.02 || !t.now) return;
     const pull = t.now.pull?.text ?? '';
     const last = y + 48 * high;
@@ -789,13 +791,15 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [strength, name] = [works || needs ? 600 : open ? 500 : 400, c.builds || titles.get(c.id) || (c.now.taskId ? c.role : c.name)];
     const brief = briefly(c, works, needs);
     const word = m.heard?.words.get(c.id);
-    const sentence = word ? { s: word.short, is: 'works' as const } : sentenceOf(m, c);
-    const ladder = ladderOf(m, c, name, strength, brief, !!sentence.s);
-    const step = (id: 'state' | 'account' | 'name' | 'row') => comes(c.steps, id, ladder[id]);
-    const [stateA, accountA, nameA, rowA, footA, a] = [step('state'), step('account'), step('name'), step('row'), comes(c.steps, 'foot', ladder.foot, ladder.footGap), comes(c.steps, 'all', ladder.all, CLOSE) * strong];
-    const lined = ladder.says.map((at, i) => comes(c.steps, `says${i}`, at));
-    const small1 = nameAt(m, h, k, name, strength);
-    const [left, right, top, mark] = [X(L), X(R), Y(y) + small1.y, Y(y) + small1.sign];
+    const sentence = () => (word ? { s: word.short, is: 'works' as const } : sentenceOf(m, c));
+    const isNear = k > readable * CLOSE && !!c.ladder && DETAILS.every((id) => c.steps[id]!.a === 1); // nothing of it can come or go here
+    const ladder = isNear ? c.ladder! : ladderOf(m, c, name, strength, brief, () => !!sentence().s);
+    const step = (id: Detail) => (isNear ? 1 : comes(c.steps, id, ladder[id], ladder.gaps[id] ?? GAP));
+    const [stateA, rowA, accountA, nameA, footA, allA] = [step('state'), step('row'), step('account'), step('name'), step('foot'), step('all')];
+    const a = allA * strong;
+    const lined = isNear ? [] : ladder.says.map((at, i) => comes(c.steps, `says${i}`, at));
+    const afar: Named | null = rowA < 1 || nameA < 1 || allA < 1 ? nameAt(m, h, k, name, strength) : null; // null: all of it stands as near
+    const [left, right, top, mark] = [X(L), X(R), Y(y) + (afar?.y ?? 0), Y(y) + (afar?.sign ?? 0)];
     if (!hasName(m, h)) {
       // So small that no word has room: only who needs him or works says so.
       if (works || needs || open) stateSign(right - 5, mark, c, works && !needs && !open, strong);
@@ -838,8 +842,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // What it heard and that it needs him stand whole as long as they can; its account gives way, its sign says whose model it is.
     const heardOf = word && cut(word.short, 600, room - (st ? long(st, 600) + 16 : 0));
     const isRow = c.steps.row!.on;
-    const beyond = !isRow ? long(brief, 600) + 28 / k : heardOf === undefined ? 0 : long(heardOf, 600) + (st ? long(st, 600) + 16 : 0) + 12;
-    const account = !beyond ? c.account : ([c.account, shortName({ id: '', name: c.account })].find((s) => long(s, 500) <= room - beyond) ?? '');
+    const beyond = !isRow ? long(brief, 600) + (BESIDE - 14) / k : heardOf === undefined ? 0 : long(heardOf, 600) + (st ? long(st, 600) + 16 : 0) + 12;
+    const account = !beyond ? c.account : ([c.account, ...(isRow ? [shortName({ id: '', name: c.account })] : [])].find((s) => long(s, 500) <= room - beyond) ?? '');
     text(account, begins, yy, small, 500, vendor(c), 'left', strong * accountA);
     const x1 = begins + 8 + long(account, 500);
     const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now)}` : '';
@@ -855,7 +859,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       text(heardOf, st ? x2 - 8 : R, yy, small, word.strong ? 600 : 400, word.strong ? C.ink : C.ink2, 'right', rowed);
     }
     /* ---------- its name: at every size in the same place ---------- */
-    small1.lines.forEach((s, i) => put(s, left, top + i * small1.step, small1.size, strength, works || needs || open ? C.ink : C.ink2, strong * (1 - nameA)));
+    afar?.lines.forEach((s, i) => put(s, left, top + i * afar.step, afar.size, strength, works || needs || open ? C.ink : C.ink2, strong * (1 - nameA)));
     yy += 6;
     unit(yy + 10 * Z, yy + t.name.length * 24 * Z);
     const titled = one(m, 'type-name');
@@ -863,11 +867,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const s of isFull ? t.name : linesAt(m, t.name.join(' '), drawn(titled), 600, Math.floor(right - left), t.name.length)) text(s, L, (yy += 24 * Z), titled, 600, C.ink, 'left', strong * nameA);
     unit();
     /* ---------- what it says: in one sentence from afar, then all of it ---------- */
-    if (a < 0.99 * strong) {
-      const { s, is } = sentence;
+    if (afar && allA < 0.99) {
+      const { s, is } = sentence();
       const size = lettersAt(m, k, words);
-      const isNamed = c.steps.name!.on;
-      const from = Y(y) + (isNamed ? (39 + t.name.length * 24 * Z) * k : small1.y + (small1.lines.length - 1) * small1.step) + gapAt(m, k);
+      // Below its name, and it goes down with that when all of it needs another line.
+      const from = Y(y) + lerp(afar.y + (afar.lines.length - 1) * afar.step, (39 + t.name.length * 24 * Z) * k, nameA) + gapAt(m, k);
       const colour = is === 'failed' ? C.failed : asks || word?.strong ? C.ink : works || needs || open || word ? C.ink1 : C.ink3;
       const count = ladder.says.filter((_, i) => c.steps[`says${i}`]!.on || lined[i]! > 0.02).length;
       const lines = s && count ? linesAt(m, s, size, 400, Math.floor(right - left), count) : [];
@@ -971,7 +975,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (c.lone) {
       let y = c.y + c.h! / 2 + 34;
       const all = (c.doing?.step ? c.says : c.says.slice(0, -1)).slice(-4).reverse();
-      const room = Math.min(2 * H - 100, R - L - 14 - Math.max(0, ...all.map((s) => width(m, when(m, s.at), small)))); // the time beside them may have its day
+      const room = Math.min(2 * H - 100, R - L - 14 - Math.max(0, ...all.map((s) => spanOf(when(m, s.at), small)))); // the time beside them may have its day
       for (const s of all) {
         const lines = wrap(m, s.text, words, 400, room, 3);
         lines.forEach((l, i) => text(l, L, y + i * 20 * Z, words, 400, C.ink2, 'left', alpha));
