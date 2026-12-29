@@ -1,7 +1,7 @@
 // What an agent of the task warned of, or did, and the user may not have heard: a few lines in its end (End.tsx), beside Merge or Push,
 // and the section that they lead to, with the words whole, the line that shows it and what he can do. Nothing here sends: words go into a
 // field, and he sends them.
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { outsideSaid } from '../../../shared/describe';
 import { literal } from '../../../shared/literal';
 import type { Chat, DoneFinding, Id, Task, Unheard as Found, UnheardFinding } from '../../../shared/protocol';
@@ -19,7 +19,7 @@ import { whenOf } from '../parts';
 import { Mark } from './Mark';
 import { useGoing, type Going } from './Meanwhile';
 import type { Read } from './Proof';
-import { askDone, askWords, backDone, backWords, isDone, isOld, KIND, knownOf, lineOf, moreLine, openOf, proofOf, quietOf, reportStep, rowsOf, smaller, underIt, whyQuiet, type Finding } from './unheardLines';
+import { askDone, askWords, backDone, backWords, isDone, isOld, KIND, knownOf, lineOf, moreLine, openOf, proofOf, quietOf, reportStep, rowsOf, smaller, uncheckedLine, underIt, whyQuiet, type Finding } from './unheardLines';
 import { useComments } from './useComments';
 import { backDraft, takerOf } from './words';
 import './unheard.css';
@@ -37,12 +37,25 @@ function drawn(x: Inline, key: number): ReactNode {
 const readerOf = (u: Found): string => u.done?.answer?.model ?? 'the model';
 const MOST = 3; // beside the button: so many lines, and a way to the rest
 
+// uncheckedLine, for as long as he points at the place of the button as it was when he came there: so nothing moves away under him.
+export function useUnchecked(u: Found | undefined, held: boolean, never = false): string | null {
+  const now = uncheckedLine(u, never);
+  const was = useRef(now);
+  const shown = held ? was.current : now;
+  useLayoutEffect(() => {
+    was.current = shown;
+  });
+  return shown;
+}
+
 // Two rows for each at most, and his words lighter than those of the app: whatever he wrote, none of it reads as a line of the app. What
 // was done is a sentence of the model, and says so before it begins: the end of it can be cut.
-export function HeardLines({ t, onGo }: { t: Task; onGo(finding: string): void }) {
+// onWhy: opens the fold, where it stands what was not read, and why.
+export function HeardLines({ t, held = false, never, onGo, onWhy }: { t: Task; held?: boolean; never?: boolean; onGo(finding: string): void; onWhy?(): void }) {
   const open = openOf(t.unheard);
   const rest = open.slice(MOST);
   const more = moreLine(t.unheard);
+  const unchecked = useUnchecked(t.unheard, held, never);
   return (
     <>
       {open.slice(0, MOST).map((f) => (
@@ -69,7 +82,16 @@ export function HeardLines({ t, onGo }: { t: Task; onGo(finding: string): void }
           and {rest.length} more
         </button>
       )}
-      {more && <p className="t-quiet t-un-by">{more}</p>}
+      {(more || unchecked) && (
+        <p className="t-quiet t-un-by">
+          {more && unchecked ? `${more}. ` : more}
+          {unchecked && (
+            <button className="s-link" title="What was not read, and why" onClick={onWhy}>
+              {unchecked}
+            </button>
+          )}
+        </p>
+      )}
     </>
   );
 }

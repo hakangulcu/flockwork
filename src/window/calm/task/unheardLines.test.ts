@@ -153,6 +153,41 @@ it('stands beside the merge between the tests and what others did, only while he
   expect([rest.includes('Never tried'), rest.includes('Can still go wrong')]).toEqual([false, true]);
 });
 
+it('says beside the merge, in one line without the reason, that the reports or the change were not read, or not all of it, and nothing when all was', () => {
+  const [REPORTS, SOME] = ['The reports were not checked', 'Not everything was checked'];
+  const summary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
+  // Of the end of the task and of the card on the map: the same words, once.
+  const line = (u: Found | undefined, by: Chat | null = lead) => {
+    merging.m = base;
+    const end = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(u), coder, lead: by ?? undefined, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
+    const card = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const linesOf = (html: string): string[] => words(html).match(/The reports were not checked|Not everything was checked/g) ?? [];
+    const [a, b] = [linesOf(end), linesOf(card)];
+    if (by) expect(b).toEqual(a);
+    expect(a.length).toBeLessThan(2);
+    if (a.length) expect(end).toMatch(/<button[^>]*>(The reports were not|Not everything was) checked</); // the press opens the fold
+    return a[0] ?? null;
+  };
+  const all = done([]);
+  for (const why of ['refused', 'provider', 'limit', 'failed', 'cap', 'before', 'rules'] as const) {
+    expect(line({ ...not(why), done: all })).toBe(REPORTS);
+    expect(line({ ...not(why), done: unseen(why) })).toBe(REPORTS); // once for both
+    expect(line({ ...found([]), done: unseen(why) })).toBe(SOME);
+  }
+  // All was read, or there was nothing to read, also with a finding.
+  for (const u of [{ ...found([]), done: all }, { ...found([real]), done: done([left]) }, { ...not('none'), done: all }]) expect(line(u)).toBeNull();
+  // A part was read.
+  const part = (x: object) => ({ ...found([]), done: { ...all, answer: { ...all.answer!, ...x } } });
+  const old = { ...found([]), done: { ...all, state: 'not', why: 'cap' } } as Found;
+  const fewer = { ...found([]), done: all };
+  fewer.answer = { ...fewer.answer!, leftOut: 1 };
+  for (const u of [part({ letters: { read: 1, of: 2 } }), part({ commands: { read: 1, of: 2 } }), old, fewer, { ...found([], { state: 'not', why: 'cap', newer: at(2) }), done: all }, { ...found([], { apart: 1 }), done: all }]) expect(line(u)).toBe(SOME);
+  // Nothing newer came, so the answer holds. He switched it off himself. And it is being read, or will be.
+  for (const u of [{ ...found([], { state: 'not', why: 'cap' }), done: all }, { ...not('off'), done: unseen('off') }, { ...not(undefined), state: 'asking', done: { ...unseen(undefined), state: 'asking' } } as Found, undefined]) expect(line(u)).toBeNull();
+  // Nobody leads it, so nobody will ever look.
+  expect(line(undefined, null)).toBe(REPORTS);
+});
+
 it('says "go" with a filled button only while nothing speaks against it, and never "ready" alone above a test that failed', () => {
   const failed = (kind: string) => ({ kind, name: '', text: 'x', chatId: 'coder', by: 'coder', at: at(9), end: 'failed', after: { files: 0, commands: 0 }, step: 's' });
   const drawn = (u: Found, checks: object[] = [], way: MergeState['way'] = 'merge') => {
