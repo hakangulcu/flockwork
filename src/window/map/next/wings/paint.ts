@@ -681,6 +681,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // beginning above the line at every size, and goes on beyond the end of a short one where nothing stands.
   type Area = readonly [x0: number, y0: number, x1: number, y1: number]; // px of the window
   const labels: Area[] = [];
+  let named: (typeof m.hits)[number][] = []; // where the names of jobs stand: larger than the line there, so they are pressed for themselves
   let cards: Area[] | null = null;
   const cardsNow = (): Area[] => (cards ??= m.chats.filter((c) => c.vis > 0.3).map((c): Area => [X(c.x - H), Y(c.y - c.h! / 2), X(c.x + H), Y(c.y + c.h! / 2)]));
   function fewWords(t: Track, is: Way, alpha: number): void {
@@ -708,7 +709,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const stated = st ? comes(t.steps, 'state', Math.min(readable, (GAP * k * (left - x0 + long + 14 + stLong)) / (x1 - x0))) : 0;
     const shown = cutAt(m, name, size, weight, t.steps.state?.on ? x1 - stLong - 14 - left : end - left);
     put(shown, left, base, size, weight, weight === 600 ? C.ink : C.ink2, alpha);
-    labels.push([left - 3, top - 2, left + widthAt(m, shown, size, weight) + 3, base + 4]);
+    const wide = widthAt(m, shown, size, weight) + 6;
+    labels.push([left - 3, top - 2, left - 3 + wide, base + 4]);
+    if (t.inside >= 0.5) named.push([t.id, (left - 3 - m.tx) / k, (top - 2 - m.ty) / k, wide / k, (base + 6 - top) / k]);
     put(st, x1, base - high, stSize, calls ? 600 : 400, calls ? colour : C.ink3, alpha * stated, 'right');
     const does = comes(t.steps, 'does', Math.max(readable * 0.56, (size * 1.5 + LINE + 12) / ((t.now ? 116 : 92) * Z)));
     const under = y + Math.max(15, (t.now ? 27 : 25) * high);
@@ -803,7 +806,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const loud = t.st.k === 'limit' || t.st.k === 'silent'; // it stands still, but nothing failed
     const [glows, Q] = [works && !needs && !open && !loud, Math.max(1, drawn(small) / 12)];
     const [left, right, top, mark] = [X(L), X(R), Y(y) + (afar?.y ?? 0), Y(y) + signAt(h, k) - 4.5 * (Q - 1)];
-    if (!hasName(m, h)) {
+    c.wordy = hasName(m, h, m.alive && c.wordy ? k * GAP : k);
+    if (!c.wordy) {
       // So small that no word has room: only who needs him or works says so.
       if (works || needs || open) stateSign(right - 5, mark, c, glows, strong, Q);
       return;
@@ -1501,7 +1505,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
     if (!hand) trips();
     names(of(m.bunches, (b) => [BUNCH + b.id]));
+    named = [];
     for (const t of of(m.jobs, (t) => [t.lead.id])) track(t);
+    m.hits.push(...named); // over the line of every job, and under the cards
     for (const c of chats) {
       gone = c.inside < 0.5;
       card(c);

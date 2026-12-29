@@ -221,6 +221,7 @@ export interface Chat {
   opens: number | null; // where it begins when it is closed at the upper edge
   ladder?: Ladder;
   steps: Record<string, Step>; // what stands on its card at this size
+  wordy: boolean; // and whether any words do; no step of these: that made every frame a tenth slower
   h?: number;
   kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take

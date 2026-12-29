@@ -7,7 +7,7 @@ import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
 import { UP, groundOf, trackAt, type Track } from './tracks';
-import { askers, brokenOnes, endedOnes, plural, wantHim } from './world';
+import { askers, badOnes, brokenOnes, endedOnes, plural, wantHim } from './world';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
 // the band ends, the first word, the last middle, where a card is closed.
@@ -162,9 +162,9 @@ export const isWhole = (m: Model, c: Chat): boolean => {
 };
 
 // Those beyond that edge who need him, only of the most urgent kind: who asks, in the order of askers, else who failed, the last one first,
-// else who ended with a question. While the map shows who heard a sentence nobody is counted.
+// else who ended with a question. While the map shows who heard a sentence nobody is counted, and not connected nobody knows.
 export function needingAt(m: Model, edge: Edge): { is: 'asks' | 'failed' | 'ended'; chats: Chat[] } {
-  const there = (all: Chat[]) => (m.heard ? [] : all.filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
+  const there = (all: Chat[]) => (m.heard || m.offline ? [] : all.filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
   const asks = there(askers(m));
   if (asks.length) return { is: 'asks', chats: asks };
   const failed = there(brokenOnes(m)).sort((a, b) => b.last - a.last);
@@ -194,7 +194,7 @@ export function outside(m: Model): Outside[] {
   }
   return [...out].filter(([edge, n]) => n || jobs.has(edge)).map(([edge, n]) => {
     const { is, chats } = needingAt(m, edge);
-    return { edge, n, asks: 0, ...(chats.length ? { [is]: chats.length } : {}), cut: (is === 'asks' && chats.some((c) => c.cut)) || undefined, ...(jobs.has(edge) ? { jobs: jobs.get(edge)! } : {}) };
+    return { edge, n, asks: 0, ...(chats.length ? { [is]: is === 'failed' ? chats.reduce((sum, c) => sum + badOnes(m, c), 0) : chats.length } : {}), cut: (is === 'asks' && chats.some((c) => c.cut)) || undefined, ...(jobs.has(edge) ? { jobs: jobs.get(edge)! } : {}) };
   });
 }
 // Where he pressed one of these words, and when. The words move when one of them goes, so another one comes under the pointer: a press at
