@@ -202,7 +202,7 @@ function besideText({ branch, others, theirs, unnamed }: Beside, clean: (text: s
 }
 
 // The app cannot tell for which branch this one was: it stands with the words of an agent.
-export const DOUBT = '; the app cannot tell for which of the branches';
+export const DOUBT = '; the app cannot tell for which branch';
 const doubt = (x: { unplaced?: Unplaced }): string => (x.unplaced === 'doubt' ? DOUBT : '');
 // First what names the branch, then the rest, and of both the newest first.
 export const byRoom = <T extends { unplaced?: Unplaced }>(all: readonly T[]): T[] => [...all.filter((x) => !x.unplaced).reverse(), ...all.filter((x) => x.unplaced).reverse()];

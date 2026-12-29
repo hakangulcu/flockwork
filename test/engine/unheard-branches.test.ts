@@ -1049,10 +1049,10 @@ it('gives a branch alone the orders, commands and reports of all agents of the s
   }, 'On the branch map-pins turn customers.csv into pins.json, all customers. '.repeat(4));
   await looked(3);
   const text = doneOf('map-pins');
-  expect(part(text, 'ORDERS')).toMatch(/^\[\d\d:\d\d, to an agent\] Helper\nTurn customers\.csv into pins\.json, also those who pay later\n\n\(The app says: 2 orders are not shown, as their agents worked for something else: another branch, task or project, or a later order\.\)$/);
+  expect(part(text, 'ORDERS')).toMatch(/^\[\d\d:\d\d, to an agent; the app cannot tell for which branch\] Helper\nTurn customers\.csv into pins\.json, also those who pay later\n\n\(The app says: 2 orders are not shown, as their agents worked for something else: another branch, task or project, or a later order\.\)$/);
   expect(part(text, 'COMMANDS')).toContain('$ python3 pins.py --skip-empty-towns\nprinted by');
   expect(part(text, 'COMMANDS')).toMatch(/\n\(The app says: 2 commands are not shown, as .*\)$/);
-  expect(part(text, 'REPORTS')).toMatch(/^\[\d\d:\d\d, Helper\] 41 pins written\. .*\n\n\(The app says: 2 reports are not shown, as .*\)$/);
+  expect(part(text, 'REPORTS')).toMatch(/^\[\d\d:\d\d, Helper; the app cannot tell for which branch\] 41 pins written\. .*\n\n\(The app says: 2 reports are not shown, as .*\)$/);
   expect(text).not.toMatch(/OF-LOGIN|OF-FOLDER|login\.py|tidy\.py|\(none\)/);
   expect(reports.at(-1)!.text).toMatch(/AGENT REPORT 1 of 1 .*\n41 pins written\./);
   expect(looks()[0]).toMatchObject({ told: [{ text: 'It is all there.' }], reports: { read: 1 } });
@@ -1107,14 +1107,14 @@ it('shows of several branches the order and report of an agent that nobody can p
   await looked(2);
   const [one, two] = [doneOf('part-one'), doneOf('part-two')];
   for (const text of [one, two]) {
-    expect(part(text, 'ORDERS')).toMatch(/, to an agent; the app cannot tell for which of the branches\] Helper\nRead all of it once more/);
-    expect(part(text, 'REPORTS')).toMatch(/, Helper; the app cannot tell for which of the branches\] Read it all\./);
+    expect(part(text, 'ORDERS')).toMatch(/, to an agent; the app cannot tell for which branch\] Helper\nRead all of it once more/);
+    expect(part(text, 'REPORTS')).toMatch(/, Helper; the app cannot tell for which branch\] Read it all\./);
   }
   // Its commands say for which one the other worked.
   expect(two).toMatch(/, Helper\] The second part is built\./);
   expect(one).not.toContain('second part');
   expect(one).toContain('Not shown: 2 commands and 1 report of the same chats, about the other branches.');
-  for (const q of reports) expect(q.text).toMatch(/\(Helper, \d\d:\d\d; the app cannot tell for which of the branches\) =====\nRead it all\./);
+  for (const q of reports) expect(q.text).toMatch(/\(Helper, \d\d:\d\d; the app cannot tell for which branch\) =====\nRead it all\./);
   expect(ofWarning().sort()).toEqual([['part-one', 'never real', true, true, false], ['part-two', 'never real', true, true, false]]);
 });
 
@@ -1198,13 +1198,52 @@ it('counts a branch that was merged and deleted as one of its own: nothing of it
   shift += 20_000;
   await turn((ctx) => (push(ctx, commit('map-two', 'map two\n'), 'map-two'), says(ctx, 'Pushed.')), 'Go on');
   await looked(4);
-  expect(ofWarning().slice(0, 2)).toEqual([['map-two', 'never real', true, true, true], ['map-one', 'never real', true, false, true]]);
+  expect(ofWarning().slice(0, 2)).toEqual([['map-two', 'never real', true, true, true], ['map-one', 'never real', true, true, true]]);
   // More words than he knew are new to him.
   gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'never real', agent_words: `Read. ${WARNS}`, chat_words: null, why: '' }] }), usage });
   shift += 20_000;
   await turn((ctx) => (push(ctx, commit('map-three', 'map three\n'), 'map-three'), says(ctx, 'Pushed.')), 'Go on');
   await looked(5);
   expect(looks()[0]!.findings.filter((f) => f.kind === 'never real').map((f) => !!f.did)).toEqual([false]);
+});
+
+it('keeps an agent whose order names this branch and a deleted one, also when he wrote again before the push', async () => {
+  await setup();
+  await turn((ctx) => (push(ctx, commit('part-one', 'one\n'), 'part-one'), says(ctx, 'Pushed.')), 'Build part one');
+  await looked();
+  mergeThere('part-one', ':part-one');
+  git(h.repo, 'worktree', 'remove', '--force', folder('part-one'));
+  git(h.repo, 'branch', '-q', '-D', 'part-one');
+  shift += 60_000;
+  let by = '';
+  await turn((ctx) => ((by = helper(ctx, 'part-one is merged. Build the second part on the branch part-two', null, 'python3 two.py --fix')), says(ctx, 'It is being built.')), 'Merged. Go on with part two');
+  shift += 60_000;
+  await turn((ctx) => {
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: `OF-SECOND: built. ${WARNS}` }));
+    push(ctx, commit('part-two', 'two\n'), 'part-two');
+    says(ctx, 'Pushed.');
+  }, 'And now something else: how long does the build of the whole shop take? '.repeat(4));
+  await looked(2);
+  expect(placed(doneOf('part-two'))).toEqual({ 'OF-SECOND': 'here' });
+  expect(ofWarning()).toEqual([['part-two', 'never real', true, false, false]]);
+});
+
+it('marks what an agent warned of when nothing shows that it worked for the branch, also when that stands alone', async () => {
+  await setup();
+  let by = '';
+  const cards = commit('cards', 'cards\n');
+  await turn((ctx) => ((by = helper(ctx, `Build the cards in ${cards}`, null, `cd ${cards} && python3 cards.py`)), says(ctx, 'An agent builds them.')), 'Build the cards');
+  shift += 60_000;
+  await turn((ctx) => (helper(ctx, 'Find out why it is slow', `OF-SLOW: the cache. ${WARNS}`, 'npm test'), says(ctx, 'It is the cache.')), 'And find out why the CI is slow');
+  shift += 60_000;
+  await turn((ctx) => {
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: 'OF-CARDS: built.' }));
+    push(ctx, cards, 'cards');
+    says(ctx, 'The cards are pushed.');
+  }, 'And?');
+  await looked();
+  expect(placed(changes[0]!.text)).toEqual({ 'OF-SLOW': 'doubt', 'OF-CARDS': 'here' });
+  expect(ofWarning()).toEqual([['cards', 'never real', true, true, false]]);
 });
 
 it('takes an agent of his next order for none of the branch that still waits, but one that the chat started before that or that worked on it', async () => {
@@ -1232,7 +1271,7 @@ it('takes an agent of his next order for none of the branch that still waits, bu
   expect(part(changes[0]!.text, 'REPORTS').match(/OF-\w+/g)).toEqual(['OF-THANKS', 'OF-YES', 'OF-COMPACT', 'OF-LOOK', 'OF-READER']);
 });
 
-it('hides no agent for what its order mentions, and takes a number for a pull request only when it knows that one or the order says so', async () => {
+it('hides no agent for what its order mentions', async () => {
   await setup();
   const bank = await otherProject();
   await turn((ctx) => {
@@ -1245,7 +1284,7 @@ it('hides no agent for what its order mentions, and takes a number for a pull re
     says(ctx, 'Done.');
   });
   await looked();
-  expect(placed(changes[0]!.text)).toEqual({ 'OF-ROWS': 'here', 'OF-ISSUE': 'here', 'OF-OTHER': 'doubt', 'OF-HEADER': 'doubt' });
+  expect(placed(changes[0]!.text)).toEqual({ 'OF-ROWS': 'doubt', 'OF-ISSUE': 'doubt', 'OF-OTHER': 'doubt', 'OF-HEADER': 'doubt' });
 });
 
 it('keeps two branches apart that stand at one commit: the look at the first does not wait for the agent of the second', async () => {
@@ -1314,11 +1353,10 @@ it.each([
   }, 'Write a letter to the bank');
   await looked(several ? 3 : 2);
   const text = doneOf('map-pins');
-  const none = several ? 'doubt' : 'here';
   expect(placed(text)).toEqual({
     ...{ 'OF-PUSH': 'here', 'OF-FOLDER': 'here', 'OF-CHECKOUT': 'here', 'OF-NAME': 'here', 'OF-FILE': 'here', 'OF-LATE-HERE': 'here' },
     ...{ 'OF-AS-LOGIN': 'doubt', 'OF-AS-PULL': 'doubt', 'OF-AS-TASK': 'doubt', 'OF-AS-BANK': 'doubt' },
-    ...{ 'OF-NOTHING': none, 'OF-READER': none },
+    ...{ 'OF-NOTHING': 'doubt', 'OF-READER': 'doubt' },
   });
   expect(part(text, 'REPORTS')).toMatch(/\(The app says: 4 reports are not shown, as their agents worked for something else: another branch, task or project, or a later order\.\)$/);
   if (several) expect(text).toContain('Not shown: 2 commands and 1 report of the same chats, about the other branches.'); // one is the lead's push
@@ -1347,11 +1385,30 @@ it('takes the name that a branch has only here, and its folder, for the branch t
   expect(doneOf('footer')).toContain('The others: `map-pins`.');
 });
 
-it('is not put off again and again by agents whose order does not name the branch, nor without an end by one whose order does', async () => {
+it('waits for an agent whose order names the branch also longer than ten minutes, and shows its report', async () => {
+  await setup();
+  let by = '';
+  let lead!: TurnContext;
+  await turn((ctx) => ((lead = ctx), push(ctx, commit('card-list', 'cards\n'), 'card-list'), (by = helper(ctx, 'Review the branch card-list', null)), says(ctx, 'Pushed, a reviewer is at it.')));
+  await quiet();
+  shift += 15 * 60_000;
+  await quiet();
+  expect(changes).toEqual([]);
+  // It comes back: the CLI begins a turn by itself, and the look comes the next time that the app looks, not ten minutes later.
+  lead.emit({ type: 'state', state: 'working' });
+  lead.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: `OF-REVIEW: read. ${WARNS}` }));
+  says(lead, 'The review is back.');
+  lead.emit({ type: 'state', state: 'idle' });
+  shift += 61_000;
+  await quiet();
+  expect(looks()).toHaveLength(1);
+  expect(placed(changes[0]!.text)).toEqual({ 'OF-REVIEW': 'here' });
+});
+
+it('is not put off again and again by agents whose order does not name the branch', async () => {
   await setup();
   await turn(async (ctx) => {
     agent(ctx, 'card-list');
-    helper(ctx, 'Watch the branch card-list', null); // without an end
     for (const n of [1, 2]) {
       await quiet();
       expect(changes).toEqual([]);

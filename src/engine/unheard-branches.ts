@@ -424,18 +424,17 @@ export class BranchLooks {
       w.works = this.atWork(lead.chat, by, agents);
       return w.works ? deps.now() + AGAIN_MS : 0;
     };
-    const pusher = new Set(by.agent ? [by.agent] : []);
-    const early = tells(w.came, pusher);
+    const early = tells(w.came, new Set(by.agent ? [by.agent] : []));
     if (early > now) return waits(early);
     const upTo = `${deps.store.lastSeq(lead.chat.id)} ${deps.store.lastSeq(by.chat.id)}`;
     if (w.work?.upTo !== upTo) w.work = { upTo, is: await this.workFor(project, head, at, by, lead, w) };
     const work = w.work.is;
     const last = (reports: BranchWork['reports']) => Math.max(0, ...reports.map((r) => Date.parse(r.at)));
     w.came = last(work.reports.filter((r) => !r.unplaced));
-    // Agents can go on without an end, one after the other: for those that did not push it, and for reports of those whose order does not name it,
-    // the look waits only so long after the push. A chat that asks can ask again.
-    const helps = () => Math.min(Date.parse(by.at) + TELLS_MS, this.tellsUntil(lead.chat, by, last(work.reports), new Set([...work.agents, ...work.helpers])));
-    const until = () => (asked ? tells(w.came, new Set([...work.agents, ...work.helpers])) : Math.max(tells(w.came, pusher), helps()));
+    // Agents whose order does not name the branch can go on without an end, one after the other: for them the look waits only so long after the push.
+    // A chat that asks can ask again.
+    const helps = () => Math.min(Date.parse(by.at) + TELLS_MS, this.tellsUntil(lead.chat, by, last(work.reports.filter((r) => r.unplaced)), work.helpers, true));
+    const until = () => (asked ? tells(w.came, new Set([...work.agents, ...work.helpers])) : Math.max(tells(w.came, work.agents), helps()));
     if (until() > now) return waits(until());
     const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
     if (apart.length) {
@@ -474,7 +473,7 @@ export class BranchLooks {
     for (const l of this.looks) if (l.projectId === project.id && isGone(l.branch) && !seen.has(l.branch) && seen.size < OTHERS) seen.set(l.branch, l.commit);
     for (const w of this.waiting.get(project.id)?.values() ?? []) if (pushes.has(w.head.branch) && isGone(w.head.branch)) seen.set(w.head.branch, w.head.commit);
     const here = fresh.now.flatMap(({ branch: b, head: tip }) => (!b || b === project.baseBranch || !isGone(b) ? [] : [{ ...named(b, tip), here: true, follows: follows(b), seen: seen.has(b) }]));
-    const gone = [...seen].filter(([b]) => !here.some((n) => n.branch === b)).map(([b, commit]) => named(b, commit));
+    const gone = [...seen].filter(([b]) => !here.some((n) => n.branch === b)).map(([b, commit]) => ({ ...named(b, commit), seen: true }));
     const apart = [...deps.projects()].flatMap((p) => (`${project.repoPath}/`.startsWith(`${p.repoPath}/`) ? [] : [p.repoPath]));
     return workOf(deps.store, lead.chat, by, named(head.branch, head.commit), [...names.map((h) => named(h.branch, h.commit)), ...gone, ...here], commands, deps.whole, new Date(at - KEPT.ms).toISOString(), [...deps.tasks()].filter((t) => t.projectId === project.id), apart);
   }
@@ -546,12 +545,13 @@ export class BranchLooks {
   }
 
   // Until when it has time for that, as far as is known now. came: the last report that it got. 0: it had its turn.
-  private tellsUntil(lead: Chat, by: Pusher, came: number, agents: ReadonlySet<string>): number {
+  // helps: also for a report that came after a push of its own.
+  private tellsUntil(lead: Chat, by: Pusher, came: number, agents: ReadonlySet<string>, helps = false): number {
     if (this.atWork(lead, by, agents)) return this.deps.now() + AGAIN_MS;
     const works = TURNS.includes(lead.state);
     const last = Date.parse(lead.lastTurnAt ?? '') || 0;
     const pushed = Date.parse(by.at);
-    if (by.chat === lead && !by.agent && came <= pushed) return works && last < pushed ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
+    if (by.chat === lead && !by.agent && !(helps && came > pushed)) return works && last < pushed ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
     const newest = Math.max(pushed, came);
     if (!works && (last >= newest || !!lead.closedAt || !RESTS.includes(lead.state))) return 0;
     return newest + TELLS_MS;

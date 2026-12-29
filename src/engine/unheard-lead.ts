@@ -32,7 +32,7 @@ export interface Named {
   pull: number | null;
   here?: boolean; // git has it only on this Mac: it can be this one under another name
   follows?: string | null; // the pushed branch that git compares it with, when that one is not here under its own name
-  seen?: boolean; // but the app knows that it was pushed under this one before
+  seen?: boolean; // git has it on no remote any more, but the app knows that it was pushed
   pushedAt?: IsoTime; // last, as far as that is known
   pushes?: readonly Pusher[]; // of this branch, as far as the app knows them, by the same lead or for it
 }
@@ -269,7 +269,8 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     const of = named.size === 1 ? [...named][0]! : !named.size && !other && agent === by.agent ? mine : null;
     if (of) numbers.set(of, pull);
   }
-  const names = namesOf(all.map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), known);
+  // Whom an order names: one that is deleted takes nobody away from this branch.
+  const names = namesOf(all.filter((n) => !n.seen || known.get(n.branch)?.size).map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), known);
 
   // Which agents worked for it. One without a name in its order works for the one that started it.
   const agentIn = (x: Said['from'] | null): string | null => (x && typeof x !== 'string' && x.chatId === lead.id ? (x.agent ?? null) : null);
@@ -415,8 +416,13 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     reads: boolean;
   }
   const deeds = new Map<string, Deed[]>();
+  const elsewhereToo = new Set<string>();
   const keyOf = (agent: string, at: IsoTime): string => `${agent} ${startOf(agent, at)}`;
-  const add = (agent: string, at: IsoTime, deed: Deed) => deeds.set(keyOf(agent, at), [...(deeds.get(keyOf(agent, at)) ?? []), deed]);
+  const add = (agent: string, at: IsoTime, deed: Deed) => {
+    const key = keyOf(agent, at);
+    if (!deeds.get(key)?.push(deed)) deeds.set(key, [deed]);
+    if (deed.in && deed.in !== 'mine') elsewhereToo.add(key);
+  };
   for (const c of then) {
     if (c.agent) add(c.agent, c.at, { in: deedOf(c), reads: commands.of(c.command).reads });
     await pause();
@@ -425,6 +431,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     const dir = commands.folderOf(file);
     const on = commands.on(dir, Date.parse(at));
     add(agent, at, { in: on ? spotOf([on]) : isApart(dir) ? [] : null, reads: false });
+    await pause();
   }
   for (const n of others) for (const p of n.pushes ?? []) if (p.agent && p.chat.id === lead.id) add(p.agent, p.at, { in: spotOf([n.branch]), reads: false });
   const didOf = (agent: string, at: IsoTime): Deed[] => deeds.get(keyOf(agent, at)) ?? [];
@@ -484,7 +491,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   // Where an agent worked is told by what it did, and not by what its order mentions:
   // here: it did something on this branch, or its order names this one and no other.
   // theirs, else: it worked on another branch, for a task or in another project, and not here; or the lead started it for a later order of the user.
-  // doubt: it did something on both, or nothing shows where it worked and its order names something else, or nothing while there are several branches.
+  // doubt: it did something on both, or nothing shows where it worked and its order does not name this branch alone. Also when this branch stands alone.
   type Place = 'here' | 'theirs' | 'else' | 'doubt';
   const placeOf = (agent: string, at: IsoTime, n = 0): Place => {
     if (agents.has(agent)) return 'here';
@@ -500,7 +507,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     const later = nextOrder(by.at);
     if (later && startOf(agent, at) >= later && !names?.has(mine)) return 'else';
     if (names?.size) return !wasTheirs(agent, at) ? 'doubt' : [...names].some((id) => beside.some((b) => idOf(b.branch) === id)) ? 'theirs' : 'else';
-    return beside.length ? 'doubt' : 'here';
+    return 'doubt';
   };
   const places = new Map<string, Place>();
   const place = (agent: string, at: IsoTime): Place => {
@@ -519,13 +526,14 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (!says.get(s.agent)?.size || didOf(s.agent, s.at).some((d) => d.in === 'mine')) helpers.add(s.agent);
   }
   for (const list of unplaced.size ? [orders!, reports!] : []) list.sort((a, b) => a.at.localeCompare(b.at));
-  for (const [s, agent] of behind) if (inThese(agent, s.at) && place(agent, s.at) === 'here') about.add(s);
+  // With several branches the lead can speak of another one there.
+  for (const [s, agent] of behind) if (inThese(agent, s.at) && (beside.length ? ['here'] : ['here', 'doubt']).includes(place(agent, s.at))) about.add(s);
   const countOf = (kind: 'order' | 'report', is: Place): number => notHere.filter((s) => (s.kind === 'order') === (kind === 'order') && place(s.agent, s.at) === is).length;
 
   // What of the lead and its agents the model gets. A branch alone: as for a task, only what is of it.
   const takes = (c: Ran): 'yes' | 'no' | 'doubt' => {
     const spot = placeIn(c);
-    if (c.agent && agents.has(c.agent)) return beside.length && !spot && (didOf(c.agent, c.at).some((d) => d.in && d.in !== 'mine') || ordered.some((o) => o.agent === c.agent)) ? 'doubt' : 'yes';
+    if (c.agent && agents.has(c.agent)) return beside.length && !spot && (elsewhereToo.has(keyOf(c.agent, c.at)) || ordered.some((o) => o.agent === c.agent)) ? 'doubt' : 'yes';
     if (c.agent) {
       if (!beside.length && !inThese(c.agent, c.at)) return 'no';
       const shown = inThese(c.agent, c.at) && ['here', 'doubt'].includes(place(c.agent, c.at));

@@ -433,8 +433,8 @@ it('waits for an agent whose order names no branch as for one that names it, and
     expect(await ask('Lead')).toMatchObject({ ok: false, text: expect.stringContaining('still works on it, so there is no look yet: ask again when') });
     expect([asked.length, looks().length]).toEqual([0, 0]);
     ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Cards', text: `Done. ${WARNS}` }));
-    expect((await ask('Lead')).text).toContain(`The agent “Cards” wrote: “${WARNS}”`);
+    expect((await ask('Lead')).text).toContain(`The agent “Cards” wrote (it can be about another branch): “${WARNS}”`);
   });
   const { text } = asked.find((q) => q.system === DONE_SYSTEM)!;
-  for (const words of ['Write the list of the cards', '$ python3 cards.py --skip-old\nskipped 12', `Cards] Done. ${WARNS}`]) expect(text).toContain(words);
+  for (const words of ['Write the list of the cards', '$ python3 cards.py --skip-old\nskipped 12', `Cards; the app cannot tell for which branch] Done. ${WARNS}`]) expect(text).toContain(words);
 });
