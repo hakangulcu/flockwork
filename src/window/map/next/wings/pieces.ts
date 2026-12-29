@@ -1,6 +1,7 @@
 // The map from afar, where the letters on the cards can no longer be read: which pieces of work stand on it, what each of them says in
 // letters that keep their size, and where these words stand. A piece is a task with its branch, or else a chat that he gave an order to,
 // each with all that it leads, down to the next task. Nothing changes its place for it, and nothing is drawn here (paint.ts).
+import { agentsAtWork } from '../../../../shared/describe';
 import type { Id } from '../../../../shared/protocol';
 import { chatSays, commandFailed, endedAsking, onlyReady, planNow, planSays } from '../../../../shared/says';
 import { isShort } from '../../../counts';
@@ -101,6 +102,8 @@ export function telling(text: string): string {
 // What a chat does now, as far as the app knows it: the step of its plan first. Whether that still holds says planSays alone.
 const stepOfPlan = (c: Chat): string => planSays(c.now as Parameters<typeof planSays>[0]) ?? '';
 const stepNow = (c: Chat): string => (c.works && !startsNow(c.now) && !c.now.quietSince && stepText(c.now as Parameters<typeof stepText>[0])) || '';
+// Its own turn is over: the engine knows no better step of it than its agents.
+const onlyAgents = (c: Chat): boolean => /^\d+ agents? at work$/.test(stepNow(c));
 const question = (m: Model, c: Chat): string => endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.text ?? '';
 const askedSince = (m: Model, c: Chat): number => time(endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.at);
 const ofCommand = (c: Chat): string => (commandFailed(c.now) ? (chatSays(c.now as Parameters<typeof chatSays>[0])?.text ?? '') : '');
@@ -168,9 +171,10 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   ].filter((b) => b.s);
   const step = is === 'works' || is === 'rests' ? stepOfPlan(first) : ''; // also while it waits for a chat
   const next = step && planNow(first.now as Parameters<typeof planNow>[0])?.next;
-  const does = [first, ...works.sort((a, b) => time(b.now.step?.since) - time(a.now.step?.since))].find(stepNow);
+  const busy = [first, ...works.sort((a, b) => time(b.now.step?.since) - time(a.now.step?.since))].filter(stepNow);
+  const does = busy.find((c) => !onlyAgents(c)) ?? busy[0];
   const rests = is === 'over' || is === 'rests' || is === 'still';
-  const says = is === 'asks' ? by(one1, one1.inShort || one1.asks || '') : is === 'failed' ? by(one1, whyOf(one1)) : is === 'ended' ? by(ended[0]!, question(m, ended[0]!)) : step || (is === 'works' && does ? by(does, stepNow(does)) : '');
+  const says = is === 'asks' ? by(one1, one1.inShort || one1.asks || '') : is === 'failed' ? by(one1, whyOf(one1)) : is === 'ended' ? by(ended[0]!, question(m, ended[0]!)) : step || (is === 'works' && does ? (agents && onlyAgents(does) ? agentsAtWork(agents) : by(does, stepNow(does))) : '');
   const open = (is === 'ended' ? ended.slice(1) : ended).map((c) => ({ s: `Ended with a question: ${by(c, question(m, c))}` })); // its chat works on, or something else comes first
   const forChats = !!helps(m, first);
   const marks = whole.flatMap((c) => c.agents.filter((a) => a.app > 0.5 && (isLive(a) || c.open > 0.5)).map((a) => a.gx));
@@ -187,7 +191,7 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
       ...(lost && !namesAgents(v) ? [{ s: `${plural(lost, 'agent')} failed`, bad: true }] : []),
       ...open,
       ...(rests && !says ? [] : far),
-      ...(agents ? [{ s: `${plural(agents, 'agent')} at work` }] : []),
+      ...(agents && says !== agentsAtWork(agents) ? [{ s: agentsAtWork(agents) }] : []),
       ...whole.filter((c) => c.asked).map((c) => ({ s: `${c.name}${c.asked!.every((q) => q.is === 'over') ? ', ' : ': '}${countsOf(c).map((x) => x.text).join(', ')}`, bad: c.asked!.some((q) => q.is === 'failed') })),
     ],
     came: chats.flatMap((c) => cameOf(m, c, c !== first || forChats).slice(0, 2).map((s) => ({ ...s, text: by(c, s.text) }))).sort((a, b) => b.at - a.at).slice(0, 2).map((s) => ({ at: when(m, s.at), text: s.text })),

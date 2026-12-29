@@ -27,8 +27,10 @@ export const jobKey = (projectId: Id, { agents, doer }: AgentJob): string => `${
 
 /* ---------- one job ---------- */
 
+// What it asks stands in the words of the card of its lead, where it is answered.
+const asked = (s: string): string => s.replace(/^It wants to run([^:]*): /, 'Wants to run a command$1: ').replace(/^It wants /, 'Wants ');
 function doesNow(is: JobNow['is'], job: AgentJob, agents: readonly ChatAgent[], doer: ChatAgent | undefined): string | null {
-  if (is === 'asks') return job.asks ?? null;
+  if (is === 'asks') return job.asks ? asked(job.asks) : null;
   if (is === 'works') {
     const busy = agents.filter((a) => a.state === 'working');
     return (doer?.state === 'working' ? doer : busy.sort((a, b) => ((a.wokenAt ?? a.startedAt) < (b.wokenAt ?? b.startedAt) ? 1 : -1))[0])?.step ?? null;

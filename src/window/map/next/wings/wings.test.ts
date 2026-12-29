@@ -2693,6 +2693,8 @@ it('at work a piece says the step of its plan and the next one, who helps it and
   const its = words();
   expect(its[look]!.slice(2)).toEqual(['Step 2 of 6: Try each way to pay · Then: Pay with a bad network', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'A gift card can be used twice when two pages are open.']]);
   expect(its['Order data']!.slice(1, 4)).toEqual(['At work', 'Reading the bills of last month', `Helps ${look}`]);
+  // Nothing better is known of it than its agents: they are said once.
+  expect(words((c) => (c.plan ? { plan: null, step: { text: '5 agents at work', since: ago(1) } } : {}))[look]!.slice(2, 4)).toEqual(['5 agents at work', '7 questions to Gemini: 3 at work, 4 answered · Order data helps']);
   // One from before his last order: nobody knows whether it still holds.
   expect(words((c) => (c.plan ? { plan: { ...c.plan, at: ago(60) } } : {}))[look]![2]).toBe('Paying with a gift card');
   // A lead that waits for a chat keeps its plan.
@@ -4025,6 +4027,25 @@ it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut a
     rest(m);
     expect([work, view(m)]).toEqual([work, was]);
   }
+});
+
+it('a map that is cut and stands still looks for its lines once, and not again in each frame, also when he is drawn at the edge', () => {
+  let slid = 0;
+  for (const w of [1000, 1440])
+    for (const at of [0, 6, 12, 18, 24]) {
+      const m = crowded(some([at], [10]), w, 700);
+      const frame = () => {
+        rest(m);
+        drawnAs(m);
+        return m.roots.map((c) => leadCurves(m, c));
+      };
+      frame();
+      if (m.hisX !== null || m.hisY === null) continue;
+      slid++;
+      const was = frame();
+      expect([w, at, frame().every((way, i) => way === was[i])]).toEqual([w, at, true]);
+    }
+  expect(slid).toBeGreaterThan(0);
 });
 
 it('shows the two that build both answers in one column below the question, the one that asked first, also when somebody leads it; from afar they are one piece of work', () => {

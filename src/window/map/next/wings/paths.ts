@@ -376,7 +376,17 @@ function runsInto(m: Model, way: readonly Curve[], c: Chat, from: Chat | null, a
 
 // A way takes looking for. It is kept until something stands elsewhere. glides: the app puts the cards elsewhere, and on their way
 // they only meet by chance: until they stand no other line goes aside than those that did before.
-const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]>; glides: boolean; aside: Set<string>; talks: boolean }>();
+// before: the ways of where all stood just before. In each frame he is first put at his place and then to the edge (seat in edge.ts):
+// a map that stands still goes to and fro between the two, and searches for neither again.
+interface Known {
+  at: string;
+  ways: Map<string, Curve[]>;
+  glides: boolean;
+  aside: Set<string>;
+  talks: boolean;
+  before?: Known;
+}
+const known = new WeakMap<Model, Known>();
 export function moved(m: Model): void {
   const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...m.chats, ...m.jobs].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
   const at = [
@@ -389,7 +399,10 @@ export function moved(m: Model): void {
     ...m.talks.keys(),
   ].join();
   const was = known.get(m);
-  if (was?.at !== at) known.set(m, { at, ways: new Map(), glides, aside: was?.aside ?? new Set(), talks: false });
+  if (was?.at === at) return;
+  const back: Known = was?.before?.at === at ? was.before : { at, ways: new Map(), glides, aside: was?.aside ?? new Set(), talks: false };
+  known.set(m, back);
+  if (was) [back.before, was.before] = [was, undefined];
 }
 export function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
   const ways = known.get(m)?.ways;

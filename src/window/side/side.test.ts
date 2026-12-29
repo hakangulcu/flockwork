@@ -272,7 +272,7 @@ test('a job of agents says only what the app saw of it, and nothing can be sent,
   expect(bill).toContain('At work since T 2 agents at work Reading bill.ts How far it is T Started, with a folder of its own Its 2 agents');
   expect(drawn(model, 'Mails go out twice').said).toContain('Failed T mails-once The test mail server did not start.');
   const asks = drawn(day('jobsask'), 'Bank answers late');
-  expect(asks.said).toContain('Asks you, 4 min 4 agents at work late-answer Asks you: It wants to run: npm run try-bank -- --slow Open to allow');
+  expect(asks.said).toContain('Asks you, 4 min 4 agents at work late-answer Wants to run a command: npm run try-bank -- --slow Open to allow');
   expect(asks.buttons.filter((b) => /allow|deny|merge|finish/i.test(b))).toEqual(['Open to allow']);
 
   // All of them stand at the side of their lead.
