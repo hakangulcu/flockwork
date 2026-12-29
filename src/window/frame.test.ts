@@ -88,6 +88,7 @@ describe('the tabs', () => {
       ['asks', { state: 'asked_you' }, 'waiting', 'Asks you'],
       ['cut', { id: 'cut', state: 'finished_unread' }, 'waiting', 'Cut off'],
       ['suggested', null, 'waiting', 'Suggested'],
+      ['question', { words: { seq: 1, orderAt: '2026-12-17T11:40:00Z', answeredAt: '2026-12-17T11:46:00Z', ends: { id: 'e', text: 'Shall I go on?', at: '2026-12-17T11:46:00Z', over: true } } }, 'waiting', 'Ended with a question'],
       ['failed', { state: 'crashed' }, 'crashed', 'Failed'],
       ['works', { state: 'working' }, 'working', 'At work'],
       ['problem', { isCoder: true }, 'problem', 'Finished, 1 check failed'],
@@ -108,7 +109,7 @@ describe('the tabs', () => {
       // and as long as somebody there is not done, a command that failed at the end of another chat is none.
       const inList = { waiting: 'asks', crashed: 'failed', working: 'works', problem: 'open', new: 'open' }[sign];
       expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(inList);
-      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(inList ?? 'done'); // the suggested one is a row of its own
+      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(name === 'question' ? 'ended' : (inList ?? 'done')); // the suggested one is a row of its own
     });
   });
 

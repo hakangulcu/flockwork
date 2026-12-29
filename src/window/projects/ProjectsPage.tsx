@@ -574,13 +574,13 @@ function AskRow({ l: { w }, base, jobs, acts, act }: { l: Asks; base: Omit<Param
   );
 }
 
-// Its turn ended with a question: he writes to it, or puts the question away, as on Home.
+// Its turn ended with a question: he writes to it, or puts the question away, as on Home. It has the sign and the frame of those that ask.
 function OpenRow({ p, q, now, lit, jobs, act }: { p: Piece; q: Open; now: number; lit: boolean; jobs: ReactNode; act: Doing }) {
   const open = () => act.open({ kind: 'chat', id: q.chatId });
   const age = now - Date.parse(q.at);
   const link = q.row?.link;
   return (
-    <WorkRow item={p.key} is="ended" name={p.name} state={['Asks you', age >= 60_000 && lasted(age)].filter(Boolean).join(', ')} at={q.at} text={`${q.who ? `${q.who} ended` : 'Ended'} with a question: ${q.text}`} title={q.text} most={3} far={link && <Verdict link={link} act={act} />} lane lit={lit} onOpen={open}>
+    <WorkRow item={p.key} is="asks" says="Ended with a question" name={p.name} state={['Asks you', age >= 60_000 && lasted(age)].filter(Boolean).join(', ')} at={q.at} text={`${q.who ? `${q.who} ended` : 'Ended'} with a question: ${q.text}`} title={q.text} most={3} far={link && <Verdict link={link} act={act} />} lane lit={lit} onOpen={open}>
       <div className="pj-answers">
         <RequestButton requestKey={`${q.chatId}:${q.id}:open`} onPress={open}>
           Write an answer
@@ -600,7 +600,7 @@ function OpenRow({ p, q, now, lit, jobs, act }: { p: Piece; q: Open; now: number
 // comes again.
 function Quiet({ all, hidden, opened, held, now, offline, act, onNew }: { all: readonly Column[]; hidden: readonly Column[]; opened: Thing | null; held: Id | null; now: number; offline: boolean; act: Doing; onNew(): void }) {
   return (
-    <section className="pj-quiet" aria-label="Quiet projects">
+    <section className="pj-quiet" data-none={!all.length || undefined} aria-label="Quiet projects">
       {all.length > 0 && <h1>Quiet</h1>}
       <ul>
         {all.map((c) => {

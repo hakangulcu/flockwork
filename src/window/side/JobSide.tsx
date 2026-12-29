@@ -5,7 +5,7 @@ import { jobAt, jobsOf, type JobNow } from '../../shared/jobs';
 import type { Chat, ChatAgent, IsoTime } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { JOB_SIGN, opensJob } from '../calm/jobs';
-import { Row, Sign, lasted, type Vendor } from '../calm/parts';
+import { Row, Sign, lasted } from '../calm/parts';
 import { WorkSign, type WorkIs } from '../calm/work';
 import { Icon } from '../components/icons';
 import { clock } from '../model';
@@ -81,7 +81,7 @@ export function JobSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { ki
           <h3>{j.agents.length === 1 ? 'Its agent' : `Its ${j.agents.length} agents`}</h3>
           {j.agents.map((a) => (
             <Row key={a.id} at={a.endedAt ?? lastSign(a, j.agents)} plain onOpen={() => s.onGo({ kind: 'agent', chatId: j.job.agents.find((x) => x.id === a.id)!.chatId, agentId: a.id })}>
-              <Signed is={signOf(a)} vendor={vendorOf(model, lead)} name={a.name}>
+              <Signed is={signOf(a)} name={a.name}>
                 {a.state === 'working' ? a.step : (a.result ?? (a.state === 'failed' ? 'It did not finish.' : 'It ended without a report.'))}
               </Signed>
             </Row>
@@ -139,9 +139,9 @@ const Of = ({ what, s, c }: { what: string; s: SideProps; c: Chat }) => (
   </span>
 );
 
-const Signed = ({ is, vendor, name, children }: { is: WorkIs; vendor: Vendor; name: string; children?: React.ReactNode }) => (
+const Signed = ({ is, name, children }: { is: WorkIs; name: string; children?: React.ReactNode }) => (
   <div className="s-signed">
-    <WorkSign is={is} vendor={vendor} />
+    <WorkSign is={is} />
     <div>
       <p>{name}</p>
       {children && <p className="c-more">{children}</p>}
@@ -178,7 +178,7 @@ export function JobsSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
                 <h3>{title}</h3>
                 {of.map((j) => (
                   <Row key={j.key} at={j.at!} plain onOpen={() => s.onGo({ kind: 'job', key: j.key })}>
-                    <Signed is={JOB_SIGN[j.is]} vendor={vendorOf(s.model, c)} name={j.name}>
+                    <Signed is={JOB_SIGN[j.is]} name={j.name}>
                       {inShort(j)}
                     </Signed>
                   </Row>

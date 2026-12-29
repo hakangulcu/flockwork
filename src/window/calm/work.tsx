@@ -1,5 +1,5 @@
 // One row for each piece of work: its name first, below it what goes on or what came of it, at its right one state. Home draws its
-// lists with it. The whole row is one press; what stands in it as a link lies above that. Its sign, WorkSign, is the one of every page.
+// lists with it. The whole row is one press; what stands in it as a link lies above that.
 // No state.
 import type { ReactNode } from 'react';
 import type { Vendor } from './parts';
@@ -19,11 +19,11 @@ const LINES: Record<Exclude<WorkIs, 'ended' | 'works'>, string> = {
   unknown: 'M10.6 6.6a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z',
 };
 
-// Never a colour alone. Only who works is lit: a dot in the colour of its model in a ring that breathes, and nothing else on any page
-// does. vendor: of who works there; null or missing: a local model, or several of a project together (pieceAtWork and modelAtWork in counts.ts).
+// Never a colour alone. With a vendor (pieceAtWork in counts.ts) who works is lit: a dot in the colour of that model, white for null, a local
+// one, in a ring that breathes. So are the rows of Home, All projects and the list. Everywhere else it is a plain white dot.
 export const WorkSign = ({ is, says = SAYS[is], vendor }: { is: WorkIs; says?: string; vendor?: Vendor }) =>
   is === 'ended' || is === 'works' ? (
-    <i className="cw-sign" data-is={is} data-by={(is === 'works' && vendor) || undefined} role="img" aria-label={says}>
+    <i className="cw-sign" data-is={is} data-by={is === 'works' && vendor !== undefined ? (vendor ?? 'local') : undefined} role="img" aria-label={says}>
       {is === 'ended' && '?'}
     </i>
   ) : (
@@ -49,7 +49,7 @@ export interface WorkRowProps {
   lane?: boolean; // he has to act: a frame of its own
   over?: boolean; // of a lane: nothing waits there any more
   dim?: boolean; // he opened it: only its sign and its name get paler
-  still?: boolean; // silent or used up: nobody knows that it works, so its ring is white and not quiet
+  still?: boolean; // silent or used up: nobody knows that it works
   before?: boolean; // from before: its name is not strong
   lit?: boolean; // it is open at the side
   height?: number; // it is never lower than this
@@ -62,7 +62,7 @@ export function WorkRow({ item, is, says: sign, vendor, name, project, onProject
   const says = state && (at ? <time className="cw-state" dateTime={at}>{state}</time> : <span className="cw-state">{state}</span>);
   return (
     <li className="cw-row" data-item={item} data-is={is} data-job={job || undefined} data-lane={lane || undefined} data-over={over || undefined} data-dim={dim || undefined} data-still={still || undefined} data-before={before || undefined} data-lit={lit || undefined} style={height ? { minHeight: height } : undefined}>
-      <WorkSign is={is} says={sign} vendor={vendor} />
+      <WorkSign is={is} says={sign} vendor={vendor ?? null} />
       <div className="cw-in">
         <div className="cw-top">
           <button type="button" className="cw-name" title={title} onClick={onOpen}>

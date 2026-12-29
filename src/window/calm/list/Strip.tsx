@@ -59,7 +59,7 @@ export function Strip({ items, only, onAll, onUnfold }: { items: readonly StripI
         <span key={x.key} className="wl-each">
           {i > 0 && items[i - 1]!.head !== x.head && <hr />}
           <button type="button" className="wl-mark" data-tree-row="" data-tree-id={x.key} data-head={x.head} data-is={x.is} data-lit={x.lit || undefined} data-gone={x.gone} aria-disabled={x.gone || undefined} aria-label={`${x.name}, ${x.says}`} onClick={x.gone ? undefined : x.onPress} onDoubleClick={x.gone ? undefined : x.onFull} {...names(x.key)}>
-            <WorkSign is={x.is} says={x.sign} vendor={x.by} />
+            <WorkSign is={x.is} says={x.sign} vendor={x.by ?? null} />
           </button>
           {tip(x.key, x.name, x.says)}
         </span>

@@ -22,7 +22,6 @@ export interface Row {
   isNew: boolean;
   over?: true; // it is not so any more, and stays only while he points into the window
   vendor: Provider | null;
-  lit?: Provider | null; // whose colour the sign of one at work has (pieceAtWork)
   project: string;
   name: string;
   word: string; // why it waits, or what is left to do
@@ -98,7 +97,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
   const single = before.projects.length === 1;
   const at = new Map(endedOf(before).map((x) => [x.chatId, x]));
 
-  const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'lit' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[]; opens?: Id[] }): Row => {
+  const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[]; opens?: Id[] }): Row => {
     const { asks, more, says, isNew = false, marks = [], opens = [], ...rest } = x;
     const who = whoOf(before, p, asks);
     const vendor = who ? vendorOf(before, who) : p.vendor;
@@ -125,7 +124,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     const word = held ? (only ? ofWhom(modelLimitLabel(only), limitSays(before, held)) : limitSays(before, held)) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
     const ready = wordOn(p); // his to do, so it goes before what one chat of it waits for
-    return row(p, { key: p.key, is: word ? 'silent' : 'works', lit: p.lit, word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: toTask(p) ? { kind: 'task', id: p.taskId! } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
+    return row(p, { key: p.key, is: word ? 'silent' : 'works', word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: toTask(p) ? { kind: 'task', id: p.taskId! } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
   };
 
   // One that ended with a question: a row of its own, wherever the piece of that chat stands.

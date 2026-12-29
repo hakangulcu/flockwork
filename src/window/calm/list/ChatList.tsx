@@ -200,7 +200,7 @@ export function ChatList(props: ChatListProps) {
             <h3>{headOf(g.name)}</h3>
           ) : (
             <button type="button" className="wl-name" data-tree-row="" data-tree-id={id} title={g.title()} onClick={() => props.onGo(g.id)}>
-              {is && <StateSign is={is} says={g.says} by={g.by} />}
+              {is && <StateSign is={is === 'ended' ? 'asks' : is} says={g.says ?? (is === 'ended' ? 'Ended with a question' : undefined)} />}
               <span className="n">{g.name}</span>
               {!open && <span className="wl-end">{g.end}</span>}
             </button>

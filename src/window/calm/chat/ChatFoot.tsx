@@ -15,7 +15,6 @@ import { Choose } from '../../components/choose';
 import { Composer, EndCommand, OnlyShown, type Run } from '../../components/chat';
 import { Button, Textarea } from '../../components/parts';
 import { vendorOf } from '../../side/parts';
-import { WorkSign } from '../work';
 import './chat.css';
 
 // own: the terminal above has the questions and the prompt itself.
@@ -134,7 +133,7 @@ function Now({ model, c, run, own, waits, onWrite }: { model: Model; c: Chat; ru
   const says = waits ? 'It goes on when you have answered.' : text;
   return (
     <div className="cp-now k-now" data-own={own || undefined}>
-      {works && <WorkSign is="works" vendor={vendorOf(model, c)} />}
+      {works && <i data-vendor={vendorOf(model, c) ?? undefined} />}
       {word && !waits ? (
         <span className="k-there" title={says}>
           <b>{word}</b> {says}

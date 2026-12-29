@@ -18,9 +18,11 @@
 
 /* a question to him, before what its chat does now */
 .wl-kid .wl-end:has(.cw-sign){display:flex;align-items:center;gap:6px}
-/* its sign, set in the middle of the line. Silent and used up: white */
+/* its sign, set in the middle of the line. Idle: quiet; silent and used up: white; a job that is over: as its time */
 .wl-sign{display:grid;place-items:center}.wl .cw-sign{margin:0;width:12px;height:12px;justify-self:center}.wl .cw-sign[data-is=works]{width:8px;height:8px}.wl .cw-sign[data-is=ended]{height:auto;font:600 13px/20px var(--c-font)}
+.wl .cw-sign:is([data-is=done],[data-is=open],[data-is=stopped]){color:var(--c-off)}
 :is(.wl-row,.wl-mark):is([data-head=still],.wl-project,:not([data-head])) .cw-sign[data-is=open]{color:var(--c-ink)}
+.wl .wl-kid .cw-sign:is([data-is=done],[data-is=open],[data-is=stopped]){color:var(--c-ink3)}
 
 .wl-project .n{font-weight:600;color:var(--c-ink)}[data-quiet]>.wl-project .n{font-weight:500;color:var(--c-ink2)}[data-quiet]>.wl-project:is([data-is],[data-fresh]) .n{font-weight:600;color:var(--c-ink)}
 .wl-project .wl-name:not(:has(>.cw-sign)){grid-template-columns:minmax(0,1fr) auto}

@@ -18,7 +18,7 @@ import { Icon } from '../../components/icons';
 import { Markdown, useCopy } from '../../components/Markdown';
 import { Button, IconButton, MenuButton, Sign, type MenuItem } from '../../components/parts';
 import { limitWords } from '../../accountWords';
-import { isSilent, pieceAtWork, waitsForHim } from '../../counts';
+import { isSilent, waitsForHim } from '../../counts';
 import { needCards, type NeedCard } from '../../home';
 import { stillWords } from '../../listWords';
 import { literal } from '../../literal';
@@ -214,7 +214,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
     finishing.setAsking(false); // while that asks, the field is not there
     setWriting(true);
   };
-  const says: VerdictProps = { model, run, t, coder, back, head, lit: pieceAtWork(model, lead ? [lead, ...chats.filter((c) => c !== lead)] : chats), points, merging, pulling, finishing, changes, claim: claimOf(summary && testsOf(summary)), giving, onGiving: setGiving, onOpen: (id) => s.onGo({ kind: 'chat', id }), onBack };
+  const says: VerdictProps = { model, run, t, coder, back, head, points, merging, pulling, finishing, changes, claim: claimOf(summary && testsOf(summary)), giving, onGiving: setGiving, onOpen: (id) => s.onGo({ kind: 'chat', id }), onBack };
   return (
     <>
       <Verdict {...says} />
