@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadPty } from '../../src/engine/adapters/pty-screen.js';
+import { describeTool } from '../../src/shared/describe.js';
 import type { Account, AppState, Chat, Id, Project, RuleSet, Task, TranscriptEvent } from '../../src/shared/protocol.js';
 import { AGAIN, TRUST_MS, trustOf, type Seen, type TestApp, type WindowLink } from './app.js';
 import { BrakeHit, type Brake } from './brake.js';
@@ -16,6 +17,7 @@ import type { Repo } from './repos.js';
 const SHARED: CaseId[] = ['agents', 'opens']; // many chats have a part in these: one that fails keeps no other from its own
 const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'crashed', 'stopped', 'account_limit'];
 const ORDER_MS = 10 * 60_000; // an order that takes longer is given up
+export const ANSWER_MS = 30 * 60_000; // so long the run waits for the user's answer to any question
 const STOPPED = 'the run was stopped';
 const STOP_MS = 20_000; // so long the app may take to stop all chats
 const SHOWS_MS = 45_000; // what the app must have shown by then
@@ -38,6 +40,7 @@ export interface RunnerDeps {
   processes: Processes;
   agentsOf(order: Order): number; // the subagents that its chat started itself for it, as the CLIs' files have them
   orderMs?: number;
+  answerMs?: number;
   trustMs?: typeof TRUST_MS;
   stopMs?: number;
   say(line: string): void;
@@ -45,6 +48,35 @@ export interface RunnerDeps {
 
 // Of chats that did not start in time: what the user was asked.
 export const stillWaits = (waiting: string[]): string => (waiting.length ? `, and ${waiting.join(', ')} still waits for you. ${AGAIN}` : '');
+
+// What a chat waits for from the user, a line for each question. None: it does not wait for him.
+export function questionsOf(c: Chat, rows: readonly Pick<TranscriptEvent, 'item'>[] = []): string[] {
+  if (c.screenWaits) return [`"${c.name}": ${c.screenWaits}`];
+  if (c.state !== 'needs_permission' && c.state !== 'asked_you') return [];
+  const open = new Map<string, string>();
+  for (const { item } of rows) {
+    if (item.type === 'permission_request') open.set(item.requestId, `your yes or no to "${describeTool(item.tool, item.input)}"`);
+    else if (item.type === 'question') open.set(item.requestId, `your answer to "${item.questions.map((q) => q.question).join(' ')}"`);
+    else if (item.type === 'permission_closed' || item.type === 'question_answered') open.delete(item.requestId);
+    else if (item.type === 'turn_end') for (const id of open.keys()) if (!item.open?.includes(id)) open.delete(id);
+  }
+  return (open.size ? [...new Set(open.values())] : ['it asks you something']).map((what) => `"${c.name}": ${what}`);
+}
+
+// Ends the wait for a user who is away. The time runs from the first question, and anew each time that one of them is gone.
+export class Unanswered {
+  private open: string[] = [];
+  private since = 0;
+  constructor(private readonly ms = ANSWER_MS) {}
+
+  // Why the run ends now; null: it goes on.
+  over(waiting: string[]): string | null {
+    if (!this.open.length || this.open.some((line) => !waiting.includes(line))) this.since = Date.now();
+    this.open = waiting;
+    if (!waiting.length || Date.now() - this.since < this.ms) return null;
+    return `Nobody answered a question for ${Math.round(this.ms / 60_000)} minutes. ${waiting.map((line) => line.replace('": ', '" still waits for you: ')).join('; ')}`;
+  }
+}
 
 export class Runner {
   readonly sent: Sent[] = [];
@@ -60,12 +92,14 @@ export class Runner {
   private opening = 0; // chats that the app was asked for and has not given yet
   readonly forced: string[] = []; // what only a signal ended
   private told = new Set<string>(); // what waits for the user, and was said
+  private readonly unanswered: Unanswered;
   readonly refused = new Map<Id, string>(); // chats that a chat opened and nobody planned so: why each was stopped
   private readonly stops = new Set<Id>(); // of these, on their way
   private ready = false; // the chats that the script opens have started, so the user has trusted all projects
   private readonly asked = new Set<Id>(); // chats that ask for his trust after that
 
   constructor(private readonly deps: RunnerDeps) {
+    this.unanswered = new Unanswered(deps.answerMs);
     deps.link.on(() => {
       this.watch();
       this.meetOpened();
@@ -75,8 +109,11 @@ export class Runner {
 
   // Also when the app says nothing: that can be what is wrong.
   private watch(): void {
-    const why = this.halted ? null : this.deps.brake.over();
-    if (why) void this.halt(`The brake: ${why}`);
+    if (this.halted) return;
+    const why = this.deps.brake.over();
+    if (why) return void this.halt(`The brake: ${why}`);
+    const away = this.unanswered.over(this.waiting());
+    if (away) void this.halt(away);
   }
 
   // Everything, up to the last answer. Nothing of it is done twice.
@@ -508,7 +545,7 @@ export class Runner {
 
   /* ---------- waiting ---------- */
 
-  // While the user is asked something, no time runs, but at the beginning: a Trust may never come.
+  // While the user is asked something, no time runs, but at the beginning: a Trust may never come. How long that lasts, watch() sees to.
   private async until<T>(look: () => T | null | undefined | false, ms: number, what: string, runsOn = false): Promise<T> {
     let left = ms;
     for (;;) {
@@ -523,7 +560,7 @@ export class Runner {
 
   private waiting(): string[] {
     const own = new Set(this.ids.values());
-    return [...this.deps.seen.chats.values()].filter((c) => own.has(c.id) && (c.screenWaits || c.state === 'needs_permission' || c.state === 'asked_you')).map((c) => `"${c.name}": ${c.screenWaits ?? 'it asks you something'}`);
+    return [...this.deps.seen.chats.values()].flatMap((c) => (own.has(c.id) ? questionsOf(c, this.deps.seen.rows.get(c.id)) : []));
   }
 
   private nameWaiting(): void {

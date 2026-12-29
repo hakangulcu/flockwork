@@ -11,7 +11,7 @@ import { TRUST_MS, trustOf, type Seen, type TestApp, type WindowLink } from '../
 import { BrakeHit, type Brake } from '../real/brake.js';
 import type { Processes } from '../real/processes.js';
 import type { Repo } from '../real/repos.js';
-import { messageOf, stillWaits, stopChats } from '../real/runner.js';
+import { ANSWER_MS, messageOf, questionsOf, stillWaits, stopChats, Unanswered } from '../real/runner.js';
 import type { Given } from './check.js';
 import { Scenes, type SceneEvent } from './scenes.js';
 import { chatIn, providerOf, type Facts, type PlannedChat, type Show, type Slot, type Step } from './show.js';
@@ -32,6 +32,7 @@ const TIMES = {
   closes: 15_000, // from its answer until the user closes it
   tail: 20_000, // the window stays open after the last event
   still: 10 * 60_000, // when nothing happened for so long, nothing will
+  answer: ANSWER_MS,
 };
 const line = (text: string): string => {
   const first = text.trim().split('\n').find((l) => l.trim()) ?? '';
@@ -86,12 +87,15 @@ export class Conductor implements Facts {
   private mergesOpen = 0;
   private opening = 0;
   private started = 0; // when the orders went out
+  private askedAt = 0; // when a chat still waited for the user: until then nothing had to happen
   private engineGone = false;
   private readonly peak = { most: 0, at: 0, since: null as number | null, over: false }; // at: when the count last grew
   private readonly times: typeof TIMES;
+  private readonly unanswered: Unanswered;
 
   constructor(private readonly deps: ConductorDeps) {
     this.times = { ...TIMES, ...deps.times };
+    this.unanswered = new Unanswered(this.times.answer);
     deps.link.on(() => this.look());
   }
 
@@ -111,7 +115,8 @@ export class Conductor implements Facts {
           for (const until = Date.now() + this.times.tail; Date.now() < until && !this.halted; ) await nap(200);
           break;
         }
-        if (Date.now() - this.scenes.lastAt > this.times.still && !this.waiting().length) {
+        if (this.waiting().length) this.askedAt = Date.now();
+        if (Date.now() - Math.max(this.scenes.lastAt, this.askedAt) > this.times.still) {
           this.notes.push(`Nothing happened for ${this.times.still / 60_000} minutes, so the run was ended`);
           break;
         }
@@ -337,6 +342,8 @@ export class Conductor implements Facts {
     if (!this.started && !this.ids.size) return;
     this.meet();
     this.nameWaiting();
+    const away = this.halted ? null : this.unanswered.over(this.waiting());
+    if (away) return void this.halt(away);
     const { seen, show } = this.deps;
     for (const c of seen.chats.values()) {
       const name = this.nameOf(c.id);
@@ -431,7 +438,7 @@ export class Conductor implements Facts {
   private waiting(): string[] {
     const own = new Set(this.ids.values());
     const planned = (c: Chat) => c.id === this.ids.get(this.deps.show.question.chat) && this.question() !== 'went on'; // answer() does that
-    return [...this.deps.seen.chats.values()].filter((c) => own.has(c.id) && !c.found && !planned(c) && (c.screenWaits || c.state === 'needs_permission' || c.state === 'asked_you')).map((c) => `"${c.name}": ${c.screenWaits ?? 'it asks you something'}`);
+    return [...this.deps.seen.chats.values()].flatMap((c) => (own.has(c.id) && !c.found && !planned(c) ? questionsOf(c, this.deps.seen.rows.get(c.id)) : []));
   }
   private nameWaiting(): void {
     for (const w of this.waiting()) {
@@ -448,6 +455,7 @@ export class Conductor implements Facts {
     if (why) return void this.halt(`The brake: ${why}`);
     this.giveLater();
     this.look();
+    if (this.halted) return;
     this.watchPeak();
     this.answer();
     this.openTerminal();

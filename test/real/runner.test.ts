@@ -8,7 +8,7 @@ import { Runner, type RunnerDeps } from './runner.js';
 
 // goes: the orders that may go out; without it, all but the one in a terminal, which would be a real one. presses: Trust, for the
 // project with a task.
-function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes = (id: string) => id !== 'O1', agentsOf: RunnerDeps['agentsOf'] = () => 2, presses = true) {
+function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes = (id: string) => id !== 'O1', agentsOf: RunnerDeps['agentsOf'] = () => 2, presses = true, answerMs?: number) {
   const seen = new Seen();
   const sent: WindowCommandBody[] = [];
   const said: string[] = [];
@@ -28,7 +28,7 @@ function setUp(answer: (command: WindowCommandBody, seen: Seen) => unknown, goes
   const repos = Object.fromEntries(['lib', 'texts', 'tool'].map((id) => [id, { name: id, path: `/${id}` }]));
   const models = { claude: { id: 'haiku', effort: null }, gemini: { id: 'helium', effort: null } };
   const brake = { over: () => null, take: ({ id }: { id: string }) => { if (!goes(id)) throw new Error('not here'); } } as unknown as Brake;
-  const deps = { app: { engine: { pid: 1 }, url: '' }, link, seen, processes, accounts, repos, models, brake, orders: ordersOf({ models, names: { claude1: 'One', claude2: 'Two', gemini: 'Gemini', limited: 'Limited' }, geminiHome: null, fake: true }), agentsOf, env: {}, home: '/', orderMs: 200, trustMs: { asked: 200, given: 500 }, stopMs: 1_000, say: (line: string) => void said.push(line) };
+  const deps = { app: { engine: { pid: 1 }, url: '' }, link, seen, processes, accounts, repos, models, brake, orders: ordersOf({ models, names: { claude1: 'One', claude2: 'Two', gemini: 'Gemini', limited: 'Limited' }, geminiHome: null, fake: true }), agentsOf, env: {}, home: '/', orderMs: 200, answerMs, trustMs: { asked: 200, given: 500 }, stopMs: 1_000, say: (line: string) => void said.push(line) };
   return { seen, sent, said, processes, runner: new Runner(deps as unknown as RunnerDeps) };
 }
 const chat = (id: string, more: Partial<Chat>): Chat => ({ id, name: id, state: 'idle', runs: 'screen', ...more }) as Chat;
@@ -76,6 +76,32 @@ it('an order that is given up stops its chat and the one that works on what it g
   // No order is left at work: after its last one, each chat got a stop.
   for (const { to } of runner.sent.map((x) => x.order)) expect(steps.lastIndexOf(`stop ${to}`)).toBeGreaterThan(steps.findLastIndex((s) => /^[A-Z]\d /.test(s) && s.endsWith(` ${to}`)));
   expect([...runner.cut]).toEqual(expect.arrayContaining(['S1', 'P1', 'P2', 'K1', 'R1']));
+});
+
+it('a question that he does not answer ends the run, which says who waited for what: each answer gives it that time again, and no order is given up meanwhile', { timeout: 10_000 }, async () => {
+  const began = Date.now();
+  const { seen, sent, runner } = setUp(
+    (command, { chats }) => {
+      const put = (id: string, more: Partial<Chat>) => void chats.set(id, { ...(chats.get(id) ?? chat(id, { model: 'haiku' })), ...more });
+      const row = (id: string, item: object) => seen.has(id, [{ chatId: id, seq: (seen.rows.get(id)?.length ?? 0) + 1, at: '', item } as never]);
+      if (command.type === 'open_chat') return put(command.name, {}), chats.get(command.name);
+      if (command.type === 'stop_chat') return put(command.chatId, { state: 'stopped', runs: null });
+      if (command.type !== 'send') return { id: 'x' };
+      row(command.chatId, { type: 'user_text', text: command.text });
+      put(command.chatId, { state: 'needs_permission' });
+      row(command.chatId, { type: 'permission_request', requestId: command.chatId, tool: 'Bash', input: { command: `make ${command.chatId.slice(0, 3)}` } });
+      if (command.chatId === 'Texts lead') setTimeout(() => (row('Texts lead', { type: 'permission_closed', requestId: 'Texts lead', allow: true }), put('Texts lead', { state: 'working' })), 400);
+    },
+    (id) => id === 'S1' || id === 'S4',
+    undefined,
+    undefined,
+    500,
+  );
+  await runner.run();
+  expect(runner.halted).toBe('Nobody answered a question for 0 minutes. "Lib lead" still waits for you: your yes or no to "Running make Lib"');
+  expect(Date.now() - began).toBeGreaterThan(900);
+  expect([...runner.cut]).toEqual([]);
+  expect(sent).toContainEqual({ type: 'stop_chat', chatId: 'Lib lead' });
 });
 
 it('a chat that a chat opened on another model, or that nobody asked for, is stopped until it rests; a master or a chat that did nothing gets its order once more', async () => {
