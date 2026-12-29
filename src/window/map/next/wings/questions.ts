@@ -2,7 +2,7 @@
 // "7 questions to Gemini", with how many are answered. A press on it opens the list below it, where each of them can be pressed.
 import { atWork, asksHim, type MapChat, type MapState } from '../../../../shared/map-data';
 import type { Id, Provider, TranscriptEvent } from '../../../../shared/protocol';
-import { isShort } from '../../../counts';
+import { MODELS, isShort } from '../../../counts';
 import { FOOT, ROOF, forHim } from './camera';
 import type { Chat, Model } from './model';
 
@@ -13,8 +13,6 @@ export interface Question {
   at: number; // since when it works, or when it ended
 }
 
-// Whom they ask, in the same words in the list and in Messages.
-export const NAMES: Record<Provider, string> = { claude: 'Claude', gemini: 'Gemini', local: 'a model on this Mac', codex: 'Codex', grok: 'Grok' };
 // Such a sentence says how to answer, and not what is asked.
 const HOW = /^(you(?: are|['’]re| may| must| can)\b|act as\b|(?:please )?(?:read only|only read|do not|don['’]t|never|answer|reply|be|keep|use|change nothing)\b|sen bir\b|sadece\b|yalnızca\b|hiçbir)/i;
 export function questionIn(text: string): string {
@@ -45,7 +43,7 @@ export function together(app: MapState, project: Id, transcripts: Readonly<Recor
     const newest = chats.reduce((a, b) => (Date.parse(b.lastTurnAt ?? b.createdAt) > Date.parse(a.lastTurnAt ?? a.createdAt) ? b : a));
     const works = chats.find(atWork);
     ones.set(chats[0]!.id, {
-      ...(works ?? newest), id, name: `${chats.length} questions to ${NAMES[vendors.get(newest.accountId) ?? 'local']}`, state: works?.state ?? 'idle',
+      ...(works ?? newest), id, name: `${chats.length} questions to ${MODELS[vendors.get(newest.accountId) ?? 'local']}`, state: works?.state ?? 'idle',
       createdAt: chats.map((c) => c.createdAt).sort()[0]!, lastTurnAt: newest.lastTurnAt, step: null, agents: [], words: undefined, plan: undefined, quietSince: null, closedAt: null, stoppedAt: null, unread: false,
     });
     for (const c of chats) within.set(c.id, id);

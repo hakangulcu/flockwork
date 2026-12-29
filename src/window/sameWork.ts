@@ -38,23 +38,24 @@ function words(model: Model, of: Task | Chat, s: SameWork): string {
   return `Task ${model.task(other.taskId)?.name ?? 'that is gone'}${other.chatId ? ` (${chat(other)})` : ''} changed ${same} and is not merged yet: ${which}`;
 }
 
-// The two of them in one line, for one who is at neither: that line, what stands under it, and which of the two opens. Null: one
-// of them is not in the app any more.
-export function pairOf(model: Model, s: SameWork, short = (name: string) => name): { text: string; small: string; projectId: Id; thing: Thing } | null {
+// The two of them, for one who is at neither: their names, what both did, and which of them opens. Null: one of them is not in the
+// app any more.
+export function pairOf(model: Model, s: SameWork): { names: string[]; says: string; projectId: Id; thing: Thing } | null {
   const sides = s.sides.map((x, i) => {
     if (s.kind === 'folder' || (s.kind === 'main' && !i)) {
       const chat = model.chat(x.chatId);
-      return chat && { name: `“${short(nameOf(chat))}”`, projectId: chat.projectId, thing: { kind: 'chat' as const, id: chat.id } };
+      return chat && { name: nameOf(chat), projectId: chat.projectId, thing: { kind: 'chat' as const, id: chat.id } };
     }
     const task = model.task(x.taskId);
-    return task && { name: short(task.name), projectId: task.projectId, thing: { kind: 'task' as const, id: task.id } };
+    return task && { name: task.name, projectId: task.projectId, thing: { kind: 'task' as const, id: task.id } };
   });
   const [a, b] = sides;
   if (!a || !b) return null;
-  const files = filesOf(s);
-  const one = s.fileCount === 1;
-  const { projectId, thing } = a;
-  if (s.kind === 'folder') return { text: `${a.name} and ${b.name} write in the same folder at the same time`, small: files, projectId, thing };
-  if (s.kind === 'main') return { text: `${a.name} changed ${one ? files : `${s.fileCount} files`} in the main folder, and ${b.name} changed ${one ? 'it' : 'them'} too`, small: one ? '' : files, projectId, thing };
-  return { text: `${a.name} and ${b.name} both changed ${one ? files : `the same ${s.fileCount} files`}`, small: `${one ? '' : `${files} · `}Neither is merged yet`, projectId, thing };
+  const same = s.fileCount === 1 ? filesOf(s) : `the same ${s.fileCount} files: ${filesOf(s)}`;
+  const says = {
+    folder: `Both write in the same folder at the same time: ${filesOf(s)}.`,
+    main: `Both changed ${same}. The first one did it in the main folder.`,
+    tasks: `Both changed ${same}. Neither is merged yet.`,
+  }[s.kind];
+  return { names: [a.name, b.name], says, projectId: a.projectId, thing: a.thing };
 }

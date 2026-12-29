@@ -3,7 +3,7 @@
 // asked again each minute, as its base can go on: until git answers, its last word stands. One at a time, and only while home shows.
 import { useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Id, MergeState } from '../../shared/protocol';
-import { nextMerge, withoutBase, type Merges } from '../home';
+import { nextMerge, withoutBase, type GitSaid, type Merges } from '../home';
 import { Behind } from '../small/now';
 import type { Connection } from './client';
 import { NEXT } from './pages';
@@ -38,7 +38,7 @@ export function useMerges(conn: Pick<Connection, 'send'>, asks: readonly { taskI
   useEffect(() => {
     if (!next) return;
     let off = false;
-    const take = (m: Pick<MergeState, 'step' | 'way'> & Partial<Pick<MergeState, 'conflicts'>> & { again?: number }) => {
+    const take = (m: GitSaid & { again?: number }) => {
       if (off) return;
       setKnown((k) => {
         const its = withoutBase(next.key);
@@ -48,11 +48,11 @@ export function useMerges(conn: Pick<Connection, 'send'>, asks: readonly { taskI
     };
     conn.send({ type: 'get_merge', taskId: next.taskId }).then(
       (m) => {
-        const { step, way, conflicts } = m as MergeState;
-        const wait = step === 'waits' ? WAITS_MS : step === 'ready' && NEXT ? AGAIN_MS : 0;
-        take({ step, way, conflicts, ...(wait ? { again: Date.now() + wait } : {}) });
+        const { step, way, conflicts, blocker, running, base, link, at } = m as MergeState;
+        const wait = step === 'waits' || running ? WAITS_MS : step === 'ready' && NEXT ? AGAIN_MS : 0;
+        take({ step, way, conflicts, blocker, running, base, link, at, ...(wait ? { again: Date.now() + wait } : {}) });
       },
-      () => take({ step: 'blocked', way: 'merge', again: Date.now() + AGAIN_MS }), // git could not say: not ready
+      () => take({ step: 'blocked', way: 'merge', error: true, again: Date.now() + AGAIN_MS }), // git could not say: not ready
     );
     return () => void (off = true);
     // eslint-disable-next-line react-hooks/exhaustive-deps

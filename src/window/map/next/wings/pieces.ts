@@ -29,6 +29,7 @@ export interface Piece {
   /* its words */
   name: string;
   is: Stands;
+  sign: Stands; // that of the verdict on its task where it rests
   failed: boolean; // something in it did, also when it stands otherwise
   state: string;
   goes: Bit[]; // what goes on: what it asks, why it failed, its step, or at rest how far it came
@@ -148,8 +149,10 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const [broken, lost] = [whole.filter((c) => !c.asked && c.t.st.k === 'failed').length, whole.reduce((a, c) => a + failedOnes(m, c.id).length, 0)];
   const n = chats.length;
   const agents = chats.reduce((a, c) => a + c.t.n.work, 0);
-  const checks = task?.pullNews?.failed?.count;
+  const v = is === 'ended' || is === 'over' || is === 'rests' ? (m.verdicts.get(task?.id ?? '') ?? null) : null;
+  const checks = v?.kind === 'hubFailed' ? 0 : task?.pullNews?.failed?.count;
   const far: Bit[] = [
+    v ? { s: v.words, bad: v.colour === 'failed' } : { s: '' },
     checks ? { s: `${plural(checks, 'check')} failed`, bad: true } : { s: '' },
     { s: task?.pull && !task.pull.merged ? `Pull request ${task.pull.number} open` : '' },
     { s: n < 2 ? '' : over.length === n ? `${n === 2 ? 'Both' : `All ${n}`} chats finished` : [works.length && `${works.length} of ${n} chats at work`, over.length && `${over.length}${works.length ? '' : ` of ${n} chats`} finished`].filter(Boolean).join(', ') },
@@ -163,7 +166,7 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const forChats = !!helps(m, first);
   const marks = whole.flatMap((c) => c.agents.filter((a) => a.app > 0.5 && (isLive(a) || c.open > 0.5)).map((a) => a.gx));
   return {
-    id, first, chats: whole, is, state, failed: broken + lost > 0 || whole.some((c) => c.asked?.some((q) => q.is === 'failed')),
+    id, first, chats: whole, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is, state, failed: broken + lost > 0 || whole.some((c) => c.asked?.some((q) => q.is === 'failed')),
     x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8)),
     y0: Math.min(...whole.map((c) => c.y - c.U)), y1: Math.max(...whole.map((c) => c.y + c.D)),
     name: task?.name ?? first.name,

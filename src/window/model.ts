@@ -34,6 +34,7 @@ import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { BEHIND, FAILED, SILENT, canceledThere, failedFor, silentFor } from '../shared/says';
 import { asSettings } from './settingsName';
+import { NEXT } from './state/pages';
 import { askedOf, present, type Past } from './state/transcript';
 
 const MIN = 60_000;
@@ -119,9 +120,12 @@ export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n,
 const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
 
 // The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
-export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null): readonly string[] {
+// A chat that failed is not seen by a look: it stays until it runs again, is removed, or they press Seen (state/seen.ts). The
+// earlier pages have no Seen, so there a look is enough.
+export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null, byLook = !NEXT): readonly string[] {
   const next = chats.flatMap((c) => {
-    return [troubleOf(c), failedOf(c)].filter((x): x is string => !!x && (c.id === lookingAt || seen.includes(x)));
+    const trouble = troubleOf(c);
+    return [trouble, failedOf(c)].filter((x): x is string => !!x && ((c.id === lookingAt && (byLook || x !== trouble || c.state !== 'crashed')) || seen.includes(x)));
   });
   return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
 }

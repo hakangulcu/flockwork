@@ -6,6 +6,7 @@ import { Icon, Own, accColor } from '../../components/icons';
 import { treeKeys } from '../../components/treeKeys';
 import { Button, Chip, Input } from '../../components/parts';
 import { chatsAtWork } from '../../listWords';
+import type { Merges } from '../../home';
 import type { Model } from '../../model';
 import { sameThing, type Thing } from '../../side/thing';
 import { always, useSession } from '../../state/session';
@@ -17,6 +18,7 @@ import './list.css';
 export interface ChatListProps {
   model: Model;
   view: string; // 'all' or a project
+  merges?: Merges; // what git said of the branches
   shown: Thing | null; // what is open at the right
   only: Id | null; // the account whose chats alone show
   needsOnly: boolean;
@@ -46,7 +48,7 @@ const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
 const opensOf = (k: Kid): Thing => (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
 
 export function ChatList(props: ChatListProps) {
-  const { model, view, shown, only, needsOnly } = props;
+  const { model, view, merges, shown, only, needsOnly } = props;
   const nav = useRef<HTMLElement>(null);
   const [typed, setTyped] = useState('');
   // What he opened (true) or shut (false) himself: projects on Home and All projects, on their map, older work, and pieces.
@@ -54,7 +56,7 @@ export function ChatList(props: ChatListProps) {
 
   // The account he pressed: the list has only its chats, and what holds one. Below it the accounts stay where they are, under his
   // pointer: the list keeps the height that it has with all of them. It is measured, once for each list, before he sees anything of it.
-  const whole = useMemo(() => listOf(model, undefined, view), [model, view]);
+  const whole = useMemo(() => listOf(model, undefined, view, merges), [model, view, merges]);
   const above = useRef<HTMLDivElement>(null);
   const scrolled = useRef<number | null>(null); // as he pressed: the browser would scroll after a row that moved
   const list = !only ? '' : JSON.stringify([view, typed, needsOnly, byHand, whole.needs.length, whole.groups.map((g) => [g.id, g.busy, g.older.length, g.closed, g.pieces.map((p) => [p.key, p.kids.length])])]);
@@ -67,7 +69,7 @@ export function ChatList(props: ChatListProps) {
     else if (scrolled.current !== null) [nav.current!.scrollTop, scrolled.current] = [scrolled.current, null];
   });
   const account = picked?.id;
-  const live = useMemo(() => (account ? listOf(model, (c: Chat) => usedAccount(c) === account, view) : whole), [model, view, account, whole]);
+  const live = useMemo(() => (account ? listOf(model, (c: Chat) => usedAccount(c) === account, view, merges) : whole), [model, view, merges, account, whole]);
 
   // While he points at it or goes along it with the keys, nothing changes its place. What he presses himself shows at once.
   const looks = useRef({ over: false, keys: false, at: 0 });

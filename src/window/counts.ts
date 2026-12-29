@@ -1,7 +1,7 @@
 // How many need him, and how many chats and agents are at work. The one place that counts them: the tabs, the bottom line,
 // Home, All projects and the map all say these numbers.
 import { asksHim } from '../shared/map-data';
-import type { Chat, ChatAgent, Id, Task } from '../shared/protocol';
+import type { Chat, Id, Provider, Task } from '../shared/protocol';
 import { endedAsking } from '../shared/says';
 import { awaitsAnswer, isQuiet, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
@@ -18,7 +18,7 @@ export interface Counts {
 
 // Its sign in the list of chats is the yellow triangle (listWords.ts).
 const asks = (model: Model, c: Chat): boolean => (NEXT ? !model.offline && (asksHim(c) || model.cutOff(c)) : model.waitsForYou(c) || !!c.needs?.length);
-// What every number counts: the yellow signs, and the red ones that he has not looked at. A white sign (silent, used up) is counted
+// What every number counts: the yellow signs, and the red ones until he presses Seen. A white sign (silent, used up) is counted
 // nowhere: there is nothing to answer. The earlier look counts these too. Not for what may type into a terminal: see mayAsk.
 export const waitsForHim = (model: Model, c: Chat): boolean => (NEXT ? asks(model, c) || (c.state === 'crashed' && model.needsYou(c)) : model.needsYou(c));
 // So many are counted, and nobody of them asks: the number is white.
@@ -71,13 +71,34 @@ export function atWorkWords({ chats, agents }: Pick<Counts, 'chats' | 'agents'>)
   return who && `${who} at work`;
 }
 
-// What became of these agents: "6 of 14 agents finished, 1 failed"; who still works only while none finished; nothing for none.
-export function agentWords(agents: readonly Pick<ChatAgent, 'state'>[]): string {
-  const of = (state: ChatAgent['state'], word: string) => ({ n: agents.filter((a) => a.state === state).length, word });
-  const [failed, stopped] = [of('failed', 'failed'), of('stopped', 'stopped')];
-  const first = [of('done', 'finished'), of('working', 'at work'), failed, stopped].find((x) => x.n);
-  if (!first) return '';
-  const all = many(agents.length, 'agent');
-  if (first.n === agents.length) return `${first.n > 1 && first.word !== 'at work' ? 'All ' : ''}${all} ${first.word}`;
-  return [`${first.n} of ${all} ${first.word}`, ...[failed, stopped].flatMap((x) => (x.n && x !== first ? [`${x.n} ${x.word}`] : []))].join(', ');
+const goes = (c: Chat): boolean => !isSilent(c) && (isWorking(c) || (c.state === 'starting' && !c.asksTrust));
+
+// How far a piece of work of several chats is: "2 of 3 chats at work, 1 finished", "Both chats finished". '' for one chat alone, and
+// where neither is known.
+export function farWords(all: readonly Chat[]): string {
+  const chats = all.filter((c) => !isShort(c));
+  const n = chats.length;
+  if (n < 2) return '';
+  const works = chats.filter(goes).length;
+  const done = chats.filter((c) => (c.state === 'idle' || c.state === 'finished_unread') && !isWorking(c) && !!c.words?.answeredAt).length;
+  const of = (x: number) => (x < n ? `${x} of ${n} chats` : n === 2 ? 'Both chats' : `All ${n} chats`);
+  return works ? `${of(works)} at work${done ? `, ${done} finished` : ''}` : done ? `${of(done)} finished` : '';
+}
+
+export const MODELS: Record<Provider, string> = { claude: 'Claude', gemini: 'Gemini', local: 'a local model', grok: 'Grok', codex: 'Codex' };
+// The short questions of one chat to one model stand together, from two on: "7 questions to Gemini: 3 at work, 4 answered".
+export function questionWords(chats: readonly Chat[], providerOf: (c: Chat) => Provider): { of: Chat[]; says: string; failed: string }[] {
+  const all = new Map<string, Chat[]>();
+  for (const c of chats.filter((c) => isShort(c) && !asksHim(c))) {
+    const key = `${c.parentId} ${providerOf(c)}`;
+    all.set(key, [...(all.get(key) ?? []), c]);
+  }
+  return [...all.values()].filter((of) => of.length > 1).map((of) => {
+    const failed = of.filter((c) => c.state === 'crashed').length;
+    const works = of.filter((c) => c.state !== 'crashed' && goes(c)).length;
+    const answered = of.filter((c) => c.state !== 'crashed' && !goes(c) && !isSilent(c) && !!c.words?.answeredAt).length;
+    const head = `${of.length} questions to ${MODELS[providerOf(of[0]!)]}`;
+    const parts = [works && `${works} at work`, answered && `${answered} answered`].filter(Boolean).join(', ');
+    return { of, says: answered === of.length ? `${head}, all answered` : parts ? `${head}: ${parts}` : head, failed: failed ? `${failed} failed` : '' };
+  });
 }

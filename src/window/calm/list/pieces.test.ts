@@ -144,9 +144,9 @@ describe('a piece', () => {
   it('says in its sign that something in it is open', () => {
     const finding = { id: 'f', kind: 'left_out', text: 'x', by: 'lead', at: ago(9), loud: true };
     const unheard = { answer: { findings: [finding] } } as unknown as Task['unheard'];
-    const l = listOf(modelOf([chat('a', 9, { taskId: 't' }), chat('q', 8, { words: { seq: 1, answeredAt: ago(8), orderBy: 'user', ends: { id: 'e', text: 'Shall I?', at: ago(8), over: true } } }), chat('cmd', 7, { failedCommand: 'npm test' }), chat('c', 6, { taskId: 'red', isCoder: true }), chat('d', 5, { taskId: 'green', isCoder: true, failedCommand: 'npm test' })], [task('t', { unheard }), task('red', { unheard, checks: { failed: 1, kinds: [] } }), task('green', { checks: { failed: 0, kinds: [] } })]));
-    // Of a task a check that nothing settled, as in its verdict; of a chat of its own its last command.
-    expect(l.groups[0]!.pieces.map((p) => [p.name, p.is]).sort()).toEqual([['Chat cmd', 'failed'], ['Chat q', 'ended'], ['Task green', 'done'], ['Task red', 'failed'], ['Task t', 'open']]);
+    const l = listOf(modelOf([chat('a', 9, { taskId: 't' }), chat('q', 8, { words: { seq: 1, answeredAt: ago(8), orderBy: 'user', ends: { id: 'e', text: 'Shall I?', at: ago(8), over: true } } }), chat('cmd', 7, { failedCommand: 'npm test' }), chat('d', 5, { taskId: 'green', isCoder: true, failedCommand: 'npm test' })], [task('t', { unheard }), task('green', { checks: { failed: 0, kinds: [] } })]));
+    // The last command counts only of a chat without a task: of a task its verdict does (home-new/brought.test.ts has all pages).
+    expect(l.groups[0]!.pieces.map((p) => [p.name, p.is]).sort()).toEqual([['Chat cmd', 'failed'], ['Chat q', 'ended'], ['Task green', 'done'], ['Task t', 'open']]);
   });
 });
 

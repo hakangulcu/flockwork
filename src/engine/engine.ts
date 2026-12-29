@@ -209,6 +209,7 @@ import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
 import { ClosedChats } from './closed.js';
+import { readDay } from './day.js';
 import { Links } from './links.js';
 import { ChatSearcher } from './search.js';
 import { processTable, type ProcessTable } from './process-table.js';
@@ -10886,6 +10887,8 @@ export class Engine {
       }
       case 'get_trail':
         return this.trailOf(cmd.of, cmd);
+      case 'get_day':
+        return readDay(this.store, [...this.chats.values(), ...this.removed.values()], cmd, this.now());
       case 'write_record':
         return writeRecord(
           {

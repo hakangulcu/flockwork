@@ -45,8 +45,8 @@ it('the heads count as ready only what each row calls so: with a reason behind i
     const says = (what: Parameters<typeof createElement>[0], props: object = {}) => renderToStaticMarkup(createElement(WaysTo, { value: ways }, createElement(what, props))).replace(/<[^>]+>/g, '');
     return [says(ToSwitches as never, { project: model.task('dark')!.projectId }), says(MostReady), homeOf(model, merges, AT).ready.length];
   };
-  expect(heads([])).toEqual(['3 ready to merge', ' · 3 ready to merge in web-shop', 3]);
-  expect(heads(['cart'])).toEqual(['2 ready to merge', ' · 2 ready to merge in web-shop', 2]);
+  expect(heads([])).toEqual(['3 ready to merge', 'See them together', 3]);
+  expect(heads(['cart'])).toEqual(['2 ready to merge', 'See them together', 2]);
   expect(heads(['cart', 'search'])).toEqual(['1 ready to merge', '', 1]);
   expect(heads(['cart'], ['search'])).toEqual(['1 ready to merge', '', 1]);
 });

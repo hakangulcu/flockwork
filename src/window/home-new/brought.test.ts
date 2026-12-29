@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { APP_QUIT } from '../../shared/cuts';
 import { WAITS_FOR_USER } from '../../shared/describe';
+import { columnsOf } from '../projects/columns';
 import { checksNow } from '../../shared/verdict';
 import type { AppState, BranchLook, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, MergeState, Task, Trail, TranscriptItem } from '../../shared/protocol';
 import { withBothDay } from '../demo/both-day';
@@ -14,16 +16,23 @@ import { TaskSide } from '../calm/task/TaskSide';
 import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, answersHere, around, besides, fitting, holds, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
-import { HomeNew, rowsOf } from './HomeNew';
-import { openedAs } from './noticed';
-import { toldRows } from './ToldList';
+import { homeNow, inOneLine, piecesOf, type Piece, type Waiting } from './brought';
+import { HomeNew } from './HomeNew';
+import { forgets, openedAs, putAway, type Away } from './noticed';
+import { looksOnHome } from './looks';
+import { placesOf, type EndedRow, type Places } from './places';
+import { listOf } from '../calm/list/pieces';
 import { toldOn, type OnCard } from '../map/next/hands';
+import { layout, sized } from '../map/next/wings/layout';
+import { newModel, valuesOf } from '../map/next/wings/model';
+import { piecesOf as rowsOfMap } from '../map/next/wings/pieces';
+import { sync } from '../map/next/wings/world';
 import { newLooks } from '../told';
-import { mergeAsks } from '../home';
-import { countOf } from '../counts';
+import { mergeAsks, verdictsOf } from '../home';
+import { countOf, questionWords } from '../counts';
 import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
 
+const css = readFileSync(new URL('../map/next/wings/values.css', import.meta.url), 'utf8');
 const git = vi.hoisted(() => ({ says: new Map(), page: null as unknown })); // where the branches of tasks stand
 vi.mock('../state/merges', () => ({ useMerges: () => git.says }));
 vi.mock('../calm/task/useMerge', async (real) => ({ ...(await real<typeof import('../calm/task/useMerge')>()), useMerge: () => ({ m: git.page, error: '', doing: null }) }));
@@ -41,26 +50,42 @@ const change = (s: ClientState, id: string, x: Partial<Chat>, words: Partial<Cha
 };
 const pieces = (s: ClientState, opened: string[] = []) => piecesOf(modelOf(s), new Map(), new Set(opened));
 const piece = (list: Piece[], key: string) => list.find((p) => p.key === key)!;
-const texts = (list: { text: string }[]) => list.map((x) => x.text);
+// Where all stands when he comes to Home now.
+const places = (s: ClientState, x: { been?: number; model?: Model; opened?: string[]; heard?: string[] } = {}): Places => {
+  const model = x.model ?? modelOf(s);
+  const list = piecesOf(model, new Map(), new Set(x.opened ?? []));
+  const visit = { came: NOW, been: x.been ?? NOW };
+  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), null), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: [] });
+};
+const keysOf = (list: { p?: Piece | null; key: string }[]) => list.map((x) => x.p?.key ?? x.key);
+const asked = (list: EndedRow[]) => list.map((x) => x.x.text);
+const inTurn = (list: Piece[]) => list.filter((p) => p.waits.length).sort((a, b) => a.waits[0]!.turn - b.waits[0]!.turn);
 
 describe('his chats', () => {
   it('has a place for each piece of work that he gave, and what others started belongs to it', () => {
     const { s } = day('asks');
     const list = pieces(s);
     expect(list.filter((p) => p.is !== 'rests').map((p) => `${p.name}: ${p.is}`).sort()).toEqual(['Arama sayfası neden yavaş: waits', 'Coordinator: works', 'Find the 214 missing returns: waits', 'Invoices as PDF: waits', 'Metric and imperial: waits', 'Move the photo upload to the new API: works', 'Read the invoice rules and say what is missing: works']);
-    // One that he writes to himself is his, as is one that waits for him.
     expect(piece(list, 'h-design')).toBeUndefined();
-    expect(piece(pieces(change(s, 'h-design', {}, { userAt: ago(1) })), 'h-design').is).toBe('works');
-    expect(piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-design').is).toBe('waits');
+    // As on the map, in the list and in All projects (works() in map-data.ts): one that a chat only started for another job leads its own.
+    const started = pieces(change(s, 'h-design', { parentId: null, found: 'claude_app', startedBy: { chatId: 'h-lead', name: 'Coordinator' } }));
+    expect([piece(started, 'h-lead').chats, piece(started, 'h-design').chats].map((x) => x.includes('h-design'))).toEqual([false, true]);
+    // One of a piece stays in it, whether he writes to it himself or it asks him: his answer and its question have a row there.
+    const wrote = change(change(s, 'h-design', { state: 'finished_unread', step: null, agents: undefined, lookedAt: undefined }, { userAt: ago(9), orderAt: ago(9), orderBy: undefined, said: { text: 'The page has two columns now.', at: ago(2) }, answeredAt: ago(2) }), 'h-lead', { state: 'idle', step: null, agents: undefined });
+    const all = pieces(change(wrote, 'h-front', { state: 'idle', waitingFor: null }));
+    expect(piece(all, 'h-design')).toBeUndefined();
+    expect(piece(all, 'h-lead').inside.map((x) => x.text).concat(piece(all, 'h-lead').out?.text ?? '')).toContain('The page has two columns now.');
+    const asks = piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-lead');
+    expect([asks.is, asks.waits.map((w) => [w.chat, w.who])]).toEqual(['waits', [['h-design', 'Designer']]]);
   });
 
   it('puts his trust in a project before all other questions, and says of the chats behind it that they wait', () => {
     const { s } = day('trust');
     const asked = change(s, 'h-rules', { state: 'asked_you', lastTurnAt: ago(50) });
-    expect(inTurn(pieces(asked)).filter((p) => p.is === 'waits').map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't:t-five', 'h-rules']);
+    expect(inTurn(pieces(asked)).map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't:t-five', 'h-rules']);
     const behind = piece(pieces(s), 't-tests');
-    const right = besides(pieces(s), [], null, NOW);
-    expect([right.out.filter((x) => x.waits), right.older]).toEqual([[], 0]); // no result: the card says how many wait
+    const at = places(s);
+    expect([keysOf([...at.results, ...at.earlier, ...at.merge]).filter((key) => key.startsWith('t')), at.older]).toEqual([[], 0]); // no result: the lane says how many wait
     expect([behind.is, behind.out]).toEqual(['rests', expect.objectContaining({ text: 'Starts once you trust the project.', waits: true, isNew: false })]);
     // He removed the one that asks: until Undo is over it is hidden, and the next one asks.
     const hidden = new Set(['t-greeting']);
@@ -71,7 +96,7 @@ describe('his chats', () => {
   it('says the whole question, what one can choose in his terminal, and what broke', () => {
     const list = pieces(day('asks').s);
     const [returns, pdf, units, slow] = ['h-returns', 't:t-pdf', 'h-units', 'h-slow'].map((key) => piece(list, key).waits[0]!);
-    expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
+    expect(returns!.question).toBe('What shall I do with the 214 returns that have no country?');
     expect([pdf!.who, pdf!.question, pdf!.about!.place]).toEqual(['Invoice implementer', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', 'In /Users/demo/.orchestrator/worktrees/invoices-as-pdf']);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
     expect([slow!.is, slow!.question, slow!.card!.can]).toEqual(['failed', 'The program was ended from outside, code 137.', 'restart']);
@@ -89,38 +114,69 @@ describe('what came out', () => {
     expect(piece(pieces(s), 'h-lint').out).toMatchObject({ is: 'failed', text: 'The command “npm run lint” failed.' });
   });
 
+  it('a result that he opened stays where it is until he comes again; then it stands with the earlier ones, or with what is to be merged', () => {
+    const { s } = day('back');
+    const before = places(s);
+    const keys = (at: Places) => [at.results, at.merge, at.earlier].map(keysOf);
+    const [ids] = before.results.filter((r) => r.p?.key === 'h-ids');
+    const read = (stand: Places['results'], x = s) => {
+      const model = modelOf(x);
+      const list = piecesOf(model, new Map(), new Set([ids!.key]));
+      return placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand });
+    };
+    const now = read(before.results);
+    expect(keys(now)).toEqual(keys(before));
+    expect(now.results.filter((r) => !r.isNew).map((r) => r.key)).toEqual([ids!.key]);
+    expect(now.results.find((r) => r.key === ids!.key)).toEqual({ ...ids!, isNew: false, out: { ...ids!.out!, isNew: false }, p: { ...ids!.p!, out: { ...ids!.out!, isNew: false } } }); // the same words, so the same height
+    const later = read([]);
+    expect([keysOf(later.results).includes('h-ids'), keysOf(later.earlier)[0]]).toEqual([false, 'h-ids']);
+    // The branch of a task still has to be merged, or has something that he may not have heard.
+    const full = day('rows').s;
+    const [model, opened] = [modelOf(full), new Set(places(full).results.map((r) => r.key))];
+    const git = new Map(mergeAsks(model).filter((a) => a.taskId === 't-start').map((a) => [a.key, { step: 'ready', way: 'merge' }]));
+    const list = piecesOf(model, git as never, opened);
+    const at = placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand: [] });
+    expect([keysOf(at.merge), at.results]).toEqual([['t:t-start', 't:t-limits'], []]);
+  });
+
   const agents = (...all: [ChatAgent['state'], endedMin?: number, result?: string][]): ChatAgent[] =>
     all.map(([state, min = 5, result], i) => ({ id: `x${i}`, parentId: null, callId: `x${i}`, name: `Part ${i + 1}`, kind: 'Explore', state, step: null, startedAt: ago(50), endedAt: state === 'working' ? null : ago(min), result }));
-  const times = (n: number, state: ChatAgent['state']) => Array.from({ length: n }, (): [ChatAgent['state']] => [state]);
 
-  it('says of a piece that goes on how many of its agents finished, and what these brought is no result', () => {
+  it('says how far a piece at work is: its chats, its agents and its short questions, and never how many agents finished', () => {
     const { s } = day('work');
-    expect(piece(pieces(s), 'h-lead')).toMatchObject({ is: 'works', inside: [], agents: '17 of 31 agents finished, 3 stopped', leads: 'Leads Designer, Frontend lead and 11 agents' });
-    const words = (...all: Parameters<typeof agents>) => {
-      const p = piece(pieces(change(s, 'h-rules', { agents: agents(...all) })), 'h-rules');
-      expect(p.leads).toBe(p.agents); // on its card, as it leads nobody else
-      return p.agents;
-    };
-    const [works, done, failed, stopped] = (['working', 'done', 'failed', 'stopped'] as const).map((state) => (n: number) => times(n, state));
-    for (const [all, says] of [
-      [[], ''],
-      [works!(14), '14 agents at work'],
-      [works!(1), '1 agent at work'],
-      [[...done!(6), ...works!(8)], '6 of 14 agents finished'],
-      [[...done!(6), ...works!(4), ...failed!(1), ...stopped!(3)], '6 of 14 agents finished, 1 failed, 3 stopped'],
-      [done!(14), 'All 14 agents finished'],
-      [done!(1), '1 agent finished'],
-      [[...works!(13), ...failed!(1)], '13 of 14 agents at work, 1 failed'],
-      [failed!(1), '1 agent failed'],
-      [stopped!(1), '1 agent stopped'],
-      [failed!(3), 'All 3 agents failed'],
-      [[...failed!(2), ...stopped!(1)], '2 of 3 agents failed, 1 stopped'],
-    ] as const) expect(words(...all)).toBe(says);
-    // Of all chats of a task, and without those of an earlier order.
+    const far = (x: ClientState, key: string) => piece(pieces(x), key).far.more.map((y) => (y.failed ? `! ${y.says}` : y.says));
+    expect(far(s, 'h-lead')).toEqual(['2 of 3 chats at work', '11 agents at work']);
+    expect(far(change(s, 'h-rules', { agents: agents(['done'], ['done'], ['working']) }), 'h-rules')).toEqual(['1 agent at work']);
     const { s: asks } = day('asks');
-    const two = change(change(asks, 'h-pdf-lead', { agents: agents(['done'], ['working']) }), 'h-pdf-code', { agents: agents(['done'], ['done', 40], ['working']), agentsFrom: ago(30) });
-    expect(piece(pieces(two), 't:t-pdf').agents).toBe('2 of 4 agents finished');
-    expect(piece(piecesOf(modelOf(s, true)), 'h-lead').agents).toBe('');
+    const done = { said: { text: 'All is built.', at: ago(4) }, answeredAt: ago(4), asks: undefined };
+    const [lead, code] = ['h-pdf-lead', 'h-pdf-code'];
+    const works = change(asks, lead, { state: 'working', step: { text: 'Reading', since: ago(1) } });
+    expect(far(change(works, code, { state: 'idle' }, done), 't:t-pdf')).toEqual(['1 of 2 chats at work, 1 finished']);
+    expect(far(change(change(asks, lead, { state: 'idle' }, done), code, { state: 'idle' }, done), 't:t-pdf')).toEqual(['Both chats finished']);
+    // What a command of it asks another model is no chat of the piece. One alone is not said.
+    const question = (i: number, x: Partial<Chat>): Chat => ({ ...s.app!.chats.find((c) => c.id === 'h-rules')!, id: `q${i}`, name: `Question ${i}`, found: 'command', closedAt: null, parentId: 'h-rules', accountId: 'acc-gemini', state: 'idle', step: null, words: { seq: 2, orderAt: ago(9), answeredAt: ago(5) }, ...x });
+    const with_ = (...all: Partial<Chat>[]) => far(all.reduce<ClientState>((x, y, i) => reduce(x, { type: 'chat', chat: question(i, y) }), s), 'h-rules');
+    const runs = { state: 'working' as const, words: { seq: 1, orderAt: ago(2) } };
+    expect(with_({}, {}, runs)).toEqual(['3 questions to Gemini: 1 at work, 2 answered']);
+    expect(with_({}, {})).toEqual(['2 questions to Gemini, all answered']);
+    expect(with_({})).toEqual([]);
+    expect(questionWords([question(0, {}), question(1, runs), question(2, { state: 'crashed' })], () => 'gemini')).toMatchObject([{ says: '3 questions to Gemini: 1 at work, 1 answered', failed: '1 failed' }]);
+  });
+
+  it('says the step of the plan of the chat that leads first, and of when that is once it is old', () => {
+    const { s } = day('work');
+    const far = (min: number, x: Partial<Chat> = {}) => piece(pieces(change(s, 'h-rules', { plan: { steps: [{ text: 'Read the rules', state: 'done' }, { text: 'Look at the last three', state: 'now' }], at: ago(min), callId: 'p' }, ...x }, { userAt: ago(24), orderAt: ago(24) })), 'h-rules').far.more[0]?.says;
+    expect([far(3), far(12)]).toEqual(['Step 2 of 2: Look at the last three', `Step 2 of 2: Look at the last three (plan of ${clock(ago(12), NOW)})`]);
+    expect(far(3, { state: 'idle', step: null })).toBeUndefined();
+  });
+
+  it('says of two pieces that one helps the other, until he writes to it himself', () => {
+    const { s } = day('work');
+    const order = { id: 'm1', from: 'h-rules', to: 'h-photos', kind: 'ask' as const, text: 'Which size do the photos have?', replyTo: null, status: 'delivered' as const, reason: null, at: ago(3) };
+    const helped = reduce(s, { type: 'message', message: order });
+    const says = (x: ClientState) => ['h-rules', 'h-photos'].map((key) => piece(pieces(x), key).far.more.at(-1)?.says);
+    expect(says(helped)).toEqual(['Move the photo upload to the new API helps', 'Helps Read the invoice rules and say what is missing']);
+    expect(says(change(helped, 'h-photos', {}, { userAt: ago(1) }))).toEqual([undefined, undefined]);
   });
 
   it('tells which agents of a chat failed in one line that opens them, also when the chat rests, until he looked at it', () => {
@@ -160,7 +216,14 @@ it('an old question to him hides no newer result: the question stands in its own
   const model = modelOf(s);
   const list = piecesOf(model);
   expect(homeNow(model, list, ago(60)).ended.map((x) => x.text)).toContain('May I clean the old logs?');
-  expect(besides(list, [], null, NOW).out).toContainEqual(expect.objectContaining({ text: 'Three tests fail on main.', isNew: true }));
+  const at = places(s);
+  expect(at.results.map((x) => x.out?.text)).toContain('Three tests fail on main.');
+  expect([asked(at.fresh), at.fresh[0]!.only]).toEqual([['May I clean the old logs?'], false]);
+  // The same when it failed after it: its lane stands beside the question.
+  const broke = change(s, 'h-hello', { state: 'crashed' }, { failed: { text: 'It broke.', at: ago(4) } });
+  const after = places(broke);
+  expect([keysOf(Object.values(after.lanes)), asked(after.fresh)]).toEqual([['h-hello'], ['May I clean the old logs?']]);
+  expect(piece(pieces(broke), 'h-hello').waits).toMatchObject([{ is: 'failed', at: ago(4) }]);
 });
 
 describe('several chats in one', () => {
@@ -183,179 +246,32 @@ describe('several chats in one', () => {
     expect(p.inside).toEqual([]);
   });
 
-  it('who leads others says his own words under his name', () => {
+  it('the newest words of the piece stand in its row, with who said them when that is not the one who leads', () => {
     const { s } = day('work');
     const p = piece(pieces(change(s, 'h-design', {}, { said: { text: 'The page holds.', at: ago(0) }, answeredAt: ago(0) })), 'h-lead');
-    expect([p.chatId, p.says]).toEqual(['h-lead', expect.stringMatching(/^Six of the twelve parts stand/)]);
+    expect([p.chatId, p.says, p.by]).toEqual(['h-lead', 'The page holds.', 'Designer']);
   });
 
-  it('what he answered stands until the chat speaks again, and not while something waits', () => {
-    const list = pieces(day('asks').s);
-    const p = piece(list, 'h-rules');
-    const at = Date.parse(p.saysAt!);
-    expect(answered(p, { text: 'Allow', at: at + 1 })).toMatchObject({ text: 'Allow' });
-    expect(answered(p, { text: 'Allow', at: at - 1 })).toBeNull();
-    expect(answered(piece(list, 't:t-pdf'), { text: 'Allow', at: NOW })).toBeNull();
-    // It ended without new words: nothing goes on, whatever he answered.
-    expect(answered({ ...p, is: 'rests' }, { text: 'Deny', at: at + 1 })).toBeNull();
-    expect(answered({ ...p, is: 'rests' }, { text: '', at: at + 1, restart: true })).toMatchObject({ restart: true });
+  it('a chat at work without a word since its order says what it does, else since when it works, and never that it said nothing', () => {
+    const { s } = day('work');
+    const says = (x: Partial<Chat>, words: Partial<ChatWords> = {}) => piece(pieces(change(s, 'h-rules', x, { orderAt: ago(1), ...words })), 'h-rules').says;
+    expect(says({ step: { text: 'Reading night.log', since: ago(0) } })).toBe('Reading night.log');
+    expect(says({ step: null })).toBe(`Started ${clock(ago(1), NOW)}`);
+    expect(says({ step: null }, { orderAt: ago(5) })).toMatch(/^11 of the 14 rules/);
   });
 });
 
-describe('where each stands', () => {
-  const right = (list: Piece[], cards: string[] = []) => besides(list, cards, null, NOW);
-
-  it('has a card first for who waits, as the app counts them, then for who spoke last; the one he chose comes before all', () => {
-    const list = pieces(day('asks').s);
-    const keys = inTurn(list).map((p) => p.key);
-    expect(keys.slice(0, 4)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
-    expect(keys.slice(4).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
-    expect(inTurn(list, piece(list, 'h-returns').waits[0]!.key)[0]!.key).toBe('h-returns');
-  });
-
-  it('gives cards to as many as the window holds, and who has none stands at the right with the whole question', () => {
-    const list = pieces(day('asks').s);
-    const turn = inTurn(list);
-    const cards = fitting(turn, turn.map(() => 100), 20, 460).map((p) => p.key); // 100 + 3 x 120 = 460
-    expect(cards).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
-    expect(right(list, cards).work.map((p) => p.key).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
-    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The program was ended from outside, code 137.']);
-    expect(fitting(turn, turn.map(() => 900), 20, 250)).toHaveLength(1);
-  });
-
-  it('puts the first one in the middle and the next ones below and above it in turn', () => {
-    expect(around(['a', 'b', 'c', 'd', 'e'])).toEqual(['e', 'c', 'a', 'b', 'd']);
-  });
-
-  it('a card that asks stands still while those above it get higher and lower: the free room goes first, then the page, and that comes back first', () => {
-    const [least, before] = [104, 137];
-    let at = { top: 109, up: 0 };
-    let above = before;
-    const stands = () => at.top + above - at.up; // in the window
-    const says = (height: number, scrolled = at.up) => {
-      at = holds(at, at.top - (height - above), least, scrolled);
-      above = height;
-      return at;
-    };
-    const place = stands();
-    expect([says(116), stands()]).toEqual([{ top: 130, up: 0 }, place]);
-    expect([says(200), stands()]).toEqual([{ top: 104, up: 58 }, place]);
-    expect([says(before), stands()]).toEqual([{ top: 109, up: 0 }, place]);
-    // He has scrolled up himself: the page has nothing to give back.
-    says(200);
-    expect(says(before, 0)).toEqual({ top: 167, up: 58 });
-  });
-
-  it('who waits takes the middle once the one there is done, never from one that works or is open', () => {
-    const { s } = day('asks');
-    const ended = pieces(change(s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) }));
-    const [pdf, units] = ['t:t-pdf', 'h-units'].map((key) => piece(ended, key).waits[0]!.key);
-    const next = (list: Piece[], keys: string[], main: string, open: string | null) => {
-      const x = takesMiddle(list, { keys, main }, open);
-      return x && [x.p.key, x.w.key, ...x.keys];
-    };
-    expect(next(ended, ['h-photos', 'h-rules', 'h-lead'], 'h-rules', null)).toEqual(['t:t-pdf', pdf, 'h-photos', 't:t-pdf', 'h-lead']);
-    expect(next(ended, ['t:t-pdf', 'h-rules', 'h-lead'], 'h-rules', null)).toEqual(['t:t-pdf', pdf, 't:t-pdf', 'h-lead']); // it had a card
-    expect(next(pieces(s), ['h-photos', 'h-rules'], 'h-rules', null)).toBeNull();
-    expect(next(ended, ['h-rules', 'h-units'], 'h-units', units!)).toBeNull();
-    expect(next(ended, ['h-rules', 'h-units'], 'h-units', null)).toEqual(['h-units', units, 'h-rules', 'h-units']); // it began to wait itself
-    expect(next(pieces(day('calm').s), ['h-old'], 'h-old', null)).toBeNull();
-  });
-
-  // The quit cut off h-rules, which has a card or a line, and h-photos behind it.
-  const cutOff = (s: ClientState, id: string, seen = false) => change(s, id, { state: seen ? 'idle' : 'finished_unread', unread: !seen, step: null, agents: undefined, needs: undefined }, { cutAt: ago(3) });
-  const noted = (s: ClientState, id: string) => reduce(s, { type: 'transcript', event: { chatId: id, seq: 99, at: ago(3), item: { type: 'note', text: APP_QUIT } } });
-
-  it('opens in place only what a press on Home can answer: who was cut off, or ended with a question, opens at the right, and no card gives its place for it', () => {
-    let { s } = day('asks');
-    s = cutOff(noted(s, 'h-rules'), 'h-rules');
-    s = change(s, 'h-photos', { state: 'idle', step: null, needs: [{ id: 'n', what: 'Which berth does the grey boat get?', at: ago(2), mergeOf: null }] });
-    const here = Object.fromEntries(pieces(s).filter((p) => p.is === 'waits').map((p) => [p.key, answersHere(p.waits[0]!)]));
-    expect(here).toEqual({ 't:t-pdf': true, 'h-returns': true, 'h-slow': true, 'h-units': false, 'h-rules': false, 'h-photos': false });
-    expect(answersHere(piece(pieces(day('suggested').s), 't:t-parcel').waits[0]!)).toBe(true);
-  });
-
-  it('who was cut off keeps its place and its line once he has looked at it, until something goes on in it or somebody new asks', () => {
-    const before = cutOff(cutOff(noted(noted(day('work').s, 'h-rules'), 'h-photos'), 'h-rules'), 'h-photos');
-    const list = pieces(before);
-    const [rules, photos] = ['h-rules', 'h-photos'].map((key) => piece(list, key).waits[0]!);
-    const asked = new Set(list.flatMap((p) => p.waits.map((w) => w.key)));
-    const look = (key: string, row: { w: Waiting; above: string[] } | null = null) => new Map([[key, { lastAt: piece(list, key).lastAt, asked, row }]]);
-
-    const seen = cutOff(before, 'h-rules', true);
-    const middle = (s: ClientState, looked = look('h-rules')) => takesMiddle(pieces(s), { keys: ['h-rules'], main: 'h-rules' }, rules!.key, looked)?.p.key;
-    expect([middle(seen, new Map()), middle(seen)]).toEqual(['h-photos', undefined]);
-    expect(middle(change(seen, 'h-lead', { screenWaits: 'Do you trust this folder?' }))).toBe('h-lead');
-    expect(middle(change(seen, 'h-rules', { lastTurnAt: ago(0) }))).toBe('h-photos');
-
-    const lines = (s: ClientState, looked = new Map()) => {
-      const { also, out } = besides(pieces(s), [], null, NOW, looked);
-      return [also.map((x) => [x.w.key, !!x.seen]), out.some((x) => x.text.startsWith('Cut off'))];
-    };
-    const order = lines(before)[0] as [string, boolean][];
-    expect(order.map(([key]) => key).sort()).toEqual([photos!.key, rules!.key].sort());
-    const first = order[0]![0].split(':')[0]!;
-    const looked = look(first, { w: piece(list, first).waits[0]!, above: [order[1]![0]] });
-    expect(lines(cutOff(before, first, true))).toEqual([[order[1]], true]);
-    expect(lines(cutOff(before, first, true), looked)).toEqual([[[order[0]![0], true], order[1]], false]);
-  });
-
-  it('tells what failed first, and what ends on a card there, not twice', () => {
-    expect(texts(right(pieces(day('back').s)).out).slice(0, 2)).toEqual(['The command “npm run lint” failed.', 'It is never used again. The check that guards it is in orders.ts, and I added a test for it.']);
-    const next = pieces(change(day('work').s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) }));
-    expect(piece(next, 'h-rules').out!.text).toBe('All 14 rules are covered.');
-    expect(texts(right(next, ['h-rules']).out)).not.toContain('All 14 rules are covered.');
-    expect(texts(right(next).out)).toContain('All 14 rules are covered.');
-  });
-
-  it('puts the agents that failed behind the new results and before what he knows, and counts them apart from the results', () => {
-    const { s, since } = day('back');
-    const dead = (id: string, ...min: number[]): ChatAgent[] => min.map((m, i) => ({ id: `${id}${i}`, parentId: null, callId: '', name: `Look ${i}`, kind: '', state: 'failed', step: null, startedAt: ago(50), endedAt: ago(m) }));
-    const says = (x: ClientState, opened: string[] = []) => homeNow(modelOf(x), pieces(x, opened), since).lines[0];
-    const two = change(change(s, 'h-ids', { agents: dead('i', 2, 3) }), 'h-hello', { agents: dead('h', 1) });
-    const out = right(pieces(two)).out;
-    expect(out.slice(0, 7).map((x) => [x.isNew, x.is, x.failed ?? 0])).toEqual([[true, 'failed', 0], [true, 'came', 0], [true, 'came', 0], [true, 'came', 0], [true, 'failed', 1], [true, 'failed', 2], [false, 'came', 0]]);
-    expect(says(two)).toMatch(/^4 results since .*, 1 failed · 3 agents failed · Nobody is at work$/);
-    expect(says(two, [out[5]!.key])).toMatch(/, 1 failed · 1 agent failed · Nobody is at work$/);
-    const { s: calm } = day('calm');
-    expect(says(change(calm, 'h-old', { agents: dead('o', 1) }))).toBe('1 agent failed · Nobody is at work');
-  });
-
-  it('keeps the lines of the results: a read one stays, a new one stands on top once he does not point at them', () => {
-    const { s } = day('back');
-    const first = right(pieces(s)).out;
-    const came = rowsOf(null, first, false);
-    const later = [{ ...first[0]!, key: 'later' }, ...right(pieces(s, [first[0]!.key])).out];
-    expect(rowsOf(came.now, later, true)).toMatchObject({ more: 1, now: { keys: came.now.keys, cut: came.now.cut } });
-    expect(rowsOf(came.now, later, false).now.keys).toEqual(['later', ...came.now.keys]);
-  });
-
-  it('counts what is not on the page', () => {
-    const { s } = day('calm');
-    expect(right(pieces(s)).older).toBe(0);
-    const long = 10 * 24 * 60;
-    expect(right(pieces(change(s, 'h-week', { lastTurnAt: ago(long) }, { said: { text: 'Old.', at: ago(long) }, answeredAt: ago(long) }))).older).toBe(1);
-  });
-});
-
-describe('what stands under his name', () => {
+describe('the first lines', () => {
   const of = (s: ClientState, since: string, offline = false) => {
     const model = modelOf(s, offline);
     const h = homeNow(model, piecesOf(model), since);
     return [h.title, ...h.lines];
   };
 
-  it('says who waits, what is new and who works, with a time only when it is true', () => {
-    const asks = day('asks');
-    expect(of(asks.s, asks.since)).toEqual(['4 chats need you', expect.stringMatching(/^1 result since .* · 4 chats and 11 agents at work$/)]);
-    const back = day('back');
-    expect(of(back.s, back.since)[0]).toBe('No chat asks you');
-    expect(of(back.s, back.since)[1]).toMatch(/^4 results since .*, 1 failed · Nobody is at work$/);
-    expect(of(back.s, ago(20))[1]).toBe('4 new results, 1 failed · Nobody is at work');
-    const calm = day('calm');
-    expect(of(calm.s, calm.since)).toEqual(['No chat asks you', 'Nobody is at work']);
-    // Not over a list of results.
-    expect(of({ ...calm.s, app: { ...calm.s.app!, chats: [] } }, calm.since)).toEqual(['No chat asks you', 'Nothing new · Nobody is at work']);
+  it('says who waits, and below it only what he would not expect', () => {
+    const [asks, back] = [day('asks'), day('back')];
+    expect(of(asks.s, asks.since)).toEqual(['4 chats need you']);
+    expect(of(back.s, back.since)).toEqual(['No chat asks you']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
 });
@@ -365,32 +281,19 @@ const drawn = (s: ClientState, since: string, more: object = {}, model = modelOf
   return renderToStaticMarkup(createElement(HomeNew, { model, conn: {} as never, since, noAccount: null, opened: null, side: 700, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
 };
 
-it('stands still when something opens at the right: he and his cards always, and the list too where there is room for it', () => {
-  const { s, since } = day('asks');
-  const [chosen, only] = [day('work'), day('back')];
-  // Without a window the page is 1440 wide, so the side that is open leaves it 1340, 1140 or 740.
-  for (const [side, stays] of [[100, true], [300, true], [700, false]] as const) {
-    for (const x of [{ s, since }, chosen, { s: { ...only.s, app: { ...only.s.app!, chats: only.s.app!.chats.filter((c) => c.id === 'h-ids') } }, since: only.since }]) {
-      const styles = (covered: number) => [...drawn(x.s, x.since, { side, covered }).matchAll(/<(?:div|header|i|section|article|button) class="(hn-[\w-]+)"[^>]*?style="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`).filter((m) => stays || !m.startsWith('hn-right'));
-      expect(styles(0).length).toBeGreaterThan(2);
-      expect(styles(side)).toEqual(styles(0));
-    }
-  }
-});
+const rowOf = (html: string, item: string) => html.split(/(?=<li class="cw-row"|<h[12])/).find((x) => x.startsWith('<li') && x.includes(`data-item="${item}`)) ?? '';
+const wordsOf = (html: string) => html.replace(/<[^>]+>/g, '|').split('|').filter(Boolean);
 
 it('says since when it waits only where that is known: of who was cut off since the quit, of a question on its own screen nothing, and that comes after who is known to wait', () => {
   const { s, since } = day('asks');
-  const cardOf = (html: string, key: string) => new RegExp(`<article[^>]*data-item="${key}".*?</article>`).exec(html)![0];
   // It said something 11 minutes ago, got an order, and the app quit a minute ago.
   const quit = change(s, 'h-rules', { state: 'finished_unread', step: null, lastTurnAt: ago(11) }, { said: { text: 'All 14 rules are covered.', at: ago(11) }, answeredAt: ago(11) });
   const cut = { ...quit, transcripts: { ...quit.transcripts, 'h-rules': [{ chatId: 'h-rules', seq: 1, at: ago(1), item: { type: 'note' as const, text: APP_QUIT } }] } };
-  const only = { ...cut, app: { ...cut.app!, chats: cut.app!.chats.filter((c) => c.id === 'h-rules') } };
-  expect(piece(pieces(cut), 'h-rules').waits[0]!.at).toBe(ago(1));
-  expect(cardOf(drawn(only, since), 'h-rules')).toMatch(/data-open="true".*>1 min ago<\/time>/);
+  expect(rowOf(drawn(cut, since), 'lane:h-rules')).toContain(`>Cut off ${clock(ago(1), NOW)}</time>`);
   // Its last turn ended long before the others began to ask.
   const screen = change(s, 'h-photos', { screenWaits: 'It asks for your permission on its screen.', step: null, lastTurnAt: ago(50) });
-  expect(inTurn(pieces(screen)).filter((p) => p.is === 'waits').map((p) => [p.key, p.waits[0]!.at])).toEqual([['t:t-pdf', ago(2)], ['h-units', ago(19)], ['h-returns', ago(6)], ['h-photos', null], ['h-slow', ago(11)]]);
-  expect(cardOf(drawn(screen, since), 'h-photos')).not.toContain('<time');
+  expect(inTurn(pieces(screen)).map((p) => [p.key, p.waits[0]!.at])).toEqual([['t:t-pdf', ago(2)], ['h-units', ago(19)], ['h-returns', ago(6)], ['h-photos', null], ['h-slow', ago(11)]]);
+  expect(rowOf(drawn(screen, since), 'lane:h-photos')).toMatch(/>Asks you<\/span>/);
 });
 
 it('says of one that was cut off, or that he cancelled in its terminal, that it stopped and when, and never that it brought a result', () => {
@@ -403,54 +306,34 @@ it('says of one that was cut off, or that he cancelled in its terminal, that it 
   ]);
 });
 
-it('says the time of its words once: beside them, not in them too', () => {
-  const { s } = day('work');
-  const says = (at: number, orderAt: number) => piece(pieces(change(s, 'h-rules', {}, { said: { text: 'Ten rules are covered.', at: ago(at) }, orderAt: ago(orderAt) })), 'h-rules');
-  expect([says(50, 60), says(50, 5)].map((p) => [p.says, p.saysAt])).toEqual([['Ten rules are covered.', ago(50)], ['Its last answer: Ten rules are covered.', ago(50)]]);
-});
-
 it('while the app is not connected no result has a sign that says how it ended', () => {
   const { s, since } = day('back');
-  const signs = (offline: boolean) => new Set([...drawn(s, since, {}, modelOf(s, offline)).matchAll(/<svg class="hn-mark" data-is="(\w+)"[^>]*aria-label="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`));
-  expect([signs(false).has('failed Failed'), signs(false).has('came Result'), signs(true)]).toEqual([true, true, new Set(['unknown Not known'])]);
-  expect(drawn(s, since, {}, modelOf(s, true))).not.toMatch(/data-failed|data-line="failed"/);
+  const signs = (offline: boolean) => new Set([...drawn(s, since, {}, modelOf(s, offline)).matchAll(/class="cw-sign" data-is="(\w+)"[^>]*aria-label="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`));
+  expect([signs(false).has('failed Failed'), signs(false).has('done Finished'), signs(true)]).toEqual([true, true, new Set(['unknown Not known'])]);
 });
 
-it('marks the card of a chat that failed, also once he has seen it, and has none for one that is only silent', () => {
+it('a chat that failed has a lane until he presses Seen, and then stands with the earlier results, still as failed', () => {
   const { s, since } = day('asks');
-  const html = drawn(change(s, 'h-photos', { quietSince: ago(14) }), since);
-  const lineOf = (id: string) => new RegExp(`<article[^>]*data-item="${id}"[^>]*data-line="(\\w+)"`).exec(html)?.[1];
-  expect(['h-slow', 'h-photos', 'h-returns'].map(lineOf)).toEqual(['failed', undefined, 'waits']);
+  expect(wordsOf(rowOf(drawn(s, since), 'lane:h-slow'))).toEqual(expect.arrayContaining(['Restart', 'Seen']));
   const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, ['h-slow crashed']);
-  expect(piece(piecesOf(seen), 'h-slow')).toMatchObject({ is: 'rests', failed: true });
+  const at = places(s, { model: seen });
+  expect([at.lanes['h-slow'], keysOf(at.results).includes('h-slow'), at.earlier.find((r) => r.p?.key === 'h-slow')?.out?.is]).toEqual([undefined, false, 'failed']);
 });
 
 it('a task that git calls ready is not called so while another chat of it is at its limit', () => {
   const { s: held, since } = day('held');
-  const trusted = { ...held, app: { ...held.app!, projects: held.app!.projects.map((p) => ({ ...p, trusted: { at: ago(99), folder: '/' } })) } };
-  const s = change(change(trusted, 'h-code', { state: 'idle', lastTurnAt: ago(21) }), 'h-reader', { state: 'account_limit', limitResetsAt: null });
+  const s = change(change(held, 'h-code', { state: 'idle', lastTurnAt: ago(21) }), 'h-reader', { state: 'account_limit', limitResetsAt: null });
   git.says = new Map(mergeAsks(modelOf(s)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
-  const html = drawn(s, since);
+  const row = rowOf(drawn(s, since), 'piece:t:t-voucher');
   git.says = new Map();
-  const [row] = /<li[^>]*data-item="work:t:t-voucher"[^]*?<\/li>/.exec(html)!;
-  expect([/used up/.test(row), /Ready to merge/.test(row)]).toEqual([true, false]);
+  expect(row).toContain('used up');
+  expect(row).not.toMatch(/<time|Ready to merge/); // beside who is at a limit a time reads as how long it is there
 });
 
-it('beside who is at a limit stands no time: that of its last words reads as how long it is there', () => {
-  const { s, since } = day('held');
-  const timed = (x: ClientState) => /<(li|article)[^>]*data-item="(work:)?t:t-voucher"[^]*?<\/\1>/.exec(drawn(x, since))![0].includes('<time');
-  expect([timed(s), timed(change(s, 'h-code', { state: 'working', limitResetsAt: null }))]).toEqual([false, true]);
-});
-
-it('offers to set up the accounts below what came out, also with cards on the page, until that is done or put off', () => {
+it('the accounts are set up at the first start and in Settings, not beside work', () => {
   const { s, since } = day('asks');
-  const setUp = (completedAt: string | null, more = {}) => {
-    const html = drawn({ ...s, app: { ...s.app!, setup: { ...s.app!.setup!, completedAt } } }, since, more);
-    expect(html).toContain('<article');
-    return /<section class="hn-right".*?<\/section>/.exec(html)![0].endsWith('>Set up accounts</button></p></section>');
-  };
-  expect([setUp(null), setUp(ago(1))]).toEqual([true, false]);
-  expect(setUp(null, { noAccount: 'No account is signed in.' })).toBe(false); // the headline leads him to Settings first
+  const setUp = (x: ClientState) => drawn({ ...x, app: { ...x.app!, setup: { ...x.app!.setup!, completedAt: null } } }, since).includes('>Set up accounts<');
+  expect([setUp(s), setUp({ ...s, app: { ...s.app!, chats: [], tasks: [] } })]).toEqual([false, true]);
 });
 
 it('who is at its limit, or silent and he knows it, has no card and is not at work: each stands under its own head, with until or since when', () => {
@@ -460,16 +343,13 @@ it('who is at its limit, or silent and he knows it, has no card and is not at wo
   const seen = [troubleOf(s.app!.chats.find((c) => c.id === 'h-deleted')!)!];
   const model = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, seen);
   const list = piecesOf(model);
-  const { also, work: atWork, limit: held, silent } = besides(list, [], null, NOW);
-  const says = (of: Piece[]) => of.map((p) => [p.chatId, p.says]).sort();
-  expect([inTurn(list).map((p) => p.key), also, atWork.map((p) => p.key)]).toEqual([['h-lead'], [], ['h-lead']]);
+  const { lanes, work: atWork, limit: held, silent } = places(s, { model });
+  const says = (of: { p: Piece }[]) => of.map(({ p }) => [p.chatId, p.says]).sort();
+  expect([inTurn(list), lanes, keysOf(atWork)]).toEqual([[], {}, ['h-lead']]);
   expect([says(held), says(silent)]).toEqual([[['h-photos', 'Used up'], ['h-rules', `Used up until ${clock(ago(-120), NOW)}`]], [['h-deleted', `Silent since ${clock(ago(14), NOW)}`]]]);
   const html = drawn(s, since, {}, model);
-  expect([...html.matchAll(/<h2[^>]*>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['Results', 'Used up', 'Silent']); // the one at work has a card
-  // They can stand below the lower edge: the head names them, and leads there.
-  const named = (x: string) => [.../<header.*?<\/header>/s.exec(x)![0].matchAll(/<button class="c-link">([^<]*)/g)].map((m) => m[1]);
-  expect([named(html), named(drawn(work, since))]).toEqual([['2 used up', '1 silent'], []]);
-  expect(/data-item="work:h-photos".*?<\/li>/s.exec(html)![0]).toMatch(/<button[^>]*>Move to Claude Work<\/button>/);
+  expect([...html.matchAll(/<h2[^>]*>([^<]*)/g)].map(([, x]) => x!.trim())).toEqual(['At work', 'Used up', 'Silent', 'Earlier results']);
+  expect(rowOf(html, 'piece:h-photos')).toMatch(/<button[^>]*>Move to Claude Work<\/button>/);
   // One that leads others, or is led, stands with the piece: that is at work as long as one of them is.
   const front = limit(work, 'h-front', null);
   expect(piece(pieces(front), 'h-lead').is).toBe('works');
@@ -482,27 +362,27 @@ it('who is at its limit, or silent and he knows it, has no card and is not at wo
   expect(piece(pieces(only(lead, 'h-front')), 'h-lead').says).toMatch(/^Frontend lead: Haiku on Gemini is used up\. /);
 });
 
-it('what one chat of a task answered him stands in Results while another one is at its limit, and is no result of that one', () => {
+it('what one chat of a task answered him stands among the results while another one is at its limit, and is no result of that one', () => {
   const { s } = day('asks');
   const both = s.app!.chats.filter((c) => c.taskId === 't-pdf');
   const [first, other] = both.map((c) => c.id) as [string, string];
   const answer = (x: ClientState, id: string) => change(x, id, { state: 'idle', step: null, unread: true, lookedAt: undefined }, { userAt: ago(30), answeredAt: ago(5), orderBy: 'user', said: { text: 'The invoice has all its lines.', at: ago(5) }, asks: undefined });
   const held = change(answer(answer(s, first), other), first, { state: 'account_limit', limitResetsAt: ago(-60) });
   const p = piece(pieces(held), 't:t-pdf');
-  expect([p.is, p.out, besides([p], [], null, NOW).out.map((x) => [x.text, x.thing])]).toEqual(['limit', null, [['The invoice has all its lines.', { kind: 'chat', id: other }]]]);
+  expect([p.is, p.out, places(held).results.filter((x) => x.p?.key === p.key).map((x) => [x.out!.text, x.out!.thing])]).toEqual(['limit', null, [['The invoice has all its lines.', { kind: 'chat', id: other }]]]);
 });
 
-it('answers only on the card that is open, and has no Allow before its command was seen to fit', () => {
+it('every chat that waits has a lane that is open, and no Allow before its command was seen to fit', () => {
   const { s, since } = day('asks');
-  const draw = (state: ClientState) => {
-    return [...drawn(state, since).matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Read all of it', 'Do not allow', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
-  };
-  expect(draw(s).filter((x) => x.buttons.length)).toEqual([
-    { name: 'Invoices as PDF', buttons: ['Read all of it', 'Do not allow'] },
-  ]);
-  // Another one is open: then not even here.
-  const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
-  expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Do not allow'))).toHaveLength(1);
+  const buttons = (item: string) => wordsOf(rowOf(drawn(s, since), `lane:${item}`)).filter((x) => ['Allow', 'Deny', 'Read all of it', 'Do not allow', 'Restart', 'Seen', 'Write an answer', 'Skip'].includes(x));
+  expect([buttons('h-pdf-code'), buttons('h-slow'), buttons('h-units')]).toEqual([['Read all of it', 'Do not allow'], ['Restart', 'Seen'], []]);
+  expect(wordsOf(rowOf(drawn(s, since), 'lane:h-units'))).toEqual(expect.arrayContaining(['Which one is the default for a new user?', 'It waits in your terminal. Answer it there.']));
+});
+
+it('says that others wait for what a chat asks only from two on', () => {
+  const { s, since } = day('asks');
+  const waiting = (...ids: string[]) => wordsOf(rowOf(drawn(ids.reduce((x, id) => change(x, id, { state: 'waiting_for_chat', waitingFor: 'h-returns' }), s), since), 'lane:h-returns')).filter((x) => x.endsWith('for this.'));
+  expect([waiting('h-rules'), waiting('h-rules', 'h-photos')]).toEqual([[], ['Two chats wait for this.']]);
 });
 
 it('names who ended with a question below who waits, not among what came out, until he has seen it', () => {
@@ -515,10 +395,11 @@ it('names who ended with a question below who waits, not among what came out, un
   // Each alone, and both in one task that rests.
   const task = reduce(s, { type: 'task', task: { ...s.app!.tasks.find((t) => t.id === 't-pdf')!, id: 't-two', coderChatId: null } });
   const two = change(change(task, 'h-ends', { taskId: 't-two' }), 'h-ends-tr', { taskId: 't-two' });
-  for (const x of [s, two]) expect(besides(home(x).pieces, [], null, NOW).out.some((o) => o.thing.kind === 'chat' && o.thing.id.startsWith('h-ends'))).toBe(false);
+  const news = (x: ClientState) => [...places(x).results, ...places(x).earlier].flatMap((r) => (r.out?.thing.kind === 'chat' ? [r.out.thing.id] : []));
+  for (const x of [s, two]) expect(news(x).filter((id) => id.startsWith('h-ends'))).toEqual([]);
   const seen = change(s, 'h-ends', {}, { ends: undefined });
   expect(home(seen).ended.map((x) => x.chatId)).toEqual(['h-ends-tr']);
-  expect(besides(home(seen).pieces, [], null, NOW).out.some((x) => x.thing.kind === 'chat' && x.thing.id === 'h-ends')).toBe(true);
+  expect(news(seen)).toContain('h-ends');
 });
 
 describe('a suggested task', () => {
@@ -526,7 +407,7 @@ describe('a suggested task', () => {
   const task = s.app!.tasks[0]!;
   const add = (to: ClientState, ...list: Partial<Task>[]) => list.reduce((x, t, i) => reduce(x, { type: 'task', task: { ...task, id: `t-more${i}`, name: `More ${i}`, ...t } }), to);
   const home = (x: ClientState) => homeNow(modelOf(x), pieces(x), since);
-  const card = (x: ClientState, more = {}) => /<article[^>]*data-item="t:t-parcel".*?<\/article>/s.exec(drawn(x, since, more))?.[0] ?? '';
+  const card = (x: ClientState, more = {}) => rowOf(drawn(x, since, more), 'lane:t:t-parcel');
 
   it('waits for him with who suggests it and why, until he starts or dismisses it', () => {
     expect([home(s).title, home(s).asks]).toEqual(['1 suggested task waits for you', true]);
@@ -540,21 +421,10 @@ describe('a suggested task', () => {
     }
   });
 
-  it('stands after who asks and before what failed; the first one has a card, the others a line', () => {
+  it('stands after who asks and before what failed', () => {
     const x = add(day('asks').s, { createdAt: ago(1) }, { createdAt: ago(5), suggestedBy: 'h-pdf-lead' }, { createdAt: ago(3) });
-    const list = pieces(x);
-    const turn = inTurn(list).map((p) => p.key);
-    expect(turn.slice(0, 5)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 't:t-more1', 'h-slow']);
-    expect(besides(list, turn, null, NOW).also.map(({ w }) => w.question)).toEqual(['Start the task “More 2”?', 'Start the task “More 0”?']);
+    expect(inTurn(pieces(x)).map((p) => p.key)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 't:t-more1', 't:t-more2', 't:t-more0', 'h-slow']);
     expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['4 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
-    // The one he presses comes into the middle.
-    expect(inTurn(list, 't:t-more0').map((p) => p.key).filter((key) => key.startsWith('t:t-more'))).toEqual(['t:t-more0']);
-  });
-
-  it('gives its place to the chat that suggested it once he started it, and that keeps a card it has', () => {
-    expect(started({ keys: ['a', 't:x', 'b'], main: 't:x' }, 't:x', 'lead')).toEqual({ keys: ['a', 'lead', 'b'], main: 'lead' });
-    expect(started({ keys: ['lead', 't:x', 'b'], main: 't:x' }, 't:x', 'lead')).toEqual({ keys: ['lead', 'b'], main: 'lead' });
-    expect(started({ keys: ['a', 't:x'], main: 'a' }, 't:x', null)).toEqual({ keys: ['a'], main: 'a' });
   });
 
   it('a chat that only failed is counted, but nobody asked: the title is not yellow', () => {
@@ -577,16 +447,15 @@ describe('Night mode', () => {
     expect(says({ asks: 0 })).toBe(`${on} It started 2 suggested tasks.`);
     expect(says({ asks: 1 }, [])).toBe(`${on} Without it, the app would have asked you 1 time.`);
     expect(says({ asks: 0 }, [])).toBe(`${on} Without it, the app would have asked you nothing.`);
-    expect(says({ since: null })).toBe('');
     expect(words(night.s, ago(20 * 60)).night).toBe(''); // he has not been away since he turned it on
 
     const rows = words(night.s).noticed;
-    expect(rows.map((x) => [x.text, x.small, x.thing.kind])).toEqual([
-      ['Night mode started “Say the zone on the parcel label”', 'Suggested by Implementer · web-shop', 'task'],
-      ['Night mode started “Fix parcel price at weight boundaries”', 'Suggested by Implementer · web-shop', 'task'],
-      ['Implementer started 230 agents in one turn', 'Night mode let it go on · web-shop', 'chat'],
-      ['Implementer, Reviewer and Price rounding wrote each other 180 messages', 'Night mode let them go on · web-shop', 'chat'],
-      ['Implementer and Reviewer wrote each other 140 messages', 'Night mode let them go on · web-shop', 'talk'],
+    expect(rows.map((x) => [x.name, x.says, x.thing.kind])).toEqual([
+      ['Say the zone on the parcel label', 'Night mode started it. Implementer suggested it.', 'task'],
+      ['Fix parcel price at weight boundaries', 'Night mode started it. Implementer suggested it.', 'task'],
+      ['Implementer', 'It started 230 agents in one turn, and Night mode let it go on.', 'chat'],
+      ['Implementer, Reviewer, Price rounding', 'They wrote each other 180 messages, and Night mode let them go on.', 'chat'],
+      ['Implementer, Reviewer', 'They wrote each other 140 messages, and Night mode let them go on.', 'talk'],
     ]);
     const opened = rows.map(openedAs);
     const after = with_(night.s, { night: { ...of, since: null }, tasks: night.s.app!.tasks.map((t) => (t.id === 't-n1' ? { ...t, status: 'done' as const } : t)) });
@@ -630,14 +499,6 @@ describe('Night mode', () => {
     const [soon, days, unknown, guessed, outside, over, off] = [awake({}), awake({ limitResetsAt: ago(-4 * 1440) }), awake({ limitResetsAt: null }), awake({ limitGuess: true }), awake({ openElsewhere: true }), awake({ limitResetsAt: ago(30) }), awake({}, false)];
     expect({ soon, days, unknown, guessed, outside, over, off }).toEqual({ soon: true, days: false, unknown: false, guessed: false, outside: false, over: false, off: false });
   });
-
-  it('stands on the card of a chat that it let go on, until something comes from that', () => {
-    const { s } = day('brakes');
-    const line = (x: ClientState, seq: number, item: TranscriptItem) => reduce(x, { type: 'transcript', event: { chatId: 'b-research', seq, at: ago(0), item } });
-    const goes = line(change(s, 'b-research', { state: 'working', openRequests: [] }), 50, { type: 'permission_closed', requestId: 'pair-agents-1', by: 'night' });
-    const on = (x: ClientState) => letByNight(modelOf(x), piece(pieces(x), 'b-research'));
-    expect([on(s), on(goes)?.night, on(line(goes, 51, { type: 'assistant_text', text: 'All are read.' }))]).toEqual([null, true, null]);
-  });
 });
 
 describe('what the app noticed', () => {
@@ -649,30 +510,27 @@ describe('what the app noticed', () => {
   const alone = s.app!.tasks.map((t) => ({ ...t, meanwhile: undefined })); // nobody outside this app is at their files
 
   it('says it in at most three quiet lines, one of each kind first, and counts and asks nothing', () => {
-    expect(noticed(s).map((x) => [x.text, x.small, x.thing])).toEqual([
-      ['Faster order search is busy without progress', 'Search implementer ran the same command 14 times with the same result: npm test · web-shop', { kind: 'task', id: 't-search' }],
-      ["mira-k's pull request would conflict: Refund flow", '#214 Round refunds once, at the end · web-shop', { kind: 'task', id: 't-refund' }],
-      ['Refund flow and Faster order search both changed price.js', 'Neither is merged yet · web-shop', { kind: 'task', id: 't-refund' }],
-      ['“Prices with VAT” changed 2 files in the main folder, and Refund flow changed them too', 'mail.js, refunds.js · web-shop', { kind: 'chat', id: 'n-vat' }],
-      ['3 agents silent for more than 6 min', 'Find code that nobody uses · recipe-box', { kind: 'silent', chatId: 'n-dead' }],
+    expect(noticed(s).map((x) => [x.name, x.says, x.project, x.thing])).toEqual([
+      ['Faster order search', 'Busy without progress. Search implementer ran the same command 14 times with the same result: npm test.', 'web-shop', { kind: 'task', id: 't-search' }],
+      ['Refund flow', "mira-k's pull request would conflict · #214 Round refunds once, at the end", 'web-shop', { kind: 'task', id: 't-refund' }],
+      ['Refund flow, Faster order search', 'Both changed price.js. Neither is merged yet.', 'web-shop', { kind: 'task', id: 't-refund' }],
+      ['Prices with VAT, Refund flow', 'Both changed the same 2 files: mail.js, refunds.js. The first one did it in the main folder.', 'web-shop', { kind: 'chat', id: 'n-vat' }],
+      ['Find code that nobody uses', '3 agents silent for more than 6 min.', 'recipe-box', { kind: 'silent', chatId: 'n-dead' }],
     ]);
     const html = drawn(s, since);
     expect(html).toMatch(/<h1>No chat asks you</);
-    expect([...html.matchAll(/data-item="noticed:.*?<\/li>/gs)].map(([x]) => [/data-is="(\w+)"/.exec(x)![1], /data-new/.test(x), /<time[^>]*>(.*?)</.exec(x)![1]])).toEqual([['silent', false, '42 min'], ['silent', false, clock(ago(18))], ['silent', false, clock(ago(25))]]);
-    expect(html).toMatch(/<h2>Noticed<.*>2 more<.*<h2>Results/s);
+    expect([...html.matchAll(/data-item="noticed:.*?<\/li>/gs)].map(([x]) => /cw-sign" data-is="(\w+)"/.exec(x)![1])).toEqual(['open', 'open', 'open']);
+    expect(html).toMatch(/>2 more<.*Earlier results/s);
     // With one kind only, the oldest three of it.
     const pairs = [3, 9, 5, 7].map((min) => ({ ...pair!, id: `${min}`, since: ago(min) }));
     expect(noticed(app({ progress: [], sameWork: pairs, chats: [], tasks: alone })).map((x) => x.since)).toEqual([9, 7, 5, 3].map(ago));
   });
 
-  it('has the words for more files and for one folder, and cuts a long name but not what it says of it', () => {
-    const long = 'n'.repeat(100);
+  it('has the words for more files and for one folder', () => {
     const x = { ...pair!, files: ['a/one.ts', 'b/two.ts', 'c/three.ts'], fileCount: 3 };
-    const words = (more: Partial<AppState>) => noticed(app({ progress: [], tasks: alone, chats: s.app!.chats.map((c) => ({ ...c, agents: undefined })), ...more })).map((n) => [n.text, n.small]);
-    expect(words({ sameWork: [x] })).toEqual([['Refund flow and Faster order search both changed the same 3 files', 'one.ts, two.ts, three.ts · Neither is merged yet · web-shop']]);
-    expect(words({ sameWork: [{ ...x, kind: 'folder' }] })).toEqual([['“Refund implementer” and “Search implementer” write in the same folder at the same time', 'one.ts, two.ts, three.ts · web-shop']]);
-    const [cut] = noticed(app({ sameWork: [pair!], progress: [], tasks: alone.map((t) => ({ ...t, name: long })) }));
-    expect([cut!.text, cut!.whole]).toEqual([`${'n'.repeat(40)}… and ${'n'.repeat(40)}… both changed price.js`, `${long} and ${long} both changed price.js`]);
+    const words = (more: Partial<AppState>) => noticed(app({ progress: [], tasks: alone, chats: s.app!.chats.map((c) => ({ ...c, agents: undefined })), ...more })).map((n) => [n.name, n.says]);
+    expect(words({ sameWork: [x] })).toEqual([['Refund flow, Faster order search', 'Both changed the same 3 files: one.ts, two.ts, three.ts. Neither is merged yet.']]);
+    expect(words({ sameWork: [{ ...x, kind: 'folder' }] })).toEqual([['Refund implementer, Search implementer', 'Both write in the same folder at the same time: one.ts, two.ts, three.ts.']]);
   });
 
   it('names a pull request whose checks failed or where somebody asked for changes, and not again once he opened that task', () => {
@@ -683,8 +541,8 @@ describe('what the app noticed', () => {
       noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
     const [line, ...more] = lines({ failed, asks });
     expect(more).toEqual([]);
-    expect([line!.text, line!.small.split(' · ')[0], line!.thing, line!.since]).toEqual(['2 checks failed: Short answers', 'Pull request #212', { kind: 'task', id: t!.id }, failed.at]);
-    expect(lines({ asks }).map((x) => x.text)).toEqual(['mira-k asked for changes: Short answers']);
+    expect([line!.name, line!.says, line!.thing, line!.since]).toEqual(['Short answers', '2 checks of pull request 212 failed.', { kind: 'task', id: t!.id }, failed.at]);
+    expect(lines({ asks }).map((x) => x.says)).toEqual(['mira-k asked for changes in pull request 212.']);
     expect([lines({}), lines(undefined)]).toEqual([[], []]);
     const opened = [openedAs(line!)];
     expect(lines({ asks }, opened)).toEqual([]);
@@ -696,8 +554,18 @@ describe('what the app noticed', () => {
     const two = { ...one, id: 'taken c2 0', kind: 'taken' as const, how: 'forced' as const, what: 'git push -f' };
     const with_ = (...watched: Chat['watched'] & object) => app({ progress: [], sameWork: [], tasks: alone, chats: s.app!.chats.filter((c) => c.id === 'n-vat').map((c) => ({ ...c, watched })) });
     const [line] = noticed(with_(one));
-    expect([line!.text, line!.small, line!.thing]).toEqual(['“npm test” failed 3 times in a row', 'Prices with VAT · web-shop', { kind: 'chat', id: 'n-vat', seq: 12 }]);
-    expect(noticed(with_({ ...one, times: 4 }, two), [openedAs(line!)]).map((x) => x.text)).toEqual(['A push with force: git push -f']);
+    expect([line!.name, line!.says, line!.thing]).toEqual(['Prices with VAT', '“npm test” failed 3 times in a row', { kind: 'chat', id: 'n-vat', seq: 12 }]);
+    expect(noticed(with_({ ...one, times: 4 }, two), [openedAs(line!)]).map((x) => x.says)).toEqual(['A push with force: git push -f']);
+  });
+
+  it('puts what went wrong of one kind in a chat in one row, whose "I know" is only for what it shows, and keeps it as long as the engine does', () => {
+    const skip = (i: number) => ({ id: `t${i}`, kind: 'taken' as const, how: 'skip' as const, what: `it.skip('part ${i}')`, since: ago(6000 - i), seq: i, ...(i === 5 ? { agent: { callId: 'a', name: 'Fixer' } } : {}) });
+    const x = change(app({ progress: [], sameWork: [], tasks: alone }), 'n-vat', { watched: [1, 2, 3, 4, 5].map(skip) });
+    const [row, ...others] = noticed(x).filter((n) => n.watched);
+    expect([others, row!.watched]).toEqual([[], { chatId: 'n-vat', ids: ['t5', 't4', 't3'] }]);
+    expect(row!.says).toBe("Agent Fixer: A test was switched off: it.skip('part 5') · A test was switched off: it.skip('part 4') · A test was switched off: it.skip('part 3') · 2 more");
+    const html = rowOf(drawn(x, since), 'noticed:watched n-vat taken');
+    expect([wordsOf(html).at(-1), countOf(modelOf(x))]).toEqual(['I know', countOf(modelOf(app({ progress: [], sameWork: [], tasks: alone })))]);
   });
 
   it('goes by itself once it is not true any more, and says nothing of what is not known', () => {
@@ -730,7 +598,43 @@ describe('what the app noticed', () => {
   });
 });
 
-it('a chat that waits in its terminal says so and leads there, on the card that is open', () => {
+describe('Seen at what the app noticed', () => {
+  const { s, since } = day('noticed');
+  const model = (more: Partial<AppState>) => modelOf({ ...s, app: { ...s.app!, ...more } });
+  const kinds = (m: Model, away: Away) => homeNow(m, [], since, new Set(), undefined, away).noticed.map((x) => x.key.split(' ')[0]);
+  const all = homeNow(modelOf(s), [], since).noticed.reduce<Away>(putAway, []);
+  const refund = s.app!.tasks.find((t) => t.id === 't-refund')!;
+  const with_ = (x: Partial<Task>) => model({ tasks: s.app!.tasks.map((t) => (t.id === refund.id ? { ...t, ...x } : t)) });
+
+  it('puts the matter away for good: another commit, file or message is the same one', () => {
+    expect(kinds(modelOf(s), all)).toEqual([]);
+    const { meanwhile } = refund;
+    const more = { ...meanwhile!, base: { ...meanwhile!.base!, commitCount: 201, news: { of: ['commit c1', 'commit c2', 'commit c3'], at: ago(0) } } };
+    expect(kinds(with_({ meanwhile: more }), all)).toEqual([]);
+    expect(kinds(model({ sameWork: s.app!.sameWork!.map((x) => ({ ...x, files: [...x.files, 'src/new.js'] })) }), all)).toEqual([]);
+  });
+
+  it('comes back for a first conflict, a new standstill, other silent agents, and a check that fails again after all had passed', () => {
+    const { meanwhile } = refund;
+    const calm = { ...meanwhile!, pulls: meanwhile!.pulls.map((x) => ({ ...x, conflict: 'no' as const })) };
+    const before = homeNow(with_({ meanwhile: calm }), [], since).noticed.reduce<Away>(putAway, []);
+    expect([kinds(with_({ meanwhile: calm }), before), kinds(modelOf(s), before)]).toEqual([[], ['meanwhile']]);
+    expect(kinds(model({ progress: s.app!.progress!.map((x) => ({ ...x, stalled: { ...x.stalled!, since: ago(9) } })) }), all)).toEqual(['busy']);
+    expect(kinds(model({ chats: s.app!.chats.map((c) => (c.id === 'n-dead' ? { ...c, agents: c.agents!.map((a) => ({ ...a, id: `${a.id}x` })) } : c)) }), all)).toEqual(['silent']);
+
+    const pull = (failed: boolean, of = 'c1 a') => with_({ meanwhile: undefined, pull: { repo: 'demo/app', number: 212 }, pullNews: { at: ago(1), failed: failed ? { of, count: 1, at: ago(1) } : null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false } });
+    const put = homeNow(pull(true), [], since).noticed.filter((x) => x.key.startsWith('pull')).reduce<Away>(putAway, all);
+    expect(kinds(pull(true, 'c2 b'), forgets(put, pull(true)))).toEqual([]);
+    const passed = forgets(put, pull(false));
+    expect([kinds(pull(false), passed), kinds(pull(true, 'c3 c'), passed)]).toEqual([[], ['pull']]);
+  });
+
+  it('goes by itself after three days', () => {
+    expect(kinds(model({ progress: [], tasks: [], chats: [], sameWork: s.app!.sameWork!.map((x) => ({ ...x, since: ago(3 * 24 * 60 + 1) })) }), [])).toEqual([]);
+  });
+});
+
+it('a chat that waits in its terminal says so and leads there', () => {
   const { s, since } = day('calm');
   const html = drawn(change(s, 'h-old', { screenWaits: 'It has not started yet. It may ask something first; your message goes in after that.' }), since);
   expect(html).toMatch(/Waits in its terminal<.*It has not started yet\..*>Open its terminal</s);
@@ -754,7 +658,7 @@ it('has the two that build both answers of a question as one piece, that opens b
     return its[0]!;
   };
   const [work, half, rest, bad, again] = ['work', 'half', 'rest', 'bad', 'again'].map((which) => both(which)) as [Piece, Piece, Piece, Piece, Piece];
-  expect([work.leads, work.says]).toEqual(['Builds “Dialog” and “Side panel”', expect.stringMatching(/^(Dialog|Side panel): /)]);
+  expect([work.is, work.by]).toEqual(['works', expect.stringMatching(/^(Dialog|Side panel)$/)]);
   expect([half.is, half.says]).toEqual(['works', 'Dialog is finished. Side panel is still at work.']);
   expect(rest.out).toMatchObject({ is: 'came', text: 'Both are finished: Dialog and Side panel.', thing: rest.pair, ready: null });
   expect(['rest', 'half'].map((which) => drawn(dayOf(which), new Date(0).toISOString()).split('>Look at both<').length - 1)).toEqual([1, 0]);
@@ -765,7 +669,7 @@ it('has the two that build both answers of a question as one piece, that opens b
   const stands = (x: ClientState) => {
     const m = new Model(x.app!, x.transcripts, new Set(), NOW, x.answered, false, x.app!.chats.flatMap((c) => troubleOf(c) ?? []));
     const p = piecesOf(m).find((y) => y.pair)!;
-    return [p.is, p.says, p.chatId];
+    return [p.is, [p.by, p.says].filter(Boolean).join(': '), p.chatId];
   };
   const rests = (x: ClientState) => change(change(x, 'b-one', { state: 'idle', step: null }), 'b-lead', { state: 'idle', waitingFor: null });
   const silent = change(dayOf('work'), 'b-two', { quietSince: ago(14) });
@@ -778,8 +682,8 @@ it('has the two that build both answers of a question as one piece, that opens b
   const asks = change(s, 'b-two', {}, { answeredAt: at, ends: { id: 'e', text: 'Shall it stay open?', at } });
   expect(both('rest', asks).out).toMatchObject({ asks: true, text: 'Dialog is finished. Side panel ended with a question.' });
   const now = (x: ClientState) => {
-    const pieces = piecesOf(modelOf(x));
-    return [homeNow(modelOf(x), pieces, ago(300)).ended.map((e) => e.chatId), besides(pieces, [], null, NOW).out.filter((o) => o.thing.kind === 'pair').length];
+    const at = places(x);
+    return [[...at.fresh, ...at.ended].map((e) => e.x.chatId), [...at.results, ...at.earlier].filter((r) => r.out?.thing.kind === 'pair').length];
   };
   expect([now(s), now(asks)]).toEqual([[[], 1], [['b-two'], 0]]);
 });
@@ -793,14 +697,14 @@ describe('what nobody told him about a pushed branch', () => {
   const { s } = day('told');
   const looks = s.app!.branchLooks!.slice(0, 2);
   const withLooks = (list: BranchLook[]) => modelOf(reduce(s, { type: 'branch_looks', list }));
-  const rows = (list = looks, opened: string[] = [], open: string | null = null) => toldRows(withLooks(list), new Set(opened), open);
+  const rows = (list = looks, opened: string[] = [], open: string | null = null) => looksOnHome(withLooks(list), new Set(opened), open);
   const [autumn, greet] = looks as [BranchLook, BranchLook];
 
   it('has a row until he opened its page, and as long as that page is open', () => {
-    expect(rows().map((x) => [x.id, x.kind, x.text, x.small])).toEqual([
-      ['l-autumn', 'Left out', 'Only the first 20 of the 214 prices were compared with the new list.', `Autumn prices · web-shop · merged ${clock(autumn.merged!, NOW)} · 1 more`],
+    expect(rows().map((x) => [x.id, x.text, x.more, x.name, x.merged])).toEqual([
+      ['l-autumn', 'Only the first 20 of the 214 prices were compared with the new list.', 1, 'Autumn prices', autumn.merged],
       // An agent's own words stand in quote marks.
-      ['l-greet', 'Never tried for real', '“Not tried on a phone: I only read the texts.”', 'Shorter greetings · help-bot'],
+      ['l-greet', '“Not tried on a phone: I only read the texts.”', 0, 'Shorter greetings', null],
     ]);
     expect(rows(looks, ['l-autumn'], 'l-autumn')).toHaveLength(2);
     expect(rows(looks, ['l-autumn'], null).map((x) => x.id)).toEqual(['l-greet']);
@@ -823,17 +727,38 @@ describe('what nobody told him about a pushed branch', () => {
 
   it('has one row for a branch, of its newest look, and keeps it while a later push is read', () => {
     const later = { ...autumn, id: 'l-later', at: ago(2), findings: autumn.findings.slice(1) };
-    expect(rows([later, autumn]).map((x) => [x.id, x.kind])).toEqual([['l-later', 'For you to decide']]);
+    expect(rows([later, autumn]).map((x) => x.id)).toEqual(['l-later']);
     expect(rows([{ ...later, findings: [] }, autumn])).toEqual([]);
     expect(rows([{ ...later, state: 'asking', findings: [] }, autumn]).map((x) => x.id)).toEqual(['l-autumn']);
   });
 
-  it('stays in its own group on Home: in no question, no count and no yellow, also when its chat is closed', () => {
-    const gone = { ...s, app: { ...s.app!, chats: s.app!.chats.filter((c) => c.id !== 'o-greet') } };
+  // Each finding of the state, wherever its chat is: at rest, at work, asking, closed or in another piece.
+  it('stands on Home exactly once, in the row of its piece or in one of its own, and in no count', () => {
+    const state = (x: ClientState) => reduce(x, { type: 'branch_looks', list: s.app!.branchLooks! });
+    const chats = (f: (c: Chat) => Partial<Chat> | null) => state({ ...s, app: { ...s.app!, chats: s.app!.chats.flatMap((c) => (c.id === 'o-greet' ? (f(c) ? [{ ...c, ...f(c)! }] : []) : [c])) } });
+    const states: Record<string, ClientState> = {
+      'at rest': state(s),
+      'at work': chats(() => ({ state: 'working', step: { text: 'Reading', since: ago(1) } })),
+      'at its limit': chats(() => ({ state: 'account_limit', limitResetsAt: null })),
+      asking: chats(() => ({ screenWaits: 'Do you trust this folder?' })),
+      failed: chats(() => ({ state: 'crashed' })),
+      closed: chats(() => null),
+      'behind his trust': chats(() => ({ state: 'starting', asksTrust: { since: ago(1), first: false } })),
+      'in the piece of another': chats(() => ({ parentId: 'h-rules', state: 'idle' })),
+      'ended with a question': chats((c) => ({ words: { ...c.words!, ends: { id: 'e', text: 'Shall I merge it?', at: c.words!.answeredAt!, over: true } } })),
+      'read by him': chats(() => ({ lookedAt: ago(0) })),
+    };
+    for (const [name, x] of Object.entries(states)) {
+      const open = newLooks(modelOf(x), new Set(), null).map((l) => l.id).sort();
+      const at = places(x);
+      const shown = [...Object.values(at.lanes), ...at.fresh, ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
+      expect([name, shown]).toEqual([name, open]);
+      expect(open).toHaveLength(3);
+    }
     const none = piecesOf(withLooks([]), new Map(), new Set());
     expect(piecesOf(modelOf(s), new Map(), new Set()).map((p) => [p.key, p.is])).toEqual(none.map((p) => [p.key, p.is]));
     expect(countOf(modelOf(s))).toEqual(countOf(withLooks([])));
-    expect(toldRows(modelOf(gone), new Set(), null).map((x) => x.small)).toContain('Shorter greetings · help-bot');
+    expect(places(states.closed!).results.find((r) => !r.p)).toMatchObject({ name: 'Shorter greetings', isNew: true });
   });
 
   it('leaves the card of a chat to a question, an end with a question and what stands still', () => {
@@ -850,12 +775,13 @@ describe('what nobody told him about a pushed branch', () => {
   });
 });
 
-it('says of a task how its checks stand in the same words as its page: a failure that nothing settled counts, whoever ran it and whatever passed later', () => {
+describe('Home, All projects, the list, the map from afar and the page of a task say the same of it', () => {
   const { s: held, since } = day('held');
-  const cwd = held.app!.tasks.find((t) => t.id === 't-voucher')!.worktreePath!;
+  const task = held.app!.tasks.find((t) => t.id === 't-voucher')!;
+  const cwd = task.worktreePath!;
   const trusted = { ...held, app: { ...held.app!, projects: held.app!.projects.map((p) => ({ ...p, trusted: { at: ago(99), folder: '/' } })) } };
-  const s = change(change(trusted, 'h-code', { state: 'idle', lastTurnAt: ago(5), cwd }), 'h-reader', { state: 'idle', cwd, limitResetsAt: null, limitModel: null, failedCommand: 'npm run lint' });
-  const task = s.app!.tasks.find((t) => t.id === 't-voucher')!;
+  const limit = { state: 'account_limit' as const, limitResetsAt: ago(-60), limitModel: null };
+  const rests = (reader: Partial<Chat> = { state: 'idle', limitResetsAt: null, limitModel: null, failedCommand: 'npm run lint' }) => change(change(trusted, 'h-code', { state: 'idle', lastTurnAt: ago(5), cwd }), 'h-reader', { cwd, ...reader });
   const ran = (chatId: string, min: number, command: string, ok: boolean, text: string) =>
     [
       { type: 'user_text' as const, text: 'Look at it', from: 'user' },
@@ -863,20 +789,52 @@ it('says of a task how its checks stand in the same words as its page: a failure
       { type: 'tool_result' as const, callId: command, ok, text },
       { type: 'turn_end' as const, costUsd: null, inputTokens: 1, outputTokens: 1 },
     ].map((item, i) => ({ chatId, seq: i + 1, at: ago(min - i / 100), item }));
-  const lines = { 'h-reader': ran('h-reader', 30, 'npm run lint', false, 'a.ts: error'), 'h-code': ran('h-code', 20, 'npm test', true, ' Test Files  2 passed (2)\n      Tests  9 passed (9)') };
-  const { summary } = demoTrail({ ...s, transcripts: lines }, { taskId: task.id }, {}) as Trail;
-  const now = { ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: checksNow(summary) } : t)) } };
-  const m = { step: 'ready', way: 'merge', branch: 'b', base: 'main', at: { head: 'h', base: 'b' }, commits: 2, conflicts: [], waitsFor: [], looked: [] } as unknown as MergeState;
-  git.says = new Map(mergeAsks(modelOf(now)).map((a) => [a.key, m]));
-  const home = /<li[^>]*data-item="(?:row|work):t:t-voucher[^]*?<\/li>/.exec(drawn(now, since))![0].replace(/<[^>]+>/g, ' ');
-  git.says = new Map();
-  const model = modelOf(now);
-  git.page = m;
-  const side = { model, run: async () => {}, conn: {}, whole: false, width: 700, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
-  const html = renderToStaticMarkup(createElement(TaskSide, { s: side, thing: { kind: 'task', id: task.id }, t: model.task(task.id)! }));
-  git.page = null;
-  const says = /class="t-says">([^<]*)/.exec(html)![1]!;
-  expect(says).toBe('Not ready: 1 check failed');
-  expect(home).toContain(says);
-  expect(home).not.toContain('The command');
+  const passed = { 'h-code': ran('h-code', 20, 'npm test', true, ' Test Files  2 passed (2)\n      Tests  9 passed (9)') };
+  const lint = { ...passed, 'h-reader': ran('h-reader', 30, 'npm run lint', false, 'a.ts: error') }; // whatever passed later, and whoever ran it
+  const finding = (id: string) => ({ id, kind: 'open' as const, by: { chatId: 'h-code' }, at: ago(6), text: `Case ${id} is missing.`, place: { chatId: 'h-code', seq: 1 }, told: null });
+  const unheard: Task['unheard'] = { state: 'answered', at: ago(4), leadId: null, asked: ago(4), newer: null, toldSince: null, answer: { at: ago(4), model: 'Sonnet', reports: 1, leftOut: 0, findings: [finding('a'), finding('b')] }, earlier: [] };
+  const two = '2 things you may not have heard';
+  const git_ = (x: Partial<MergeState>) => ({ step: 'ready', way: 'merge', branch: 'b', base: 'main', at: { head: 'h', base: 'b' }, commits: 2, conflicts: [], waitsFor: [], looked: [], blocker: null, running: null, link: null, ...x }) as MergeState;
+
+  // the words, the sign of both rows, what stands beside the words
+  it.each<[string, string, string, string, ClientState, Record<string, ReturnType<typeof ran>>, MergeState, Task['unheard']]>([
+    ['ready', 'Ready to merge', 'done', '', rests(), passed, git_({}), undefined],
+    ['ready, with what he may not have heard', `Ready to merge, ${two}`, 'open', '', rests(), passed, git_({}), unheard],
+    ['a failed check that nothing settled', 'Not ready: 1 check failed', 'failed', two, rests(), lint, git_({}), unheard],
+    ['conflicts', 'Not ready: conflicts with main', 'failed', '', rests(), passed, git_({ step: 'conflict', conflicts: ['a.ts'] }), undefined],
+    ['work that is not committed', 'Not ready: 2 files are not committed', 'open', '', rests(), passed, git_({ step: 'blocked', blocker: { is: 'uncommitted', files: 2, text: 'Not committed', items: [], more: 0, fix: 'Commit them.', ask: 'commit' } as unknown as MergeState['blocker'] }), undefined],
+    ['used up', 'Used up until 4:00 PM', 'open', '', rests(limit), passed, git_({}), undefined],
+  ])('%s', (_, words, sign, beside, s, transcripts, m, heard) => {
+    const { summary } = demoTrail({ ...s, transcripts }, { taskId: task.id }, {}) as Trail;
+    const now = { ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: checksNow(summary), unheard: heard } : t)) } };
+    const model = modelOf(now);
+    const merges = new Map(mergeAsks(model).map((a) => [a.key, m]));
+    git.page = m;
+    const side = { model, run: async () => {}, conn: {}, whole: false, width: 700, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
+    const page = renderToStaticMarkup(createElement(TaskSide, { s: side, thing: { kind: 'task', id: task.id }, t: model.task(task.id)! }));
+    git.page = null;
+    expect(/class="t-says">([^<]*)/.exec(page)![1]).toBe(words);
+
+    git.says = merges;
+    const home = /<li[^>]*data-item="(?:row|piece):t:t-voucher[^]*?<\/li>/.exec(drawn(now, since))![0];
+    git.says = new Map();
+    const c = columnsOf(model, merges).find((x) => x.id === task.projectId)!;
+    const [rest, held] = [c.rests.find((r) => r.key === 't:t-voucher'), c.limit.find((p) => p.key === 't:t-voucher')];
+    const says = (html: string) => html.replace(/<[^>]+>/g, ' ').toLowerCase();
+    expect(says(home)).toContain(words.toLowerCase());
+    expect((held?.says ?? rest!.link!.says).toLowerCase()).toContain(words.toLowerCase());
+    expect([/class="cw-sign" data-is="(\w+)"/.exec(home)![1], held ? 'open' : rest!.is]).toEqual([sign, sign]);
+    expect([says(home).includes(two), rest?.link?.beside ?? '']).toEqual([!!beside || words.includes(two), beside]);
+    expect(home).not.toContain('The command');
+    // The list has the sign, and the words in its tip.
+    const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
+    expect([inList!.is, inList!.title().toLowerCase()]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+    const map = newModel(valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!), (text) => text.length * 7, NOW);
+    sync(map, { app: now.app!, transcripts: now.transcripts, project: task.projectId, verdicts: verdictsOf(model, merges) } as Parameters<typeof sync>[1], NOW);
+    sized(map, 1440, 900);
+    layout(map);
+    for (const c of map.chats) c.vis = 1;
+    const far = rowsOfMap(map).find((p) => p.id === 'piece:t-voucher')!;
+    expect([{ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over'], [far.state, ...far.goes.map((b) => b.s)].join(', ').toLowerCase().replace('dec 17, ', '')]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+  });
 });

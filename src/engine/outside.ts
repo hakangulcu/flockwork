@@ -38,7 +38,7 @@ const FIRST_STEPS = 100; // so many of an agy agent that ran before the app foun
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
 export const RUNS_BEHIND = 'A background command runs';
-const ASKS = ['AskUserQuestion', 'ExitPlanMode', 'ask_question', 'request_user_input'];
+export const ASKS = ['AskUserQuestion', 'ExitPlanMode', 'ask_question', 'request_user_input'];
 const UNSURE_STEP_MS = 10_000; // a Codex command that began longer ago may wait for the user: its file does not say so
 // If a single append burst exceeds this (e.g. long app downtime), jump to the last 2 MB tail.
 const MAX_APPEND_READ = 4 * 1024 * 1024;

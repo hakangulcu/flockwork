@@ -1,10 +1,12 @@
 // What the app noticed and nobody asked him about: a task that is busy without progress, others or two tasks at the
-// same files, agents that went silent, what went wrong in a chat, what Night mode did, and what GitHub says of a pull request. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
-// goes once it is not true any more, or after he opened it. Pure.
+// same files, agents that went silent, what went wrong in a chat while it works, what Night mode did, and what GitHub says of a pull
+// request. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each has the name
+// of its work first. It goes once it is not true any more, after he opened it, with Seen, and after three days. Pure.
+import { literal } from '../../shared/literal';
 import { nameOf } from '../../shared/says';
 import { cutTo, named } from '../../shared/text';
 import { watchedWords } from '../../shared/watched';
-import type { Id, IsoTime } from '../../shared/protocol';
+import type { Id, IsoTime, Watched } from '../../shared/protocol';
 import { newsOf } from '../calm/task/meanwhileLines';
 import { clock, type Model } from '../model';
 import { whoOf } from '../night';
@@ -14,22 +16,23 @@ import type { Thing } from '../side/thing';
 import { stalledOf } from '../taskUse';
 
 export interface Noticed {
-  key: string; // of its line: one for each task, pair or chat
+  key: string; // of its row: one for each task, pair or chat
   of: string[]; // what it tells of: once he opened it, it comes back only for something that is not among these
-  text: string;
-  whole: string; // the same with the whole names
-  small: string;
+  matter: string[]; // the same after Seen: another file or commit is the same matter, a first conflict is another one
+  name: string; // of the work, or of both
+  says: string;
+  projectId: Id;
+  project: string; // its name
   since: IsoTime;
-  lasts: boolean; // the line says for how long, else since when
   thing: Thing; // that a press opens
+  watched?: { chatId: Id; ids: Id[] }; // of Chat.watched: those that the row shows. "I know" puts them away, and the engine says how long they stand
 }
 
-export const NOTICED = 3; // lines that show; the rest is behind "2 more"
-const NAME = 40; // letters of a name: what the line says of it stays in sight
+export const NOTICED = 3; // rows that show; the rest is behind "2 more"
+export const NEWS_FOR = 3 * 24 * 60 * 60_000;
 
-const cut = (name: string) => (name.length > NAME ? `${cutTo(name, NAME).trimEnd()}…` : name);
-const under = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
-const projectOf = (model: Model, id: Id) => model.project(id)?.name;
+const projectOf = (model: Model, projectId: Id) => ({ projectId, project: model.project(projectId)?.name ?? '' });
+const ended = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`);
 
 // The tasks that Night mode started, until he has merged or finished them; the newest first.
 function byNight(model: Model): Noticed[] {
@@ -38,8 +41,7 @@ function byNight(model: Model): Noticed[] {
     .sort((a, b) => b.night!.at.localeCompare(a.night!.at))
     .map((t) => {
       const by = model.named(t.suggestedBy);
-      const text = (name: string) => `Night mode started “${name}”`;
-      return { key: `night ${t.id}`, of: [t.night!.at], text: text(cut(t.name)), whole: text(t.name), small: under(by && `Suggested by ${nameOf(by)}`, projectOf(model, t.projectId)), since: t.night!.at, lasts: false, thing: { kind: 'task', id: t.id } };
+      return { key: `night ${t.id}`, of: [t.night!.at], matter: ['started'], name: t.name, says: `Night mode started it.${by ? ` ${nameOf(by)} suggested it.` : ''}`, ...projectOf(model, t.projectId), since: t.night!.at, thing: { kind: 'task', id: t.id } };
     });
 }
 
@@ -49,49 +51,44 @@ function letGo(model: Model): Noticed[] {
     .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
     .map((x) => {
       const messages = x.what === 'messages';
-      const text = (names: string[]) => (messages ? `${named(names)} wrote each other ${x.count} messages` : `${names[0]} started ${x.count} agents in one turn`);
       const [last, other] = x.chatIds;
       return {
         key: `night ${x.id}`,
         of: [`${x.asks}`],
-        text: text(whoOf(model, x, cut)),
-        whole: text(whoOf(model, x)),
-        small: under(`Night mode let ${messages ? 'them' : 'it'} go on`, projectOf(model, x.projectId)),
+        matter: ['let'],
+        name: whoOf(model, x).join(', '),
+        says: messages ? `They wrote each other ${x.count} messages, and Night mode let them go on.` : `It started ${x.count} agents in one turn, and Night mode let it go on.`,
+        ...projectOf(model, x.projectId),
         since: x.at,
-        lasts: false,
         thing: messages && x.chatIds.length === 2 ? { kind: 'talk', a: last!, b: other! } : { kind: 'chat', id: last! },
       };
     });
 }
 
 // A failed check first: he hears of who asked for changes when he opens the task.
+const FAILED = 'failed';
 function onGitHub(model: Model): Noticed[] {
   if (model.offline) return [];
   return model.tasks.flatMap((t) => {
     const { failed, asks } = t.pullNews ?? {};
     const news = failed ?? asks;
     if (!news || !t.pull || t.status !== 'open' || t.merged) return [];
-    const says = failed ? `${failed.count === 1 ? '1 check' : `${failed.count} checks`} failed` : `${named(asks!.by)} asked for changes`;
-    const text = (name: string) => `${says}: ${name}`;
-    return [{ key: `pull ${t.id}`, of: [failed?.of, asks?.of].flatMap((x) => x ?? []), text: text(cut(t.name)), whole: text(t.name), small: under(`Pull request #${t.pull.number}`, projectOf(model, t.projectId)), since: news.at, lasts: false, thing: { kind: 'task', id: t.id } }];
+    const says = failed ? `${failed.count === 1 ? '1 check' : `${failed.count} checks`} of pull request ${t.pull.number} failed.` : `${named(asks!.by)} asked for changes in pull request ${t.pull.number}.`;
+    return [{ key: `pull ${t.id}`, of: [failed?.of, asks?.of].flatMap((x) => x ?? []), matter: [failed && FAILED, asks && 'asks'].flatMap((x) => x || []), name: t.name, says, ...projectOf(model, t.projectId), since: news.at, thing: { kind: 'task', id: t.id } }];
   });
 }
 
-function busy(model: Model): Noticed[] {
-  return stalledOf(model).map(({ task, since, why }) => {
-    const text = (name: string) => `${name} is busy without progress`;
-    return { key: `busy ${task.id}`, of: [since], text: text(cut(task.name)), whole: text(task.name), small: under(why, projectOf(model, task.projectId)), since, lasts: true, thing: { kind: 'task', id: task.id } };
-  });
-}
+const busy = (model: Model): Noticed[] =>
+  stalledOf(model).map(({ task, since, why }) => ({ key: `busy ${task.id}`, of: [since], matter: [since], name: task.name, says: `Busy without progress. ${ended(why)}`, ...projectOf(model, task.projectId), since, thing: { kind: 'task', id: task.id } }));
 
-// What others did at the files of a task: one line for each task, also while its implementer still works.
+// What others did at the files of a task: one row for each task, also while its implementer still works.
 function meanwhile(model: Model): Noticed[] {
   if (model.offline) return [];
   return model.tasks.flatMap((t) => {
     const news = t.status === 'open' ? newsOf(t.meanwhile) : null;
     if (!news) return [];
-    const text = (name: string) => `${news.text}: ${name}`;
-    return [{ key: `meanwhile ${t.id}`, of: news.of, text: text(cut(t.name)), whole: text(t.name), small: under(news.small, projectOf(model, t.projectId)), since: news.at, lasts: false, thing: { kind: 'task', id: t.id } }];
+    const conflict = [t.meanwhile?.base, ...(t.meanwhile?.pulls ?? [])].some((x) => x?.news && x.conflict === 'yes');
+    return [{ key: `meanwhile ${t.id}`, of: news.of, matter: ['files', ...(conflict ? ['conflict'] : [])], name: t.name, says: [news.text, news.small].filter(Boolean).join(' · '), ...projectOf(model, t.projectId), since: news.at, thing: { kind: 'task', id: t.id } }];
   });
 }
 
@@ -99,8 +96,8 @@ function meanwhile(model: Model): Noticed[] {
 function same(model: Model): Noticed[] {
   if (model.offline) return [];
   return (model.app.sameWork ?? []).flatMap((s) => {
-    const pair = s.usual ? null : pairOf(model, s, cut);
-    return pair ? [{ key: `same ${s.id}`, of: s.files, text: pair.text, whole: pairOf(model, s)!.text, small: under(pair.small, projectOf(model, pair.projectId)), since: s.since, lasts: false, thing: pair.thing }] : [];
+    const pair = s.usual ? null : pairOf(model, s);
+    return pair ? [{ key: `same ${s.id}`, of: s.files, matter: ['same'], name: pair.names.join(', '), says: pair.says, ...projectOf(model, pair.projectId), since: s.since, thing: pair.thing }] : [];
   });
 }
 
@@ -111,17 +108,37 @@ function silent(model: Model): Noticed[] {
     // First by its own last sign: the look at the agents below each one takes longer.
     const signs = (c.agents ?? []).filter((a) => isSilent(a, model.now) && isSilent(a, model.now, c.agents)).map((a) => ({ id: a.id, at: lastSign(a, c.agents) }));
     if (signs.length < 2) return [];
-    const text = `${signs.length} agents silent for more than 6 min`;
-    return [{ key: `silent ${c.id}`, of: signs.map((x) => `${x.id} ${x.at}`), text, whole: text, small: under(nameOf(c), model.task(c.taskId)?.name, projectOf(model, c.projectId)), since: signs.map((x) => x.at).sort()[0]!, lasts: true, thing: { kind: 'silent' as const, chatId: c.id } }];
+    const task = model.task(c.taskId);
+    return [{ key: `silent ${c.id}`, of: signs.map((x) => `${x.id} ${x.at}`), matter: signs.map((x) => x.id), name: task?.name ?? nameOf(c), says: `${task ? `${nameOf(c)}: ` : ''}${signs.length} agents silent for more than 6 min.`, ...projectOf(model, c.projectId), since: signs.map((x) => x.at).sort()[0]!, thing: { kind: 'silent' as const, chatId: c.id } }];
   });
 }
 
-// What the app saw go wrong in the events of a chat, one line each.
+// What the app saw go wrong in the events of a chat: one row for each kind, with the newest first.
+const MOST_WATCHED = 3;
+const MOST_SAID = 60; // letters of a command where several stand in the row
 function watched(model: Model): Noticed[] {
   return model.chats.flatMap((c) =>
-    (c.watched ?? []).map((w) => {
-      const text = (short: (t: string) => string) => watchedWords({ ...w, what: short(w.what) }, (at) => clock(at, model.now));
-      return { key: `watched ${c.id} ${w.id}`, of: [w.id], text: text(cut), whole: text((t) => t), small: under(w.agent && w.kind !== 'lost' ? `Agent ${w.agent.name}` : undefined, nameOf(c), projectOf(model, c.projectId)), since: w.since, lasts: w.kind === 'long', thing: watchedAt(c, w) };
+    [...new Set(c.watched?.map((w) => w.kind))].map((kind): Noticed => {
+      const all = c.watched!.filter((w) => w.kind === kind);
+      const shown = all.slice(-MOST_WATCHED).reverse();
+      const words = (w: Watched) => {
+        const what = literal(w.what.replace(/\s+/g, ' ').trim());
+        const short = all.length > 1 && what.length > MOST_SAID ? `${cutTo(what, MOST_SAID).trimEnd()}…` : what;
+        return `${w.agent && w.kind !== 'lost' ? `Agent ${w.agent.name}: ` : ''}${watchedWords({ ...w, what: short }, (at) => clock(at, model.now))}`;
+      };
+      const task = model.task(c.taskId);
+      const more = all.length - shown.length;
+      return {
+        key: `watched ${c.id} ${kind}`,
+        of: all.map((w) => w.id),
+        matter: [],
+        name: task?.name ?? nameOf(c),
+        says: `${task ? `${nameOf(c)}: ` : ''}${[...shown.map(words), ...(more ? [`${more} more`] : [])].join(' · ')}`,
+        ...projectOf(model, c.projectId),
+        since: shown[0]!.since,
+        thing: watchedAt(c, shown[0]!),
+        watched: { chatId: c.id, ids: shown.map((w) => w.id) },
+      };
     }),
   );
 }
@@ -129,15 +146,44 @@ function watched(model: Model): Noticed[] {
 // What is kept of a line that he opened.
 export const openedAs = (x: Pick<Noticed, 'key' | 'of'>): string => ['noticed', x.key, ...x.of].join('\n');
 
+/* ---------- Seen ---------- */
+
+// What is kept of those that he put away: the key of each with its matters. One entry for each key.
+export type Away = readonly string[];
+const read = (away: Away): Map<string, Set<string>> => new Map(away.map((x) => x.split('\n')).map(([key, ...matter]) => [key!, new Set(matter)]));
+const written = (all: Map<string, Set<string>>): string[] => [...all].map(([key, matter]) => [key, ...matter].join('\n'));
+
+export function putAway(away: Away, x: Pick<Noticed, 'key' | 'matter'>): Away {
+  const all = read(away);
+  const was = all.get(x.key) ?? [];
+  all.delete(x.key); // the newest stands last
+  return written(all.set(x.key, new Set([...was, ...x.matter])));
+}
+// A check that fails again after the failed ones were gone is another matter. The same list when nothing changed.
+export function forgets(away: Away, model: Model): Away {
+  if (model.offline) return away;
+  const all = read(away);
+  let changed = false;
+  for (const t of model.tasks) {
+    const key = `pull ${t.id}`;
+    if (!t.pullNews || t.pullNews.failed || !all.get(key)?.delete(FAILED)) continue;
+    changed = true;
+    if (!all.get(key)!.size) all.delete(key);
+  }
+  return changed ? written(all) : away;
+}
+
 // First the lines that show, then the rest, each in the order of the kinds: what Night mode did, what waits on GitHub, what uses up a limit now, what costs him at the
 // merge, what often ends by itself. The oldest of each kind has a place before the second one of another.
-export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] {
+export function noticedOf(model: Model, opened: ReadonlySet<string>, away: Away = []): Noticed[] {
   const seen = new Map<string, Set<string>[]>();
   for (const x of opened) {
     const [what, key, ...of] = x.split('\n');
     if (what === 'noticed') seen.set(key!, [...(seen.get(key!) ?? []), new Set(of)]);
   }
-  const isNew = (x: Noticed) => !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y)));
+  const put = read(away);
+  const isNew = (x: Noticed) =>
+    (!!x.watched || model.now - Date.parse(x.since) < NEWS_FOR) && !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y))) && !(!x.watched && put.has(x.key) && x.matter.every((y) => put.get(x.key)!.has(y)));
   const oldest = (of: Noticed[]) => of.sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
   const kinds = [byNight(model), letGo(model), oldest(onGitHub(model)), oldest(busy(model)), oldest(meanwhile(model)), oldest(same(model)), oldest(silent(model)), oldest(watched(model))].map((of) => of.filter(isNew));
   const shown = new Set([...kinds.flatMap((of) => of.slice(0, 1)), ...kinds.flatMap((of) => of.slice(1))].slice(0, NOTICED));

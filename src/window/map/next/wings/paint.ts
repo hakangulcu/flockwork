@@ -811,7 +811,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
           g.lineWidth = 1.4;
           g.stroke();
         }
-      shape(p.is, x + 6.5, y + all[0]!.y - all[0]!.size * 0.35, 6.5, shows);
+      shape(p.sign, x + 6.5, y + all[0]!.y - all[0]!.size * 0.35, 6.5, shows);
       for (const w of all) say(w.s, x + LETTERS + w.x, y + w.y, w.size, w.weight, w.ink === 'state' ? INK[p.is] : C[w.ink]);
     }
   }

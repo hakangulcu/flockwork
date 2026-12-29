@@ -308,19 +308,22 @@
       press('0');
       return got;
     },
-    // What All projects has, once all of it is unfolded: a card for each chat that goes on, a row for each at rest.
+    // What All projects has, once all of it is unfolded: a row for each piece of work.
     far: async () => {
-      await goesOn(() => [...document.querySelectorAll('.pj-folded .pj-acts button')].find((b) => b.textContent === 'Unfold'));
-      await goesOn(() => document.querySelector('.pj-col :is(.pj-more, .pj-count)[aria-expanded=false]') ?? [...document.querySelectorAll('.pj-rests .pj-more:not([aria-expanded])')][0]);
+      await goesOn(() => [...document.querySelectorAll('.pj-quiet .pj-acts button')].find((b) => b.textContent === 'Unfold'));
+      await goesOn(() => document.querySelector('.pj-col .pj-older[aria-expanded=false], .pj-col .pj-older:not([aria-expanded])'));
       await tick(300);
       const name = (el) => chatIn(el.textContent) ?? el.textContent;
       return [...document.querySelectorAll('.pj-col')].map((p) => ({
         name: p.getAttribute('aria-label'),
-        works: /at work/.test(p.querySelector('.pj-head p')?.textContent ?? ''),
-        cards: [...p.querySelectorAll('.pj-card')].map((c) => ({ name: name(c.querySelector('.c-name')), works: /at work/.test(c.querySelector('.pj-small b')?.textContent ?? '') })),
-        rests: [...p.querySelectorAll('.pj-rest-name')].map(name),
+        works: /at work/.test(p.querySelector('.pj-goes')?.textContent ?? ''),
+        rows: [...p.querySelectorAll('.cw-row')].map((r) => ({ name: name(r.querySelector('.cw-name')), works: r.dataset.is === 'works' })),
       }));
     },
-    home: () => document.querySelector('main.hn .hn-head')?.textContent ?? null,
+    // The names of the pieces under At work.
+    home: () => {
+      const list = [...(document.querySelector('main.hn')?.querySelectorAll('.hn-work h2') ?? [])].find((h) => h.textContent === 'At work')?.nextElementSibling;
+      return document.querySelector('main.hn') && [...(list?.querySelectorAll('.cw-name') ?? [])].map((x) => x.textContent);
+    },
   };
 })();

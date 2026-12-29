@@ -59,7 +59,7 @@ It collects what needs you from all projects: questions, permissions, suggested 
 
 ### All projects
 
-They stand side by side, each as a column with who works on what.
+They stand side by side, each with how it goes, a strip of the day that shows when its chats were at work, and what came of it.
 
 ![All projects: Mosstrail, Suppershelf, Starporch and Joglark side by side, 15 chats and 66 agents at work; in Joglark a chat waits for an answer](docs/flock-projects.png)
 

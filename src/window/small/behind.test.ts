@@ -11,7 +11,6 @@ import { Splitter } from '../components/Splitter';
 import { focusBack } from '../focus';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
-import { flat } from '../projects/columns';
 import { useColumns } from '../projects/useColumns';
 import { ChatSide } from '../side/ChatSide';
 import type { SideProps } from '../side/parts';
@@ -226,35 +225,31 @@ it('a page opens anew when it comes back into sight after half an hour without a
   expect([late(419), late(421, true), late(450), late(451)]).toEqual([false, false, false, true]);
 });
 
-it('on All projects who finished keeps the row while he looks, and lies with the results after half an hour without a look; in front not while somebody asks', async () => {
+it('on All projects each keeps its place while he looks, and gets it anew after half an hour without a look; in front not while somebody asks', async () => {
   const start = START + 1000 * 60_000;
   vi.setSystemTime(start);
   const [first] = withProjects(makeDemo(start), 'five', start).events;
   let state = (first as { state: AppState }).state;
-  let rows: string[] = [];
+  const ids = state.projects.map((p) => p.id);
+  const [none, NO_MERGES] = [{ folded: [], opened: [], hidden: [] }, new Map()];
+  let whole: readonly string[] = [];
   const Page = () => {
-    const harbor = useColumns(new Model(state, {}, new Set(), Date.now()), new Map(), false).find((c) => c.id === 'harbor')!;
-    rows = flat(harbor.pieces).map((x) => x.name);
+    ({ whole } = useColumns(new Model(state, {}, new Set(), Date.now()), NO_MERGES, none, ids, 2, false));
     return null;
   };
   const at = (min: number, front: string | null = 'all') => (vi.setSystemTime(start + min * 60_000), act(async () => root.render(createElement(InFront, { value: front }, createElement(Page)))));
-  const ends = (name: string) => (state = { ...state, chats: state.chats.map((c) => (c.name === name ? { ...c, state: 'idle', agents: [], step: null, quietSince: null, lastTurnAt: new Date().toISOString() } : c)) });
-  const all = ['Offline sync', 'Sign-in flow', 'Crash on resume'];
+  const change = (name: string, x: Partial<AppState['chats'][number]>) => (state = { ...state, chats: state.chats.map((c) => (c.name === name ? { ...c, ...x } : c)) });
   await at(0);
-  ends('Crash on resume');
+  const came = whole;
+  expect(came.slice(0, 2)).toEqual(['atlas', 'little-shop']); // who needs him, as there are more than two
+  change('Offline sync', { state: 'asked_you' });
   await at(29);
-  expect(rows).toEqual(all);
-  await at(31); // somebody asks in another project
-  expect(rows).toEqual(all);
+  expect(whole).toEqual(came);
+  await at(31); // somebody asks
+  expect(whole).toEqual(came);
   await at(35, null);
   await at(62); // it was covered, and comes back
-  expect(rows).toEqual(all.slice(0, 2));
-  state = { ...state, chats: state.chats.filter((c) => !['needs_permission', 'asked_you'].includes(c.state)) };
-  ends('Sign-in flow');
-  await at(90);
-  expect(rows).toEqual(all.slice(0, 2));
-  await at(93);
-  expect(rows).toEqual(all.slice(0, 1));
+  expect(whole.slice(0, 3)).toEqual(['harbor', 'atlas', 'little-shop']);
 });
 
 // The side as the App has it, with one field in it. key: another window, as after a restart.

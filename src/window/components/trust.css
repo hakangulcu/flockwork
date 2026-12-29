@@ -7,7 +7,7 @@
 
 /* the card of the map grows with it, up to here: with more, the card has no Trust */
 .ov .trust{max-height:260px;overflow:hidden}.ov .trust h3{font:600 16px/22px var(--c-font)}
-.hn-card .trust{margin-top:16px}.hn-card .trust h3{font:600 20px/28px var(--c-font)}
+.hn-lanes .trust{margin-top:8px}.hn-lanes .trust h3{font:500 15px/22px var(--c-font)}
 .trust-panel.k-ask{flex:none;margin:0}.trust-panel .trust h3{font:600 17px/25px var(--c-font)}.trust-acts{display:flex;margin-top:14px}
 .s-term>.trust-panel.k-ask{margin:14px var(--in) 10px}
 /* below a task */

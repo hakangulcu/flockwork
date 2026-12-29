@@ -27,6 +27,7 @@ import { doneWith, sentWith } from './unheard-day';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
 import { demoHeard, demoTell } from './who-heard';
+import { demoDay } from './work-day';
 
 const HOLD: Chat['state'][] = ['stopped', 'needs_permission', 'asked_you', 'crashed', 'account_limit'];
 
@@ -980,6 +981,8 @@ export class DemoEngine implements Connection {
         return { events: this.state.transcripts[body.chatId] ?? [], lead: [], asked: 0 };
       case 'get_trail':
         return demoTrail(this.state, body.of, body);
+      case 'get_day':
+        return demoDay(this.state.app!, body.projectId, body.since);
       case 'write_record':
         if (body.folder !== null && !body.look) throw new Error('This is the demo: it writes no files.');
         return { files: [], orders: 0, apart: [], synced: null };

@@ -38,18 +38,15 @@ export function ToSwitches({ project }: { project: Id }) {
   );
 }
 
-// On Home: only the project with the most, and only when there are two to see together.
+// On Home, beside the head of what is still to merge: only the project with the most, and only when there are two to see together.
 export function MostReady() {
   const ways = useContext(WaysTo);
   const [most] = [...(ways?.ready ?? [])].sort(([, a], [, b]) => b.length - a.length);
   if (!most || most[1].length < 2) return null;
   return (
-    <>
-      {' · '}
-      <button type="button" className="c-link" title="See them together in one running product, before you merge" onClick={() => ways!.open(most[0])}>
-        {toDo(most[1])} in {ways!.model.project(most[0])!.name}
-      </button>
-    </>
+    <button type="button" className="c-link" title={`${toDo(most[1])} in ${ways!.model.project(most[0])!.name}: see them in one running product, before you merge`} onClick={() => ways!.open(most[0])}>
+      See them together
+    </button>
   );
 }
 

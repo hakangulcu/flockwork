@@ -8,7 +8,7 @@ import type { Run } from '../../../components/chat';
 import { countOf } from '../../../counts';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
-import { mergeAsks, readyTasks, type Merges } from '../../../home';
+import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
 import type { Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
@@ -103,6 +103,8 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   });
   const ready = useMemo(() => new Map(now), [JSON.stringify(now)]); // eslint-disable-line react-hooks/exhaustive-deps
   const { arranged } = hands.props;
+  const weighed = [...verdictsOf(model, merges)];
+  const verdicts = useMemo(() => new Map(weighed), [JSON.stringify(weighed)]); // eslint-disable-line react-hooks/exhaustive-deps
   const offered = offersBy(countOf(model, map.project).tasks);
   const suggest = [...offered.keys()].join();
   const keeps = useMemo(() => new Set([...ready.keys(), ...suggest.split(','), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, suggest, arranged]);
@@ -135,7 +137,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} under={under} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} verdicts={verdicts} more={more} under={under} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

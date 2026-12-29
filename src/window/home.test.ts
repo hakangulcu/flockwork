@@ -15,7 +15,6 @@ import { withDay, type Day } from './demo/days';
 import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
-import { homeNow, piecesOf } from './home-new/brought';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, readyTasks, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf, saysOf } from './map/scene';
 import { Model, clock, resetTime, stepText, tellTimesAs, troubleOf } from './model';
@@ -475,7 +474,7 @@ it('no page names the next try of the app as the end of a limit, and each says w
     const m = new Model(app, {}, new Set(), NOW);
     const [a, home] = [m.account('acc-work'), homeOf(m, none, ago(0))];
     const model = key && a.models.find((x) => x.label.toLowerCase().includes(key))?.id;
-    return { search: searched(m, c), card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, brought: homeNow(m, piecesOf(m, none, new Set()), ago(0)).lines.join(' '), settings: useWords(m, a).join('. ') }) };
+    return { search: searched(m, c), card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, settings: useWords(m, a).join('. ') }) };
   };
   const tries = `The app tries again ${resetTime(soon, NOW)}`;
   for (const key of [undefined, 'sonnet']) {
@@ -486,7 +485,7 @@ it('no page names the next try of the app as the end of a limit, and each says w
     for (const text of Object.values(night)) expect(text).not.toMatch(/another account|write to/i);
     for (const text of Object.values(not)) expect(text).not.toContain('tries again');
     // Without a rule the app still tries what he wrote; at its own next try (limitGuess) a chat that never ran there starts nothing.
-    for (const text of [not.warns, not.brought, not.settings]) if (text) expect(text).toMatch(/tried .*every 5 minutes/);
+    for (const text of [not.warns, not.settings]) if (text) expect(text).toMatch(/tried .*every 5 minutes/);
     expect(not.card).toContain('It does not start by itself.');
     const c = { ...state.app!.chats[0]!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: null };
     expect(limitWords(new Model({ ...state.app!, limits: [], chats: [c] }, {}, new Set(), NOW), c).next).toMatch(/tried every 5 minutes; a turn that was cut off waits/);

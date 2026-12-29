@@ -1,12 +1,12 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept, first or told): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept, first, told, rows, comes or full): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
-import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
+import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem, type Watched } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first', 'told'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first', 'told', 'rows', 'comes', 'full'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -61,6 +61,12 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     ...data,
     events: [{ type: 'snapshot', state: { ...snap.state, projects, tasks, chats, messages: [], messagesHidden: 0, pairs: [], removedChats: [], limits: snap.state.limits.map((l) => ({ ...l, blockedUntil: undefined, fiveHour: l.fiveHour && { ...l.fiveHour, usedPct: 30 }, weekly: l.weekly && { ...l.weekly, usedPct: 40 }, models: undefined })), rules: snap.state.rules.filter((r) => r.scope.level === 'app'), ...more } }, ...events],
     live: [[]], older: [], tick: undefined, lookedAt: ago(lookedAt), ready: [],
+  });
+
+  const all = { read: 1, of: 1 };
+  const look = (id: Id, chatId: Id, chatName: string, projectId: Id, branch: string, min: number, x: Pick<BranchLook, 'told' | 'findings'> & Partial<BranchLook>): BranchLook => ({
+    id, chatId, chatName, projectId, remote: `origin/${branch}`, branch, commit: `demo-${id}`, pushedAt: ago(min + 1), pull: null, at: ago(min), state: 'looked', model: 'Sonnet', began: ago(min + 60),
+    reports: { read: 1, leftOut: 0 }, change: { letters: all, commands: all }, ...x,
   });
 
   // What rests since days, read long ago.
@@ -128,6 +134,77 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     });
   }
 
+  // rows: a day with something in each place of Home. comes: while he looks a chat asks and another one brings a result. full: 20 pieces of work, 12 of them at work, and five questions; names and words are long, in two languages.
+  if (day === 'rows' || day === 'comes' || day === 'full') {
+    const outside = (found: Chat['found']): Partial<Chat> => ({ found, closedAt: null });
+    const unread = { state: 'finished_unread', unread: true } as const;
+    const wt = (id: Id): string => `/Users/demo/.orchestrator/worktrees/${id}`;
+    const result = (id: Id, name: string, min: number, text: string, more: Partial<Chat> = {}, ordered = 130) => chat(id, name, { ...unread, ...more }, [you(min + ordered, `${name}, please.`), says(min, text), end(min)]);
+    chat('r-ref-lead', 'Lead', { taskId: 't-ref', state: 'waiting_for_chat', waitingFor: 'r-ref-pay' }, [you(95, 'A refund has to go back over both cards when somebody paid with two.'), says(30, 'The payments engineer runs it once over all shops, then I read the result.')]);
+    chat('r-ref-pay', 'Payments engineer', { taskId: 't-ref', parentId: 'r-ref-lead', isCoder: true, state: 'needs_permission', cwd: wt('refunds') }, [from(80, 'r-ref-lead', 'Write it.'), says(6, 'Both cards get their part back now.'), [4, { type: 'permission_request', requestId: 'r-ref', tool: 'Bash', input: { command: 'npm run refunds -- --all-shops' } }]]);
+    chat('r-ref-rev', 'Reviewer', { taskId: 't-ref', parentId: 'r-ref-lead', accountId: 'acc-gemini' }, [from(40, 'r-ref-lead', 'Read it.'), says(33, 'Two cards are right. Three cards were never tried.'), end(33)]);
+    chat('r-hours', 'Opening hours in the bot', { projectId: 'p-bot', accountId: 'acc-personal', state: 'asked_you' }, [you(50, 'The bot has to know the opening hours.'), [11, { type: 'question', requestId: 'r-q', questions: [{ question: 'Shall the bot say the hours of both shops, or only of the nearest one?', header: 'Hours', multiSelect: false, options: [{ label: 'Both shops', description: '' }, { label: 'Only the nearest', description: '' }] }] }]]);
+    chat('r-night-lead', 'Lead', { taskId: 't-night', state: 'waiting_for_chat', waitingFor: 'r-night' }, [you(140, 'Bring the orders of the old shop in every night.'), says(70, 'The data engineer tries it with a copy of the shop.')]);
+    chat('r-night', 'Data engineer', { taskId: 't-night', parentId: 'r-night-lead', isCoder: true, state: 'crashed' }, [from(100, 'r-night-lead', 'Try it.'), [32, { type: 'error', text: 'The connection to the copy of the shop was lost.' }]]);
+    chat('r-del-lead', 'Lead', { taskId: 't-del', ...doing('Reading the pictures'), agents: PARTS.slice(0, 7).map((x, i) => agent(`d${i}`, `Look at the ${x} page`, { kind: 'explore', step: 'Reading files' })) }, [you(75, 'The delivery page has to look right in four sizes.'), says(12, 'Seven agents look at the pages around it.')]);
+    chat('r-del-ui', 'UI engineer', { taskId: 't-del', parentId: 'r-del-lead', accountId: 'acc-gemini', isCoder: true, ...doing('Editing delivery.css') }, [from(60, 'r-del-lead', 'Write the page.'), says(2, 'Long addresses break into two lines now. I look at the narrow size next.')]);
+    chat('r-del-rev', 'Reviewer', { taskId: 't-del', parentId: 'r-del-lead', accountId: 'acc-personal' }, [from(30, 'r-del-lead', 'Look at the wide size.'), says(21, 'The wide size is right.'), end(21)]);
+    chat('r-stock', 'Stock of the second shop', { ...outside('claude_app'), ...doing('4 agents at work'), agents: PARTS.slice(0, 4).map((x, i) => agent(`s${i}`, `Read the ${x}`, { kind: 'explore', step: 'Reading files' })) }, [you(33, 'Bring the stock of the second shop in.'), says(4, 'Four agents read the old tables. The first one is through soon.')]);
+    chat('r-wrong', 'Fewer wrong answers at night', { projectId: 'p-bot', ...outside('terminal'), accountId: 'acc-personal', ...doing('Reading night.log', 0) }, [you(6, 'At night the bot gives more wrong answers than by day. Find out why.')]);
+    // What came out.
+    result('r-start', 'Implementer', 9, 'The page starts in 1.2 seconds, before it was 3.1. The pictures load later now.', { taskId: 't-start', isCoder: true });
+    result('r-limits', 'Implementer', 48, 'Each shop has its own limit now, and the old one is the default. The tests pass.', { taskId: 't-limits', isCoder: true });
+    result('r-autumn', 'Autumn prices', 62, 'All 214 prices were compared with the new list, and the tests pass.', outside('claude_app'));
+    result('r-aisle', 'Shopping list by aisle', 78, 'The list is sorted by aisle. What has no aisle stands last.', { projectId: 'p-recipes', accountId: 'acc-gemini' });
+    result('r-plural', 'Search finds plurals', 103, '“Shoes” finds a shoe now. 38 words were tried.', { accountId: 'acc-personal' });
+    result('r-greet', 'Shorter greetings', 130, 'All six greetings are shorter now. The tests pass.', { projectId: 'p-bot', ...outside('terminal') });
+    result('r-half', 'Half an egg', 158, 'It rounds up to a whole egg and says so under the list.', { projectId: 'p-recipes', accountId: 'acc-gemini' });
+    result('r-photos', 'Photos in the new size', 195, 'All 340 photos are made anew. The old ones still stand beside them.');
+    // From before.
+    chat('r-menu', 'Weekly menu as PDF', { projectId: 'p-recipes', lookedAt: ago(18 * HOUR) }, [you(20 * HOUR, 'Make the weekly menu available as PDF.'), says(19 * HOUR, 'The page stands. Shall the week begin on Monday, or on the day when somebody prints it?'), end(19 * HOUR)]);
+    chat('r-old', 'Old photos', { accountId: 'acc-personal', lookedAt: ago(38 * HOUR) }, [you(41 * HOUR, 'Which photos does nobody use?'), says(39 * HOUR, '112 photos take 2 GB, and there is no copy of them. May I delete the ones that no article uses any more?'), end(39 * HOUR)]);
+    quiet();
+    if (day === 'full') {
+      chat('f-kargo', 'Kargo sayfasında adresin ikinci satırı telefonda kesiliyor, dört boyutta da düzelt ve dene', { ...doing('Editing kargo.css') }, [you(21, 'Adresin ikinci satırı kesiliyor.'), says(3, 'Dar boyutta satır artık bölünüyor. Şimdi geniş boyuta bakıyorum, sonra iki uzun adresle bir kez daha deneyeceğim; şehir adı çok uzun olduğunda ne olduğunu da yazacağım.')]);
+      const works: [Id, string, string, Partial<Chat>][] = [
+        ['f-mail', 'One mail for each order', 'The mail goes out once. I look at the restart next.', {}],
+        ['f-vat', 'Prices with VAT', 'The product page shows them. I am at the refunds now.', { accountId: 'acc-gemini' }],
+        ['f-basket', 'The basket keeps its lines', '', { ...outside('claude_app') }],
+        ['f-gift', 'Gift cards', 'A card can be paid out in parts now.', { accountId: 'acc-personal' }],
+        ['f-tone', 'A kinder tone', 'Eleven of the forty answers are written anew.', { projectId: 'p-bot' }],
+        ['f-lang', 'Dutch and French', '', { projectId: 'p-bot', accountId: 'acc-gemini' }],
+        ['f-units', 'Cups and grams', 'Flour and sugar are right. Butter is next.', { projectId: 'p-recipes' }],
+        ['f-print', 'Print a recipe', 'It fits on one page with up to twelve lines.', { projectId: 'p-recipes', ...outside('terminal') }],
+      ];
+      const wrong = (id: Id, kind: Watched['kind'], what: string, min: number, x: Partial<Watched> = {}): Watched => ({ id, kind, what, since: ago(min), seq: 1, ...x });
+      works[3]![3].watched = [wrong('w1', 'again', 'npm run lint', 31, { times: 3 }), wrong('w2', 'again', 'npm test -- gift-cards', 9, { times: 5 }), wrong('w3', 'long', 'node scripts/load-old-cards.mjs', 74)];
+      works[4]![3].watched = [wrong('w4', 'taken', "it.skip('the bot says goodbye', () => {", 26, { how: 'skip' }), wrong('w5', 'lost', 'Read the old answers', 17)];
+      works.forEach(([id, name, text, more], i) => chat(id, name, { ...doing(['Running npm test', 'Editing refunds.js', 'Reading basket.ts', 'Reading files'][i % 4]!), ...more }, [you(40 + i, `${name}, please.`), ...(text ? [says(4 + i, text)] : [])]));
+      const asks = (id: Id, name: string, min: number, question: string, options: [string, string][], more: Partial<Chat> = {}) => chat(id, name, { state: 'asked_you', ...more }, [you(min + 30, `${name}, please.`), [min, { type: 'question', requestId: `${id}-q`, questions: [{ question, header: 'Choice', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }] }]]);
+      asks('f-tax', 'The new tax table', 7, 'The table names three rates for books. Which one counts for a book that is sold together with a toy, when both stand in one line of the order, the customer paid with a gift card, and one of the two comes back later? The old shop took the higher rate for the whole line and corrected it by hand at the end of the month; eleven of those corrections are still open, and nobody wrote down why. I can take the higher rate, split the line, or stop such a line and ask the person at the counter. Whichever it is counts from the next order on.', [['Split the line', 'Each part gets its own rate. Old orders stay as they are.'], ['The higher rate', 'As the old shop did it.']]);
+      asks('f-name', 'Name of the bot', 25, 'Which name shall it have?', [['Flo', ''], ['Pip', ''], ['No name', '']], { projectId: 'p-bot' });
+      chat('f-server', 'Move to the new server', { accountId: 'acc-personal', ...outside('terminal'), state: 'working', step: { text: WAITS_FOR_USER, since: ago(16) } }, [you(60, 'Move the shop to the new server.'), [16, { type: 'tool_call', callId: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Shall the old server stay on for a week?', header: 'Old', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }, subagentOf: null }]]);
+    }
+    const [start, limits] = [task('t-start', 'Slow start of the shop page', 'r-start'), task('t-limits', 'Limits for each shop', 'r-limits')];
+    const finding = (id: Id, text: string) => ({ id, kind: 'open' as const, by: { chatId: 'r-limits' }, at: ago(50), text, place: { chatId: 'r-limits', seq: 2 }, told: null });
+    const unheard = { state: 'answered' as const, at: ago(47), leadId: 'r-limits', asked: ago(48), newer: null, toldSince: null, answer: { at: ago(47), model: 'Sonnet', reports: 2, leftOut: 0, findings: [finding('u1', 'A shop without a limit takes that of the first shop.'), finding('u2', 'The page shows the old limit until it is loaded again.')] }, earlier: [finding('u3', 'Two shops with the same name were not tried.')] };
+    const more = { told: [], by: { chatId: 'r-greet', agent: 'Implementer' } };
+    const demo = make(150, [{ ...task('t-ref', 'Refunds over two cards', 'r-ref-pay'), pull: { repo: 'demo/web-shop', number: 212 } }, task('t-night', 'Nightly import', 'r-night'), { ...task('t-del', 'Delivery page in four sizes', 'r-del-ui'), pull: { repo: 'demo/web-shop', number: 218 }, pullNews: { at: ago(3), failed: null, asks: { by: ['mira-k'], at: ago(70), of: 'review 1' }, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false } }, start, { ...limits, unheard }], {
+      branchLooks: [
+        look('r-l-autumn', 'r-autumn', 'Autumn prices', 'p-shop', 'autumn-prices', 60, { merged: ago(59), told: [], findings: [{ id: 'r-f', kind: 'left out', what: 'Only the first 20 of the 214 prices were compared with the new list.', line: 'head -20 prices.csv', place: { chatId: 'r-autumn', seq: 2 }, at: ago(63), loud: true }] }),
+        look('r-l-greet', 'r-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 128, { told: more.told, findings: [{ id: 'r-g', kind: 'never real', by: more.by, at: ago(131), text: 'Not tried on a phone: I only read the texts.', place: { chatId: 'r-greet', seq: 2 }, told: null, loud: true }] }),
+      ],
+      sameWork: [{ id: 'tasks t-start t-limits', kind: 'tasks', sides: [{ chatId: 'r-start', taskId: 't-start' }, { chatId: 'r-limits', taskId: 't-limits' }], files: ['src/search.ts'], fileCount: 1, since: ago(119) }],
+    });
+    const tick = (all: Chat[], step: number): Chat[] => {
+      const at = new Date().toISOString();
+      const one = (id: Id, x: Partial<Chat>) => all.filter((c) => c.id === id).map((c) => ({ ...c, ...x }));
+      if (step === 2) return one('r-wrong', { screenWaits: 'Do you want to run node scripts/night.mjs?', step: null });
+      return step === 4 ? one('r-stock', { state: 'finished_unread', unread: true, step: null, agents: undefined, words: { seq: 9, orderAt: ago(33), userAt: ago(33), answeredAt: at, said: { text: 'The stock of the second shop is in.', at } } }) : [];
+    };
+    return { ...demo, ready: ['t-start', 't-limits'], ...(day === 'comes' ? { tick } : {}) };
+  }
+
   // Three chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. One chat of the app waits for his Allow.
   if (day === 'told') {
     const his = 'Put the autumn prices into the shop, and compare every price with the new list.';
@@ -155,11 +232,6 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     chat('o-stock', 'Stock of the second shop', { found: 'claude_app', closedAt: null, ...doing('4 agents at work'), agents: PARTS.slice(0, 4).map((p, i) => agent(`s${i}`, `Read the ${p}`, { kind: 'explore', step: 'Reading files' })) }, [you(33, 'Bring the stock of the second shop in.'), says(5, 'Four agents read the old tables. The first one is through soon.')]);
     chat('h-rules', 'Read the invoice rules and say what is missing', { accountId: 'acc-personal', ...doing('Reading rules.md') }, [you(24, 'Read the invoice rules and say what is missing.'), says(2, '11 of the 14 rules are covered. I am looking at the last three now.')]);
     quiet();
-    const all = { read: 1, of: 1 };
-    const look = (id: Id, chatId: Id, chatName: string, projectId: Id, branch: string, min: number, x: Pick<BranchLook, 'told' | 'findings'> & Partial<BranchLook>): BranchLook => ({
-      id, chatId, chatName, projectId, remote: `origin/${branch}`, branch, commit: `demo-${id}`, pushedAt: ago(min + 1), pull: null, at: ago(min), state: 'looked', model: 'Sonnet', began: ago(min + 60),
-      reports: { read: 1, leftOut: 0 }, change: { letters: all, commands: all }, ...x,
-    });
     const byImplementer = { by: { chatId: 'o-autumn', agent: 'Implementer' }, at: ago(26), place: { chatId: 'o-autumn', seq: 2 }, told: null };
     const [autumn, greet] = [
       { at: ago(20), text: 'All 214 prices were compared with the new list, and the tests pass. You can merge it.', place: { chatId: 'o-autumn', seq: 5 } },

@@ -10,6 +10,7 @@ import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
 import { askedAt, waitsSince } from '../../../waitsSince';
+import type { Verdict } from '../../../../shared/verdict';
 import { FAILED, SILENT, canceledThere, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
@@ -27,6 +28,7 @@ export interface Input {
   keeps?: ReadonlySet<Id>; // chats that never become older ones
   guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
+  verdicts?: ReadonlyMap<Id, Verdict>; // on the tasks that rest
 }
 
 export const TOLD = 'told:'; // the id of such lines on a card begins so (Card.told); the id of the chat follows
@@ -186,7 +188,7 @@ export function sameHere(was: Input, now: Input): boolean {
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, verdicts }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -198,6 +200,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const known = new Map(app.chats.map((c) => [c.id, c]));
   const tasks = new Map(app.tasks.map((t) => [t.id, t]));
   m.tasks = tasks;
+  m.verdicts = verdicts ?? new Map();
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
   // Work of long ago is older. Who stands there already stays.

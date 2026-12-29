@@ -124,7 +124,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number, at: number | nu
     where: [model.project(c.projectId)?.name, usedAccount(c) && name, openAt(c)].filter(Boolean).join(', '),
     account: { name, look },
     text: '',
-    waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
+    waits: [others > 0 && `And ${lower(inWords(others))} more.`, held > (NEXT ? 1 : 0) && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
     pending: null,
     ask: null,
     trust: null,
@@ -305,7 +305,9 @@ export function mergeAsk(model: Model, t: Task): { taskId: Id; key: string }[] {
 }
 const BASE_AT = ' base ';
 export const withoutBase = (key: string): string => key.split(BASE_AT)[0]!; // what is the same until somebody works on the task itself
-export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & Partial<Pick<MergeState, 'conflicts'>> & { again?: number }>; // by the key above; again: ask once more at that time, as git could not say, or it was ready and that can change
+// What of it the verdict weighs. error: git could not say.
+export type GitSaid = Pick<MergeState, 'step' | 'way'> & Partial<Pick<MergeState, 'conflicts' | 'blocker' | 'running' | 'base' | 'link' | 'at'>> & { error?: true };
+export type Merges = ReadonlyMap<string, GitSaid & { again?: number }>; // by the key above; again: ask once more at that time, as git could not say, or it was ready and that can change
 
 // The next one to ask git about, and when to look again when there is none now.
 export function nextMerge(asks: readonly { taskId: Id; key: string }[], known: Merges | null, now: number): { ask: { taskId: Id; key: string } | undefined; at: number | null } {
@@ -322,17 +324,23 @@ export interface ReadyTask {
   push: boolean; // its project has a remote: the app pushes the branch, and the merge is done there
   verdict: Verdict; // git has nothing against it, but something else can
 }
-export function readyTasks(model: Model, merges: Merges): ReadyTask[] {
+const weighed = (model: Model, merges: Merges): { t: Task; m: GitSaid; verdict: Verdict }[] => {
   const before = new Map([...merges].map(([key, m]) => [withoutBase(key), m])); // stands until git has said it again
   return mergeAsks(model).flatMap(({ taskId, key }) => {
     const m = merges.get(key) ?? before.get(withoutBase(key));
     const t = model.task(taskId)!;
-    return m?.step === 'ready' ? [{ taskId, projectId: t.projectId, name: t.name, push: m.way === 'push', verdict: verdictIn(model, t, m) }] : [];
+    return m ? [{ t, m, verdict: verdictIn(model, t, m.error ? 'error' : m) }] : [];
   });
-}
+};
+export const readyTasks = (model: Model, merges: Merges): ReadyTask[] =>
+  weighed(model, merges).flatMap(({ t, m, verdict }) => (m.step === 'ready' ? [{ taskId: t.id, projectId: t.projectId, name: t.name, push: m.way === 'push', verdict }] : []));
+
 // The verdict on it, for a row that says already who asks, works, failed or cannot go on: then nothing.
 const ROW_SAYS: readonly VerdictKind[] = ['asks', 'failed', 'cut', 'works', 'limit', 'silent'];
 export const readyWords = (r: ReadyTask | null | undefined): string => (r && !ROW_SAYS.includes(r.verdict.kind) ? r.verdict.words : '');
+// Of every task that rests, also one that is not ready. Nothing where there is nothing to merge, or git has not said it.
+const NO_NEWS: readonly VerdictKind[] = [...ROW_SAYS, 'runs', 'merged', 'finished', 'empty', 'unknown', 'reading'];
+export const verdictsOf = (model: Model, merges: Merges): Map<Id, Verdict> => new Map(weighed(model, merges).flatMap(({ t, verdict }) => (NO_NEWS.includes(verdict.kind) ? [] : [[t.id, verdict] as const])));
 export function readyText(ready: readonly ReadyTask[]): string {
   const push = ready.filter((r) => r.push).length;
   const merge = ready.length - push;
