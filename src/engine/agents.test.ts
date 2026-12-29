@@ -154,9 +154,9 @@ describe('an agent is at work only while its CLI says so', () => {
         a.called(callId, { subagent_type: 'Plan', description: callId }, null);
         t.follow(call(callId, 'Agent', { subagent_type: 'Plan', description: callId }));
       },
-      file: (id: string, toolUseId: string) => {
+      file: (id: string, toolUseId: string, more = {}) => {
         fs.mkdirSync(path.join(session.replace('.jsonl', ''), 'subagents'), { recursive: true });
-        fs.writeFileSync(path.join(session.replace('.jsonl', ''), 'subagents', `agent-${id}.meta.json`), JSON.stringify({ toolUseId }));
+        fs.writeFileSync(path.join(session.replace('.jsonl', ''), 'subagents', `agent-${id}.meta.json`), JSON.stringify({ toolUseId, ...more }));
       },
     };
   };
@@ -212,9 +212,10 @@ describe('an agent is at work only while its CLI says so', () => {
     a.started(hook('y')); // of c2
     await vi.advanceTimersByTimeAsync(5_000);
     file('x', 'c3');
-    file('y', 'c2');
+    file('y', 'c2', { worktreePath: '/shop/.claude/worktrees/agent-y', worktreeBranch: 'worktree-agent-y', spawnDepth: 1 });
     await vi.advanceTimersByTimeAsync(100);
     expect(states(t).sort()).toEqual(['- > p (c1): working', '- > y (c2): working', 'p > x (c3): working']);
+    expect(t.shown!.flatMap((x) => x.worktree ?? [])).toEqual([{ path: '/shop/.claude/worktrees/agent-y', branch: 'worktree-agent-y', depth: 1 }]);
     a.close();
   });
 

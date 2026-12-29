@@ -2,7 +2,7 @@
 // app never asks it for a token, and reads none of its files. It runs outside the repository and is told which repository is meant,
 // so nothing that stands in the repository can steer it.
 import { execFile } from 'node:child_process';
-import type { Id, IsoTime, PullRequest } from '../shared/protocol.js';
+import type { Id, IsoTime, JobPull, PullRequest } from '../shared/protocol.js';
 import { oneLine, withoutSecrets } from '../shared/clean.js';
 import { findCli } from './adapters/common.js';
 import { userEnv } from './shell.js';
@@ -262,6 +262,37 @@ export class Pulls {
     this.sent.set(taskId, [{ ...own, number: pull!.number }]);
     return true;
   }
+}
+
+/* ---------- those of many branches ---------- */
+
+const BRANCHES = 20; // in one question
+export type FoundPull = JobPull & { mergedAt: IsoTime | null; head: string }; // head: the last commit that it had
+
+// The pull requests of these branches of a repository: of each the open one, else the one that was merged last; null: it has none. Null
+// for all: GitHub did not say.
+export async function pullsOf(gh: Gh, { owner, name }: Repo, branches: readonly string[]): Promise<Map<string, FoundPull | null> | null> {
+  if (!gh.found || !PLAIN.test(owner) || !PLAIN.test(name)) return null;
+  const found = new Map<string, FoundPull | null>();
+  for (let from = 0; from < branches.length; from += BRANCHES) {
+    const some = branches.slice(from, from + BRANCHES);
+    const each = some.map((_, i) => `b${i}:pullRequests(headRefName:$b${i},states:[OPEN,MERGED],first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title state mergedAt headRefOid headRepository{nameWithOwner}}}`);
+    const said = await gh.graphql(
+      `query($owner:String!,$name:String!,${some.map((_, i) => `$b${i}:String!`).join(',')}){repository(owner:$owner,name:$name){nameWithOwner ${each.join(' ')}} rateLimit{remaining resetAt}}`,
+      { owner, name, ...Object.fromEntries(some.map((b, i) => [`b${i}`, b])) },
+    );
+    const r = said.body?.data?.repository;
+    const repo = String(r?.nameWithOwner);
+    if (!said.ok || repo.split('/').length !== 2 || !repo.split('/').every((x) => PLAIN.test(x))) return null;
+    for (const [i, branch] of some.entries()) {
+      const nodes: any[] = Array.isArray(r[`b${i}`]?.nodes) ? r[`b${i}`].nodes : [];
+      const all = nodes.filter((p) => p?.headRepository?.nameWithOwner === repo && Number.isSafeInteger(p.number)); // not a fork's branch of the same name
+      const p = all.find((x) => x.state === 'OPEN') ?? all.filter((x) => x.state === 'MERGED').sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)))[0];
+      const title = oneLine(String(p?.title ?? '')).slice(0, TITLE_MAX);
+      found.set(branch, p ? { repo, number: p.number, url: pullPage({ repo, number: p.number }), title: title || null, state: p.state === 'OPEN' ? 'open' : 'merged', mergedAt: typeof p.mergedAt === 'string' ? p.mergedAt : null, head: String(p.headRefOid) } : null);
+    }
+  }
+  return found;
 }
 
 const plain = (s: string) => s.replace(/\r\n?/g, '\n').trim();

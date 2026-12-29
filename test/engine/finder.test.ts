@@ -469,6 +469,35 @@ async function openLong(sid: string, cwd: string) {
   return cli;
 }
 
+it('shows what an agent of a chat in a terminal does on a branch of its own as a job of the project, also once the worktree is gone and the app began anew', async () => {
+  const dir = repo('code/app');
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Fix the login'), calls('c-a', 'Agent', { description: 'x' }), launched('c-a'), calls('c-r', 'Agent', { description: 'x' }), launched('c-r'));
+  const agent = (id: string) => {
+    const tree = path.join(dir, '.claude/worktrees', `agent-${id}`);
+    git(dir, 'worktree', 'add', '--quiet', '-b', `worktree-agent-${id}`, tree);
+    return { tree, ...agentOf('s-1', dir, id, { toolUseId: `c-${id}`, worktreePath: tree, worktreeBranch: `worktree-agent-${id}` }) };
+  };
+  const [a, reader] = [agent('a'), agent('r')];
+  git(a.tree, 'switch', '--quiet', '-c', 'fix-login');
+  reader.does(calls('r-1', 'Read', { file_path: `${reader.tree}/x.ts` }), gave('r-1', 'text'));
+  a.does(calls('a-1', 'Write', { file_path: `${a.tree}/x.ts`, content: 'x' }), gave('a-1', 'ok'));
+  await openLong('s-1', dir);
+  await start();
+  const jobs = () => h.engine.snapshot().projects.flatMap((p) => p.jobs ?? []);
+  await h.waitFor(() => jobs().length, 'the job');
+  const job = { branch: 'fix-login', name: 'job of a', leadId: h.chat('Fix the login').id, agents: [{ chatId: h.chat('Fix the login').id, id: 'a' }], state: 'working', pull: null };
+  expect(jobs()).toEqual([job]);
+  a.does(answered('a-2', 'It is fixed.'));
+  a.is({ finished: true });
+  write(fileOf('s-1', dir), over('a', 'completed', 'It is fixed.'));
+  await h.waitFor(() => jobs()[0]?.state === 'finished', 'its end');
+  await h.close(true);
+  git(dir, 'worktree', 'remove', '--force', a.tree);
+  await start();
+  await looks();
+  expect(jobs()).toEqual([{ ...job, state: 'finished' }]);
+});
+
 it('shows the agents of a chat in a terminal, those that ran before it was found too, and what each does now', async () => {
   const dir = repo('code/app');
   const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);

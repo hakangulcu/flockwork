@@ -1,7 +1,7 @@
 // A fake `gh` for tests: `gh api graphql` and `gh api repos/<repo>/pulls --method POST` for one repository of GitHub, from a file that
 // the test and every call share. The answers have the form of gh 2.107.0 and GitHub on 24 Dec 2026.
 // Usage: node fake-gh.mjs <github.json> <gh args...>
-// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid?, title?, body?, checks?, said?, files?, by?, draft?, baseOid?, renamed? }], next, resetAt?, ways, calls, go? }
+// The file: { repo, account, visibility, origin, pulls: [{ number, repo, from, head, base, state?, oid?, title?, body?, checks?, said?, files?, by?, draft?, baseOid?, renamed?, mergedAt? }], next, resetAt?, ways, calls, go? }
 // origin: the bare repository that is on GitHub: where its branches are is read from it. from: the repository of the head branch.
 // state: MERGED or CLOSED; without it the pull request is open. oid: the last commit it had.
 // checks: the runs of its last commit, and said: its reviews and comments, in the form of GitHub's answer; without them there are none.
@@ -77,6 +77,12 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
   }));
   const bases = Object.keys(v).filter((k) => /^b\d+$/.test(k)).map((k) => [k, branch(v[k]) && { target: { oid: branch(v[k]) } }]);
   end({ data: { viewer: { login: hub.account }, repository: { nameWithOwner: hub.repo, ...Object.fromEntries(bases), pullRequests: { totalCount: open.length, nodes } }, rateLimit: { cost: 1, remaining: 4990, resetAt: hub.resetAt ?? null } } });
+} else if (args[1] === 'graphql' && input.query.includes('b0:pullRequests(')) {
+  const v = input.variables;
+  const node = (p) => ({ number: p.number, title: p.title ?? 'Somebody else wrote this', state: p.state ?? 'OPEN', mergedAt: p.mergedAt ?? null, headRefOid: p.oid ?? branch(`refs/heads/${p.head}`), headRepository: { nameWithOwner: p.from } });
+  const of = (name) => hub.pulls.filter((p) => p.repo === `${v.owner}/${v.name}` && p.head === name && p.state !== 'CLOSED').map(node);
+  const each = Object.keys(v).filter((k) => /^b\d+$/.test(k)).map((k) => [k, { nodes: of(v[k]) }]);
+  end({ data: { repository: { nameWithOwner: hub.repo, ...Object.fromEntries(each) }, rateLimit: { remaining: 4990, resetAt: hub.resetAt ?? null } } });
 } else if (args[1] === 'graphql') {
   const v = input.variables;
   if (`${v.owner}/${v.name}` !== hub.repo) {
