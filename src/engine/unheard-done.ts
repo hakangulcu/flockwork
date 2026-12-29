@@ -99,7 +99,7 @@ const outputOf = (source: SayingsIn, { chatId, result }: Command): string => {
   return printed?.type === 'tool_result' ? printed.text : '';
 };
 
-export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands): Promise<Ran> {
+export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands, names: readonly string[] = []): Promise<Ran> {
   const pause = pauses();
   const source = new SayingsIn(store);
   const counts = new Map<Command, boolean>();
@@ -115,8 +115,8 @@ export async function ranOf(store: Store, list: readonly Command[], secrets: rea
     const end = outputOf(source, c);
     // Hidden before it is cut: half a key is not known as one.
     const long = end.length > LONG ? end.slice(-LONG).replace(/^\S*/, '') : end;
-    const command = cutTo(hide(c.command, secrets), counts.get(c) ? COMMAND.changes : COMMAND.other);
-    const text = `$ ${command}\n${hide(long, secrets).trimEnd().slice(-COMMAND.end)}`.trimEnd();
+    const command = cutTo(hide(c.command, secrets, names), counts.get(c) ? COMMAND.changes : COMMAND.other);
+    const text = `$ ${command}\n${hide(long, secrets, names).trimEnd().slice(-COMMAND.end)}`.trimEnd();
     if (text.length < left) {
       got.set(c, text.split('\n'));
       left -= text.length + 1;
@@ -137,10 +137,19 @@ export async function ranOf(store: Store, list: readonly Command[], secrets: rea
 
 /* ---------- the material ---------- */
 
+// Of an agent of a branch whose order does not name it. here: it worked for it all the same. doubt: nobody can tell for which of several.
+export type Unplaced = 'here' | 'doubt';
 export interface Order {
   at: IsoTime;
   to: string; // the name of the one that got it
   text: string;
+  unplaced?: Unplaced;
+}
+// What a branch alone does not show: of agents of the same messages whose order names another branch, a task or a pull request.
+export interface Away {
+  commands: number;
+  orders: number;
+  reports: number;
 }
 // Of a branch that is one of several which the same messages of the user led to, what the app knows of the others.
 export interface Beside {
@@ -159,6 +168,8 @@ export interface DoneMaterial {
   change: Change;
   ran: Ran;
   beside?: Beside | null;
+  away?: Away | null;
+  names?: readonly string[]; // of branches and their folders, for hide()
 }
 
 // The parts as the model gets them. No name of a part can stand in one.
@@ -171,8 +182,9 @@ export interface Parts {
   told: string;
   // What the app itself says behind two of them: never to be taken for his words or for a line that ran.
   beside?: { asked: string; commands: string };
+  not?: Partial<Record<Part, string>>; // and of what is not shown
 }
-type Part = Exclude<keyof Parts, 'beside'>;
+type Part = Exclude<keyof Parts, 'beside' | 'not'>;
 const NAMES = 20;
 const some = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 function besideText({ branch, others, theirs, nobodys, unnamed }: Beside, clean: (text: string) => string): Parts['beside'] {
@@ -191,8 +203,22 @@ function besideText({ branch, others, theirs, nobodys, unnamed }: Beside, clean:
   };
 }
 
+// The app cannot tell for which branch this one was: it stands with the words of an agent.
+export const DOUBT = '; the app cannot tell for which of the branches';
+const doubt = (x: { unplaced?: Unplaced }): string => (x.unplaced === 'doubt' ? DOUBT : '');
+// First what names the branch, then the rest, and of both the newest first.
+export const byRoom = <T extends { unplaced?: Unplaced }>(all: readonly T[]): T[] => [...all.filter((x) => !x.unplaced).reverse(), ...all.filter((x) => x.unplaced).reverse()];
+function notShown(what: string, away: number, room: number): string {
+  const are = (n: number) => (n === 1 ? 'is' : 'are');
+  const why = [
+    ...(away ? [`${some(away, what)} ${are(away)} not shown, as the ${away === 1 && what === 'order' ? 'order' : 'orders of these agents'} name${away === 1 && what === 'order' ? 's' : ''} another branch, task or pull request.`] : []),
+    ...(room ? [`${some(room, what)} ${are(room)} not shown, as there was no room.`] : []),
+  ];
+  return why.length ? `(The app says: ${why.join(' ')})` : '';
+}
+
 export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
-  const clean = (text: string) => inside(hide(text, secrets));
+  const clean = (text: string) => inside(hide(text, secrets, m.names));
   // The first one is what the work began with; behind it the newest ones.
   let left = ROOM.asked;
   const asked = m.asked.map((a) => clean(a.text));
@@ -203,23 +229,40 @@ export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
     left -= asked[i]!.length;
     kept.add(i);
   }
-  let room = ROOM.reports;
-  const reports: string[] = [];
-  for (const r of m.reports.toReversed()) {
-    if (room < 200) break;
-    const text = cutTo(clean(r.text), room);
-    room -= text.length;
-    reports.unshift(`[${clock(r.at)}, ${clean(r.name).slice(0, 80)}] ${text}`);
-  }
-  const orders = m.orders.map((o) => `[${clock(o.at)}, to ${clean(o.to).slice(0, 80)}] ${clean(o.text)}`).join('\n\n');
+  const fitting = <T extends { text: string; unplaced?: Unplaced }>(all: readonly T[], most: number, head: (x: T) => string): string[] => {
+    let room = most;
+    const texts = new Map<T, string>();
+    for (const x of byRoom(all)) {
+      if (room < 200) break;
+      const text = cutTo(clean(x.text), room);
+      room -= text.length;
+      texts.set(x, `[${head(x)}${doubt(x)}] ${text}`);
+    }
+    return all.flatMap((x) => texts.get(x) ?? []);
+  };
+  const reports = fitting(m.reports, ROOM.reports, (r) => `${clock(r.at)}, ${clean(r.name).slice(0, 80)}`);
+  const toWhom = (o: Order) => `${clock(o.at)}, to ${clean(o.to).slice(0, 80)}`;
+  const placed = !m.orders.some((o) => o.unplaced);
+  const fit = placed ? m.orders.map((o) => `[${toWhom(o)}] ${clean(o.text)}`) : fitting(m.orders, ROOM.orders, toWhom);
+  const orders = fit.join('\n\n');
+  const mixed = !placed || m.reports.some((r) => r.unplaced);
+  const not = Object.fromEntries(
+    Object.entries({
+      orders: notShown('order', m.away?.orders ?? 0, m.orders.length - fit.length),
+      commands: notShown('command', m.away?.commands ?? 0, 0),
+      reports: notShown('report', m.away?.reports ?? 0, mixed ? m.reports.length - reports.length : 0),
+    }).filter(([, text]) => text),
+  );
+  const none = (part: Part): string => (part in not ? '' : '(none)');
   return {
     asked: [`TITLE OF THE TASK: ${cutTo(clean(m.title.replace(/\s+/g, ' ')), 200)}`, ...m.asked.flatMap((a, i) => (kept.has(i) ? [`[${clock(a.at)}] ${asked[i]}`] : []))].join('\n\n'),
-    orders: orders.length > ROOM.orders ? `${cutTo(orders, ROOM.orders)} … (cut)` : orders || '(none)',
+    orders: placed && orders.length > ROOM.orders ? `${cutTo(orders, ROOM.orders)} … (cut)` : orders || none('orders'),
     change: inside(m.change.text) || '(nothing)',
-    commands: inside(m.ran.text) || '(none)',
-    reports: reports.join('\n\n') || '(none)',
+    commands: inside(m.ran.text) || none('commands'),
+    reports: reports.join('\n\n') || none('reports'),
     told: m.told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name).slice(0, 80)}: `}${clean(w.text)}`).join('\n\n') || '(nothing)',
     ...(m.beside ? { beside: besideText(m.beside, clean) } : {}),
+    ...(Object.keys(not).length ? { not } : {}),
   };
 }
 
@@ -232,9 +275,9 @@ const HEAD = {
   told: 'WHAT THE USER WAS TOLD',
 } satisfies Record<Part, string>;
 // Only the app speaks as the app.
-const quotedIn = (parts: Parts, text: string): string => (parts.beside ? text.replace(/\(\s*The\s+app\s+says/gi, "(somebody wrote 'the app says'") : text);
+const quotedIn = (parts: Parts, text: string): string => (parts.beside || parts.not ? text.replace(/\(\s*The\s+app\s+says/gi, "(somebody wrote 'the app says'") : text);
 const written = (parts: Parts, of: readonly Part[]): string[] =>
-  of.map((k) => `===== ${HEAD[k]} =====\n${quotedIn(parts, parts[k])}\n${parts.beside && (k === 'asked' || k === 'commands') ? `\n${parts.beside[k]}\n` : ''}`);
+  of.map((k) => `===== ${HEAD[k]} =====\n${quotedIn(parts, parts[k])}\n${parts.beside && (k === 'asked' || k === 'commands') ? `\n${parts.beside[k]}\n` : ''}${parts.not?.[k] ? `${parts[k] ? '\n' : ''}${parts.not[k]}\n` : ''}`);
 
 export const doneText = (parts: Parts): string => [...written(parts, ['asked', 'orders', 'change', 'commands', 'reports', 'told']), '===== END ====='].join('\n');
 

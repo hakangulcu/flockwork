@@ -353,11 +353,13 @@ export class BranchLooks {
       await commands.know(new Map(fresh.now.map((w) => [w.path, w.branch])));
       const named = (branch: string, commit: string): Named => ({ branch, commit, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null, pushes: pushes.get(branch) });
       const here = fresh.now.flatMap(({ branch: b, head: tip }) => (!b || b === project.baseBranch || heads.some((h) => h.branch === b) ? [] : [{ ...named(b, tip), here: true }]));
-      w.work = { upTo, is: await workOf(deps.store, lead.chat, by, named(head.branch, head.commit), [...names.map((h) => named(h.branch, h.commit)), ...here], commands, deps.whole, new Date(at - KEPT.ms).toISOString()) };
+      w.work = { upTo, is: await workOf(deps.store, lead.chat, by, named(head.branch, head.commit), [...names.map((h) => named(h.branch, h.commit)), ...here], commands, deps.whole, new Date(at - KEPT.ms).toISOString(), [...deps.tasks()].filter((t) => t.projectId === project.id)) };
     }
     const work = w.work.is;
     w.came = Math.max(0, ...work.reports.map((r) => Date.parse(r.at)));
-    const until = () => this.tellsUntil(lead.chat, by, w.came, work.agents);
+    // An agent whose order does not name the branch may be one that never ends.
+    const helps = () => (this.atWork(lead.chat, by, work.helpers) ? Math.min(deps.now() + AGAIN_MS, Date.parse(by.at) + TELLS_MS) : 0);
+    const until = () => Math.max(this.tellsUntil(lead.chat, by, w.came, work.agents), helps());
     if (until() > now) return waits(until());
     const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
     if (apart.length) {
@@ -441,7 +443,7 @@ export class BranchLooks {
     const works = TURNS.includes(lead.state);
     const last = Date.parse(lead.lastTurnAt ?? '') || 0;
     const pushed = Date.parse(by.at);
-    if (by.chat === lead && !by.agent) return works && last < pushed ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
+    if (by.chat === lead && !by.agent && came <= pushed) return works && last < pushed ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
     const newest = Math.max(pushed, came);
     if (!works && (last >= newest || !!lead.closedAt || !RESTS.includes(lead.state))) return 0;
     return newest + TELLS_MS;
@@ -452,8 +454,8 @@ export class BranchLooks {
   private async look(project: Project, head: Head, base: string, by: Pusher, lead: Lead, w: Waiting, work: BranchWork, may: () => boolean): Promise<boolean> {
     const { deps, shared } = this;
     const { store } = deps;
-    const { asked, orders, reports, told, whose } = work;
-    const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words: told, told, asked, orders, whose }, (known) =>
+    const { asked, orders, reports, told, whose, names } = work;
+    const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words: told, told, asked, orders, whose, names }, (known) =>
       readChange(project.repoPath, base, head.commit, known, this.stop.signal).catch((err: unknown) => {
         if (!this.stop.signal.aborted) this.log(`reading what the pushed commit ${head.commit.slice(0, 8)} changed failed: ${appError(err)}`);
         return undefined;
@@ -469,7 +471,7 @@ export class BranchLooks {
     const one = compared.reports.length ? materialOf({ title: compared.title, reports: compared.reports, told: compared.told, pull: null }) : null;
     let two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null = null;
     if (change) {
-      const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told }, ROOM.told), change, ran: await ranOf(store, commands, secrets), beside: work.beside };
+      const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told }, ROOM.told), change, ran: await ranOf(store, commands, secrets, ROOM.commands, names), beside: work.beside, away: work.away, names };
       two = { material, parts: partsOf(material, secrets) };
     }
     // Reading took a moment: once more, right before it costs something.
@@ -503,9 +505,13 @@ export class BranchLooks {
     const closing = () => this.stop.signal.aborted;
     const compare = async () => {
       const warned = one && (await this.shared.askModel('reports compared', null, lead, way, SYSTEM, QUESTIONS[way.questions[0]!], one.text));
-      const found = warned && !('why' in warned) ? findingsIn(warned.text, one!.reports, two?.material.told ?? []) : null;
+      const reportOf = (f: UnheardFinding) => one!.reports.find((r) => r.at === f.at && r.place.seq === f.place.seq && r.place.chatId === f.place.chatId)!;
+      const all = warned && !('why' in warned) ? findingsIn(warned.text, one!.reports, two?.material.told ?? []) : null;
+      // Each of several branches gets a report of which nobody can tell for which one it is: what it warns of stands at one of them.
+      const elsewhere = this.looks.filter((l) => l.id !== start.id && l.chatId === start.chatId).flatMap((l) => l.findings.flatMap(bothOf));
+      const found = all && all.filter((f) => reportOf(f).unplaced !== 'doubt' || !elsewhere.some((k) => !('what' in k) && k.at === f.at && k.place.seq === f.place.seq && sameQuote(k.text, f.text)));
       for (const f of found ?? []) {
-        const outside = await this.outsideOf(one!.reports.find((r) => r.at === f.at && r.place.seq === f.place.seq && r.place.chatId === f.place.chatId)!);
+        const outside = await this.outsideOf(reportOf(f));
         if (outside) f.outside = outside;
       }
       return { warned, found };

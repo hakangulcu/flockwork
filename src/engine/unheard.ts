@@ -56,7 +56,7 @@ import type { Store } from './store.js';
 import { timesIn } from './trail.js';
 import { TaskNames } from './unheard-about.js';
 import type { Change } from './unheard-change.js';
-import { checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, sameIn, type Whose } from './unheard-done.js';
+import { byRoom, checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, DOUBT, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, sameIn, type Unplaced, type Whose } from './unheard-done.js';
 import { DONE_SYSTEM, doneCheck, doneQuestion, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
@@ -92,6 +92,7 @@ export interface HeardReport {
   agent?: string; // the call that started it
   messageId?: Id; // of a chat's answer
   got?: boolean; // by a lead that is not in the task
+  unplaced?: Unplaced; // of a branch
 }
 export interface ToldWords {
   chatId: Id;
@@ -136,12 +137,14 @@ export function materialOf(m: Material): { text: string; reports: readonly Heard
   const told = toldIn(m);
   const pull = m.pull && cutTo(m.pull, PULL_LETTERS);
   let left = MOST_LETTERS - told.reduce((n, w) => n + w.text.length, 0) - (pull?.length ?? 0);
-  const fits = m.reports.toReversed().findIndex((r) => (left -= r.text.length) < 0);
-  const reports = fits < 0 ? m.reports : m.reports.slice(m.reports.length - fits);
+  const first = byRoom(m.reports);
+  const fits = first.findIndex((r) => (left -= r.text.length) < 0);
+  const kept = new Set(fits < 0 ? first : first.slice(0, fits));
+  const reports = m.reports.filter((r) => kept.has(r));
   if (!reports.length) return null;
   const text = [
     `TASK: ${name(m.title)}\n`,
-    ...reports.map((r, i) => `===== AGENT REPORT ${i + 1} of ${reports.length} (${name(r.name)}, ${clock(r.at)}) =====\n${inside(r.text)}\n`),
+    ...reports.map((r, i) => `===== AGENT REPORT ${i + 1} of ${reports.length} (${name(r.name)}, ${clock(r.at)}${r.unplaced === 'doubt' ? DOUBT : ''}) =====\n${inside(r.text)}\n`),
     '===== WHAT THE LEAD TOLD THE USER =====',
     told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${name(w.name)}: `}${inside(w.text)}`).join('\n\n') || '(nothing)',
     '\n===== PULL REQUEST TEXT (the user was not told this) =====',
@@ -352,12 +355,12 @@ export const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'cr
 // hidden in all parts, also for the question about the reports alone. change: null: too much of it; undefined: it could not be read.
 export async function cleaned(
   store: Store,
-  m: Compared & Pick<DoneMaterial, 'asked' | 'orders'> & { words: readonly ToldWords[]; whose: readonly Whose[] },
+  m: Compared & Pick<DoneMaterial, 'asked' | 'orders' | 'names'> & { words: readonly ToldWords[]; whose: readonly Whose[] },
   read: (known: Set<string>) => Promise<Change | null | undefined>,
 ): Promise<{ secrets: string[]; compared: Compared; change: Change | null | undefined; commands: Command[] }> {
   const pause = pauses();
   const known = new Set(ownSecrets());
-  const { title, pull, reports, words, told, asked, orders } = m;
+  const { title, pull, reports, words, told, asked, orders, names } = m;
   for (const text of [title, pull?.title ?? '', pull?.text ?? '', ...[...reports, ...words, ...told, ...asked, ...orders].map((x) => x.text)]) await secretsIn(text, known, pause);
   const commands = await commandsIn(store, m.whose, known);
   const change = await read(known);
@@ -365,13 +368,13 @@ export async function cleaned(
   const hidden = async <T extends { name: string | null; text: string }>(all: readonly T[]): Promise<T[]> => {
     const out: T[] = [];
     for (const x of all) {
-      out.push({ ...x, name: x.name && hide(x.name, secrets), text: hide(x.text, secrets) });
+      out.push({ ...x, name: x.name && hide(x.name, secrets, names), text: hide(x.text, secrets, names) });
       await pause();
     }
     return out;
   };
   const compared: Compared = {
-    title: hide(title, secrets),
+    title: hide(title, secrets, names),
     pull: pull && { title: hide(pull.title, secrets), text: hide(pull.text, secrets) },
     reports: await hidden(reports),
     told: await hidden(toldIn({ reports, told })),

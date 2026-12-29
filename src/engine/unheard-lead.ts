@@ -1,6 +1,8 @@
 // What went to and from the chat that led the work on a pushed branch, for the two questions of unheard.ts: the user's words, its words to
 // him, the orders to its agents, their reports and whose commands count. A task says which chats are its own; a branch does not. So an agent
-// counts when its order names this branch and no other one (its name, its folder, its pull request), and one that pushed it always.
+// counts when its order names this branch and no other one (its name, its folder, its pull request), and one that pushed it always. Most orders
+// name none, as the branch is made later. When this one is alone, such an agent worked for it; when it is one of several, the commands of the
+// agent can say for which, and else nobody can: then the model gets its order and report, and is told so.
 import type { Chat, Id, IsoTime, Task, TranscriptItem } from '../shared/protocol.js';
 import { isShell, ranIn, toolArgs } from '../shared/request.js';
 import type { WholeCall } from './adapters/claude-whole.js';
@@ -10,7 +12,7 @@ import type { Store } from './store.js';
 import type { HeardReport, ToldWords } from './unheard.js';
 import { TaskNames } from './unheard-about.js';
 import { type Commands, namesBranch, ONE_WORD, pushesTo } from './unheard-commands.js';
-import type { Beside, Order, Whose } from './unheard-done.js';
+import type { Away, Beside, Order, Whose } from './unheard-done.js';
 
 const CUT = 4_000; // letters: so much of a text the app keeps of a call that ran outside
 const SHORT = 200; // letters: "yes, do that" began nothing by itself: what it agrees to stands before it
@@ -39,7 +41,10 @@ export interface BranchWork {
   told: ToldWords[];
   whose: Whose[];
   agents: ReadonlySet<string>; // of the lead, that worked for this branch
+  helpers: ReadonlySet<string>; // and those that no order says it of, but that worked for it, or may have
   beside: Beside | null; // the other branches of the same work. Null: the app knows of none
+  away: Away | null; // of a branch alone: what is not shown, as it is of agents whose order names something else
+  names: string[]; // of the branches that the app knows, and their folders
   pull: number | null;
 }
 // The calls as the CLI's own file has them. agent: the CLI's id.
@@ -50,8 +55,9 @@ const isCut = (x: unknown): boolean => (typeof x === 'string' ? x.length >= CUT 
 const idOf = (branch: string): Id => `refs/heads/${branch}`;
 // How a folder stands in a text for the branch that is checked out there.
 const folderOf = (branch: string | null): string => (branch ? `\u0001${branch}\u0001` : '\u0001');
-const namesOf = (all: readonly Named[]): TaskNames =>
-  new TaskNames(all.map(({ branch, pull }) => ({ id: idOf(branch), name: '', baseBranch: '', branch: ONE_WORD.test(branch) ? null : branch, worktreePath: folderOf(branch), ...(pull ? { pull: { number: pull } } : {}) }) as unknown as Task), []);
+const namesOf = (all: readonly Named[], tasks: readonly Task[] = []): TaskNames =>
+  new TaskNames([...all.map(({ branch, pull }) => ({ id: idOf(branch), name: '', baseBranch: '', branch: ONE_WORD.test(branch) ? null : branch, worktreePath: folderOf(branch), ...(pull ? { pull: { number: pull } } : {}) }) as unknown as Task), ...tasks.map((t) => (ONE_WORD.test(t.name) || t.status !== 'open' ? { ...t, name: '' } : t))], []);
+const PULLS = /\b(?:pull request|pull|pr)[ /]?#?(\d+)/gi;
 
 function shown({ name, input }: Call): string {
   const args = toolArgs(input);
@@ -66,8 +72,8 @@ interface Ran {
   at: IsoTime;
 }
 
-// others: the other branches that he may speak of. since: nothing before that is read.
-export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named, others: readonly Named[], commands: Commands, whole: Whole, since: IsoTime): Promise<BranchWork> {
+// others: the other branches that he may speak of. since: nothing before that is read. tasks: of the project.
+export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named, others: readonly Named[], commands: Commands, whole: Whole, since: IsoTime, tasks: readonly Task[] = []): Promise<BranchWork> {
   const source = new SayingsIn(store);
   const reader = source.reader(lead.id);
   const pause = pauses();
@@ -188,9 +194,11 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
 
   const [asked, orders, reports, told]: Said[][] = [[], [], [], []];
   const about = new Set<Said>();
-  const elsewhere: { agent: string; at: IsoTime }[] = []; // reports that are not of this branch
+  const elsewhere: (Said & { agent: string })[] = []; // orders and reports of agents whose order does not say that they are of this branch
+  const behind = new Map<Said, string>(); // words that name nothing, behind what went to or from such an agent
   const isNew = newReports();
   let speaks = false; // what it heard or gave out last was about this branch
+  let last: string | null = null; // and the agent, when it was one
   for (const s of said) {
     await pause();
     const named = s.kind === 'order' || s.kind === 'words' ? names.in(read(s.text, s.at)) : new Set<Id>();
@@ -198,24 +206,28 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     const [from, to] = [agentIn(s.from), agentIn(s.to)];
     if (s.kind === 'order' && s.from === 'user') {
       speaks = named.has(mine);
+      last = null;
       if (s.tool !== 'shell' && s.at >= began && (s === his[start] || !named.size || speaks)) asked!.push(s);
     } else if (s.kind === 'order' && to) {
       speaks = agents.has(to);
+      last = to;
       if (speaks) orders!.push(s);
+      else elsewhere.push({ ...s, agent: to });
     } else if (s.kind === 'words' && !from) {
       if (s.at < began) continue;
       told!.push(s);
       if (named.size ? named.has(mine) : speaks) about.add(s);
+      else if (!named.size && last) behind.set(s, last);
     } else if (reported && from) {
       speaks = agents.has(from);
+      last = from;
       if (speaks) reports!.push(s);
-      else elsewhere.push({ agent: from, at: s.at });
+      else elsewhere.push({ ...s, agent: from });
     } else if (other && typeof s.from !== 'string' && s.messageId) {
       speaks = true;
       (s.from.chatId === other.id ? reports! : orders!).push(s);
     }
   }
-  const at = told!.map((s) => about.has(s));
 
   /* ---------- the other branches that the same messages of his led to ---------- */
 
@@ -286,49 +298,97 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   ]);
   const onlyTheirs = (agent: string): boolean => theirAgents.has(agent) && !given.get(agent)?.has(mine) && ((begun.get(agent)?.length ?? 1) < 2 || given.get(agent)?.size === 1);
   const ofElse = (agent: string): boolean => ((of) => of?.size === 1 && !of.has(mine) && !theirAgents.has(agent))(given.get(agent));
+
+  /* ---------- agents of the same messages whose order does not name this branch ---------- */
+
+  const notHere = elsewhere.filter((s) => s.at >= began && forThem(startOf(s.agent, s.at)));
+  const did = new Map<string, Set<Is>>();
+  for (const c of then) {
+    if (c.agent) did.set(c.agent, (did.get(c.agent) ?? new Set()).add(whoseIs(c)));
+    await pause();
+  }
+  // What their orders name, also of the tasks: an agent without a name in its order works for the one that started it.
+  const [pull, every] = [numbers.get(mine), namesOf([branch, ...others].map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), tasks)];
+  const says = new Map<string, Set<Id>>();
+  for (const s of notHere) {
+    if (s.kind !== 'order') continue;
+    const other = pull ? [...s.text.matchAll(PULLS)].filter((m) => Number(m[1]) !== pull).map((m) => `pull ${m[1]}`) : [];
+    says.set(s.agent, new Set([...(says.get(s.agent) ?? says.get(agentIn(s.from) ?? '') ?? []), ...every.in(read(s.text, s.at)), ...other]));
+    await pause();
+  }
+  // here: it worked for this branch. away: for something else. nobody: its order names several others.
+  const placeOf = (agent: string): 'here' | 'away' | 'else' | 'doubt' | 'nobody' => {
+    const [worked, of] = [did.get(agent), beside.length ? given.get(agent) : says.get(agent)];
+    const onOthers = !!worked && (worked.has('theirs') || worked.has('else'));
+    if (beside.length && (onlyTheirs(agent) || ofElse(agent))) return ofElse(agent) ? 'else' : 'away';
+    if (worked?.has('mine') && !onOthers) return 'here';
+    if (of?.size && !of.has(mine)) return beside.length ? 'nobody' : 'away';
+    if (!beside.length) return 'here';
+    return onOthers && !worked!.has('mine') && !of?.has(mine) ? 'away' : 'doubt';
+  };
+  const places = new Map(notHere.map((s) => [s.agent, placeOf(s.agent)]));
+  const isShown = (agent: string): boolean => ['here', 'doubt'].includes(places.get(agent) ?? '');
+  const unplaced = new Map<Said, 'here' | 'doubt'>();
+  for (const s of notHere) {
+    if (!isShown(s.agent)) continue;
+    unplaced.set(s, places.get(s.agent) as 'here' | 'doubt');
+    (s.kind === 'order' ? orders! : reports!).push(s);
+  }
+  for (const list of unplaced.size ? [orders!, reports!] : []) list.sort((a, b) => a.at.localeCompare(b.at));
+  for (const [s, agent] of behind) if (places.get(agent) === 'here') about.add(s);
+  const countOf = (kind: Said['kind'], ...is: ReturnType<typeof placeOf>[]): number => notHere.filter((s) => (s.kind === 'order') === (kind === 'order') && is.includes(places.get(s.agent)!)).length;
+
   // What of the lead and its agents the model gets. A branch alone: as for a task, only what is of it.
   const takes = (c: Ran): 'yes' | 'no' | 'doubt' => {
     if (c.agent && agents.has(c.agent)) return beside.length && theirAgents.has(c.agent) && whoseIs(c) === 'doubt' ? 'doubt' : 'yes';
-    if (c.agent && (!beside.length || ofElse(c.agent))) return 'no';
+    if (c.agent && !beside.length) return !(c.at >= began && forThem(startOf(c.agent, c.at))) ? 'no' : isShown(c.agent) ? 'doubt' : whoseIs(c) === 'mine' ? 'yes' : 'no'; // doubt: the others go first
+    if (c.agent && ofElse(c.agent)) return 'no';
     const is = whoseIs(c);
     if (is === 'mine') return 'yes';
     if (is !== 'doubt' || (c.agent && (onlyTheirs(c.agent) || !forThem(startOf(c.agent, c.at))))) return 'no';
     return beside.length ? 'doubt' : !other && !by.agent ? 'yes' : 'no';
   };
-  const more = { theirs: new Set<string>(), unnamed: new Set<string>() };
-  for (const c of beside.length ? ran : []) {
+  const more = { theirs: new Set<string>(), unnamed: new Set<string>(), away: new Set<string>() };
+  for (const c of ran) {
     await pause();
     if (c.at < began || commands.of(c.command).reads) continue;
+    if (!beside.length) {
+      if (c.agent && places.get(c.agent) === 'away' && takes(c) === 'no' && forThem(startOf(c.agent, c.at))) more.away.add(c.command);
+      continue;
+    }
     const is = takes(c);
     if (is === 'doubt') more.unnamed.add(c.command);
     else if (is === 'no' && ((c.agent && onlyTheirs(c.agent)) || whoseIs(c) === 'theirs')) more.theirs.add(c.command);
   }
   for (const c of ofOther) if (beside.length && !commands.of(c.command).reads && whoseIs(c) === 'doubt') more.unnamed.add(c.command);
-  const notHere = elsewhere.filter((r) => r.at >= began && forThem(startOf(r.agent, r.at)));
-  const ofTheirs = notHere.filter((r) => onlyTheirs(r.agent)).length;
+  const away: Away = { commands: more.away.size, orders: countOf('order', 'away'), reports: countOf('report', 'away') };
+  const flag = (s: Said) => (unplaced.has(s) ? { unplaced: unplaced.get(s)! } : {});
   const nameOf = (s: Said) => (agentIn(s.from) ? (reader.agents.get(agentIn(s.from)!)?.name ?? 'Subagent') : other!.name);
   return {
     began,
     asked: asked!.map(({ at, text }) => ({ at, text })),
-    orders: (await full(orders!)).map((s) => ({ at: s.at, to: agentIn(s.to) ? 'an agent' : other!.name, text: s.text })),
-    reports: (await full(reports!)).map((s): HeardReport => {
+    orders: (await full(orders!)).map((s, i) => ({ at: s.at, to: agentIn(s.to) ? 'an agent' : other!.name, text: s.text, ...flag(orders![i]!) })),
+    reports: (await full(reports!)).map((s, i): HeardReport => {
       const [agent, name] = [agentIn(s.from), nameOf(s)];
       const place = agent ? { chatId: lead.id, seq: s.seq! } : { chatId: other!.id, seq: source.lastUpTo(other!.id, s.at) || 1 };
-      return { by: { chatId: place.chatId, ...(agent ? { agent: name } : {}) }, name, at: s.at, text: s.text, place, got: true, ...(agent ? { agent } : { messageId: s.messageId }) };
+      return { by: { chatId: place.chatId, ...(agent ? { agent: name } : {}) }, name, at: s.at, text: s.text, place, got: true, ...(agent ? { agent } : { messageId: s.messageId }), ...flag(reports![i]!) };
     }),
-    told: (await full(told!)).map((s, i): ToldWords => ({ chatId: lead.id, name: null, at: s.at, text: s.text, place: { chatId: lead.id, seq: s.seq! }, about: at[i] })),
+    told: (await full(told!)).map((s, i): ToldWords => ({ chatId: lead.id, name: null, at: s.at, text: s.text, place: { chatId: lead.id, seq: s.seq! }, about: about.has(told![i]!) })),
     whose: [
       { chatId: lead.id, times: [{ from: began }], takes },
       ...(other ? [{ chatId: other.id, times: [{ from: said.find(isWork)?.at ?? began }] }] : []),
     ],
     agents,
+    helpers: new Set([...places.keys()].filter(isShown)),
     beside: beside.length
       ? {
           ...{ branch: branch.branch, others: beside.map((n) => n.branch), unnamed: more.unnamed.size },
-          theirs: { commands: more.theirs.size, reports: ofTheirs },
-          nobodys: notHere.filter((r) => !onlyTheirs(r.agent) && !ofElse(r.agent)).length,
+          theirs: { commands: more.theirs.size, reports: countOf('report', 'away') },
+          nobodys: countOf('report', 'nobody'),
         }
       : null,
+    away: !beside.length && (away.commands || away.orders || away.reports) ? away : null,
+    names: [branch, ...others].flatMap((n) => [n.branch, ...(n.folder ? [n.folder] : [])]),
     pull: numbers.get(mine) ?? null,
   };
 }

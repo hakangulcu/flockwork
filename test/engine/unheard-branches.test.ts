@@ -963,3 +963,113 @@ it('does not name a branch when it does not know that the account of the leading
   await looked(5);
   expect(changes.at(-1)!.text.match(/\(The app says/g)).toHaveLength(2);
 });
+
+// An agent whose order names no branch, and what it runs.
+const helper = (ctx: TurnContext, prompt: string, report: string | null, ...ran: string[]) => {
+  const by = `agent-${calls++}`;
+  ctx.emit(item({ type: 'tool_call', callId: by, name: 'Agent', input: { description: 'Helper', prompt }, subagentOf: null }));
+  ctx.emit(item({ type: 'subagent', callId: by, status: 'started', description: 'Helper', agentId: `id-${by}` }));
+  for (const c of ran) bash(ctx, c, `printed by ${c}`, by);
+  if (report !== null) ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: report }));
+  return by;
+};
+const doneOf = (branch: string) => changes.find((q) => q.text.includes(`TITLE OF THE TASK: ${branch}\n`))!.text;
+const part = (text: string, head: string) => text.split(new RegExp(`===== ${head}.*=====\n`))[1]!.split('\n=====')[0]!.trim();
+
+it('gives a branch alone the orders, commands and reports of all agents of the same messages, but for those whose order names something else, and says so', async () => {
+  await setup();
+  await turn((ctx) => (push(ctx, commit('old-login', 'in\n'), 'old-login'), push(ctx, commit('old-logout', 'out\n'), 'old-logout'), says(ctx, 'Pushed.')), 'The old login. '.repeat(20));
+  await looked(2);
+  await h.cmd<Task>({ type: 'create_task', projectId, name: 'Pay later' });
+  shift += 20_000;
+  await turn((ctx) => {
+    helper(ctx, 'Compare old-login with old-logout', 'OF-LOGIN', 'python3 login.py --fix');
+    helper(ctx, 'See what Pay later still needs', 'OF-TASK');
+    helper(ctx, 'Turn customers.csv into pins.json', `41 pins written. ${WARNS}`, 'python3 pins.py --skip-empty-towns');
+    push(ctx, commit('map-pins', 'pins\n'), 'map-pins');
+    says(ctx, 'It is all there.');
+  }, 'On a branch map-pins: turn customers.csv into pins.json, all customers. '.repeat(4));
+  await looked(3);
+  const text = doneOf('map-pins');
+  expect(part(text, 'WHAT THE USER ASKED FOR')).toContain('map-pins: turn customers.csv into pins.json, all customers.');
+  expect(part(text, 'ORDERS')).toMatch(/^\[\d\d:\d\d, to an agent\] Helper\nTurn customers\.csv into pins\.json\n\n\(The app says: 2 orders are not shown, as the orders of these agents name another branch, task or pull request\.\)$/);
+  expect(part(text, 'COMMANDS')).toContain('$ python3 pins.py --skip-empty-towns\nprinted by');
+  expect(part(text, 'COMMANDS')).toMatch(/\n\(The app says: 1 command is not shown, as .*\)$/);
+  expect(part(text, 'REPORTS')).toMatch(/^\[\d\d:\d\d, Helper\] 41 pins written\. .*\n\n\(The app says: 2 reports are not shown, as .*\)$/);
+  expect(text).not.toMatch(/OF-LOGIN|OF-TASK|login\.py|\(none\)/);
+  expect(reports.at(-1)!.text).toMatch(/AGENT REPORT 1 of 1 .*\n41 pins written\./);
+  expect(looks()[0]).toMatchObject({ told: [{ text: 'It is all there.' }], reports: { read: 1 } });
+
+  // Nobody helped with the next one, so there was none.
+  shift += 20_000;
+  await turn((ctx) => (push(ctx, commit('footer', 'footer\n'), 'footer'), says(ctx, 'Pushed.')), 'Mend the footer. '.repeat(20));
+  await looked(4);
+  expect([part(doneOf('footer'), 'ORDERS'), part(doneOf('footer'), 'REPORTS')]).toEqual(['(none)', '(none)']);
+});
+
+it('waits for an agent that may have worked for the branch, and until the chat had its turn with what it reported, but not for ever', async () => {
+  await setup();
+  let by = '';
+  const reader = async (branch: string, order: string) => {
+    await turn((ctx) => ((by = helper(ctx, 'Read it once more', null)), push(ctx, commit(branch, `${branch}\n`), branch), says(ctx, 'Pushed, a reader is at it.')), order.repeat(20));
+    await h.waitFor(() => waiting().some((w) => w.later > 0 && w.pushed), 'that it waits');
+    await quiet();
+  };
+  await reader('cards', 'Now the cards. ');
+  expect(changes).toEqual([]);
+  await turn(async (ctx) => {
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: `Read it. ${WARNS}` }));
+    shift += 61_000; // so long it waits before it looks again
+    await quiet();
+    expect(changes).toEqual([]);
+    says(ctx, 'The reader says that nobody tried it with a real card.');
+  }, 'And?');
+  await looked();
+  expect(part(doneOf('cards'), 'REPORTS')).toContain('Read it.');
+  expect(part(doneOf('cards'), 'WHAT THE USER WAS TOLD')).toContain('nobody tried it with a real card');
+
+  // One that never ends.
+  shift += 20_000;
+  await reader('refunds', 'Now the refunds. ');
+  expect(changes).toHaveLength(1);
+  shift += 11 * 60_000;
+  await looked(2);
+  expect(part(doneOf('refunds'), 'ORDERS')).toContain('Read it once more');
+});
+
+it('shows of several branches the order and report of an agent that nobody can place, says so, and gives what it warned of to one of them', async () => {
+  await setup();
+  await turn((ctx) => {
+    agent(ctx, 'part-one', 'The first part is done.', 'one\n');
+    const two = commit('part-two', 'two\n');
+    helper(ctx, 'Build the second part', 'The second part is built.', `cd ${two} && python3 second.py --fix`);
+    push(ctx, two, 'part-two');
+    helper(ctx, 'Read all of it once more', `Read it all. ${WARNS}`);
+    says(ctx, 'Both parts are done.');
+  }, 'Build the two parts, a branch for each');
+  await looked(2);
+  const [one, two] = [doneOf('part-one'), doneOf('part-two')];
+  for (const text of [one, two]) {
+    expect(part(text, 'ORDERS')).toMatch(/, to an agent; the app cannot tell for which of the branches\] Helper\nRead all of it once more/);
+    expect(part(text, 'REPORTS')).toMatch(/, Helper; the app cannot tell for which of the branches\] Read it all\./);
+  }
+  // Its commands say for which one the other worked.
+  expect(two).toMatch(/, Helper\] The second part is built\./);
+  expect(one).not.toContain('second part');
+  expect(one).toContain('Not shown: 2 commands and 1 report of the same chats, about the other branches.');
+  for (const q of reports) expect(q.text).toMatch(/\(Helper, \d\d:\d\d; the app cannot tell for which of the branches\) =====\nRead it all\./);
+  expect(looks().flatMap((l) => l.findings.filter((f) => f.kind === 'never real'))).toHaveLength(1);
+});
+
+it('leaves out first, when there is no room, the oldest of what does not name the branch, and says how much', async () => {
+  await setup();
+  await turn((ctx) => {
+    agent(ctx, 'big-work', `NAMED ${'a '.repeat(8_000)}`);
+    for (const n of [1, 2, 3]) helper(ctx, `Look at part ${n}`, `HELP-${n} ${'b '.repeat(6_500)}`);
+    says(ctx, 'Done.');
+  });
+  await looked();
+  const got = part(changes[0]!.text, 'REPORTS');
+  expect(got.match(/NAMED|HELP-\d/g)).toEqual(['NAMED', 'HELP-2', 'HELP-3']);
+  expect(got).toMatch(/\(The app says: 1 report is not shown, as there was no room\.\)$/);
+});
