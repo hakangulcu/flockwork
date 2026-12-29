@@ -15,7 +15,7 @@ import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
 import { trustAsk, type TrustAsk } from './trust';
-import { verdictIn } from './verdict';
+import { isReady, verdictIn } from './verdict';
 import { waitsSince } from './waitsSince';
 
 const MIN = 60_000;
@@ -540,7 +540,7 @@ export function homeOf(model: Model, merges: Merges, since: string): HomeState {
     work: atWork(model, chats),
     quiet: quietChats(model, chats),
     open: chats.length > 0 || model.tasks.some((t) => t.status === 'open' || t.status === 'suggested'),
-    ready,
+    ready: ready.filter(isReady),
     since: sinceLook(model, chats, since, ready),
     left: whatIsLeft(model),
     folders: model.ownProjects.length ? null : foundFolders(model),

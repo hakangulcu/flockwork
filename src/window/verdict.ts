@@ -53,6 +53,9 @@ export function verdictIn(model: Model, t: Task, merge: Facts['merge']): Verdict
   });
 }
 
+// What counts as ready, wherever a number of them stands: also with a reason behind it, as each row says it.
+export const isReady = ({ verdict }: { verdict: Verdict }): boolean => verdict.kind === 'ready';
+
 // Did only what is known of its checks change? That is read after the work, and is no reason to ask git again.
 export function onlyChecks(was: Task | undefined, t: Task | undefined): boolean {
   const said = (x: Task | undefined) => JSON.stringify(x && { ...x, checks: undefined });
