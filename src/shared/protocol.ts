@@ -246,7 +246,14 @@ export interface AgentJob {
   name: string; // the title of its pull request, else what its first agent was started for
   leadId: Id; // the chat that started its first agent
   agents: { chatId: Id; id: Id }[]; // in Chat.agents of these chats, in the order they started
+  doer: Id; // the one of them that does the job, or did it last: with a worktree of its own on the branch
   state: AgentJobState;
+  asks?: string; // of 'asks': what it wants, in one line. Whole, with Allow, it stands with the chat only
+  since: IsoTime; // since when it stands so. working: since the first of those began that are at work now
+  went: { started: IsoTime; changed?: IsoTime; pushed?: IsoTime; opened?: IsoTime; merged?: IsoTime }; // what the app saw happen, and when. Missing: it did not see it
+  unnamed?: true; // the branch still has the name that the CLI gave it
+  pushed?: true; // a remote has the branch as it is here, whatever the state is
+  gone?: true; // git has the branch neither here nor on a remote any more
   pull: JobPull | null; // of the branch: the open one, else the one that was merged with this work, as far as the app knows
 }
 
@@ -1246,7 +1253,7 @@ export interface AgentWorktree {
   path: string;
   branch: string | null; // that it was made with. The one that it is on now stands with the job (AgentJob)
   depth: number; // 1: the chat itself started the agent
-  changed?: true; // an agent changed a file there, or committed or pushed from there
+  changedAt?: IsoTime; // when an agent first changed a file there, or committed or pushed from there, as far as the app saw it
 }
 
 // What went wrong in a chat or in one of its agents, as its own events say it (watch.ts): facts only, and no model was asked. It goes

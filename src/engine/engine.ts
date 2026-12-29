@@ -136,7 +136,7 @@ import { geminiFilesSign } from './adapters/gemini-presence.js';
 import { EFFORTS, hasAllOf, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { usedUp } from '../shared/says.js';
+import { usedUp, wants } from '../shared/says.js';
 import { FROM_OUTSIDE, buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit, type Refusal } from './limits.js';
@@ -3871,7 +3871,7 @@ export class Engine {
         }
         if (event.item.type === 'error' && isAuthError(event.item.text)) this.auth.onAuthError(chat);
         if (event.item.type === 'permission_request') {
-          if (event.call?.agentId) this.agentJobs.asks(chat.id, event.item.requestId, event.call.agentId);
+          if (event.call?.agentId) this.agentJobs.asks(chat.id, event.item.requestId, event.call.agentId, wants(event.item.tool, event.item.input));
           r.permissionRequests.add(event.item.requestId);
           // The adapters report the state first, which shows it already: one notification, not two.
           if (!r.needsPermission) this.showPermission(chat, r);

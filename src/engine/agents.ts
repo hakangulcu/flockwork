@@ -69,7 +69,7 @@ export class AgentTree {
     // Of one that was read anew only its last lines were: what it changed before them the app has seen.
     for (const { id, worktree, within } of ended) {
       const a = this.agents.get(id);
-      if (a?.worktree && worktree?.changed && !a.worktree.changed) this.set(a, { worktree: { ...a.worktree, changed: true } });
+      if (a?.worktree && worktree?.changedAt && !(a.worktree.changedAt! <= worktree.changedAt)) this.set(a, { worktree: { ...a.worktree, changedAt: worktree.changedAt } });
       else if (a && within && !a.within && !this.strays.has(id)) this.set(a, { within });
     }
     for (const [id, at] of gone) if (!this.agents.has(id)) this.noRoom.set(id, at);
@@ -119,7 +119,7 @@ export class AgentTree {
       let changed = false;
       const into = this.agents.get(this.writes.get(item.callId) ?? '');
       this.writes.delete(item.callId);
-      if (item.ok && into?.worktree && !into.worktree.changed) changed = !!this.set(into, { worktree: { ...into.worktree, changed: true } });
+      if (item.ok && into?.worktree && !into.worktree.changedAt) changed = !!this.set(into, { worktree: { ...into.worktree, changedAt: this.now() } });
       const started = this.of(item.callId);
       if (!item.ok && started?.state === 'working') {
         const cut = cutByUser(item.text);
