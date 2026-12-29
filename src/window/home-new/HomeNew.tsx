@@ -7,7 +7,7 @@ import { SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { USED_UP } from '../accountWords';
 import { BothDoing } from '../both/acts';
-import { JobRows } from '../calm/jobRows';
+import { JobRows, JobsFold } from '../calm/jobRows';
 import { opensJob } from '../calm/jobs';
 import { widthsOf } from '../calm/widths';
 import type { HomeAct } from '../components/Home';
@@ -17,6 +17,7 @@ import { LET_GO_ON, letGoOn } from '../night';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useDraft } from '../state/drafts';
+import { useSession } from '../state/session';
 import { useMerges } from '../state/merges';
 import { MOST_OPENED, OPENED, onLookOpened, openedLooks, openedOnHome } from '../state/opened';
 import { sawFailed } from '../state/seen';
@@ -93,6 +94,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // by the key of the request
   const [allNew, setAllNew] = useState(false);
   const [allNoticed, setAllNoticed] = useState(false);
+
+  const [jobsOpen, setJobsOpen] = useSession<Record<string, boolean>>('jobs:lanes', {}); // the lanes whose jobs he opened below them
 
   const scroller = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -285,8 +288,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                     const first = lanes.all.findIndex((l) => l.p.key === p.key) === i; // two of one piece can ask: its jobs stand there once
                     return (
                       <Fragment key={key}>
-                        <LaneRow p={its} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} does={does} />
-                        {first && <JobRows of={p.key} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
+                        <LaneRow p={its} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} jobs={first && its.jobs && <JobsFold jobs={its.jobs} open={!!jobsOpen[p.key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [p.key]: on }))} />} does={does} />
+                        {first && jobsOpen[p.key] && <JobRows of={p.key} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
                       </Fragment>
                     );
                   })}

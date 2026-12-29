@@ -9,14 +9,14 @@ import { Icon } from '../components/icons';
 import { RequestButton } from '../components/AllowButton';
 import { Menu } from '../components/parts';
 import { useCut } from '../components/useCut';
-import { JobRows } from '../calm/jobRows';
+import { JobRows, JobsFold } from '../calm/jobRows';
 import { goesOn, opensJob } from '../calm/jobs';
 import { Sign, lasted } from '../calm/parts';
 import { WorkRow } from '../calm/work';
 import { EDGE, widthsOf } from '../calm/widths';
 import type { Merges } from '../home';
 import type { Piece } from '../home-new/brought';
-import { howFar, joined, opensAt } from '../home-new/rows';
+import { howFar, inOneRow, joined, opensAt } from '../home-new/rows';
 import { overOf, type OverActs, type Press } from '../map/next/over/state';
 import { clock, fileOf, inputText, STILL_READING, wantsTo, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -264,6 +264,7 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
   const model = acts.model;
   const bars = useMemo(() => (day && axis ? barsOf(day, workersOf(c), axis, (id) => model.named(id)?.name) : []), [c, day, axis]); // eslint-disable-line react-hooks/exhaustive-deps
   const things = new Map<string, Thing>([...c.jobs.map((j) => [j.key, opensJob(model, j)] as const), ...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
+  const [jobsOpen, setJobsOpen] = useSession<Record<string, boolean>>('jobs:lanes', {}); // the lanes whose jobs he opened below them, here and on Home
   // The jobs of its agents, directly below it.
   const jobs = (of: string, all: JobNow[] | undefined, shut = false) => all && <JobRows key={`jobs ${of}`} of={of} jobs={all} shut={shut} now={now} lit={opened?.kind === 'job' ? opened.key : null} over={over} onOpen={(j) => act.open(opensJob(acts.model, j))} />;
   const row = (r: Row) => [<Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />, jobs(r.key, r.jobs, true)];
@@ -306,7 +307,12 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
       {axis && bars.length > 0 && <Strip bars={bars} axis={axis} over={over} onOver={setOver} onOpen={(b) => act.open(things.get(b.key) ?? { kind: 'chat', id: b.key })} />}
       {c.lanes.length > 0 && (
         <ul className="pj-lanes">
-          {c.lanes.map((l, i) => [<LaneRow key={l.w.key} l={l} now={now} lit={over === l.p.key || lit(opened, thingOf(l))} acts={acts} act={act} />, c.lanes.findIndex((x) => x.p.key === l.p.key) === i && jobs(l.p.key, l.p.jobs)])}
+          {c.lanes.map((l, i) => {
+            const { key, jobs: its } = l.p;
+            const first = c.lanes.findIndex((x) => x.p.key === key) === i;
+            const fold = first && its && <JobsFold jobs={its} open={!!jobsOpen[key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [key]: on }))} />;
+            return [<LaneRow key={l.w.key} l={l} now={now} lit={over === key || lit(opened, thingOf(l))} jobs={fold} acts={acts} act={act} />, first && jobsOpen[key] && jobs(key, its)];
+          })}
         </ul>
       )}
       {list('At work', c.works)}
@@ -361,10 +367,9 @@ function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: 
               </button>
             </>
           )}
-          {jobs && ` · ${jobs}`}
         </span>
       )}
-      {jobs && !done && <span>{jobs}</span>}
+      {jobs && <span>{jobs}</span>}
       {!parts.length && !ended && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
     </p>
   );
@@ -394,7 +399,7 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
       at={p.saysAt}
       text={[p.by, p.says].filter(Boolean).join(': ')}
       title={p.says}
-      far={joined([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p), agents, move].filter(Boolean))}
+      far={(p.jobs ? inOneRow : joined)([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p), agents, move].filter(Boolean))}
       lit={over || lit(opened, opensAt(p)) || (opened?.kind === 'chat' && p.chats.includes(opened.id))}
       onOpen={() => act.open(opensAt(p))}
     />

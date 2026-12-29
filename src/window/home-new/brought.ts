@@ -57,6 +57,7 @@ interface AnyWaiting {
   choices: UserQuestion[]; // of a question that is answered elsewhere: only to be read
   about: ReadWith | null; // where the command would run, and what the app knows that it does
   where: string; // "your terminal" when it can be answered only there; ''
+  job?: string; // the job whose agent wants this, by its name
 }
 
 export type Asking = AnyWaiting & { card: NeedCard; offer: null; both: Asked | null }; // a chat. both: whether both answers of its question can be built
@@ -106,7 +107,7 @@ export interface Piece {
 export interface Far {
   vendor: Provider | null;
   at: string; // its account, or "In your terminal"
-  more: { says: string; failed?: true; bad?: string }[]; // bad: the end of it that failed. The step of its plan, its pull request, its chats, its jobs, its other agents, its short questions and who helps whom
+  more: { says: string; failed?: true; bad?: string; is?: 'jobs' | 'agents' }[]; // bad: the end of it that failed. is: of its jobs, or how many agents are at work beside them. The step of its plan, its pull request, its chats, its jobs, its other agents, its short questions and who helps whom
   agents: { says: string; thing: Thing } | null; // those that failed since he looked at their chat
 }
 
@@ -227,7 +228,7 @@ function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | und
       ...says(open && task.pull && !task.pull.merged && `Pull request ${task.pull.number} open`),
       ...says(farWords(chats)),
       ...jobsWords(jobs),
-      ...says(agents && `${count(agents, 'agent')} at work`),
+      ...says(agents && `${count(agents, 'agent')} at work`).map((x) => (jobs.length ? { ...x, is: 'agents' as const } : x)),
       ...questionWords(chats, (c) => model.account(c.accountId).provider).flatMap((x) => [...says(x.says), ...bad(x.failed)]),
     ],
     agents: failed ? { says: `${count(failed, 'agent')} failed`, thing: failing[0]!.thing } : null,
@@ -272,8 +273,8 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const pieces = [...all].map(([key, chats]) => {
     const task = key.startsWith('t:') ? model.task(key.slice(2)) : undefined;
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
-    const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task || model.chat(x.id) !== lead), turn: cards.indexOf(x) }));
     const jobs = standOf(model, chats);
+    const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task || model.chat(x.id) !== lead, jobs), turn: cards.indexOf(x) }));
     const at = standsAt(chats);
     const is = waits.length ? 'waits' : model.offline ? 'rests' : at === 'rests' && jobs.some(jobGoesOn) ? 'works' : at; // an agent of another chat can work on a job of it
     const quiet = is === 'silent' && chats.find(isSilent);
@@ -420,7 +421,7 @@ function offerOf(model: Model, t: Task, turn: number, from: string | null): Piec
 
 /* ---------- who waits for him ---------- */
 
-function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit<Asking, 'turn'> {
+function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean, jobs: readonly JobNow[]): Omit<Asking, 'turn'> {
   const says = chatSays(c, { now: model.now, clock });
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
   const asked = says?.kind === 'asks' ? says.text : '';
@@ -429,6 +430,8 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   // The window has not read its lines yet. That it failed stands above it.
   const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? (c.words?.failed?.text.replace(/^./, (x) => x.toLocaleUpperCase('en')) ?? says.text) : '';
   const choices = there ? choicesOf(model, c) : [];
+  // Two requests at once: nobody says which of them is of the job.
+  const job = card.pending && (c.openRequests?.length ?? 0) < 2 ? jobs.find((j) => j.is === 'asks' && j.job.agents.some((a) => a.chatId === c.id)) : undefined;
   // The question itself, and only where nobody knows it that it asks something.
   const known = choices.length && (!asked || !c.words?.asks) ? choices.map((q) => q.question).join(' ') : '';
   const question = known || (card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? plain(why || card.text) : asked);
@@ -445,6 +448,7 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
     about: card.pending && readWith(c.cwd, card.pending),
     where: there ? foundPlace(c) : '',
     both: card.ask ? askedOf(model, c, card.ask.requestId) : null,
+    ...(job && { job: job.name }),
   };
 }
 

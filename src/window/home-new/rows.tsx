@@ -59,7 +59,19 @@ const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   </button>
 );
 
-export const howFar = ({ far }: Piece): ReactNode[] => far.more.map((x) => (x.failed ? <em key={x.says}>{x.says}</em> : x.bad ? <Fragment key={x.bad}>{x.says}<em>{x.bad}</em></Fragment> : x.says));
+// noJobs: where a line of their own says how its jobs stand.
+export const howFar = ({ far }: Piece, noJobs = false): ReactNode[] => far.more.filter((x) => !noJobs || x.is !== 'jobs').map((x) => (x.is === 'agents' ? <i key={x.says} className="cw-last">{x.says}</i> : x.failed ? <em key={x.says}>{x.says}</em> : x.bad ? <Fragment key={x.bad}>{x.says}<em>{x.bad}</em></Fragment> : x.says));
+// With jobs it is one line: what has no room goes, first how many agents are at work beside them.
+export const inOneRow = (parts: readonly ReactNode[]): ReactNode => (
+  <span className="cw-one">
+    {parts.map((x, i) => (
+      <span key={i}>
+        {i > 0 && ' · '}
+        {x}
+      </span>
+    ))}
+  </span>
+);
 export const joined = (parts: readonly ReactNode[]): ReactNode =>
   parts.map((x, i) => (
     <Fragment key={i}>
@@ -103,7 +115,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
     verdict && task(verdict.words, verdict.colour === 'failed'),
     task(besideOf(verdict, found)),
   ].filter(Boolean);
-  return joined(parts);
+  return p.jobs && !short ? inOneRow(parts) : joined(parts);
 }
 const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || !!p.way || !!p.verdict || found > 0 || (p.is === 'rests' && !!p.out?.both);
 
