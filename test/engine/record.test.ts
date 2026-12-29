@@ -139,12 +139,28 @@ it('hides a secret in every form that chats write one, and leaves other words al
     `docker run -e db=${X} x`, `$env:FOO = "${X}"`, `{ HOME: '/x', DB_URL: '${X}' }`,
   ];
   expect(forms.filter((x) => /S3cret|Sup3r/.test(hide(x)))).toEqual([]);
+  expect(forms.filter((x) => /S3cret|Sup3r/.test(hide(x, [], ['password', 'pass', 'pwd', 'token', 'secret', 'api-key', 'x-api-key', 'db_pass', 'key'])))).toEqual([]);
 
   for (const x of [
     '98fd16a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6', '0b6f3a52-1c7e-4a0e-9d53-6f2f7a1c9b10', '/Users/me/code/web-app/src/components/UserSettingsPage2.tsx', 'TestUserLoginWithTwoFactorAuthentication2', 'git commit -m "Fix the login of the author" && git push',
     'Fix the keyboard: arrows move', '| name | value |\n|---|---|\n| height | 12 |', '{"name": "height", "value": "12 px"}', 'npm test -- --run src/a.test.ts', 'The passed tests: 12', 'Look at https://github.com/a/b/pull/12?x=1', 'a compass and a token bucket',
   ]) expect(hide(x)).toBe(x);
   expect(hide('the value-of-mine-1 is here', ['value-of-mine-1'])).toBe('the [secret] is here');
+});
+
+it('takes the name of a branch for no name of a secret, and shows no word behind it that could be one', () => {
+  const names = ['map-pins', 'sort-key', 'pin', 'api-key', 'db-password', 'door-pin', 'x/key-dates', '/wt/monkey-list'];
+  for (const x of [
+    'On a branch map-pins: turn data/customers.csv into data/pins.json, a list of all 80 customers.', '- `sort-key`: sort all orders by date, leave none out', 'Branch sort-key: sort all orders by date', '**x/key-dates**: write all holidays into dates.json.',
+    'In /wt/monkey-list: list all of them.', 'The branch map-pins is ready for your merge.', 'map-pins:\n- turn it into a list\n- of all rows',
+  ]) expect(hide(x, [], names)).toBe(x);
+  expect(hide('map-pins: use the code 4711 and hunter2x or qWxRtYpL here', [], names)).toBe('map-pins: use the code [secret] and [secret] or [secret] here');
+  // As without the names: the name says that it is a secret, it is another name, or a value and no sentence.
+  for (const x of ['pin: the one of the till', 'PIN: the one of the till', 'pin=swordfish', 'api-key: correct horse battery', 'db-password: correct horse battery', 'my-map-pins: correct horse battery', 'sort-key-2: correct horse battery', 'map-pins: swordfish', 'door-pin: 4711', 'door-pin is 4711 for all doors', 'map-pins=swordfish', '{"map-pins": "correct horse battery"}', 'map-pins = correct horse battery', 'map-pins: password: correct horse battery']) {
+    expect(hide(x), x).toMatch(/\[(secret|value)\]/);
+    expect(hide(x, [], names), x).toMatch(/^[^\[]*\[(secret|value)\]/);
+    if (!x.includes('password:')) expect(hide(x, [], names), x).toBe(hide(x));
+  }
 });
 
 it('does not stand still at a long text without a space, in any script', async () => {
