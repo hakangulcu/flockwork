@@ -26,9 +26,9 @@ import { type AskedBranch, askedText, heldSays, isAnswer, loudOf } from './unhea
 import { readChange } from './unheard-change.js';
 import { Commands } from './unheard-commands.js';
 import { checkedAgain, checkText, type DoneMaterial, partsOf, quietIn, ranOf, ROOM, sameDone } from './unheard-done.js';
-import { type BranchWork, type Named, orderBehind, type Pusher, spokeSince, type Whole, workOf } from './unheard-lead.js';
+import { type BranchWork, type Named, orderBehind, type Pusher, spokeSince, turnsForHim, type Whole, workOf } from './unheard-lead.js';
 import { baseOfHead, beforeMerge, begunAt, type Folders, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, type Pushed, pushedAt } from './unheard-pushed.js';
-import { type Around, branchAt, mayHaveWritten, pusherOf, READ_MS } from './unheard-pusher.js';
+import { type Around, branchAt, type Cuts, mayHaveWritten, pusherOf, READ_MS } from './unheard-pusher.js';
 import { DONE_SYSTEM, doneCheck, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after a chat came to rest
@@ -52,7 +52,7 @@ const TOLD = { words: 6, letters: 1_500 };
 const ASK_MS = 110_000;
 const ASK_AGAIN_MS = 2_000;
 const LINES_MS = 15_000; // so long after it asked the lines of its push can still come
-const AT_ONCE = 3; // looks that it waits for
+const AT_ONCE = 3; // looks that it waits for, or questions whether he was told
 const SAME = 'its change had one already';
 const NOTHING = 'Flockwork has nothing on it for this chat: it does not know that this chat pushed it, or had no look at it.';
 const NO_CHAT = 'Flockwork could not tell which Claude chat asks, so it says nothing. Run this in the shell of the Claude chat that leads the work, while the app shows that chat.';
@@ -99,6 +99,8 @@ interface Waiting {
   work?: { upTo: string; is: BranchWork };
   misses: number; // how often git could not say what it changed
   round?: Commands; // in which nobody was found that pushed it
+  cuts: Cuts;
+  works?: boolean; // its chat asked, and an agent or a chat still works on it
 }
 // A chat that asks what he was not told of its branches.
 interface Call {
@@ -108,6 +110,7 @@ interface Call {
   rows: (AskedBranch & { lookId?: Id })[];
   not?: string; // why it gets nothing
   open: boolean; // something can be known in a moment
+  before?: boolean; // they are of the work before his last order
 }
 export interface Asked {
   ok: boolean;
@@ -136,6 +139,7 @@ export class BranchLooks {
   private busy: Promise<void> | null = null; // one branch after the other
   private readonly reading = new Set<Promise<void>>(); // questions that a model has now
   private readonly calls: { go(): Promise<void>; drop(): void }[] = []; // of chats that ask: before all else
+  private readonly unsaid = new Map<Id, number>(); // by look: up to this line its chat told him nothing since it asked
   private wake = (): void => {}; // a round that waits for a model lets go
   private readonly why = new Map<string, string>(); // by commit: why it had no look
   private askMs = ASK_MS;
@@ -206,8 +210,12 @@ export class BranchLooks {
     this.reading.add(its);
   }
   // Nobody reads any more. False: a chat asks, and that comes first.
-  private async free(): Promise<boolean> {
-    while (this.reading.size && !this.calls.length) await Promise.race([...this.reading, new Promise<void>((r) => (this.wake = r))]);
+  private free(): Promise<boolean> {
+    return this.room(1);
+  }
+  // Less than so many read.
+  private async room(most = AT_ONCE): Promise<boolean> {
+    while (this.reading.size >= most && !this.calls.length) await Promise.race([...this.reading, new Promise<void>((r) => (this.wake = r))]);
     return !this.calls.length;
   }
 
@@ -216,7 +224,7 @@ export class BranchLooks {
     for (const id of this.due) {
       const project = this.project(id);
       if (project) await this.hears(project).catch((err: unknown) => void (this.stop.signal.aborted || this.log(`looking whether findings were told in project ${id.slice(0, 8)} failed: ${appError(err)}`)));
-      if (this.stop.signal.aborted) return;
+      if (this.stop.signal.aborted || this.calls.length) return; // all of it is still due
     }
     const next: Next[] = [];
     for (const id of [...this.due]) {
@@ -291,7 +299,7 @@ export class BranchLooks {
       if (over.has(h.ref)) continue;
       // Two branches can stand on one commit, and what is known of it is of one of them. When that one went on, the other begins anew.
       const known = before?.get(h.commit);
-      waiting.set(h.commit, known && !wentOn(h.commit, known) ? known : { head: h, first: this.deps.now(), later: 0, came: 0, misses: 0 });
+      waiting.set(h.commit, known && !wentOn(h.commit, known) ? known : { head: h, first: this.deps.now(), later: 0, came: 0, misses: 0, cuts: new Map() });
     }
     // Deleted on the server and here: its commit is still here, and so is all that is known of it.
     for (const [commit, w] of before ?? []) if (w.pushed && !heads.some((h) => h.ref === w.head.ref) && !tasks.has(w.head.branch)) waiting.set(commit, w);
@@ -378,7 +386,7 @@ export class BranchLooks {
   private async whoseIs({ project, head, w, all, folders }: Next): Promise<{ by: Pusher; lead: Lead } | { no: string } | null> {
     const { deps } = this;
     const had = w.by && deps.chat(w.by.chat.id);
-    const by = had ? { ...w.by!, chat: had } : await pusherOf([...deps.chats()].filter((c) => c.projectId === project.id), head, w.pushed!, await this.around(all, folders));
+    const by = had ? { ...w.by!, chat: had } : await pusherOf([...deps.chats()].filter((c) => c.projectId === project.id), head, w.pushed!, await this.around(all, folders), w.cuts);
     // The lines of a chat can come some time after its push, also when the app has just begun.
     if (!by || typeof by === 'string') return deps.now() - w.first < LATE_MS ? null : { no: NOBODY[by ?? 'none'] };
     w.by = by;
@@ -392,7 +400,8 @@ export class BranchLooks {
     return { by, lead };
   }
 
-  // True: this commit needs nothing more. asked: since when the leading chat waits for it. Then its look does not wait for the end of the turn.
+  // True: this commit needs nothing more. asked: since when the leading chat waits for it. Then its look does not wait for the end of its turn, but
+  // for those that still work on the branch: there is no second one for their reports.
   private async isOver(n: Next, asked?: IsoTime): Promise<boolean> {
     const { project, head, w, all, folders } = n;
     const { deps } = this;
@@ -408,13 +417,18 @@ export class BranchLooks {
     const { by, lead } = who;
     const not = this.held(lead);
     if (not) return this.once(`the look at the pushed commit ${head.commit.slice(0, 8)} waits: ${not.why}`), false;
-    const early = asked ? 0 : this.tellsUntil(lead.chat, by, w.came, new Set(by.agent ? [by.agent] : []));
+    const tells = (came: number, agents: ReadonlySet<string>): number => {
+      if (!asked) return this.tellsUntil(lead.chat, by, came, agents);
+      w.works = this.atWork(lead.chat, by, agents);
+      return w.works ? deps.now() + AGAIN_MS : 0;
+    };
+    const early = tells(w.came, new Set(by.agent ? [by.agent] : []));
     if (early > now) return waits(early);
     const upTo = `${deps.store.lastSeq(lead.chat.id)} ${deps.store.lastSeq(by.chat.id)}`;
     if (w.work?.upTo !== upTo) w.work = { upTo, is: await this.workFor(project, head, at, by, lead, w) };
     const work = w.work.is;
     w.came = Math.max(0, ...work.reports.map((r) => Date.parse(r.at)));
-    const until = () => (asked ? 0 : this.tellsUntil(lead.chat, by, w.came, work.agents));
+    const until = () => tells(w.came, work.agents);
     if (until() > now) return waits(until());
     const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
     if (apart.length) {
@@ -457,7 +471,7 @@ export class BranchLooks {
     const round = this.commands.get(project.id);
     for (const w of this.waiting.get(project.id)?.values() ?? []) {
       if (w === mine || !w.pushed || (!w.by && w.round === round)) continue;
-      const by = w.by ?? (await pusherOf(chats, w.head, w.pushed, around));
+      const by = w.by ?? (await pusherOf(chats, w.head, w.pushed, around, w.cuts));
       w.round = round;
       if (!by || typeof by === 'string') continue;
       w.by = by;
@@ -647,7 +661,7 @@ export class BranchLooks {
     const now = rows().map((r) => (r.look && !this.maySee(who.lead.accountId, r.look) ? { branch: r.branch, says: NOTHING } : r));
     if (!now.length) return nothing(call.open ? 'Flockwork does not know yet what this chat pushed. Ask again in a minute.' : 'Flockwork knows of no branch that this chat pushed for its last work. Push it first, or name an older one with --branch.');
     return {
-      ...askedText(now, chatId, !!names.length, (id) => this.deps.chat(id)?.name ?? 'a chat'),
+      ...askedText(now, chatId, names.length ? 'named' : call.before ? 'before' : 'last', (id) => this.deps.chat(id)?.name ?? 'a chat'),
       got: () => {
         for (const { look } of now.filter(isAnswer)) {
           const l = this.looks.find((x) => x.id === look!.id);
@@ -685,7 +699,8 @@ export class BranchLooks {
     return project ? { lead: { chat, accountId }, project } : 'The user has not trusted this project in Flockwork, so it looks at nothing there.';
   }
 
-  // The account of the lead may see all chats that something in this look is of. Of an older look nobody knows who pushed it.
+  // May the account see the chat that pushed it, and each one of which words or a command stand in a finding? Of an older look nobody knows who
+  // pushed it: then only when no chat of the project is kept apart from the account.
   private maySee(accountId: Id, l: BranchLook): boolean {
     const { deps } = this;
     const by = l.by?.chatId ?? this.pushers.get(l.id)?.chat.id;
@@ -732,7 +747,9 @@ export class BranchLooks {
     found.sort((a, b) => b.at.localeCompare(a.at));
     const [last] = found;
     if (last && !call.names.length) {
-      const began = last.look?.began ?? (await orderBehind(deps.store, lead.chat, last.by!, new Date(Date.parse(last.at) - KEPT.ms).toISOString()));
+      const since = new Date(Date.parse(last.at) - KEPT.ms).toISOString();
+      const began = last.look?.began ?? (await orderBehind(deps.store, lead.chat, last.by!, since));
+      call.before = (await orderBehind(deps.store, lead.chat, { chat: lead.chat, agent: null, at: call.at }, since)) > last.at;
       found = found.filter((f) => f.at >= began);
     }
     const none = call.names.filter((n) => !found.some((f) => f.branch === n || f.remote === n));
@@ -757,6 +774,7 @@ export class BranchLooks {
       else {
         const held = this.held(lead);
         if (held) row.says = `There is no look yet. ${heldSays(held)}`;
+        else if (n.w.works) row.says = 'An agent or a chat still works on it, so there is no look yet: ask again when it is done.';
         else call.open = true;
       }
     }
@@ -772,12 +790,13 @@ export class BranchLooks {
 
   /* ---------- did it tell him? ---------- */
 
-  // The chat got findings of its branches when it asked, and its turn is over. Said it something to him since, one small question says which of
-  // them he was told: those go quiet. Once for each commit, and it counts to the look that was, so also when the looks of the day are used up.
+  // The chat asked for findings of its branches, and its turn is over. Said it something to him since it got them, or since it asked when its time
+  // ran out before, one small question says which of them he was told: those go quiet. Only words in a turn for him count. Once for each commit,
+  // and it counts to the look that was, so also when the looks of the day are used up.
   private async hears(project: Project): Promise<void> {
     const { deps } = this;
-    for (const l of this.looks.filter((x) => x.projectId === project.id && x.asked?.got && !x.asked.check)) {
-      const got = l.asked!.got!;
+    for (const l of this.looks.filter((x) => x.projectId === project.id && x.asked && !x.asked.check)) {
+      const got = l.asked!.got ?? l.asked!.at;
       const chat = deps.chat(l.chatId);
       if (!isOpen(l) || !chat || !RESTS.includes(chat.state) || deps.now() - Date.parse(got) > WAITS_MS) continue;
       if (!chat.closedAt && !(Date.parse(chat.lastTurnAt ?? '') >= Date.parse(got))) continue; // the turn in which it got them goes on, or a new one comes
@@ -786,17 +805,26 @@ export class BranchLooks {
       const by = pusher ? { chat: pusher, agent: l.by!.agent, at: l.pushedAt } : this.pushers.get(l.id);
       if (lead?.chat.id !== chat.id || !lead.accountId || !by || !deps.sees(lead.accountId, by.chat)) continue;
       const held = this.held(lead);
-      if ((held && held.why !== 'cap') || !(await spokeSince(deps.store, chat, got))) continue;
-      await this.askTold(project, l, by, lead);
+      if (held && held.why !== 'cap') continue;
+      const upTo = deps.store.lastSeq(chat.id);
+      if (this.unsaid.get(l.id) === upTo) continue; // it wrote nothing since
+      const forHim = await turnsForHim(deps.store, chat, l.began);
+      if (!(await spokeSince(deps.store, chat, got, forHim))) {
+        this.unsaid.set(l.id, upTo);
+        continue;
+      }
+      if (!(await this.room())) return;
+      await this.askTold(project, l, by, lead, forHim);
       if (this.stop.signal.aborted) return;
     }
   }
 
-  private async askTold(project: Project, { id, remote, branch, commit, pushedAt }: BranchLook, by: Pusher, lead: Lead): Promise<void> {
+  private async askTold(project: Project, { id, remote, branch, commit, pushedAt }: BranchLook, by: Pusher, lead: Lead, forHim: (seq: number) => boolean): Promise<void> {
     const { deps } = this;
     const { store } = deps;
     const head: Head = { ref: `refs/remotes/${remote}`, branch, commit, madeAt: 0 };
-    const { asked, orders, reports, told, whose, beside } = await this.workFor(project, head, Date.parse(pushedAt), by, lead, null);
+    const { asked, orders, reports, told: words, whose, beside } = await this.workFor(project, head, Date.parse(pushedAt), by, lead, null);
+    const told = words.filter((w) => forHim(w.place.seq));
     // The change only shows what stands around a line. Not when a chat that is kept apart by now may have written on it.
     const apart = [...deps.chats()].some((c) => !deps.sees(lead.accountId!, c));
     const all = apart ? null : await headsOf(project);
@@ -879,7 +907,7 @@ export class BranchLooks {
       return n <= KEPT.looks;
     });
     if (stay.length === this.looks.length) return;
-    for (const l of this.looks) if (!stay.includes(l)) (this.deps.store.dropBranchLook(l.id), this.pushers.delete(l.id));
+    for (const l of this.looks) if (!stay.includes(l)) (this.deps.store.dropBranchLook(l.id), this.pushers.delete(l.id), this.unsaid.delete(l.id));
     this.looks = stay;
     this.deps.emit({ type: 'branch_looks', list: stay });
   }

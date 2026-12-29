@@ -15,6 +15,8 @@ export interface AskedBranch {
   look?: BranchLook;
   says?: string; // why there is no look, or none yet
 }
+// Named by the chat, of its last work, or of the one before: nothing was pushed since his last order.
+export type Which = 'named' | 'last' | 'before';
 
 const WHY: Partial<Record<UnheardWhy | UnheardDoneWhy, string>> = {
   big: 'it is too big to be read',
@@ -43,8 +45,8 @@ const FIRST = (model: string): string => `Flockwork's look, read by ${model}: it
 const LAST = 'Tell the user these in plain words before you ask for the merge, or mend them first.';
 const TEXT = 2_000; // letters of one text
 
-// names: the branches were named. nameOf: of a chat that this one may see.
-export function askedText(rows: readonly AskedBranch[], me: Id, names: boolean, nameOf: (id: Id) => string): { ok: boolean; text: string } {
+// nameOf: of a chat that this one may see.
+export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, nameOf: (id: Id) => string): { ok: boolean; text: string } {
   const secrets = ownSecrets();
   const plain = (text: string): string => cutTo(othersWords(hide(text, secrets).replace(/\s+/g, ' ').trim()), TEXT);
   const quote = (text: string): string => `“${plain(text).replace(/[“”]/g, '"')}”`;
@@ -67,7 +69,7 @@ export function askedText(rows: readonly AskedBranch[], me: Id, names: boolean, 
   // What the model did not get: else "nothing found" would say too much.
   const missing = ({ reports, change, model }: BranchLook): string[] => [
     ...(change.why ? [`  The change was not looked at: ${whyNot(change.why)}.`] : change.letters.read < change.letters.of ? [`  ${model} read only ${change.letters.read.toLocaleString('en')} of ${change.letters.of.toLocaleString('en')} letters of the change.`] : []),
-    ...(reports.why && reports.why !== 'none' ? [`  The reports of the agents were not compared: ${whyNot(reports.why)}.`] : reports.leftOut ? [`  ${reports.leftOut} of the agents' reports were not compared.`] : []),
+    ...(reports.why && reports.why !== 'none' ? [`  The reports of the agents were not compared: ${whyNot(reports.why)}.`] : reports.why ? ['  No agent reported on it, as far as the app knows: no report was read.'] : reports.leftOut ? [`  ${reports.leftOut} of the agents' reports were not compared.`] : []),
     ...(reports.more ? [`  ${model} counted ${reports.more} more warnings in the reports.`] : []),
     ...(change.unplaced ? [`  ${model} named ${change.unplaced} more in the change that the app could not place.`] : []),
   ];
@@ -76,7 +78,8 @@ export function askedText(rows: readonly AskedBranch[], me: Id, names: boolean, 
     says ?? (look?.state === 'asking' ? 'The look still runs. Ask again in a minute.' : look?.state === 'not' ? `The look has no answer: ${whyNot(look.change.why ?? look.reports.why ?? 'failed')}. There is no second one for a commit.` : '');
   const head = ({ branch, commit }: AskedBranch): string => `Branch ${plain(branch)}${commit ? `, commit ${short(commit)}` : ''}`;
   const answers = rows.filter(isAnswer);
-  if (!answers.length) return { ok: false, text: rows.map((r) => `${head(r)}: ${says(r)}`).join('\n') };
+  const intro = { named: [], last: ['These are the branches that this chat pushed for the last work that the user gave it, as far as the app knows.'], before: ["This chat pushed nothing since the user's last order. These are the branches of the work before, as far as the app knows."] }[which];
+  if (!answers.length) return { ok: false, text: [...(which === 'before' ? intro : []), ...rows.map((r) => `${head(r)}: ${says(r)}`)].join('\n') };
 
   const loud = answers.some((r) => loudOf(r.look!).length);
   const parts = rows.map((r) => {
@@ -95,10 +98,12 @@ export function askedText(rows: readonly AskedBranch[], me: Id, names: boolean, 
     ok: true,
     text: [
       FIRST(answers[0]!.look!.model),
-      ...(names ? [] : ['These are the branches that this chat pushed for the last work that the user gave it, as far as the app knows.']),
+      ...intro,
       '',
       ...parts.flatMap((p) => [...p, '']),
-      loud ? LAST : answers.length === rows.length ? 'There is no finding here to tell the user.' : 'Of a branch without a look nobody knows it: ask again, or tell the user that nobody looked.',
+      // Also of one that went on since its look.
+      ...(rows.some((r) => !isAnswer(r) || r.moved) ? ['Where a commit had no look nobody knows it: ask again, or tell the user that nobody looked at it.'] : loud ? [] : ['There is no finding here to tell the user.']),
+      ...(loud ? [LAST] : []),
     ].join('\n'),
   };
 }
