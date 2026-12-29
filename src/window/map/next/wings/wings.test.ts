@@ -2681,7 +2681,8 @@ it('the map ends as at rest with a chat open at the side and after he answered o
 /* ---------- from afar: the same map, and its cards say less ---------- */
 
 // Invented work with tasks, pull requests and one chat that leads four tasks (demo/afar-day.ts). busy: the project web-shop of ?projects=busy; crowd: the settings app of ?crowd (demo/crowd.ts).
-function afarDay(which: string, w = 1440, h = 900, change = (c: MapChat): Partial<MapChat> => c): Model {
+// talks: two chats that wrote to each other just now, there and back.
+function afarDay(which: string, w = 1440, h = 900, change = (c: MapChat): Partial<MapChat> => c, talks: readonly (readonly [string, string])[] = []): Model {
   const { events } = which === 'busy' ? withProjects(makeDemo(NOW), 'busy', NOW) : which === 'crowd' ? withCrowd(makeDemo(NOW), NOW) : withAfarDay(makeDemo(NOW), which, NOW);
   const first = events[0]!;
   if (first.type !== 'snapshot') throw new Error('no state');
@@ -2689,7 +2690,9 @@ function afarDay(which: string, w = 1440, h = 900, change = (c: MapChat): Partia
   m.top = { right: 460, bottom: 80 };
   const transcripts: Record<string, TranscriptEvent[]> = {};
   for (const e of events) if (e.type === 'transcript') (transcripts[e.event.chatId] ??= []).push(e.event);
-  sync(m, { app: { ...first.state, chats: first.state.chats.map((c) => ({ ...c, ...change(c as MapChat) })) }, transcripts, project: which === 'crowd' ? 'p-settings' : which === 'busy' ? 'web-shop' : 'p-shop' }, NOW);
+  const said = (from: string, to: string, id: string, min: number) => ({ ...first.state.messages[0]!, id, from, to, text: `There are four towns in the list of ${to}, and two of them have the same name.`, at: new Date(NOW - min * 60_000).toISOString() });
+  const messages = [...first.state.messages, ...talks.flatMap(([a, b], i) => [said(a, b, `there${i}`, 9 + i), said(b, a, `back${i}`, 4 + i)])];
+  sync(m, { app: { ...first.state, messages, chats: first.state.chats.map((c) => ({ ...c, ...change(c as MapChat) })) }, transcripts, project: which === 'crowd' ? 'p-settings' : which === 'busy' ? 'web-shop' : 'p-shop' }, NOW);
   sized(m, w, h);
   for (const c of m.chats) if (c.asks !== null) [c.askH, c.askF, c.inShort] = [HIGH, 42, 'Wants to run a command: npm run refunds -- --all-shops'];
   settle(m);
@@ -3163,6 +3166,30 @@ it('from afar the last words of a talk stand at its line, or he who points at th
     }
   }
   expect([stand > 2, tips > 0]).toEqual([true, true]);
+});
+
+it('from afar no line runs through the last words of a talk, also of two chats of one column that write to each other', () => {
+  let beside = 0;
+  for (const which of ['full', 'four', 'lead', 'many', 'shape', 'busy'])
+    for (const [w, h] of [[1440, 900], [2102, 1053]] as const) {
+      const columns = new Map<number, Chat[]>();
+      for (const c of afarDay(which, w, h).chats) columns.set(Math.round(c.X), [...(columns.get(Math.round(c.X)) ?? []), c]);
+      const pairs = [...columns.values()].filter((l) => l.length > 1).map((l) => l.sort((a, b) => a.Y - b.Y)).flatMap((l) => [[l[0]!.id, l[1]!.id], ...(l.length > 2 ? [[l[1]!.id, l.at(-1)!.id]] : [])] as [string, string][]);
+      for (const talks of [[], pairs]) {
+        const m = afarDay(which, w, h, undefined, talks);
+        for (const k of sizes(m)) {
+          if (k > 1 || k < 0.2) continue;
+          const { words, lines } = drawn(m);
+          m.alive = true;
+          const its = [...m.talks.values()].flatMap((t) => latest(t)?.text ?? []);
+          const said = words.filter((a) => its.some((s) => s.startsWith(a.s.replace(/ …$/, ''))));
+          if (!m.near) beside += said.filter((a) => a.s.startsWith('There are')).length;
+          const crossed = said.filter((a) => lines.some((l) => l.points.some(([x, y]) => x > a.x0 && x < a.x1 && y > a.y0 && y < a.y1)));
+          expect([which, w, talks.length, k, crossed.map((a) => a.s)]).toEqual([which, w, talks.length, k, []]);
+        }
+      }
+    }
+  expect(beside).toBeGreaterThan(300);
 });
 
 /* ---------- as far out as he likes ---------- */

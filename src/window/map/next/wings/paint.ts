@@ -110,7 +110,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillText(s, px(X(x)), px(Y(y)));
     return true;
   }
+  const drawnLines: Curve[] = []; // of this picture, as long as words can stand beside them from afar
   function trace(l: readonly Curve[]): void {
+    if (far > 0.01) drawnLines.push(...l);
     l.forEach((s, i) => {
       if (!i) g.moveTo(X(s[0]), Y(s[1]));
       g.bezierCurveTo(X(s[2]), Y(s[3]), X(s[4]), Y(s[5]), X(s[6]), Y(s[7]));
@@ -1091,18 +1093,47 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (all.length === 1) lay(`of ${c.id}`, all[0]!.id, all[0]!.full, x, ty, room, colour, alpha);
       else lay(`of ${c.id}`, null, counts, x, ty, room, colour, alpha, true) || lay(`all ${c.id}`, null, plural(all.length, 'agent'), x, ty, room, colour, alpha, true);
     }
-    // The last words of a talk: beside its line, or above it.
+    // From where to where a line runs between these two heights, in px of the window. null: it does not come there.
+    const runs = (s: Curve, top: number, low: number): readonly [number, number] | null => {
+      const ys = [Y(s[1]), Y(s[3]), Y(s[5]), Y(s[7])];
+      if (Math.max(...ys) < top || Math.min(...ys) > low) return null;
+      let [lo, hi, [x0, y0]] = [Infinity, -Infinity, [X(s[0]), ys[0]!]];
+      for (let i = 1; i <= 24; i++) {
+        const [px, py] = at(s, i / 24);
+        const [x1, y1] = [X(px), Y(py)];
+        const u = [(top - y0) / (y1 - y0), (low - y0) / (y1 - y0)].map((v) => (y1 === y0 ? 0 : clamp(v))).sort((a, b) => a - b);
+        if (Math.max(y0, y1) >= top && Math.min(y0, y1) <= low)
+          for (const v of y1 === y0 ? [0, 1] : u) [lo, hi] = [Math.min(lo, lerp(x0, x1, v)), Math.max(hi, lerp(x0, x1, v))];
+        [x0, y0] = [x1, y1];
+      }
+      return hi < lo ? null : [lo, hi];
+    };
+    // Where words begin that no line runs through, and how much room they have there up to the next line. level: above a line that lies
+    // flat they may begin behind one that rises from it; beside one that stands upright they would no longer be beside it.
+    const between = (x: number, y: number, end: number, level: boolean): [x: number, room: number] => {
+      const all = drawnLines.map((s) => runs(s, y - 12, y + 5)).filter((q) => q !== null);
+      for (const [lo, hi] of all.sort((p, q) => p[0] - q[0])) {
+        if (hi <= x - 6 || lo >= end) continue;
+        if (lo - 6 - x >= 60) return [x, lo - 6 - x];
+        if (!level) return [x, 0];
+        x = hi + 12;
+      }
+      return [x, end - x];
+    };
+    // The last words of a talk: beside its line where that is farthest out, or above it.
     for (const { t, way } of [...letters.lines].reverse()) {
       const last = lost.has(t.key) || (m.heard && isOnWay(m, t.key)) ? undefined : latest(t);
       if (!last) continue;
       const alpha = far * lit(t.key) * Math.min(t.a.vis, t.b.vis);
       const colour = t.now ? C.ink1 : C.ink2;
-      const pieces1 = way.map((s) => [X(s[0]), Y(s[1]), X(s[6]), Y(s[7])] as const).sort((p, q) => Math.hypot(q[2] - q[0], q[3] - q[1]) - Math.hypot(p[2] - p[0], p[3] - p[1]));
-      for (const [ax, ay, bx, by] of pieces1.slice(0, 3)) {
+      const pieces1 = way.map((s) => [X(s[0]), Y(s[1]), X(s[6]), Y(s[7]), s] as const).sort((p, q) => Math.hypot(q[2] - q[0], q[3] - q[1]) - Math.hypot(p[2] - p[0], p[3] - p[1]));
+      for (const [ax, ay, bx, by, s] of pieces1.slice(0, 3)) {
         const upright = Math.abs(ax - bx) < 2 && Math.abs(ay - by) >= 17;
         if (!upright && Math.abs(ay - by) > 2) continue;
-        const [x, y] = upright ? [ax + 12, (ay + by) / 2 + 4] : [Math.min(ax, bx) + 12, ay - 6];
-        if (lay(`talk ${t.key}`, t.key, clean(last.text), x, y, Math.min(upright ? 320 : Math.abs(bx - ax) - 28, roomAt(x, y)), colour, alpha)) break;
+        const y = upright ? (ay + by) / 2 + 4 : ay - 6;
+        const from = (upright ? (runs(s, y - 12, y + 5)?.[1] ?? ax) : Math.min(ax, bx)) + 12;
+        const [x, room] = between(from, y, upright ? from + 320 : Math.max(ax, bx) - 16, !upright);
+        if (lay(`talk ${t.key}`, t.key, clean(last.text), x, y, Math.min(room, roomAt(x, y)), colour, alpha)) break;
       }
     }
     // What he ordered goes first when the map gets smaller.
