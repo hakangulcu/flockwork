@@ -23,7 +23,7 @@ import { gitDoes } from './record.js';
 import { isMap, isText, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { gitSteps } from './unheard-commands.js';
-import { git, inside, listWorktrees, realParent, remoteOf } from './worktrees.js';
+import { git, inside, listWorktrees, NO_REMOTE, realParent, remoteOf } from './worktrees.js';
 
 const READ_MS = 5_000;
 const ASK_MS = 60_000; // after news, and when he comes to the window
@@ -38,21 +38,23 @@ const KEPT_MS = 2 * DAY_MS; // longer than an agent that ended stays with its ch
 const NAMES_ONE = /\bgit\b[^\n;|&]{0,300}?\s(?:(?:checkout|switch)\s(?:[^\n;|&]{0,300}?\s)?(?:-[bBcC]|--create|--force-create)|branch\s(?:[^\n;|&]{0,300}?\s)?(?:-[mMcC]|--move|--copy))(?=\s)/;
 const RESETS = /\bgit\b[^\n;|&]{0,300}?\sreset(?=\s|$)/;
 const MOVES = ['commit', 'merge', 'push', 'rebase', 'cherry-pick', 'revert', 'am', 'pr create', 'pr merge']; // as gitDoes has it
-const OPENED = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
+const OPENED = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/; // a whole line, as `gh pr create` ends with
+const COMMIT = /^[0-9a-f]{40,64}$/;
 
 /* ---------- from agents to jobs ---------- */
 
 // What is known of a branch.
 export interface BranchFacts {
   head: string | null; // its commit here; null: it is not here any more
-  headAt?: IsoTime; // when that was committed
+  last?: string; // the last one that it had here, once it is not here any more
+  whole?: string; // "<commit here> <last commit of the pull request>", of which git said that all of the work was merged with it
   pushed: boolean; // a remote has that commit
-  ahead?: true; // a remote has the branch, and only an older commit of it
   pushedAt?: IsoTime; // missing: it was there before the app looked
   gone?: true; // neither here nor on a remote
   pull: (JobPull & Partial<Pick<FoundPull, 'openedAt' | 'mergedAt' | 'head'>>) | null;
 }
 interface Asked {
+  chatId: Id;
   what: string; // it wants, in one line
   at: IsoTime;
 }
@@ -97,7 +99,7 @@ export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: 
       {
         ...{ branch, name: pull?.title || first.a.name, leadId: first.chatId, agents: members.map(({ chatId, a }) => ({ chatId, id: a.id })) },
         ...{ doer, state, since },
-        ...(asks ? { asks } : {}),
+        ...(asks ? { asks: asks.what, asksIn: asks.chatId } : {}),
         went: {
           started: first.a.startedAt,
           ...(changed ? { changed } : {}),
@@ -114,23 +116,27 @@ export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: 
   });
 }
 
-// Is it a pull request of this work? One that was merged only when all of the work is in it: no commit came after it or stayed here, and
-// no agent that began after it changed something.
-function holds(pull: BranchFacts['pull'] & object, { head, headAt = '~', ahead }: BranchFacts, own: readonly Member[]): boolean {
+// Is it a pull request of this work? One that was merged only when all of the work is in it: git said so of the last commit here, and no
+// agent that began after it changed something.
+function holds(pull: BranchFacts['pull'] & object, known: BranchFacts, own: readonly Member[]): boolean {
   if (pull.state !== 'merged') return true;
   const { mergedAt } = pull;
   if (!mergedAt || own.some(({ a }) => beganAt(a) > mergedAt && a.worktree!.changedAt)) return false;
-  return !head || head === pull.head || (!ahead && headAt < mergedAt);
+  return !!known.whole && known.whole === wholeKey(known);
 }
+const wholeKey = ({ head, last, pull }: BranchFacts): string | null => {
+  const here = head ?? last ?? '';
+  return pull?.state === 'merged' && COMMIT.test(here) && COMMIT.test(pull.head ?? '') ? `${here} ${pull.head}` : null;
+};
 
 const beganAt = (a: ChatAgent): IsoTime => a.wokenAt ?? a.startedAt;
 
 // How it stands, since when, who does it, and what it asks.
-function standing(members: readonly Member[], own: readonly Member[], asking: ReadonlyMap<Id, Asked>, pull: BranchFacts['pull'], pushed: boolean): [AgentJobState, IsoTime, Id, string?] {
+function standing(members: readonly Member[], own: readonly Member[], asking: ReadonlyMap<Id, Asked>, pull: BranchFacts['pull'], pushed: boolean): [AgentJobState, IsoTime, Id, Asked?] {
   const work = members.filter(({ a }) => a.state === 'working').map(({ a }) => a);
   const last = own.map(({ a }) => a).reduce((x, y) => ((y.endedAt ?? '~') >= (x.endedAt ?? '~') ? y : x)); // one that works comes after all that ended
   const asks = work.flatMap((a) => asking.get(a.id) ?? []).sort((x, y) => (x.at < y.at ? -1 : 1))[0];
-  if (asks) return ['asks', asks.at, last.id, asks.what];
+  if (asks) return ['asks', asks.at, last.id, asks];
   if (work.length) return ['working', work.map(beganAt).sort()[0]!, last.id];
   const end = last.endedAt!;
   if (pull?.state === 'merged') return ['merged', pull.mergedAt ?? end, last.id];
@@ -138,11 +144,12 @@ function standing(members: readonly Member[], own: readonly Member[], asking: Re
   return [pull?.state === 'open' ? 'pull_open' : pushed ? 'pushed' : last.result ? 'finished' : 'no_report', end, last.id];
 }
 
-// The branch that `gh pr create` names. Undefined: none, so it takes that of its folder. Null: one that only the shell knows.
-function headOf(words: readonly (string | null)[]): string | null | undefined {
+// What a command gives to an option. Undefined: it does not have it. Null: only the shell knows.
+function valueOf(words: readonly (string | null)[], long: string, short: string): string | null | undefined {
   for (const [i, w] of words.entries()) {
-    const value = w === '--head' || w === '-H' ? (words[i + 1] ?? null) : /^(?:--head=|-H=?)(.+)$/s.exec(w ?? '')?.[1];
-    if (value !== undefined) return value && value.replace(/^[^:/]+:/, ''); // owner:branch
+    if (w === long || w === short) return words[i + 1] ?? null;
+    if (w?.startsWith(`${long}=`)) return w.slice(long.length + 1);
+    if (w?.startsWith(short)) return w.slice(short.length).replace(/^=/, '');
   }
   return undefined;
 }
@@ -187,7 +194,7 @@ interface Kept {
   branches: Record<string, Known>;
 }
 const isStood = (x: unknown): x is Stood => isMap(x) && isText(x.branch) && isText(x.at);
-const isKnown = (x: unknown): x is Known => isMap(x) && isText(x.at) && (x.head === null || isText(x.head)) && (x.on === undefined || (Array.isArray(x.on) && x.on.every(isText))) && (x.pull === null || (isMap(x.pull) && isText(x.pull.repo) && isText(x.pull.url)));
+const isKnown = (x: unknown): x is Known => isMap(x) && isText(x.at) && (x.head === null || isText(x.head)) && (x.last === undefined || isText(x.last)) && (x.on === undefined || (Array.isArray(x.on) && x.on.every(isText))) && (x.pull === null || (isMap(x.pull) && isText(x.pull.repo) && isText(x.pull.url)));
 
 export class AgentJobs {
   private readonly seen = new Map<Id, { projectId: Id; agents: Chat['agents']; news: Map<Id, string> }>(); // chats with such an agent -> what the app knew last of each of their agents
@@ -195,8 +202,9 @@ export class AgentJobs {
   private readonly before = new Map<Id, ReadonlySet<string>>(); // agents -> the branches that were there when git was asked first
   private readonly calls = new Map<string, { chatId: Id; command: string; agent: string | null; opens: boolean; merges: boolean }>(); // still running
   private readonly opened = new Map<Id, OpenedPull[]>(); // by project: pull requests whose branch is not known yet
-  private readonly requests = new Map<string, { chatId: Id; agentId: Id } & Asked>(); // open ones
+  private readonly requests = new Map<string, { agentId: Id } & Asked>(); // open ones
   private readonly remotes = new Map<Id, ReadonlySet<string>>(); // by project: the branches on its remotes, as git said last
+  private readonly mains = new Map<Id, string[]>(); // by project: the commits that its main branch is at, here and on its remotes
   private readonly timers = new Map<Id, NodeJS.Timeout>();
   private readonly readAt = new Map<Id, number>();
   private readonly askedAt = new Map<string, number>(); // by project, and by project and branch
@@ -311,7 +319,8 @@ export class AgentJobs {
       const call = this.calls.get(item.callId);
       if (!call) return;
       this.calls.delete(item.callId);
-      const [url, repo, number] = (call.opens && item.ok && OPENED.exec(item.text)) || [];
+      const line = call.opens && item.ok ? item.text.split('\n').findLast((l) => OPENED.test(l.trim())) : undefined; // in front of it anything can stand
+      const [url, repo, number] = OPENED.exec(line?.trim() ?? '') ?? [];
       if (url) this.opened.set(chat.projectId, [...(this.opened.get(chat.projectId) ?? []), { chatId, command: call.command, agent: call.agent, pull: { repo: repo!, number: Number(number), url: pullPage({ repo: repo!, number: Number(number) }), title: null, state: null, openedAt: at || new Date(this.deps.now()).toISOString() } }]);
       if (call.merges && item.ok) this.merging.add(chat.projectId);
       this.due(chat.projectId);
@@ -374,8 +383,8 @@ export class AgentJobs {
       const newsAt = has && `${has}` !== `${was?.on}` ? (was || came ? at : new Date(Math.min(this.deps.now(), Math.max(...on!.map((r) => r.at)))).toISOString()) : was?.newsAt;
       const is: Known = {
         ...{ head, pushed, pull: was?.pull ?? null, at },
-        ...(now ? { headAt: new Date(now.at).toISOString() } : {}),
-        ...(now && on && !pushed && on.every((r) => r.at <= now.at) ? { ahead: true } : {}),
+        ...(!head && (was?.head ?? was?.last) ? { last: was!.head ?? was!.last! } : {}),
+        ...(was?.whole ? { whole: was.whole } : {}),
         ...(pushedAt ? { pushedAt } : {}),
         ...(now || on ? {} : { gone: true }),
         ...(has ? { on: has } : {}),
@@ -385,7 +394,9 @@ export class AgentJobs {
       if (!was || !isDeepStrictEqual({ ...was, at }, is)) kept.branches[branch] = is;
     }
     this.remotes.set(project.id, new Set(there.keys()));
-    this.placeOpened(project, kept, at);
+    this.mains.set(project.id, [here.get(project.baseBranch), ...(there.get(project.baseBranch) ?? [])].flatMap((x) => x?.commit ?? []));
+    await this.placeOpened(project, kept, at);
+    await this.seeWhole(project, kept);
     this.keep(project.id, mine);
     this.tell(project.id);
     await this.ask(project);
@@ -393,12 +404,20 @@ export class AgentJobs {
 
   // Whose the pull requests are that a command opened: of the job on the branch that it names as --head, or in whose worktree it ran. Any
   // other word of it says nothing: a pull request speaks of other branches too.
-  private placeOpened(project: Project, kept: Kept, at: IsoTime): void {
+  private async placeOpened(project: Project, kept: Kept, at: IsoTime): Promise<void> {
+    const opened = this.opened.get(project.id);
+    this.opened.delete(project.id);
+    if (!opened) return;
+    // Its own on GitHub and, as a remote too, the one that it is a fork of.
+    const repos = new Set((await git(project.repoPath, ['remote', '-v'])).out.split('\n').flatMap((l) => {
+      const r = githubRepo(l.split(/\s+/)[1] ?? '');
+      return r ? [`${r.owner}/${r.name}`.toLowerCase()] : [];
+    }));
     const all = new Map([...this.chatsOf(project.id)].flatMap((c) => (c.agents ?? []).map((a): [string, ChatAgent] => [`${c.id} ${a.callId}`, a])));
     const ids = new Map([...all.values()].map((a) => [a.id, a]));
     const trees = [...all.values()].flatMap((a) => (a.worktree ? [{ id: a.id, path: realParent(a.worktree.path) }] : []));
     const jobs = new Set(this.jobsIn(project).map((j) => j.branch));
-    for (const { chatId, command, agent, pull } of this.opened.get(project.id) ?? []) {
+    for (const { chatId, command, agent, pull } of opened) {
       let by = agent ? all.get(`${chatId} ${agent}`) : undefined;
       for (let n = 0; by && !by.worktree && n < 20; n++) by = ids.get(by.parentId ?? '');
       const [made, second] = (gitSteps(command, by?.worktree?.path ?? null) ?? []).filter(({ tool, words }) => tool === 'gh' && words[0] === 'pr' && words[1] === 'create');
@@ -406,12 +425,29 @@ export class AgentJobs {
       const folder = made.at && realParent(made.at);
       const tree = folder ? trees.find((t) => inside(folder, t.path)) : undefined;
       if (folder && !tree && !inside(folder, realParent(project.repoPath))) continue; // in another repository
-      const head = headOf(made.words);
+      const named = valueOf(made.words, '--repo', '-R');
+      const its = pull.repo.toLowerCase();
+      if (named === undefined ? !repos.has(its) : named?.split('/').slice(-2).join('/').toLowerCase() !== its) continue; // it printed one of something else
+      const said = valueOf(made.words, '--head', '-H');
+      const head = said && said.replace(/^[^:/]+:/, ''); // owner:branch
       const branch = head === undefined ? tree && kept.agents[tree.id]?.branch : head;
       const known = branch && jobs.has(branch) && kept.branches[branch];
       if (known && known.pull?.number !== pull.number) kept.branches[branch] = { ...known, pull, at, newsAt: at };
     }
-    this.opened.delete(project.id);
+  }
+
+  // Of the merged ones, whether the last commit here is in the pull request or in the main branch. Git compares commits by their ids and
+  // changes nothing; one that it does not have it does not fetch. When it cannot tell, the work is not merged.
+  private async seeWhole(project: Project, kept: Kept): Promise<void> {
+    const mains = this.mains.get(project.id) ?? [];
+    for (const [branch, known] of Object.entries(kept.branches)) {
+      const key = wholeKey(known);
+      if (!key || known.whole === key || this.closed) continue;
+      const [here, there] = key.split(' ') as [string, string];
+      const commits = async (which: string, ...of: string[]) => (await git(project.repoPath, ['for-each-ref', which, '--format=%(objectname)', ...of], { env: NO_REMOTE })).out.split('\n');
+      const whole = here === there || (!!known.head && (await commits(`--merged=${there}`, 'refs/heads')).includes(here)) || (mains.length > 0 && (await commits(`--contains=${here}`, 'refs/heads', 'refs/remotes')).some((c) => mains.includes(c)));
+      if (whole) kept.branches[branch] = { ...known, whole: key };
+    }
   }
 
   private async ask(project: Project): Promise<void> {
@@ -458,6 +494,7 @@ export class AgentJobs {
         kept.branches[branch] = { ...rest, pull, at, ...(closed || pull?.state === 'merged' ? { doneAt: at } : {}) };
       }
     }
+    await this.seeWhole(project, kept);
     this.keep(project.id);
     this.tell(project.id);
   }
