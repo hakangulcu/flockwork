@@ -5,6 +5,7 @@ import { anew, byHand, forHim } from '../wings/camera';
 import { edgeOf, isCut, low, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
+import { isAfar } from '../wings/pieces';
 import { askers } from '../wings/world';
 import { lift } from './places';
 
@@ -14,8 +15,9 @@ const TOOLS = 68; // px at the lower edge: the map fades out above its tools
 const FASTEST = 900; // px a second, at the edge itself and outside it
 
 // He moves a card and not the map: while he holds it he sees all that goes on beyond the edges, and after it the map ends there as before.
+// From afar it is always the map that he moves: cards are moved where he can read them.
 export function grab(m: Model, id: string): void {
-  const held = lift(m, id);
+  const held = isAfar(m) ? null : lift(m, id);
   if (!held) return;
   const rest = rests(m);
   byHand(m);
@@ -56,7 +58,7 @@ function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: nu
 // first one in sight who asks: a card that is cut has no buttons, and the others that made room moved it. Both, or else only his.
 export function whole(m: Model, id: string, wide: number): void {
   const c = m.byId.get(id);
-  if (c?.is !== 'chat' || m.byName) return;
+  if (c?.is !== 'chat' || m.all) return;
   const box = (...all: Chat[]) => {
     const [xs, y0, y1] = [all.map((q) => q.X), all.map((q) => q.Y - q.h! / 2), all.map((q) => q.Y + q.h! / 2)];
     return [(Math.min(...xs) - half(m)) * m.k + m.tx, Math.min(...y0) * m.k + m.ty, (Math.max(...xs) + half(m)) * m.k + m.tx, Math.max(...y1) * m.k + m.ty] as const;
@@ -72,7 +74,7 @@ export function whole(m: Model, id: string, wide: number): void {
 
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.
 export function stay(m: Model, wide: number): void {
-  if (m.byName) return; // there all of it is in the window
+  if (m.all) return; // there all of it is in the window
   forHim(m);
   const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);

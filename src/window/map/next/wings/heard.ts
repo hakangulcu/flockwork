@@ -1,10 +1,10 @@
 // Who heard a sentence, on the map: they are lit and everybody else steps back, and the ways that it went are drawn over the lines
-// that are there (camera.ts shows all of them, names.ts and paint.ts have the words). A way is kept until something stands elsewhere.
+// that are there (camera.ts shows all of them, paint.ts has the words). A way is kept until something stands elsewhere.
 import type { Id } from '../../../../shared/protocol';
 import type { OnMap } from '../../../heard';
 import { farKey } from './beyond';
-import { NAMES, type Chat, type Far, type Model, type Say } from './model';
-import { direct, kept, leadCurves, talkCurves, type Curve } from './paths';
+import { type Chat, type Far, type Model, type Say } from './model';
+import { leadCurves, talkCurves, type Curve } from './paths';
 
 const pairOf = (a: Id, b: Id): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
@@ -63,14 +63,11 @@ export function waysOf(m: Model): Way[] {
       continue;
     }
     const from = m.byId.get(h.way.from);
-    if (from?.is === 'chat') out.push({ ...x, from, way: wayOf(m, from, to) });
+    if (from?.is === 'chat') out.push({ ...x, from, way: talkCurves(m, from, to) });
   }
   // Those that may have it below the others, and what he points at on top.
   return out.sort((a, b) => Number(a.on) - Number(b.on) || Number(a.holds) - Number(b.holds));
 }
-// By names a little beside the middle of the first card, so that two ways that leave there do not lie on each other.
-const wayOf = (m: Model, a: Chat, b: Chat): Curve[] => kept(m, `heard ${a.id}|${b.id}`, () => (m.byName && a.parent !== b && b.parent !== a ? direct(m, a, b, [9 / NAMES, 0]) : talkCurves(m, a, b)));
-
 // A chat of another project, on its small card: whether the line to it is a way.
 export const farWay = (m: Model, f: Far) => {
   const h = m.heard?.chats.get(f.id);

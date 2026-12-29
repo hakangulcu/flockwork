@@ -81,7 +81,6 @@ function due(m: Model): boolean {
 // While the day goes on. A row that has no room any more goes at the next count; one comes back a minute later at the earliest. The
 // same with the counts on the cards.
 export function recountRows(m: Model): void {
-  if (m.byName) return;
   if (m.rowsOf === m.unfolded && !due(m)) return;
   m.recount = false;
   note(m);

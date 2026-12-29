@@ -5,7 +5,7 @@ import type { Bunch, Held } from '../hands/places';
 import type { OnMap } from '../../../heard';
 import type { Known, Shown } from './lettering';
 import type { MapAgent, MapChat, Team } from '../../../../shared/map-data';
-import type { Id, Message, Provider } from '../../../../shared/protocol';
+import type { Id, Message, Provider, Task } from '../../../../shared/protocol';
 
 export const MIN = 60_000;
 export type Half = 'up' | 'dn';
@@ -193,7 +193,6 @@ export interface Chat {
   X: number; // where it wants to be
   Y: number;
   vis: number;
-  read: { x: number; y: number } | null; // where it stands in the size of reading, for the view by names
   inside: number; // 0: more than half of it lies outside a window that cuts the map, so that it is only counted
   shut: Shut | null; // how its card is closed at the lower edge of the window
   begins: string[] | null; // by hand it goes on below that edge without its buttons: how its question begins
@@ -323,19 +322,10 @@ export interface Focus {
   talk: [Id, Id] | null; // the newest talk, if it has room too
   along?: [x0: number, y0: number, x1: number, y1: number] | null; // where those at work stand that came along, from the middle of the first one; null: nobody had room
 }
-// The view by names, beside what the map remembers for the size of reading.
-export const NAMES = 0.5; // px of the screen for one of the map there
-export interface NamesView {
-  key: string; // of what he arranged and who is there
-  box: [x0: number, y0: number, x1: number, y1: number]; // all of it
-  heads: Map<Id, Id>; // the chat below which name of a group begins: its group
-  over: boolean; // also so it is larger than the window
-  lettering: Known | null; // of its own: only the lines, and what they say when he points at one
-}
 export type Look = [k: number, tx: number, ty: number];
 export type Gaps = [left: number, right: number, top: number, foot: number]; // px of the window
 // All that says how the map is shown.
-export type Before = Pick<Model, 'auto' | 'chosen' | 'byName' | 'back' | 'k' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
+export type Before = Pick<Model, 'auto' | 'chosen' | 'all' | 'back' | 'k' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
 export interface Model {
   v: Values;
   measure(text: string, font: string): number;
@@ -375,6 +365,7 @@ export interface Model {
   offline: boolean; // the engine is gone: what stands here is what was
   first: Id | null; // where one looks when it opens: who asks him, then who failed, then where most goes on
   byId: Map<Id, Chat | Agent>;
+  tasks: ReadonlyMap<Id, Task>;
   /* the window */
   VW: number;
   side: number; // px of it at the right that the open side covers
@@ -388,13 +379,13 @@ export interface Model {
   chosen: boolean; // the app chose this view (a press on "12 chats above", a chat open at the side, an answer, the way from the names to one of them), and he did not drag or zoom since
   answered: Gaps | null; // he answered on a map that is cut, so it stands, until all of it can be read: what was empty beside it then (camera.ts)
   tried: { news: string; wait: number }; // who was there when it was last looked up whether all of a map that is cut can be read, and s until the next time; 0: nothing changed
-  byName: NamesView | null; // he pressed Fit on a map that is cut: he sees all of it, each card only as large as its name (names.ts)
-  turned: number; // on its clock, when it is through with going there or back
+  all: { over: boolean; lettering: Known | null } | null; // he pressed Fit on a map that is cut: he sees all of it, small, with the words of its pieces (pieces.ts). over: also so it is larger than the window. lettering: of its own, so that this leaves no trace near
   cut: boolean; // it cannot be read as a whole, so it keeps its letters and is cut at the edge
   short: boolean; // not cut, but in this view that the app chose not every card stands whole in what the side leaves free (edge.ts)
   tight: boolean; // height is what is missing
   focus: Focus | null; // who has to be in the window then
   near: number; // 0: from so far that only names can be read
+  steps: Map<string, { on: boolean; a: number }>; // from afar: what there is room for now, and how far that has come (pieces.ts)
   brings: Map<Id, Look | null>; // who asks while the map slides after a drop, until its card stands in the window: so long it has no buttons. With where it was drawn last
   aim: Look | null;
   back: { auto: boolean; look: Look } | null;
@@ -448,14 +439,14 @@ export interface Model {
   gone: Model['hits']; // the same of what belongs to a card outside the window
 }
 
-// Whose words show, and have their places (lettering.ts). By names no words stand there, he only points at the lines: the places in the
-// size of reading wait for him, and so do they while the map shows who heard something.
-export const viewOf = (m: Model): { lettering: Known | null } => m.byName ?? m.before ?? m;
+// Whose words show, and have their places (lettering.ts). While he sees all of a map that is too large, or who heard something, the places
+// from before wait for him.
+export const viewOf = (m: Model): { lettering: Known | null } => m.all ?? m.before ?? m;
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null, stands: null, fills: true,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, brings: new Map(), aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), steps: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, brings: new Map(), aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, foot: 0, footAt: '', rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
   };
 }

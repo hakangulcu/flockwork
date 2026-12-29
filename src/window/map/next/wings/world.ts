@@ -14,6 +14,7 @@ import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { gaps } from './camera';
+import { PIECE } from './pieces';
 import { clean, wrap } from './text';
 
 export interface Input {
@@ -191,6 +192,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   const accounts = new Map((app.accounts ?? []).map((a) => [a.id, a]));
   const known = new Map(app.chats.map((c) => [c.id, c]));
   const tasks = new Map(app.tasks.map((t) => [t.id, t]));
+  m.tasks = tasks;
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
   // Work of long ago is older. Who stands there already stays.
@@ -256,7 +258,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? step ?? '') : null;
       if (c.asks !== null) c.since = sinceOrSeen(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
-      if (asked && c.asks === null && !m.byName) stand(m);
+      if (asked && c.asks === null && !m.all) stand(m);
       c.works = !offline && atWork(now1);
       if (c.restarted !== null) {
         const since = Math.max(c.says.at(-1)?.at ?? 0, c.order?.at ?? 0, time(now1.words?.orderAt) ?? 0, time(now1.lastTurnAt) ?? 0);
@@ -334,7 +336,7 @@ function stand(m: Model): void {
 export function buttonsOn(m: Model, now: ReadonlyMap<Id, string>): void {
   for (const c of m.chats) {
     const of = now.get(c.id) ?? null;
-    if (c.askOf !== null && c.askOf !== of && c.asks === null && !m.byName) stand(m);
+    if (c.askOf !== null && c.askOf !== of && c.asks === null && !m.all) stand(m);
     if (of === null) c.askH = c.askF = c.askMore = 0;
     c.askOf = of;
   }
@@ -420,7 +422,7 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
+const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(PIECE) || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
@@ -428,7 +430,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 

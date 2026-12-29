@@ -8,11 +8,11 @@ import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
-import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
+import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
-import { hasDot, nameOf, wordOf, wordsHigh } from './names';
+import { awayOf, isAfar, rowsAt, stepOf, type Afar, type Piece, type Row, type Slice, type Stands } from './pieces';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
@@ -42,8 +42,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const both = (a: string, b: string) => (inHand(a, b) ? 1 : Math.min(lit(a), lit(b)));
   const isOn = (id: string) => id === m.hov || id === m.sel;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
-  const near = m.byName ? 0 : smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
+  const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
   m.near = near;
+  const away = awayOf(m); // 1: from so far that the pieces of work say how they go (pieces.ts)
+  const afar = away > 0.01 && m.chats.length ? rowsAt(m, [k, m.tx, m.ty], (...step) => stepOf(m, ...step)) : null;
+  // Where no lane leads to its words, the first card of a piece says whose they are.
+  const leaderOf = new Map(afar && !afar.lanes ? afar.rows.map(({ p }) => [p.first.id, p.name]) : []);
   m.hits = [];
   m.gone = [];
   let gone = false; // what is painted now belongs to a card outside: nobody presses it there, but the keyboard finds it
@@ -203,7 +207,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   // Without a head when nobody knows who spoke last.
   function arrow(way: readonly Curve[], colour: string, alpha: number, wide: number, head: boolean): void {
-    const w = Math.max(wide, 1.4 / k);
+    const w = Math.min(Math.max(wide, 1.4 / k), away > 0 ? 2.4 / k : Infinity);
     if (!head) {
       g.globalAlpha = alpha;
       g.strokeStyle = colour;
@@ -211,7 +215,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       return stroke(way);
     }
     const e = way.at(-1)!;
-    const { line, ux, uy, long, high } = headed(way, w, k);
+    const head1 = headed(way, w, k);
+    const far1 = Math.hypot(e[6] - way[0]![0], e[7] - way[0]![1]) * k;
+    const less = away > 0 ? Math.min(1, Math.min(10, far1 * 0.6) / (head1.long * k)) : 1; // from afar no head is longer than 10 px, nor than its line
+    const { line, ux, uy, long, high } = { ...head1, long: head1.long * less, high: head1.high * less };
     g.globalAlpha = alpha;
     g.strokeStyle = g.fillStyle = colour;
     g.lineWidth = w * k;
@@ -244,9 +251,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (led && isThere(led, line.way) < 0.5) return false;
     return isBeside(line, b, inWindow);
   }
-  const sees = m.byName ? Math.min : Math.max; // by names no words say who the other one is: both have to stand there
   function talkLine({ t, way, from, hot, lead }: TalkLine): void {
-    const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis) * sees(t.a.inside, t.b.inside);
+    const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis) * Math.max(t.a.inside, t.b.inside);
     if (t.now || hot || !lead) arrow(way, t.now && from ? vendor(from) : C.ink, alpha * (t.now || hot ? 1 : inkLead), thick(m, { t, hot }), !!from);
   }
   // Words on a line, whole or not at all: not at the edge of the window, nor under a band or behind the sentence, and not where both
@@ -333,6 +339,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     sign(f, L + 6.5, y + 22 * Z, 6.5, alpha * near);
     text(wrap(m, [`In ${f.project}`, m.heard?.words.get(f.id)?.short].filter(Boolean).join(' · '), small, 400, room - 20, 1)[0], L + 20, y + 26.5 * Z, small, 400, C.ink2, 'left', alpha * near);
     text(wrap(m, f.name, words, 500, room, 1)[0], L, y + 47 * Z, words, 500, C.ink1, 'left', alpha * near);
+    if (away > 0.01) sign(f, c.x - H + w / 2, y + f.h / 2, Math.min(6.5, f.h * k * 0.3) / k, alpha * away * 0.7);
     gone = c.inside < 0.5 || farOut(m, f);
     hit(id, c.x - H, y, w, f.h);
     gone = false;
@@ -530,8 +537,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     else hit(c.id, cx, cy, cx1 - cx, cy1 - cy);
     // The words of one that stepped back stay as strong as they are today in such a case: 4.5:1.
     const strong = m.heard && lit(c.id) < 1 ? (alpha * one(m, 'dim')) / one(m, 'dim-heard') : alpha;
-    if (m.byName) return named(c, strong);
-    if (near < 0.6) far(c, strong * (1 - near / 0.6));
+    // Of a small card first its name goes, then its sign comes; and another name comes when the old one is gone.
+    const has = away > 0 ? stepOf(m, 'names', 2 * H * k, 112, 120) : 1;
+    if (near < 0.6) far(c, strong * (1 - near / 0.6) * smooth(0.5, 1, has) * smooth(0, 0.5, Math.abs(away - 0.5)));
+    if (away > 0.01) signOn(c, Math.min(6.5, h * k * 0.3), strong * away * smooth(0.5, 0, has));
     const a = strong * smooth(0.4, 1, near);
     if (a < 0.02) return;
 
@@ -633,43 +642,20 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   // From far away: its name, and one word: that it asks, failed or has no room, else how many work for it.
   const farWord = (c: Chat): [string, string] => {
+    const heard = m.heard?.words.get(c.id);
+    if (heard) return [heard.short, heard.strong ? C.ink : C.ink2];
     const { k: is, text: says } = c.t.st;
     if (is === 'asks' || is === 'failed') return [(c.t.st.short ?? says).toLowerCase(), is === 'asks' ? C.waits : C.failed];
     if (is === 'limit') return [says[0]!.toLowerCase() + says.slice(1), C.ink1];
     return c.t.n.work ? [`${c.t.n.work} at work`, vendor(c)] : ['', ''];
   };
-  // How it stands, with the signs of the tabs and the list of chats: a triangle asks him, an octagon with a cross failed, a dot is at work.
-  // As large on the screen however far away he is, at the upper right corner of its card.
-  const [SIGN, INTO] = [5, 11]; // px of the screen: half of it, and how far inside the card its middle stands
-  const hasSign = (c: Chat): boolean => ['asks', 'failed', 'works'].includes(c.t.st.k);
-  function standing(c: Chat, alpha: number): void {
-    if (!hasSign(c)) return;
-    const { k: is } = c.t.st;
-    const high = c.h! * k;
-    const r = clamp(high / 2 - 1.5, 3, SIGN);
-    const [x, y] = [X(c.x + H) - INTO, Y(c.y) - high / 2 + Math.min(INTO, high / 2)];
-    if (is === 'works') return dot((x - m.tx) / k, (y - m.ty) / k, r * 0.8, C.ink, alpha);
-    const to = (all: readonly (readonly [number, number])[]) => all.forEach(([dx, dy], i) => (i ? g.lineTo(x + dx * r, y + dy * r) : g.moveTo(x + dx * r, y + dy * r)));
-    g.globalAlpha = alpha;
-    g.fillStyle = is === 'asks' ? C.waits : C.failed;
-    g.beginPath();
-    to(is === 'asks' ? [[0, -0.9], [1, 0.85], [-1, 0.85]] : [[-0.4, -1], [0.4, -1], [1, -0.4], [1, 0.4], [0.4, 1], [-0.4, 1], [-1, 0.4], [-1, -0.4]]);
-    g.closePath();
-    g.fill();
-    if (is === 'asks') return;
-    g.strokeStyle = C.card;
-    g.lineWidth = r * 0.3;
-    g.beginPath();
-    for (const d of [1, -1]) to([[-0.4, -0.4 * d], [0.4, 0.4 * d]]);
-    g.stroke();
-  }
-  const farRoom = (c: Chat): number => (2 * H - 24) * k - (hasSign(c) ? INTO + 6 : 0); // px of the screen for a name
+  const farRoom = (2 * H - 24) * k; // px of the screen for a name
   const farName = (c: Chat, p: number, n: boolean) => {
     const [f, f2, h] = [p / k, 12.5 / k, c.h!];
     const top = n ? f2 * 1.35 : 0;
     // In px of the screen, because the letters are as large as they are whatever the map is.
-    const room = Math.floor(farRoom(c));
-    const name = c.builds || (c.twin ? c.name : c.name.split(': ')[0]!);
+    const room = Math.floor(farRoom);
+    const name = c.builds || (away > 0.5 && c.now.taskId ? (leaderOf.get(c.id) ?? c.role) : c.twin ? c.name : c.name.split(': ')[0]!);
     const most = Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22)));
     let lines = name.split(' ').every((w) => widthAt(m, w, p, 600) <= room) ? wrapAt(m, name, p, 600, room, most) : [];
     const whole = lines.length > 0 && !lines.at(-1)!.endsWith('…');
@@ -684,8 +670,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const NAMED = 44; // px: with less room than this only the beginning of a word would stand there
   let farSize = 0; // one size for all of them, so that no name is louder than another
   function far(c: Chat, alpha: number): void {
-    standing(c, alpha);
-    if (farRoom(c) < NAMED) return;
+    if (farRoom < NAMED || alpha < 0.02) return;
     farSize ||= [16, 14.5, 13].find((p) => m.chats.every((q) => q.h === undefined || farName(q, p, !!farWord(q)[0]).fits)) ?? 12;
     const [word, colour] = farWord(c);
     const n = !!word && farName(c, farSize, true).high <= c.h!;
@@ -704,78 +689,164 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillText(wrapAt(m, word, 12.5, 600, Math.floor((2 * H - 24) * k), 1)[0]!, X(x), Y(y + high - f2 * 0.3));
   }
 
-  // In the view by names (names.ts): its name, whole, and one word.
-  function named(c: Chat, alpha: number): void {
-    const z = k / NAMES;
-    const [lines, word, high] = [nameOf(m, c), wordOf(c), wordsHigh(m, c) * z];
-    const [x, y] = [X(c.x - H) + 12 * z, Y(c.y) - high / 2];
-    if (loose && !stands(m, y, y + high - 3 * z)) return;
+  /* ---------- from afar: how each piece of work goes (pieces.ts) ---------- */
+
+  const INK: Record<Stands, string> = { asks: C.waits, failed: C.failed, works: C.ink, still: C.ink, over: C.ink2, rests: C.ink2 };
+  // The signs of the tabs and the list of chats. x, y, r: px of the window.
+  function shape(is: Stands, x: number, y: number, r: number, alpha: number): void {
+    const way = (all: readonly (readonly [number, number])[]) => all.forEach(([dx, dy], i) => (i ? g.lineTo(x + dx * r, y + dy * r) : g.moveTo(x + dx * r, y + dy * r)));
     g.globalAlpha = alpha;
-    g.textAlign = 'left';
-    g.fillStyle = C.ink;
-    g.font = font(13 * z, 600);
-    lines.forEach((s, i) => g.fillText(s, px(x), px(y + (13 + i * 17) * z)));
-    if (hasDot(c)) dot(c.x + H - 12 / NAMES, (y + 8.5 * z - m.ty) / k, 3 * z, C.ink, alpha);
-    const said = m.heard?.words.get(c.id);
-    if (said) {
-      const [wx, wy] = [px(x), px(y + (lines.length * 17 + 12) * z)];
-      const size = Math.max(12, 12 * z);
-      const long = (s: string, of = said.strong ? 600 : 400) => widthAt(m, s, size, of);
-      const waits = word && word[1] !== 'vendor' ? word[0] : '';
-      // Both words beside each other: where that is too long, the time goes.
-      const [GAP, room] = [10, 2 * H * k - 24 * z];
-      const says = waits && long(said.text) + GAP + long(waits, 600) > room ? said.short : said.text;
-      g.fillStyle = said.strong ? C.ink : C.ink2;
-      g.font = font(size, said.strong ? 600 : 400);
-      g.fillText(says, wx, wy);
-      g.font = font(size, 600);
-      if (word && word[1] !== 'vendor') {
-        g.fillStyle = C[word[1]];
-        g.fillText(word[0], wx + long(says) + GAP, wy);
-      }
-      return;
+    g.fillStyle = g.strokeStyle = INK[is];
+    g.lineJoin = 'round';
+    g.beginPath();
+    if (is === 'asks') {
+      way([[0, -1], [1.08, 0.86], [-1.08, 0.86]]);
+      g.closePath();
+      return g.fill();
     }
-    if (!word) return;
-    g.fillStyle = word[1] === 'vendor' ? vendor(c) : C[word[1]];
-    g.font = font(Math.max(12, 12 * z), 600);
-    g.fillText(word[0], px(x), px(y + (lines.length * 17 + 12) * z));
+    if (is === 'works') {
+      g.arc(x, y, r * 0.72, 0, 7);
+      return g.fill();
+    }
+    g.lineWidth = r * (is === 'failed' ? 0.44 : is === 'over' ? 0.36 : 0.3);
+    if (is === 'failed') for (const d of [1, -1]) way([[-0.72, -0.72 * d], [0.72, 0.72 * d]]);
+    else if (is === 'over') way([[-0.85, 0.08], [-0.22, 0.7], [0.95, -0.72]]);
+    else g.arc(x, y, r * 0.66, 0, 7);
+    g.stroke();
   }
-  // And the names of the groups, each above the first card of it.
-  function headings(): void {
-    const z = k / NAMES;
-    for (const b of m.bunches) {
-      const id = BUNCH + b.id;
-      const held = m.held && m.held.id !== id && m.held.into === b.id;
-      if (held) {
-        const f = m.held!.own?.id === b.id ? m.held!.own!.ground : { x: b.frame.x - 10, y: b.frame.y, w: b.frame.w + 20, h: b.frame.h + 10 };
-        box(f.x, f.y, f.w, f.h, one(m, 'card-r'));
-        g.globalAlpha = 1;
-        g.strokeStyle = C.edge;
-        g.lineWidth = 1;
-        g.stroke();
+  // How a chat stands, on its small card: at work the sign of its model, finished a tick, one that waits for another two bars.
+  function signOn(c: Chat, r: number, alpha: number): void {
+    if (alpha < 0.02) return;
+    const { k: is, text: says } = c.t.st;
+    const [x, y] = [X(c.x), Y(c.y)];
+    if (is === 'works') return sign(c, c.x, c.y, r / k, alpha);
+    if (is !== 'rests') return shape(is === 'asks' || is === 'failed' ? is : 'still', x, y, r, alpha);
+    if (says.startsWith('Finished')) return shape('over', x, y, r * 0.86, alpha * 0.6);
+    if (!says.startsWith('Waits')) return;
+    g.globalAlpha = alpha * 0.6;
+    g.fillStyle = C.ink2;
+    for (const d of [-1, 1]) g.fillRect(x + d * r * 0.42 - r * 0.17, y - r * 0.62, r * 0.34, r * 1.24);
+  }
+  // Around a lane, with round corners.
+  function around(lane: readonly Slice[]): void {
+    const pts: [number, number][] = [];
+    const same = (a: number, b: number) => Math.abs(a - b) < 0.5;
+    const put = (x: number, y: number) => {
+      const [a, b] = [pts.at(-2), pts.at(-1)];
+      if (b && same(b[0], x) && same(b[1], y)) return;
+      if (a && b && ((same(a[0], b[0]) && same(b[0], x)) || (same(a[1], b[1]) && same(b[1], y)))) pts.pop();
+      pts.push([x, y]);
+    };
+    for (const s of lane) (put(s.x0, s.y0), put(s.x1, s.y0));
+    for (const s of [...lane].reverse()) (put(s.x1, s.y1), put(s.x0, s.y1));
+    const n = pts.length;
+    const mid = (i: number): [number, number] => [(pts[i % n]![0] + pts[(i + 1) % n]![0]) / 2, (pts[i % n]![1] + pts[(i + 1) % n]![1]) / 2];
+    g.beginPath();
+    g.moveTo(...mid(0));
+    for (let i = 1; i <= n; i++) {
+      const [[x, y], [ax, ay], [bx, by]] = [pts[i % n]!, mid(i - 1), mid(i)];
+      g.arcTo(x, y, bx, by, Math.min(10, Math.hypot(ax - x, ay - y), Math.hypot(bx - x, by - y)));
+    }
+    g.closePath();
+  }
+  function lane({ p, lane: l }: Row): void {
+    const hot = p.id === m.hov;
+    around(l);
+    g.globalAlpha = away * 0.45;
+    g.fillStyle = C.card;
+    g.fill();
+    if (p.is === 'asks') {
+      g.globalAlpha = away;
+      g.fillStyle = C['waits-tint'];
+      g.fill();
+    }
+    const says = p.is === 'asks' || p.is === 'failed';
+    g.strokeStyle = p.is === 'asks' ? C['waits-edge'] : p.is === 'failed' ? C.failed : hot ? C.ink2 : C.edge;
+    g.lineWidth = hot && says ? 2.4 : p.is === 'asks' ? 1.4 : 1;
+    g.globalAlpha = away * (hot || p.is === 'asks' ? 1 : says ? 0.6 : 0.62);
+    g.stroke();
+  }
+  // Where the words lie over the small map, it ends below them.
+  function cover({ over: all, rows }: Afar): void {
+    for (const s of [...(all ? [all] : []), ...rows.filter((r) => r.plate).map((r) => r.lane[0]!)]) {
+      g.save();
+      g.beginPath();
+      g.rect(s.x0 - 1, s.y0 - 1, s.x1 - s.x0 + 2, s.y1 - s.y0 + 2);
+      g.clip();
+      g.globalAlpha = away;
+      g.fillStyle = C.ground;
+      g.fillRect(s.x0 - 1, s.y0 - 1, s.x1 - s.x0 + 2, s.y1 - s.y0 + 2);
+      for (const r of rows) lane(r);
+      g.restore();
+    }
+  }
+  function pieces({ rows, lanes, quiet, more: rest }: Afar): void {
+    const presses = isAfar(m);
+    const press = (id: string, x0: number, y0: number, x1: number, y1: number) => m.hits.push([id, (x0 - m.tx) / k, (y0 - m.ty) / k, (x1 - x0) / k, (y1 - y0) / k]);
+    const cards = (p: Piece) => p.chats.forEach((c) => m.hits.push([p.id, c.x - H, c.y - c.h! / 2, 2 * H, c.h!]));
+    if (presses) quiet.forEach(cards);
+    // Says how wide it is; what has no room for its first letters goes whole.
+    const say = (s: string, x: number, y: number, size: number, weight: number, colour: string, alpha: number, end: number, least = 120): number => {
+      const room = Math.floor(end - x);
+      if (!s || alpha < 0.02 || room < Math.min(least, widthAt(m, s, size, weight))) return 0;
+      const l = wrapAt(m, s, size, weight, room, 1)[0]!;
+      g.globalAlpha = alpha;
+      g.font = font(size, weight);
+      g.fillStyle = colour;
+      g.textAlign = 'left';
+      g.fillText(l, px(x), px(y));
+      return widthAt(m, l, size, weight);
+    };
+    if (rest) say(rest.text, rest.x, rest.y, 13, 400, C.ink3, away, Infinity);
+    for (const { p, lane: l, plate, x, right, big, state, more, second, third, y0, y1 } of rows) {
+      if (presses) {
+        const s = l.at(-1)!;
+        press(p.id, s.x0, s.y0, s.x1, s.y1); // first its words: there the keyboard finds it
+        for (const q of l.slice(0, -1)) press(p.id, q.x0, q.y0, q.x1, q.y1);
+        cards(p);
       }
-      if (m.naming?.id === b.id) continue;
-      for (const c of b.chats) {
-        if (m.byName!.heads.get(c.id) !== b.id || c.inside < 0.5) continue;
-        const [x, y] = [X(c.x - H), Y(c.y - c.h! / 2) - 6 * z];
-        if (loose && !stands(m, y - 13 * z, y)) continue;
-        // How many it is says where the group ends: with who asks him where that has room, and rather than the end of a long name.
-        const [size, few, room] = [13 * z, Math.max(12, 12 * z), 2 * H * k];
-        const all = howMany(m, b);
-        const own = widthAt(m, b.name, size, 600) + 12;
-        const count = own + widthAt(m, all, few) <= room ? all : isPair(b.id) ? '' : all.split(',')[0]!;
-        const s = wrapAt(m, b.name, size, 600, room - (count ? 12 + widthAt(m, count, few) : 0), 1)[0]!;
-        const long = widthAt(m, s, size, 600);
-        g.globalAlpha = c.vis * lit(c.id);
-        g.textAlign = 'left';
-        g.fillStyle = id === m.hov ? C.ink : C.ink2;
-        g.font = font(size, 600);
-        g.fillText(s, px(x), px(y));
-        g.fillStyle = C.ink2;
-        g.font = font(few);
-        if (count) g.fillText(count, px(x + long + 12), px(y));
-        hit(id, c.x - H, c.y - c.h! / 2 - 26 / k, Math.max(count ? long + 12 + widthAt(m, count, few) : long, 40) / k, 26 / k);
+      if (!lanes && p.id === m.hov)
+        for (const c of p.chats) {
+          box(c.x - H, c.y - c.h! / 2, 2 * H, c.h!, one(m, 'card-r'));
+          g.globalAlpha = away;
+          g.strokeStyle = C.ink2;
+          g.lineWidth = 1.4;
+          g.stroke();
+        }
+      // All its lines stand in the middle of its height; where there is room for one more the others make way.
+      const [has2, has3] = plate ? [true, false] : p.farFirst ? [!!(p.far || p.bad), !!p.last] : [!!p.last, !!(p.far || p.bad)];
+      let y = (y0 + y1) / 2 - (big + (has2 ? second * 22 : 0) + (has3 ? third * 21 : 0)) / 2 + big * 0.86;
+      shape(p.is, x + 6.5, y - big * 0.35, 6.5, away);
+      const from = x + 22;
+      say(p.name, from, y, big, 600, C.ink, away, plate ? right : state - 18, plate ? 30 : 60);
+      if (plate) {
+        say(p.state, from, y + 21, 14, 600, INK[p.is], away, right, 30);
+        continue;
       }
+      say(p.state, state, y, 14, 600, INK[p.is], away, right + 2);
+      const far = (x0: number, at: number, size: number, colour: string, alpha: number) => {
+        const w = say(p.bad, x0, at, size, 500, C.failed, alpha, right);
+        const dot1 = w && p.far ? say(' · ', x0 + w, at, size, 400, colour, alpha, right) : 0;
+        say(p.far, x0 + w + dot1, at, size, 400, colour, alpha, right);
+      };
+      const last = (x0: number, at: number, alpha: number) => {
+        const w = say(p.at, x0, at, 13, 400, C.ink3, alpha, right);
+        say(p.last, x0 + (w && w + 10), at, 14, 400, p.farFirst ? C.ink2 : C.ink1, alpha, right);
+      };
+      // Where only one line has room the second one stands behind the state, and the third one there where only two have.
+      const [one1, two] = [away * smooth(0.5, 0, second), away * smooth(0.5, 1, second)];
+      const long = widthAt(m, p.far, 13) + (p.bad ? widthAt(m, `${p.bad} · `, 13, 500) : 0);
+      if (p.farFirst) far(more, y, 14, C.ink2, one1);
+      else {
+        last(more, y, one1);
+        if (right - more >= long) far(more, y, 13, C.ink3, two * smooth(0.5, 0, third));
+      }
+      y += 22;
+      if (p.farFirst) far(from, y, 14, C.ink2, two);
+      else last(from, y, two);
+      if (has2) y += 21;
+      if (p.farFirst) last(from, y, away * smooth(0.5, 1, third));
+      else far(from, y, 13, C.ink3, away * smooth(0.5, 1, third));
     }
   }
 
@@ -1182,7 +1253,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // What he can not read he can not press; the line itself he can.
   const reads = ({ id, after }: Shown['block']): boolean => near >= 0.5 && there.has(id) && (!after || there.has(after));
   const read = new Set(said.filter(({ block }) => reads(block)).map(({ block }) => block.of));
-  const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5 || (leds.has(t.key) && isThere(leds.get(t.key)!, leadCurves(m, leds.get(t.key)!)) < 0.5)).map(({ t }) => t.key));
+  const lost = new Set(letters.lines.filter(({ t }) => Math.max(t.a.inside, t.b.inside) < 0.5 || (leds.has(t.key) && isThere(leds.get(t.key)!, leadCurves(m, leds.get(t.key)!)) < 0.5)).map(({ t }) => t.key));
   const orderAt = new Map<string, readonly [number, number]>();
   for (const [id, { c, own }] of letters.orders) {
     const spot = c.inside >= 0.5 && isThere(c, leadCurves(m, c)) >= 0.5 ? seenOn(own, inWindow) : null;
@@ -1193,26 +1264,27 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
     const chats = of(m.chats, (c) => [c.id]);
+    if (!hand && afar) afar.rows.forEach(lane);
     if (!hand) leads(); // a line never runs over a card, also not one between two that he holds
-    if (!m.byName) for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
+    for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
     if (!hand) for (const l of letters.lines) if (!m.heard || !isOnWay(m, l.t.key)) talkLine(l);
     if (!hand && m.heard) heardWays();
     if (!hand) for (const h of [...letters.rooms.filter(([id]) => read.has(id)), ...letters.hits, ...letters.levels.filter(([id]) => !read.has(id))]) (lost.has(h[0]) ? m.gone : m.hits).push(h);
     for (const w of of(said, ({ block }) => block.who.map((c) => c.id))) letter(w);
-    if (!m.byName) for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
-    if (!hand && !m.byName) trips();
-    if (!m.byName) names(of(m.bunches, (b) => [BUNCH + b.id]));
-    else if (!hand) headings();
+    for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
+    if (!hand) trips();
+    names(of(m.bunches, (b) => [BUNCH + b.id]));
     for (const c of chats) {
       gone = c.inside < 0.5;
       card(c);
     }
-    if (!m.byName) for (const c of chats) {
+    for (const c of chats) {
       gone = c.inside < 0.5;
       cameOut(c);
       wings(c);
     }
     gone = false;
+    if (!hand && afar) (cover(afar), pieces(afar));
     if (!hand && (m.chats.length || m.older.length)) him();
   };
   layer(false);
