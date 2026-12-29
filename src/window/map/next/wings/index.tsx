@@ -59,6 +59,7 @@ export interface WingsProps {
   onMessages?(): void; // all talks
   onMenu?(what: Thing, at: { x: number; y: number }, from: HTMLElement | null): void; // a right click, or the menu key: from is what had the focus
   keeps?: ReadonlySet<Id>; // chats that stand on the map however old they are
+  signs?: ReadonlyMap<Id, 'open' | 'failed'>; // the tasks that are not over although their chats finished
   saw?: ReadonlySet<Id>; // what failed and he has seen
   arranged?: Arranged; // where he put chats, and his groups
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
@@ -158,7 +159,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, saw, arranged, onDrop, onGroup, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -364,7 +365,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged, saw }, now);
+    sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged, signs, saw }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
@@ -372,7 +373,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.VW && (!were !== !m.chats.length || (m.auto && opens(m)))) settle(m);
     drawAgain();
     wake();
-  }, [here, offline, keeps, heard?.keeps, arranged, saw, wake]);
+  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, wake]);
   useLayoutEffect(take, [take]);
   // It opens anew only when something would stand elsewhere then: else zoom and place stay too.
   const anew = () => {

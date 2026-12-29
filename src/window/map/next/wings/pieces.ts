@@ -93,6 +93,14 @@ export function sentenceOf(m: Model, c: Chat): { s: string; is: Stands } {
   return { s: [later, asked && (later ? `Ended with a question: ${asked}` : asked)].filter(Boolean).join(' '), is: asked ? 'ended' : 'rests' };
 }
 
+// Who leads a task that is not over although all of it rests, and the sign of that task: a tick would say that nothing is left to do.
+export function heldOf(m: Model, all = piecesOf(m)): Map<Chat, 'open' | 'failed'> {
+  return new Map(all.flatMap(({ first, chats }) => {
+    const is = m.signs.get(first.now.taskId ?? '');
+    return is && chats.every((c) => c.t.st.k === 'rests' && !question(m, c)) ? [[first, is] as const] : [];
+  }));
+}
+
 function pieceOf(m: Model, chats: Chat[]): Piece {
   const H = half(m);
   const [first] = chats as [Chat];

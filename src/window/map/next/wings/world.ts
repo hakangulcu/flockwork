@@ -29,6 +29,7 @@ export interface Input {
   keeps?: ReadonlySet<Id>; // chats that never become older ones
   guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
+  signs?: ReadonlyMap<Id, 'open' | 'failed'>; // the tasks that are not over although their chats finished (Model.signs)
   saw?: ReadonlySet<Id>; // what failed and he has seen (Model.saw)
 }
 
@@ -205,7 +206,7 @@ export function sameHere(was: Input, now: Input): boolean {
 const asksAtEnd = (c: MapChat | undefined): boolean => !!c && !!endedAsking(c as Protocol);
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, saw }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, signs, saw }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -217,6 +218,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const known = new Map(app.chats.map((c) => [c.id, c]));
   const tasks = new Map(app.tasks.map((t) => [t.id, t]));
   m.tasks = tasks;
+  m.signs = signs ?? new Map();
   m.saw = saw ?? new Set();
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 

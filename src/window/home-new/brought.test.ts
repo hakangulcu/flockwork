@@ -23,10 +23,10 @@ import { forgets, openedAs, putAway, type Away } from './noticed';
 import { looksOnHome, pageOf } from './looks';
 import { placesOf, type EndedRow, type Places } from './places';
 import { listOf } from '../calm/list/pieces';
-import { toldOn, type OnCard } from '../map/next/hands';
+import { signsOf, toldOn, type OnCard } from '../map/next/hands';
 import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
-import { sentenceOf } from '../map/next/wings/pieces';
+import { heldOf, sentenceOf } from '../map/next/wings/pieces';
 import { stateOf, sync, topOf } from '../map/next/wings/world';
 import { looksIn } from '../side/thing';
 import { newLooks } from '../told';
@@ -823,9 +823,9 @@ describe('what nobody told him about a pushed branch', () => {
   });
 });
 
-const mapOf = (s: ClientState, model: Model) => {
+const mapOf = (s: ClientState, model: Model, merges: Parameters<typeof signsOf>[1] = new Map()) => {
   const map = newModel(valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!), (text) => text.length * 7, NOW);
-  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
+  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', signs: signsOf(model, merges), saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
   sized(map, 1440, 900);
   layout(map);
   for (const c of map.chats) c.vis = 1;
@@ -890,6 +890,11 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     // The tab of a project is red only for what is red there, and says the same.
     const tab = taskWords(model, model.chats.filter((x) => x.taskId === task.id), 0, verdictsOf(model, merges));
     expect([tab.sign === 'problem', tab.sign === 'problem' ? tab.short.toLowerCase() : '']).toEqual([sign === 'failed', sign === 'failed' ? `finished, ${words.toLowerCase()}` : '']);
+    // On the map from afar the card of who leads it has that sign in the place of the tick. One that is used up has its own on its card.
+    const map = mapOf(now, model, merges);
+    const its = map.chats.filter((x) => x.now.taskId === task.id);
+    if (its.every((x) => stateOf(map, x).text.startsWith('Finished'))) expect(heldOf(map).get(its[0]!) ?? 'done').toBe(sign);
+    else expect([words, heldOf(map).size]).toEqual([expect.stringMatching(/^Used up/), 0]);
   });
 
   it('the red cross of a failed check stands on the row that names it, not on that of another chat of the task that finished well', () => {

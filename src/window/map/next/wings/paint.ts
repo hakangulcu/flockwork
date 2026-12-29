@@ -12,7 +12,7 @@ import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix
 import { agentCurve, at, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
-import { piecesOf, question, sentenceOf, type Stands } from './pieces';
+import { heldOf, piecesOf, question, sentenceOf, type Stands } from './pieces';
 import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
@@ -23,6 +23,7 @@ import { atWorkIn, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, w
 import { NOT_HEARD } from '../../../told';
 import { calls, doing, lasted, latest, overWords, questionState, plural, short, since, TOLD, when, why } from './world';
 
+const HELD = { done: 'over', open: 'still', failed: 'failed' } as const; // the signs of a task that rests (Model.signs)
 const ORDERS = 0.44; // how small the map still shows what he ordered: that goes first
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -56,6 +57,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   m.orders = toward(m.orders, near >= 0.5 || k >= ORDERS);
   const far = 1 - smooth(0.3, 0.62, near); // 1: then the same cards say less, in letters that keep their size
   const pieces = far > 0.01 ? piecesOf(m) : [];
+  const held = heldOf(m, pieces);
   const titles = new Map(pieces.map((p) => [p.first.id, p.name])); // the first card of a piece has its name, those it leads their role
   m.hits = [];
   m.gone = [];
@@ -924,17 +926,17 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (at) return light(x, y, vendor(c), alpha);
     if (st.k === 'limit' || st.k === 'silent') return shape('still', x, y, 6, alpha);
     if (st.k !== 'rests' || m.offline) return;
-    if (st.text.startsWith('Finished')) return shape('over', x, y, 5, alpha);
+    if (st.text.startsWith('Finished')) return shape(HELD[held.get(c) ?? 'done'], x, y, held.get(c) === 'open' ? 6 : 5, alpha, true); // the circle is drawn smaller than it is told
     if (!st.text.startsWith('Waits')) return shape('rests', x, y, 5, alpha);
     g.globalAlpha = alpha;
     g.fillStyle = C.ink3;
     for (const d of [-1, 1]) g.fillRect(x + d * 2.4 - 1, y - 3.5, 2, 7);
   }
-  // x, y, r: px of the window. bar: at the end of the line of a job that ended without a report, never the tick.
-  function shape(is: Exclude<Stands, 'works' | 'ended'> | 'bar', x: number, y: number, r: number, alpha: number): void {
+  // x, y, r: px of the window. quiet: in the grey of the tick, whichever it is. bar: at the end of the line of a job that ended without a report, never the tick.
+  function shape(is: Exclude<Stands, 'works' | 'ended'> | 'bar', x: number, y: number, r: number, alpha: number, quiet = false): void {
     const way = (all: readonly (readonly [number, number])[]) => all.forEach(([dx, dy], i) => (i ? g.lineTo(x + dx * r, y + dy * r) : g.moveTo(x + dx * r, y + dy * r)));
     g.globalAlpha = alpha;
-    g.fillStyle = g.strokeStyle = is === 'asks' ? C.waits : is === 'failed' ? C.failed : is === 'still' ? C.ink : is === 'bar' ? C.ink2 : near > 0.5 ? C.ink2 : C.ink3;
+    g.fillStyle = g.strokeStyle = quiet ? (near > 0.5 ? C.ink2 : C.ink3) : is === 'asks' ? C.waits : is === 'failed' ? C.failed : is === 'still' ? C.ink : is === 'bar' ? C.ink2 : near > 0.5 ? C.ink2 : C.ink3;
     g.lineJoin = 'round';
     g.beginPath();
     if (is === 'asks') {

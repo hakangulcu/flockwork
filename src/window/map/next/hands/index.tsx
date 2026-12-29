@@ -6,9 +6,10 @@ import type { BranchLook, Id, Task } from '../../../../shared/protocol';
 import { chatSays } from '../../../../shared/says';
 import type { Run } from '../../../components/chat';
 import { countOf, seenFailures } from '../../../counts';
+import { foundIn, signOf } from '../../../home-new/brought';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
-import { mergeAsks, readyTasks, type Merges } from '../../../home';
+import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
 import { looksIn, type Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
@@ -21,6 +22,7 @@ import { Wings, type WingsHandle, type WingsProps } from '../wings';
 import type { Told } from '../wings/model';
 import { Loose } from './Loose';
 import { Offer, offersBy, type Offers } from './Offer';
+import type { Model } from '../../../model';
 import { LooksWait } from '../../../components/Trust';
 import { looksAsk, taskAsk, type TrustAsk } from '../../../trust';
 import { Ready } from './Ready';
@@ -81,6 +83,16 @@ export function toldOn(x: OnCard, looks: readonly BranchLook[], id: Id): Told | 
   return { look: look.id, text: wordsIn(loudIn(look)[0]!) };
 }
 
+// The tasks that are not over although their chats finished, with the sign that they have in the list at the left (calm/list/pieces.ts).
+export const signsOf = (model: Model, merges: Merges): Map<Id, 'open' | 'failed'> => {
+  const verdicts = verdictsOf(model, merges);
+  return new Map(model.app.tasks.flatMap((t) => {
+    const verdict = t.status === 'open' && !pairOf(model, t) ? verdicts.get(t.id) : undefined;
+    const is = verdict?.sign === 'cross' ? 'failed' : foundIn(t) ? 'open' : verdict ? signOf(verdict) : 'done';
+    return is === 'done' ? [] : [[t.id, is] as const];
+  }));
+};
+
 export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
   const { model } = acts;
   const wings = useRef<WingsHandle>(null);
@@ -102,6 +114,8 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
     return c ? [[c.id, r.taskId]] : [];
   });
   const ready = useMemo(() => new Map(now), [JSON.stringify(now)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const held = [...signsOf(model, merges)];
+  const signs = useMemo(() => new Map(held), [held.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const { arranged } = hands.props;
   const known = [...seenFailures(model)];
   const saw = useMemo(() => new Set(known), [known.join()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -137,7 +151,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} saw={saw} more={more} under={under} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} signs={signs} saw={saw} more={more} under={under} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );
