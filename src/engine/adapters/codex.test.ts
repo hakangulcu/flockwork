@@ -113,8 +113,9 @@ describe('codex adapter', () => {
       { type: 'partial', kind: 'assistant_text', text: 'All done' },
     ]);
     expect(end).toEqual({ type: 'turn_end', resultText: 'All done', usage: { inputTokens: 400, outputTokens: 50, cacheReadTokens: 600, costUsd: null, contextTokens: 1050, contextWindow: 272_000 } });
-    expect(rec.events.find((e) => e.type === 'limits')).toEqual({ type: 'limits', fiveHour: { usedPct: 40, resetsAt: '2027-01-15T08:00:00.000Z' }, weekly: { usedPct: 12, resetsAt: '2027-01-21T02:53:20.000Z' } });
-    expect(rec.events.at(-1)).toEqual({ type: 'state', state: 'idle' });
+    // Its limits are asked beside the turn: their answer can come after its end.
+    expect(await rec.waitFor((e) => e.type === 'limits')).toEqual({ type: 'limits', fiveHour: { usedPct: 40, resetsAt: '2027-01-15T08:00:00.000Z' }, weekly: { usedPct: 12, resetsAt: '2027-01-21T02:53:20.000Z' } });
+    expect(rec.events.filter((e) => e.type !== 'limits').at(-1)).toEqual({ type: 'state', state: 'idle' });
   });
 
   it("always says who answers its requests, and lets Codex's own reviewer do it only for a coder in auto", async () => {

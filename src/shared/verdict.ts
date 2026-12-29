@@ -64,6 +64,8 @@ export interface Verdict {
   button: VerdictButton | null; // the one next step
   adds: string[]; // all that he may want to look at before he merges, the heaviest first; the words end with the first one
 }
+// Its words name the agents that failed: the row that shows them does not say it again. In `adds` alone nobody reads it there.
+export const namesAgents = (v: Pick<Verdict, 'words' | 'adds'> | null): boolean => !!v && /^\d+ agents? failed$/.test(v.adds[0] ?? '') && v.words.endsWith(v.adds[0]!);
 export interface VerdictButton {
   is: 'answer' | 'restart' | 'open' | 'finish' | 'finish again' | 'cancel' | 'move' | 'resolve' | 'commit' | 'pull' | 'check' | 'send back' | 'give' | 'github' | 'open pull' | 'merge' | 'push';
   label: string;

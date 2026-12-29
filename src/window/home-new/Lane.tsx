@@ -19,7 +19,7 @@ import { ownWords, useDraft } from '../state/drafts';
 import { openTerminal } from '../state/opened';
 import { inOneLine, type Answer, type Asking, type Offer, type Piece, type Waiting } from './brought';
 import type { PieceRow } from './places';
-import { ageOf, atClock, Far, Heard, howFar, joined, type Does } from './rows';
+import { ageOf, atClock, Far, hasFar, Heard, howFar, joined, type Does } from './rows';
 
 export interface LaneProps {
   p: Piece;
@@ -40,7 +40,7 @@ export function LaneRow({ p, w, row, over, said, height, restarting, starting, l
   const state = w.is === 'failed' ? atClock('Failed', w.at, does.now) : w.is === 'silent' ? 'Silent' : cut ? atClock('Cut off', w.at, does.now) : [w.offer ? 'Suggested' : 'Asks you', age].filter(Boolean).join(', ');
   const open = () => does.open(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id });
   const more = row && <Heard looks={row.looks} does={does} />;
-  const far = row && (row.found > 0 || p.verdict || p.far.agents) ? <Far p={p} found={row.found} does={does} short /> : null;
+  const far = row && hasFar({ p, found: row.found }) ? <Far p={p} found={row.found} does={does} short /> : null;
   const base = { height, item: `lane:${w.key}`, name: p.name, project: p.project.name, onProject: () => does.map(p.project.id), lane: true, lit, onOpen: open };
   if (over) {
     const now = !row ? '' : p.is === 'works' ? [p.by, p.says].filter(Boolean).join(': ') : said?.is === 'restart' && p.is === 'rests' ? 'It is open again. Write to it to go on.' : p.is === 'rests' && p.out && !p.failed ? p.out.text : '';
@@ -146,7 +146,7 @@ function Ask({ p, w, restarting, does }: { p: Piece; w: Asking; restarting: bool
           <RequestButton requestKey={key} onPress={() => does.answer(w, SAID[says.no] ?? `You answered: ${says.no}`, { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
             {all || says.no !== 'Deny' ? says.no : 'Do not allow'}
           </RequestButton>
-          {p.far.more.length > 0 && <span className="hn-end">{joined(howFar(p))}</span>}
+          {howFar(p, 'rest').length > 0 && <span className="hn-end">{joined(howFar(p, 'rest'))}</span>}
         </div>
       </div>
     );

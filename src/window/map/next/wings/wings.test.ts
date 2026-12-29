@@ -24,7 +24,7 @@ import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wo
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
-import { afarReader, isAfar, piecesOf, rowsAt, stepOf, telling } from './pieces';
+import { afarReader, isAfar, piecesOf, rowsAt, stepOf, telling, type Piece } from './pieces';
 import { questionIn, toggle } from './questions';
 import { COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
@@ -409,7 +409,7 @@ const more = (n: number): Day => {
 };
 const later = (m: Model, day: Day, s: number) => {
   sync(m, { app: day.app, transcripts: {}, project: 'shop' }, NOW + s * 1000);
-  rest(m);
+  rest(m, true);
   const c = m.byId.get('a') as Chat;
   return c.listOn ? c.list.map((o) => o.id) : [];
 };
@@ -709,7 +709,8 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   };
   again('starting');
   expect(again('idle')).toEqual([`Restarted ${clock(NOW + 1000)}`, true]);
-  expect(again('idle', { lastTurnAt: new Date(NOW + 2000).toISOString() })).toEqual([`Finished ${clock(NOW + 2000)}`, false]);
+  const then = new Date(NOW + 2000).toISOString();
+  expect(again('idle', { lastTurnAt: then, words: { seq: 1, said: { text: 'It is in the file.', at: then }, answeredAt: then } })).toEqual([`Finished ${clock(NOW + 2000)}`, false]);
 });
 
 it('says of a chat on a new order what it does now, and its answer to the order before only as the last one; its card keeps its height', () => {
@@ -836,10 +837,15 @@ it('cuts a name of one long word where its card ends', () => {
 
 /* ---------- the side beside it ---------- */
 
-function rest(m: Model): void {
+// long: also when nothing moves any more, for what comes back after a time.
+function rest(m: Model, long = false): void {
   m.alive = true;
   m.dt = 1 / 30;
-  for (let i = 0; i < 400; i++) (layout(m), look(m));
+  // As the app draws (index.tsx): no more once nothing moves.
+  for (let i = 0; i < 400; i++) {
+    layout(m);
+    if (!look(m) && !m.moving && m.still >= 11 && !long) return;
+  }
 }
 const view = (m: Model) => [m.k, m.tx, m.ty].map((n) => Math.round(n * 100) / 100);
 function press(m: Model, id: string, covered: number): [left: number, right: number] {
@@ -2825,7 +2831,11 @@ it('beside an open chat the pieces have their words in the part of the window th
 it('from afar a press on a piece brings all of it near, or who asks him in it; a drag takes the map and no card, and near again it takes the card', () => {
   const day = crowd(25, { n2: 2, n19: 30 });
   for (const m of [afarDay('four'), afarDay('many'), crowded(day, 1440, 700)]) {
-    for (const p of piecesOf(away(m))) {
+    // One of each state, and the outermost ones: a press there moves the map the farthest.
+    const all = piecesOf(away(m));
+    const most = (far: (p: Piece) => number) => all.reduce((a, b) => (far(b) > far(a) ? b : a));
+    const some = new Set([...new Map(all.map((p) => [p.is, p])).values(), most((p) => -p.x0), most((p) => p.x1), most((p) => -p.y0), most((p) => p.y1)]);
+    for (const p of some) {
       const r = rowsAt(m, [m.k, m.tx, m.ty]).rows.find((q) => q.p.id === p.id);
       if (r) expect(pressed(m, (r.right - 5 - m.tx) / m.k, ((r.y0 + r.y1) / 2 - m.ty) / m.k)).toBe(p.id);
       expect(pressed(m, p.first.x, p.first.y)).toBe(p.id);

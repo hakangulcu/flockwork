@@ -119,6 +119,12 @@ function endedRow(model: Model, x: Ended, p: Piece | null, more: With, only: boo
   return { key: `ended:${x.chatId}:${x.id}`, x, p, name, project: p?.project ?? { id: c.projectId, name: model.project(c.projectId)?.name ?? '' }, who: p && p.chats.length > 1 && nameOf(c) !== name ? nameOf(c) : '', only, ...more };
 }
 
+// The tasks whose row on the page says that checks failed on GitHub (rows.tsx). Of two that build both answers it says that of none.
+export function saysOfChecks({ lanes, fresh, work, limit, silent, results, merge, ended, earlier }: Places): Set<Id> {
+  const rows = [...Object.values(lanes), ...work, ...limit, ...silent, ...[...results, ...merge, ...earlier].filter((r) => !r.inside), ...[...fresh, ...ended].filter((r) => r.only)];
+  return new Set(rows.flatMap(({ p }) => (p?.taskId && p.far.more.some((x) => x.checks) ? [p.taskId] : [])));
+}
+
 /* ---------- the lists stand still ---------- */
 
 // A new result comes in on top, but not while he points at the list: then only the head counts it. All others keep their places.

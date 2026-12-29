@@ -7,13 +7,13 @@ import { MIN, HALVES, WINGS, ahead, countOf, isLive, type Agent, type Chat, type
 import { endedWords, isShort } from '../../../counts';
 import { countsOf, shownOf, together, type Question } from './questions';
 import { agentsBeside, jobsOf } from '../../../../shared/jobs';
-import { allOf, atWorkIn, failedIn, liveIn, readerOf as trackReader, silentIn, trackAt, tracksOf } from './tracks';
+import { allOf, atWorkIn, brokenJobs, liveIn, readerOf as trackReader, silentIn, trackAt, tracksOf } from './tracks';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
 import { askedAt, waitsSince } from '../../../waitsSince';
 import type { Verdict } from '../../../../shared/verdict';
-import { FAILED, SILENT, canceledThere, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, silentFor, usedUp } from '../../../../shared/says';
+import { FAILED, SILENT, canceledThere, chatSays, commandFailed, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
@@ -31,6 +31,7 @@ export interface Input {
   guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
   verdicts?: ReadonlyMap<Id, Verdict>; // on the tasks that rest
+  saw?: ReadonlySet<Id>; // what failed and he has seen (Model.saw)
 }
 
 export const TOLD = 'told:'; // the id of such lines on a card begins so (Card.told); the id of the chat follows
@@ -113,7 +114,16 @@ export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now
 export function when(m: Model, at: number): string {
   return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
-const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt && !c.now.limitGuess ? when(m, Date.parse(c.now.limitResetsAt)) : '');
+function untilThen(m: Model, c: Chat): string {
+  const until = limitUntil(c.now, m.now);
+  return usedUp(until ? when(m, Date.parse(until)) : '');
+}
+// Its CLI ended with an error, and he has not seen that yet: what the head counts, as every page does.
+export const broke = (m: Model, c: Chat): boolean => c.now.state === 'crashed' && !m.saw.has(c.id);
+const badOnes = (m: Model, c: Chat): number => (c.asked ? c.asked.filter((q) => q.is === 'failed' && !m.saw.has(q.id)).length : Number(broke(m, c)));
+// The chats that the head counts as failed: with one that answered a short question, their one card.
+export const brokenOnes = (m: Model): Chat[] => m.chats.filter((c) => badOnes(m, c) > 0);
+const resting = (c: Chat): boolean => c.now.state === 'idle' || c.now.state === 'finished_unread';
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.
 export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
@@ -136,7 +146,8 @@ export function stateOf(m: Model, c: Chat): ChatState {
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };
   }
   if (staysCutOff(c.now)) return { k: 'rests', text: 'Cut off' };
-  if (c.now.state !== 'stopped') return { k: 'rests', text: c.now.lastTurnAt || c.says.length ? `Finished ${when(m, c.last)}` : 'New' };
+  if (resting(c) && commandFailed(c.now)) return { k: 'failed', text: `${FAILED} ${when(m, c.last)}`, short: FAILED };
+  if (c.now.state !== 'stopped') return { k: 'rests', text: c.asked || c.says.length || !saidNothing(c.now as Protocol) ? `Finished ${when(m, c.last)}` : 'New' };
   const at = time(c.now.stoppedAt); // only he stops a chat so
   return at === null ? { k: 'rests', text: `Stopped ${when(m, c.last)}` } : { k: 'rests', text: `Stopped by you ${when(m, at)}`, short: `Stopped ${when(m, at)}` };
 }
@@ -159,12 +170,12 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
 // Since when it waits for him. A question on its own screen comes without a time: then it is when this window first saw it, kept by the
 // state in which the chat asked. After a reload that is now, so it never stands before one whose time is known.
 const firstSeen = new WeakMap<MapChat, number>();
-function sinceOrSeen(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): number {
+function sinceOrSeen(c: MapChat, before: MapChat, isCut: boolean, lines: readonly TranscriptEvent[] | undefined, now: number): [since: number, timed: boolean] {
   const known = waitsSince(c, isCut, lines);
-  if (known !== null) return known;
+  if (known !== null) return [known, true];
   const at = firstSeen.get(c) ?? firstSeen.get(before) ?? now;
   firstSeen.set(c, at);
-  return at;
+  return [at, false];
 }
 // When it failed.
 export const failedAt = (c: Chat): number => time(c.now.words?.failed?.at ?? c.now.lastTurnAt) ?? c.born;
@@ -193,7 +204,7 @@ export function sameHere(was: Input, now: Input): boolean {
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, verdicts }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, verdicts, saw }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -206,6 +217,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const tasks = new Map(app.tasks.map((t) => [t.id, t]));
   m.tasks = tasks;
   m.verdicts = verdicts ?? new Map();
+  m.saw = saw ?? new Set();
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
   // Work of long ago is older. Who stands there already stays.
@@ -260,7 +272,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
       // The same sentence as on the other pages, and before it what it said earlier.
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
-      const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
+      const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : line?.kind === 'failed' && line.at && commandFailed(now1) ? [...all, { at: Date.parse(line.at), text: line.text }] : all;
       const step = stepText(now1 as Protocol);
       c.says = says.length || !step || startsNow(now1) ? says : [{ at: time(now1.step!.since) ?? now, text: step }];
       const old = c.says.at(-1);
@@ -276,7 +288,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
       const asked = c.asks !== null;
       c.cut = !offline && !asksHim(now1) && isCutOff(now1, transcripts[c.id]);
       c.asks = c.cut ? CUT : !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? step ?? '') : null;
-      if (c.asks !== null) c.since = sinceOrSeen(now1, before, c.cut, transcripts[c.id], now);
+      if (c.asks !== null) [c.since, c.timed] = sinceOrSeen(now1, before, c.cut, transcripts[c.id], now);
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.all) stand(m);
       c.works = !offline && atWork(now1);
@@ -452,7 +464,7 @@ const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, timed: false, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
@@ -726,7 +738,7 @@ export const lastOf = (t: Talk, c: Chat): Msg | null => (t.owed?.from === c ? t.
 /* ---------- what is joined to the one that is open ---------- */
 
 export const silentOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => isSilent(m, a) && (!of || a.chat.id === of)).sort((a, b) => a.last! - b.last!);
-export const failedOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => a.st === 'failed' && isPresent(a.chat.now, a.now) && (!of || a.chat.id === of));
+export const failedOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => a.st === 'failed' && !m.saw.has(a.id) && isPresent(a.chat.now, a.now) && (!of || a.chat.id === of));
 
 export function joinedTo(m: Model, id: string | null): Set<string> | null {
   if (!id) return null;
@@ -819,7 +831,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: read
   const waits = at?.asks.length ?? asks.length;
   const silent = [...silentOnes(m).map((a) => a.last!), ...m.jobs.flatMap((t) => silentIn(m, t))].sort((a, b) => a - b);
   const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));
-  const crashed = m.chats.reduce((n, c) => n + (c.asked ? c.asked.filter((q) => q.is === 'failed').length : Number(c.now.state === 'crashed')), 0);
+  const crashed = m.chats.reduce((n, c) => n + badOnes(m, c), 0);
   const own = m.chats.filter((c) => !isShort(c.now)); // short questions are no chats, on no page
   const asking = m.chats.reduce((n, c) => n + (c.asked ? c.asked.filter((q) => q.is === 'works').length : Number(c.works && isShort(c.now))), 0);
   const held = m.offline ? [] : m.chats.filter((c) => c.now.state === 'account_limit');
@@ -834,7 +846,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: read
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} ${wantHim(1, asks[0].cut)}` } : null,
     ended: at?.ended?.[0] ? { id: at.ended[0].id, text: endedWords(at.ended.length) } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} ${usedUp('')}`) : '',
-    failed: m.offline ? 0 : failedOnes(m).length + crashed + m.chats.reduce((n, c) => n + failedIn(c), 0), // not connected: nobody knows
+    failed: m.offline ? 0 : failedOnes(m).length + crashed + brokenJobs(m).length, // not connected: nobody knows
     hush: hush[0] ? { id: hush[0].id, text: hush.length > 1 ? `${hush.length} chats silent` : `${short(hush[0])} silent for ${lasted(m.now - Date.parse(hush[0].now.quietSince!))}` } : null,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0])}` : null,
     rest: !asks.length && !at?.ended?.length && !crashed && !m.agents.some((a) => a.st === 'failed') && !m.jobs.some((t) => t.now?.is === 'failed'), // also one of an earlier order: its card says so

@@ -26,7 +26,7 @@ import { INTERRUPTED_HERE, INTERRUPTED_THERE, cutByQuit, cutOf, staysCutOff } fr
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { NO_PLACE_OF_AGENT, changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
-import { presentAgents } from '../shared/says';
+import { presentAgents, saidNothing } from '../shared/says';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -655,7 +655,7 @@ export class Model {
       case 'account_limit':
         return 'limit';
       case 'finished_unread':
-        return 'unread';
+        return NEXT && saidNothing(c) ? 'new' : 'unread';
       case 'stopped':
         return c.stopping ? 'stopping' : 'stopped';
       case 'starting':
@@ -663,6 +663,7 @@ export class Model {
         return c.state;
       default:
         if (staysCutOff(c)) return 'cut';
+        if (NEXT && saidNothing(c)) return 'new';
         return c.lastTurnAt || this.infoOf(c).jobs ? 'done' : 'new';
     }
   }
@@ -684,7 +685,7 @@ export class Model {
   // also once the user has seen it; what was merged is settled.
   problem(chats: readonly Chat[]): string {
     if (chats.some((c) => isWorking(c) || this.needsYou(c))) return '';
-    const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
+    const over = chats.filter((c) => ['done', 'unread', 'new'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
     const agents = failedAgents(over);
     const commands = [...new Set(over.flatMap((c) => (c.taskId ? null : c.failedCommand) ?? []))];
     const checks = [...new Set(over.flatMap((c) => (c.isCoder && c.taskId) || []))].reduce((n, id) => n + (this.task(id)?.checks?.failed ?? 0), 0);

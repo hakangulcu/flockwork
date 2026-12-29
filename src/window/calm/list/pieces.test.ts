@@ -44,8 +44,8 @@ describe('the order', () => {
     chat('works', 10, works),
     chat('failed', 33, { state: 'crashed', unread: true }),
     chat('failed, seen', 300, { state: 'crashed' }),
-    chat('asks first', 5, { state: 'asked_you', step: { text: 'x', since: ago(11) } }),
-    chat('asks last', 5, { state: 'asked_you', step: { text: 'x', since: ago(4) } }),
+    chat('asks first', 5, { state: 'asked_you', words: { seq: 1, asks: { id: 'q', text: 'x', at: ago(11) } } }),
+    chat('asks last', 5, { state: 'asked_you', words: { seq: 1, asks: { id: 'q', text: 'x', at: ago(4) } } }),
   ];
 
   it('is that of Home: who asks, failed, at work, silent and used up, new results, seen ones of today and yesterday; what is older is counted', () => {
@@ -71,7 +71,7 @@ describe('the order', () => {
 
   it('waits while he points at the list: nothing goes, comes or changes its place, but each row says what is so now', () => {
     const was = listOf(modelOf(chats));
-    const now = listOf(modelOf([chat('just opened', 0, works), ...chats.filter((c) => c.id !== 'new').map((c) => (c.id === 'seen' ? { ...c, state: 'asked_you' as const, step: { text: 'x', since: ago(2) } } : c))]));
+    const now = listOf(modelOf([chat('just opened', 0, works), ...chats.filter((c) => c.id !== 'new').map((c) => (c.id === 'seen' ? { ...c, state: 'asked_you' as const, words: { seq: 1, asks: { id: 'q', text: 'x', at: ago(2) } } } : c))]));
     expect(names(now).slice(0, 3)).toEqual(['Chat asks first', 'Chat asks last', 'Chat seen']); // who asks later comes in below
     const held = hold(now, was);
     expect(names(held)).toEqual(names(was));

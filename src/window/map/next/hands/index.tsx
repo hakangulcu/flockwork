@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import type { BranchLook, Id, Task } from '../../../../shared/protocol';
 import { chatSays } from '../../../../shared/says';
 import type { Run } from '../../../components/chat';
-import { countOf } from '../../../counts';
+import { countOf, seenFailures } from '../../../counts';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
@@ -105,6 +105,8 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   const { arranged } = hands.props;
   const weighed = [...verdictsOf(model, merges)];
   const verdicts = useMemo(() => new Map(weighed), [JSON.stringify(weighed)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const known = [...seenFailures(model)];
+  const saw = useMemo(() => new Set(known), [known.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const offered = offersBy(countOf(model, map.project).tasks);
   const suggest = [...offered.keys()].join();
   const keeps = useMemo(() => new Set([...ready.keys(), ...suggest.split(','), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, suggest, arranged]);
@@ -137,7 +139,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} verdicts={verdicts} more={more} under={under} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} verdicts={verdicts} saw={saw} more={more} under={under} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

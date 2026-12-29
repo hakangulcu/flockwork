@@ -2,6 +2,7 @@
 // "7 questions to Gemini", with how many are answered. A press on it opens the list below it, where each of them can be pressed.
 import { atWork, asksHim, type MapChat, type MapState } from '../../../../shared/map-data';
 import type { Id, Provider, TranscriptEvent } from '../../../../shared/protocol';
+import { TOGETHER } from '../../../../shared/says';
 import { MODELS, isShort } from '../../../counts';
 import { FOOT, ROOF, forHim } from './camera';
 import type { Chat, Model } from './model';
@@ -32,7 +33,7 @@ export function together(app: MapState, project: Id, transcripts: Readonly<Recor
   }
   const [within, all, ones] = [new Map<Id, Id>(), new Map<Id, Question[]>(), new Map<Id, MapChat>()];
   for (const [id, chats] of groups) {
-    if (chats.length < 2) continue;
+    if (chats.length < TOGETHER) continue;
     const list = [...chats].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1)).map((c, i): Question => {
       const is = atWork(c) ? 'works' : c.state === 'crashed' ? 'failed' : 'over';
       const first = transcripts[c.id]?.find((e) => e.item.type === 'user_text')?.item;

@@ -143,8 +143,9 @@ it('shows no button while another chat is at it, says who and what he can do, an
   // Told by the engine before git was asked again.
   for (const text of drawn({ step: 'ready' }, {}, { waitsFor: [a.id] }).slice(0, 2)) expect(text).not.toContain('Merge into');
 
-  for (const [is, says] of [['answered', `Reviewer answered at ${clock(at)}`], ['stopped', 'Reviewer stopped before it answered'], ['failed', 'Reviewer failed before it answered'], ['limit', `Reviewer is used up until ${resetTime(at, now).replace('at ', '')} and has not answered`]] as const) {
-    for (const text of drawn({ step: 'ready', looked: [{ ...asked, is, text: 'All cases hold.' }] }, { state: 'account_limit', limitResetsAt: at, limitGuess: undefined }).slice(0, 2)) {
+  const then = new Date(now + 60 * 60_000).toISOString();
+  for (const [is, says] of [['answered', `Reviewer answered at ${clock(at)}`], ['stopped', 'Reviewer stopped before it answered'], ['failed', 'Reviewer failed before it answered'], ['limit', `Reviewer is used up until ${resetTime(then, now).replace('at ', '')} and has not answered`]] as const) {
+    for (const text of drawn({ step: 'ready', looked: [{ ...asked, is, text: 'All cases hold.' }] }, { state: 'account_limit', limitResetsAt: then, limitGuess: undefined }).slice(0, 2)) {
       expect(text).toContain('Ready to merge');
       expect(text).toContain(says);
       expect(text).toContain('Merge into main');

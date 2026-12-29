@@ -99,7 +99,7 @@ describe('who stands where', () => {
     const { s } = day('usual');
     expect(names(shows(change(s, 'Undo for deleted orders', { unread: false, state: 'idle', lookedAt: new Date(NOW).toISOString() })))).toMatchObject({ done: expect.not.arrayContaining(['Undo for deleted orders']), seen: 14 }); // with the one that is not ready to merge here
     const undo = s.app!.chats.find((c) => c.name === 'Undo for deleted orders')!;
-    const fresh = reduce(s, { type: 'chat', chat: { ...undo, id: 'fresh', name: 'Fresh', words: undefined, unread: false, state: 'idle' } });
+    const fresh = reduce(s, { type: 'chat', chat: { ...undo, id: 'fresh', name: 'Fresh', words: undefined, lastTurnAt: null, unread: false, state: 'idle' } });
     expect(Object.values(shows(fresh).rows).flat().some((r) => r.name === 'Fresh')).toBe(false);
   });
 

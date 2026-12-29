@@ -361,7 +361,7 @@ describe('Messages', () => {
   it('the panel has only the messages of the short questions that he pressed in the list, also among those that wait', () => {
     const m = model([msg('q1', 'a', 'run1', 9), msg('r1', 'run1', 'a', 8, { kind: 'answer', replyTo: 'q1' }), msg('q2', 'a', 'run2', 7), msg('q3', 'a', 'run3', 6), msg('q4', 'c', 'a', 5), msg('q5', 'a', 'b', 4)]);
     const html = panel(onlyThose(m, ['run1', 'run2']));
-    expect(rows(html)).toEqual(['Refund flow · Payments engineer asked Run 2 | Is q2 right? |  | Waits, 7 min', 'Refund flow · Payments engineer asked Run 1 | Is q1 right? | Is r1 right? | Answered']);
+    expect(rows(html)).toEqual(['Refund flow · Payments engineer asked Gemini | 2 questions, 1 answered  |  | 1 waits']);
     expect(html).toContain('>1 waits for an answer</button>');
   });
 

@@ -2,7 +2,7 @@
 // Home, All projects and the map all say these numbers.
 import { asksHim } from '../shared/map-data';
 import type { Chat, Id, Provider, Task } from '../shared/protocol';
-import { endedAsking } from '../shared/says';
+import { TOGETHER, endedAsking, presentAgents } from '../shared/says';
 import { awaitsAnswer, isQuiet, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
@@ -21,6 +21,12 @@ const asks = (model: Model, c: Chat): boolean => (NEXT ? !model.offline && (asks
 // What every number counts: the yellow signs, and the red ones until he presses Seen. A white sign (silent, used up) is counted
 // nowhere: there is nothing to answer. The earlier look counts these too. Not for what may type into a terminal: see mayAsk.
 export const waitsForHim = (model: Model, c: Chat): boolean => (NEXT ? asks(model, c) || (c.state === 'crashed' && model.needsYou(c)) : model.needsYou(c));
+// Chats that failed, and agents of them, which he has seen since (Model.needsYou, Model.failed). No number counts these, and while somebody
+// else of the piece works they do not say how it stands.
+export function seenFailures(model: Model): Set<Id> {
+  if (model.offline) return new Set();
+  return new Set(model.chats.flatMap((c) => [...(c.state === 'crashed' && !waitsForHim(model, c) ? [c.id] : []), ...(model.failed(c) ? [] : presentAgents(c).flatMap((a) => (a.state === 'failed' ? [a.id] : [])))]));
+}
 // So many are counted, and nobody of them asks: the number is white.
 export const isCalm = (model: Model, chats: readonly Chat[]): boolean => NEXT && chats.length > 0 && !chats.some((c) => asks(model, c));
 
@@ -93,7 +99,7 @@ export function questionWords(chats: readonly Chat[], providerOf: (c: Chat) => P
     const key = `${c.parentId} ${providerOf(c)}`;
     all.set(key, [...(all.get(key) ?? []), c]);
   }
-  return [...all.values()].filter((of) => of.length > 1).map((of) => {
+  return [...all.values()].filter((of) => of.length >= TOGETHER).map((of) => {
     const failed = of.filter((c) => c.state === 'crashed').length;
     const works = of.filter((c) => c.state !== 'crashed' && goes(c)).length;
     const answered = of.filter((c) => c.state !== 'crashed' && !goes(c) && !isSilent(c) && !!c.words?.answeredAt).length;

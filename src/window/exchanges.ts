@@ -4,6 +4,7 @@
 import { ownWordsOf } from '../shared/about';
 import { outsideSaid } from '../shared/describe';
 import { behindNotes, NOTE_BEGINS } from '../shared/own-words';
+import { TOGETHER } from '../shared/says';
 import { USER_LINE, type Id, type Message, type Provider } from '../shared/protocol';
 import { firstSentence, preview } from './markdown';
 
@@ -47,7 +48,7 @@ export function exchanges(messages: Message[]): Exchange[] {
 
 const NEAR_MS = 30 * 60_000;
 
-// Many short questions stand as one: at least three that one chat asked chats that a command started, all of one provider, each no
+// Many short questions stand as one: at least two that one chat asked chats that a command started, all of one provider, each no
 // more than 30 minutes after the one before. runs: the provider of such a chat, null for any other. Both in the order of the list,
 // a group at the place of its newest one; what belongs to no group is alone.
 export function together(list: readonly Exchange[], runs: (id: Id) => Provider | null): Exchange[][] {
@@ -75,7 +76,7 @@ export function together(list: readonly Exchange[], runs: (id: Id) => Provider |
   const out = new Map<unknown, Exchange[]>();
   for (const e of list) {
     const group = groupOf.get(e);
-    const key = group && group.size >= 3 ? group : e;
+    const key = group && group.size >= TOGETHER ? group : e;
     const row = out.get(key);
     if (row) row.push(e);
     else out.set(key, [e]);

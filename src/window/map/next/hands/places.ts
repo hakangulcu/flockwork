@@ -8,7 +8,7 @@ import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
-import { talkRoom, wantHim } from '../wings/world';
+import { broke, talkRoom, wantHim } from '../wings/world';
 import { groundOf as groundOfJob, roomOf } from '../wings/tracks';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
@@ -156,7 +156,7 @@ export function howMany(m: Model, g: Bunch): string {
   if (isPair(g.id)) return m.offline || g.chats.length < 2 ? '' : howBoth(g.chats.map((c) => standsOf(c.now as Protocol)));
   const its = g.all.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : []));
   if (its.length < 2) return ''; // the card below says all of it
-  const [asks, failed] = (['asks', 'failed'] as const).map((k) => its.filter((c) => c.t.st.k === k)) as [Chat[], Chat[]];
+  const [asks, failed] = [its.filter((c) => c.t.st.k === 'asks'), its.filter((c) => broke(m, c))];
   return `${its.length} chats${asks.length ? `, ${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : failed.length ? `, ${failed.length} failed` : ''}`;
 }
 export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => !isPair(g.id) && g.all.includes(id))?.id ?? null;

@@ -53,6 +53,9 @@ export const atWorkIn = (m: Model, c: Chat): boolean => !m.offline && c.jobs.som
 export const silentIn = (m: Model, t: Track): number[] =>
   m.offline ? [] : (t.now?.agents ?? []).flatMap((a) => (a.state === 'working' && a.lastAt && m.now - Date.parse(a.lastAt) > one(m, 'silent') * MIN ? [Date.parse(a.lastAt)] : []));
 export const failedIn = (c: Chat): number => allOf(c).filter((j) => j.is === 'failed').length;
+// Those that he has not seen fail yet: only these count in a number of the whole map (Model.saw).
+export const brokenIn = (m: Model, c: Chat): JobNow[] => (m.offline ? [] : allOf(c).filter((j) => j.is === 'failed' && !j.agents.some((a) => m.saw.has(a.id))));
+export const brokenJobs = (m: Model): { id: string }[] => m.chats.flatMap((c) => brokenIn(m, c).map((j) => ({ id: JOB + j.key })));
 export const liveIn = (c: Chat): number => c.agents.filter(isLive).length + c.jobs.reduce((n, t) => n + (t.now?.atWork ?? 0), 0);
 // All of them in the row of their lead: "5 jobs: 3 at work, 1 finished, 1 failed". bad: red. joined: a comma stands before it, and no point.
 export function leadsLine(m: Model, jobs: readonly JobNow[]): { s: string; bad?: boolean; joined?: boolean }[] {

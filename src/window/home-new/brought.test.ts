@@ -26,10 +26,10 @@ import { toldOn, type OnCard } from '../map/next/hands';
 import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
 import { piecesOf as rowsOfMap } from '../map/next/wings/pieces';
-import { sync } from '../map/next/wings/world';
+import { stateOf, sync, topOf } from '../map/next/wings/world';
 import { newLooks } from '../told';
 import { mergeAsks, verdictsOf } from '../home';
-import { countOf, questionWords } from '../counts';
+import { countOf, questionWords, seenFailures } from '../counts';
 import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
 
 const css = readFileSync(new URL('../map/next/wings/values.css', import.meta.url), 'utf8');
@@ -796,6 +796,15 @@ describe('what nobody told him about a pushed branch', () => {
   });
 });
 
+const mapOf = (s: ClientState, model: Model, merges: Parameters<typeof verdictsOf>[1] = new Map()) => {
+  const map = newModel(valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!), (text) => text.length * 7, NOW);
+  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', verdicts: verdictsOf(model, merges), saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
+  sized(map, 1440, 900);
+  layout(map);
+  for (const c of map.chats) c.vis = 1;
+  return map;
+};
+
 describe('Home, All projects, the list, the map from afar and the page of a task say the same of it', () => {
   const { s: held, since } = day('held');
   const task = held.app!.tasks.find((t) => t.id === 't-voucher')!;
@@ -850,12 +859,90 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     // The list has the sign, and the words in its tip.
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect([inList!.is, inList!.title().toLowerCase()]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
-    const map = newModel(valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!), (text) => text.length * 7, NOW);
-    sync(map, { app: now.app!, transcripts: now.transcripts, project: task.projectId, verdicts: verdictsOf(model, merges) } as Parameters<typeof sync>[1], NOW);
-    sized(map, 1440, 900);
-    layout(map);
-    for (const c of map.chats) c.vis = 1;
-    const far = rowsOfMap(map).find((p) => p.id === 'piece:t-voucher')!;
+    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
     expect([{ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over'], [far.state, ...far.goes.map((b) => b.s)].join(', ').toLowerCase().replace('dec 17, ', '')]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+  });
+
+  // sign: of its row on Home, in All projects, in the list and on the map. words: behind it, or that no page has them.
+  const alone = 'h-names';
+  const idle = { state: 'idle' as const, limitResetsAt: null, limitModel: null, lastTurnAt: ago(30) };
+  const said = (text: string): Partial<ChatWords> => ({ said: { text, at: ago(30) }, answeredAt: ago(30), ends: undefined });
+  const ends = { id: 'e', text: 'Shall the old vouchers stay?', at: ago(30), over: true as const };
+  const lost = { state: 'crashed' as const, lastTurnAt: ago(30), limitResetsAt: null };
+  const mergedAt = { head: 'x', at: ago(20) } as Task['merged'];
+  const merged = (s: ClientState): ClientState => ({ ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, merged: mergedAt } : t)) } });
+  const works = { state: 'working' as const, limitResetsAt: null, step: { text: 'Reading vouchers.ts', since: ago(1) } };
+  it.each<[string, string, ClientState, string, RegExp, RegExp?]>([
+    ['merged, with a question to him that is open', 't:t-voucher', merged(change(trusted, 'h-code', idle, { ends, answeredAt: ago(30) })), 'ended', /Ended with a question.*Shall the old vouchers stay\?/],
+    ['a failure that he has seen while others of it work', 't:t-voucher', change(change(trusted, 'h-reader', lost), 'h-code', works), 'works', /At work/, /Failed|failed/],
+    ['its last command failed', alone, change(trusted, alone, { ...idle, failedCommand: 'npm run lint' }, said('It is all in place.')), 'failed', /Failed.*The command “npm run lint” failed\./, /Finished/],
+    ['nothing was said there', alone, { ...reduce(trusted, { type: 'chat', chat: { ...trusted.app!.chats.find((c) => c.id === alone)!, ...idle, words: { seq: 1, orderAt: ago(31) } } }), transcripts: {} }, 'stopped', /New/, /Finished/],
+    ['it said only that it is ready', alone, change(trusted, alone, idle, said('It is ready for you.')), 'done', /Finished/, /ready for you/],
+    ['used up until a time that is over', alone, change(trusted, alone, { limitModel: null, limitResetsAt: ago(3) }), 'open', /Used up/, /until/],
+  ])('%s', (_, key, now, sign, words, never = /^$/) => {
+    const old = modelOf(now);
+    const model = new Model(old.app, old.transcripts, new Set(), NOW, now.answered, false, old.chats.flatMap((c) => (c.state === 'crashed' ? [troubleOf(c)!] : [])));
+    const list = piecesOf(model);
+    const home = placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand: [] });
+    const html = drawn(now, since, {}, model);
+    const items = [...home.fresh, ...home.ended].filter((r) => r.p?.key === key).map((r) => r.key).concat([`piece:${key}`, `row:${key}`]);
+    const onHome = items.map((item) => rowOf(html, item)).find(Boolean)!;
+    const c = columnsOf(model).find((x) => x.id === 'p-shop')!;
+    const [rest, goes] = [c.rests.find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];
+    const [inList] = listOf(model).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === key);
+    const map = mapOf(now, model);
+    const far = rowsOfMap(map).find((p) => p.id === `piece:${key.replace('t:', '')}`)!;
+    const signs = { over: 'done', still: 'open', rests: 'stopped', failed: 'failed', works: 'works', ended: 'ended', asks: 'asks' };
+    expect([/class="cw-sign" data-is="(\w+)"/.exec(onHome)![1], goes ? { works: 'works', limit: 'open' }[goes.is as 'works'] : rest!.is, inList!.is, signs[far.sign]]).toEqual([sign, sign, sign, sign]);
+    const said1 = [far.state, ...[...far.goes, ...far.who].map((b) => b.s), ...far.came.map((x) => x.text)].join(' ');
+    expect(said1).toMatch(words);
+    const heads = [inList!.title(), inList!.end, said1, wordsOf(onHome).join(' '), rest ? `${rest.word} ${rest.text}` : goes!.says].join(' | ');
+    expect(heads).not.toMatch(never);
+    // Near, its card says the same, and the head counts no failure that he has seen.
+    if (key === alone) expect(stateOf(map, map.chats.find((x) => x.id === alone)!).text.split(' ')[0]).toBe(far.state.split(' ')[0]);
+    expect(topOf(map).failed).toBe(0);
+  });
+
+  it('since when it waits stands on every page or on none: a question in its terminal has a time of its own, one on its own screen has none', () => {
+    const times = (x: Partial<Chat>) => {
+      const now = change(trusted, alone, { limitModel: null, limitResetsAt: null, step: { text: WAITS_FOR_USER, since: ago(5) }, state: 'working', ...x });
+      const model = modelOf(now);
+      const [w] = columnsOf(model).flatMap((c) => c.lanes).filter((l) => l.p.key === alone);
+      const [inList] = listOf(model).groups.flatMap((g) => g.pieces).filter((p) => p.key === alone);
+      const map = mapOf(now, model);
+      map.now += 5 * 60_000; // the window has seen it for so long
+      return [w!.w.at, inList!.end, rowsOfMap(map).find((p) => p.id === `piece:${alone}`)!.state];
+    };
+    expect(times({ found: 'terminal' })).toEqual([ago(5), '5 min', 'Asks you, 10 min']);
+    expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', 'Asks you']);
+  });
+
+  it('says once in a row that agents failed: not beside a verdict whose words name them', () => {
+    const agents = [{ id: 'x', parentId: null, callId: 'x', name: 'Reader', kind: '', state: 'failed', step: null, startedAt: ago(9), endedAt: ago(6) }] as ChatAgent[];
+    const now = change(rests(), 'h-code', { agents, agentsFrom: undefined, lookedAt: ago(20) }, { userAt: ago(44) });
+    const model = modelOf(now);
+    const merges = new Map(mergeAsks(model).map((a) => [a.key, git_({})]));
+    const times = (text: string) => text.match(/agents? failed/g)?.length ?? 0;
+    git.says = merges;
+    const home = rowOf(drawn(now, since), 'row:t:t-voucher');
+    git.says = new Map();
+    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
+    const rest = columnsOf(model, merges).flatMap((c) => c.rests).find((r) => r.key === 't:t-voucher')!;
+    const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
+    expect(home).toContain('Ready to merge, 1 agent failed');
+    expect([wordsOf(home).join(' '), [far.state, ...[...far.goes, ...far.who].map((b) => b.s)].join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1, 1]);
+    // Without a verdict that names them the row says it itself.
+    expect([times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' ')), times(rowsOfMap(mapOf(now, model)).find((p) => p.id === 'piece:t-voucher')!.who.map((b) => b.s).join(' '))]).toEqual([1, 1]);
+  });
+
+  it('checks that failed on GitHub stand in the row of their task, and under Noticed only where it has none', () => {
+    const news = { at: ago(1), failed: { of: 'c1', count: 2, at: ago(9) }, asks: { of: 'R1', by: ['mira-k'], at: ago(8) }, now: true, checks: { count: 2, running: 0, asks: 0, passed: 0, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false };
+    const on = (s: ClientState) => ({ ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, pull: { repo: 'demo/app', number: 212 } as Task['pull'], pullNews: news as unknown as Task['pullNews'] } : t)) } });
+    const noted = (s: ClientState) => [...drawn(s, since).matchAll(/data-item="noticed:pull.*?<\/li>/gs)].map(([x]) => wordsOf(`<${x}`).join(' '));
+    const now = on(rests());
+    expect(rowOf(drawn(now, since), 'row:t:t-voucher') + rowOf(drawn(now, since), 'piece:t:t-voucher')).toContain('<em>2 checks failed</em>');
+    expect(noted(now)).toEqual([expect.stringContaining('mira-k asked for changes in pull request 212.')]);
+    const none = { ...now, app: { ...now.app!, chats: now.app!.chats.filter((c) => c.taskId !== task.id) } };
+    expect(noted(none)).toEqual([expect.stringContaining('2 checks of pull request 212 failed.')]);
   });
 });
