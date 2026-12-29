@@ -8,7 +8,8 @@ import { APP_QUIT } from '../shared/cuts';
 import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
-import { Tree, runningCount } from './components/chrome';
+import { ChatList } from './calm/list/ChatList';
+import { runningCount } from './components/chrome';
 import { Log, waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
@@ -22,6 +23,15 @@ const NOW = Date.parse('2026-12-17T12:00:00Z');
 const day = () => withMapDay(makeDemo(NOW), NOW, 50).events.reduce(reduce, initialState);
 type App = ConstructorParameters<typeof Model>[0];
 const modelOf = (app: App, transcripts = {}) => new Model(app, transcripts, new Set(), NOW);
+
+// open: what he opened or shut himself, by its key in the list; the projects stand shut without it.
+const drawnList = (model: Model, view: string, only: string | null = null, open: Record<string, boolean> = Object.fromEntries(model.projects.map((p) => [`all:${p.id}`, false]))) => {
+  const nothing = () => {};
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'list:open' ? JSON.stringify(open) : null) });
+  const html = renderToStaticMarkup(createElement(ChatList, { model, view, shown: null, only, needsOnly: false, history: null, onOpen: nothing, onFull: nothing, onGo: nothing, onAsked: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
+  vi.unstubAllGlobals();
+  return html;
+};
 
 describe('the tabs', () => {
   const projects: ProjectTab[] = [
@@ -90,10 +100,12 @@ describe('the tabs', () => {
       const project = model.project(task.projectId)!;
       const [tab] = tabsOf(model, [project]);
       expect([tab!.is, tab!.says, !!tab!.still], name).toEqual([sign, words, still]);
-      const list = (view: string) => renderToStaticMarkup(createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set([task.id]), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
-      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*><i class="ui-sign (\\w+)"`).exec(html)?.[1];
-      expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(sign);
-      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(sign); // the suggested one is a row of its own
+      const list = (view: string) => drawnList(model, view);
+      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*><(?:svg|i) class="cw-sign" data-is="(\\w+)"`).exec(html)?.[1];
+      // Shut, a project has it; one that stands open has it at the piece. The list has fewer signs: silent and used up are both a ring.
+      const inList = { waiting: 'asks', crashed: 'failed', working: 'works', new: 'open' }[sign];
+      expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(inList);
+      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(inList ?? 'done'); // the suggested one is a row of its own
     });
   });
 
@@ -152,18 +164,18 @@ describe('the chats list', () => {
     ],
   });
   const nothing = () => {};
-  const drawn = (view: string, only: string | null = null, of = model) =>
-    renderToStaticMarkup(createElement(Tree, { model: of, view, sel: null, only, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
-  const list = (view: string, only?: string, of?: Model) => [...drawn(view, only, of).matchAll(/<(?:h3><span class="on"[^>]*|h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
+  const list = (view: string, only: string | null = null, of = model, open?: Record<string, boolean>) => [...drawnList(of, view, only, open).matchAll(/<h3>(?:<span class="on"[^>]*>)?([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
 
-  it('has each chat where the map has it: those in the terminals of the user are not among the shared ones', () => {
-    expect(list(project.id)).toEqual(['Tasks', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
+  it('has a row for each piece of work, and what he opens there shows its chats', () => {
+    expect(list(project.id).sort()).toEqual(['Accounts', 'alone', 'helper', 'mine', 't1']);
+    const open = list(project.id, null, model, { 't:t1': true, mine: true });
+    expect(open.slice(open.indexOf('t1'), open.indexOf('t1') + 3)).toEqual(['t1', 'lead', 'run']);
+    expect(open.slice(open.indexOf('mine'), open.indexOf('mine') + 3)).toEqual(['mine', 'mine', 'sub']); // the piece, then the chat that leads it
   });
 
-  it('says so in the list of all projects too', () => {
-    vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'tree:openProjs' ? JSON.stringify([project.id]) : null) });
-    expect(list('all')).toEqual(['Projects', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
-    vi.unstubAllGlobals();
+  it('on Home a busy project stands open, and one that he shut stays shut', () => {
+    expect(list('all', null, model, {})).toEqual(expect.arrayContaining(['t1', 'alone', 'far']));
+    expect(list('all', null, model, { [`all:${project.id}`]: false })).toEqual(['far', 'Accounts']);
   });
 
   it('on Home holds the chats of all projects, whichever project he looked at last', async () => {
@@ -185,7 +197,7 @@ describe('the chats list', () => {
 
   it('says how many accounts there are, and at each one only its name', () => {
     const words = (html: string) => html.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' ');
-    const html = drawn('all');
+    const html = drawnList(model, 'all');
     expect(words(/<h3>Accounts.*?<\/h3>/.exec(html)![0])).toBe(`Accounts ${app.accounts.length}`);
     expect([...html.matchAll(/<button[^>]*data-tree-id="a:.*?<\/button>/g)].map((m) => words(m[0]))).toEqual(app.accounts.map((a) => a.name));
   });
@@ -207,12 +219,12 @@ describe('the chats list', () => {
         on('far', one, { projectId: app.projects[1]!.id }),
       ],
     });
-    expect(list(project.id, two, of)).toEqual([`${app.accounts[1]!.name} · Tasks`, 't1', 'code', 'Shared chats', 'alone', 'Done', 'over', 'Accounts']);
-    expect(list(project.id, undefined, of)).toEqual(['Tasks', 't1', 'lead', 'code', 't2', 'other', 'offer', 'Shared chats', 'alone', 'asks', 'Done', 'over', 'over2', 'Accounts']);
-    const projects = (only?: string) => [...drawn('all', only, of).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
-    expect([projects(two), projects()]).toEqual([[project.id], of.projects.map((p) => p.id)]);
+    expect(list(project.id, two, of, { 't:t1': true })).toEqual([`${app.accounts[1]!.name} · ${project.name}`, 'alone', 't1', 'over', 'Accounts']);
+    expect(list(project.id, null, of).sort()).toEqual(['Accounts', 'alone', 'asks', 'offer', 'over', 'over2', 't1', 't2']);
+    const projects = (only: string | null) => [...drawnList(of, 'all', only).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
+    expect([projects(two), projects(null)]).toEqual([[], of.projects.map((p) => p.id)]); // the only one left says the account in its head
     // What each account has is said of all, whatever shows; and the press says what it does.
-    const title = (only?: string) => [one, two].map((id) => new RegExp(`data-tree-id="a:${id}"[^>]*title="([^"]*)"`).exec(drawn(project.id, only, of))![1]);
+    const title = (only: string | null = null) => [one, two].map((id) => new RegExp(`data-tree-id="a:${id}"[^>]*title="([^"]*)"`).exec(drawnList(of, project.id, only))![1]);
     const [a, b] = app.accounts.map((x) => x.name);
     expect(title()).toEqual([`Show only the chats on ${a}: 3 chats in this project`, `Show only the chats on ${b}: 2 chats in this project`]);
     expect(title(two)).toEqual([title()[0], 'Show the chats of all accounts again']);

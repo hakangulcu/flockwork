@@ -6,6 +6,7 @@ import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } fr
 import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
+import { ChatList, OnlyThose, onlyThose } from './calm/list/ChatList';
 import { Home, type HomeAct } from './components/Home';
 import { Mended } from './components/Mended';
 import { Bare, TopBar, tabsOf, type ListIs, type Page } from './components/TopBar';
@@ -134,6 +135,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState<string | null>(null); // in all chats, for this at first; null: it does not show
   const [logOpen, setLogOpen] = useShown('log:open');
+  const [logOnly, setLogOnly] = useState<{ ids: readonly Id[]; says: string } | null>(null); // the short questions whose messages alone show in it
+  const [historyOf, setHistoryOf] = useState<Id | null>(null); // the project whose History he opened; null: of what shows
   const [treeOpen, setTreeOpen] = useShown(NEXT ? 'tree:next' : 'tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [merges, onMerges] = useAllMerges(); // what git said while Home or a map showed
@@ -1003,7 +1006,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       then();
     }, what);
   const logShows = logOpen && !fullChat && !settings && !trailOf;
-  const showLog = (on: boolean) => (on ? uncover(() => setLogOpen(true), 'show the messages') : setLogOpen(false));
+  const showLog = (on: boolean) => {
+    setLogOnly(null);
+    if (on) uncover(() => setLogOpen(true), 'show the messages');
+    else setLogOpen(false);
+  };
   const leaveFull = () => (placed ? placed.back() : setFull(false));
   useEffect(() => {
     if (full && app && !(panel === 'chat' && app.chats.some((c) => c.id === sel))) setFull(false);
@@ -1492,8 +1499,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     : model.accounts.length
       ? 'No account can run a chat yet: Settings says what to install or sign in to.'
       : 'Chats need Claude Code (claude) or the Antigravity CLI (agy), installed and signed in. Settings says how.';
-  const openHistory = () => {
+  const openHistory = (of: Id | null = null) => {
     leaveSettings(() => {
+      setHistoryOf(of);
       side.onShow();
       setSel(null);
       setPanel('history');
@@ -1790,7 +1798,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         list={treeOpen}
         listIs={listIs}
         onImport={() => setDialog('existing')}
-        onHistory={openHistory}
+        onHistory={() => openHistory()}
         onPalette={() => setPaletteOpen(true)}
         night={nightOn(model)}
         onNight={night}
@@ -1801,7 +1809,25 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       />
       <div className="body" ref={bodyRef} data-beside={beside || undefined}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
-          {(NEXT || page === 'map') && treeOpen && <Tree
+          {NEXT && treeOpen && (
+            <ChatList
+              model={model}
+              view={shown}
+              shown={side.shown}
+              only={only}
+              needsOnly={needsOnly}
+              history={panel === 'history' ? (historyOf ?? shown) : null}
+              filterRef={filterRef}
+              onOpen={openThing}
+              onFull={(t) => (openThing(t), side.onWhole(true))}
+              onGo={go}
+              onAsked={(k) => uncover(() => (setLogOnly({ ids: k.ids, says: k.name.replace(/[:,].*/, '') }), setLogOpen(true)), 'show the messages')}
+              onOnly={setOnly}
+              onNeedsOnly={setNeedsOnly}
+              onHistory={(id) => (panel === 'history' && historyOf === id ? shutAll() : openHistory(id))}
+            />
+          )}
+          {!NEXT && page === 'map' && treeOpen && <Tree
             model={model}
             view={shown}
             sel={sel}
@@ -1941,8 +1967,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                 {mid.current}
               </div>
             )}
+            {logOpen && logOnly && <OnlyThose says={logOnly.says} onAll={() => setLogOnly(null)} />}
             {logOpen && <Log
-              model={model}
+              model={logOnly ? onlyThose(model, logOnly.ids) : model}
               view={shown}
               picked={exchange?.id ?? null}
               height={logHeight}
@@ -1950,7 +1977,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               onHeight={setLogSize}
               loadingOlder={olderBusy}
               onPick={pickMessage}
-              onToggle={() => setLogOpen(false)}
+              onToggle={() => showLog(false)}
               onOlder={older}
             />}
           </div>
@@ -1959,7 +1986,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             panel={fullChat ? '' : panel}
             off={side.off}
             sel={sel}
-            view={shown}
+            view={(panel === 'history' && historyOf) || shown}
             width={sideWidth}
             limits={sideRoom}
             onWidth={setSideSize}
@@ -2019,7 +2046,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               onOlder={older}
             />
           )}
-          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}
+          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={() => openHistory()} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}
           {settings && (
             <Settings
               model={model}
