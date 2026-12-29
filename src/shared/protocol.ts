@@ -480,6 +480,10 @@ export interface UnheardAnswer {
   leftOut: number; // that it did not get: they are from an account that the lead's may not see, or the oldest of too many
   findings: UnheardFinding[]; // none, one or two, the most important first
   more?: number; // so many more warnings the model counted in the reports beside these two. Missing: it named none
+  // So many of its two the app threw away. alreadyTold: the lead had told him these very words since the report. unplaced: the app does not
+  // know their kind, or their words stand in no report. Kept only to see how often: they show nowhere. Missing: none.
+  alreadyTold?: number;
+  unplaced?: number;
 }
 
 export interface UnheardFinding {
@@ -586,7 +590,7 @@ export interface BranchLook {
   told: { at: IsoTime; text: string; place: { chatId: Id; seq: number } }[];
   findings: BranchFinding[]; // the loud ones first
   // What the question about the agents' reports had. why none: nobody reported anything
-  reports: { read: number; leftOut: number; more?: number; why?: UnheardWhy };
+  reports: { read: number; leftOut: number; more?: number; alreadyTold?: number; unplaced?: number; why?: UnheardWhy }; // alreadyTold, unplaced: as in UnheardAnswer
   // What the question about what was done had, as in DoneAnswer
   change: { letters: { read: number; of: number }; commands: { read: number; of: number }; unplaced?: number; why?: UnheardDoneWhy };
   by?: { chatId: Id; agent: string | null }; // whose command pushed it; agent: the call that started that one. Missing: a look of an older version

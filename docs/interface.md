@@ -144,10 +144,12 @@ A Claude chat that pushed branches runs this in its own shell, before it asks yo
 ```sh
 flockwork unheard                    # the branches that it pushed for your last order
 flockwork unheard --branch fix-cart  # or this one; more than one can be named
+flockwork unheard --all              # with what the model thought less worth a stop
 ```
 
 - **Install the command once**, with **Install** in **Settings > Chats**: a chat finds it as any other command, on its `PATH`. Settings shows where the file is. When a chat says that it does not find `flockwork`, tell it that whole path. No chat runs it by itself: name the command in your order. In a trial with Haiku as the leading model (December 2026) all 22 calls ran where the order named it. A line in your instructions for Claude may not be followed: with only that, Haiku ran the command in 1 of 9 orders, and there Claude Code's auto mode refused it. Other leading models were not tried.
 - **It answers only the chat that leads the work, about its own branches.** The app finds out itself which chat asks, from the processes above the command. What the command says of itself counts for nothing. When the app finds no chat, or two, it says nothing but that. A chat that sets out to be taken for another one of yours can get around this too: all of them run as you.
+- **Less worth a stop.** Below each branch one line says how many findings of that kind you may not have heard, and `--all` prints them below the others, without a new look or a question to a model.
 - It opens no chat, changes no setting, and marks nothing as known to you. All else that `flockwork` does stays refused inside a chat.
 - It answers within two minutes. The exit code is 0 when it had an answer, and 2 when it had none: the app is not open, you did not trust the project, the looks are switched off or used up for today, the branch is not pushed, or the app does not know the chat. One sentence says which.
 
