@@ -32,7 +32,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { JOB, REST, groundOf, type Track } from './tracks';
+import { DOWN, JOB, REST, UP, doesIn, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
 import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
@@ -4272,7 +4272,14 @@ it('of more than eight jobs the oldest that ended share one last line, and all o
   expect([names.length, names.at(-1)]).toEqual([9, '8 more']);
   expect(FAULTS.every((n) => names.includes(n))).toBe(true);
   read(m);
-  expect(said(m)).toContain('8 more jobs ended');
+  expect(said(m)).toEqual(expect.arrayContaining(['8 more jobs ended', '4 pull requests open · 4 merged']));
+  // Not all that ended there finished: it says so first, and only what failed is red. Only with nothing but finished ones it has their tick.
+  expect(wayOf(m, linesOf(m).at(-1)!)).toBe('finished');
+  turn((j) => (['Names with accents', 'Print in black'].includes(j.name) ? { ...j, state: j.name[0] === 'N' ? 'failed' : 'no_report', pull: null } : j));
+  rest(m);
+  const last = linesOf(m).at(-1)!;
+  expect([wayOf(m, last), last.rest.some((j) => j.is === 'silent')]).toEqual(['silent', true]);
+  expect(doesIn(last)[0]).toEqual(last.rest.some((j) => j.is === 'failed') ? { s: '1 failed', bad: true } : { s: expect.stringMatching(/^1 without a report · /) });
   // One that failed goes in there last, and its lead says it.
   turn((j) => (j.name === 'Mails go out twice' ? { ...j, since: new Date(NOW - 57 * 60_000).toISOString() } : j));
   rest(m);
@@ -4291,6 +4298,8 @@ it('of more than eight jobs the oldest that ended share one last line, and all o
 
 it('from afar each job has a row below its lead; with less room those at rest go first, then each has one line, and who asks or failed keeps its row the longest', () => {
   const { m } = jobDay('jobsask', 1440, 900);
+  // The question stands in the same words with the job and with its lead.
+  expect(said(m).filter((s) => /wants to run/i.test(s)).map((s) => s.slice(0, 27))).toEqual(['Wants to run a command: npm']);
   away(m);
   expect(twice(drawn(m).words)).toEqual([]);
   const seen = Array.from({ length: 33 }, (_, i) => {
@@ -4333,6 +4342,38 @@ it('a press on the line of a job or on its row finds that job; it goes along wit
   drawn(many);
   const last = linesOf(many).at(-1)!;
   expect(pressed(many, last.x, last.y)).toBe(REST + last.lead.id);
+});
+
+it('what the lines of all jobs share has the colour of the model while one is at work, else that of a line at rest, whichever job stands at its height', () => {
+  for (const which of ['jobs', 'jobsask', 'jobsmany']) {
+    const { m, turn } = jobDay(which);
+    const shared = () => {
+      const { lead } = linesOf(m)[0]!;
+      const x = (lead.x + half(m) + 20) * m.k + m.tx;
+      const y = lead.y * m.k + m.ty;
+      const own = drawn(m).lines.filter((l) => l.points.some((p, i) => i && Math.abs(p[1] - y) < 1 && l.points[i - 1]![0] <= x && p[0] >= x));
+      return [...new Set(own.map((l) => l.colour))];
+    };
+    expect([which, shared().filter((c) => c !== 'ink')]).toEqual([which, ['claude']]);
+    turn((j) => (j.state === 'working' ? { ...j, state: 'finished' } : j));
+    rest(m);
+    expect([which, shared()]).toEqual([which, ['ink']]);
+  }
+});
+
+it('the job that is open at the side stands whole beside it', () => {
+  for (const [which, w, h] of [['jobsday', 2102, 1053], ['jobsmany', 1440, 900], ['jobsday', 1440, 900]] as const) {
+    const { m } = jobDay(which, w, h);
+    const covered = w > 1500 ? 700 : 560;
+    for (const t of [...m.jobs]) {
+      [m.sel, m.side] = [t.id, covered];
+      show(m, t.id, covered);
+      rest(m);
+      for (let i = 0; i < 20; i++) drawnAs(m);
+      const [x0, y0, x1, y1] = [t.x - half(m), t.y - UP * m.Z, t.x + half(m), t.y + (t.now ? DOWN : UP) * m.Z];
+      expect([which, w, nameOfLine(t), t.inside, x0 * m.k + m.tx >= 0, x1 * m.k + m.tx <= w - covered, y0 * m.k + m.ty >= m.top.bottom, y1 * m.k + m.ty <= m.VH - 60]).toEqual([which, w, nameOfLine(t), 1, true, true, true, true]);
+    }
+  }
 });
 
 it('jobs outside the window are counted beside the chats there, and none stands cut at the edge', () => {

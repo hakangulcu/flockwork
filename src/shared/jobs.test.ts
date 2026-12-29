@@ -86,5 +86,5 @@ it('says several jobs in one line', () => {
   expect(jobsLine(of(job(a, 'stopped'), job(b, 'no_report')))).toBe('2 jobs ended without a report');
   expect(jobsLine(of(job(a, 'stopped'), job(b, 'finished')))).toBe('2 jobs: 1 finished, 1 without a report');
   expect(moreFinished(of(job(a, 'merged', { pull: pull(3, 'merged') }), job(b, 'pull_open', { pull: pull(1) })))).toBe('2 more jobs finished · 1 pull request open');
-  expect(moreLine(of(job(a, 'merged', { pull: pull(3, 'merged') }), job(b, 'pull_open', { pull: pull(1) }), job(c, 'failed')))).toEqual({ text: '3 more jobs ended', pulls: '1 pull request open · 1 merged' });
+  expect(moreLine(of(job(a, 'merged', { pull: pull(3, 'merged') }), job(b, 'pull_open', { pull: pull(1) }), job(c, 'failed'), job('d', 'no_report')))).toEqual({ text: '4 more jobs ended', failed: '1 failed', rest: '1 without a report · 1 pull request open · 1 merged' });
 });

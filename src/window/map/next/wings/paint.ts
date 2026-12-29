@@ -19,7 +19,7 @@ import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords, RING } from './layout';
-import { DOWN, UP, branchOf, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
+import { DOWN, UP, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
 import { NOT_HEARD } from '../../../told';
 import { calls, doing, lasted, overWords, questionState, plural, short, since, TOLD, when, why } from './world';
 
@@ -158,7 +158,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   function leads(): void {
     // One stroke for all that share a trunk, so that it is not darker than its branches.
-    const sets = new Map<string, { alpha: number; ways: Curve[][] }>();
+    const sets = new Map<string, { alpha: number; ways: Curve[][]; colour?: string }>();
     const own: { alpha: number; way: Curve[]; failed: boolean }[] = []; // to one that failed, or whose account is used up: behind the fork
     for (const c of m.chats) {
       if ((!c.parent && !c.his) || m.loud.has(c.id) || (m.heard && isWay(m, c))) continue; // a talk now is the line itself
@@ -175,21 +175,42 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       } else sets.get(key)!.ways.push(way);
     }
     const jobs: { alpha: number; way: Curve[]; colour: string }[] = []; // to a job at work, that asks or failed: also behind the fork
+    // Where the lines of a lead part: one that goes straight on parts there too. null: it has only that one.
+    const forks = new Map<Chat, number | null>();
+    const forkOf = (c: Chat): number | null => {
+      const xs = [...c.jobs.map((t) => jobCurves(m, t)), ...c.kids.filter((q) => !q.away && q.vis > 0.3).map((q) => leadCurves(m, q))].filter((w) => Math.abs(w[0]![1] - w.at(-1)![7]) > 0.5).map((w) => w[lastBend(w)]![0]);
+      const x = xs.length ? Math.min(...xs) : null;
+      forks.set(c, x);
+      return x;
+    };
+    const split = (way: Curve[], x: number | null): [shared: Curve[], own: Curve[]] => {
+      const n = lastBend(way);
+      const [x0, y, , , , , x1] = way[0]!;
+      if (n || way.length > 1 || x === null || x <= x0 || x >= x1 || Math.abs(y - way[0]![7]) > 0.5) return [way.slice(0, n), way.slice(n)];
+      const level = (a: number, b: number): Curve => [a, y, lerp(a, b, 0.33), y, lerp(a, b, 0.67), y, b, y];
+      return [[level(x0, x)], [level(x, x1)]];
+    };
     for (const t of m.jobs) {
       const [way, look] = [jobCurves(m, t), lineLook(t)];
       const e = way.at(-1)!;
       const there = Math.min(inWindow(e[6], e[7]) ? t.inside : 1, inWindow(way[0]![0], way[0]![1]) ? t.lead.inside : 1);
       const alpha = t.vis * both(t.id, t.lead.id) * there;
-      const n = look.own ? lastBend(way) : way.length;
-      if (look.own) jobs.push({ alpha: alpha * look.ink, way: way.slice(n), colour: look.colour });
-      const key = t.lead.id + alpha.toFixed(2);
-      if (n && !sets.has(key)) sets.set(key, { alpha, ways: [] });
-      if (n) sets.get(key)!.ways.push(way.slice(0, n));
+      const [shared, own] = split(way, forks.get(t.lead) ?? forkOf(t.lead));
+      if (look.own) jobs.push({ alpha: alpha * look.ink, way: own, colour: look.colour });
+      // What all share has the colour of the model while one of them is at work, whichever stands at its height.
+      const colour = t.lead.jobs.some((x) => wayOf(m, x) === 'works') ? vendor(t.lead) : undefined;
+      const add = (ways: Curve[], colour?: string) => {
+        const key = t.lead.id + alpha.toFixed(2) + (colour ?? '');
+        if (!sets.has(key)) sets.set(key, { alpha, ways: [], ...(colour ? { colour } : {}) });
+        sets.get(key)!.ways.push(ways);
+      };
+      if (shared.length) add(shared, colour);
+      if (!look.own) add(own);
     }
-    g.strokeStyle = C.ink;
     g.lineWidth = Math.max(1, one(m, 'line-lead') * k);
-    for (const { alpha, ways } of [...sets.values()].sort((a, b) => a.alpha - b.alpha)) {
-      g.globalAlpha = alpha * inkLead;
+    for (const { alpha, ways, colour } of [...sets.values()].sort((a, b) => Number(!!a.colour) - Number(!!b.colour) || a.alpha - b.alpha)) {
+      g.strokeStyle = colour ?? C.ink;
+      g.globalAlpha = alpha * (colour ? ink[1]! : inkLead);
       g.beginPath();
       for (const w of ways) trace(w);
       g.stroke();
@@ -554,7 +575,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     // At work its end is open: it fades out. Else it ends at the sign of how it stands.
     const [opens, ground] = [is === 'works' || is === 'unknown', hot ? C.card : C.ground];
-    const end = X(x1 - (opens || !t.now ? 0 : 20));
+    const end = X(x1 - (opens ? 0 : 20));
     const fade = opens ? g.createLinearGradient(X(x0), 0, end, 0) : null;
     for (const [at, c] of [[0, colour], [0.45, colour], [1, ground]] as const) fade?.addColorStop(at, c);
     g.globalAlpha = alpha * strong;
@@ -565,8 +586,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.lineTo(end, Y(y));
     g.stroke();
     const r = Math.max(3.2, 6.5 * k);
-    if (is === 'silent' && t.now) shape('bar', end, Y(y), r, alpha);
-    else if (!opens && t.now) shape(is === 'asks' || is === 'failed' ? is : 'over', X(x1 - 7), Y(y), r, alpha * (is === 'asks' || is === 'failed' ? 1 : 0.9));
+    if (is === 'silent') shape('bar', end, Y(y), r, alpha);
+    else if (!opens) shape(is === 'asks' || is === 'failed' ? is : 'over', X(x1 - 7), Y(y), r, alpha * (is === 'asks' || is === 'failed' ? 1 : 0.9));
     // Its agents: the first one does the job, the others in the order in which they came.
     const all = t.now?.agents ?? [];
     const beads = all.length > MANY ? all.slice(0, MANY - 1) : all;
@@ -591,7 +612,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [L, says, room] = [x0 + 6, doesOf(t), 2 * H - 6];
     if (!t.now) {
       text(nameOf(t), L, y - 12 * Z, words, 400, C.ink2, 'left', a);
-      return void text(wrap(m, says, small, 400, room, 1)[0], L, y + 25 * Z, small, 400, C.ink3, 'left', a);
+      let x = L;
+      doesIn(t).forEach(({ s, bad }, i) => {
+        const words = (i ? ' · ' : '') + s;
+        text(wrap(m, words, small, bad ? 600 : 400, room - x + L, 1)[0], x, y + 25 * Z, small, bad ? 600 : 400, bad ? C.failed : C.ink3, 'left', a);
+        x += width(m, words, small, bad ? 600 : 400);
+      });
+      return;
     }
     const [st, calls] = [wordOf(m, t), is === 'asks' || is === 'failed'];
     text(st, x1, y - 15 * Z, small, calls ? 600 : 400, calls ? colour : C.ink3, 'right', a);
@@ -614,8 +641,15 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillText(wrapAt(m, nameOf(t), 14, weight, room, 1)[0]!, px(x), px(Y(t.y) - 10));
     g.fillStyle = is === 'failed' ? C.failed : is === 'asks' ? C.waits : is === 'works' ? C.ink1 : C.ink2;
     g.font = font(13);
-    const [says] = wrapAt(m, doesOf(t), 13, 400, room, 1);
-    if (says) g.fillText(says, px(x), px(Y(t.y) + 20));
+    const bits = t.now ? [{ s: doesOf(t) }] : doesIn(t);
+    let at = 0;
+    for (const { s, bad } of bits as { s: string; bad?: boolean }[]) {
+      if (!t.now) g.fillStyle = bad ? C.failed : C.ink2;
+      const words = (at ? ' · ' : '') + s;
+      const [says] = wrapAt(m, words, 13, 400, room - at, 1);
+      if (says) g.fillText(says, px(x + at), px(Y(t.y) + 20));
+      at += widthAt(m, words, 13);
+    }
   }
 
   /* ---------- a chat ---------- */

@@ -14,7 +14,7 @@ import { MIN, clamp, ease, isLive, one, type Chat, type Look, type Model } from 
 import { half } from './paths';
 import { countsOf } from './questions';
 import { clean, grown, widthAt, wrapAt } from './text';
-import { allOf, atWorkIn, brokenIn, doesOf, groundOf, leadsLine, nameOf, readerOf, wayOf, wordOf, type Track, type Way } from './tracks';
+import { allOf, atWorkIn, brokenIn, doesIn, doesOf, groundOf, leadsLine, nameOf, readerOf, wayOf, wordOf, type Track, type Way } from './tracks';
 import { askers, broke, failedOnes, lasted, plural, wantHim, when } from './world';
 
 export type Stands = 'asks' | 'failed' | 'works' | 'still' | 'ended' | 'over' | 'rests'; // still: silent, or its limit is used up; ended: with a question to him; over: finished or merged; rests: new, stopped or waiting
@@ -163,7 +163,7 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const far: Bit[] = [
     v ? { s: v.words, bad: v.colour === 'failed' } : { s: '' },
     checks ? { s: `${plural(checks, 'check')} failed`, bad: true } : { s: '' },
-    { s: task?.pull && !task.pull.merged ? `Pull request ${task.pull.number} open` : '' },
+    { s: task?.pull && !task.pull.merged && !v?.words.includes(`Pull request ${task.pull.number} `) ? `Pull request ${task.pull.number} open` : '' },
     { s: n < 2 ? '' : over.length === n ? `${n === 2 ? 'Both' : `All ${n}`} chats finished` : [works.length && `${works.length} of ${n} chats at work`, over.length && `${over.length}${works.length ? '' : ` of ${n} chats`} finished`].filter(Boolean).join(', ') },
   ].filter((b) => b.s);
   const step = is === 'works' || is === 'rests' ? stepOfPlan(first) : ''; // also while it waits for a chat
@@ -264,7 +264,7 @@ const stateIn = (m: Model, t: Track): string => {
 // request and who works on it.
 function jobRow(m: Model, t: Track, one1: boolean, c: Columns): JobRow {
   const [is, goes] = [wayOf(m, t), { s: doesOf(t) }];
-  if (!t.now) return { t, is, y: 0, high: LINE, words: flow(m, [{ s: nameOf(t) }, goes].filter((b) => b.s), INTO, 18, c.wide - INTO, 14, 1, 22, 'ink2').words };
+  if (!t.now) return { t, is, y: 0, high: LINE, words: flow(m, [{ s: nameOf(t) }, ...doesIn(t)], INTO, 18, c.wide - INTO, 14, 1, 22, 'ink2').words };
   const y = one1 ? 18 : 24;
   const [name] = wrapAt(m, nameOf(t), 15, 600, Math.max(30, c.state - INTO - 18), 1);
   const words: Word[] = [{ s: name!, x: INTO, y, size: 15, weight: 600, ink: 'ink' }, { s: stateIn(m, t), x: c.state, y, size: 14, weight: 600, ink: 'state' }];

@@ -159,17 +159,21 @@ export function jobsLine(jobs: readonly JobNow[]): string {
   return [[text, failed].filter(Boolean).join(', '), pulls].filter(Boolean).join(' · ');
 }
 
-// Of those that have no line of their own on the map: "9 more jobs ended", "4 pull requests open · 5 merged".
-export function moreLine(jobs: readonly JobNow[]): { text: string; pulls: string } {
+// Of those that have no line of their own on the map: "9 more jobs ended", then "1 failed", which is red, and the rest of that line:
+// "1 without a report · 4 pull requests open · 3 merged".
+export function moreLine(jobs: readonly JobNow[]): { text: string; failed: string; rest: string } {
+  const [failed, silent] = (['failed', 'silent'] as const).map((is) => jobs.filter((j) => j.is === is).length);
+  const rest = [silent && `${silent} without a report`, pullsOf(jobs)].filter(Boolean).join(' · ');
+  return { text: moreOf(jobs), failed: failed ? `${failed} failed` : '', rest };
+}
+const moreOf = (jobs: readonly JobNow[]): string => (jobs.length ? `${jobs.length} more ${jobs.length === 1 ? 'job' : 'jobs'} ended` : '');
+function pullsOf(jobs: readonly JobNow[]): string {
   const [open, merged] = [openPulls(jobs), jobs.filter((j) => j.is === 'merged').length];
-  return {
-    text: jobs.length ? `${jobs.length} more ${jobs.length === 1 ? 'job' : 'jobs'} ended` : '',
-    pulls: [open && `${many(open, 'pull request')} open`, merged && (open ? `${merged} merged` : `${many(merged, 'pull request')} merged`)].filter(Boolean).join(' · '),
-  };
+  return [open && `${many(open, 'pull request')} open`, merged && (open ? `${merged} merged` : `${many(merged, 'pull request')} merged`)].filter(Boolean).join(' · ');
 }
 
 // Of those that are folded on a page: "6 more jobs finished · 2 pull requests open". '' for none.
 export function moreFinished(jobs: readonly JobNow[]): string {
-  const { text, pulls } = moreLine(jobs.map((j) => (j.is === 'merged' ? { ...j, is: 'finished' as const } : j)));
+  const [text, pulls] = [moreOf(jobs), pullsOf(jobs.filter((j) => j.is !== 'merged'))];
   return [jobs.every((j) => j.is === 'finished' || j.is === 'merged') ? text.replace(/ended$/, 'finished') : text, pulls].filter(Boolean).join(' · ');
 }
