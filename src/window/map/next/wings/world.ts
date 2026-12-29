@@ -616,7 +616,7 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     if (from?.is !== 'chat' || to?.is !== 'chat' || from === to || x.kind === 'note' || x.kind === 'shell' || x.status === 'dropped' || x.status === 'failed') continue;
     const key = from.id < to.id ? `${from.id}|${to.id}` : `${to.id}|${from.id}`;
     const list = lists.get(key);
-    const msg = { at: Date.parse(x.at), from, to, text: wordsOf(x), of: x };
+    const msg = { at: Date.parse(x.at), from, to, text: wordsOf(x, app.messages), of: x };
     if (list) list.push(msg);
     else lists.set(key, [msg]);
   }
@@ -640,7 +640,7 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     if (a?.is !== 'chat' || b?.is !== 'chat') continue;
     const old = was.get(t.key);
     const before = new Map(old?.list.map((x) => [x.of, x]));
-    const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
+    const list = (lists.get(t.key) ?? []).map((x) => Object.assign(before.get(x.of) ?? x, { text: x.text })); // a later message can show what this one is about
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
     list.sort((x, y) => x.at - y.at);
     const asked = t.owed.findLast((x) => (m.byId.get(x.from) as Chat | undefined)?.now.waitingFor === x.by);

@@ -321,6 +321,10 @@
         rests: [...p.querySelectorAll('.pj-rest-name')].map(name),
       }));
     },
-    home: () => document.querySelector('main.hn .hn-head')?.textContent ?? null,
+    // The names of the pieces under At work.
+    home: () => {
+      const list = [...(document.querySelector('main.hn')?.querySelectorAll('.hn-work h2') ?? [])].find((h) => h.textContent === 'At work')?.nextElementSibling;
+      return document.querySelector('main.hn') && [...(list?.querySelectorAll('.cw-name') ?? [])].map((x) => x.textContent);
+    },
   };
 })();

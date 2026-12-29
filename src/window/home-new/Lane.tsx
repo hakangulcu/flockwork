@@ -1,6 +1,6 @@
 // Who needs him: a lane for each request, open from the start, with the whole request and its buttons. Which ones there are and where
 // each stands: lanesOf in places.ts. One that he answered keeps its place and its height, and says what became of it.
-import { useContext, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BothDoing, type BothDoes } from '../both/acts';
 import { MAKING, rowOf } from '../both/words';
 import { WorkRow } from '../calm/work';
@@ -220,7 +220,12 @@ function OneQuestion({ id, chatId, q, onAnswer }: { id: string; chatId: string; 
   const [own, setOwn] = useDraft<Record<number, string>>(ownWords(chatId, [q]), {});
   const words = own[0] ?? '';
   const [writes, setWrites] = useState(!!words);
-  const send = () => void (words.trim() && onAnswer({ [q.question]: words.trim() }));
+  const sent = useRef(false); // a second Return while the engine takes the first sends nothing
+  const send = () => {
+    if (!words.trim() || sent.current) return;
+    sent.current = true;
+    void Promise.resolve(onAnswer({ [q.question]: words.trim() })).finally(() => (sent.current = false));
+  };
   return (
     <div role="group" aria-label="Question for you">
       <p className="hn-question">{q.question}</p>
@@ -242,9 +247,9 @@ function OneQuestion({ id, chatId, q, onAnswer }: { id: string; chatId: string; 
             onChange={(e) => setOwn((x) => ({ ...x, 0: e.target.value }))}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !words) return e.stopPropagation(), setWrites(false);
-              if (e.key !== 'Enter' || e.shiftKey || e.repeat || e.nativeEvent.isComposing) return;
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
               e.preventDefault();
-              send();
+              if (!e.repeat) send();
             }}
           />
         ) : (

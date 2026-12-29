@@ -169,12 +169,20 @@ export class StartedChats {
     return this.origin(p, accountId)?.chat ?? null;
   }
 
+  // The commands between this process and the CLI of the chat that started it, the nearest first.
+  commandsAbove(pid: number): string[] {
+    const above = this.above.get([...this.seenAt.keys()].findLast((key) => key.startsWith(`${pid} `)) ?? '') ?? [];
+    const end = above.findIndex((a) => this.deps.ownChat(a.pid) || this.oldClis.has(a.key) || this.sessions.has(a.key) || this.known.has(a.key));
+    return above.slice(0, end < 0 ? undefined : end).map((a) => a.command);
+  }
+
   // A run of a chat that is on the map now, seen as a process.
   ran(chat: Chat, p: Process): void {
     const from = this.origin(p, chat.accountId);
     const key = keyOf(p);
     if (!from || from.chat.id === chat.id || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
-    this.add(chat, { by: from.chat.id, key, from: Date.parse(`${p.startedAt} UTC`), to: null, process: true, one: runsPrint(p.command) && !p.command.includes('--input-format'), asked: false, doubt: false, shell: plain(from.command) });
+    // Without what the CLI puts before its command: of a long one only the beginning is kept, and compared.
+    this.add(chat, { by: from.chat.id, key, from: Date.parse(`${p.startedAt} UTC`), to: null, process: true, one: runsPrint(p.command) && !p.command.includes('--input-format'), asked: false, doubt: false, shell: plain(commandIn(from.command)) });
   }
 
   // A run of it that only a command of the caller tells of.
@@ -371,7 +379,7 @@ export class StartedChats {
 export const probably = (by: string): string => `Probably started by "${by}": a command of that chat names this one.`;
 
 // The command that a shell of a CLI runs, without what the CLI puts around it.
-const commandIn = (shell: string): string => (/\beval (.*?)(?: \\?< ?\/dev\/null[^<]*)?$/s.exec(shell) ?? /^\S*sh (?:-\w+ )*-\w*c (.*)$/s.exec(shell))?.[1] ?? shell;
+export const commandIn = (shell: string): string => (/\beval (.*?)(?: \\?< ?\/dev\/null[^<]*)?$/s.exec(shell) ?? /^\S*sh (?:-\w+ )*-\w*c (.*)$/s.exec(shell))?.[1] ?? shell;
 
 // Both without all but letters and digits: what ps shows, and the command of a call.
 const sameCommand = (shell: string, text: string): boolean => !!text && !!shell && (shell.includes(text) || text.includes(shell));
