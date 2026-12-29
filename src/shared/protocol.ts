@@ -249,6 +249,7 @@ export interface AgentJob {
   doer: Id; // the one of them that does the job, or did it last: with a worktree of its own on the branch
   state: AgentJobState;
   asks?: string; // of 'asks': what it wants, in one line. Whole, with Allow, it stands with the chat only
+  asksIn?: Id; // the chat of the agent that asks: Allow stands there. It need not be the lead
   since: IsoTime; // since when it stands so. working: since the first of those began that are at work now
   went: { started: IsoTime; changed?: IsoTime; pushed?: IsoTime; opened?: IsoTime; merged?: IsoTime }; // what the app saw happen, and when. Missing: it did not see it
   unnamed?: true; // the branch still has the name that the CLI gave it
@@ -1394,7 +1395,7 @@ export type TranscriptItem =
   // exitCode: a command ran and ended with this, which is not 0. Missing: it went well, never ran, or the CLI did not say
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true; exitCode?: number }
   // agentId, kind, model, run, worktree: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
-  // somebody ended it. An agent that ended can start again.
+  // somebody ended it. An agent that ended can start again. model, worktree: also with a 'progress', when the CLI said it only after the start.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; worktree?: AgentWorktree; text?: string; stopped?: true }
   // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 58.
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }

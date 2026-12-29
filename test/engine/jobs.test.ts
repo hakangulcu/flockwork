@@ -135,7 +135,7 @@ it('shows agents with a worktree and changes of their own as jobs, with the agen
   Object.assign(w.chats.get('lead')!, { state: 'needs_permission' });
   w.jobs().saw({ type: 'chat', chat: w.chats.get('lead')! });
   await w.shows(['worktree-agent-login "Job of login" of lead [login helper] asks', 'worktree-agent-tax "Job of tax" of lead [tax] failed']);
-  expect(w.projects.get('shop')!.jobs![0]).toMatchObject({ asks: 'It wants to run: npm test', doer: 'login', unnamed: true });
+  expect(w.projects.get('shop')!.jobs![0]).toMatchObject({ asks: 'It wants to run: npm test', asksIn: 'lead', doer: 'login', unnamed: true });
   w.follow('lead', { type: 'permission_closed', requestId: 'r1' });
   helper.ends('done', '');
   await w.shows(['worktree-agent-login "Job of login" of lead [login helper] finished', 'worktree-agent-tax "Job of tax" of lead [tax] failed']);
@@ -213,7 +213,7 @@ it('says that a branch is pushed only while the remote has all of it, and takes 
   w.later(30 * 60_000);
   await w.shows(['fix-login "Fix the login" of lead [a] pull_open #7']);
   expect(w.projects.get('shop')!.jobs![0]!.pull).toEqual({ repo: 'mira-k/shop', number: 7, url: 'https://github.com/mira-k/shop/pull/7', title: 'Fix the login', state: 'open' });
-  w.hub({ pulls: [{ ...pull, state: 'MERGED', mergedAt: new Date(Date.now() + 3_600_000).toISOString() }] });
+  w.hub({ pulls: [{ ...pull, oid: git(a.folder, 'rev-parse', 'HEAD').trim(), state: 'MERGED', mergedAt: new Date(Date.now() + 3_600_000).toISOString() }] });
   w.later(60_000); // too soon
   w.later(5 * 60_000);
   await w.shows(['fix-login "Fix the login" of lead [a] merged #7']);
@@ -287,6 +287,35 @@ it('calls a job merged only when all of its work is in the pull request', async 
   await w.shows(['fix-login "Fix 8" of lead [login] pull_open #8', 'fix-tax "Job of tax" of lead [tax again] failed']);
 });
 
+it('calls it merged only when git says that the last commit here is in the pull request, or in the main branch', async () => {
+  const w = world();
+  const repo = w.project('shop');
+  w.chat('lead', 'shop');
+  const start = Date.now();
+  const [late, updated, unknown] = ['late', 'updated', 'unknown'].map((id) => pushed(w, id, `fix-${id}`)) as [ReturnType<typeof pushed>, ReturnType<typeof pushed>, ReturnType<typeof pushed>];
+  await until(() => w.projects.get('shop')!.jobs?.filter((j) => j.pushed).length === 3, 'three pushed branches');
+  late.commits(start + MIN); // before the merge, and it stays only here
+  const over = (head: string) => git(repo, 'commit-tree', '-p', head, '-m', 'Update branch', `${head}^{tree}`).trim(); // as GitHub does it
+  const merged = (number: number, id: string, oid: string) => ({ number, repo: 'mira-k/shop', from: 'mira-k/shop', head: `fix-${id}`, base: 'main', oid, title: `Fix ${number}`, state: 'MERGED', mergedAt: new Date(start + 30 * MIN).toISOString() });
+  w.hub({ pulls: [merged(1, 'late', late.head), merged(2, 'updated', over(updated.head)), merged(3, 'unknown', 'f'.repeat(40))] });
+  for (const id of ['late', 'updated', 'unknown']) git(repo, 'update-ref', '-d', `refs/remotes/origin/fix-${id}`); // fetch --prune: GitHub deleted them
+  for (const a of [late, updated, unknown]) a.ends();
+  w.later(31 * MIN);
+  await w.shows(['fix-late "Job of late" of lead [late] finished', 'fix-updated "Fix 2" of lead [updated] merged #2', 'fix-unknown "Job of unknown" of lead [unknown] finished']);
+  // It is not asked the same again at every look.
+  process.env.GIT_TRACE = path.join(w.root, 'trace');
+  ends.push(() => delete process.env.GIT_TRACE);
+  for (let i = 0; i < 3; i++) (w.later(MIN), await w.rest());
+  const ran = readFileSync(process.env.GIT_TRACE, 'utf8');
+  expect([ran.match(/built-in: git worktree list/g)?.length, ran.match(/built-in: git for-each-ref \S*--(?:merged|contains)/g)]).toEqual([3, null]);
+  // Git knows more once the main branch came. Without its worktree and its branch a job is what it was.
+  git(repo, 'update-ref', 'refs/remotes/origin/main', over(unknown.head));
+  for (const a of [late, updated]) git(repo, 'worktree', 'remove', '--force', a.folder);
+  git(repo, 'branch', '-D', 'fix-late', 'fix-updated');
+  w.later(MIN);
+  await w.shows(['fix-late "Job of late" of lead [late] finished', 'fix-updated "Fix 2" of lead [updated] merged #2', 'fix-unknown "Fix 3" of lead [unknown] merged #3']);
+});
+
 it('gives a pull request that a command opened only to the job whose branch or worktree it is from', async () => {
   const w = world();
   const repo = w.project('shop');
@@ -294,7 +323,9 @@ it('gives a pull request that a command opened only to the job whose branch or w
   const a = w.agent('lead', 'a');
   a.git('switch', '--quiet', '-c', 'fix-login');
   a.edits();
-  const opens = (number: number, command: string, by = a) => by.does('Bash', { command }, `https://github.com/mira-k/shop/pull/${number}\n`);
+  git(repo, 'config', 'remote.origin.pushurl', 'https://github.com/mira-k/shop.git');
+  w.hub({ ways: ['signed out'] });
+  const opens = (number: number, command: string, says = `https://github.com/mira-k/shop/pull/${number}\n`) => a.does('Bash', { command }, says);
   const lead = (number: number, command: string) => {
     w.follow('lead', { type: 'tool_call', callId: `l${number}`, name: 'Bash', input: { command }, subagentOf: null });
     w.follow('lead', { type: 'tool_result', callId: `l${number}`, ok: true, text: `https://github.com/mira-k/shop/pull/${number}\n` });
@@ -304,15 +335,20 @@ it('gives a pull request that a command opened only to the job whose branch or w
   opens(3, 'cd /elsewhere && gh pr create --fill');
   opens(4, 'cd /elsewhere && gh pr create --head fix-login --fill');
   opens(5, 'gh pr create --fill && cd /elsewhere && gh pr create --fill');
+  const notes = 'As in https://github.com/mira-k/shop/pull/2\nhttps://github.com/someone/else/pull/3\n';
+  opens(3, 'cat NOTES.md; gh pr create --fill', `${notes}a pull request exists: https://github.com/mira-k/shop/pull/4\n`);
   await w.rest();
   await w.shows(['fix-login "Job of a" of lead [a] working']);
   opens(6, 'gh pr create --title x --body "$(cat <<\'EOF\'\nLike --head other\nEOF\n)"');
   await w.shows(['fix-login "Job of a" of lead [a] working #6']);
+  opens(3, 'gh pr create --repo someone/else --fill', notes);
+  await w.shows(['fix-login "Job of a" of lead [a] working #3']);
   lead(7, 'gh pr create -H fix-login --fill');
   await w.shows(['fix-login "Job of a" of lead [a] working #7']);
+  opens(8, 'cat NOTES.md; gh pr create --fill', `${notes}\nCreating pull request\nhttps://github.com/mira-k/shop/pull/8\n`);
+  await w.shows(['fix-login "Job of a" of lead [a] working #8']);
   // GitHub knows no such pull request of the branch.
-  git(repo, 'config', 'remote.origin.pushurl', 'https://github.com/mira-k/shop.git');
-  w.later(5 * MIN);
+  w.later(31 * MIN);
   await w.shows(['fix-login "Job of a" of lead [a] working']);
 });
 

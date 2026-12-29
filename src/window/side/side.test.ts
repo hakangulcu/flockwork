@@ -14,6 +14,7 @@ import { jobsOf } from '../../shared/jobs';
 import { openedByHim } from '../state/opened';
 import { aroundOf, isSilent, standsOf, watchedAt } from './around';
 import { ChatSide } from './ChatSide';
+import { opensJob } from '../calm/jobs';
 import { JobSide, JobsSide } from './JobSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
@@ -275,8 +276,16 @@ test('a job of agents says only what the app saw of it, and nothing can be sent,
   expect(asks.said).toContain('Asks you, 4 min 4 agents at work late-answer Wants to run a command: npm run try-bank -- --slow Open to allow');
   expect(asks.buttons.filter((b) => /allow|deny|merge|finish/i.test(b))).toEqual(['Open to allow']);
 
-  // All of them stand at the side of their lead.
+  // The one that asks is an agent of another chat, and the lead asks something else at the same time.
+  const app = day('jobsask').app;
+  const [first, ...rest] = app.projects;
+  const jobs = first!.jobs!.map((x) => (x.state === 'asks' ? { ...x, asksIn: 'delivery-lead' } : x));
+  const two = new Model({ ...app, projects: [{ ...first!, jobs }, ...rest] }, {}, new Set(), Date.now());
+  expect(opensJob(two, jobsOf(two.app, LEAD).stand.find((x) => x.is === 'asks')!)).toEqual({ kind: 'chat', id: 'delivery-lead' });
+
+  // All of them stand at the side of their lead, and the number of its other agents is that of the pages.
   const many = day('jobsmany');
+  expect(aroundOf(many, many.chat(LEAD)!).map((w) => w.text)).toEqual(['All 31 jobs', '3 agents at work', '1 failed']);
   expect(aroundOf(many, many.chat(LEAD)!).find((w) => w.key === 'jobs')).toEqual({ key: 'jobs', text: 'All 31 jobs', to: { kind: 'jobs', chatId: LEAD } });
   const all = text(renderToStaticMarkup(createElement(JobsSide, { s: { model: many, room: [300, 900], width: 460 } as unknown as SideProps, thing: { kind: 'jobs', chatId: LEAD }, c: many.chat(LEAD)! })));
   expect(all).toMatch(/All 31 jobs .*Failed T .*Mails go out twice .*Ended without a report T .*Empty basket after a week It ended without a report\./);

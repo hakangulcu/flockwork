@@ -1126,7 +1126,7 @@ export class OutsideFollower {
     }
     return {
       calls,
-      agents: new Map(states.map((s) => [s.callId, s.status])),
+      agents: new Map(states.flatMap((s) => (s.status === 'progress' ? [] : [[s.callId, s.status] as const]))),
       runs: new Map(states.flatMap((s) => (s.agentId?.startsWith('wf_') ? [[s.agentId, s.callId] as const] : []))),
       ends,
     };
