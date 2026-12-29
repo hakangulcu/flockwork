@@ -28,7 +28,7 @@ export type PaletteAction =
   | { type: 'night' }
   | { type: 'small' }
   | { type: 'search_chats'; text: string }
-  | { type: 'settings'; section?: Section }
+  | { type: 'settings'; section?: Section; place?: string; line?: string } // place, line: SettingsAt
   | { type: 'project_settings' }
   | { type: 'switches'; projectId: Id }
   | { type: 'next_needs' }
@@ -47,6 +47,7 @@ export interface PaletteItem {
   account?: Account;
   needs?: boolean;
   inView: boolean;
+  typed?: true; // it shows only once he has typed something: there are too many of its kind to look through
   action: PaletteAction;
 }
 
@@ -59,6 +60,60 @@ export interface PaletteContext {
   hasUnfolded: boolean;
   needingCount: number;
   canSmall?: boolean; // in the app, not in a browser
+}
+
+// The lines of Settings, as they are called there, and the words that people use for them.
+interface SettingLine {
+  line: string; // data-setting of the line, or the card that is all about it
+  at: Section | { place: string; name: string };
+  name: string;
+  words: string;
+}
+export function settingLines({ model, projects, canSmall }: Pick<PaletteContext, 'model' | 'projects' | 'canSmall'>): SettingLine[] {
+  const { app } = model;
+  const has = (provider: string) => model.accounts.some((a) => a.provider === provider);
+  const several = (all?: readonly unknown[]) => (all?.length ?? 0) > 1;
+  const lines: (SettingLine | false | undefined)[] = [
+    { line: 'handover', at: 'limits', name: 'When an account is used up, its chats', words: 'limit handover hand over move stop wait take over' },
+    { line: 'localFirst', at: 'limits', name: 'Small jobs try a model on this Mac first', words: 'local ollama' },
+    { line: 'allowedAccounts', at: 'permissions', name: 'Chats may use these accounts', words: 'allowed' },
+    { line: 'allowedProviders', at: 'permissions', name: 'Chats may run on these providers', words: 'allowed claude gemini' },
+    { line: 'mayPublish', at: 'permissions', name: 'Chats may push their branch and open its pull request', words: 'publish github pr git' },
+    { line: 'askOutside', at: 'permissions', name: 'Ask me before text from outside gives another chat work', words: 'web page mail injection safety' },
+    { line: 'set_chats_cross_account', at: 'permissions', name: 'Chats may write to chats on another account', words: 'messages cross personal work' },
+    { line: 'set_loop_brake', at: 'permissions', name: 'After many messages between two chats, ask me if they go on', words: 'loop brake circles' },
+    { line: 'defaults', at: 'chats', name: 'A new chat starts on', words: 'default account model effort' },
+    { line: 'maxChatAgeMinutes', at: 'chats', name: 'A chat can be used again after it was quiet for', words: 'age old reuse time' },
+    { line: 'set_show_open_chats', at: 'chats', name: 'Chats that are open in your terminals show here', words: 'outside import found folders' },
+    app.unheard && { line: 'set_unheard', at: 'chats', name: 'When a task is ready, look for what nobody told you', words: 'branches looks how often a day most warnings decisions undecided' },
+    canSmall && { line: 'command', at: 'chats', name: 'The flockwork command for your terminal', words: 'shell install path orch' },
+    several(app.openWith?.editors) && { line: 'set_open_with', at: 'chats', name: 'Tasks, chats and changed files open in this editor', words: 'open with code ide' },
+    several(app.openWith?.terminals) && { line: 'set_open_with', at: 'chats', name: 'Tasks and chats open in this terminal', words: 'open with iterm' },
+    { line: 'text', at: 'chats', name: 'Every chat gets these instructions', words: 'prompt rules tell' },
+    (has('claude') || has('gemini')) && { line: 'set_own_screen', at: 'chats', name: 'Chats have their own screen, or none', words: 'terminal cli drawn claude gemini' },
+    { line: 'switches', at: 'projects', name: 'Switches', words: 'mix try finished tasks together' },
+    { line: 'theme', at: 'look', name: 'Colours of the window', words: 'theme dark light mode colors appearance' },
+    { line: 'pages', at: 'look', name: 'Home, All projects and the map', words: 'earlier old new look pages' },
+    { line: 'terminal', at: 'look', name: 'Text in terminals', words: 'font size' },
+    { line: 'terminalTheme', at: 'look', name: 'Colours of terminals', words: 'theme dark light colors' },
+    ...projects.filter((p) => !p.found).flatMap((p): SettingLine[] => {
+      const at = { place: `p:${p.id}`, name: p.name };
+      return [
+        { line: 'trust', at, name: `Trust in ${p.name}`, words: `${p.trusted ? 'trusted' : 'not trusted yet'} permissions safety` },
+        { line: 'baseBranch', at, name: `New tasks in ${p.name} start from`, words: 'base branch main' },
+        { line: 'setupCommand', at, name: `First command in a new worktree of ${p.name}`, words: 'setup install npm' },
+        { line: 'copyFiles', at, name: `Files copied into a new worktree of ${p.name}`, words: 'env copy' },
+      ];
+    }),
+    ...model.accounts.flatMap((a): SettingLine[] => {
+      const at = { place: `a:${a.id}`, name: a.name };
+      return [
+        a.local ? { line: 'local', at, name: `How ${a.name} runs`, words: 'address url model context tokens' } : { line: 'sharing', at, name: `What ${a.name} shares`, words: 'account share separate skills memory' },
+        { line: 'name', at, name: `Name of ${a.name}`, words: 'account rename' },
+      ];
+    }),
+  ];
+  return lines.filter((x) => !!x);
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
@@ -179,7 +234,14 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   section('limits', 'Limits', 'What chats do when an account is used up', 'handover move local model');
   section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
   section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen flockwork command terminal');
+  section('projects', 'Projects', 'What counts in each one, and Switches', 'repository folder add');
   section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');
+  settingLines(ctx).forEach(({ line, at, name, words }, i) => {
+    const place = typeof at === 'string' ? '' : at.place;
+    const of = typeof at === 'string' ? at[0]!.toUpperCase() + at.slice(1) : at.name;
+    const sub = `Settings, ${of}`;
+    items.push({ id: `set:${i}:${place}:${line}`, kind: 'action', label: name, sub, keywords: words, inView: place === `p:${view}`, typed: true, action: { type: 'settings', place, line, ...(typeof at === 'string' && { section: at }) } });
+  });
   for (const p of projects.filter((x) => switchesOn(model, x.id))) act(`switches-${p.id}`, `Switches of ${p.name}`, 'Try finished tasks together before anything is merged', 'mix ready merge product run', { type: 'switches', projectId: p.id });
   if (view !== 'all' && model.project(view)) {
     act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });
@@ -217,7 +279,7 @@ export function filterPalette(items: readonly PaletteItem[], rawQuery: string): 
   const q = fold(rawQuery).trim();
   const words = q.split(/\s+/).filter(Boolean);
   if (!words.length) {
-    return [...items].sort((a, b) => {
+    return items.filter((x) => !x.typed).sort((a, b) => {
       // Empty query: chats needing you first, then projects, tasks, other chats, actions (preferring current view).
       const bucket = (x: PaletteItem) =>
         x.kind === 'chat' && x.needs ? 0 : x.kind === 'project' ? 1 : x.kind === 'task' ? 2 : x.kind === 'chat' ? 3 : 4;
@@ -239,6 +301,7 @@ export function filterPalette(items: readonly PaletteItem[], rawQuery: string): 
       const kb = KIND_RANK[b.item.kind];
       if (ka !== kb) return ka - kb;
       if (a.item.needs !== b.item.needs) return a.item.needs ? -1 : 1;
+      if (a.item.typed !== b.item.typed) return a.item.typed ? 1 : -1; // Settings itself before a line of it
       if (a.item.inView !== b.item.inView) return a.item.inView ? -1 : 1;
       return a.item.label.localeCompare(b.item.label);
     })

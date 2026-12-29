@@ -136,7 +136,7 @@ describe('panel sizes', () => {
     expect([held('Enter', on('button'), false), held('Enter', on('textarea')), held('Escape', on('.xterm')), held('ArrowDown', on('button'))]).toEqual([false, false, false, false]);
   });
 
-  it('matches window shortcuts and ignores keys in text fields, xterm screens, and dialogs', () => {
+  it('matches window shortcuts, from a text field only those that lead elsewhere, and none from xterm screens and dialogs', () => {
     const key = (key: string, extra: Partial<Parameters<typeof matchShortcut>[0]> = {}) => ({
       key,
       metaKey: true,
@@ -167,7 +167,11 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('j', { target: targetMatching('.screen') }), false)).toBeNull();
     expect(matchShortcut(key('1', { target: targetMatching('.xterm') }), false)).toBeNull();
     expect(matchShortcut(key('k', { target: targetMatching('.screen') }), false)).toBeNull();
-    expect(matchShortcut(key('k', { target: targetMatching('textarea') }), false)).toBeNull();
+    // In a field of the app he goes on with the keys that lead elsewhere; the others belong to the field.
+    const inField = (k: string, extra = {}) => matchShortcut(key(k, { target: targetMatching('textarea'), ...extra }), false)?.kind;
+    expect(['k', 'j', 'n', ',', '1', '9'].map((k) => inField(k))).toEqual(['palette', 'needs', 'new_chat', 'settings', 'tab', 'tab']);
+    expect(['z', 'f', '0', '=', '-'].map((k) => inField(k))).toEqual(Array(5).fill(undefined));
+    expect(inField('k', { isComposing: true })).toBeUndefined();
     expect(matchShortcut(key('k'), true)).toBeNull();
     expect(matchShortcut(key('n', { target: targetMatching('dialog') }), false)).toBeNull();
   });

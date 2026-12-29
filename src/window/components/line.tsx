@@ -1,5 +1,5 @@
 // The lines of Settings: a sentence, and at its right what holds now, as a choice or a switch.
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from 'react';
 import { hintOf } from '../calm/settings/hint';
 import { NEXT } from '../state/pages';
 import { useSession } from '../state/session';
@@ -37,11 +37,15 @@ export function Line({ setting, words, about, hint, below, error, children }: { 
   );
 }
 
-// Lines that are seldom used stand behind More, but one that is set to something always shows.
-export function Seldom({ name, what, lines }: { name: string; what: string; lines: readonly { key: string; set: boolean; line: ReactNode }[] }) {
+// The line that he looked for by its name (SettingsAt.line).
+export const AskedFor = createContext<string | null>(null);
+
+// Lines that are seldom used stand behind More, but one that is set to something always shows, and one that was asked for.
+export function Seldom({ name, what, lines }: { name: string; what: string; lines: readonly { key: string; setting?: string; set: boolean; line: ReactNode }[] }) {
   const [open, setOpen] = useSession(`settings:more:${name}`, false);
   const shown = useRef(new Set<string>()); // since the page opened: a line does not go away under the pointer
-  for (const l of lines) if (l.set) shown.current.add(l.key);
+  const asked = useContext(AskedFor);
+  for (const l of lines) if (l.set || (l.setting && l.setting === asked)) shown.current.add(l.key);
   const hidden = lines.filter((l) => !shown.current.has(l.key));
   return (
     <>
