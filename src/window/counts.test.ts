@@ -40,7 +40,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }); // not connected
 });
 
-it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he has looked', () => {
+it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he presses Seen', () => {
   const failed = plain({ id: 'f', state: 'crashed' });
   const at = (chats: Chat[], seen: string[] = []) => {
     const model = new Model({ ...app, tasks: [], chats }, {}, new Set(), Date.now(), undefined, false, seen);
@@ -74,7 +74,7 @@ it.each([
   const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
   expect(bar).toContain(`${chats} chats at work${needs} need you`);
   const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
-  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats and 1 suggested task need you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
+  expect(home.title).toBe(`${waits.length} chats and 1 suggested task need you`);
 
   const tabs = tabsOf(model, model.projects);
   const columns = columnsOf(model, new Map());

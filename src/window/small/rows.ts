@@ -9,7 +9,7 @@ import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
 import { countOf, endedWords, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
-import { endedOf } from '../home-new/Ended';
+import { endedOf } from '../home-new/ended';
 import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
 import { modelLimitLabel, STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';

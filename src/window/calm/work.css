@@ -28,7 +28,7 @@
 .cw-far{margin-top:2px!important;font:var(--c-small);color:var(--c-ink3);overflow-wrap:anywhere}
 .cw-far .c-link{position:relative;z-index:1;text-align:left;color:var(--c-ink1)}.cw-far .c-link:hover{color:var(--c-ink)}
 .cw-far .c-link[data-is=failed]{color:var(--c-failed)}.cw-far em{font-style:normal;color:var(--c-failed)}
-.cw-by{display:inline-flex;align-items:center;gap:6px}
+.cw-by .c-sign{margin-right:6px;vertical-align:-1px}
 
 /* a line of its own that opens something else: what he may not have heard, a question from before */
 .cw-more{position:relative;z-index:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:3px;padding-bottom:1px;text-align:left;font:var(--c-words);color:var(--c-ink1);overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}

@@ -8,7 +8,7 @@ import { withSwarm } from './demo/swarm';
 import { needCards } from './home';
 import { areasOf } from './map/scene';
 import { sightOf } from './map/sight';
-import { Model, accountBlocked, askedTo, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject, wantsTo } from './model';
+import { Model, accountBlocked, askedTo, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, troubleOf, writePreview, withoutProject, wantsTo } from './model';
 import { span } from '../shared/describe';
 import { sameWorkOf } from './sameWork';
 import { needsDetail } from './triage';
@@ -308,14 +308,15 @@ describe('chats that need the user', () => {
     expect(needs(quiet(setState(start(), 'crashed'), at), [], true)).toBe(false); // not connected: not known
   });
 
-  it('stop counting once the user has looked, until it happens again', () => {
+  it('one that failed counts until the user presses Seen, also after they looked at it, and again when it fails again', () => {
     const crashed = setState(start(), 'crashed');
-    expect(needs(crashed, look(crashed, 'c-cli'))).toBe(true); // they look at another chat
-    const seen = look(crashed, 'c-tcode');
-    expect(needs(crashed, seen)).toBe(false);
-    expect(needs(crashed, look(crashed, null, seen))).toBe(false); // still seen after they look away
+    expect(needs(crashed, look(crashed, 'c-tcode'))).toBe(true);
+    const seen = [troubleOf(crashed.app!.chats.find((c) => c.id === 'c-tcode')!)!]; // what the press keeps
+    for (const at of [null, 'c-tcode']) expect(needs(crashed, look(crashed, at, seen))).toBe(false);
     expect(needs(crashed, look(setState(crashed, 'working'), null, seen))).toBe(true); // it ran, and crashed again
+  });
 
+  it('one that is silent stops counting once the user has looked, until it happens again', () => {
     const silent = quiet(setState(start(), 'working'), at);
     const seenSilent = look(silent, 'c-tcode');
     expect(needs(silent, seenSilent)).toBe(false);
