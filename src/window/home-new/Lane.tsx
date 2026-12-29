@@ -31,10 +31,11 @@ export interface LaneProps {
   restarting: boolean;
   starting: boolean;
   lit: boolean;
+  jobs: ReactNode; // one line for those of its agents, the last one
   does: Does;
 }
 
-export function LaneRow({ p, w, row, over, said, height, restarting, starting, lit, does }: LaneProps) {
+export function LaneRow({ p, w, row, over, said, height, restarting, starting, lit, jobs, does }: LaneProps) {
   const cut = w.card?.kind === 'cut';
   const age = w.at ? ageOf(w.at, does.now) : '';
   const state = w.is === 'failed' ? atClock('Failed', w.at, does.now) : w.is === 'silent' ? 'Silent' : cut ? atClock('Cut off', w.at, does.now) : [w.offer ? 'Suggested' : 'Asks you', age].filter(Boolean).join(', ');
@@ -48,6 +49,7 @@ export function LaneRow({ p, w, row, over, said, height, restarting, starting, l
       <WorkRow {...base} is={!row || p.is === 'rests' ? (p.out?.is === 'came' ? 'done' : 'stopped') : p.is === 'works' ? 'works' : 'open'} over still text={now} far={far}>
         <p className="hn-said">{said ? atClock(`${said.text.replace(/\.$/, '')},`, new Date(said.at).toISOString(), does.now) : 'It does not wait for you any more.'}</p>
         {more}
+        {jobs}
       </WorkRow>
     );
   }
@@ -55,6 +57,7 @@ export function LaneRow({ p, w, row, over, said, height, restarting, starting, l
     <WorkRow {...base} is={w.is === 'failed' ? 'failed' : w.is === 'silent' ? 'open' : 'asks'} still={w.is === 'silent'} state={state} at={w.at} far={far}>
       {w.offer ? <Suggested offer={w.offer} starting={starting} does={does} /> : <Asks p={p} w={w} restarting={restarting} does={does} />}
       {more}
+      {jobs}
     </WorkRow>
   );
 }
@@ -93,7 +96,7 @@ function Asks({ p, w, restarting, does }: { p: Piece; w: Asking; restarting: boo
   // A question says itself what it is, and what failed says why.
   const word = card.head || card.word;
   const quiet = card.kind === 'question' || !!card.trust;
-  const what = w.is === 'failed' || card.kind === 'cut' ? '' : quiet ? w.who && `${w.who} asks` : w.who ? `${w.who} ${lower(word)}` : word;
+  const what = w.is === 'failed' || card.kind === 'cut' ? '' : quiet ? w.who && `${w.who} asks` : w.job ? `${w.who ? `${w.who}: its` : 'Its'} job ${w.job} ${lower(word)}` : w.who ? `${w.who} ${lower(word)}` : word;
   return (
     <>
       {what && <p className="hn-what">{what}</p>}
@@ -146,7 +149,7 @@ function Ask({ p, w, restarting, does }: { p: Piece; w: Asking; restarting: bool
           <RequestButton requestKey={key} onPress={() => does.answer(w, SAID[says.no] ?? `You answered: ${says.no}`, { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
             {all || says.no !== 'Deny' ? says.no : 'Do not allow'}
           </RequestButton>
-          {howFar(p, 'rest').length > 0 && <span className="hn-end">{joined(howFar(p, 'rest'))}</span>}
+          {howFar(p, 'rest', 'jobs').length > 0 && <span className="hn-end">{joined(howFar(p, 'rest', 'jobs'))}</span>}
         </div>
       </div>
     );

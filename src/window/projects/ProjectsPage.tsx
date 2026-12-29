@@ -3,17 +3,20 @@
 // columns.ts says what there is, useColumns.ts which have an area, kept.ts what he did by hand.
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
+import type { JobNow } from '../../shared/jobs';
 import { howItRuns, isShell } from '../../shared/request';
 import { Icon } from '../components/icons';
 import { RequestButton } from '../components/AllowButton';
 import { Menu } from '../components/parts';
 import { useCut } from '../components/useCut';
+import { JobRows, JobsFold } from '../calm/jobRows';
+import { goesOn, opensJob } from '../calm/jobs';
 import { Sign, lasted } from '../calm/parts';
 import { WorkRow } from '../calm/work';
 import { EDGE, widthsOf } from '../calm/widths';
 import type { Merges } from '../home';
 import type { Piece } from '../home-new/brought';
-import { howFar, joined, opensAt } from '../home-new/rows';
+import { howFar, inOneRow, joined, opensAt } from '../home-new/rows';
 import { overOf, type OverActs, type Press } from '../map/next/over/state';
 import { clock, fileOf, inputText, STILL_READING, wantsTo, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -260,16 +263,17 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
   const { now: ended, head, yesterday, before } = useMemo(() => daysOf(c.rests, now), [c.rests, now]);
   const model = acts.model;
   const bars = useMemo(() => (day && axis ? barsOf(day, workersOf(c), axis, (id) => model.named(id)?.name) : []), [c, day, axis]); // eslint-disable-line react-hooks/exhaustive-deps
-  const things = new Map<string, Thing>([...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
-  const row = (r: Row) => <Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />;
+  const things = new Map<string, Thing>([...c.jobs.map((j) => [j.key, opensJob(model, j)] as const), ...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
+  const [jobsOpen, setJobsOpen] = useSession<Record<string, boolean>>('jobs:lanes', {}); // the lanes whose jobs he opened below them, here and on Home
+  // The jobs of its agents, directly below it.
+  const jobs = (of: string, all: JobNow[] | undefined, shut = false) => all && <JobRows key={`jobs ${of}`} of={of} jobs={all} shut={shut} now={now} lit={opened?.kind === 'job' ? opened.key : null} over={over} onOpen={(j) => act.open(opensJob(acts.model, j))} />;
+  const row = (r: Row) => [<Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />, jobs(r.key, r.jobs, true)];
   const list = (name: string, all: readonly Piece[]) =>
     all.length > 0 && (
       <>
         <h2>{name}</h2>
         <ul>
-          {all.map((p) => (
-            <Goes key={p.key} p={p} now={now} over={over === p.key} opened={opened} act={act} />
-          ))}
+          {all.map((p) => [<Goes key={p.key} p={p} now={now} over={over === p.key} opened={opened} act={act} />, jobs(p.key, p.jobs, p.is !== 'works' && !p.jobs?.some(goesOn))])}
         </ul>
       </>
     );
@@ -303,9 +307,12 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
       {axis && bars.length > 0 && <Strip bars={bars} axis={axis} over={over} onOver={setOver} onOpen={(b) => act.open(things.get(b.key) ?? { kind: 'chat', id: b.key })} />}
       {c.lanes.length > 0 && (
         <ul className="pj-lanes">
-          {c.lanes.map((l) => (
-            <LaneRow key={l.w.key} l={l} now={now} lit={over === l.p.key || lit(opened, thingOf(l))} acts={acts} act={act} />
-          ))}
+          {c.lanes.map((l, i) => {
+            const { key, jobs: its } = l.p;
+            const first = c.lanes.findIndex((x) => x.p.key === key) === i;
+            const fold = first && its && <JobsFold jobs={its} open={!!jobsOpen[key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [key]: on }))} />;
+            return [<LaneRow key={l.w.key} l={l} now={now} lit={over === key || lit(opened, thingOf(l))} jobs={fold} acts={acts} act={act} />, first && jobsOpen[key] && jobs(key, its)];
+          })}
         </ul>
       )}
       {list('At work', c.works)}
@@ -336,7 +343,7 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
 function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ways = useContext(WaysTo);
   if (offline) return <p className="pj-goes">Not known</p>;
-  const { parts, ended, done, ready } = goesOf(c, now);
+  const { parts, ended, done, ready, jobs } = goesOf(c, now);
   const see = () => (ways && switchesOn(ways.model, c.id) ? ways.open(c.id) : act.open(ready!.rows[0]!.link!.thing));
   return (
     <p className="pj-goes">
@@ -362,6 +369,7 @@ function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: 
           )}
         </span>
       )}
+      {jobs && <span>{jobs}</span>}
       {!parts.length && !ended && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
     </p>
   );
@@ -376,6 +384,8 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
     </button>
   );
   const { way } = p;
+  const oneRow = !!p.jobs && !way; // a button to press is never cut
+  const far = (parts: ReactNode[]) => (oneRow ? inOneRow(p, parts) : joined(parts));
   const move = way && (
     <RequestButton requestKey={`${way.chatId}:move:${way.to.id}`} className="c-link" onPress={() => act.acts().onMove(way.chatId, way.to.id)}>
       Move to {way.to.name}
@@ -391,7 +401,7 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
       at={p.saysAt}
       text={[p.by, p.says].filter(Boolean).join(': ')}
       title={p.says}
-      far={joined([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p), agents, move].filter(Boolean))}
+      far={far([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p, 'all', oneRow ? 'agents' : undefined), agents, move].filter(Boolean))}
       lit={over || lit(opened, opensAt(p)) || (opened?.kind === 'chat' && p.chats.includes(opened.id))}
       onOpen={() => act.open(opensAt(p))}
     />
@@ -451,7 +461,7 @@ function Older({ of, name, rows, row }: { of: Id; name: string; rows: readonly R
 const upper = (s: string) => s.replace(/^./, (x) => x.toUpperCase());
 
 // A command is never whole here, so there is no Allow: he reads all of it at the side.
-function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolean; acts: OverActs; act: Doing }) {
+function LaneRow({ l, now, lit, jobs, acts, act }: { l: Lane; now: number; lit: boolean; jobs: ReactNode; acts: OverActs; act: Doing }) {
   const { p, w } = l;
   const open = () => act.open(thingOf(l));
   const failed = w.is === 'failed';
@@ -473,8 +483,8 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
   );
   if (w.offer) return <WorkRow {...base} text={`${w.offer.by}: ${w.offer.why}`} most={1}>{link('Open to start')}</WorkRow>;
   const { card } = w;
-  if (card.ask) return <AskRow l={l} base={base} acts={acts} act={act} />;
-  const who = (does: string) => (w.who ? `${w.who} ${does}` : upper(does));
+  if (card.ask) return <AskRow l={l} base={base} jobs={jobs} acts={acts} act={act} />;
+  const who = (does: string) => (w.job ? `${w.who ? `${w.who}: its` : 'Its'} job ${w.job} ${does}` : w.who ? `${w.who} ${does}` : upper(does));
   if (card.pending) {
     const { tool, input } = card.pending;
     const file = fileOf(tool, input);
@@ -484,6 +494,7 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
     return (
       <WorkRow {...base} text={<>{who(does)}{!file && isShell(tool) && <code>{line}</code>}</>} most={1}>
         {link('Open to allow')}
+        {jobs}
       </WorkRow>
     );
   }
@@ -505,16 +516,17 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
             Seen
           </RequestButton>
         </span>
+        {jobs}
       </WorkRow>
     );
   const text = card.trust ? who('asks whether you trust this project') : cut ? 'The app quit in the middle of its turn.' : [w.who, card.kind === 'permission' ? card.word : w.question].filter(Boolean).join(': ');
-  return <WorkRow {...base} text={text} title={w.question} most={3}>{link(cut ? 'Open the chat' : w.where || card.screen ? 'See what it asks' : 'Open to answer')}</WorkRow>;
+  return <WorkRow {...base} text={text} title={w.question} most={3}>{link(cut ? 'Open the chat' : w.where || card.screen ? 'See what it asks' : 'Open to answer')}{jobs}</WorkRow>;
 }
 
 const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
 
 // A question is whole here, up to three lines, and a press on a short answer is the answer. A longer one is answered at the side.
-function AskRow({ l: { w }, base, acts, act }: { l: Lane; base: Omit<Parameters<typeof WorkRow>[0], 'text'>; acts: OverActs; act: Doing }) {
+function AskRow({ l: { w }, base, jobs, acts, act }: { l: Lane; base: Omit<Parameters<typeof WorkRow>[0], 'text'>; jobs: ReactNode; acts: OverActs; act: Doing }) {
   const c = acts.model.chat(w.card!.id);
   const over = c && overOf(acts, c);
   const [question, unread] = useCut<HTMLSpanElement>(w.question);
@@ -546,6 +558,7 @@ function AskRow({ l: { w }, base, acts, act }: { l: Lane; base: Omit<Parameters<
         )}
         {over?.notes.map((n) => <small key={n}>{n}</small>)}
       </div>
+      {jobs}
     </WorkRow>
   );
 }

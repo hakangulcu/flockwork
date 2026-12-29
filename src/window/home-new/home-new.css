@@ -29,7 +29,7 @@
 .hn .ui-button.c-link{display:inline;height:auto;min-width:0;padding:0;border:0;border-bottom:1px solid var(--c-edge);border-radius:0;background:none;color:var(--c-ink1);font:inherit;opacity:1}.hn .ui-button.c-link:hover{color:var(--c-ink)}
 
 /* the lanes: what each asks, and the way to answer it */
-.hn-lanes{display:grid;gap:12px}
+.hn-lanes{display:grid;gap:12px}.hn-lanes>.cw-jobs{margin:-6px 0 0 39px}
 .hn .hn-what,.hn .hn-said{margin-top:3px;font:var(--c-words);color:var(--c-ink1);overflow-wrap:anywhere}
 .hn-why{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;font:var(--c-words);color:var(--c-ink1);overflow-wrap:anywhere}.hn .hn-why{margin-top:6px}
 .hn-small{font:var(--c-small);color:var(--c-ink2)}.hn .hn-small{margin-top:6px}
@@ -49,7 +49,8 @@
 :is(.hn-buttons,.hn-options)>.ui-button:not(.c-link):hover,.hn-write:hover{border-color:var(--c-ink3);background:none}
 .hn-buttons>.ui-button.filled:not(.c-link),.hn-buttons>.ui-button.filled:not(.c-link):hover{border-color:var(--c-ink);background:var(--c-ink);color:var(--c-ground)}
 :is(.hn-buttons,.hn-options)>.c-link{margin-left:8px;font:var(--c-words)}
-.hn .hn-end{margin-left:auto;font:var(--c-small);color:var(--c-ink3)}.hn-end em{font-style:normal;color:var(--c-failed)}
+.hn .hn-end{margin-left:auto;font:var(--c-small);color:var(--c-ink3)}
+.hn-end em{font-style:normal;color:var(--c-failed)}
 .hn-options>.hn-option:has(small){display:block;width:100%}.hn-option small{display:block;font:var(--c-small);color:var(--c-ink2)}
 .hn-options>.hn-own{flex:1 1 134px;min-width:134px;height:32px;min-height:0;padding:4px 12px;overflow-y:auto;resize:none;font:var(--c-words)}
 
