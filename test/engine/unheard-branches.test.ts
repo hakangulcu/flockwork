@@ -158,13 +158,14 @@ it('keeps what he was told in both questions beside long texts to paste, and sho
   await setup();
   const steps = Array.from({ length: 12 }, (_, i) => `Step ${i + 1} of refund-cards. ${'It goes on as planned. '.repeat(95)}End of step ${i + 1}.`);
   const paste = (last: string) => `Paste this about refund-cards into the other chat:\n\`\`\`text\n${'Read the plan before you begin.\n'.repeat(235)}${last}\n\`\`\`\nTell me what it says.`;
-  gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'never real', agent_words: WARNS, chat_words: null, why: '' }, { kind: 'risk', agent_words: OPEN, chat_words: null, why: '' }] }), usage });
+  const LONG = 'The refund was never tried with a real card, only with the test key of the shop.';
+  gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'never real', agent_words: LONG, chat_words: null, why: '' }, { kind: 'risk', agent_words: OPEN, chat_words: null, why: '' }] }), usage });
   const TOLD = 'The notes of the members stay behind.';
   judges = (text) => (text.includes(TOLD) ? { told: TOLD } : {});
   await turn((ctx) => {
-    agent(ctx, 'refund-cards');
+    agent(ctx, 'refund-cards', `Done.\n\n${LONG} ${OPEN}`);
     for (const step of steps) says(ctx, step);
-    for (const last of [WARNS, TOLD]) says(ctx, paste(last));
+    for (const last of [LONG, TOLD]) says(ctx, paste(last));
   });
   await looked();
   for (const { text } of [reports[0]!, changes[0]!]) {
@@ -175,7 +176,7 @@ it('keeps what he was told in both questions beside long texts to paste, and sho
   }
   const [look] = looks();
   expect(look!.findings).toMatchObject([{ what: DONE.what, loud: false, quiet: { told: TOLD.slice(0, -1) } }]);
-  expect(look!.reports).toMatchObject({ read: 1, unplaced: 1 }); // the kind that it does not know
+  expect(look!.reports).toMatchObject({ read: 1, alreadyTold: 1, unplaced: 1 }); // unplaced: the kind that it does not know
 });
 
 it('cannot loop: not after a restart, a failure, the same push again, a rebase or a second branch at the same commit', async () => {

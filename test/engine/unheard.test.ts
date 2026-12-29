@@ -39,10 +39,26 @@ describe('what of the answer counts', () => {
     expect(found(answer(says('A refund can run twice.'), says('A refund can run twice.'), says('All tests pass.')))).toEqual(['A refund can run twice.']); // the first two, each once
   });
 
-  it('drops what the lead told him word for word since the report, and counts what has another kind or stands in no report', () => {
+  it('drops a warning only when the lead surely told him the same since the report, and counts it', () => {
+    const whole = 'The refund was never tried with a real card, only with the test key of the shop.';
+    const read = (warns: string, w: ToldWords) => ((r) => [r.findings.length, r.alreadyTold])(findingsIn(answer(says(warns)), [report(`Done.\n\n${warns} More.`, 1)], [w])!);
+    const [keeps, drops] = [[1, 0], [0, 1]];
+    // Said of another piece of work, it says nothing of this one.
+    expect(read('Not tested.', word('The export is ready. Not tested. The import comes next.', 2))).toEqual(keeps);
+    expect(read(whole, word(`Paste this:\n\`\`\`\nBefore you begin:\n- ${whole}\n\`\`\``, 2))).toEqual(drops);
+    expect(read(whole, word(whole, 0))).toEqual(keeps); // before the report
+    expect(read(whole, word('The refund was never tried with a real card. It was tried only with the test key of the shop.', 2))).toEqual(keeps);
+    // A short one names something of its own, in words that are about this work.
+    for (const x of ['Not tried: `refundTwice`.', 'Nobody ran pay/refund.ts.', 'Not tried after #412.', 'It takes 40 s now.']) {
+      expect(read(x, word(`One more thing. ${x}`, 2)), x).toEqual(drops);
+      expect(read(x, { ...word(`Of the export: ${x}`, 2), about: false }), x).toEqual(keeps);
+    }
+    expect(read('Not run: `npm test`.', word('Of the export: Not run: `npm test`.', 2))).toEqual(keeps);
+    expect(read('Not tried after #41', word('Not tried after #412.', 2))).toEqual(keeps);
+  });
+
+  it('counts what has another kind or stands in no report', () => {
     const twice = says('A refund can run twice.');
-    const paste = '```\nBefore you begin:\n- **A refund** can run twice.\n```';
-    expect([word(paste, 2), word(paste, 0), word('A refund can run.', 2)].map((w) => found(answer(twice), [card], [w]))).toEqual([[], ['A refund can run twice.'], ['A refund can run twice.']]);
     const counts = [[], [twice], [twice, twice], [twice, says('It is slow in the shop.')], [{ ...twice, kind: 'risk' }, says(7)], [twice, twice, says('It is slow in the shop.')]].map((x) => findingsIn(answer(...x), [card], [])!.unplaced);
     expect(counts).toEqual([0, 0, 0, 1, 2, 0]); // a third one is counted by moreIn
   });

@@ -628,10 +628,10 @@ export class BranchLooks {
         if (outside) f.outside = outside;
         if (reportOf(f).unplaced === 'doubt') f.unplaced = true;
       }
-      return { warned, found, unplaced: read?.unplaced };
+      return { warned, found, read };
     };
     const compared = compare();
-    const [{ warned, found, unplaced }, done] = await Promise.all([
+    const [{ warned, found, read: counted }, done] = await Promise.all([
       compared,
       two &&
         askDone(
@@ -661,7 +661,7 @@ export class BranchLooks {
       ...(asked ? { asked } : {}),
       ...{ state: read ? 'looked' : 'not', at: this.iso() },
       findings: findings.sort((a, b) => Number(b.loud) - Number(a.loud)),
-      reports: { ...start.reports, ...(more ? { more } : {}), ...(unplaced ? { unplaced } : {}), ...(warned && 'why' in warned ? { why: warned.why } : one && !found ? { why: 'unreadable' } : {}) },
+      reports: { ...start.reports, ...(more ? { more } : {}), ...(counted?.alreadyTold ? { alreadyTold: counted.alreadyTold } : {}), ...(counted?.unplaced ? { unplaced: counted.unplaced } : {}), ...(warned && 'why' in warned ? { why: warned.why } : one && !found ? { why: 'unreadable' } : {}) },
       change: { ...start.change, ...(done && 'not' in done ? { why: done.not.why } : done?.unplaced ? { unplaced: done.unplaced } : {}) },
     });
   }

@@ -223,9 +223,25 @@ export function moreIn(answer: string): number {
 
 const KINDS: readonly UnheardFinding['kind'][] = ['open', 'never real', 'decision'];
 
-// What of the model's answer counts: at most two, and only words of a report that the lead did not tell him word for word since. told: all of
-// it, also what the model did not get. unplaced: how many of the two have another kind, or words that stand in no report. Null: it cannot be read.
-export function findingsIn(answer: string, reports: readonly HeardReport[], told: readonly ToldWords[]): { findings: UnheardFinding[]; unplaced: number } | null {
+// A name in backticks, a file, a pull request, or a number with its unit.
+const OWN = /`[^`\s]{2,}`|[\w-]{2,}\.[a-z]\w{0,4}\b|#\d+|\b(?:PR|[Pp]ull(?: request|\/)) ?\d+|[$€] ?\d|\d ?(?:[%€$]|(?:[kKMGT]i?B|ms|s|sec|seconds?|min|minutes?|h|hours?|days?|EUR|USD)\b)/;
+const SURE = 60; // letters that are about one matter only
+
+// Did the lead tell him this warning word for word, in one piece, and surely of the same thing? "Not tested." it can have said of any work: such
+// a short one counts only when it names something of its own, in words that are about this work. In doubt the warning stays.
+function saidAgain(w: ToldWords, warning: string): boolean {
+  const words = flat(warning).text.trim();
+  if (words.length < SURE && (w.about === false || !OWN.test(warning))) return false;
+  const { text } = flat(w.text);
+  const inWord = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+  for (let i = text.indexOf(words); i >= 0; i = text.indexOf(words, i + 1)) if (!inWord(text[i - 1]) && !inWord(text[i + words.length])) return true;
+  return false;
+}
+
+// What of the model's answer counts: at most two, and only words of a report. told: all that he was told, also what the model did not get.
+// alreadyTold: how many of the two the lead told him word for word since the report. unplaced: how many have another kind, or words that stand
+// in no report. Null: it cannot be read.
+export function findingsIn(answer: string, reports: readonly HeardReport[], told: readonly ToldWords[]): { findings: UnheardFinding[]; alreadyTold: number; unplaced: number } | null {
   let list: unknown;
   try {
     list = (JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) as { unheard?: unknown }).unheard;
@@ -234,7 +250,7 @@ export function findingsIn(answer: string, reports: readonly HeardReport[], told
   }
   if (!Array.isArray(list)) return null;
   const out: UnheardFinding[] = [];
-  let unplaced = 0;
+  let [alreadyTold, unplaced] = [0, 0];
   for (const x of list.slice(0, 2)) {
     const kind = isMap(x) && KINDS.find((k) => k === x.kind);
     const place = <T extends { text: string }>(all: readonly T[], quote: unknown) => {
@@ -250,14 +266,18 @@ export function findingsIn(answer: string, reports: readonly HeardReport[], told
       continue;
     }
     const { by, at, place: where } = said.from;
-    if (out.some((f) => sameQuote(f.text, said.text)) || told.some((w) => w.at >= at && wordsIn(w.text, x.agent_words))) continue;
+    if (out.some((f) => sameQuote(f.text, said.text))) continue;
+    if (told.some((w) => w.at >= at && saidAgain(w, said.text))) {
+      alreadyTold++;
+      continue;
+    }
     const more = place(told, (x as Record<string, unknown>).chat_words);
     out.push({
       ...{ id: randomUUID(), kind, by, at, text: said.text, place: where },
       told: more && { chatId: more.from.chatId, at: more.from.at, text: more.text, place: more.from.place },
     });
   }
-  return { findings: out, unplaced };
+  return { findings: out, alreadyTold, unplaced };
 }
 
 /* ---------- in the engine ---------- */
@@ -1011,7 +1031,7 @@ export class UnheardLook {
     if (this.stop.signal.aborted) return;
     const more = 'why' in got ? 0 : moreIn(got.text);
     const read = 'why' in got ? null : findingsIn(got.text, material.reports, material.told);
-    const { findings, unplaced } = read ?? {};
+    const { findings, alreadyTold, unplaced } = read ?? {};
     for (const f of findings ?? []) {
       const outside = await this.outsideOf(material.reports.find((r) => r.place.chatId === f.place.chatId && r.place.seq === f.place.seq && r.at === f.at)!);
       if (outside) f.outside = outside;
@@ -1025,7 +1045,7 @@ export class UnheardLook {
     const kept = this.keptOf(id, findings, last?.findings, earlier, (a, b) => sameQuote(a.text, b.text), (f) => ({ text: f.text, ...(f.outside ? { outside: f.outside } : {}) }));
     this.put(task, {
       ...{ state: 'answered', at, leadId: lead.chat.id, asked: base.asked, newer: null, toldSince: null, apart },
-      answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings, ...(more ? { more } : {}), ...(unplaced ? { unplaced } : {}) },
+      answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings, ...(more ? { more } : {}), ...(alreadyTold ? { alreadyTold } : {}), ...(unplaced ? { unplaced } : {}) },
       earlier: kept,
       ...(done ? { done } : {}),
     });
