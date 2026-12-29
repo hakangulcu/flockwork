@@ -13,6 +13,7 @@ import { ChangeLines } from '../calm/task/ChangeLines';
 import { countOf, fileOf, type Comment } from '../calm/task/comments';
 import { Loose } from '../calm/task/Note';
 import type { Comments } from '../calm/task/useComments';
+import { verdictIn } from '../verdict';
 import { comesBack, lookRows, stillAt } from '../calm/task/words';
 import { baseGone, useMerge } from '../calm/task/useMerge';
 import { DiffView } from './chat';
@@ -102,7 +103,7 @@ export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onCha
       return (
         <Box
           same={same}
-          title={m.step === 'pushed' ? 'Pushed, in review' : m.step === 'waits' ? stillAt(m.waitsFor.length) : `Ready to ${m.way}`}
+          title={m.step === 'pushed' ? 'Pushed, in review' : m.step === 'waits' ? stillAt(m.waitsFor.length) : verdictIn(model, t, m).words}
           text={
             m.step === 'pushed'
               ? `All of ${m.branch} is on the remote. The chats stay open for changes; push again after them.`

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { AppState, Chat, DoneFinding, MergeState, Task, TrailStep, Unheard as Found, UnheardDone, UnheardFinding, UnheardSetting } from '../../../shared/protocol';
 import { holdsQuote, sentQuote } from '../../../shared/quote';
+import { checksNow } from '../../../shared/verdict';
 import { makeDemo } from '../../demo/data';
 import { Ready } from '../../map/next/hands/Ready';
 import { clock, Model, resetTime } from '../../model';
@@ -25,7 +26,7 @@ const demo = makeDemo(now).events.reduce(reduce, initialState).app!;
 const chat = (id: string, name: string): Chat => ({ ...demo.chats.find((c) => !c.found && !c.openElsewhere && c.accountId === 'acc-work')!, id, name, state: 'idle', taskId: 't', closedAt: null, openRequests: undefined, needs: undefined, words: undefined, screenWaits: null, asksTrust: undefined });
 const [lead, coder] = [chat('lead', 'Lead'), chat('coder', 'Backend engineer')];
 const setting: UnheardSetting = { on: true, most: 20, today: 6, ways: [{ provider: 'claude', model: 'Sonnet', effort: 'low' }], fixed: null };
-const modelOf = (x: Partial<AppState> = {}) => new Model({ ...demo, chats: [lead, coder], limits: [], unheard: setting, ...x }, {}, new Set(), now);
+const modelOf = (x: Partial<AppState> = {}) => new Model({ ...demo, projects: demo.projects.map((p) => ({ ...p, trusted: { at: at(99), folder: '/' } })), chats: [lead, coder], limits: [], unheard: setting, ...x }, {}, new Set(), now);
 const model = modelOf();
 
 const REAL = '**Not tried for real:** see `split.ts` and [this](https://example.com).\nNo card was charged.';
@@ -160,7 +161,7 @@ it('says beside the merge, in one line without the reason, that the reports or t
   const line = (u: Found | undefined, by: Chat | null = lead) => {
     merging.m = base;
     const end = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(u), coder, lead: by ?? undefined, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
-    const card = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const card = renderToStaticMarkup(createElement(Ready, { model, t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
     const linesOf = (html: string): string[] => words(html).match(/The reports were not checked|Not everything was checked/g) ?? [];
     const [a, b] = [linesOf(end), linesOf(card)];
     if (by) expect(b).toEqual(a);
@@ -189,13 +190,14 @@ it('says beside the merge, in one line without the reason, that the reports or t
 });
 
 it('says "go" with a filled button only while nothing speaks against it, and never "ready" alone above a test that failed', () => {
-  const failed = (kind: string) => ({ kind, name: '', text: 'x', chatId: 'coder', by: 'coder', at: at(9), end: 'failed', after: { files: 0, commands: 0 }, step: 's' });
-  const drawn = (u: Found, checks: object[] = [], way: MergeState['way'] = 'merge') => {
+  const ran = (kind: string, end = 'failed', files = 0) => ({ kind, name: '', text: 'x', chatId: 'coder', by: 'coder', at: at(9), end, after: { files, commands: 0 }, step: 's' });
+  const drawn = (u: Found, checks: object[] = [ran('test', 'passed')], way: MergeState['way'] = 'merge') => {
     merging.m = { ...base, way };
     const summary = { checks, files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
-    const html = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: task(u), coder, lead, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
+    const t = { ...task(u), checks: checksNow(summary as never) };
+    const html = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t, coder, lead, merging, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
     read.trail = { summary };
-    const onMap = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const onMap = renderToStaticMarkup(createElement(Ready, { model, t, coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
     const [end, card] = [[html, /class="t-name">([^<]*)/], [onMap, /class="ov-word">([^<]*)/]].map(([page, name]) => {
       const [, attrs] = /<button([^>]*)>(?:Merge into main|Push branch)</.exec(page as string)!;
       return [words((name as RegExp).exec(page as string)![1]!), attrs!.includes('filled')];
@@ -207,10 +209,11 @@ it('says "go" with a filled button only while nothing speaks against it, and nev
   const small = { ...left, quiet: { why: 'He was told.' } };
   expect(drawn(found([]))).toEqual(['Ready to merge', true]);
   expect(drawn({ ...found([did(real, 'known')]), done: done([small]) })).toEqual(['Ready to merge', true]);
-  for (const u of [found([open]), { ...found([]), done: done([left]) }]) expect(drawn(u)).toEqual(['Ready to merge', false]);
-  expect(drawn(found([open]), [], 'push')).toEqual(['Ready to push', false]);
-  expect(drawn(found([]), [failed('test')])).toEqual(['Ready to merge, but tests failed', false]);
-  expect(drawn(found([]), [failed('build')])).toEqual(['Ready to merge, but a check failed', false]);
+  for (const u of [found([open]), { ...found([]), done: done([left]) }]) expect(drawn(u)).toEqual(['Ready to merge, 1 thing you may not have heard', false]);
+  expect(drawn(found([open]), undefined, 'push')).toEqual(['Ready to push, 1 thing you may not have heard', false]);
+  expect(drawn(found([]), [])).toEqual(['Ready to merge, no test run was seen', false]);
+  expect(drawn(found([]), [ran('test', 'passed', 1)])).toEqual(['Ready to merge, 1 file changed after the tests', false]);
+  expect(drawn(found([]), [ran('build'), ran('test', 'passed')])).toEqual(['Not ready: 1 check failed', false]);
 });
 
 it('keeps two buttons in the end when GitHub answers: to give it to the implementer is a link in the lines of GitHub', () => {
@@ -429,11 +432,11 @@ it('finds the step with the whole report: the agent of that name, else the order
 it('on the map the card counts them after the tests, and to look at it comes before the merge', () => {
   merging.m = base;
   const card = (u: Found) => {
-    const html = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
-    return [words(html).match(/\d things? that you may not have heard/)?.[0], /class="[^"]*filled[^"]*"[^>]*>Look at it/.test(html)];
+    const html = renderToStaticMarkup(createElement(Ready, { model, t: { ...task(u), checks: { failed: 0, kinds: [{ kind: 'test', is: 'passed', at: at(9), files: 0 }] } }, coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    return [words(html).match(/\d things? you may not have heard/)?.[0], /class="[^"]*filled[^"]*"[^>]*>Look at it/.test(html)];
   };
-  expect(card(found([real, open]))).toEqual(['2 things that you may not have heard', true]);
-  expect(card(found([did(real, 'known'), open]))).toEqual(['1 thing that you may not have heard', true]);
-  expect(card({ ...found([open]), done: done([left]) })).toEqual(['2 things that you may not have heard', true]);
+  expect(card(found([real, open]))).toEqual(['2 things you may not have heard', true]);
+  expect(card(found([did(real, 'known'), open]))).toEqual(['1 thing you may not have heard', true]);
+  expect(card({ ...found([open]), done: done([left]) })).toEqual(['2 things you may not have heard', true]);
   expect(card(found([]))).toEqual([undefined, false]);
 });

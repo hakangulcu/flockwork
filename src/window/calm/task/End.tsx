@@ -13,6 +13,7 @@ import type { Model } from '../../model';
 import { OpenPull } from '../dialogs/OpenPull';
 import { sendDraft, useDraft } from '../../state/drafts';
 import { taskAsk } from '../../trust';
+import { verdictIn } from '../../verdict';
 import { countOf, messageOf } from './comments';
 import { GivePull } from './GivePull';
 import { Lookers } from './Lookers';
@@ -26,7 +27,7 @@ import { baseGone, hasMerge, type Merging } from './useMerge';
 import type { Pulling } from './usePull';
 import { SeeTogether } from '../../switches/ways';
 import { HeardLines } from './Unheard';
-import { backDraft, claimOf, readyTo, stillAt, takerOf, testsOf } from './words';
+import { backDraft, claimOf, takerOf, testsOf } from './words';
 
 export interface EndProps {
   model: Model;
@@ -132,12 +133,14 @@ function Merge(p: EndProps & { onGive(): void }) {
   const lines = useFootLines(model, t, m, !!p.held);
   const trust = !m && taskAsk(model, model.project(t.projectId));
   if (trust) return <TaskTrust ask={trust} run={p.run} />;
-  if (!m) return <Say name={error ? 'The app cannot say where its branch stands' : 'Reading its branch…'} text={error || undefined} />;
+  if (!m) return <Say name={verdictIn(model, t, error ? 'error' : null).words} text={error || undefined} />;
   const running = doing === 'merge' || doing === 'push' ? doing : m.running;
   const push = m.way === 'push';
+  const { pull } = pulling;
+  const verdict = verdictIn(model, t.pull || !pull ? t : { ...t, pull }, { ...m, running });
   if (running)
     return (
-      <Say name={running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…'} text={m.branch}>
+      <Say name={verdict.words} text={m.branch}>
         <RequestButton key="cancel" requestKey={`${t.id}:cancel`} disabled={cancelling} onPress={cancel}>
           {cancelling ? 'Cancelling…' : 'Cancel'}
         </RequestButton>
@@ -171,10 +174,10 @@ function Merge(p: EndProps & { onGive(): void }) {
   const commits = `${m.commits} commit${m.commits === 1 ? '' : 's'}`;
   switch (m.step) {
     case 'empty':
-      return <Say name={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} below={same} />;
+      return <Say name={verdict.words} text={`${m.branch} has no work of its own.`} below={same} />;
     case 'blocked':
       return (
-        <Say waits={!coder || !['working', 'starting'].includes(coder.state)} name={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
+        <Say waits={!coder || !['working', 'starting'].includes(coder.state)} name={verdict.words} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
           <Button disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
             {doing === 'look' ? 'Checking…' : 'Check again'}
           </Button>
@@ -185,8 +188,8 @@ function Merge(p: EndProps & { onGive(): void }) {
       return (
         <Say
           waits
-          name={m.unfinished ? `A merge of ${m.base} is not finished` : `It conflicts with ${m.base}`}
-          text={m.conflicts.length ? <Clashed t={t} m={m} both="Both changed the same lines in:" onGo={onOthers} /> : 'Its conflicts are resolved, but it is not committed.'}
+          name={verdict.words}
+          text={m.conflicts.length ? <>{m.unfinished && `A merge of ${m.base} is not finished. `}<Clashed t={t} m={m} both="Both changed the same lines in:" onGo={onOthers} /></> : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
           note={`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
           below={
@@ -206,7 +209,7 @@ function Merge(p: EndProps & { onGive(): void }) {
       );
     case 'landed':
       return (
-        <Say name={`It is in ${m.base}`} text="Finish stops its chats and removes its own copy of the code. The branch stays.">
+        <Say name={verdict.words} text={`It is in ${m.base}. Finish stops its chats and removes its own copy of the code. The branch stays.`}>
           <FinishButton {...p} filled />
         </Say>
       );
@@ -230,9 +233,10 @@ function Merge(p: EndProps & { onGive(): void }) {
           : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
       return (
         <Say
-          name={page ? (pulling.pull ? `${said?.draft ? 'Draft pull request' : 'Pull request'} #${pulling.pull.number}${pulling.pull.merged ? ' was merged' : pulling.sure ? ' is open' : ''}` : 'Pushed') : waits ? stillAt(m.waitsFor.length) : readyTo(m.way, summary)}
+          name={verdict.words}
           text={
             <>
+              {page && pull && <p className="t-quiet">{`${said?.draft ? 'Draft pull request' : 'Pull request'} #${pull.number}${pull.merged ? ' was merged' : pulling.sure ? ' is open' : ''}`}</p>}
               <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
               {!waits && heard}
@@ -262,7 +266,7 @@ function Merge(p: EndProps & { onGive(): void }) {
           {page && <FinishButton {...p} />}
           {page && (m.link || pulling.pull) && <PullButton {...p} claim={claimOf(tests)} />}
           {!page && !waits && (
-            <MergeButton key={m.way} t={t} m={m} quiet={tests?.is === 'bad'} merging={merging} />
+            <MergeButton key={m.way} t={t} m={m} verdict={verdict} merging={merging} />
           )}
         </Say>
       );
