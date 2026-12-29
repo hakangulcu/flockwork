@@ -236,6 +236,23 @@ it('sends back first when a check failed, and keeps the merge as a quiet line be
   expect(words(body)).toMatch(/Tests failed at .* Can still go wrong\. .* Merge anyway/);
 });
 
+it('has the ring at each line of a check that takes the tick from the first line, whatever kind it is, and at no other', () => {
+  const run = (kind: string, x: object = {}) => ({ ...passed, kind, step: kind, text: `npm run ${kind}`, ...x });
+  const signs = (checks: object[], pull = false) => {
+    const pullNews = { at: at(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, asks: 0, passed: 2, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false };
+    const { head, body } = page(task(undefined, pull ? { pullNews } : {}), { checks, ...(pull ? { m: { way: 'push', step: 'pushed', link: 'x' }, pull: { pull: { repo: 'a/b', number: 1 }, sure: true } } : {}) });
+    const of = (html: string) => [...html.matchAll(/data-is="(\w+)"/g)].map((x) => x[1]);
+    return [of(head)[0], body.split('class="t-point"').slice(1).flatMap((l) => (/Lint |Build |Tests |No test /.test(words(l)) ? [of(l)[0]] : []))];
+  };
+  const [again, gone] = [run('lint', { end: 'failed', notAgain: true }), run('build', { end: 'unknown', failedBefore: true })];
+  expect(signs([passed, again])).toEqual(['open', ['open', 'good']]);
+  expect(signs([passed, gone])).toEqual(['open', ['open', 'good']]);
+  expect(signs([passed, run('build', { end: 'unknown' })])).toEqual(['good', ['none', 'good']]);
+  // GitHub checked this very commit: then only what failed here weighs.
+  expect(signs([passed, run('lint', { end: 'failed' })], true)).toEqual(['open', ['open', 'good']]);
+  expect(signs([], true)).toEqual(['good', ['none']]);
+});
+
 it('takes its first line from the one verdict: who asks or failed comes before the merge, which stays below the list', () => {
   const at_ = (x: Partial<Chat>, u: Found = { ...found([]), done: done([]) }) => {
     const t = task(u);
@@ -314,7 +331,7 @@ it('makes the sending of his comments the first thing to do, and leaves the butt
 it('gives the implementer what GitHub said with the one button in the first line, and leads to the pull request beside it', () => {
   const checks = { failed: [{ key: 'c1', name: 'Lint', how: 'failed', page: '' }], count: 2, running: 0, passed: 1, skipped: 0, key: 'k' };
   const said = { at: at(1), is: 'last', draft: false, checks, reviews: [], comments: [], hidden: [] };
-  const news = { at: at(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 1, unread: false }, needsReview: false, draft: false };
+  const news = { at: at(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, asks: 0, passed: 1, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false };
   const drawn = (said: object | null) => page(task(undefined, { pullNews: said ? { ...news, failed: { of: 'c1', count: 1, at: at(1) } } : undefined }), { m: { way: 'push', step: 'pushed', link: 'x' }, checks: [passed], pull: { pull: { repo: 'a/b', number: 1 }, sure: true, said } });
   expect(goes(drawn(null).head)).toEqual([['Open on GitHub', false]]);
   const after = drawn(said);

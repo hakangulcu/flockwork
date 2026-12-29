@@ -556,7 +556,7 @@ describe('what the app noticed', () => {
     const failed = { of: 'c1 a', count: 2, at: ago(9) };
     const asks = { of: 'R1', by: ['mira-k'], at: ago(8) };
     const lines = (pullNews: object | undefined, opened: string[] = []) =>
-      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
+      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, asks: 0, passed: 2, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
     const [line, ...more] = lines({ failed, asks });
     expect(more).toEqual([]);
     expect([line!.name, line!.says, line!.thing, line!.since]).toEqual(['Short answers', '2 checks of pull request 212 failed.', { kind: 'task', id: t!.id }, failed.at]);
@@ -640,7 +640,7 @@ describe('Seen at what the app noticed', () => {
     expect(kinds(model({ progress: s.app!.progress!.map((x) => ({ ...x, stalled: { ...x.stalled!, since: ago(9) } })) }), all)).toEqual(['busy']);
     expect(kinds(model({ chats: s.app!.chats.map((c) => (c.id === 'n-dead' ? { ...c, agents: c.agents!.map((a) => ({ ...a, id: `${a.id}x` })) } : c)) }), all)).toEqual(['silent']);
 
-    const pull = (failed: boolean, of = 'c1 a') => with_({ meanwhile: undefined, pull: { repo: 'demo/app', number: 212 }, pullNews: { at: ago(1), failed: failed ? { of, count: 1, at: ago(1) } : null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false } });
+    const pull = (failed: boolean, of = 'c1 a') => with_({ meanwhile: undefined, pull: { repo: 'demo/app', number: 212 }, pullNews: { at: ago(1), failed: failed ? { of, count: 1, at: ago(1) } : null, asks: null, now: true, checks: { count: 2, running: 0, asks: 0, passed: 2, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false } });
     const put = homeNow(pull(true), [], since).noticed.filter((x) => x.key.startsWith('pull')).reduce<Away>(putAway, all);
     expect(kinds(pull(true, 'c2 b'), forgets(put, pull(true)))).toEqual([]);
     const passed = forgets(put, pull(false));

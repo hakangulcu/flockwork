@@ -22,7 +22,7 @@ it('knows tests, type checks, linters and builds by a closed list of runners and
     ...of('test (test:unit) passed', 'pnpm test:unit'),
     ...of('types passed, test passed, build passed', 'npm run typecheck && npm test && npm run build'),
     // No test runs at all, whatever their name says.
-    ...of('', 'npm run db:migrate:test', 'npm run start:test', 'npm run lint:test', 'npm run seed:e2e', 'npm run test:db:up', 'npm run clean-test', 'npx jest --clearCache', 'npx vitest init browser', 'npx vitest --version', 'npm test -- --watch', 'pytest --collect-only', 'make -n test', 'make -Bn build', 'go test -c ./pkg', 'npx tsc -w'),
+    ...of('', 'npm run db:migrate:test', 'npm run start:test', 'npm run lint:test', 'npm run seed:e2e', 'npm run test:db:up', 'npm run clean-test', 'npx jest --clearCache', 'npx vitest init browser', 'npx vitest --version', 'npx vitest -v', 'npx tsc -v', 'npx eslint -v', 'npm test -v', 'npm test -- --watch', 'pytest --collect-only', 'make -n test', 'make -Bn build', 'go test -c ./pkg', 'npx tsc -w'),
     ...of('', 'git commit -m "npm test passes; npm run build too"', 'echo npm test', 'npm install jest', 'grep -r "cargo test" docs', 'ls # npm test', "cat > run.sh <<'EOF'\nset -e\nnpm test\nEOF"),
   ]) expect([command, says(command!)]).toEqual([command, expected]);
 });
