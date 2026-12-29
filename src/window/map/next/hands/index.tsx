@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type { BranchLook, Id, Task } from '../../../../shared/protocol';
-import { endedAsking } from '../../../../shared/says';
+import { chatSays } from '../../../../shared/says';
 import type { Run } from '../../../components/chat';
 import { countOf } from '../../../counts';
 import { Menu } from '../../../components/parts';
@@ -77,7 +77,7 @@ export function onCard(x: OnCard, id: Id, folded: boolean): ReactNode {
 export function toldOn(x: OnCard, looks: readonly BranchLook[], id: Id): Told | null {
   const look = looks.find((l) => l.chatId === id);
   const c = look && x.acts.model.chat(id);
-  if (!c || c.asksTrust || endedAsking(c) || onCard(x, id, false)) return null;
+  if (!c || c.asksTrust || chatSays(c)?.asks || onCard(x, id, false)) return null;
   return { look: look.id, text: wordsIn(loudIn(look)[0]!) };
 }
 

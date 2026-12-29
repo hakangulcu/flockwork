@@ -902,7 +902,7 @@ export class Engine {
       options.openElsewhereCheckMs,
     );
     // Its records, and the files that LostEnds looks into, are of all folders: a real test goes without both.
-    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store);
+    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store, options.openElsewhereCheckMs && options.openElsewhereCheckMs * 2);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
     const holds = (sessionId: string) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId);
     const closed = new ClosedChats({
@@ -9653,6 +9653,7 @@ export class Engine {
     this.tally.read(chat, transcript?.entries ?? [], !!transcript?.truncated, runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.words.catchUp(chat);
+    if (transcript?.pulls) chat.pulls = transcript.pulls;
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
     if (chat.sessionId === sessionId && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
@@ -10689,10 +10690,12 @@ export class Engine {
       }
       case 'close_need': {
         const chat = this.chat(cmd.chatId);
-        // He has seen what the chat wants: a question at the end of the same message does not come up behind it.
-        const seen = chat.words?.ends && [chat.words.ends.id, ...(chat.needs ?? []).map((n) => n.id)].includes(cmd.needId);
+        const { ends } = chat.words ?? {};
+        // He has seen what the chat wants: a question at the end of the same message does not come up behind it. One from before does.
+        const seen = !!ends && (ends.id === cmd.needId || !!chat.needs?.some((n) => n.id === cmd.needId && n.at <= ends.at));
         chat.needs = chat.needs?.filter((n) => n.id !== cmd.needId);
-        if (seen && chat.words) chat.words = { ...chat.words, ends: undefined };
+        if (seen) chat.words = { ...chat.words!, ends: undefined };
+        else if (ends?.before?.id === cmd.needId) chat.words = { ...chat.words!, ends: { ...ends, before: undefined } };
         this.saveChat(chat);
         return null;
       }

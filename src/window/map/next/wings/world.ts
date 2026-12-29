@@ -4,6 +4,7 @@ import { IN_CLAUDE_APP, STILL_READING, isCutOff, stepText } from '../../../model
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
+import { endedWords } from '../../../counts';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
@@ -763,11 +764,12 @@ export function send(m: Model, all: readonly MapEvent[]): void {
 export interface Top {
   title: string;
   asks: { id: Id; text: string } | null;
+  ended: { id: Id; text: string } | null; // chats that ended with a question to him: the newest, and the words of Home. Not yellow
   limits: string; // '' or what is used up
   failed: number;
   hush: { id: Id; text: string } | null; // chats without a sign
   silent: string | null; // the same of agents
-  rest: boolean; // nobody waits for him, and nothing on the map failed
+  rest: boolean; // nobody waits for him, no question is open, and nothing on the map failed
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
 // All that ended and did not fail, by their ids, and how many they are in words. Of those that the chat's own list has no room for the
@@ -778,7 +780,7 @@ export function overWords(m: Model, c: Chat, what = ''): string[] {
   return [done && `${what ? plural(done, what) : done} finished`, stopped && `${stopped} stopped`, c.now.agentsMore && `${c.now.agentsMore} more ended`].filter((x): x is string => !!x);
 }
 // at: who waits for him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
-export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
+export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = askers(m);
@@ -793,11 +795,12 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
   return {
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} ${wantHim(1, asks[0].cut)}` } : null,
+    ended: at?.ended?.[0] ? { id: at.ended[0].id, text: endedWords(at.ended.length) } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} ${usedUp('')}`) : '',
     failed: m.offline ? 0 : failedOnes(m).length + crashed, // not connected: nobody knows
     hush: hush[0] ? { id: hush[0].id, text: hush.length > 1 ? `${hush.length} chats silent` : `${short(hush[0])} silent for ${lasted(m.now - Date.parse(hush[0].now.quietSince!))}` } : null,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,
-    rest: !asks.length && !crashed && !m.agents.some((a) => a.st === 'failed'), // also one of an earlier order: its card says so
+    rest: !asks.length && !at?.ended?.length && !crashed && !m.agents.some((a) => a.st === 'failed'), // also one of an earlier order: its card says so
   };
 }
 

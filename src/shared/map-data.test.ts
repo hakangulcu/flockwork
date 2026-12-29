@@ -31,7 +31,7 @@ const swarm = (): MapAgent[] => [
 ];
 
 describe('works', () => {
-  it('has a work for each chat he leads, with all that it started, however it did', () => {
+  it('has a work for each chat he leads, with all that it leads, and one for each that a chat started in the Claude app', () => {
     const chats = [
       chat('late', { createdAt: ago(5) }),
       chat('lead', { createdAt: ago(50), state: 'working' }),
@@ -43,11 +43,13 @@ describe('works', () => {
       chat('lost', { projectId: 'q', createdAt: ago(9), startedBy: { chatId: null, name: 'An old chat' } }),
     ];
     const s = state(chats, [], { tasks: [{ id: 'done', status: 'done' } as AppState['tasks'][number]] });
-    const [lead, late] = works(s, 'p');
-    expect(lead!.chats.map((c) => [c.id, c.by, c.how, c.depth])).toEqual([['lead', 'user', 'user', 0], ['kid', 'lead', 'app', 1], ['run', 'kid', 'command', 2], ['beside', 'lead', 'claude_app', 1]]);
-    expect(lead).toMatchObject({ key: 'lead', by: 'user', atWork: 2, agents: 1, asks: ['kid'], lastAt: ago(1) });
+    const [lead, beside, late] = works(s, 'p');
+    expect(lead!.chats.map((c) => [c.id, c.by, c.how, c.depth])).toEqual([['lead', 'user', 'user', 0], ['kid', 'lead', 'app', 1], ['run', 'kid', 'command', 2]]);
+    expect(lead).toMatchObject({ key: 'lead', by: 'user', atWork: 1, agents: 0, asks: ['kid'], lastAt: ago(30) });
+    // It has a job of its own: nobody on the map leads it, and who started it is only said.
+    expect(beside).toMatchObject({ key: 'beside', by: 'lead', atWork: 1, agents: 1, lastAt: ago(1), chats: [{ id: 'beside', by: null, byName: 'Chat lead', how: 'claude_app', depth: 0 }] });
     expect(late!.key).toBe('late');
-    expect(works(s, 'q').map((w) => [w.key, w.by, w.chats[0]!.byName])).toEqual([['afar', 'lead', null], ['lost', null, 'An old chat']]);
+    expect(works(s, 'q').map((w) => [w.key, w.by, w.chats[0]!.by, w.chats[0]!.byName])).toEqual([['afar', 'lead', null, 'Chat lead'], ['lost', null, null, 'An old chat']]);
   });
 
   it('loses no chat when two name each other, and has nothing to show of an empty project', () => {

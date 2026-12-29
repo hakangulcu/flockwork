@@ -1,5 +1,5 @@
-// The chats whose last message to him ended with a question. None of them stands still for it, so nothing here is yellow: it
-// stands below who waits for him, until he or anybody writes to the chat, or he presses Seen.
+// The chats that ended a turn with a question to him. None of them stands still for it, so nothing here is yellow: it stands
+// below who waits for him, until he writes to the chat or presses Seen. What another chat writes to it does not answer it.
 import { endedAsking, nameOf } from '../../shared/says';
 import type { Id, IsoTime } from '../../shared/protocol';
 import { Said, Time, lasted } from '../calm/parts';
@@ -17,7 +17,7 @@ export function endedOf(model: Model): Ended[] {
   if (model.offline) return [];
   return model.chats
     .flatMap((c): Ended[] => {
-      const ends = model.live(c) ? endedAsking(c) : null;
+      const ends = model.live(c) ? endedAsking(c, model.now) : null;
       return ends ? [{ ...ends, chatId: c.id, small: [nameOf(c), model.task(c.taskId)?.name, model.project(c.projectId)?.name].filter(Boolean).join(' · ') }] : [];
     })
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));

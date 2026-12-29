@@ -14,6 +14,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import { planNow, planSays } from '../../src/shared/says.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -917,6 +918,50 @@ it('knows which chat of the Claude app started which, also from another project 
   await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
   expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
   expect(h.chat('By the user').startedBy ?? null).toBeNull();
+
+  // Set free, by the chat or by the user: the record keeps who started it, and says so beside that.
+  const free = { lineageDetached: true, lineageDetachedBy: 'agent' };
+  const startedIt = { spawnedFrom: { sessionId: 'local_lead', title: 'The lead' } };
+  appRecord('later', 's-later', { ...free, ...startedIt });
+  await h.waitFor(() => !h.chat('Proposed, started later').startedBy, 'it is on its own while the app runs');
+  await h.close(true);
+  appRecord('said', 's-said', { ...free, lineageDetachedBy: 'user', ...startedIt });
+  await start();
+  await h.waitFor(() => !h.chat('Started in its words').startedBy, 'it is on its own after a restart');
+  await looks();
+  expect(['Started in its words', 'Proposed, started later'].map((name) => h.chat(name).startedBy)).toEqual([null, null]);
+});
+
+it('knows how far the plan of a chat outside is, and which pull requests its file names, also of what an earlier version read', async () => {
+  const dir = repo('code/shop');
+  const plans = (n: string, input: Record<string, unknown>) => calls(n, 'mcp__ccd_turn__update_plan', input);
+  const link = (number: number, more = {}) => ({ type: 'pr-link', sessionId: 's-1', prNumber: number, prUrl: `https://github.com/acme/shop/pull/${number}`, prRepository: 'acme/shop', ...more });
+  const items = ['Read the rules', 'Mend the export', 'Check it'].map((content, i) => ({ content, status: i ? 'pending' : 'in_progress' }));
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Mend the export'), plans('1', { scope: 'first_task', items }), gives('1', 'Plan shown (3 steps).', {}), link(7), link(7));
+  await open('s-1', dir, '', { entrypoint: 'claude-desktop', status: 'busy' });
+  await start();
+  const one = () => h.chat('Mend the export');
+  const pull = (number: number) => ({ repo: 'acme/shop', number, url: `https://github.com/acme/shop/pull/${number}` });
+  await h.waitFor(() => one()?.plan && one().pulls, 'the plan and the pull request');
+  expect(planNow(one())).toMatchObject({ of: 3, done: 0, step: { n: 1, text: 'Read the rules' }, next: 'Mend the export' });
+  expect(one().pulls).toEqual([pull(7)]);
+
+  // Of a copied line of another session, and of an address that is another one than it says, the app says nothing.
+  write(fileOf('s-1', dir), plans('2', { advance: true }), gives('2', 'Plan updated: step 2 of 3 is in progress.', {}), link(8, { sessionId: 's-0' }), link(9, { prUrl: 'https://example.com/acme/shop/pull/9' }), link(10));
+  await h.waitFor(() => one().pulls!.length > 1 && planNow(one())?.done, 'what came since');
+  expect(one().pulls).toEqual([pull(7), pull(10)]);
+  expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
+
+  // An earlier version kept no plan: it is read once from the transcript.
+  await h.close(true);
+  const store = new Store(path.join(home, 'data'));
+  store.putSetting('plansKept', '');
+  const { plan: _, ...kept } = store.listChats().find((c) => c.sessionId === 's-1')!;
+  store.putChat(kept);
+  store.close();
+  await start();
+  await h.waitFor(() => one()?.plan, 'the plan again');
+  expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
 });
 
 it('brings in the closed chats that an open one wrote with, or that started it, and those they wrote with', async () => {

@@ -2,6 +2,7 @@
 // Home, All projects and the map all say these numbers.
 import { asksHim } from '../shared/map-data';
 import type { Chat, ChatAgent, Id, Task } from '../shared/protocol';
+import { endedAsking } from '../shared/says';
 import { awaitsAnswer, isQuiet, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
@@ -9,6 +10,7 @@ export interface Counts {
   waits: Chat[]; // all who need him: who asks, was cut off by a quit, or failed
   asks: Chat[]; // of these, all but who only failed. Only they "wait for you", and make a number yellow
   tasks: Task[]; // the suggested ones, the oldest first: each stands still until he presses Start or Dismiss
+  ended: Chat[]; // whose question to him at the end of a turn is still open, the newest first. Nothing stands still for it: it is in no number
   chats: number; // at work, as far as the app knows: not a silent one. One that waits for him is counted there, not here
   agents: number; // at work, whatever their chat does
   reads: boolean; // the first look at the open chats goes on: what is not found yet does not count as nobody
@@ -33,7 +35,7 @@ export const asksOnScreen = (c: Chat): boolean => awaitsAnswer(c) || !!c.asksTru
 
 // project: of that one alone; else of all.
 export function countOf(model: Model, project?: Id): Counts {
-  if (model.offline) return { waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }; // not known
+  if (model.offline) return { waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }; // not known
   const here = (x: { projectId: Id }) => project === undefined || x.projectId === project;
   const live = model.chats.filter((c) => here(c) && model.live(c));
   return {
@@ -41,6 +43,10 @@ export function countOf(model: Model, project?: Id): Counts {
     asks: live.filter((c) => waitsForHim(model, c) && asks(model, c)),
     // The earlier Home does not show them, so there they do not count either.
     tasks: NEXT ? model.tasks.filter((t) => here(t) && t.status === 'suggested').sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) : [],
+    ended: live
+      .flatMap((c) => [endedAsking(c, model.now)].flatMap((q) => (q ? [{ c, at: q.at }] : [])))
+      .sort((a, b) => b.at.localeCompare(a.at) || a.c.id.localeCompare(b.c.id))
+      .map((x) => x.c),
     chats: live.filter((c) => isWorking(c) && !isSilent(c) && !waitsForHim(model, c)).length,
     agents: live.reduce((n, c) => n + (c.agents ?? []).filter((a) => a.state === 'working').length, 0),
     reads: !!model.app.readsOpenChats,
@@ -53,6 +59,7 @@ export const needsHim = ({ waits, tasks }: Pick<Counts, 'waits' | 'tasks'>): num
 export const suggestedWait = (n: number): string => `${n} suggested ${n === 1 ? 'task waits' : 'tasks wait'} for you`;
 // Not "nobody waits for you": a chat at its limit does, in a way.
 export const NOBODY_WAITS = 'No question is open';
+export const endedWords = (n: number): string => `${n} ${n === 1 ? 'chat' : 'chats'} ended with a question`;
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 // "8 chats and 23 agents at work"; nothing where nobody is.
