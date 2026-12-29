@@ -24,7 +24,7 @@ const WHAT = 300;
 
 const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
 // No text can end its part and begin another one.
-export const inside = (text: string): string => text.trim().replace(/^([^\S\n]*)={5}/gm, '$1= ===');
+export const inside = (text: string): string => text.trim().replace(/^([^\S\n\r\u2028\u2029]*)={5}/gm, '$1= ===');
 
 /* ---------- the commands ---------- */
 

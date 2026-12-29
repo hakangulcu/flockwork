@@ -48,7 +48,10 @@ describe('what of the answer counts', () => {
     expect(read(whole, word(`Paste this:\n\`\`\`\nBefore you begin:\n- ${whole}\n\`\`\``, 2))).toEqual(drops);
     expect(read(whole, word(whole, 0))).toEqual(keeps); // before the report
     expect(read(whole, word('The refund was never tried with a real card. It was tried only with the test key of the shop.', 2))).toEqual(keeps);
-    // A short one names something of its own, in words that are about this work.
+    // Two agents report the same, and he was told it only of the other branch.
+    expect(read(whole, { ...word(`The branch gift-cards: ${whole}`, 2), about: false })).toEqual(keeps);
+    expect(read(whole, { ...word(`The branch refund-cards: ${whole}`, 2), about: true })).toEqual(drops);
+    // A short one names something of its own.
     for (const x of ['Not tried: `refundTwice`.', 'Nobody ran pay/refund.ts.', 'Not tried after #412.', 'It takes 40 s now.']) {
       expect(read(x, word(`One more thing. ${x}`, 2)), x).toEqual(drops);
       expect(read(x, { ...word(`Of the export: ${x}`, 2), about: false }), x).toEqual(keeps);

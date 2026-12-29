@@ -116,7 +116,7 @@ const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
 const name = (text: string): string => inside(cutTo(text.replace(/\s+/g, ' '), 80));
 
 // From a line that opens a block to the one that closes it, or to the end when none does. Lists and quotes can hold one.
-const BLOCK = /^(?:[^\S\n]|>|(?:[-*+]|\d{1,3}[.)])[^\S\n])*(`{3,})[^`\n]*\n[\s\S]*?(^(?:[^\S\n]|>)*\1`*[^\S\n]*$|(?![\s\S]))/gm;
+const BLOCK = /^(?:[ \t]|>|(?:[-*+]|\d{1,3}[.)])[ \t])*(`{3,})[^`\n]*\n[\s\S]*?(^[ \t>]*\1`*[ \t]*$|(?![\s\S]))/gm;
 // The beginning of each long block, how much is left out, and the line that closes it.
 const shortBlocks = (text: string): string =>
   text.replace(BLOCK, (block: string, _marks, end: string) => {
@@ -227,11 +227,12 @@ const KINDS: readonly UnheardFinding['kind'][] = ['open', 'never real', 'decisio
 const OWN = /`[^`\s]{2,}`|[\w-]{2,}\.[a-z]\w{0,4}\b|#\d+|\b(?:PR|[Pp]ull(?: request|\/)) ?\d+|[$€] ?\d|\d ?(?:[%€$]|(?:[kKMGT]i?B|ms|s|sec|seconds?|min|minutes?|h|hours?|days?|EUR|USD)\b)/;
 const SURE = 60; // letters that are about one matter only
 
-// Did the lead tell him this warning word for word, in one piece, and surely of the same thing? "Not tested." it can have said of any work: such
-// a short one counts only when it names something of its own, in words that are about this work. In doubt the warning stays.
+// Did the lead tell him this warning word for word, in one piece, and surely of the same thing? Agents of two branches can report the same
+// sentence, so not in words that are about other work, as far as the app knows. "Not tested." it can have said of any part: such a short one
+// counts only when it names something of its own. In doubt the warning stays.
 function saidAgain(w: ToldWords, warning: string): boolean {
   const words = flat(warning).text.trim();
-  if (words.length < SURE && (w.about === false || !OWN.test(warning))) return false;
+  if (w.about === false || (words.length < SURE && !OWN.test(warning))) return false;
   const { text } = flat(w.text);
   const inWord = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
   for (let i = text.indexOf(words); i >= 0; i = text.indexOf(words, i + 1)) if (!inWord(text[i - 1]) && !inWord(text[i + words.length])) return true;
