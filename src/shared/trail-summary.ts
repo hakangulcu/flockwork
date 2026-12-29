@@ -339,9 +339,12 @@ export class Facts {
       if (!others.all) c.after.more = true;
     }
     for (const c of checks) {
-      const again = c.end !== 'running' && passedLater(c.run, c.run.reading.steps[c.nth]!, c.ms);
+      const step = c.run.reading.steps[c.nth]!;
+      const again = c.end !== 'running' && passedLater(c.run, step, c.ms);
+      const script = (c.end === 'passed' || c.end === 'failed') && scriptLater(c.run, step, c.ms);
       if (again && (c.end !== 'passed' || !c.name)) c.covered = true; // one file that passed still did
-      else if (c.end === 'failed' && scriptLater(c.run, c.run.reading.steps[c.nth]!, c.ms)) c.notAgain = true;
+      else if (script && c.end === 'failed') c.notAgain = true;
+      else if (script && !c.name) c.covered = true; // both passed: the script, which may run more, speaks alone
     }
     const rank = (c: Check) => (c.covered ? 6 : c.notAgain ? 2 : { failed: 0, running: 1, unknown: c.name ? 4 : 2, passed: c.name ? 5 : 3 }[c.end]);
     checks.sort((a, b) => rank(a) - rank(b) || Number(b.kind === 'test') - Number(a.kind === 'test') || b.ms - a.ms);
