@@ -63,7 +63,7 @@ export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, na
     const where =
       'file' in place
         ? `${place.gone ? 'Taken out of' : 'In'} ${quote(place.file)}${place.line === null ? '' : `, line ${place.line}`}`
-        : `In a command of ${place.agent ? `the agent ${quote(place.agent)}` : place.chatId === me ? 'this chat' : `the chat ${quote(nameOf(place.chatId))}`}`;
+        : `In a command of ${place.agent ? `the agent ${quote(place.agent)}` : place.chatId === me ? 'this chat' : `the chat ${quote(nameOf(place.chatId))}`}${f.unplaced ? ` (${UNPLACED})` : ''}`;
     return [`- ${KIND[f.kind]}. ${model} says: ${quote(f.what)}`, `  ${where}: ${quote(f.line)}`, ...(f.warned ? wrote(f.warned) : [])];
   };
   // What the model did not get: else "nothing found" would say too much.

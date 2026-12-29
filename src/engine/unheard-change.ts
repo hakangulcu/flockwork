@@ -31,6 +31,7 @@ export interface ShownLine {
   place: { file: string; line: number | null; gone: boolean } | { chatId: Id; seq: number; agent?: string };
   changed: boolean; // no line that only stands around the change
   at?: IsoTime; // of a command
+  doubt?: true; // of a command that nobody can place: it can be of another branch
   index: number; // among all lines of its part, for what stands around it
 }
 export interface Change {

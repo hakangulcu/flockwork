@@ -224,7 +224,7 @@ function Done({ model, f, l, name }: { model: Model; f: DoneFinding & BranchFind
       <p className="literal">{literal(f.what)}</p>
       <p className="t-quiet">
         <span>
-          {l.model} read it in {'file' in place ? <InFile place={place} whole={line === null} /> : <>a command of {place.chatId === l.chatId ? <span className="literal">{literal(place.agent ?? name)}</span> : <By model={model} id={place.chatId} agent={place.agent} />}</>}.
+          {l.model} read it in {'file' in place ? <InFile place={place} whole={line === null} /> : <>a command of {place.chatId === l.chatId ? <span className="literal">{literal(place.agent ?? name)}</span> : <By model={model} id={place.chatId} agent={place.agent} />}</>}{f.unplaced && ` (${UNPLACED})`}.
           {f.quiet ? '' : ' Nobody told you, as far as it can see.'}
         </span>
       </p>

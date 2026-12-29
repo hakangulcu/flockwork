@@ -1043,6 +1043,8 @@ it('gives a branch alone the orders, commands and reports of all agents of the s
   await turn((ctx) => {
     helper(ctx, 'Compare old-login with old-logout', 'OF-LOGIN', `cd ${folder('old-login')} && python3 login.py --fix`);
     helper(ctx, 'Tidy up', 'OF-FOLDER', `cd ${folder('old-logout')} && python3 tidy.py`);
+    // Of an agent of a chat in a terminal the app can store the start before it has read the words of the order.
+    ctx.emit(item({ type: 'tool_call', callId: `agent-${calls}`, name: 'Agent', input: { description: 'Helper' }, subagentOf: null }));
     helper(ctx, 'Turn customers.csv into pins.json, also those who pay later', `41 pins written. ${WARNS}`, 'python3 pins.py --skip-empty-towns');
     push(ctx, commit('map-pins', 'pins\n'), 'map-pins');
     says(ctx, 'It is all there.');
@@ -1158,6 +1160,58 @@ it('never drops the warning of an agent that nobody can place, whatever another 
   expect(known()).toEqual([...another, 'part-one true', 'part-two true', 'part-two true'].sort());
   await press(false);
   expect(known()).toEqual([...another, 'part-one false', 'part-two false', 'part-two false'].sort());
+});
+
+it('marks what it found in a command that nobody can place, and what he knows of it at one branch he knows at the other', async () => {
+  await setup();
+  const LEFT = 'written 69 of 80; skipped 11 without a town';
+  // The model says it in other words each time, and once it reads it in the change.
+  const lines = [LEFT, LEFT, LEFT, 'export const towns = 69;', 'dropped 3 towns'];
+  let n = 0;
+  finds = () => ({ text: JSON.stringify({ silent: [{ ...DONE, what: `Customers were left out, as look ${++n} says.`, line: lines[n - 1] }] }), usage });
+  const build = (ctx: TurnContext, branch: string, text: string) => push(ctx, commit(branch, text), branch);
+  const runs = (ctx: TurnContext, command: string, printed: string, ...before: string[]) => {
+    const by = helper(ctx, 'Do the first part', null, ...before);
+    bash(ctx, command, printed, by);
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: 'done' }));
+  };
+  await turn((ctx) => {
+    build(ctx, 'town-labels', 'export const labels = 1;\n');
+    build(ctx, 'short-name', 'export const short = 1;\n');
+    runs(ctx, 'node labels.js', LEFT);
+    says(ctx, 'Both are done.');
+  }, 'Build the labels and the short name, a branch for each');
+  await looked(2);
+  const found = () => looks().map((l) => [l.branch, ...l.findings.flatMap((f) => ('what' in f ? [f.loud, !!f.unplaced, !!f.did] : []))]).sort();
+  expect(found()).toEqual([['short-name', true, true, false], ['town-labels', true, true, false]]);
+
+  const [look] = looks();
+  const press = (on: boolean) => window({ type: 'branch_look_known', look: look!.id, finding: look!.findings[0]!.id, on });
+  await press(true);
+  expect(found()).toEqual([['short-name', true, true, true], ['town-labels', true, true, true]]);
+  await press(false);
+  expect(found()).toEqual([['short-name', true, true, false], ['town-labels', true, true, false]]);
+  await press(true);
+
+  // So he does at the next push of the other one. What stands in the change is of that branch, also when such a command printed it.
+  const other = look!.branch === 'short-name' ? 'town-labels' : 'short-name';
+  const goesOn = (text: string, printed: string, ...before: string[]) => {
+    shift += 20_000;
+    return turn((ctx) => (build(ctx, other, text), runs(ctx, `node more.js ${printed.length}`, printed, ...before), says(ctx, 'Pushed again.')), 'And the footer');
+  };
+  await goesOn('export const more = 1;\n', 'nothing');
+  await looked(3);
+  expect(looks()[0]!.findings).toMatchObject([{ what: 'Customers were left out, as look 3 says.', unplaced: true, did: { what: 'known' } }]);
+  await goesOn('export const towns = 69;\n', 'export const towns = 69;');
+  await looked(4);
+  expect(looks()[0]!.findings).toMatchObject([{ line: 'export const towns = 69;', place: { gone: false } }]);
+  expect(looks()[0]!.findings[0]).not.toHaveProperty('unplaced');
+  expect(looks()[0]!.findings[0]).not.toHaveProperty('did');
+  // Nor is there a doubt about an agent that did something here, whatever else it ran.
+  await goesOn('export const last = 1;\n', 'dropped 3 towns', `cd ${folder(other)} && python3 towns.py`);
+  await looked(5);
+  expect(looks()[0]!.findings).toMatchObject([{ line: 'dropped 3 towns' }]);
+  expect(looks()[0]!.findings[0]).not.toHaveProperty('unplaced');
 });
 
 it('counts a branch that was merged and deleted as one of its own: nothing of its agent stands at the next, and what he knew of an agent he knows there', async () => {
@@ -1371,6 +1425,10 @@ it.each([
     const writes = helper(ctx, 'Do it as on old-login, with your tools for files', null, 'npm test');
     ctx.emit(item({ type: 'tool_call', callId: `call-${calls++}`, name: 'Write', input: { file_path: path.join(pins, 'pins.ts'), content: 'pins' }, subagentOf: writes }));
     ctx.emit(item({ type: 'subagent', callId: writes, status: 'done', description: 'Helper', text: 'OF-FILE' }));
+    // It only opened a file here, which is no work.
+    const opens = helper(ctx, 'Look at it', null);
+    ctx.emit(item({ type: 'tool_call', callId: `call-${calls++}`, name: 'Read', input: { file_path: path.join(pins, 'a.ts') }, subagentOf: opens }));
+    ctx.emit(item({ type: 'subagent', callId: opens, status: 'done', description: 'Helper', text: 'OF-OPENED' }));
     // It worked on something else, and not here.
     helper(ctx, 'Tidy up', 'OF-LOGIN', `cd ${folder('old-login')} && python3 tidy.py`);
     helper(ctx, 'Tidy up', 'OF-TASK', `git checkout ${later.branch}`);
@@ -1398,7 +1456,7 @@ it.each([
   expect(placed(text)).toEqual({
     ...{ 'OF-PUSH': 'here', 'OF-FOLDER': 'here', 'OF-CHECKOUT': 'here', 'OF-NAME': 'here', 'OF-FILE': 'here', 'OF-LATE-HERE': 'here' },
     ...{ 'OF-AS-LOGIN': 'doubt', 'OF-AS-PULL': 'doubt', 'OF-AS-TASK': 'doubt', 'OF-AS-BANK': 'doubt' },
-    ...{ 'OF-NOTHING': 'doubt', 'OF-READER': 'doubt' },
+    ...{ 'OF-NOTHING': 'doubt', 'OF-READER': 'doubt', 'OF-OPENED': 'doubt' },
   });
   expect(part(text, 'REPORTS')).toMatch(/\(The app says: 4 reports are not shown, as their agents worked for something else: another branch, task or project, or a later order\.\)$/);
   if (several) expect(text).toContain('Not shown: 2 commands and 1 report of the same chats, about the other branches.'); // one is the lead's push

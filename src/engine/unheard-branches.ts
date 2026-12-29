@@ -122,8 +122,10 @@ export interface Asked {
 type Finding = BranchLook['findings'][number];
 const isLoud = (f: Finding): boolean => ('what' in f ? !f.quiet : f.kind !== 'open');
 const bothOf = (f: Finding): (Finding | UnheardFinding)[] => ('what' in f && f.warned ? [f, f.warned] : [f]); // one matter, in one row
-// Words of the same report that he knew whole. What the change shows beside them is a matter of its own.
-const sameWarning = (known: Finding, f: Finding): boolean => !('what' in f) && bothOf(known).some((k) => !('what' in k) && k.at === f.at && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && holdsQuote(k.text, f.text));
+// Is it the same matter at another branch? Words of the same report that he knew whole, or the same line of the same command, whatever the model
+// says of it. What the change shows is of its own branch.
+const sameElsewhere = (known: Finding, f: Finding): boolean =>
+  bothOf(known).some((k) => 'seq' in k.place && 'seq' in f.place && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && ('what' in f ? 'what' in k && k.line === f.line : !('what' in k) && k.at === f.at && holdsQuote(k.text, f.text)));
 const isOpen = (l: BranchLook): boolean => l.findings.some((f) => f.loud && !f.did); // with a loud finding that he did nothing with
 
 export class BranchLooks {
@@ -637,7 +639,7 @@ export class BranchLooks {
     ]);
     if (closing()) return; // the next start says that it failed
     const more = found ? moreIn((warned as Extract<LoneAnswer, { text: string }>).text) : 0;
-    // What he knew of an earlier commit of the branch he knows here, and what he knew of a report also when that stood at another branch.
+    // What he knew of an earlier commit of the branch he knows here, and what he knew of a report or a command also when that stood at another branch.
     const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => l.findings.filter((f) => f.did));
     const knewOf = this.looks.filter((l) => l.chatId === start.chatId).flatMap((l) => l.findings.filter((f) => f.did));
     const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && holdsQuote(a.text, b.text));
@@ -646,7 +648,7 @@ export class BranchLooks {
     const ofChange = done && 'findings' in done ? done.findings : [];
     const findings = [...ofChange, ...(found ?? []).filter((f) => !ofChange.some((d) => d.warned === f))].map((f): BranchFinding => {
       const as = { ...f, loud: true } as BranchFinding;
-      const did = (knew.find((k) => same(k, as)) ?? knewOf.find((k) => sameWarning(k, as)))?.did;
+      const did = (knew.find((k) => same(k, as)) ?? knewOf.find((k) => sameElsewhere(k, as)))?.did;
       return { ...as, loud: isLoud(as), ...(did ? { did } : {}) };
     });
     const read = !!found || (!!done && 'findings' in done);
@@ -912,8 +914,8 @@ export class BranchLooks {
     const look = this.looks.find((l) => l.id === id);
     if (!look) throw new Error('That look is not kept any more.');
     const one = look.findings.find((f) => f.id === finding);
-    // The report of an agent that nobody can place stands at each of several branches.
-    const isIt = (f: Finding) => f.id === finding || (!!one && sameWarning(one, f));
+    // What an agent that nobody can place reported or ran stands at each of several branches.
+    const isIt = (f: Finding) => f.id === finding || (!!one && sameElsewhere(one, f));
     for (const l of this.looks.filter((x) => x.id === id || (x.chatId === look.chatId && x.findings.some(isIt))))
       this.put({ ...l, findings: l.findings.map(({ did, ...f }) => (isIt(f as Finding) ? { ...f, ...(on ? { did: did ?? { what: 'known', at: this.iso() } } : {}) } : { ...f, ...(did ? { did } : {}) }) as BranchFinding) });
   }

@@ -39,9 +39,11 @@ export interface Whose {
   chatId: Id;
   times: readonly { from: IsoTime; to?: IsoTime | null }[];
   agents?: ReadonlySet<string>;
-  // Of a branch: which ones of all. doubt: nobody can tell of which branch it is
-  takes?: (c: { command: string; agent: string | null; at: IsoTime }) => 'yes' | 'no' | 'doubt';
+  // Of a branch: which ones of all.
+  takes?: (c: { command: string; agent: string | null; at: IsoTime }) => Takes;
 }
+// last: it is of the branch, but the others go first when there is no room for all. doubt: so too, and nobody can tell of which branch it is.
+export type Takes = 'yes' | 'last' | 'doubt' | 'no';
 
 export interface Command {
   chatId: Id;
@@ -51,7 +53,8 @@ export interface Command {
   name?: string; // of that one
   command: string;
   result: number | null; // the line that has its end
-  doubt?: boolean; // of which branch it is: the others go first when there is no room for all
+  last?: boolean; // as in Takes, also of one in doubt
+  doubt?: boolean;
 }
 
 // All that do more than read, the newest first. What they and their outputs name as a secret comes to `known`.
@@ -76,9 +79,9 @@ export async function commandsIn(store: Store, whose: readonly Whose[], known: S
         if (item.type !== 'tool_call' || !isShell(item.name) || (agents && (!item.subagentOf || !agents.has(item.subagentOf)))) continue;
         if (!times.some((t) => at >= t.from && (!t.to || at <= t.to)) || isReading(callKind(item.name, item.input))) continue;
         const command = ranIn(item.name, item.input);
-        const is = command && takes ? takes({ command, agent: item.subagentOf, at }) : 'yes';
+        const is: Takes = command && takes ? takes({ command, agent: item.subagentOf, at }) : 'yes';
         if (!command || is === 'no') continue;
-        const c: Command = { chatId, seq, at, agent: item.subagentOf, command, result: null, ...(is === 'doubt' ? { doubt: true } : {}) };
+        const c: Command = { chatId, seq, at, agent: item.subagentOf, command, result: null, ...(is === 'yes' ? {} : { last: true }), ...(is === 'doubt' ? { doubt: true } : {}) };
         byCall.set(item.callId, c);
         all.delete(`${chatId} ${command}`);
         all.set(`${chatId} ${command}`, c);
@@ -109,7 +112,7 @@ export async function ranOf(store: Store, list: readonly Command[], secrets: rea
   }
   const got = new Map<Command, string[]>();
   let left = most;
-  const sure = [...list.filter((x) => !x.doubt), ...list.filter((x) => x.doubt)];
+  const sure = [...list.filter((x) => !x.last), ...list.filter((x) => x.last)];
   for (const c of [...sure.filter((x) => counts.get(x)), ...sure.filter((x) => !counts.get(x))]) {
     if (left < 100) break;
     const end = outputOf(source, c);
@@ -128,7 +131,7 @@ export async function ranOf(store: Store, list: readonly Command[], secrets: rea
   for (const c of [...got.keys()].reverse().sort((a, b) => a.at.localeCompare(b.at))) {
     const agent = c.name;
     for (const [i, line] of got.get(c)!.entries()) {
-      lines.push({ text: i ? line : line.slice(2), place: { chatId: c.chatId, seq: c.seq, ...(agent ? { agent } : {}) }, changed: true, at: c.at, index: text.length });
+      lines.push({ text: i ? line : line.slice(2), place: { chatId: c.chatId, seq: c.seq, ...(agent ? { agent } : {}) }, changed: true, at: c.at, ...(c.doubt ? { doubt: true } : {}), index: text.length });
       text.push(line);
     }
   }
@@ -331,15 +334,15 @@ const listIn = (answer: string, key: string): unknown[] | null => {
 };
 const plain = (text: string): string => flat(text).text.trim();
 
-// Which line of the change or the commands these words stand in, and the line as he is to see it. What only stands around a change is the
-// last choice. Null: none.
+// Which line of the change or the commands these words stand in, and the line as he is to see it. What only stands around a change
+// comes after that, and a command that can be of another branch comes last. Null: none.
 function lineOf(quote: unknown, lines: readonly ShownLine[]): { shown: ShownLine; text: string } | null {
   if (!isText(quote)) return null;
   const wanted = quote.split('\n').map((l) => plain(l)).filter((l) => l.length >= LINE.min);
   for (const words of wanted.slice(0, 1).flatMap((w) => [w, plain(w.replace(/^[-+$]/, ''))])) {
     if (words.length < LINE.min) continue;
     const holds = (l: ShownLine) => plain(l.text).includes(words);
-    const shown = lines.find((l) => l.changed && holds(l)) ?? lines.find(holds);
+    const shown = lines.find((l) => l.changed && !l.doubt && holds(l)) ?? lines.find((l) => !l.doubt && holds(l)) ?? lines.find(holds);
     if (!shown) continue;
     const text = shown.text.trim();
     if (text.length <= LINE.shown) return { shown, text };
@@ -364,7 +367,7 @@ export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'chan
     const what = cutTo(x.what.replace(/\s+/g, ' ').trim(), WHAT);
     const line = lineOf(x.line, lines);
     if (!kind || !what || !line || out.some((f) => f.shown === line.shown)) continue;
-    out.push({ finding: { kind, what, line: line.text, place: line.shown.place, at: line.shown.at ?? at }, shown: line.shown });
+    out.push({ finding: { kind, what, line: line.text, place: line.shown.place, at: line.shown.at ?? at, ...(line.shown.doubt ? { unplaced: true } : {}) }, shown: line.shown });
   }
   return { found: out, unplaced: list.length - out.length };
 }

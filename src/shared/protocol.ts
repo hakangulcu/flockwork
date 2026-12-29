@@ -546,6 +546,7 @@ export interface DoneFinding {
   // command that ran, or what it printed: the line of the chat that has it. agent: the name of the one that ran it.
   place: { file: string; line: number | null; gone: boolean } | { chatId: Id; seq: number; agent?: string };
   at: IsoTime; // when that command ran; of a line in the change, when it was looked at
+  unplaced?: true; // as in UnheardFinding, of that command. Never of a line in the change
   // Missing: it is loud. Only such ones count: beside Merge, above Keep, in Switches and on the map. The app drops none: a second look of the
   // model found of this one that he was told, or that he would not mind, so it stands only in the task, with that look's reason. why: a
   // sentence of the MODEL. told, asked: words that he was told, or wrote himself, as the app found them there.

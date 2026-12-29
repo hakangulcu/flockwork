@@ -6,6 +6,7 @@ import type { Chat, Id, IsoTime, Task, TranscriptItem } from '../shared/protocol
 import { isShell, ranIn, toolArgs } from '../shared/request.js';
 import { askedAtEnd } from '../shared/sentence.js';
 import { fold } from '../shared/text.js';
+import { callKind } from '../shared/trail.js';
 import { isPeerNote } from './adapters/claude-history.js';
 import { slashName } from './adapters/common.js';
 import type { WholeCall } from './adapters/claude-whole.js';
@@ -16,7 +17,7 @@ import type { Store } from './store.js';
 import type { HeardReport, ToldWords } from './unheard.js';
 import { TaskNames } from './unheard-about.js';
 import { type Commands, namesBranch, ONE_WORD, pushesTo } from './unheard-commands.js';
-import type { Away, Beside, Order, Whose } from './unheard-done.js';
+import type { Away, Beside, Order, Takes, Whose } from './unheard-done.js';
 import { realParent } from './worktrees.js';
 
 const CUT = 4_000; // letters: so much of a text the app keeps of a call that ran outside
@@ -184,7 +185,8 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   const creates = new Map<string, Ran>();
   const pulls: (Ran & { pull: number })[] = [];
   const pushed: Ran[] = []; // by agents
-  const wrote: { agent: string; at: IsoTime; file: string }[] = []; // files, by agents
+  const touched: { agent: string; at: IsoTime; file: string; opens: boolean }[] = []; // files, by agents; opens: only to read
+  const starts = new Map<string, Said>(); // the order that an agent was started with, by the call
   const begins: IsoTime[] = []; // his orders: only messages that begin a turn, but for an answer to a question that the turn before ended with
   let [runs, ended] = [false, '']; // a turn; the lead's last words
   const ran: Ran[] = []; // by the lead and its agents, also what only reads
@@ -220,7 +222,14 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
         if (made && pull) pulls.push({ ...made, pull });
       }
       const s = reader.read(e);
-      if (s?.file && typeof s.from !== 'string' && s.from.agent) wrote.push({ agent: s.from.agent, at, file: s.file });
+      if (s?.file && typeof s.from !== 'string' && s.from.agent) touched.push({ agent: s.from.agent, at, file: s.file, opens: item.type === 'tool_call' && callKind(item.name, item.input) === 'read' });
+      // Of an agent of a chat in a terminal the app can store the start before it has read the words of the order, and once more with them.
+      if (s?.kind === 'order' && item.type === 'tool_call' && s.to && typeof s.to !== 'string' && s.to.agent === item.callId) {
+        const twin = starts.get(item.callId);
+        if (twin && s.text.length > twin.text.length) Object.assign(twin, s);
+        if (twin) continue;
+        starts.set(item.callId, s);
+      }
       if (s && s.kind !== 'call' && s.kind !== 'message') said.push(s);
       else if (!s && item.type === 'subagent' && item.status === 'done') {
         const agent = reader.agent(item.callId, seq);
@@ -410,10 +419,11 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     return placeIn(c);
   };
 
-  // What each agent did for an order: its commands, and the files that it wrote. In: only other branches; none: another project.
+  // What each agent did for an order: its commands, and the files that it wrote or opened. In: only other branches; none: another project.
   interface Deed {
     in: Spot;
     reads: boolean;
+    opens?: boolean; // only a file: no proof that it worked there
   }
   const deeds = new Map<string, Deed[]>();
   const elsewhereToo = new Set<string>();
@@ -427,10 +437,10 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (c.agent) add(c.agent, c.at, { in: deedOf(c), reads: commands.of(c.command).reads });
     await pause();
   }
-  for (const { agent, at, file } of wrote) {
+  for (const { agent, at, file, opens } of touched) {
     const dir = commands.folderOf(file);
     const on = commands.on(dir, Date.parse(at));
-    add(agent, at, { in: on ? spotOf([on]) : isApart(dir) ? [] : null, reads: false });
+    add(agent, at, { in: on ? spotOf([on]) : isApart(dir) ? [] : null, reads: false, opens });
     await pause();
   }
   for (const n of others) for (const p of n.pushes ?? []) if (p.agent && p.chat.id === lead.id) add(p.agent, p.at, { in: spotOf([n.branch]), reads: false });
@@ -491,19 +501,25 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   // Where an agent worked is told by what it did, and not by what its order mentions:
   // here: it did something on this branch, or its order names this one and no other.
   // theirs, else: it worked on another branch, for a task or in another project, and not here; or the lead started it for a later order of the user.
-  // doubt: it did something on both, or nothing shows where it worked and its order does not name this branch alone. Also when this branch stands alone.
+  // doubt: it did something on both, or it only opened files here, or nothing shows where it worked and its order does not name this branch alone.
+  // Also when this branch stands alone.
   type Place = 'here' | 'theirs' | 'else' | 'doubt';
   const placeOf = (agent: string, at: IsoTime, n = 0): Place => {
     if (agents.has(agent)) return 'here';
     const did = didOf(agent, at);
     const away = did.filter((d) => d.in && d.in !== 'mine');
-    if (did.some((d) => d.in === 'mine')) return away.length ? 'doubt' : 'here';
+    const onThis = did.filter((d) => d.in === 'mine');
+    // To open a file here is no work here, but it hides nothing.
+    const opened = !!onThis.length && !away.length && onThis.every((d) => d.opens);
+    if (onThis.length && !opened) return away.length ? 'doubt' : 'here';
     // To read there is no work there, when it did something else too.
     if (away.length && (away.length === did.length || away.some((d) => !d.reads))) return away.some((d) => isTheirs(d.in)) ? 'theirs' : 'else';
     const names = says.get(agent);
     // One without a name in its order works for the one that started it.
     const up = reader.agents.get(agent)?.by;
-    if (up && !names?.size && n < 20) return placeOf(up, at, n + 1);
+    const over = up && !names?.size && n < 20 ? placeOf(up, at, n + 1) : null;
+    if (opened) return over === 'here' ? 'here' : 'doubt';
+    if (over) return over;
     const later = nextOrder(by.at);
     if (later && startOf(agent, at) >= later && !names?.has(mine)) return 'else';
     if (names?.size) return !wasTheirs(agent, at) ? 'doubt' : [...names].some((id) => beside.some((b) => idOf(b.branch) === id)) ? 'theirs' : 'else';
@@ -531,14 +547,14 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   const countOf = (kind: 'order' | 'report', is: Place): number => notHere.filter((s) => (s.kind === 'order') === (kind === 'order') && place(s.agent, s.at) === is).length;
 
   // What of the lead and its agents the model gets. A branch alone: as for a task, only what is of it.
-  const takes = (c: Ran): 'yes' | 'no' | 'doubt' => {
+  const takes = (c: Ran): Takes => {
     const spot = placeIn(c);
     if (c.agent && agents.has(c.agent)) return beside.length && !spot && (elsewhereToo.has(keyOf(c.agent, c.at)) || ordered.some((o) => o.agent === c.agent)) ? 'doubt' : 'yes';
     if (c.agent) {
       if (!beside.length && !inThese(c.agent, c.at)) return 'no';
-      const shown = inThese(c.agent, c.at) && ['here', 'doubt'].includes(place(c.agent, c.at));
-      if (shown && !beside.length) return 'doubt'; // the others go first
-      return spot === 'mine' ? 'yes' : shown && !spot ? 'doubt' : 'no';
+      const is = inThese(c.agent, c.at) ? place(c.agent, c.at) : 'else';
+      if ((is === 'here' || is === 'doubt') && (!beside.length || !spot)) return is === 'here' || spot === 'mine' ? 'last' : 'doubt';
+      return spot === 'mine' ? 'yes' : 'no';
     }
     if (spot) return spot === 'mine' ? 'yes' : 'no';
     return beside.length ? 'doubt' : !other && !by.agent ? 'yes' : 'no';
@@ -549,7 +565,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (c.at < began || commands.of(c.command).reads) continue;
     const is = takes(c);
     const at = c.agent && !agents.has(c.agent) && inThese(c.agent, c.at) ? place(c.agent, c.at) : null;
-    if (is === 'doubt' && beside.length) more.unnamed.add(c.command);
+    if ((is === 'doubt' || is === 'last') && beside.length) more.unnamed.add(c.command);
     else if (is === 'no' && (at === 'theirs' || isTheirs(placeIn(c)))) more.theirs.add(c.command);
     else if (is === 'no' && at === 'else') more.away.add(c.command);
   }
