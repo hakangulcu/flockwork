@@ -41,6 +41,7 @@ export interface EndProps {
   held?: boolean; // he points at the end
   onOthers(key: string): void; // leads to what others did at the same files
   onHeard(finding: string): void; // leads to what he may not have heard
+  onWhy(): void; // opens the fold that says what the app did not read of it
   writing?: boolean; // words were put into the field below: it takes the keys
   onWriting?(): void; // it has them
   onStep(step: string): void;
@@ -126,7 +127,7 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
 );
 
 function Merge(p: EndProps & { onGive(): void }) {
-  const { model, t, coder, summary, merging, pulling, finishing, onStep, onChat, onGive, onOthers, onHeard } = p;
+  const { model, t, coder, summary, merging, pulling, finishing, onStep, onChat, onGive, onOthers, onHeard, onWhy } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
   const lines = useFootLines(model, t, m, !!p.held);
   const trust = !m && taskAsk(model, model.project(t.projectId));
@@ -158,7 +159,8 @@ function Merge(p: EndProps & { onGive(): void }) {
     </>
   );
   // Also where Finish was refused: the button is still there.
-  const heard = !pulling.pull?.merged && <HeardLines t={t} onGo={onHeard} />;
+  const { unheard: setting } = model.app;
+  const heard = !pulling.pull?.merged && <HeardLines key={t.id} t={t} held={p.held} never={!p.lead && !!setting && (setting.on || !!setting.fixed)} onGo={onHeard} onWhy={onWhy} />;
   const tests = summary && testsOf(summary);
   const claim = tests && (
     <button className="t-tests" data-is={tests.is} disabled={!tests.step} title={tests.step ? 'See the step' : undefined} onClick={() => tests.step && onStep(tests.step)}>

@@ -128,7 +128,7 @@ export function footLine(u: Unheard | undefined, model: Model): string | null {
 // What the lead told him since matters there only to a finding of the reports that is still open. The change has its own look (changeLine).
 const saysTold = (u: Unheard): boolean => u.state !== 'asking' && !!u.answer && !!u.toldSince && openOf(u).some((f) => !isDone(f));
 const both = (...said: (string | null)[]): string | null => said.filter(Boolean).join('. ') || null;
-// Beside the button only a number of more warnings: what the app read, or could not read, stands in the fold.
+// Beside the button only a number of more warnings, and that not all was read (uncheckedLine): what the app read, and why not more, stands in the fold.
 export const moreLine = (u: Unheard | undefined): string | null => (openOf(u).length ? more(u!) : null);
 // The model counted more than the two that it may give: a number, as far as it says so.
 const more = ({ answer }: Unheard): string | null => (answer?.more ? `And ${answer.more} more in the reports` : null);
@@ -185,7 +185,7 @@ function changeLine(u: Unheard, model: Model, tells: boolean): string | null {
   return [part && `${d.answer!.model} read ${part} of the change`, tells && openDone(u) && d.toldSince && `W${toldAt(d.toldSince, u, model)} was not compared`].filter(Boolean).join('. ') || null;
 }
 // What the app read and could not read, of the reports and of the change, and what holds for both only once: quiet beside the merge of several
-// tasks (Switches). The end of a task leaves it to the fold.
+// tasks (Switches). The end of a task says only that not all was read (uncheckedLine) and leaves the reason to the fold.
 export function footLines(u: Unheard | undefined, model: Model): string[] {
   const reports = footLine(u, model);
   const d = u?.done;
@@ -195,6 +195,19 @@ export function footLines(u: Unheard | undefined, model: Model): string[] {
   const once = reports && change && u.state === 'not' && d.state === 'not' && !u.answer && !d.answer && u.why === d.why && u.says === d.says && !['big', 'refused'].includes(d.why!);
   if (once) return [`The reports were ${NOT}, and t${notLooked(u, d, model)}`];
   return [reports, change].filter((x) => x !== null);
+}
+
+// Beside the button, and only when the reports or the change were not read, or not all of it: an empty place there would read as "nothing found".
+// never: no chat leads the task, so nobody ever looks. Null: all was read, there was nothing to read, he switched it off, or a look at it is
+// still to end or to begin.
+export function uncheckedLine(u: Unheard | undefined, never = false): string | null {
+  const reports = !u ? never : u.state === 'not' && !u.answer && u.why !== 'none' && u.why !== 'off';
+  if (reports) return 'The reports were not checked';
+  if (!u) return null;
+  const { answer, done: d } = u;
+  const missed = u.state !== 'asking' && u.why !== 'off' && !!(u.newer || answer?.leftOut || u.apart);
+  const change = !d ? never : d.state === 'not' ? d.why !== 'off' : d.state === 'looked' && !!(partOf(d.answer!) ?? commandsOf(d.answer!));
+  return missed || change ? 'Not everything was checked' : null;
 }
 
 // Always one, so that no empty place reads as "all is well". open: the engine can still look at this task. Null: it looks at none.

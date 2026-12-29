@@ -304,7 +304,7 @@ it('the messages that wait are the questions without an answer in all projects, 
   expect(waiting(modelOf({ ...app, messages })).map((e) => e.id)).toEqual(['m9', 'm7', 'm2']);
 });
 
-it('Messages says of which task a chat is, and keeps who it is apart: where room is missing the task gets shorter', () => {
+it('Messages says of which task a chat is, and keeps who it is apart', () => {
   const app = day().app!;
   const task: Task = { ...app.tasks[0]!, id: 't', name: 'Refund flow' };
   const like: Chat = { ...app.chats[0]!, projectId: task.projectId };
