@@ -279,7 +279,7 @@ it('the strip of a project comes when its own answer is there, and stands at onc
 // The side as the App has it, with one field in it. key: another window, as after a restart.
 const LEAD: Thing = { kind: 'chat', id: 'lead' };
 const TASK: Thing = { kind: 'task', id: 'task' };
-const both = { chats: [{ id: 'lead' }], tasks: [{ id: 'task', status: 'open' }], removedChats: [] } as unknown as AppState;
+const both = { chats: [{ id: 'lead' }], tasks: [{ id: 'task', status: 'open' }], removedChats: [], accounts: [], projects: [], ownScreen: {} } as unknown as AppState;
 let side: ReturnType<typeof useSide>;
 let type: (text: string) => void;
 let field = '';

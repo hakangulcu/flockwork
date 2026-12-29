@@ -46,22 +46,24 @@ describe('the order', () => {
     chat('failed, seen', 300, { state: 'crashed' }),
     chat('asks first', 5, { state: 'asked_you', words: { seq: 1, asks: { id: 'q', text: 'x', at: ago(11) } } }),
     chat('asks last', 5, { state: 'asked_you', words: { seq: 1, asks: { id: 'q', text: 'x', at: ago(4) } } }),
+    chat('question', 2 * DAY, { words: { seq: 1, answeredAt: ago(2 * DAY), orderBy: 'user', ends: { id: 'e', text: 'Shall I?', at: ago(2 * DAY), over: true } } }),
   ];
 
-  it('is that of Home: who asks, failed, at work, silent and used up, new results, seen ones of today and yesterday; what is older is counted', () => {
+  it('is first who needs him, also with a question at its end, then who works, who is idle and who stands still; under each head that of Home; what is older is counted', () => {
     const { groups: [g] } = listOf(modelOf(chats));
-    expect(g!.pieces.map((p) => [p.name.slice(5), p.is, p.end, p.strong])).toEqual([
-      ['asks first', 'asks', '11 min', true],
-      ['asks last', 'asks', '4 min', true],
-      ['failed', 'failed', '11:27', true],
-      ['works', 'works', '', true],
-      ['silent', 'open', '14 min', false],
-      ['used up', 'open', 'until 13:00', false],
-      ['new', 'done', '10:30', true],
-      ['seen later', 'done', '10:20', false],
-      ['seen', 'done', '08:40', false],
-      ['failed, seen', 'failed', '07:00', false],
-      ['yesterday', 'done', 'Yesterday', false],
+    expect(g!.pieces.map((p) => [p.head, p.name.slice(5), p.is, p.end, p.strong])).toEqual([
+      ['needs', 'asks first', 'asks', '11 min', true],
+      ['needs', 'asks last', 'asks', '4 min', true],
+      ['needs', 'failed', 'failed', '11:27', true],
+      ['needs', 'question', 'ended', 'Tuesday', true],
+      ['works', 'works', 'works', '', true],
+      ['idle', 'new', 'done', '10:30', true],
+      ['idle', 'seen later', 'done', '10:20', false],
+      ['idle', 'seen', 'done', '08:40', false],
+      ['idle', 'failed, seen', 'failed', '07:00', false],
+      ['idle', 'yesterday', 'done', 'Yesterday', false],
+      ['still', 'silent', 'open', '14 min', false],
+      ['still', 'used up', 'open', 'until 13:00', false],
     ]);
     expect(g!.older.map((p) => p.name)).toEqual(['Chat old']);
     // One that ended outside and still stands here is in History too: it counts once.
@@ -76,7 +78,7 @@ describe('the order', () => {
     const held = hold(now, was);
     expect(names(held)).toEqual(names(was));
     expect(held.groups[0]!.pieces.filter((p) => p.gone).map((p) => p.name)).toEqual(['Chat new']);
-    expect(held.groups[0]!.pieces.find((p) => p.key === 'seen')).toMatchObject({ is: 'asks', end: '2 min' });
+    expect(held.groups[0]!.pieces.find((p) => p.key === 'seen')).toMatchObject({ head: 'idle', is: 'asks', end: '2 min' });
     expect(held.needs.map((r) => r.id)).toEqual(was.needs.map((r) => r.id));
     expect([was.need, held.need]).toEqual([3, 4]); // how many need him is never old
   });

@@ -1,7 +1,8 @@
-// The list at the left of the new pages: each project with its pieces of work, one row for each, in the order of Home. A row opens to
-// its chats, the jobs of its agents, its other agents at work and its short questions to other models. What it says: pieces.ts.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { usedAccount, type Chat, type Id } from '../../../shared/protocol';
+// The list at the left of the new pages: each project with its pieces of work, one row for each, under who needs him, who works, who is
+// idle and who stands still. A row opens to its chats, the jobs of its agents, its other agents at work and its short questions to other
+// models. What it says: pieces.ts. Folded, it is a strip with the sign of each row (Strip.tsx).
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { usedAccount, type Chat, type Id, type Provider } from '../../../shared/protocol';
 import { Icon, Own, accColor } from '../../components/icons';
 import { treeKeys } from '../../components/treeKeys';
 import { Button, Chip, Input } from '../../components/parts';
@@ -12,7 +13,8 @@ import { sameThing, type Thing } from '../../side/thing';
 import { always, useSession } from '../../state/session';
 import { Sign } from '../parts';
 import { WorkSign, type WorkIs } from '../work';
-import { finds, hold, listOf, needsFound, opensItself, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
+import { HEADS, finds, hold, listOf, needsFound, opensItself, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
+import { Strip, type StripItem } from './Strip';
 import './list.css';
 
 export interface ChatListProps {
@@ -23,6 +25,9 @@ export interface ChatListProps {
   only: Id | null; // the account whose chats alone show
   needsOnly: boolean;
   history: string | null; // the project whose History is open, or 'all'
+  width: number;
+  folded: boolean; // to its signs
+  onUnfold(byKeys: boolean): void;
   filterRef?: React.RefObject<HTMLInputElement | null>;
   onOpen(t: Thing): void;
   onFull(t: Thing): void; // pressed twice: full size
@@ -45,12 +50,15 @@ const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
   ) : (
     <WorkSign is={is} />
   );
+// Whose model works there has the colour of the lit sign (list.css).
+const by = (vendor: Provider | null) => ({ '--by': vendor && `var(--c-${vendor},var(--c-ink))` }) as CSSProperties;
 const opensOf = (k: Kid): Thing => k.job?.opens ?? (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
 
 const treeId = (p: Piece): string => (p.taskId ? p.key : `c:${p.key}`);
 
 export function ChatList(props: ChatListProps) {
-  const { model, view, merges, shown, only, needsOnly } = props;
+  const { model, view, merges, shown, only, folded } = props;
+  const needsOnly = props.needsOnly && view === 'all' && !folded; // the list of one project says it with its first head
   const nav = useRef<HTMLElement>(null);
   const [typed, setTyped] = useState('');
   // What he opened (true) or shut (false) himself: projects on Home and All projects, on their map, older work, and pieces.
@@ -61,11 +69,12 @@ export function ChatList(props: ChatListProps) {
   const whole = useMemo(() => listOf(model, undefined, view, merges), [model, view, merges]);
   const above = useRef<HTMLDivElement>(null);
   const scrolled = useRef<number | null>(null); // as he pressed: the browser would scroll after a row that moved
-  const list = !only ? '' : JSON.stringify([view, typed, needsOnly, byHand, whole.needs.length, whole.groups.map((g) => [g.id, g.busy, g.older.length, g.closed, g.pieces.map((p) => [p.key, p.kids.length])])]);
+  const list = !only ? '' : JSON.stringify([view, typed, needsOnly, byHand, whole.needs.length, whole.groups.map((g) => [g.id, g.busy, g.older.length, g.closed, g.pieces.map((p) => [p.key, p.head, p.kids.length])])]);
   const [kept, setKept] = useState<{ list: string; h: number | null } | null>(null); // h: null while it is measured
   const measures = kept?.list === list && kept.h === null;
   const picked = !measures ? model.accounts.find((a) => a.id === only) : undefined;
   useLayoutEffect(() => {
+    if (folded) return;
     if (measures) setKept({ list, h: above.current!.offsetHeight });
     else if (picked && kept?.list !== list) setKept({ list, h: null });
     else if (scrolled.current !== null) [nav.current!.scrollTop, scrolled.current] = [scrolled.current, null];
@@ -127,8 +136,8 @@ export function ChatList(props: ChatListProps) {
   const pieceRow = (p: Piece, { open, kids = p.kids, project, parent, siblings }: { open: boolean; kids?: Kid[]; project?: string; parent?: string; siblings?: readonly Piece[] }) => {
     const lit = !!shown && (sameThing(shown, p.opens) || (!open && shown.kind === 'chat' && p.chats.includes(shown.id)));
     return (
-      <div key={p.key} className="wl-piece">
-        <div className="wl-row" data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
+      <div key={p.key} className="wl-piece" style={by(p.by)}>
+        <div className="wl-row" data-head={p.head} data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
           {kids.length > 0 ? arrow(p.key, open, p.name, open ? 'Shut it (Option+click: all of this project)' : 'Show its chats and agents (Option+click: all of this project)', () => (siblings ?? [p]).filter((x) => x.kids.length).map((x) => x.key)) : <i />}
           <button type="button" className="wl-name" data-tree-row="" data-tree-id={treeId(p)} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
             <StateSign is={p.is} says={p.says} />
@@ -161,7 +170,7 @@ export function ChatList(props: ChatListProps) {
     const thing = opensOf(k);
     const says = k.says?.();
     return (
-      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-job={k.job?.is} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
+      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-job={k.job?.is} data-on={k.lit || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
         <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} {...leftOr(k.gone, () => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing)))} onDoubleClick={k.kind === 'chat' && !k.gone ? () => props.onFull(thing) : undefined}>
           <i className="wl-v">{k.job ? <WorkSign is={k.job.is} says={k.job.says} /> : k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
@@ -170,9 +179,11 @@ export function ChatList(props: ChatListProps) {
       </div>
     );
   };
+  const keyOf = (g: Group) => `${view === 'all' ? 'all' : 'map'}:${g.id}`;
+  const isUnfolded = (g: Group) => isOpen(keyOf(g), g.busy || view !== 'all');
   const groupOf = (g: Group) => {
-    const key = `${view === 'all' ? 'all' : 'map'}:${g.id}`;
-    const open = isOpen(key, g.busy || view !== 'all');
+    const key = keyOf(g);
+    const open = isUnfolded(g);
     const older = `older:${g.id}`;
     const olderOpen = g.older.length > 0 && isOpen(older);
     const n = g.older.length + g.closed;
@@ -193,7 +204,22 @@ export function ChatList(props: ChatListProps) {
             </button>
           )}
         </div>
-        {open && g.pieces.map((p) => pieceRow(p, { open: isOpen(p.key), parent: id, siblings: g.pieces }))}
+        {open &&
+          g.pieces.map((p, i) => (
+            <Fragment key={p.key}>
+              {p.head !== g.pieces[i - 1]?.head && (
+                // While the app is not connected nobody knows who works: the words go, and their place stays.
+                <h4 className="wl-head" data-head={p.head}>
+                  {!model.offline && (
+                    <>
+                      {HEADS[p.head]} <b>{g.pieces.filter((x) => x.head === p.head).length}</b>
+                    </>
+                  )}
+                </h4>
+              )}
+              {pieceRow(p, { open: isOpen(p.key), parent: id, siblings: g.pieces })}
+            </Fragment>
+          ))}
         {open && !g.pieces.length && !n && <p className="wl-note">No open tasks or chats.</p>}
         {open && n > 0 && (
           <div className="wl-row wl-older" data-lit={props.history === g.id || undefined}>
@@ -225,25 +251,42 @@ export function ChatList(props: ChatListProps) {
     );
   };
 
+  // One sign for each row that the list shows with a sign, in its order; a project that he shut only when somebody calls him there.
+  const signs = (): StripItem[] =>
+    all.groups.flatMap((g): StripItem[] => {
+      const project = all.groups.length > 1 ? g.name : undefined;
+      if (!isUnfolded(g)) return g.is ? [{ key: `p:${g.id}`, part: g.id, is: g.is, sign: g.says, name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }] : [];
+      return g.pieces.map((p) => ({
+        key: treeId(p), part: `${g.id} ${p.head}`, head: p.head, is: p.is, sign: p.says, style: by(p.by), name: p.name, project, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
+        lit: !!shown && (sameThing(shown, p.opens) || (shown.kind === 'chat' && p.chats.includes(shown.id))), onPress: () => props.onOpen(p.opens), onFull: () => props.onFull(p.opens),
+      }));
+    });
+
   const looksFor = !!typed.trim();
   const found = looksFor && !needsOnly ? finds(model, all, typed) : [];
   const needs = needsOnly ? needsFound(model, all.needs, typed) : [];
   const first: Thing | undefined = needsOnly ? needs[0] && { kind: 'chat', id: needs[0].id } : found[0]?.first;
   const onIt = picked ? `on ${picked.name} ` : '';
   const here = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view));
+  const frame = {
+    'aria-label': 'Chats',
+    ref: nav,
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      Object.assign(looks.current, { keys: true, at: Date.now() });
+      treeKeys(e, nav.current, props.filterRef?.current);
+    },
+    onBlur: (e: React.FocusEvent<HTMLElement>) => !e.currentTarget.contains(e.relatedTarget) && leaves('keys'),
+    onPointerMove: () => Object.assign(looks.current, { over: true, at: Date.now() }),
+    onPointerLeave: () => leaves('over'),
+  };
+  if (folded)
+    return (
+      <nav className="tree wl" data-folded="" {...frame}>
+        <Strip items={signs()} only={picked} onAll={() => props.onOnly(null)} onUnfold={props.onUnfold} />
+      </nav>
+    );
   return (
-    <nav
-      className="tree wl"
-      aria-label="Chats"
-      ref={nav}
-      onKeyDown={(e) => {
-        Object.assign(looks.current, { keys: true, at: Date.now() });
-        treeKeys(e, nav.current, props.filterRef?.current);
-      }}
-      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && leaves('keys')}
-      onPointerMove={() => Object.assign(looks.current, { over: true, at: Date.now() })}
-      onPointerLeave={() => leaves('over')}
-    >
+    <nav className="tree wl" style={{ width: props.width }} {...frame}>
       <div ref={above} style={picked && kept?.h ? { minHeight: kept.h } : undefined}>
         {/* What is left is in sight also when he had scrolled down to the accounts */}
         <div style={picked && { position: 'sticky', top: 0 }}>
@@ -265,18 +308,21 @@ export function ChatList(props: ChatListProps) {
               }}
             />
           )}
-          {/* It keeps its room also when nobody needs him: who asks while he points at the list must not push the rows down */}
-          <div className="tree-bar">
-            {(all.need > 0 || needsOnly) && (
-              <Button small type="button" aria-pressed={needsOnly} title="Show only chats that need you in this list" onClick={() => props.onNeedsOnly(!needsOnly)}>
-                <WorkSign is={all.calm ? 'failed' : 'asks'} />
-                Needs you
-                <Chip small tone={all.calm ? undefined : 'needs'}>
-                  {all.need}
-                </Chip>
-              </Button>
-            )}
-          </div>
+          {/* It keeps its room also when nobody needs him: who asks while he points at the list must not push the rows down. Of one
+              project the first head says it */}
+          {view === 'all' && (
+            <div className="tree-bar">
+              {(all.need > 0 || needsOnly) && (
+                <Button small type="button" aria-pressed={needsOnly} title="Show only chats that need you in this list" onClick={() => props.onNeedsOnly(!needsOnly)}>
+                  <WorkSign is={all.calm ? 'failed' : 'asks'} />
+                  Needs you
+                  <Chip small tone={all.calm ? undefined : 'needs'}>
+                    {all.need}
+                  </Chip>
+                </Button>
+              )}
+            </div>
+          )}
           {looksFor ? (
             <>
               <h3>{headOf('Found')}</h3>
