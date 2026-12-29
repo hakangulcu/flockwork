@@ -45,7 +45,7 @@ import { useLookedAt } from './state/look-back';
 import { useAllMerges } from './state/merges';
 import { InFront } from './state/looks';
 import { preview } from './markdown';
-import { askBefore, inTurn, passedOn, type Asked, type TrustAsk } from './trust';
+import { askBefore, giveTrust, inTurn, passedOn, type Asked, type TrustAsk } from './trust';
 import { TrustDialog } from './components/Trust';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
@@ -279,6 +279,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     },
     [conn, say, trusts],
   );
+
+  const askTrust = (ask: TrustAsk) => void giveTrust(ask, trusts, run).catch(() => {}); // run said why not
 
   useEffect(() => {
     const all = (waits.current = turns(give));
@@ -1719,6 +1721,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             acts={{ ...chatActs, ...taskActs }}
             offers={{ starting: startingTasks, onStart: (id) => startSuggested(id, false), onDismiss: dismiss }}
             run={run}
+            onTrust={askTrust}
             conn={conn}
             since={since}
             shows={page === 'map'}
@@ -2028,6 +2031,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               onBack={backInSettings}
               onNewProject={() => setDialog('project')}
               onRemoveProject={askRemoveProject}
+              onTrust={askTrust}
             >
               {offbar}
               {toastBox}

@@ -1,9 +1,9 @@
 // The question whether he trusts a project, as the map, Home and the panel of a chat ask it, and a task before git works for it:
-// once for all of them, about the project's own folder. The engine then answers the CLIs (engine/trust.ts). Pure; components/Trust.tsx
-// draws it.
+// once for all of them, about the project's own folder. He can also ask for it himself, in the project's settings and on its page.
+// The engine then answers the CLIs (engine/trust.ts). Pure; components/Trust.tsx draws it.
 import type { AppState, Chat, Id, Project, WindowCommandBody } from '../shared/protocol';
 import { literal } from './literal';
-import type { Model } from './model';
+import { accountBlocked, effectiveRules, type Model } from './model';
 import { shown } from './requestAbout';
 
 export interface TrustAsk {
@@ -23,21 +23,37 @@ export function trustAsk(model: Model, c: Chat): TrustAsk | null {
   const project = model.project(c.projectId);
   if (!c.asksTrust || !project || model.offline) return null;
   const n = waiting(model, project.id);
-  return askOf(project, n, n === 1 ? 'this chat' : `the ${n} chats that wait`);
+  return askOf(project, n, `${n === 1 ? 'this chat' : `the ${n} chats that wait`} and all later ones`);
 }
 
 // The same question at one of the project's tasks. Null: it is answered, or there is none, as in the home folder.
 export function taskAsk(model: Model, project: Project | undefined, those = 'this task'): TrustAsk | null {
-  if (!project || project.trusted || project.tooWide || project.found || model.offline) return null;
+  if (!project || !canAsk(model, project)) return null;
   const n = waiting(model, project.id);
-  return askOf(project, n, `${those}${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''}`);
+  return askOf(project, n, `${those}${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''} and all later ones`);
 }
+
+// The same question when he asks for it himself, in the project's settings: no task stands behind it.
+export const ownAsk = (model: Model, project: Project): TrustAsk | null => (canAsk(model, project) ? askOf(project, waiting(model, project.id), 'all tasks and chats') : null);
+
+// That one on the project's page, while his trust is the one thing missing for the look at the branches that its chats push (engine/
+// unheard-branches.ts), as far as the window knows. Of the company's rules it has only the words, so with these it does not say it.
+// What only holds a look up for a while (Night mode, a full account, the number of the day) does not count.
+export function looksAsk(model: Model, project: Project | undefined): TrustAsk | null {
+  const { unheard, policy, rules } = model.app;
+  if (!project || !unheard?.on || unheard.fixed || policy) return null;
+  const may = effectiveRules(rules, project.id, null);
+  const runs = model.usableAccounts.some((a) => unheard.ways.some((w) => w.provider === a.provider) && !accountBlocked(may, a));
+  return runs ? ownAsk(model, project) : null;
+}
+
+const canAsk = (model: Model, p: Project): boolean => !p.trusted && !p.tooWide && !p.found && !model.offline;
 
 export const OTHER_FOLDER = 'This is not the folder that you trusted, as far as the app can tell.';
 
 const waiting = (model: Model, projectId: Id): number => model.chats.filter((x) => x.projectId === projectId && x.asksTrust).length;
 
-function askOf(project: Project, n: number, those: string): TrustAsk {
+function askOf(project: Project, n: number, holdsFor: string): TrustAsk {
   const name = literal(project.name);
   return {
     projectId: project.id,
@@ -47,7 +63,7 @@ function askOf(project: Project, n: number, those: string): TrustAsk {
     ...(project.otherFolder ? { again: OTHER_FOLDER } : {}),
     folder: literal(shown(project.repoPath)),
     does: 'If you do, files in this folder can run code without asking you.',
-    holds: `One answer for ${those} and all later ones of this project.`,
+    holds: `One answer for ${holdsFor} of this project.`,
     done: `You trust ${name}.${n ? ` ${n === 1 ? '1 chat starts' : `${n} chats start`} now.` : ''}`,
   };
 }
@@ -70,6 +86,11 @@ export function inTurn(show: (now: Asked | null) => void): (ask: TrustAsk) => Pr
     if (open.size === 1) next();
     return answer;
   };
+}
+
+// Where he asks for the question himself, his Trust in it is what sends something, and nothing else is.
+export async function giveTrust(ask: TrustAsk, asks: (ask: TrustAsk) => Promise<boolean>, run: (body: WindowCommandBody, done: string) => Promise<unknown>): Promise<void> {
+  if (await asks(ask)) await run({ type: 'trust_project', projectId: ask.projectId, on: true }, ask.done);
 }
 
 // What he presses that lets git work in a project: the question comes first, and what he pressed goes on after it (App's run).

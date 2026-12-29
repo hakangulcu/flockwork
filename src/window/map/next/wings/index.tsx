@@ -61,6 +61,7 @@ export interface WingsProps {
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
   tools?: ReactNode; // more words among the tools at the foot
   more?: ReactNode; // more words under the head
+  under?: ReactNode; // a line of its own below these
   wantsInShort?(chat: Id): string; // the same in few words, for a card at the edge of the window that has no room for the buttons
   wants?(chat: Id, folded: boolean): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing. folded: only what it asks, without a button
   told?(chat: Id): Told | null; // what nobody told him about a branch that this chat pushed, while nothing else waits on its card
@@ -147,7 +148,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -769,6 +770,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             )}
           </p>
         )}
+        {under}
         {litWithout && (
           <div className="wings-lit">
             <IconButton icon="back" label="Back" title="Back (Esc)" onClick={litWithout.onBack} />

@@ -21,7 +21,8 @@ import { Wings, type WingsHandle, type WingsProps } from '../wings';
 import type { Told } from '../wings/model';
 import { Loose } from './Loose';
 import { Offer, offersBy, type Offers } from './Offer';
-import { taskAsk } from '../../../trust';
+import { LooksWait } from '../../../components/Trust';
+import { looksAsk, taskAsk, type TrustAsk } from '../../../trust';
 import { Ready } from './Ready';
 import { pairOf, pairThing } from '../../../both/words';
 import { leadOf, menuOf, type MenuOf } from './menu';
@@ -29,11 +30,12 @@ import { PAIR, isPair } from './places';
 import { useHands } from './useHands';
 import './hands.css';
 
-export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'told' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'children'> & {
+export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'told' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'under' | 'children'> & {
   ref?: Ref<MapHandle>;
   acts: OverActs & TaskActs;
   offers: Offers;
   run: Run;
+  onTrust(ask: TrustAsk): void; // opens the question whether he trusts the project
   conn: Connection;
   since: string; // when he looked last
   shows: boolean; // it is in front: only then git is asked what is ready
@@ -79,7 +81,7 @@ export function toldOn(x: OnCard, looks: readonly BranchLook[], id: Id): Told | 
   return { look: look.id, text: wordsIn(loudIn(look)[0]!) };
 }
 
-export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
+export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
   const { model } = acts;
   const wings = useRef<WingsHandle>(null);
   const hands = useHands(model, map.project, run, wings, onUndoable);
@@ -126,13 +128,14 @@ export function MapNext({ ref, acts, offers, run, conn, since, shows, onMerges, 
     if (m) setMenu({ ...m, ...at, from });
   };
   const more = <Loose model={model} project={map.project} acts={acts} onMenu={(m, at, from) => setMenu({ ...m, ...at, from })} />;
+  const under = <LooksWait key={map.project} ask={looksAsk(model, model.project(map.project))} onAsk={onTrust} />;
   const shut = useCallback((back: boolean) => {
     if (back) menu?.from?.focus({ preventScroll: true });
     setMenu(null);
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} under={under} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

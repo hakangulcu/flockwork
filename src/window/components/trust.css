@@ -12,3 +12,6 @@
 .s-term>.trust-panel.k-ask{margin:14px var(--in) 10px}
 /* below a task */
 .t-end>.trust{flex:1 1 300px;min-width:0}.t-end>.trust h3{color:var(--c-ink)}
+/* under the head of the map: one sentence and its button, not a row of things */
+.wings-top .looks-wait{column-gap:10px}.looks-wait>*+*::before{content:none!important}
+.looks-wait[data-gone]{visibility:hidden}
