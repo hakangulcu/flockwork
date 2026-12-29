@@ -213,7 +213,8 @@ export function notified(content: unknown): { id: string; callId: string; status
   if (typeof content !== 'string' || !content.startsWith('<task-notification>')) return null;
   const word = (tag: string) => new RegExp(`<${tag}>([^<]+)</${tag}>`).exec(content)?.[1] ?? '';
   const status = word('status');
-  return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : /^(killed|stopped)$/.test(status) ? 'stopped' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] ?? '', TEXT_MAX) } : null;
+  const why = /<summary>[^<]*?" failed: ([^]*?)<\/summary>/.exec(content)?.[1] ?? ''; // of an agent that an error ended, which has no result
+  return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : /^(killed|stopped)$/.test(status) ? 'stopped' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] || why, TEXT_MAX) } : null;
 }
 
 // The commands and agents that these lines say ended behind a turn, by the id of the CLI.

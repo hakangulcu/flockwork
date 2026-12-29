@@ -1,5 +1,5 @@
 // The requests of a Claude chat on a screen, straight from its hooks: whose they are, and what closes them.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PermissionMode } from '../../shared/protocol.js';
@@ -248,4 +248,40 @@ it('a message waits 10 s at most while agents begin one tool after the other, al
   expect(typed('the third')).toBe(false);
   await vi.advanceTimersByTimeAsync(1_500);
   expect(typed('the third')).toBe(true);
+});
+
+// An API error ends an agent's turn. The chat goes on, and is not used up.
+it.each<[string, (x: ReturnType<typeof begin>, write: (l: object) => void) => void]>([
+  ['the hook names it', ({ hook }) => void hook('StopFailure', { ...agent('one'), error: 'rate_limit', last_assistant_message: 'API Error: 429' })],
+  ['only the session file does', (_x, write) => write(notice)],
+  ['the hook names nobody, and the session file does', ({ hook }, write) => (hook('StopFailure', { error: 'rate_limit', last_assistant_message: 'API Error: 429' }), write(notice))],
+])('an agent that an API error ended has failed, with its reason, and nothing happens to its chat: %s', async (_what, fails) => {
+  const x = begin();
+  const file = path.join(tempDir(), 's.jsonl');
+  writeFileSync(file, '');
+  const write = (l: object) => appendFileSync(file, `${JSON.stringify(l)}\n`);
+  const call = { tool_name: 'Agent', tool_input: { description: 'Shelf counter', subagent_type: 'general-purpose' }, tool_use_id: 'c1', transcript_path: file };
+  x.hook('PreToolUse', call);
+  x.hook('SubagentStart', { ...agent('one'), transcript_path: file });
+  x.hook('PostToolUse', { ...call, tool_response: { agentId: 'one' } });
+  fails(x, write);
+  x.hook('PreToolUse', { ...test, tool_use_id: 't1', transcript_path: file });
+  await new Promise((r) => setTimeout(r, 1_000));
+  const ends = x.events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' && e.item.status !== 'started' ? [[e.item.status, e.item.text]] : []));
+  expect(ends).toEqual([['failed', expect.stringContaining('API ')]]);
+  expect([x.ends(), x.state(), x.events.filter((e) => e.type === 'account_limit' || (e.type === 'item' && e.item.type === 'error'))]).toEqual([[], 'working', []]);
+});
+const notice = { type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(), content: '<task-notification>\n<task-id>one</task-id>\n<tool-use-id>c1</tool-use-id>\n<status>failed</status>\n<summary>Agent "Shelf counter" failed: Agent terminated early due to an API error: rate_limit</summary>\n</task-notification>' };
+
+it('a turn of the chat that an API error ended ends so, also when one of its agents fails with it', async () => {
+  const { hook, events, ends } = begin();
+  const file = path.join(tempDir(), 's.jsonl');
+  writeFileSync(file, '');
+  hook('SubagentStart', { ...agent('one'), transcript_path: file });
+  const own = { type: 'assistant', isApiErrorMessage: true, message: { id: 'm', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 429' }] } };
+  appendFileSync(file, `${JSON.stringify(own)}\n`);
+  hook('StopFailure', { error: 'server_error', last_assistant_message: 'API Error: 429', transcript_path: file });
+  appendFileSync(file, `${JSON.stringify(notice)}\n`);
+  await vi.waitFor(() => expect(ends()).toHaveLength(1), 3_000);
+  expect(events.filter((e) => e.type === 'turn_end')).toMatchObject([{ error: 'API Error: 429' }]);
 });

@@ -434,7 +434,8 @@ export class Watch {
     for (const [key, f] of c.fails) if (f.by === item.callId) c.fails.delete(key);
     // The agents of a workflow are its own matter, and what the chat ended itself needs no report.
     const wanted = (!!id && c.killed.includes(id)) || c.killed.includes(item.callId) || (item.stopped && c.cut);
-    if (item.status === 'failed' && !a.run && !wanted && !(a.by && (c.agents.get(a.by)?.run ?? true))) put(c.agents, item.callId, { ...a, state: 'lost', at });
+    // Nor is one that failed and says why without a report.
+    if (item.status === 'failed' && !(item.text && !item.stopped) && !a.run && !wanted && !(a.by && (c.agents.get(a.by)?.run ?? true))) put(c.agents, item.callId, { ...a, state: 'lost', at });
   }
   // Who started them has ended: nobody can say any more that it forgot them.
   private leftAlone(c: Kept, by: string | null): void {
