@@ -4,8 +4,8 @@
 
 // 85: Chat.plan, Chat.pulls and Chat.watched with its switch, whose turn a question at the end is of (ChatWords.ends, hisAt), and what
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
-// 86: Task.checks and more of PullNews. 87: get_day.
-export const PROTOCOL_VERSION = 87;
+// 89: Task.checks and more of PullNews, and get_day.
+export const PROTOCOL_VERSION = 89;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -322,6 +322,8 @@ export interface Task {
 
 export interface TaskChecks {
   failed: number; // so many failed, and nothing settled them: one for each command and folder
+  notAgain?: number; // so many failed by their own runner, and since then only a script of their kind passed there: neither failed nor settled
+  noResult?: number; // so many failed as far as their text said, and since then nobody knows
   kinds: TaskCheck[]; // one for each kind that ran
   partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
 }
@@ -389,7 +391,10 @@ export interface PullNews {
   failed: { of: string; count: number; at: IsoTime } | null; // checks
   asks: { of: string; by: string[]; at: IsoTime } | null; // who asked for changes
   now: boolean; // it speaks of the last commit that was pushed: else nothing of it counts for the task as it is
-  checks: { count: number; running: number; passed: number; unread: boolean }; // unread: GitHub did not show all checks or reviews
+  // asks: they wait for somebody there. unclear: cancelled, or ended without a result.
+  checks: { count: number; running: number; asks: number; passed: number; unclear: number; unread: boolean }; // unread: GitHub did not show all checks, reviews or comments
+  comments: number; // open ones, of those that the app read
+  moreComments?: true; // there are older ones that it did not read
   needsReview: boolean;
   draft: boolean;
 }
@@ -1654,7 +1659,7 @@ export type CheckKind = 'test' | 'types' | 'lint' | 'build';
 // What one wants to know first of finished work. Each `step` is the id of the step that shows it. "passed" and "settled" are
 // said only where that is certain; what the app does not know, it says. Of a very long list the newest 200 are here.
 export interface TrailSummary {
-  // The last run of each check in each folder of the work, failed ones first; after one that failed only a run whose end is known. No whole 'test' among them: the app saw none.
+  // The last run of each check in each folder of the work, failed ones first; after one that failed only a run whose end is known, or one that failedBefore. No whole 'test' among them: the app saw none.
   checks: {
     kind: CheckKind;
     name: string; // what it was run for: "src/a.test.ts"; empty: everything
@@ -1664,6 +1669,8 @@ export interface TrailSummary {
     by: Id | 'user';
     at: IsoTime;
     end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
+    failedBefore?: true; // it is unknown now, and failed before
+    notAgain?: true; // it failed, and later only a script of its kind passed there ("npm test"): nobody knows whether that ran it
     covered?: true; // the same kind of check passed later for all of its folder, so this run says nothing any more
     after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
     step: string;

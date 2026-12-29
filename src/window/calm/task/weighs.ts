@@ -1,7 +1,7 @@
 // What weighs in a task, for the one who judges it: one list under the verdict, the heaviest first, each thing once. What each line rests
 // on opens in its place (Points.tsx). Pure.
 import type { Chat, MergeState, PullLate, PullSaid, Task, TrailSummary } from '../../../shared/protocol';
-import { failedOf, speaksFor } from '../../../shared/verdict';
+import { allPassed, failedOf, speaksFor } from '../../../shared/verdict';
 import { clock, type Model } from '../../model';
 import { checkRows, noTest, type CheckRow } from '../../trail';
 import { isBoxed, itemLine, itemsOf, hereOf, type Item } from './meanwhileLines';
@@ -37,7 +37,7 @@ export interface Facts {
 }
 
 export function pointsOf(f: Facts): Point[] {
-  const all = [...gitPoints(f), ...addPoints(f), ...(f.summary ? checkPoints(f.summary) : []), ...hubPoints(f), ...heardPoints(f), ...otherPoints(f), ...(f.summary ? wayPoints(f.summary) : [])];
+  const all = [...gitPoints(f), ...addPoints(f), ...(f.summary ? checkPoints(f.summary, f.m?.step === 'pushed' && !!f.t.pull && !f.t.pull.merged && allPassed(f.t.pullNews)) : []), ...hubPoints(f), ...heardPoints(f), ...otherPoints(f), ...(f.summary ? wayPoints(f.summary) : [])];
   return ORDER.flatMap((w) => all.filter((p) => p.weight === w));
 }
 
@@ -62,8 +62,9 @@ const ALONE = /^\d+ agents? failed$| was stopped$|^its checks are not read yet$/
 const LISTED = / you may not have heard$|reports were (not )?checked$/;
 const addPoints = ({ adds, summary }: Facts): Point[] => adds.filter((a) => ALONE.test(a) || (!summary && !LISTED.test(a))).map((a) => words(a, 'open', up(a), 'open'));
 
-// A tick only for what passed with nothing changed after it. Of the tests everything else is open; of types and build it is only said.
-function checkPoints(s: TrailSummary): Point[] {
+// A tick only for what passed with nothing changed after it. Of the tests everything else is open; of types and build it is only said. A
+// line has the ring where it takes the tick from the first line. there: GitHub checked this very commit, so only what failed here does.
+function checkPoints(s: TrailSummary, there: boolean): Point[] {
   const rows = checkRows(s);
   const wide = rows.some((r) => r.test && !r.name);
   const speaks = speaksFor(s.checks, 'test'); // the run that the verdict goes by
@@ -76,8 +77,9 @@ function checkPoints(s: TrailSummary): Point[] {
     const timed = row.is === 'working' ? row.words : `${row.words} at ${clock(row.at)}`;
     const after = row.after && `${row.after[0]!.toLowerCase()}${row.after.slice(1)}`;
     const point = (weight: Weight, text: string, is?: Is): Point => ({ key: `check ${i} ${row.step}`, weight, text, of: 'check', row, ...(is ? { is } : {}) });
-    if (row.is === 'crashed') return point('stops', after ? `${timed}, and ${after}` : timed, 'bad');
-    const open = (text: string, is: Is) => (row.test && (!row.name || row === partly || row.is === 'working') ? point('open', text, is) : point('quiet', text));
+    if (row.is === 'crashed') return point(there ? 'open' : 'stops', after ? `${timed}, and ${after}` : timed, there ? 'open' : 'bad');
+    if (row.unsettled) return point('open', timed, 'open');
+    const open = (text: string, is: Is) => (!there && row.test && (!row.name || row === partly || row.is === 'working') ? point('open', text, is) : point('quiet', text));
     if (row === partly) return open(`${timed}, but no run of all tests ${speaks!.run.folder ? 'there ' : ''}was seen`, 'open');
     if (row.is === 'working') return open(timed, 'open');
     if (row.is === 'paused') return open(timed, 'unknown');
@@ -86,10 +88,10 @@ function checkPoints(s: TrailSummary): Point[] {
     return point('passed', timed, 'good');
   });
   if (!rows.some((r) => r.test)) {
-    points.unshift(words('no test', 'open', noTest(s), 'open'));
+    points.unshift(there ? words('no test', 'quiet', noTest(s)) : words('no test', 'open', noTest(s), 'open'));
     said = true;
   }
-  return s.partial && !said ? [...points, words('partial', 'open', 'Not all of the work was read', 'open')] : points;
+  return s.partial && !said ? [...points, there ? words('partial', 'quiet', 'Not all of the work was read') : words('partial', 'open', 'Not all of the work was read', 'open')] : points;
 }
 
 function hubPoints({ m, said, late, why }: Facts): Point[] {

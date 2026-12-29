@@ -201,11 +201,12 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const { error: gone, doing } = merging;
   const { pull } = pulling;
   const running = doing === 'merge' || doing === 'push' ? doing : (merging.m?.running ?? null);
-  const verdict = verdictIn(model, t.pull || !pull ? t : { ...t, pull }, merging.m ? { ...merging.m, running } : gone ? 'error' : null);
+  const known = t.pull || !pull ? t : { ...t, pull };
+  const verdict = verdictIn(model, known, merging.m ? { ...merging.m, running } : gone ? 'error' : null);
   const { adds } = verdict;
   const may = !!m && ['conflict', 'ready', 'pushed'].includes(m.step) && !pull?.merged; // then what was not read stands there too
   const { unheard: setting } = model.app;
-  const points = pointsOf({ model, t, coder, m, summary, said: pulling.said, late: pulling.late, why: pulling.why, unchecked: may ? uncheckedLine(t.unheard, !lead && !!setting && (setting.on || !!setting.fixed)) : null, adds: t.pair ? [] : adds });
+  const points = pointsOf({ model, t: known, coder, m, summary, said: pulling.said, late: pulling.late, why: pulling.why, unchecked: may ? uncheckedLine(t.unheard, !lead && !!setting && (setting.on || !!setting.fixed)) : null, adds: t.pair ? [] : adds });
   const trust = t.status === 'open' && !merging.m ? taskAsk(model, model.project(t.projectId)) : null;
   const ended = work && !live ? `Finished ${clock(new Date(Date.parse(work.last.at) + (work.last.ms ?? 0)).toISOString(), model.now)}` : '';
   const head = headOf({ model, t, chats, coder, verdict, merging, pulling, asking: t.status !== 'done' && finishing.asking && !finishing.kept, ended, two });
