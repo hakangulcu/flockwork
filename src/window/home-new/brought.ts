@@ -4,7 +4,7 @@ import { countOf, endedWords, farWords, isSilent, NOBODY_WAITS, questionWords, s
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
-import { startsNow } from '../../shared/map-data';
+import { startsNow, works } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
 import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, planNow, planSays, presentAgents, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, stepText } from '../model';
@@ -123,30 +123,25 @@ const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// A chat that another one started belongs to that one, until he writes to it himself. The first prompt of one that the Claude
-// app started for another chat looks like his.
-const spokenTo = (c: Chat): boolean => !!c.words?.userAt && (!!c.parentId || Date.parse(c.words.userAt) - Date.parse(c.createdAt) > MIN);
-
-// alone: chats that have a place of their own on the page already, and keep it.
-function groups(model: Model, waiting: ReadonlySet<Id>, alone: ReadonlySet<string>): Map<string, Chat[]> {
-  const keyOf = (c: Chat, path: readonly Id[] = []): string => {
-    const task = model.task(c.taskId);
-    if (task) return `t:${task.id}`;
-    const by = model.chat(c.parentId ?? c.startedBy?.chatId);
-    if (!by || !model.live(by) || path.includes(by.id) || waiting.has(c.id) || alone.has(c.id) || spokenTo(c)) return c.id;
-    return keyOf(by, [...path, c.id]);
-  };
+// The chats of each piece, by its key: "t:…" of a task, else the id of the chat that leads. works() says who leads whom, as on the
+// map, in the list and in All projects; and a task with its chats is a piece of its own, wherever its lead stands. A chat that another
+// one only started for another job (Chat.startedBy) leads its own.
+function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
   const out = new Map<string, Chat[]>();
-  for (const c of model.chats) {
-    if (!model.live(c)) continue;
-    const key = keyOf(c);
-    // What a command ran for nobody that the app knows is no chat of his: it is here only while it works.
-    if (key === c.id && c.found === 'command' && !isWorking(c) && !waiting.has(c.id)) continue;
-    const of = out.get(key);
-    if (!of) out.set(key, [c]);
-    else if (key === c.id) of.unshift(c);
-    else of.push(c);
-  }
+  for (const { id } of model.projects)
+    for (const w of works(model.app, id)) {
+      const at = new Map<Id, string>();
+      for (const m of w.chats) {
+        const c = model.chat(m.id);
+        if (!c || !model.live(c)) continue;
+        const task = model.task(c.taskId);
+        const key = task ? `t:${task.id}` : ((m.by && at.get(m.by)) ?? c.id);
+        at.set(c.id, key);
+        // What a command ran for nobody that the app knows is no chat of his: it is here only while it works.
+        if (key === c.id && c.found === 'command' && !isWorking(c) && !waiting.has(c.id)) continue;
+        out.set(key, [...(out.get(key) ?? []), c]);
+      }
+    }
   return out;
 }
 
@@ -250,13 +245,13 @@ function helping(model: Model, pieces: Piece[]): Piece[] {
   });
 }
 
-export function piecesOf(model: Model, merges: Merges = new Map(), opened: ReadonlySet<string> = new Set(), alone: ReadonlySet<string> = new Set()): Piece[] {
+export function piecesOf(model: Model, merges: Merges = new Map(), opened: ReadonlySet<string> = new Set()): Piece[] {
   const { tasks, waits: his } = countOf(model);
   const cards = needCards(model, his);
   const cardOf = new Map(cards.map((c) => [c.id, c]));
   const ready = new Map(readyTasks(model, merges).map((r) => [r.taskId, r]));
   const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (iso: string) => resetTime(iso, model.now).replace(/^at /, '') };
-  const all = groups(model, new Set(cardOf.keys()), alone);
+  const all = groups(model, new Set(cardOf.keys()));
   const keyOf = new Map([...all].flatMap(([key, chats]) => chats.map((c) => [c.id, key])));
   // After who asks him, before who failed or went silent.
   const asking = cards.filter((c) => c.kind === 'permission' || c.kind === 'question').length;
@@ -265,7 +260,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const pieces = [...all].map(([key, chats]) => {
     const task = key.startsWith('t:') ? model.task(key.slice(2)) : undefined;
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
-    const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task), turn: cards.indexOf(x) }));
+    const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task || model.chat(x.id) !== lead), turn: cards.indexOf(x) }));
     const is = waits.length ? 'waits' : model.offline ? 'rests' : standsAt(chats);
     const quiet = is === 'silent' && chats.find(isSilent);
     const held = is === 'limit' ? heldOf(model, chats) : quiet ? { c: quiet, says: `${SILENT} since ${clock(quiet.quietSince!, model.now)}` } : null;
@@ -372,7 +367,7 @@ function mergedBy(model: Model): Map<Id, Task> {
   return new Map(
     done.flatMap((t) => {
       const coder = model.named(t.coderChatId);
-      return [t.suggestedBy, coder?.parentId ?? coder?.startedBy?.chatId ?? coder?.id].flatMap((id) => (id ? [[id, t] as const] : []));
+      return [t.suggestedBy, coder?.parentId ?? coder?.id].flatMap((id) => (id ? [[id, t] as const] : []));
     }),
   );
 }

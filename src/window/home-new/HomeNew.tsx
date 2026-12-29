@@ -160,9 +160,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const [onLeft, onList] = [useRef(false), useRef(false)]; // he points at what needs him, or at the new results
   const leftAt = useRef(0);
 
-  const alone = (kept.current?.visit === visit && kept.current.lanes.all.map((l) => l.p.key).join(' ')) || ''; // each with a lane has a place of its own
   const was = useRef<{ home?: HomeNow; places?: Places; laned?: string }>({});
-  const home = useMemo(() => (was.current.home = share(was.current.home as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(alone.split(' ').filter(Boolean))), since, visit.opened, visit, away))), [model, merges, seen, since, alone, visit, away]);
+  const home = useMemo(() => (was.current.home = share(was.current.home as HomeNow, homeNow(model, piecesOf(model, merges, seen), since, visit.opened, visit, away))), [model, merges, seen, since, visit, away]);
   const waits = home.pieces.flatMap((p) => p.waits.map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
   const lanes = lanesOf(kept.current?.visit === visit ? kept.current.lanes : null, waits, { at: Date.now(), held: onLeft.current, left: leftAt.current });
   const laned = lanes.all.map((l) => l.p.key).join(' ');
@@ -180,7 +179,6 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const work = [...places.work].sort((a, b) => (at(a.key) + 1 || Infinity) - (at(b.key) + 1 || Infinity) || 0); // who begins comes in below the others
   useLayoutEffect(() => {
     kept.current = { visit, lanes, rows: share(kept.current?.rows ?? [], rows), work: work.map((r) => r.key) };
-    if (lanes.all.map((l) => l.p.key).join(' ') !== alone) look(); // a chat that has no lane any more goes back to its piece
     if (lanes.next === null) return;
     const timer = setTimeout(look, Math.max(50, lanes.next - Date.now() + 20));
     return () => clearTimeout(timer);
