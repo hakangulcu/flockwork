@@ -340,7 +340,7 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       const { failed: _failed, ...rest } = unasked(w);
       const next: ChatWords = { ...rest, answeredAt: at };
       const ends = item.goesOn || byChat || !(forUser ?? (w.orderBy !== 'chat' || (outside && !!w.userAt))) ? null : askedAtEnd(text);
-      if (ends) next.ends = { id: `ends:${seq}`, text: ends, at, ...(outside ? { over: true as const } : rest.ends ? { before: rest.ends } : {}) };
+      if (ends) next.ends = { id: `ends:${seq}`, text: ends, at, ...(outside && !item.unsure ? { over: true as const } : rest.ends ? { before: rest.ends } : {}) };
       const weak = !found || found.kind === 'heard' || found.kind === 'announces';
       if (weak && found?.kind !== 'announces') next.shortAt = at;
       if (found && (!weak || !w.said || w.said.weak)) next.said = { text: found.text, at, ...(item.goesOn ? { midWork: true as const } : {}), ...(weak ? { weak: true as const } : {}), ...(found.kind === 'verdict' ? { verdict: true as const } : found.kind === 'word' ? { word: true as const } : {}) };
