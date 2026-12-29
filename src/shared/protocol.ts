@@ -1974,6 +1974,8 @@ export type WindowCommandBody =
   | { type: 'get_link'; taskId: Id } // the page that open_in 'github' opens, also of a done task. Reply data: string or null
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
   | { type: 'get_pull'; taskId: Id }
+  // The window sends it when the user comes back to it and there are jobs of agents (Project.jobs): their pull requests are looked at anew.
+  | { type: 'look_at_jobs' }
   // Only the user gives it, in the window. Refused when something is not as the plan says any more. One that is open or merged
   // already is the answer, and no second one is opened. Reply data: PullOpened.
   | { type: 'open_pull'; taskId: Id; plan: PullPlan; title: string; text: string }

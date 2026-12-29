@@ -10501,6 +10501,8 @@ export class Engine {
         return this.openIn(cmd);
       case 'get_link':
         return this.linkOf(this.task(cmd.taskId));
+      case 'look_at_jobs':
+        return this.agentJobs.came();
       case 'get_pull':
         return this.lookAtPull(this.task(cmd.taskId));
       case 'open_pull':
