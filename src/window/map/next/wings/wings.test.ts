@@ -4224,8 +4224,8 @@ function jobDay(which: string, w = 2102, h = 1053) {
   const m = newModel(values, measure, NOW);
   m.top = { right: 460, bottom: 80 };
   const jobs = state.projects[0]!.jobs!;
-  const turn = (change: (j: AgentJob) => AgentJob | null, offline = false) =>
-    sync(m, { app: { ...state, projects: state.projects.map((p, i) => (i ? p : { ...p, jobs: jobs.map(change).filter((j) => !!j) })) }, transcripts, project: 'p-shop', offline }, NOW);
+  const turn = (change: (j: AgentJob) => AgentJob | null, offline = false, lead: Partial<MapChat> = {}) =>
+    sync(m, { app: { ...state, chats: state.chats.map((c) => (c.id === jobs[0]!.leadId ? { ...c, ...lead } as typeof c : c)), projects: state.projects.map((p, i) => (i ? p : { ...p, jobs: jobs.map(change).filter((j) => !!j) })) }, transcripts, project: 'p-shop', offline }, NOW);
   turn((j) => j);
   sized(m, w, h);
   settle(m);
@@ -4269,6 +4269,14 @@ it('of more than eight jobs the oldest that ended share one last line, and all o
   expect(linesOf(m).map(nameOfLine)).toContain('Mails go out twice');
   away(m);
   expect(piecesOf(m)[0]!.leads.map((b) => b.s)).toEqual(['16 jobs: 4 at work, 10 finished, 1 without a report', '1 failed']);
+  // The turn of the lead is over, and its jobs go on: the work goes on. Once they end too, it is at rest.
+  const agents = m.chats[0]!.now.agents!;
+  turn((j) => j, false, { state: 'idle', step: null });
+  rest(m);
+  expect([piecesOf(m)[0]!.is, topOf(m).title]).toEqual(['works', '1 chat, 4 jobs and 13 agents at work']);
+  turn((j) => (j.state === 'working' ? { ...j, state: 'finished' } : j), false, { state: 'idle', step: null, agents: agents.map((a) => ({ ...a, state: 'done' as const, endedAt: new Date(NOW).toISOString() })) });
+  rest(m);
+  expect([piecesOf(m)[0]!.is === 'works', topOf(m).title]).toEqual([false, 'Nobody is at work']);
 });
 
 it('from afar each job has a row below its lead; with less room those at rest go first, then each has one line, and who asks or failed keeps its row the longest', () => {
