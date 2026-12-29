@@ -7,7 +7,8 @@ export interface Limits {
   max: number;
 }
 
-export const LOG_HEIGHT = 180;
+export const LOG_HEIGHT = 180; // of the earlier look
+export const logUsual = (windowHeight: number): number => (windowHeight < 1000 ? 220 : 300);
 export const SIDE_LEAST = 350;
 const SIDE_USUAL = 640; // the most that it takes until the user drags it wider
 export const NARROW = 999; // up to this window width the side panel floats over the map (as in styles.css)
@@ -107,8 +108,8 @@ export function usePanelSize(name: string): [unknown, (size: number | null) => v
   return [size, set];
 }
 
-// Whether something beside the map shows: `tree:open` the chats at the left, `log:open` the Messages list. Shut until the user
-// opens it, and then as they left it, also after a restart.
+// Whether something beside the map shows: `tree:open` the chats at the left, `log:open` the Messages list; in the new pages
+// `tree:next` and `log:next`. Shut until the user opens it, and then as they left it, also after a restart.
 export function useShown(key: string): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState<boolean>(() => read(key) === true);
   const set = useCallback(

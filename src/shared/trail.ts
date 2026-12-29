@@ -169,6 +169,8 @@ const script = (text: string): string => {
 const near = (c: { ms: number; end: { ms: number } | null }, m: Message): boolean => c.ms <= ms(m.at) + NEAR_MS && (!c.end || c.end.ms >= ms(m.at) - NEAR_MS);
 const gist = (m: Message): string => line(m.summary || m.text);
 const isRun = (m: Message): boolean => m.id.startsWith('run-');
+// The agent of the chat that ran the command, where the app knows it (engine/started.ts). What a chat gives as its own reason is no such word.
+export const agentThatRan = (m: Message): string | undefined => (isRun(m) ? /^(?:.* )?Its agent "(.*)" ran the command\.$/.exec(m.reason ?? '')?.[1] : undefined);
 // Does this line hold the words of that message? The app quotes some of a letter's lines, so only its start counts.
 const holds = (text: string, message: string): boolean => {
   const flat = (t: string) => t.replace(/[\s>]+/g, '');
@@ -1316,7 +1318,7 @@ class Builder {
     let owner = step.id;
     let ran: Call | null = null; // the command that started it: one row with it
     if (isRun(m)) {
-      const said = /^(?:.* )?Its agent "(.*)" ran the command\.$/.exec(m.reason ?? '')?.[1];
+      const said = agentThatRan(m);
       const named = said ? agents.filter((a) => a.name === said) : [];
       const by = (list: Call[]) => (named.length ? list.filter((c) => named.some((a) => a.id === c.owner)) : list);
       const direct = by(exact);

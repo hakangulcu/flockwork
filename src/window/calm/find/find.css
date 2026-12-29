@@ -59,21 +59,6 @@ dialog.ui-dialog.cf::backdrop{background:var(--c-veil)}
 [data-pages=new] .toast .ui-button{height:24px;padding:0;background:none;border-radius:0;color:var(--c-ink);font:var(--c-words);font-weight:600;border-bottom:1px solid var(--c-edge)}[data-pages=new] .toast .ui-button:hover{border-color:currentColor}
 @keyframes cf-in{from{opacity:0;translate:0 6px}}
 
-/* ---------- what the chats wrote to each other ---------- */
-[data-pages=new] .log{border:0;border-top:1px solid var(--c-line);border-radius:0;background:var(--c-ground)}
-[data-pages=new] .log header{height:44px;padding:0 20px 0 24px;gap:12px}[data-pages=new] .log header strong{font:var(--c-words);font-weight:600}[data-pages=new] .log header .where{font:var(--c-small);color:var(--c-ink3)}
-[data-pages=new] .log .rows{padding:0 14px 12px}
-[data-pages=new] .lr{padding:7px 10px;border-radius:8px;grid-template-columns:52px minmax(240px,1fr) minmax(200px,1.4fr) 72px;font:var(--c-words)}
-[data-pages=new] .lr .who{flex-wrap:nowrap;font:var(--c-words)}
-/* a name is never cut: it goes on below, beside its sign. No column is as wide as what stands in it, so a new message changes no other row */
-[data-pages=new] .lr .whom{display:block;position:relative;min-width:0;padding-left:20px;white-space:normal;overflow-wrap:anywhere}
-[data-pages=new] .log .lr .whom>svg{position:absolute;left:0;top:calc((1lh - 12px)/2)}[data-pages=new] .lr .whom:not(:has(>svg)){padding-left:0}[data-pages=new] .lr .whom .whom-own{margin:0}
-/* less room: who stands over the whole row, and what they wrote below it */
-@container (max-width:1100px){[data-pages=new] .lr{grid-template-columns:52px minmax(0,1fr) 72px;row-gap:2px}[data-pages=new] .lr .verb{margin-block:0}[data-pages=new] .lr .gist{grid-row:2;grid-column:2/-1}}
-[data-pages=new] .lr:hover{background:var(--c-hover)}
-[data-pages=new] .lr time{color:var(--c-ink3);font:var(--c-small)}[data-pages=new] .lr .verb{color:var(--c-ink3)}[data-pages=new] .lr .gist .ans{color:var(--c-ink2)}[data-pages=new] .lr .state{font:var(--c-small);color:var(--c-ink3);text-align:right}[data-pages=new] .lr .state.failed{color:var(--c-failed)}
-[data-pages=new] .waits{padding:14px 14px 10px}[data-pages=new] .waits>h2{font:var(--c-words);font-weight:600}[data-pages=new] .waits b{font-weight:500}[data-pages=new] .waits small{color:var(--c-ink2)}
-
 /* ---------- a terminal: its frame. What stands in it is drawn by the CLI ---------- */
 .s-term>.screen-box{padding:4px 0 0 24px;border:0;border-radius:0}
 .s-term .screen>p{color:var(--c-ink2);font:var(--c-words)}

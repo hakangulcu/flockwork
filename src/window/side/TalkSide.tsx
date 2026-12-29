@@ -3,6 +3,7 @@
 import { useContext, useEffect, useState } from 'react';
 import type { Id, Message } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
+import { agentThatRan } from '../../shared/trail';
 import { Sign, Time } from '../calm/parts';
 import { AskWho } from '../components/AskWho';
 import { useUnfolded } from '../components/chat';
@@ -113,7 +114,7 @@ function Letter({ model, m, newest, right, asks, onGo }: { model: Model; m: Mess
   const [way, setWay] = useState<'' | 'looks' | 'none'>('');
   const from = model.named(m.from as Id);
   const to = model.chat(m.to);
-  const head = gist(m);
+  const head = gist(m, model.app.messages);
   const body = m.text.trim();
   const rest = preview(body);
   const all = rest === head ? '' : rest; // the subject says it all
@@ -134,6 +135,7 @@ function Letter({ model, m, newest, right, asks, onGo }: { model: Model; m: Mess
       </header>
       <button className="s-letter" aria-expanded={long ? open : undefined} disabled={!long} onClick={() => setOpen(!open)}>
         <b data-said>{head}</b>
+        {agentThatRan(m) && <span className="s-line">{m.reason}</span>}
         {!open && all && <span className="s-gist" data-said style={{ WebkitLineClamp: newest ? 6 : 2 }}>{all}</span>}
       </button>
       {open && <Markdown text={body} />}

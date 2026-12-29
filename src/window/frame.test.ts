@@ -8,9 +8,11 @@ import { APP_QUIT } from '../shared/cuts';
 import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
-import { ChatList } from './calm/list/ChatList';
+import { ChatList, onlyThose } from './calm/list/ChatList';
 import { runningCount } from './components/chrome';
-import { Log, waiting } from './components/messages';
+import { MessagesLine, MessagesPanel } from './calm/messages/Messages';
+import { shownIn } from './calm/messages/room';
+import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { projectItems } from './calm/find/ThingMenus';
@@ -309,22 +311,81 @@ it('a quit asks about a chat that works and about a command that the user runs i
   expect(runningCount([rest, { ...rest, state: 'working' }, { ...rest, shell: { id: 's', command: 'npm test', since: new Date(NOW).toISOString() } }])).toBe(2);
 });
 
-it('the messages that wait are the questions without an answer in all projects, and none to a chat that is gone', () => {
+describe('Messages', () => {
   const app = day().app!;
-  const [a, b] = app.projects.map((p) => app.chats.filter((c) => c.projectId === p.id)) as [Chat[], Chat[]];
-  const msg = (id: string, from: Chat, to: string, x: Partial<Message> = {}): Message => ({ id, from: from.id, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - Number(id.slice(1)) * 60_000).toISOString(), ...x });
-  const messages = [msg('m9', a[0]!, a[1]!.id), msg('m7', b[0]!, b[1]!.id), msg('m5', a[0]!, 'c-gone'), msg('m4', a[0]!, a[1]!.id, { status: 'answered' }), msg('m3', a[1]!, a[0]!.id, { kind: 'tell' }), msg('m2', b[0]!, a[1]!.id)];
-  expect(waiting(modelOf({ ...app, messages })).map((e) => e.id)).toEqual(['m9', 'm7', 'm2']);
-});
+  const [p, q] = app.projects.map((x) => x.id) as [string, string];
+  const task: Task = { ...app.tasks[0]!, id: 't', name: 'Refund flow', projectId: p };
+  const chat = (id: string, name: string, x: Partial<Chat> = {}): Chat => ({ ...app.chats[0]!, id, name, projectId: p, taskId: null, ...x });
+  const gemini = app.accounts.find((a) => a.provider === 'gemini')!.id;
+  const run = (n: number) => chat(`run${n}`, `Run ${n}`, { found: 'command', accountId: gemini });
+  const chats = [chat('a', 'Payments engineer', { taskId: 't' }), chat('b', 'Refund flow · Implementer', { taskId: 't' }), chat('c', 'Skeptic'), chat('d', 'Translator', { projectId: q }), chat('e', 'Editor', { projectId: q }), run(1), run(2), run(3)];
+  const msg = (id: string, from: string, to: string, min: number, x: Partial<Message> = {}): Message => ({ id, from, to, kind: 'ask', text: `Is ${id} right?`, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - min * 60_000).toISOString(), ...x });
+  const model = (messages: Message[]) => modelOf({ ...app, tasks: [task], chats, messages, messagesHidden: 0 });
+  const plain = (html: string) => html.replace(/<time.*?<\/time>/g, '').replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'").trim();
+  const line = (m: Model, view: string) => {
+    const html = renderToStaticMarkup(createElement(MessagesLine, { model: m, view, on: false, onLog() {} }));
+    return plain(/aria-label="Messages, [\d:]+[^,]*, (.*?)"/.exec(html)?.[1] ?? html);
+  };
+  const panel = (m: Model, view = p) => renderToStaticMarkup(createElement(MessagesPanel, { model: m, view, height: 300, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onOlder() {} }));
+  const rows = (html: string) => [...html.matchAll(/<button type="button" class="mg-row".*?<\/button>/g)].map(([x]) => plain(x.replaceAll('</span><span', '</span> | <span')));
 
-it('Messages says of which task a chat is, and keeps who it is apart', () => {
-  const app = day().app!;
-  const task: Task = { ...app.tasks[0]!, id: 't', name: 'Refund flow' };
-  const like: Chat = { ...app.chats[0]!, projectId: task.projectId };
-  const chats: Chat[] = [{ ...like, id: 'a', name: 'Payments engineer', taskId: 't' }, { ...like, id: 'b', name: 'Refund flow · Implementer', taskId: 't' }, { ...like, id: 'c', name: 'Skeptic', taskId: null }];
-  const msg = (id: string, from: string, to: string): Message => ({ id, from, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 60_000).toISOString() });
-  const props = { view: task.projectId, picked: null, height: 200, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onToggle() {}, onOlder() {} };
-  const html = renderToStaticMarkup(createElement(Log, { ...props, model: modelOf({ ...app, tasks: [task], chats, messages: [msg('m1', 'a', 'b'), msg('m2', 'c', 'a')] }) }));
-  const names = [...html.matchAll(/<b class="whom"[^>]*>(.*?)<\/b>/g)].map((x) => [...x[1]!.matchAll(/<span[^>]*>(.*?)<\/span>/g)].map((y) => y[1]));
-  expect(names).toEqual([['Skeptic'], ['Refund flow', '· Payments engineer'], ['Refund flow', '· Payments engineer'], ['Refund flow', '· Implementer']]);
+  it('those that wait are the questions without an answer, of all projects or of one, and none to a chat that is gone', () => {
+    const m = model([msg('m9', 'a', 'b', 9), msg('m7', 'd', 'e', 7), msg('m5', 'a', 'c-gone', 5), msg('m4', 'a', 'b', 4, { status: 'answered' }), msg('m3', 'b', 'a', 3, { kind: 'tell' }), msg('m2', 'd', 'b', 2)]);
+    expect([waiting(m), waiting(m, p), waiting(m, q)].map((x) => x.map((e) => e.id))).toEqual([['m9', 'm7', 'm2'], ['m9', 'm2'], ['m7', 'm2']]);
+  });
+
+  it('the line at the foot has the newest message of all projects on Home, and that of its own on the page of a project', () => {
+    const m = model([msg('q1', 'a', 'b', 9), msg('q2', 'd', 'e', 5), msg('r1', 'b', 'a', 3, { kind: 'answer', replyTo: 'q1', text: 'It rounds each part only once now. The test has both cards.' }), msg('q3', 'd', 'e', 1)]);
+    expect(line(m, 'all')).toBe('Translator asked Editor: Is q3 right? · 2 wait for an answer');
+    expect(line(m, p)).toBe('Refund flow · Implementer answered Payments engineer: It rounds each part only once now.');
+    expect(line(model([]), 'all')).toBe('Messages');
+  });
+
+  it('the line names both chats only beside 160 px of the words, then the one that was asked, then nobody, and cuts no name', () => {
+    const w = { time: 60, both: 200, one: 120, words: 400 };
+    expect([420, 419, 360, 359, 280, 279, 90].map((room) => shownIn(room, w))).toEqual(['time', 'both', 'both', 'one', 'one', 'words', 'words']);
+    expect([280, 279].map((room) => shownIn(room, { ...w, words: 80 }))).toEqual(['both', 'one']); // few words need no more than they have
+    expect(shownIn(300, { ...w, one: 0 })).toBe('words'); // a task that was suggested: nobody was asked
+  });
+
+  it('a row says of which task a chat is, once for two of the same, and a group how many of its questions were answered', () => {
+    const m = model([msg('q1', 'a', 'run1', 9), msg('q2', 'a', 'run2', 8, { status: 'failed', statusReason: 'It ended without an answer.' }), msg('q3', 'a', 'run3', 7), msg('r1', 'run1', 'a', 6, { kind: 'answer', replyTo: 'q1' }), msg('q4', 'c', 'a', 5), msg('q5', 'a', 'b', 4)]);
+    expect(rows(panel(m))).toEqual([
+      'Refund flow · Payments engineer asked Implementer | Is q5 right? |  | Waits, 4 min',
+      'Skeptic asked Refund flow · Payments engineer | Is q4 right? |  | Waits, 5 min',
+      'Refund flow · Payments engineer asked Gemini | 3 questions, 1 answered, 1 failed  |  | 1 waits',
+    ]);
+  });
+
+  it('the panel has only the messages of the short questions that he pressed in the list, also among those that wait', () => {
+    const m = model([msg('q1', 'a', 'run1', 9), msg('r1', 'run1', 'a', 8, { kind: 'answer', replyTo: 'q1' }), msg('q2', 'a', 'run2', 7), msg('q3', 'a', 'run3', 6), msg('q4', 'c', 'a', 5), msg('q5', 'a', 'b', 4)]);
+    const html = panel(onlyThose(m, ['run1', 'run2']));
+    expect(rows(html)).toEqual(['Refund flow · Payments engineer asked Run 2 | Is q2 right? |  | Waits, 7 min', 'Refund flow · Payments engineer asked Run 1 | Is q1 right? | Is r1 right? | Answered']);
+    expect(html).toContain('>1 waits for an answer</button>');
+  });
+
+  it('is shut at the first start although the list of before was open, and then as he left it', async () => {
+    vi.resetModules();
+    const kept: Record<string, string> = { view: '"all"', 'log:open': 'true' };
+    const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
+    const page = { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, classList: { contains: () => false } }, addEventListener() {} };
+    for (const [k, v] of Object.entries({ devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, localStorage: store, sessionStorage: store, document: page, addEventListener() {} })) vi.stubGlobal(k, v);
+    vi.doMock('./state/reducer', async (real) => ({ ...(await real<object>()), initialState: day() }));
+    try {
+      const { App } = await import('./App');
+      const conn = { send: async () => {}, subscribe: () => () => {}, onStatus: () => () => {}, close() {} };
+      const isOpen = async () => {
+        const { prelude } = await prerender(createElement(App, { conn, demo: '' } as unknown as Parameters<typeof App>[0]));
+        const html = await new Response(prelude).text();
+        return [/class="mg-line" aria-expanded="(\w+)"/.exec(html)?.[1], html.includes('class="mg"')];
+      };
+      expect(await isOpen()).toEqual(['false', false]);
+      kept['log:next'] = 'true';
+      expect(await isOpen()).toEqual(['true', true]);
+    } finally {
+      vi.doUnmock('./state/reducer');
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

@@ -14,6 +14,7 @@ import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
 import { type GoOn } from './components/Found';
 import { Log, Waiting } from './components/messages';
+import { MessagesLine, MessagesPanel } from './calm/messages/Messages';
 import { Palette } from './components/Palette';
 import { RecordDialog } from './components/Record';
 import { SearchChats } from './components/SearchChats';
@@ -82,7 +83,7 @@ import { switchOf } from './switches/parts';
 import { switchesOn } from './switches/on';
 import { WaysTo, readyIn, type Ways } from './switches/ways';
 import { tabOf, type Tab } from './state/tab';
-import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, logLimits, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
+import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, logLimits, logUsual, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
 import { RequestButton } from './components/AllowButton';
 import { Actions, Button, Empty, MessageBar, bringDialogsBack, putDialogsAway } from './components/parts';
@@ -134,7 +135,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [needsOnly, setNeedsOnly] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState<string | null>(null); // in all chats, for this at first; null: it does not show
-  const [logOpen, setLogOpen] = useShown('log:open');
+  const [logOpen, setLogOpen] = useShown(NEXT ? 'log:next' : 'log:open');
   const [logOnly, setLogOnly] = useState<{ ids: readonly Id[]; says: string } | null>(null); // the short questions whose messages alone show in it
   const [historyOf, setHistoryOf] = useState<Id | null>(null); // the project whose History he opened; null: of what shows
   const [treeOpen, setTreeOpen] = useShown(NEXT ? 'tree:next' : 'tree:open');
@@ -1485,7 +1486,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel)) && (panel !== 'message' || !!exchange);
   const logRoom = logLimits(bodyHeight);
-  const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
+  const logModel = logOnly ? onlyThose(model, logOnly.ids) : model;
+  const logHeight = clampSize(logSize, NEXT ? logUsual(innerHeight) : LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
   const onMap = NEXT && side.thing && projectOf(model, side.thing);
@@ -1971,8 +1973,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               </div>
             )}
             {logOpen && logOnly && <OnlyThose says={logOnly.says} onAll={() => setLogOnly(null)} />}
-            {logOpen && <Log
-              model={logOnly ? onlyThose(model, logOnly.ids) : model}
+            {logOpen && NEXT && (
+              <MessagesPanel model={logModel} view={shown} height={logHeight} limits={logRoom} onHeight={setLogSize} loadingOlder={olderBusy} onPick={pickMessage} onOlder={older} />
+            )}
+            {logOpen && !NEXT && <Log
+              model={logModel}
               view={shown}
               picked={exchange?.id ?? null}
               height={logHeight}
@@ -2070,11 +2075,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         </Mended>
       </div>
       <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onNight={() => setDialog('night')} onSetup={openSetup}>
-        <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
-        {NEXT && demo !== null && (
-          <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
-            Demo data
-          </Button>
+        {NEXT ? (
+          <MessagesLine model={model} view={shown} on={logShows} onLog={showLog}>
+            {demo !== null && (
+              <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
+                Demo data
+              </Button>
+            )}
+          </MessagesLine>
+        ) : (
+          <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
         )}
       </StatusBar>
       {demo === null && lastRun && (

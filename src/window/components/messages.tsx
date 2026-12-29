@@ -1,14 +1,12 @@
-// What chats say to each other: the Messages panel under the map, where an ask and its answer are one entry, and the
-// side panel that shows one exchange as a short conversation; and, in the bottom line, the ones that wait for an answer.
+// What chats say to each other in the earlier look: the Messages panel under the map, where an ask and its answer are one entry,
+// and the side panel that shows one exchange as a short conversation; and, in the bottom line, the ones that wait for an answer.
+// The new look has calm/messages, which reads what was said and what waits from here.
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
 import { outsideSaid } from '../../shared/describe';
-import { nameIn } from '../../shared/says';
 import { gist, senderOf, type Exchange, type ExchangeState } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
-import { listWords } from '../listWords';
-import { NEXT } from '../state/pages';
 import type { Limits } from '../state/sizes';
 import { Long } from './chat';
 import { Icon, Mark, accColor } from './icons';
@@ -19,7 +17,7 @@ import { TrailButton } from './TrailButton';
 
 type Side = Id | 'user' | 'app';
 
-const VERB: Record<MessageKind, string> = {
+export const VERB: Record<MessageKind, string> = {
   ask: 'asked',
   answer: 'answered',
   tell: 'told',
@@ -33,25 +31,20 @@ const VERB: Record<MessageKind, string> = {
 const STATE: Record<ExchangeState, string> = { waiting: 'Waiting', answered: 'Answered', failed: 'Failed', queued: 'Queued', sent: '' };
 const WHY: Partial<Record<MessageKind, string>> = { ask: 'Why this chat', tell: 'Why this chat', open_chat: 'Why a new chat', new_task: 'Why' };
 
-// A chat by its name, in its account's colour and with its icon, as on the map. withTask: where several tasks stand below each other also
-// the task, "Price rounding · Implementer": in Messages that goes on in a second row where room is missing, and nothing of it is cut.
-export function Who({ model, id, view, withTask = false }: { model: Model; id: Side; view?: string; withTask?: boolean }) {
+// A chat by its name, in its account's colour and with its icon, as on the map.
+export function Who({ model, id, view }: { model: Model; id: Side; view?: string }) {
   if (id === 'user' || id === 'app') return <b className="whom">{id === 'user' ? 'You' : 'App'}</b>;
   const c = model.named(id);
   if (!c) return <b className="whom">A closed chat</b>;
   const a = model.accountOf(c);
   const where = view !== undefined && c.projectId !== view ? (model.project(c.projectId)?.name ?? '') : '';
-  const task = withTask ? model.task(c.taskId) : undefined;
-  const name = withTask ? nameIn(c, task) : c.name;
-  const own = task && name.startsWith(`${task.name} · `) ? name.slice(task.name.length + 1) : '';
   return (
-    <b className="whom" style={{ '--c': accColor(a) } as React.CSSProperties} title={`${name}, ${a.name}${where && `, in ${where}`}`}>
+    <b className="whom" style={{ '--c': accColor(a) } as React.CSSProperties} title={`${c.name}, ${a.name}${where && `, in ${where}`}`}>
       <Mark account={a} />
       <span>
         {where && <i>{where} / </i>}
-        {own ? task!.name : name}
-      </span>{' '}
-      {own && <span className="whom-own">{own}</span>}
+        {c.name}
+      </span>
     </b>
   );
 }
@@ -60,9 +53,9 @@ export function Who({ model, id, view, withTask = false }: { model: Model; id: S
 function Title({ model, m, view }: { model: Model; m: Message; view?: string }) {
   return (
     <>
-      <Who model={model} id={senderOf(m)} view={view} withTask={NEXT} />
+      <Who model={model} id={senderOf(m)} view={view} />
       <span className="verb">{VERB[m.kind]}</span>
-      {m.kind !== 'new_task' && <Who model={model} id={m.to} view={view} withTask={NEXT} />}
+      {m.kind !== 'new_task' && <Who model={model} id={m.to} view={view} />}
     </>
   );
 }
@@ -72,7 +65,7 @@ function Title({ model, m, view }: { model: Model; m: Message; view?: string }) 
 const ROWS = 40; // drawn at once; "Show older" adds as many
 
 // What was said here, the newest first: in all projects, or to or from a chat of this one.
-function saidIn(model: Model, view: string): Exchange[] {
+export function saidIn(model: Model, view: string): Exchange[] {
   const proj = (id: Side) => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
   return model.exchanges.filter((e) => {
     const m = (e.ask ?? e.answer)!;
@@ -84,8 +77,8 @@ function saidIn(model: Model, view: string): Exchange[] {
 /* ---------- the ones that wait ---------- */
 
 // A question between two chats that has no answer yet, the oldest first. One whose chat has left the app gets none any more.
-export const waiting = (model: Model): Exchange[] =>
-  model.offline ? [] : saidIn(model, 'all').filter((e) => e.state === 'waiting' && !!model.chat(e.ask!.to) && !!model.chat(e.ask!.from)).reverse();
+export const waiting = (model: Model, view = 'all'): Exchange[] =>
+  model.offline ? [] : saidIn(model, view).filter((e) => e.state === 'waiting' && !!model.chat(e.ask!.to) && !!model.chat(e.ask!.from)).reverse();
 
 // "Coder in Refund flow", or a chat outside tasks by its name alone.
 const inTask = (model: Model, id: Side): string => {
@@ -127,7 +120,7 @@ export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: 
               const m = e.ask!;
               const from = model.chat(m.from)!;
               const to = model.chat(m.to)!;
-              const does = NEXT ? listWords(model, to) : { sign: model.dot(to), full: model.label(to), short: model.word(to), still: false };
+              const sign = model.dot(to);
               const [here, there] = [from, to].map((c) => model.project(c.projectId)?.name ?? '');
               return (
                 <li key={e.id}>
@@ -145,8 +138,8 @@ export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: 
                       <small>
                         {inTask(model, m.from)} asks {inTask(model, m.to)}
                         {there !== here ? ` in ${there}` : ''}{' '}
-                        <span data-still={does.still ? '' : undefined}>
-                          <Sign is={does.sign} title={does.full} /> <Word is={does.sign}>{does.short}</Word>
+                        <span>
+                          <Sign is={sign} title={model.label(to)} /> <Word is={sign}>{model.word(to)}</Word>
                         </span>
                       </small>
                       <small>

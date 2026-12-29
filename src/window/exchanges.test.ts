@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Message } from '../shared/protocol';
 import { inHeader } from '../engine/provenance';
 import { asMaterial } from '../engine/ranks';
-import { appWords, exchanges, gist, readIncoming, senderOf, writtenIn } from './exchanges';
+import { appWords, exchanges, gist, readIncoming, senderOf, together, writtenIn } from './exchanges';
 
 const msg = (id: string, kind: Message['kind'], min: number, x: Partial<Message> = {}): Message => ({
   id,
@@ -52,6 +52,17 @@ describe('exchanges', () => {
     const same = ['Is the **tax** added twice?', 'Which total is right?'].map((t, i) => msg(`q${i}`, 'ask', i, { text: `/plan Read this note only. ${t}` }));
     expect(same.map((m) => gist(m, same))).toEqual(['Is the tax added twice?', 'Which total is right?']);
   });
+});
+
+it('three and more questions of one chat to chats that a command started stand as one, until half an hour passes without one', () => {
+  const ask = (id: string, min: number, x: Partial<Message> = {}) => msg(id, 'ask', min, { to: `run-${id}`, status: 'delivered', ...x });
+  const rows = (messages: Message[]) => together(exchanges(messages), (id) => (id.startsWith('run-') ? 'gemini' : id.startsWith('claude-') ? 'claude' : null)).map((g) => g.map((e) => e.id).join(' '));
+  // Another asker between them, one to a chat of the app, one to the other provider and a tell are not of the group. One that failed is.
+  const mixed = [ask('q1', 1), ask('other', 2, { from: 'c' }), ask('q2', 3, { status: 'failed' }), ask('app', 4, { to: 'b' }), ask('claude', 5, { to: 'claude-1' }), ask('told', 6, { kind: 'tell' }), ask('q3', 33)];
+  expect(rows(mixed)).toEqual(['q3 q2 q1', 'told', 'claude', 'app', 'other']);
+  expect(rows([...mixed, msg('a1', 'answer', 40, { from: 'run-q1', to: 'a', replyTo: 'q1' })])[0]).toBe('q1 q3 q2'); // at the time of what came last
+  expect(rows([ask('q1', 1), ask('q2', 2)])).toEqual(['q2', 'q1']);
+  expect(rows([ask('q1', 1), ask('q2', 2), ask('q3', 3), ask('q4', 34), ask('q5', 35), ask('q6', 36)])).toEqual(['q6 q5 q4', 'q3 q2 q1']);
 });
 
 describe('a message as a chat got it', () => {
