@@ -12,7 +12,7 @@ import { sameThing, type Thing } from '../../side/thing';
 import { always, useSession } from '../../state/session';
 import { Sign } from '../parts';
 import { WorkSign, type WorkIs } from '../work';
-import { finds, hold, listOf, needsFound, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
+import { finds, hold, listOf, needsFound, opensItself, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
 import './list.css';
 
 export interface ChatListProps {
@@ -98,7 +98,7 @@ export function ChatList(props: ChatListProps) {
 
   // Who leads jobs opens by itself once, with the first of them that goes on, unless he shut it before. Never while he is in the list, as
   // that would move the rows under his pointer.
-  const opens = over || keys || model.offline ? '' : live.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => (p.jobs && byHand[p.key] === undefined ? [p.key] : [])).join(' ');
+  const opens = over || keys || model.offline ? '' : opensItself(live, byHand).join(' ');
   useEffect(() => {
     if (opens) turn(opens.split(' '), true);
   }, [opens]); // eslint-disable-line react-hooks/exhaustive-deps

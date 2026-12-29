@@ -357,6 +357,10 @@ export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all',
   return { groups, needs, need: needs.length, calm: needs.length > 0 && needs.every((n) => n.is !== 'asks') };
 }
 
+// The pieces that open without him: a job of theirs goes on, and they were neither opened nor shut before.
+export const opensItself = ({ groups }: WorkList, byHand: Record<string, boolean>): string[] =>
+  groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => (p.jobs && byHand[p.key] === undefined ? [p.key] : []));
+
 // While he points at the list: what stood there stands where it stood, with what is so now. Who comes waits until he looks away, and
 // who left keeps its place until then, so nothing moves under his pointer.
 export function hold(now: WorkList, was: WorkList): WorkList {

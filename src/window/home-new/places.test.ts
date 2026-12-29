@@ -96,8 +96,8 @@ it('a new result comes in on top, but not while he points at the list; what stan
 });
 
 it('the arrows go up and down in a column, and to the row at the same height in the next one', () => {
-  // Two columns of three rows, the right one with higher rows.
-  const all = [...[0, 100, 200].map((y) => ({ x: 300, y, h: 90 })), ...[0, 150, 300].map((y) => ({ x: 1000, y, h: 140 }))];
+  // Two columns of three rows, the right one with higher rows. The second one at the left is a job, further in than its chat.
+  const all = [...[0, 100, 200].map((y) => ({ x: y === 100 ? 339 : 300, y, h: 90 })), ...[0, 150, 300].map((y) => ({ x: 1000, y, h: 140 }))];
   const go = (from: number, key: 'Up' | 'Down' | 'Left' | 'Right') => nextSpot(all, from, `Arrow${key}`);
   expect([go(0, 'Down'), go(1, 'Up'), go(2, 'Down'), go(0, 'Up')]).toEqual([1, 0, null, null]);
   expect([go(0, 'Right'), go(1, 'Right'), go(2, 'Right'), go(4, 'Left'), go(3, 'Right')]).toEqual([3, 3, 4, 1, null]);
