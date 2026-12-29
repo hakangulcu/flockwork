@@ -55,6 +55,7 @@ type Ends = NonNullable<ChatWords['ends']>;
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
 const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_unread';
 const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
+export const isBusy = works; // it or an agent of it: also one that waits for a chat, or for the user in the middle of its turn
 const asksOutside = (c: Chat): boolean => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 
 // The call that waits for his permission where the chat is open outside the app. Null: none does, or several are open, and nobody says which.
@@ -201,7 +202,7 @@ export interface PlanNow {
 const HANDED_MS = 10_000; // an order that came while the chat worked goes in within this after the end of its turn
 
 // Did the chat and all its agents rest in this time between two turns of it? Agents that are not known any more did.
-export function rested([from, to]: [IsoTime, IsoTime], agents: Chat['agents'] = []): boolean {
+export function rested([from, to]: [IsoTime, IsoTime], agents: readonly Pick<ChatAgent, 'startedAt' | 'endedAt' | 'wokenAt'>[] = []): boolean {
   let at = Date.parse(from);
   const works = agents.map((a) => [Date.parse(a.wokenAt ?? a.startedAt), a.endedAt ? Date.parse(a.endedAt) : Infinity] as const).sort((a, b) => a[0] - b[0]);
   for (const [begins, ends] of works) {
@@ -212,7 +213,7 @@ export function rested([from, to]: [IsoTime, IsoTime], agents: Chat['agents'] = 
 }
 
 // How far the chat's own plan is, while it or an agent of it works. Null: it rests, all steps are done, the app knows no plan, or
-// all of them rested since the chat last touched it: what they do now is other work.
+// all of them rested since the chat last touched it, and no chat worked for it meanwhile: what they do now is other work.
 export function planNow(c: Chat): PlanNow | null {
   const { steps, at } = c.plan ?? { steps: [], at: '' };
   const done = steps.filter((s) => s.state === 'done').length;

@@ -14,7 +14,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
-import { planNow, planSays } from '../../src/shared/says.js';
+import { endedAsking, planNow, planSays } from '../../src/shared/says.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -813,6 +813,38 @@ it('shows what two chats wrote each other in the last days, each message once', 
   expect(tells()[0]).toMatchObject({ from: h.chat('Planner').id, to: h.chat('Builder').id, text: 'The plan is ready', summary: 'S1' });
 });
 
+it('keeps saying the plan of a lead that ended its turn to wait for a chat it gave work to, and not after an order of another one', async () => {
+  const dir = repo('code/app');
+  const min = (n: number) => ({ timestamp: new Date(Date.now() - n * MINUTE).toISOString() });
+  const items = ['Read', 'Collect', 'Check'].map((content, i) => ({ content, status: ['completed', 'in_progress', 'pending'][i] }));
+  for (const [id, name] of [['lead', 'Lead'], ['kid', 'Kid'], ['other', 'Other']]) {
+    write(fileOf(`s-${id}`, dir), { ...said(dir, `${id}-1`, name), ...min(90) }, { ...answered(`${id}-2`, 'Done.'), ...min(89) });
+    appRecord(id!, `s-${id}`);
+    await open(`s-${id}`, dir, '', { entrypoint: 'claude-desktop', status: 'busy' });
+  }
+  await start();
+  await h.waitFor(() => chats().length === 3, 'the three');
+  const lead = fileOf('s-lead', dir);
+  const shows = async (step: string) => {
+    await h.waitFor(() => h.chat('Lead').step?.text.includes(step), step);
+    await looks();
+    return planSays(h.chat('Lead'));
+  };
+  const works = (id: string, command: string, at: number) => ({ ...calls(id, 'Bash', { command }), ...min(at) });
+  write(lead, { ...calls('p', 'mcp__ccd_turn__update_plan', { items }), ...min(60) }, gives('p', 'Plan shown (3 steps).', {}, min(60)), ...toApp('1', 'kid', 'Look at the store', min(59)), { ...answered('e1', 'I wait for it.'), ...min(58) });
+  write(fileOf('s-kid', dir), fromApp('1', 'lead', 'Look at the store', min(59)));
+  await h.waitFor(() => h.engine.snapshot().messages.length === 1, 'the work it gave');
+  write(fileOf('s-kid', dir), ...toApp('2', 'lead', 'Two faults', min(30)), { ...answered('k1', 'I told the lead.'), ...min(29) });
+  write(lead, fromApp('2', 'kid', 'Two faults', min(30)), works('b1', 'make one', 30));
+  expect(await shows('make one')).toBe('Step 2 of 3: Collect');
+
+  // All of them rested, then somebody else gives it a job.
+  write(lead, gives('b1', 'ok', {}, min(28)), { ...answered('e2', 'Both faults are known now.'), ...min(28) });
+  write(fileOf('s-other', dir), ...toApp('3', 'lead', 'Now the import', min(5)));
+  write(lead, fromApp('3', 'other', 'Now the import', min(5)), works('b2', 'make two', 5));
+  expect(await shows('make two')).toBeNull();
+});
+
 // What the Claude app keeps of one of its sessions, far more than the app reads.
 const APP_SESSIONS = 'Library/Application Support/Claude/claude-code-sessions';
 const appRecord = (id: string, cliSessionId: string, more: Record<string, unknown> = {}) => {
@@ -921,9 +953,15 @@ it('knows which chat of the Claude app started which, also from another project 
 
   // Set free, by the chat or by the user: the record keeps who started it, and says so beside that.
   const free = { lineageDetached: true, lineageDetachedBy: 'agent' };
+  const words = () => h.chat('Proposed, started later').words;
+  write(fileOf('s-later', one), answered('q1', 'The page is ready. Shall I push it?'));
+  await h.waitFor(() => words()?.ends, 'its question to the lead');
+  write(fileOf('s-later', one), fromApp('9', 'lead', 'Yes'), answered('q2', 'Pushed the page to the branch.'));
+  await h.waitFor(() => words()!.said?.text.startsWith('Pushed'), 'what it did then');
   const startedIt = { spawnedFrom: { sessionId: 'local_lead', title: 'The lead' } };
   appRecord('later', 's-later', { ...free, ...startedIt });
   await h.waitFor(() => !h.chat('Proposed, started later').startedBy, 'it is on its own while the app runs');
+  expect(endedAsking(h.chat('Proposed, started later'))).toBeNull(); // the lead answered that: it is no question to the user now
   await h.close(true);
   appRecord('said', 's-said', { ...free, lineageDetachedBy: 'user', ...startedIt });
   await start();
@@ -964,6 +1002,8 @@ it('knows how far the plan of a chat outside is, and which pull requests its fil
   await h.close(true);
   const store = new Store(path.join(home, 'data'));
   store.putSetting('plansKept', '');
+  const one1 = store.listChats().find((c) => c.sessionId === 's-1')!.id;
+  for (let i = 0; i < 250; i++) store.appendTranscript(one1, new Date().toISOString(), { type: 'thinking', text: 'x' }); // more than it reads in one go
   const { plan: _, ...kept } = store.listChats().find((c) => c.sessionId === 's-1')!;
   store.putChat(kept);
   store.close();

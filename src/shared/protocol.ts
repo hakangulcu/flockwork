@@ -996,7 +996,8 @@ export interface ChatPlan {
   callId: string; // the call that did
   // Since then. planNow reads them, with the times of the agents: the plan is not of the present work once all of them rested.
   ended?: IsoTime; // its last turn is over since this time
-  pauses?: [IsoTime, IsoTime][]; // from the end of a turn to the order that began the next one
+  // From the end of a turn to the order that began the next one. Not those in which a chat that it gave work to still worked on that.
+  pauses?: [IsoTime, IsoTime][];
 }
 
 export interface PlanStep {
