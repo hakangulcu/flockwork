@@ -1,0 +1,121 @@
+// The strip of the day in the head of a project: a line for each stretch in which a piece of work was at work, as the engine read it
+// (engine/day.ts), as many on top of each other as went on at once. No look. Pure; Strip.tsx draws it.
+import type { Id, ProjectDay } from '../../shared/protocol';
+import { clock } from '../model';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const JOINED = 3 * MIN; // a gap that is shorter is none
+const FREE = 3 * MIN; // so long a line is free before the next stretch begins on it
+const LANES = 8;
+const ROOM = 640; // px, about how wide the strip is
+const LEAST = 5; // px of a stretch
+const LABEL = 70; // px between the words of two hours
+const END = 45; // px of the word at the right end
+
+// A piece of work as the page knows it now. at: since when it asks him, or when it failed.
+export interface Worker {
+  key: string;
+  name: string;
+  chats: readonly Id[];
+  is: 'works' | 'asks' | 'failed' | 'over';
+  at: number | null;
+}
+export interface Bar {
+  key: string; // of the piece; of a chat that is on the page no more, its id
+  name: string;
+  from: number;
+  to: number;
+  is: Worker['is'];
+  lane: number; // from above
+}
+export interface Axis {
+  from: number;
+  to: number;
+  hours: { at: number; says: string }[];
+}
+
+const startOfDay = (now: number, back = 0): number => {
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime();
+};
+
+const firstOf = (days: readonly ProjectDay[], from = 0): number => Math.min(...days.flatMap((d) => d.chats.flatMap((c) => c.spans.flatMap((s) => (Date.parse(s.to) >= from ? [Math.max(from, Date.parse(s.from))] : [])))));
+
+// Since when the engine is asked: midnight, and the one before until an hour has passed since the first work of today. days: what it
+// said since midnight; null: nothing yet.
+export function askedSince(days: readonly ProjectDay[] | null, now: number): number {
+  const today = startOfDay(now);
+  return !days || now - firstOf(days, today) >= HOUR ? today : startOfDay(now, 1);
+}
+
+// One for all projects of the page. null: nobody worked in this time, as far as the app knows.
+export function axisOf(days: readonly ProjectDay[], since: number, now: number): Axis | null {
+  const from = firstOf(days, since);
+  if (from >= now) return null;
+  const px = ROOM / (now - from);
+  const step = [1, 2, 3, 4, 6, 12].find((h) => h * HOUR * px >= LABEL) ?? 24;
+  const hours: Axis['hours'] = [];
+  const d = new Date(from);
+  d.setMinutes(0, 0, 0);
+  // Hour by hour, as the clock goes on a day with 23 or 25 of them.
+  for (; d.getTime() < now; d.setTime(d.getTime() + HOUR)) {
+    const at = d.getTime();
+    if (at < from || d.getHours() % step || (now - at) * px < END) continue;
+    const says = clock(d.toISOString(), at);
+    hours.push({ at, says: / [AP]M$/.test(says) ? says.replace(':00', '') : says });
+  }
+  return { from, to: now, hours };
+}
+
+export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }: Axis, nameOf: (chat: Id) => string | undefined): Bar[] {
+  const of = new Map(workers.flatMap((w) => w.chats.map((id) => [id, w] as const)));
+  const spans = new Map<string, { w: Worker; all: { from: number; to: number; open?: true }[] }>();
+  for (const c of day.chats) {
+    const name = of.has(c.chatId) ? '' : nameOf(c.chatId);
+    const w = of.get(c.chatId) ?? (name && { key: c.chatId, name, chats: [c.chatId], is: 'over' as const, at: null });
+    if (!w) continue;
+    const mine = spans.get(w.key) ?? { w, all: [] };
+    spans.set(w.key, mine);
+    mine.all.push(...c.spans.map((s) => ({ ...s, from: Date.parse(s.from), to: Date.parse(s.to) })));
+  }
+  for (const w of workers) if (!spans.has(w.key) && w.at !== null) spans.set(w.key, { w, all: [] });
+  const least = (LEAST / ROOM) * (to - from);
+  const bars = [...spans.values()].flatMap(({ w, all }): Omit<Bar, 'lane'>[] => {
+    const its = { key: w.key, name: w.name };
+    const joined: { from: number; to: number; open?: true }[] = [];
+    for (const s of all.sort((a, b) => a.from - b.from)) {
+      const last = joined.at(-1);
+      if (!last || s.from - last.to >= JOINED) joined.push({ ...s });
+      else {
+        last.to = Math.max(last.to, s.to);
+        if (s.open) last.open = true;
+      }
+    }
+    // What was at work when the engine read it goes on until now, as long as the piece does.
+    const last = joined.at(-1);
+    const works = w.is === 'works' && !!last?.open;
+    if (works) last.to = to;
+    const asks = (w.is === 'asks' || w.is === 'failed') && w.at !== null ? w.at : null;
+    const past = joined.flatMap((s) => (asks !== null && s.from >= asks ? [] : [{ ...its, from: s.from, to: asks === null ? s.to : Math.min(s.to, asks), is: works && s === last ? ('works' as const) : ('over' as const) }]));
+    return [...past, ...(asks === null ? [] : [{ ...its, from: asks, to: w.is === 'asks' ? to : asks, is: w.is }])];
+  });
+  const drawn = bars.flatMap((b) => {
+    if (b.to < from || b.from > to) return [];
+    const end = Math.min(to, Math.max(b.to, Math.max(from, b.from) + least));
+    return [{ ...b, from: Math.max(from, Math.min(b.from, end - least)), to: end }];
+  });
+  // More than fit at once: those that say how it stands now stay, then the longest.
+  const kept: typeof drawn = [];
+  const crowd = (b: (typeof drawn)[number]) => Math.max(...[b, ...kept].map((x) => (x.from >= b.from && x.from < b.to + FREE ? kept.filter((k) => k.from <= x.from && k.to + FREE > x.from).length : 0)));
+  for (const b of drawn.toSorted((a, c) => Number(a.is === 'over') - Number(c.is === 'over') || c.to - c.from - (a.to - a.from))) if (crowd(b) < LANES) kept.push(b);
+  const free: number[] = [];
+  return kept
+    .sort((a, b) => a.from - b.from || b.to - a.to || a.key.localeCompare(b.key))
+    .map((b) => {
+      const at = free.findIndex((t) => t <= b.from);
+      const lane = at < 0 ? free.length : at;
+      free[lane] = b.to + FREE;
+      return { ...b, lane };
+    });
+}

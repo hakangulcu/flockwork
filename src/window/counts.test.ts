@@ -75,7 +75,7 @@ it.each([
   expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats and 1 suggested task need you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
 
   const tabs = tabsOf(model, model.projects);
-  const columns = columnsOf(model, new Map());
+  const columns = columnsOf(model);
   const heads = model.projects.map((p) => {
     const m = newModel(valuesOf(() => '1'), () => 0, now);
     sync(m, { app: day, transcripts, project: p.id }, now);
@@ -86,7 +86,8 @@ it.each([
   expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
-  heads.forEach((h, i) => columns[i]!.asks.length > 1 && expect(h.asks!.text).toBe(`${columns[i]!.asks.length} chats wait for you`));
+  const askers = columns.map((c) => c.lanes.filter((l) => l.w.is === 'waits' && l.w.card).length);
+  heads.forEach((h, i) => askers[i]! > 1 && expect(h.asks!.text).toBe(`${askers[i]} chats wait for you`));
 });
 
 it('the head of a map counts a chat that failed once: it failed, it does not wait for him', () => {

@@ -1885,18 +1885,19 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               <Suspense>
                 <NextProjects
                   model={model}
+                  conn={conn}
                   projects={everyProject}
-                  ready={ready}
+                  merges={merges}
                   kept={keptProjects}
                   onKeep={keepProject}
                   opened={side.shown}
-                  sideWidth={side.covers}
+                  covered={side.covers}
+                  side={side.width}
                   onOpen={openThing}
                   onMap={(id) => {
                     go(id);
                     setCameFrom('all');
                   }}
-                  onTask={goTask}
                   onOrder={setOrder}
                   onNewChat={(id) => openNew({ project: id })}
                   onNewProject={() => setDialog('project')}
