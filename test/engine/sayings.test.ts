@@ -86,6 +86,13 @@ it('counts from the first work that a chat of the task gave with a tell, too', a
   expect([since, reports.map((r) => r.text), told.map((t) => t.text)]).toEqual([store.getMessage('t')!.at, ['Two faults: A and B'], ['Gem found two faults.']]);
 });
 
+it('loses no word to the user that was written in the same millisecond as the tell that began the work', async () => {
+  const at = tick();
+  store.putMessage({ id: 't', from: 'Lead', to: 'Gem', kind: 'tell', text: 'Build it', replyTo: null, status: 'delivered', reason: null, at });
+  store.appendTranscript('Lead', at, says('A refund may run twice, know that.'));
+  expect((await reportsOf(store, known, 'T')).told.map((t) => t.text)).toEqual(['A refund may run twice, know that.']);
+});
+
 it('gives what a chat said and got, from a moment on', async () => {
   lines('Gem', says('Before'));
   const from = tick();
