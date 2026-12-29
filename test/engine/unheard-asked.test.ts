@@ -395,19 +395,25 @@ it('says first when nothing was pushed for his last order, and last when nobody 
 it('asks at most three of the small questions at once', async () => {
   await h.setup({ Lead: 'Claude Work' });
   let [now, most] = [0, 0];
+  const held: (() => void)[] = []; // the model answers none before three have come: no clock says how many run at once
   await turn(async (ctx) => {
     for (const n of [1, 2, 3, 4, 5]) agent(ctx, `part-${n}`, `export const note = null; // ${n}\n`);
     finds = () => ({ text: '{"silent": []}', usage });
     await ask('Lead');
     judges = async () => {
       most = Math.max(most, ++now);
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise<void>((r) => held.push(r));
       now--;
       return {};
     };
     await new Promise((r) => setTimeout(r, 20)); // it reads them first
     says(ctx, TELLS);
   });
-  await h.waitFor(() => looks().every((l) => l.asked!.check === 'over'), 'all checks');
+  await h.waitFor(() => held.length === 3, 'three at once');
+  await new Promise((r) => setTimeout(r, 150)); // a fourth would come now
+  await h.waitFor(() => {
+    for (const answer of held.splice(0)) answer();
+    return looks().every((l) => l.asked!.check === 'over');
+  }, 'all checks');
   expect(most).toBe(3);
 });
