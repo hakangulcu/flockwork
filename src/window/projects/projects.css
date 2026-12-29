@@ -45,7 +45,7 @@
 .pj-col h2{margin:26px 0 4px;font:600 14px/20px var(--c-font);color:var(--c-ink)}
 .pj-done .cw-row{padding-block:6px 7px}
 .pj-older{display:flex;align-items:center;gap:13px;width:100%;height:32px;font:var(--c-words);color:var(--c-ink2)}.pj-older:hover{color:var(--c-ink)}
-.pj-older :is(svg,i){flex:none;width:13px;height:13px;color:var(--c-ink3)}.pj-older[aria-expanded=true] svg{transform:rotate(90deg)}.pj-older span{color:var(--c-ink3)}
+.pj-older :is(svg,i){flex:none;width:13px;height:13px;color:var(--c-ink3)}.pj-older[aria-expanded=true] svg{transform:rotate(90deg)}.pj-older span{color:var(--c-ink3)}.pj-lanes+.pj-older{margin-top:8px}
 .pj-none{margin-top:18px!important;font:var(--c-words);color:var(--c-ink2)}
 
 /* who needs him: the lanes of Home, small */
@@ -55,7 +55,7 @@
 .pj .cw-row[data-lane]>.cw-sign{margin-top:5px}.pj .cw-row[data-lane]>.cw-sign[data-is=asks]{margin-top:4px}
 .pj .cw-row[data-lane] .cw-text{margin-top:1px!important}.pj .cw-row[data-lane] code{font:13px/20px var(--mono);color:var(--c-ink)}
 .pj-lanes .cw-in:has(>.pj-act){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 16px}.pj-lanes .cw-in:has(>.pj-act)>.cw-top{grid-column:1/-1}
-.pj-act{position:relative;z-index:1;grid-column:2;display:flex;gap:14px;align-items:baseline;margin-top:1px;font:var(--c-words)}.pj-act .c-link{color:var(--c-ink1)}.pj-act .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none;font:inherit}
+.pj-act{position:relative;z-index:1;grid-column:2;display:flex;gap:14px;align-items:baseline;margin-top:1px;font:var(--c-words)}.pj-act .c-link{color:var(--c-ink1)}.pj-act .ui-button{height:auto;padding:0;border:solid var(--c-edge);border-width:0 0 1px;border-radius:0;background:none;font:inherit}
 .pj-question{font-weight:500;color:var(--c-ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .pj-answers{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:7px;pointer-events:none}.pj-answers>*{pointer-events:auto}
 .pj-answers .ui-button{height:28px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:var(--c-card);color:var(--c-ink);font:500 13px/18px var(--c-font)}.pj-answers .ui-button:hover{border-color:var(--c-ink3)}

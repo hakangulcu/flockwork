@@ -165,7 +165,8 @@ export function mapIsRight(played, project, map) {
   return wrong;
 }
 
-// All projects at once, when all is done (page.js, far): each chat has a card or a row in its project, once, and nothing works.
+// All projects at once, when all is done (page.js, far): each task that has chats, and each chat
+// that is in no task and that nobody opened, has a row in its project, once, and nothing works.
 export function allIsRight(played, app, far) {
   const wrong = [];
   for (const i of app.projects.keys()) {
@@ -177,14 +178,16 @@ export function allIsRight(played, app, far) {
       continue;
     }
     if (box.works) bad('it says that somebody is at work while nobody is');
-    for (const c of box.cards) if (c.works) bad('its card says that agents work while none does', c.name);
-    const there = Map.groupBy([...box.cards.map((c) => c.name), ...box.rests], (n) => n);
-    for (const { name: chat } of onMap(played, i)) {
-      const n = there.get(chat)?.length ?? 0;
-      there.delete(chat);
-      if (n !== 1) bad(`it is there ${n} times`, chat);
+    for (const r of box.rows) if (r.works) bad('its row says that it is at work while it is not', r.name);
+    const there = Map.groupBy(box.rows, (r) => r.name);
+    const chats = onMap(played, i);
+    const must = new Set(chats.flatMap((c) => (c.task !== null ? `Task ${c.task + 1}` : c.parent ? [] : c.name)));
+    for (const name of must) if (!there.has(name)) bad('it is not there', name);
+    for (const [name, rows] of there) {
+      if (rows.length > 1) bad(`it is there ${rows.length} times`, name);
+      // One that another chat opened stands in the row of that one, or by itself where he wrote to it.
+      if (!must.has(name) && !chats.some((c) => c.name === name)) bad(`"${name}" is there and is no work of this project`, name);
     }
-    for (const chat of there.keys()) bad(`"${chat}" is there and is no chat of this project`, chat);
   }
   return wrong;
 }

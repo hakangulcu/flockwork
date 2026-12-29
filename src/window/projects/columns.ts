@@ -8,7 +8,7 @@ import type { WorkIs } from '../calm/work';
 import { countOf, needsHim } from '../counts';
 import type { Merges } from '../home';
 import { piecesOf, type Piece, type Waiting } from '../home-new/brought';
-import { clock, type Model } from '../model';
+import type { Model } from '../model';
 import type { Thing } from '../side/thing';
 import { newLooks } from '../told';
 import type { Worker } from './day';

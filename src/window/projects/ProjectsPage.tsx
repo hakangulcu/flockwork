@@ -9,7 +9,7 @@ import { RequestButton } from '../components/AllowButton';
 import { Menu } from '../components/parts';
 import { useCut } from '../components/useCut';
 import { lasted } from '../calm/parts';
-import { WorkRow, WorkSign } from '../calm/work';
+import { WorkRow } from '../calm/work';
 import { EDGE, widthsOf } from '../calm/widths';
 import type { Merges } from '../home';
 import type { Piece } from '../home-new/brought';
@@ -92,6 +92,13 @@ export function ProjectsPage(props: ProjectsPageProps) {
     const tall = (id: Id) => page.current!.querySelector<HTMLElement>(`.pj-col[data-col="${CSS.escape(id)}"]`)?.offsetHeight ?? 0;
     setStand({ key, ...placesOf(whole, room.columns, tall, UNDER) });
   }, [key, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What he folds or moves with a key stands elsewhere then, and the keyboard stays with it.
+  const follow = useRef<Id | null>(null);
+  useLayoutEffect(() => {
+    if (!follow.current || stand?.key !== key) return;
+    page.current!.querySelector<HTMLElement>(`[data-head="${CSS.escape(follow.current)}"]`)?.focus();
+    follow.current = null;
+  }, [stand, key]);
   const quiet = shown.filter((id) => !whole.includes(id)).flatMap((id) => byId.get(id) ?? []).sort((a, b) => (b.rests[0]?.at ?? '').localeCompare(a.rests[0]?.at ?? ''));
 
   const days = useDays(conn, model, whole);
@@ -139,8 +146,10 @@ export function ProjectsPage(props: ProjectsPageProps) {
     if (e.altKey) {
       const to = id && by && whole[whole.indexOf(id) + by];
       if (!to || !whole.includes(id)) return;
+      follow.current = id;
       place(id, to);
     } else if (id && e.key.toLowerCase() === 'f') {
+      follow.current = id;
       onKeep(whole.includes(id) ? 'fold' : 'open', id);
     } else if (id && e.key.toLowerCase() === 'h') {
       const heads = [...page.current!.querySelectorAll<HTMLElement>('[data-head]')];
@@ -415,7 +424,6 @@ function Older({ of, name, rows, row }: { of: Id; name: string; rows: readonly R
 
 /* ---------- who needs him ---------- */
 
-const lower = (s: string) => s.replace(/^./, (x) => x.toLowerCase());
 const upper = (s: string) => s.replace(/^./, (x) => x.toUpperCase());
 
 // A command is never whole here, so there is no Allow: he reads all of it at the side.
@@ -500,12 +508,12 @@ function AskRow({ l: { w }, base, acts, act }: { l: Lane; base: Omit<Parameters<
             {p.label}
           </RequestButton>
         ))}
-        {over?.notes.map((n) => <small key={n}>{n}</small>)}
         {(short.length > 0 || presses.length > 0 || !over) && (
           <RequestButton requestKey={`${w.key}:open`} onPress={() => act.open({ kind: 'chat', id: w.card!.id })}>
             {short.length ? 'Write an answer' : 'Open to answer'}
           </RequestButton>
         )}
+        {over?.notes.map((n) => <small key={n}>{n}</small>)}
       </div>
     </WorkRow>
   );
