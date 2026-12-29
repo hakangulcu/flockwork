@@ -137,7 +137,11 @@ export class AgentTree {
     }
     if (item.type !== 'subagent') return false;
     const known = this.of(item.callId) ?? this.agents.get(item.agentId ?? '');
-    if (item.status === 'progress') return !!known && this.sign(known.id, Date.parse(this.now()));
+    if (item.status === 'progress') {
+      if (!known || !item.worktree || known.worktree) return !!known && this.sign(known.id, Date.parse(this.now()));
+      this.worktrees.set(item.worktree.path, known.id);
+      return !!this.set(known, { worktree: item.worktree });
+    }
     if (known) this.byCall.set(item.callId, known.id);
     if (item.status !== 'started') {
       if (!known) return false;

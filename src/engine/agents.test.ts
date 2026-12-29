@@ -143,12 +143,14 @@ describe('an agent is at work only while its CLI says so', () => {
 
   const claude = () => {
     const t = new AgentTree(() => new Date().toISOString());
-    const a = new ClaudeAgents((item) => void t.follow(item));
+    const items: TranscriptItem[] = [];
+    const a = new ClaudeAgents((item) => void (items.push(item), t.follow(item)));
     const session = path.join(tempDir(), 's.jsonl');
     const hook = (id: string) => ({ agent_id: id, agent_type: 'Plan', transcript_path: session, last_assistant_message: `${id} said` });
     return {
       t,
       a,
+      items,
       hook,
       calls: (callId: string) => {
         a.called(callId, { subagent_type: 'Plan', description: callId }, null);
@@ -219,6 +221,26 @@ describe('an agent is at work only while its CLI says so', () => {
     a.close();
   });
 
+  // With one open call the start needs no file: the CLI writes it some 40 ms later, and only there stands the worktree.
+  it.each(['a moment later', 'with its first step', 'with its end'])('Claude: the worktree of an agent is known %s when its file comes after its start', async (when) => {
+    vi.useFakeTimers();
+    const { t, a, items, hook, calls, file } = claude();
+    const worktree = { path: '/shop/.claude/worktrees/agent-x', branch: 'worktree-agent-x', depth: 1 };
+    calls('c1');
+    a.started(hook('x'));
+    expect(states(t)).toEqual(['- > x (c1): working']);
+    if (when === 'a moment later') await vi.advanceTimersByTimeAsync(3_000);
+    file('x', 'c1', { worktreePath: worktree.path, worktreeBranch: worktree.branch, spawnDepth: 1 });
+    if (when === 'a moment later') await vi.advanceTimersByTimeAsync(100);
+    else if (when === 'with its end') a.stopped(hook('x'));
+    a.report('x', (by) => call('b1', 'Edit', { file_path: `${worktree.path}/a.ts` }, by));
+    t.follow({ type: 'tool_result', callId: 'b1', ok: true, text: '' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.shown).toMatchObject([{ id: 'x', worktree: { ...worktree, changedAt: expect.any(String) } }]);
+    expect(items.filter((i) => 'worktree' in i)).toEqual([{ type: 'subagent', callId: 'c1', status: 'progress', description: '', agentId: 'x', worktree }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('Claude outside the app: the user writes between the call of an agent and the start of the one it called', async () => {
     const session = path.join(tempDir(), 's.jsonl');
     const dir = path.join(session.replace('.jsonl', ''), 'subagents');
@@ -236,9 +258,10 @@ describe('an agent is at work only while its CLI says so', () => {
     ({ offsets } = await o.look(0, offsets, null));
     o.heard([], [{ at: new Date(Date.now() + 1_000).toISOString(), item: { type: 'user_text', text: 'and the tests?', from: 'user' } }] as never);
     ({ offsets } = await o.look(0, offsets, null));
-    starts('k', { toolUseId: 'c2', parentAgentId: 'p', description: 'under', spawnDepth: 2 });
+    starts('k', { toolUseId: 'c2', parentAgentId: 'p', description: 'under', spawnDepth: 2, worktreePath: '/shop/k' });
     await o.look(0, offsets, null);
     expect(states(o.tree)).toEqual(['- > p (top): working', 'p > k (under): working']);
+    expect(o.tree.shown![1]!.worktree).toEqual({ path: '/shop/k', branch: null, depth: 2 });
   });
 
   it('Claude outside the app: one that somebody stopped stays so when the CLI writes its file about it again a moment later', async () => {

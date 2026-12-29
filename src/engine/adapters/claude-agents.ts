@@ -15,6 +15,7 @@ interface Agent {
   model?: string;
   run?: AgentRun; // a workflow started it: no call did, and no turn waits for it
   worktree?: AgentWorktree;
+  look?: () => void; // for its file, which was not there when it started: what it says of a worktree comes after the start
   returned: boolean; // its call has its result, so no turn waits for it: it started in the background, or was woken later
   working: boolean;
   cut: number; // when the turn that waited for it ended without it; 0: it did not
@@ -79,8 +80,8 @@ export class ClaudeAgents {
       this.early.delete(id);
       if (early.call) this.calls.set(early.callId, early.call);
       a.returned = true;
-      a.worktree = aboutAgent(sessionOf(body), id)?.worktree;
-      return this.known(id, a, early.callId);
+      this.known(id, a, early.callId);
+      return this.placed(id, a, sessionOf(body));
     }
     const session = sessionOf(body);
     const until = Date.now() + META_MS;
@@ -90,21 +91,43 @@ export class ClaudeAgents {
       const about = aboutAgent(session, id);
       if (about) Object.assign(a, { model: about.model, run: about.run, worktree: about.worktree, returned: a.returned || !!about.run, description: about.job || kind });
       const callId = about?.callId ?? (about?.run ? id : fits.length === 1 ? fits[0] : undefined);
-      if (callId) return this.known(id, a, callId);
-      if (Date.now() >= until) return this.known(id, a, fits[0] ?? id);
-      const timer = setTimeout(() => {
-        this.timers.delete(timer);
-        look();
-      }, 50);
-      this.timers.add(timer);
+      if (!callId && Date.now() < until) return this.soon(look);
+      this.known(id, a, callId ?? fits[0] ?? id);
+      if (!about) this.placed(id, a, session);
     };
     look();
+  }
+
+  // Looks for the file of one that is known already until it is there, and with each step and the end of the agent.
+  private placed(id: string, a: Agent, session: string): void {
+    const until = Date.now() + META_MS;
+    a.look = () => {
+      const about = a.working && aboutAgent(session, id); // nothing comes after its end
+      if (!about) return;
+      a.look = undefined;
+      a.worktree = about.worktree;
+      if (a.worktree) this.item({ type: 'subagent', callId: a.callId, status: 'progress', description: '', agentId: id, worktree: a.worktree });
+    };
+    const again = () => {
+      a.look?.();
+      if (a.look && a.working && Date.now() < until) this.soon(again);
+    };
+    again();
+  }
+
+  private soon(does: () => void): void {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      does();
+    }, 50);
+    this.timers.add(timer);
   }
 
   stopped(body: Json): void {
     const id = String(body.agent_id);
     const a = this.agents.get(id);
     if (!a) return; // the CLI also runs some of its own, e.g. to suggest what to write next
+    a.look?.();
     a.working = false;
     const text = String(body.last_assistant_message ?? '');
     this.report(id, (callId) => ({ type: 'subagent', callId, status: 'done', description: '', ...(text ? { text } : {}) }));
@@ -114,6 +137,7 @@ export class ClaudeAgents {
   broke(id: string, why: string): boolean {
     const a = this.agents.get(id);
     if (!a?.working) return !!a;
+    a.look?.();
     a.working = false;
     this.report(id, (callId) => ({ type: 'subagent', callId, status: 'failed', description: '', ...(why ? { text: why } : {}) }));
     return true;
@@ -123,6 +147,7 @@ export class ClaudeAgents {
   report(id: string, item: (callId: string) => TranscriptItem): void {
     const a = this.agents.get(id);
     if (a?.held) return void a.held.push(item);
+    a?.look?.();
     const it = item(a?.callId ?? id);
     this.item(it);
     if (!a || it.type !== 'tool_call') return;
@@ -139,6 +164,7 @@ export class ClaudeAgents {
       a.cut = Date.now();
       a.byUser = byUser;
       if (a.held) continue; // not known yet who waits for it: see known()
+      a.look?.();
       a.working = false;
       this.item(failed(a));
     }
