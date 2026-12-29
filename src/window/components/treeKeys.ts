@@ -1,9 +1,11 @@
 // The keys in the list of chats: up and down go along its rows, right opens one or goes to the first in it, left shuts it or goes to
 // what holds it. A row is marked data-tree-row; what opens it is the button with the class "chev" right before it.
+// One that has left (aria-disabled) is passed over, but he can go on from it when it left while he was on it.
 export function treeKeys(e: React.KeyboardEvent<HTMLElement>, nav: HTMLElement | null, filter: HTMLElement | null | undefined): void {
   if (!nav) return;
   const target = e.target as HTMLElement;
-  const rows = [...nav.querySelectorAll<HTMLElement>('[data-tree-row]')];
+  const rowEl = target.closest<HTMLElement>('[data-tree-row]');
+  const rows = [...nav.querySelectorAll<HTMLElement>('[data-tree-row]')].filter((r) => r === rowEl || r.getAttribute('aria-disabled') !== 'true');
   if (!rows.length) return;
   if (target.matches('input.filter')) {
     if (e.key === 'ArrowDown') {
@@ -12,7 +14,6 @@ export function treeKeys(e: React.KeyboardEvent<HTMLElement>, nav: HTMLElement |
     }
     return;
   }
-  const rowEl = target.closest<HTMLElement>('[data-tree-row]');
   if (!rowEl) return;
   const idx = rows.indexOf(rowEl);
   if (idx < 0) return;

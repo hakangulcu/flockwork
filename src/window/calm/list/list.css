@@ -1,7 +1,7 @@
 /* The list at the left of the new pages (ChatList.tsx). Colours and type: values.css. The signs: work.css. */
 .tree.wl{width:280px;padding:10px 8px 20px;color:var(--c-ink1);font:var(--c-small);background:var(--c-bar)}
 .tree.wl .filter{height:30px;margin:0 2px 6px;width:calc(100% - 4px);font:var(--c-small)}
-.tree.wl .tree-bar{margin:0}.tree.wl .tree-bar .ui-button{height:28px;font:var(--c-small)}.tree.wl .tree-bar .ui-chip{padding:0;background:none;font-size:var(--small);font-weight:600}
+.tree.wl .tree-bar{height:28px;margin:0}.tree.wl .tree-bar .ui-button{height:28px;font:var(--c-small)}.tree.wl .tree-bar .ui-chip{padding:0;background:none;font-size:var(--small);font-weight:600}
 .tree.wl h3{padding:20px 8px 4px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}
 
 .wl section{margin-top:12px}.wl section[data-quiet]+section[data-quiet]{margin-top:0}
@@ -17,7 +17,7 @@
 .wl-row[data-is=failed] .wl-end,.wl-kid[data-tone=failed] .wl-end{color:var(--c-failed);font-weight:600}
 
 /* its sign, set in the middle of the line. Seen, silent and used up: paler */
-.wl .cw-sign{margin:0;width:12px;height:12px;justify-self:center}.wl .cw-sign[data-is=works]{width:8px;height:8px}.wl .cw-sign[data-is=ended]{height:auto;font:600 13px/20px var(--c-font)}
+.wl-sign{display:grid;place-items:center}.wl .cw-sign{margin:0;width:12px;height:12px;justify-self:center}.wl .cw-sign[data-is=works]{width:8px;height:8px}.wl .cw-sign[data-is=ended]{height:auto;font:600 13px/20px var(--c-font)}
 .wl-row:not([data-strong],.wl-project) .cw-sign:not([data-is=failed],[data-is=asks]){color:var(--c-ink3)}
 
 .wl-project .n{font-weight:600;color:var(--c-ink)}[data-quiet]>.wl-project .n{font-weight:500;color:var(--c-ink2)}[data-quiet]>.wl-project:is([data-is],[data-fresh]) .n{font-weight:600;color:var(--c-ink)}

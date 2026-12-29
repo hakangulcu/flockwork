@@ -101,9 +101,10 @@ describe('the tabs', () => {
       const [tab] = tabsOf(model, [project]);
       expect([tab!.is, tab!.says, !!tab!.still], name).toEqual([sign, words, still]);
       const list = (view: string) => drawnList(model, view);
-      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*><(?:svg|i) class="cw-sign" data-is="(\\w+)"`).exec(html)?.[1];
-      // Shut, a project has it; one that stands open has it at the piece. The list has fewer signs: silent and used up are both a ring.
-      const inList = { waiting: 'asks', crashed: 'failed', working: 'works', new: 'open' }[sign];
+      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*>(?:<span class="wl-sign" role="img" aria-label="[^"]*">)?<(?:svg|i) class="cw-sign" data-is="(\\w+)"`).exec(html)?.[1];
+      // Shut, a project has it; one that stands open has it at the piece. The list has fewer signs: silent and used up are both a ring,
+      // and as long as somebody there is not done, a command that failed at the end of another chat is none.
+      const inList = { waiting: 'asks', crashed: 'failed', working: 'works', problem: 'open', new: 'open' }[sign];
       expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(inList);
       if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(inList ?? 'done'); // the suggested one is a row of its own
     });
@@ -219,7 +220,7 @@ describe('the chats list', () => {
         on('far', one, { projectId: app.projects[1]!.id }),
       ],
     });
-    expect(list(project.id, two, of, { 't:t1': true })).toEqual([`${app.accounts[1]!.name} · ${project.name}`, 'alone', 't1', 'over', 'Accounts']);
+    expect(list(project.id, two, of, { 't:t1': true })).toEqual([`${app.accounts[1]!.name} · ${project.name}`, 'alone', 't1', 'code', 'over', 'Accounts']);
     expect(list(project.id, null, of).sort()).toEqual(['Accounts', 'alone', 'asks', 'offer', 'over', 'over2', 't1', 't2']);
     const projects = (only: string | null) => [...drawnList(of, 'all', only).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
     expect([projects(two), projects(null)]).toEqual([[], of.projects.map((p) => p.id)]); // the only one left says the account in its head

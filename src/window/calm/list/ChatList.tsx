@@ -10,8 +10,8 @@ import type { Model } from '../../model';
 import { sameThing, type Thing } from '../../side/thing';
 import { always, useSession } from '../../state/session';
 import { Sign } from '../parts';
-import { WorkSign } from '../work';
-import { finds, hold, listOf, type Group, type Kid, type Piece, type WorkList } from './pieces';
+import { WorkSign, type WorkIs } from '../work';
+import { finds, hold, listOf, needsFound, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
 import './list.css';
 
 export interface ChatListProps {
@@ -32,6 +32,17 @@ export interface ChatListProps {
 }
 
 const LOOKS = 60_000; // a pointer that has not moved for so long lies there, but nobody looks
+// A row that has left while he points at the list: it stands there and does nothing. The keys can leave it, so it is not `disabled`.
+const leftOr = (gone: boolean | undefined, press: () => void) => ({ 'aria-disabled': gone || undefined, onClick: gone ? undefined : press });
+// The sign has a word of its own for the ring of a result; that of a silent, used-up or waiting one says what it is.
+const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
+  says ? (
+    <span className="wl-sign" role="img" aria-label={says}>
+      <WorkSign is={is} />
+    </span>
+  ) : (
+    <WorkSign is={is} />
+  );
 const opensOf = (k: Kid): Thing => (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
 
 export function ChatList(props: ChatListProps) {
@@ -72,8 +83,6 @@ export function ChatList(props: ChatListProps) {
   const stands = !!was && was.situation === situation && (model.offline || ((over || keys) && Date.now() - at < LOOKS));
   const all = stands && was.list !== live ? hold(live, was.list) : live;
   if (!measures) drawn.current = { situation, list: all };
-  const wantsNeeds = useRef(false); // whether Needs you stood there: above the rows, it would push them down
-  if (!stands) wantsNeeds.current = all.needs.length > 0;
 
   const isOpen = (key: string, usual = false) => byHand[key] ?? usual;
   const turn = (keys: string[], open: boolean) =>
@@ -110,8 +119,8 @@ export function ChatList(props: ChatListProps) {
       <div key={p.key} className="wl-piece">
         <div className="wl-row" data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
           {kids.length > 0 ? arrow(p.key, open, p.name, open ? 'Shut it (Option+click: all of this project)' : 'Show its chats and agents (Option+click: all of this project)', () => (siblings ?? [p]).filter((x) => x.kids.length).map((x) => x.key)) : <i />}
-          <button type="button" className="wl-name" data-tree-row="" data-tree-id={p.taskId ? p.key : `c:${p.key}`} data-tree-parent={parent} title={p.title()} disabled={p.gone} onClick={() => props.onOpen(p.opens)} onDoubleClick={() => props.onFull(p.opens)}>
-            <WorkSign is={p.is} />
+          <button type="button" className="wl-name" data-tree-row="" data-tree-id={p.taskId ? p.key : `c:${p.key}`} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
+            <StateSign is={p.is} says={p.says} />
             <span className="n">
               {p.name}
               {project && <small> · {project}</small>}
@@ -128,7 +137,7 @@ export function ChatList(props: ChatListProps) {
     const says = k.says?.();
     return (
       <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
-        <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} disabled={k.gone} onClick={() => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing))} onDoubleClick={k.kind === 'chat' ? () => props.onFull(thing) : undefined}>
+        <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} {...leftOr(k.gone, () => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing)))} onDoubleClick={k.kind === 'chat' && !k.gone ? () => props.onFull(thing) : undefined}>
           <i className="wl-v">{k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
           <span className="wl-end">{says?.end}</span>
@@ -153,7 +162,7 @@ export function ChatList(props: ChatListProps) {
             <h3>{headOf(g.name)}</h3>
           ) : (
             <button type="button" className="wl-name" data-tree-row="" data-tree-id={id} title={g.title()} onClick={() => props.onGo(g.id)}>
-              {is && <WorkSign is={is} />}
+              {is && <StateSign is={is} says={g.says} />}
               <span className="n">{g.name}</span>
               {!open && <span className="wl-end">{g.end}</span>}
             </button>
@@ -174,9 +183,28 @@ export function ChatList(props: ChatListProps) {
     );
   };
 
-  const found = typed.trim() ? finds(model, all, typed) : null;
+  const needRow = (x: Need) => {
+    const thing: Thing = { kind: 'chat', id: x.id };
+    return (
+      <div key={x.id} className="wl-row" data-is={x.is} data-strong="" data-lit={(!!shown && sameThing(shown, thing)) || undefined} data-gone={x.gone}>
+        <i />
+        <button type="button" className="wl-name" data-tree-row="" data-tree-id={`c:${x.id}`} title={x.title()} {...leftOr(x.gone, () => props.onOpen(thing))} onDoubleClick={x.gone ? undefined : () => props.onFull(thing)}>
+          <WorkSign is={x.is} />
+          <span className="n">
+            {x.name}
+            {x.project && <small> · {x.project}</small>}
+          </span>
+          <span className="wl-end">{x.word}</span>
+        </button>
+      </div>
+    );
+  };
+
+  const looksFor = !!typed.trim();
+  const found = looksFor && !needsOnly ? finds(model, all, typed) : [];
+  const needs = needsOnly ? needsFound(model, all.needs, typed) : [];
+  const first: Thing | undefined = needsOnly ? needs[0] && { kind: 'chat', id: needs[0].id } : found[0]?.first;
   const onIt = picked ? `on ${picked.name} ` : '';
-  const n = all.needs.filter((x) => !x.gone).length;
   const here = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view));
   return (
     <nav
@@ -205,29 +233,31 @@ export function ChatList(props: ChatListProps) {
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && found?.[0]) props.onOpen(found[0].first);
+                if (e.key === 'Enter' && looksFor && first) props.onOpen(first);
                 if (e.key !== 'Escape' || !typed) return;
                 e.stopPropagation(); // clears the filter only, and leaves the panel open
                 setTyped('');
               }}
             />
           )}
-          {(wantsNeeds.current || needsOnly) && (
-            <div className="tree-bar">
+          {/* It keeps its room also when nobody needs him: who asks while he points at the list must not push the rows down */}
+          <div className="tree-bar">
+            {(all.need > 0 || needsOnly) && (
               <Button small type="button" aria-pressed={needsOnly} title="Show only chats that need you in this list" onClick={() => props.onNeedsOnly(!needsOnly)}>
                 <WorkSign is={all.calm ? 'failed' : 'asks'} />
                 Needs you
                 <Chip small tone={all.calm ? undefined : 'needs'}>
-                  {n}
+                  {all.need}
                 </Chip>
               </Button>
-            </div>
-          )}
-          {found ? (
+            )}
+          </div>
+          {looksFor ? (
             <>
               <h3>{headOf('Found')}</h3>
+              {needs.map(needRow)}
               {found.map((h) => pieceRow(h.piece, { open: h.open || isOpen(h.piece.key), kids: h.kids, project: view === 'all' ? h.project : undefined }))}
-              {!found.length && <p className="wl-note">No chat {onIt}matches “{typed.trim()}”.</p>}
+              {!found.length && !needs.length && <p className="wl-note">No chat {onIt}matches “{typed.trim()}”.</p>}
             </>
           ) : needsOnly ? (
             <>
@@ -235,23 +265,8 @@ export function ChatList(props: ChatListProps) {
                 {headOf('Needs you', () => (props.onNeedsOnly(false), props.onOnly(null)))}
                 {!picked && <button onClick={() => props.onNeedsOnly(false)}>Show all</button>}
               </h3>
-              {all.needs.map((x) => {
-                const thing: Thing = { kind: 'chat', id: x.id };
-                return (
-                  <div key={x.id} className="wl-row" data-is={x.is} data-strong="" data-lit={(!!shown && sameThing(shown, thing)) || undefined} data-gone={x.gone}>
-                    <i />
-                    <button type="button" className="wl-name" data-tree-row="" data-tree-id={`c:${x.id}`} title={x.title()} disabled={x.gone} onClick={() => props.onOpen(thing)} onDoubleClick={() => props.onFull(thing)}>
-                      <WorkSign is={x.is} />
-                      <span className="n">
-                        {x.name}
-                        {x.project && <small> · {x.project}</small>}
-                      </span>
-                      <span className="wl-end">{x.word}</span>
-                    </button>
-                  </div>
-                );
-              })}
-              {!n && <p className="wl-note">{picked ? `No chat ${onIt}needs you here.` : 'Nothing needs you here.'}</p>}
+              {needs.map(needRow)}
+              {!needs.length && <p className="wl-note">{picked ? `No chat ${onIt}needs you here.` : 'Nothing needs you here.'}</p>}
             </>
           ) : (
             <>

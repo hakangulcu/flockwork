@@ -5,7 +5,7 @@ import { makeDemo } from '../../demo/data';
 import { withMapDay } from '../../demo/map-day';
 import { Model, tellTimesAs, troubleOf } from '../../model';
 import { initialState, reduce } from '../../state/reducer';
-import { finds, hold, listOf, type WorkList } from './pieces';
+import { finds, hold, listOf, needsFound, type WorkList } from './pieces';
 
 tellTimesAs('en-GB');
 const NOW = new Date(2026, 11, 17, 12).getTime();
@@ -77,6 +77,20 @@ describe('the order', () => {
     expect(held.groups[0]!.pieces.filter((p) => p.gone).map((p) => p.name)).toEqual(['Chat new']);
     expect(held.groups[0]!.pieces.find((p) => p.key === 'seen')).toMatchObject({ is: 'asks', end: '2 min' });
     expect(held.needs.map((r) => r.id)).toEqual(was.needs.map((r) => r.id));
+    expect([was.need, held.need]).toEqual([3, 4]); // how many need him is never old
+  });
+
+  it('takes the state of who is not done yet, not a tick or a failure that he has seen', () => {
+    const says = (coder: Partial<Chat>, helper: Partial<Chat>) => {
+      const l = listOf(modelOf([chat('coder', 3 * DAY, { taskId: 't', ...coder }), chat('helper', 3 * DAY, { taskId: 't', ...helper })], [task('t', { createdAt: ago(4 * DAY) })])).groups[0]!;
+      return [...l.pieces.map((p) => [p.is, p.says, p.end, p.still]), l.older.length];
+    };
+    const badEnd = { failedCommand: 'npm test' }; // its last command failed
+    expect(says({ state: 'account_limit', limitResetsAt: ago(-60) }, badEnd)).toEqual([['open', 'Used up', 'until 13:00', true], 0]);
+    expect(says({ ...works, quietSince: ago(14) }, badEnd)).toEqual([['open', 'Silent', '14 min', true], 0]);
+    expect(says({ state: 'waiting_for_chat', waitingFor: 'helper' }, badEnd)).toEqual([['open', 'Waits', 'Waits', false], 0]);
+    expect(says(works, { state: 'crashed' })).toEqual([['works', undefined, '', false], 0]);
+    expect(says({}, { state: 'crashed' })).toEqual([1]);
   });
 
   it('has a quiet project shut, with the time of its last piece, and a busy one open', () => {
@@ -102,6 +116,15 @@ describe('a piece', () => {
     expect(l.groups[0]!.pieces.find((p) => p.key === 'beside')!.title()).toContain('In the Claude app');
   });
 
+  it('has a row for each chat that a press on the piece does not open', () => {
+    const l = listOf(modelOf([chat('coder', 9, { taskId: 't', name: 'Task t · Coder' }), run('r1', 'coder'), run('r2', 'coder')], [task('t')]));
+    expect(kids(l, 't:t').map(([name]) => name)).toEqual(['Coder', '2 questions to Gemini, all answered']);
+    const model = modelOf([chat('lead', 9), chat('helper', 8, { parentId: 'lead', accountId: GEMINI })]);
+    const one = listOf(model, (c) => c.accountId === GEMINI);
+    expect(kids(one, 'lead').map(([name]) => name)).toEqual(['Chat helper']);
+    expect(finds(model, one, 'helper').map((h) => [h.open, h.first])).toEqual([[true, { kind: 'chat', id: 'helper' }]]);
+  });
+
   it('has its agents only while they work, and its short questions to one model in one row from two on', () => {
     const l = listOf(modelOf([
       chat('lead', 9, { ...works, agents: [agent('a', 'working'), agent('b', 'working'), agent('c', 'done')] }),
@@ -125,18 +148,18 @@ describe('a piece', () => {
 describe('nothing gets lost', () => {
   it('each chat that the list held before stands in one piece, and only in one, on the largest day of the demo', () => {
     const lead = app.chats.find((c) => !c.taskId)!;
-    const more = [run('x1', lead.id), run('x2', lead.id), run('n1', null), run('n2', null), chat('closed task', 9, { taskId: 'over' }), chat('loop a', 9, { parentId: 'loop b' }), chat('loop b', 9, { parentId: 'loop a' })];
-    const model = new Model({ ...app, chats: [...app.chats, ...more], tasks: [...app.tasks, task('over', { status: 'done' })] }, day.transcripts, new Set(), NOW);
+    const more = [run('x1', lead.id), run('x2', lead.id), run('n1', null), run('n2', null), chat('closed task', 9, { taskId: 'over' }), chat('no task', 9, { taskId: 'no' }), chat('loop a', 9, { parentId: 'loop b' }), chat('loop b', 9, { parentId: 'loop a' })];
+    const model = new Model({ ...app, chats: [...app.chats, ...more], tasks: [...app.tasks, task('over', { status: 'done' }), task('no', { status: 'dismissed' })] }, day.transcripts, new Set(), NOW);
     const all = listOf(model);
     const stand = all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => p.chats);
     expect(stand.length).toBeGreaterThan(300);
     expect([...stand].sort()).toEqual(model.chats.filter((c) => model.live(c)).map((c) => c.id).sort());
     // And each is on a row, or in a row that leads to it.
-    const reached = new Set(all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => [...(p.opens.kind === 'chat' ? [p.opens.id] : []), ...p.kids.flatMap((k) => (k.kind === 'agents' ? [] : k.ids)), ...(p.taskId && p.chats.length === 1 ? p.chats : [])]));
+    const reached = new Set(all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => [...(p.opens.kind === 'chat' ? [p.opens.id] : []), ...p.kids.flatMap((k) => (k.kind === 'agents' ? [] : k.ids))]));
     expect(stand.filter((id) => !reached.has(id))).toEqual([]);
-    // Each task that is open, suggested or done too.
+    // Each task that is open, suggested or done too. One that he dismissed is gone.
     const tasks = all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => p.tasks);
-    expect(tasks.sort()).toEqual(model.tasks.map((t) => t.id).sort());
+    expect(tasks.sort()).toEqual(model.tasks.map((t) => t.id).filter((id) => id !== 'no').sort());
   });
 
   it('with one account, only its chats are left, and what holds one', () => {
@@ -157,5 +180,8 @@ describe('nothing gets lost', () => {
     expect(by('task t')).toEqual([['Task t', false, 't:t', []]]);
     expect(by('chat old')).toEqual([['Chat old', false, 'old', []]]);
     expect(by('nobody')).toEqual([]);
+    // While Needs you is pressed, only those.
+    const asks = modelOf([chat('one'), chat('two', 5, { state: 'asked_you', step: { text: 'x', since: ago(4) } }), chat('three', 5, { state: 'asked_you', step: { text: 'x', since: ago(4) } })]);
+    expect(['chat', 'two', 'one', ''].map((typed) => needsFound(asks, listOf(asks).needs, typed).map((n) => n.id).sort())).toEqual([['three', 'two'], ['two'], [], ['three', 'two']]);
   });
 });
