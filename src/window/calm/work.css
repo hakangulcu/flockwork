@@ -40,8 +40,13 @@
 .cw-jobs .cw-row .cw-name{font:500 14px/20px var(--c-font)}
 .cw-jobs .cw-text{margin-top:0!important;font:var(--c-small);color:var(--c-ink2)}
 .cw-jobs .cw-row[data-is=asks] .cw-state{color:var(--c-waits)}.cw-jobs .cw-state b{margin-right:10px;font-weight:400;color:var(--c-ink1)}
-.cw-fold button{display:flex;padding:0;align-items:center;gap:11px;width:100%;height:27px;text-align:left;font:var(--c-small);color:var(--c-ink2)}.cw-fold button:hover{color:var(--c-ink)}.cw-fold em{font-style:normal;color:var(--c-failed)}
-.cw-fold button svg{flex:none;width:13px;height:13px;color:var(--c-ink3)}.cw-fold [aria-expanded=true] svg{transform:rotate(90deg)}
+.cw-fold{position:relative;z-index:1;display:flex;align-items:center;gap:11px;width:100%;height:27px;padding:0;text-align:left;font:var(--c-small);color:var(--c-ink2)}.cw-fold:hover{color:var(--c-ink)}.cw-fold em{font-style:normal;color:var(--c-failed)}
+.cw-fold span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cw-fold svg{flex:none;width:13px;height:13px;color:var(--c-ink3)}.cw-fold[aria-expanded=true] svg{transform:rotate(90deg)}
+.cw-row[data-lane] .cw-fold{grid-column:1/-1;height:20px;margin-top:10px;gap:8px}
+/* one line: the last part goes to a second line that nobody sees when it has no room, and the first one, the account, gives way */
+.cw-one{display:flex;flex-wrap:wrap;height:20px;overflow:hidden;white-space:pre}.cw-one>span:first-child{display:flex;min-width:0;max-width:100%}
+.cw-one>span>span{flex:none}.cw-one>span>span:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.cw-one .c-link:focus-visible{outline-offset:-2px}
 
 /* a lane */
 .cw-row[data-lane]{margin:0;padding:15px 18px 17px;border:1.4px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card)}

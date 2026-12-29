@@ -59,19 +59,25 @@ const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   </button>
 );
 
-// noJobs: where a line of their own says how its jobs stand.
-export const howFar = ({ far }: Piece, noJobs = false): ReactNode[] => far.more.filter((x) => !noJobs || x.is !== 'jobs').map((x) => (x.is === 'agents' ? <i key={x.says} className="cw-last">{x.says}</i> : x.failed ? <em key={x.says}>{x.says}</em> : x.bad ? <Fragment key={x.bad}>{x.says}<em>{x.bad}</em></Fragment> : x.says));
-// With jobs it is one line: what has no room goes, first how many agents are at work beside them.
-export const inOneRow = (parts: readonly ReactNode[]): ReactNode => (
-  <span className="cw-one">
-    {parts.map((x, i) => (
-      <span key={i}>
-        {i > 0 && ' · '}
-        {x}
+// without: what stands elsewhere there.
+export const howFar = ({ far }: Piece, without?: 'jobs' | 'agents'): ReactNode[] => far.more.filter((x) => !x.is || x.is !== without).map((x) => (x.failed ? <em key={x.says}>{x.says}</em> : x.bad ? <Fragment key={x.bad}>{x.says}<em>{x.bad}</em></Fragment> : x.says));
+// With jobs it is one line. What has no room goes: first how many agents are at work beside them, then the end of the account.
+export const inOneRow = (p: Piece, parts: readonly ReactNode[]): ReactNode => {
+  const beside = p.far.more.find((x) => x.is === 'agents');
+  return (
+    <span className="cw-one">
+      <span>
+        {parts.map((x, i) => (
+          <span key={i}>
+            {i > 0 && ' · '}
+            {x}
+          </span>
+        ))}
       </span>
-    ))}
-  </span>
-);
+      {beside && <span> · {beside.says}</span>}
+    </span>
+  );
+};
 export const joined = (parts: readonly ReactNode[]): ReactNode =>
   parts.map((x, i) => (
     <Fragment key={i}>
@@ -89,6 +95,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
         {says}
       </button>
     );
+  const oneRow = !!p.jobs && !short && !way; // a button to press is never cut
   const parts: ReactNode[] = [
     !short && far.at && (
       <span className="cw-by">
@@ -96,7 +103,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
         {far.at}
       </span>
     ),
-    ...(short ? [] : howFar(p)),
+    ...(short ? [] : howFar(p, oneRow ? 'agents' : undefined)),
     far.agents && (
       <button type="button" className="c-link" data-is="failed" onClick={() => does.open(far.agents!.thing)}>
         {far.agents.says}
@@ -115,7 +122,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
     verdict && task(verdict.words, verdict.colour === 'failed'),
     task(besideOf(verdict, found)),
   ].filter(Boolean);
-  return p.jobs && !short ? inOneRow(parts) : joined(parts);
+  return oneRow ? inOneRow(p, parts) : joined(parts);
 }
 const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || !!p.way || !!p.verdict || found > 0 || (p.is === 'rests' && !!p.out?.both);
 

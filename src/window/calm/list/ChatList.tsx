@@ -47,6 +47,8 @@ const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
   );
 const opensOf = (k: Kid): Thing => k.job?.opens ?? (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
 
+const treeId = (p: Piece): string => (p.taskId ? p.key : `c:${p.key}`);
+
 export function ChatList(props: ChatListProps) {
   const { model, view, merges, shown, only, needsOnly } = props;
   const nav = useRef<HTMLElement>(null);
@@ -90,7 +92,7 @@ export function ChatList(props: ChatListProps) {
   const turn = (keys: string[], open: boolean) =>
     setByHand((o) => {
       const known = new Set([...model.projects.map((p) => p.id), ...model.tasks.map((t) => `t:${t.id}`), ...model.chats.map((c) => c.id)]);
-      const next = Object.fromEntries(Object.entries(o).filter(([k]) => known.has(k.replace(/^(all|map|older):/, '')) || k.startsWith('asked:')));
+      const next = Object.fromEntries(Object.entries(o).filter(([k]) => known.has(k.replace(/^(all|map|older|jobs):/, '')) || k.startsWith('asked:')));
       return { ...next, ...Object.fromEntries(keys.map((k) => [k, open])) };
     });
 
@@ -128,7 +130,7 @@ export function ChatList(props: ChatListProps) {
       <div key={p.key} className="wl-piece">
         <div className="wl-row" data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
           {kids.length > 0 ? arrow(p.key, open, p.name, open ? 'Shut it (Option+click: all of this project)' : 'Show its chats and agents (Option+click: all of this project)', () => (siblings ?? [p]).filter((x) => x.kids.length).map((x) => x.key)) : <i />}
-          <button type="button" className="wl-name" data-tree-row="" data-tree-id={p.taskId ? p.key : `c:${p.key}`} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
+          <button type="button" className="wl-name" data-tree-row="" data-tree-id={treeId(p)} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
             <StateSign is={p.is} says={p.says} />
             <span className="n">
               {p.name}
@@ -137,7 +139,21 @@ export function ChatList(props: ChatListProps) {
             <span className="wl-end">{p.end}</span>
           </button>
         </div>
-        {open && kids.map((k) => kidRow(k, p.taskId ? p.key : `c:${p.key}`))}
+        {open && kids.map((k) => (k.kind === 'more' ? moreRow(k, p) : (!k.behind || isOpen(`jobs:${p.key}`)) && kidRow(k, treeId(p))))}
+      </div>
+    );
+  };
+  // The finished jobs that have no row of their own yet.
+  const moreRow = (k: Kid, p: Piece) => {
+    const all = isOpen(`jobs:${p.key}`);
+    return (
+      <div key={k.key} className="wl-row wl-kid" data-job="more" data-gone={k.gone}>
+        <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={treeId(p)} aria-expanded={all} title={k.title()} {...leftOr(k.gone, () => turn([`jobs:${p.key}`], !all))}>
+          <i className="wl-v">
+            <Icon name="chevron" />
+          </i>
+          <span className="n">{k.name}</span>
+        </button>
       </div>
     );
   };

@@ -384,6 +384,8 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
     </button>
   );
   const { way } = p;
+  const oneRow = !!p.jobs && !way; // a button to press is never cut
+  const far = (parts: ReactNode[]) => (oneRow ? inOneRow(p, parts) : joined(parts));
   const move = way && (
     <RequestButton requestKey={`${way.chatId}:move:${way.to.id}`} className="c-link" onPress={() => act.acts().onMove(way.chatId, way.to.id)}>
       Move to {way.to.name}
@@ -399,7 +401,7 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
       at={p.saysAt}
       text={[p.by, p.says].filter(Boolean).join(': ')}
       title={p.says}
-      far={(p.jobs ? inOneRow : joined)([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p), agents, move].filter(Boolean))}
+      far={far([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p, oneRow ? 'agents' : undefined), agents, move].filter(Boolean))}
       lit={over || lit(opened, opensAt(p)) || (opened?.kind === 'chat' && p.chats.includes(opened.id))}
       onOpen={() => act.open(opensAt(p))}
     />
@@ -459,7 +461,7 @@ function Older({ of, name, rows, row }: { of: Id; name: string; rows: readonly R
 const upper = (s: string) => s.replace(/^./, (x) => x.toUpperCase());
 
 // A command is never whole here, so there is no Allow: he reads all of it at the side.
-function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolean; acts: OverActs; act: Doing }) {
+function LaneRow({ l, now, lit, jobs, acts, act }: { l: Lane; now: number; lit: boolean; jobs: ReactNode; acts: OverActs; act: Doing }) {
   const { p, w } = l;
   const open = () => act.open(thingOf(l));
   const failed = w.is === 'failed';
@@ -481,8 +483,8 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
   );
   if (w.offer) return <WorkRow {...base} text={`${w.offer.by}: ${w.offer.why}`} most={1}>{link('Open to start')}</WorkRow>;
   const { card } = w;
-  if (card.ask) return <AskRow l={l} base={base} acts={acts} act={act} />;
-  const who = (does: string) => (w.who ? `${w.who} ${does}` : upper(does));
+  if (card.ask) return <AskRow l={l} base={base} jobs={jobs} acts={acts} act={act} />;
+  const who = (does: string) => (w.job ? `${w.who ? `${w.who}: its` : 'Its'} job ${w.job} ${does}` : w.who ? `${w.who} ${does}` : upper(does));
   if (card.pending) {
     const { tool, input } = card.pending;
     const file = fileOf(tool, input);
@@ -492,6 +494,7 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
     return (
       <WorkRow {...base} text={<>{who(does)}{!file && isShell(tool) && <code>{line}</code>}</>} most={1}>
         {link('Open to allow')}
+        {jobs}
       </WorkRow>
     );
   }
@@ -513,16 +516,17 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
             Seen
           </RequestButton>
         </span>
+        {jobs}
       </WorkRow>
     );
   const text = card.trust ? who('asks whether you trust this project') : cut ? 'The app quit in the middle of its turn.' : [w.who, card.kind === 'permission' ? card.word : w.question].filter(Boolean).join(': ');
-  return <WorkRow {...base} text={text} title={w.question} most={3}>{link(cut ? 'Open the chat' : w.where || card.screen ? 'See what it asks' : 'Open to answer')}</WorkRow>;
+  return <WorkRow {...base} text={text} title={w.question} most={3}>{link(cut ? 'Open the chat' : w.where || card.screen ? 'See what it asks' : 'Open to answer')}{jobs}</WorkRow>;
 }
 
 const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
 
 // A question is whole here, up to three lines, and a press on a short answer is the answer. A longer one is answered at the side.
-function AskRow({ l: { w }, base, acts, act }: { l: Lane; base: Omit<Parameters<typeof WorkRow>[0], 'text'>; acts: OverActs; act: Doing }) {
+function AskRow({ l: { w }, base, jobs, acts, act }: { l: Lane; base: Omit<Parameters<typeof WorkRow>[0], 'text'>; jobs: ReactNode; acts: OverActs; act: Doing }) {
   const c = acts.model.chat(w.card!.id);
   const over = c && overOf(acts, c);
   const [question, unread] = useCut<HTMLSpanElement>(w.question);
@@ -554,6 +558,7 @@ function AskRow({ l: { w }, base, acts, act }: { l: Lane; base: Omit<Parameters<
         )}
         {over?.notes.map((n) => <small key={n}>{n}</small>)}
       </div>
+      {jobs}
     </WorkRow>
   );
 }

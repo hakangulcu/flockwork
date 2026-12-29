@@ -1,12 +1,12 @@
 // The jobs of agents as rows below the chat that leads them, on Home and in All projects, and nowhere else there. Only to look at: a job
 // has no button, and it is no chat. The rows are those of work.tsx, smaller. Which there are and in what turn: jobs.ts.
 import { Fragment, useEffect, useLayoutEffect, useReducer, useRef, type ReactNode, type RefObject } from 'react';
-import type { JobNow } from '../../shared/jobs';
+import { moreFinished, type JobNow } from '../../shared/jobs';
 import { Icon } from '../components/icons';
 import { clock } from '../model';
 import { dayOf } from '../projects/columns';
 import { useSession } from '../state/session';
-import { JOB_SIGN, behindWords, jobSays, jobsWords, shownOf, type JobsShown } from './jobs';
+import { JOB_SIGN, jobSays, jobsWords, shownOf, type JobsShown } from './jobs';
 import { lasted } from './parts';
 import { WorkRow } from './work';
 
@@ -103,7 +103,7 @@ function Rows({ of, jobs, shut, keeps, now, lit, over, onOpen }: JobRowsProps & 
         {(!shut || open) && (
           <>
             {rows.map((r) => row(r.job, r.tall))}
-            {behind.length > 0 && <li data-item={`jobs:${of}:done`}><Fold open={all} onTurn={setAll}>{behindWords(behind)}</Fold></li>}
+            {behind.length > 0 && <li data-item={`jobs:${of}:done`}><Fold open={all} onTurn={setAll}>{moreFinished(behind)}</Fold></li>}
             {all && behind.map((j) => row(j, false))}
           </>
         )}

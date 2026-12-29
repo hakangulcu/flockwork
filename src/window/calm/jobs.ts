@@ -54,13 +54,9 @@ export function jobsWords(jobs: readonly JobNow[]): JobsWord[] {
 }
 
 const DONE = 3; // so many finished ones stand there
-// The others are behind one line, always the last: "6 more jobs finished", and how many of these still wait on GitHub.
+// The others are behind one line, always the last (moreFinished).
 export function behindOf(jobs: readonly JobNow[]): JobNow[] {
   return inTurn(jobs).filter(isDone).slice(DONE);
-}
-export function behindWords(jobs: readonly JobNow[]): string {
-  const pulls = jobs.filter((j) => j.job.pull?.state === 'open').length;
-  return `${jobs.length} more ${jobs.length === 1 ? 'job' : 'jobs'} finished${pulls ? ` · ${pulls} pull ${pulls === 1 ? 'request' : 'requests'} open` : ''}`;
 }
 export interface JobsShown {
   rows: { job: JobNow; tall: boolean }[]; // tall: with a second line

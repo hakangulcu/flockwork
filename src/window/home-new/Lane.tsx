@@ -149,7 +149,7 @@ function Ask({ p, w, restarting, does }: { p: Piece; w: Asking; restarting: bool
           <RequestButton requestKey={key} onPress={() => does.answer(w, SAID[says.no] ?? `You answered: ${says.no}`, { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
             {all || says.no !== 'Deny' ? says.no : 'Do not allow'}
           </RequestButton>
-          {p.far.more.some((x) => x.is !== 'jobs') && <span className="hn-end">{joined(howFar(p, true))}</span>}
+          {p.far.more.some((x) => x.is !== 'jobs') && <span className="hn-end">{joined(howFar(p, 'jobs'))}</span>}
         </div>
       </div>
     );
