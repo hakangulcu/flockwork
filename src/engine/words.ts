@@ -6,7 +6,7 @@ import { appError } from '../shared/clean.js';
 import type { Chat, ChatPlan, ChatWords, Id, IsoTime, Message, TranscriptEvent } from '../shared/protocol.js';
 import { hasTags, ownWords } from '../shared/own-words.js';
 import { cutByQuit } from '../shared/cuts.js';
-import { heard, rested, skipped } from '../shared/says.js';
+import { heard, rested, skipped, withoutGone } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
 import type { Work } from './given.js';
 import { onlyBegins, plainName, wordsOf } from './letters.js';
@@ -16,6 +16,7 @@ import type { Store } from './store.js';
 const AT_ONCE = 50; // lines of a chat in one go; of more, as when a long session comes in, only the end is read
 const LOOKED = 'lookedFrom';
 const ENDS = 'endsKept'; // since when the question at the end of a message is kept
+const STAYS = 'endsStay'; // since when that question stays until he answers it: before, it went after some days (withoutGone)
 const CUTS = 'cutsKept'; // since when the words say that the quit of the app cut the last turn
 const TAGS = 'tagsRead'; // since when no kept words have the tags of the CLI, only words that name one
 const PLAN_LINES = 100; // that are read for a plan before it looks how long that took
@@ -45,6 +46,7 @@ export class Words {
   private readonly plans = new Map<Id, { seq: number; plan: ChatPlan | undefined }>(); // of those behind: up to which line it is read
   private readonly changed = new Set<Id>();
   private readonly came = new Map<Id, number>(); // lines since the last flush
+  private line: IsoTime = ''; // the setting STAYS
   private timer: NodeJS.Immediate | null = null;
 
   constructor(private readonly deps: WordsDeps) {}
@@ -57,6 +59,9 @@ export class Words {
     if (!from) store.putSetting(LOOKED, (from = this.deps.iso()));
     const older = !store.setting(ENDS);
     if (older) store.putSetting(ENDS, this.deps.iso());
+    const stays = store.setting(STAYS);
+    this.line = stays || this.deps.iso();
+    if (!stays) store.putSetting(STAYS, this.line);
     const cuts = !store.setting(CUTS);
     if (cuts) store.putSetting(CUTS, this.deps.iso());
     const tags = !store.setting(TAGS);
@@ -65,6 +70,12 @@ export class Words {
       if (tags && c.words && hasTags(`${c.words.asked?.text} ${c.words.said?.text}`)) {
         this.tagged.set(c.id, older ? null : c.words);
         delete c.words;
+      }
+      const kept = !stays && c.words && withoutGone(c.words, this.line);
+      if (kept && kept !== c.words) {
+        c.words = kept;
+        this.changed.add(c.id);
+        this.soon();
       }
       if (cuts && c.words && !c.words.cutAt && ['idle', 'finished_unread'].includes(c.state)) {
         const last = store.lastTranscriptEvents(c.id, 20);
@@ -112,13 +123,18 @@ export class Words {
     const n = (this.came.get(chatId) ?? 0) + 1;
     this.came.set(chatId, n);
     if (this.behind.has(chatId) || n > AT_ONCE || (chat.words?.seq ?? 0) !== seq - 1) return this.catchUp(chat);
-    const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined, runsOutside(chat));
+    const next = this.heard(chat, chat.words, { item, at, seq }, item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined);
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
     const plan = planAfter(chat.plan, item, at, ranOutside(chat, seq));
     if (this.planned(chat, plan === chat.plan ? plan : this.settled(chat, plan))) this.changed.add(chatId);
     if (item.type === 'user_text') this.nameOf(chat);
     this.soon();
+  }
+
+  private heard(chat: Chat, was: ChatWords | undefined, { item, at, seq }: Pick<TranscriptEvent, 'item' | 'at' | 'seq'>, forUser?: boolean): ChatWords {
+    const w = heard(was, item, at, seq, chat.found === 'command', forUser, runsOutside(chat));
+    return at < this.line ? withoutGone(w, this.line) : w;
   }
 
   // A message between two chats: outside, the app reads it only after the line that brought it.
@@ -210,11 +226,11 @@ export class Words {
     try {
       for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) {
         if (seq !== (chat.words?.seq ?? 0) + 1) skipped((chat.words ??= { seq }));
-        chat.words = heard(chat.words, item, at, seq, chat.found === 'command', undefined, runsOutside(chat));
+        chat.words = this.heard(chat, chat.words, { item, at, seq });
       }
       const last = this.deps.store.lastSeq(chat.id);
       if (this.older.delete(chat.id)) {
-        const { ends } = this.deps.store.saidSince(chat.id, 0).reduce<ChatWords | undefined>((w, e) => heard(w, e.item, e.at, e.seq, chat.found === 'command', undefined, runsOutside(chat)), undefined) ?? {};
+        const { ends } = this.deps.store.saidSince(chat.id, 0).reduce<ChatWords | undefined>((w, e) => this.heard(chat, w, e), undefined) ?? {};
         if (ends) chat.words = { ...chat.words!, ends };
       }
       // Read once more, it has no question that the user has seen, and keeps the one that he has not.
