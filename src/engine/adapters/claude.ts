@@ -812,7 +812,7 @@ export class ClaudeChat implements ChatProcess {
       this.setState('needs_permission');
       const sent = [...this.untaken].flatMap(([uuid, text]) => (uuid === this.promptUuid ? [] : [text]));
       const unread = this.echoes ? { waits: [...this.unseen, ...sent] } : { waits: this.unseen, unsure: sent }; // without an echo it can have read them
-      this.emit({ type: 'item', item: { type: 'permission_request', requestId: m.request_id, tool: String(request.tool_name), input: request.input }, call: { ...(request.agent_id ? { byAgent: true } : {}), ...unread } });
+      this.emit({ type: 'item', item: { type: 'permission_request', requestId: m.request_id, tool: String(request.tool_name), input: request.input }, call: { ...(request.agent_id ? { byAgent: true, agentId: String(request.agent_id) } : {}), ...unread } });
       return;
     }
     // Nothing else is registered by this host (no hooks, no SDK MCP servers): say so instead of hanging.

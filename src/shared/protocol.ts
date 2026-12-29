@@ -4,7 +4,8 @@
 
 // 85: Chat.plan, Chat.pulls and Chat.watched with its switch, whose turn a question at the end is of (ChatWords.ends, hisAt), and what
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
-export const PROTOCOL_VERSION = 85;
+// 88: the jobs of agents (Project.jobs, ChatAgent.worktree and within).
+export const PROTOCOL_VERSION = 88;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -232,6 +233,31 @@ export interface Project {
   groups?: TaskGroup[]; // in the order they were made
   places?: Record<string, Place>; // by area: a task's id, lone:<project id> (Shared chats) or term:<project id> (In your terminals); on the painted map a chat outside a task has its own: chat:<its id>
   inGroup?: Record<string, Id>; // the groups of chats outside a task, by chat:<its id>. A chat in a task is in the group of that (Task.groupId)
+  // What agents of its Claude chats do side by side, each in a git worktree and on a branch of its own, the oldest first. Only a view:
+  // the app controls none of it. Not kept on disk. Missing: none. In doubt an agent is no job, and only an agent of its chat.
+  jobs?: AgentJob[];
+}
+
+// One branch is one job: a later round on it, a second agent on it, a reviewer in its worktree and all agents that these started belong
+// to it. Never the branch of a task of the app.
+export interface AgentJob {
+  branch: string; // what tells it apart in its project
+  name: string; // the title of its pull request, else what its first agent was started for
+  leadId: Id; // the chat that started its first agent
+  agents: { chatId: Id; id: Id }[]; // in Chat.agents of these chats, in the order they started
+  state: AgentJobState;
+  pull: JobPull | null; // of the branch: the open one, else the one that was merged with this work, as far as the app knows
+}
+
+// asks: one of its agents waits for the user's yes. (Of a chat outside the app nobody says which agent asks: then it is 'working'.)
+// working: one of them is at work. The others hold once none is. merged. failed, stopped: that is how the last one with a worktree
+// ended, whatever was pushed before. pull_open. pushed: a remote has the branch as it is here. finished: it ended with its report, and
+// no more is known. no_report: it ended without one.
+export type AgentJobState = 'asks' | 'working' | 'merged' | 'failed' | 'stopped' | 'pull_open' | 'pushed' | 'finished' | 'no_report';
+
+export interface JobPull extends ChatPull {
+  title: string | null; // null: GitHub was not asked, or did not answer
+  state: 'open' | 'merged' | null; // null: the same
 }
 
 // Where something stands on a project's map: its top left corner. In rem, so that it holds at every size of the text.
@@ -1188,6 +1214,15 @@ export interface ChatAgent {
   model?: string; // the CLI's id of it. Missing: the CLI does not say
   result?: string; // what came out, in one line, once it ended
   run?: AgentRun; // the workflow that started it
+  worktree?: AgentWorktree; // its own, which its CLI made for it. Missing: it has none, or the CLI does not say
+  within?: string; // it has none, and works in this one, of another agent of its chat, and in no second one
+}
+
+export interface AgentWorktree {
+  path: string;
+  branch: string | null; // that it was made with. The one that it is on now stands with the job (AgentJob)
+  depth: number; // 1: the chat itself started the agent
+  changed?: true; // an agent changed a file there, or committed or pushed from there
 }
 
 // What went wrong in a chat or in one of its agents, as its own events say it (watch.ts): facts only, and no model was asked. It goes
@@ -1322,9 +1357,9 @@ export type TranscriptItem =
   // refused: the session file says that the user refused it in the CLI
   // exitCode: a command ran and ended with this, which is not 0. Missing: it went well, never ran, or the CLI did not say
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true; exitCode?: number }
-  // agentId, kind, model, run: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
+  // agentId, kind, model, run, worktree: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
   // somebody ended it. An agent that ended can start again.
-  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; text?: string; stopped?: true }
+  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; worktree?: AgentWorktree; text?: string; stopped?: true }
   // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 58.
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }
   | { type: 'permission_about'; requestId: string; about: RequestAbout } // in place of the one the open request came with: git has answered
