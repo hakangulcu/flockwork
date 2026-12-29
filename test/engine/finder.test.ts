@@ -517,8 +517,9 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   a.does(runs('a-1', 'npm run lint'), gave('a-1', 'ok'), calls('c-b', 'Agent', { description: 'x' }), launched('c-b'));
   const b = agentOf('s-1', dir, 'b', { toolUseId: 'c-b', parentAgentId: 'a', spawnDepth: 2 });
   b.does(calls('b-1', 'Read', { file_path: 'src/auth.ts' }));
-  agentOf('s-1', dir, 'bad', { toolUseId: 'c-bad', finished: true });
-  chat(over('bad', 'failed', 'no network'), answered('u3', 'They work on it.'), { type: 'system', uuid: 'u4', subtype: 'turn_duration', durationMs: 5 });
+  // An API error ended it: its file never says that it finished, and why stands in the summary alone.
+  agentOf('s-1', dir, 'bad', { toolUseId: 'c-bad' }).does({ type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error: 529' }] } });
+  chat({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>bad</task-id>\n<status>failed</status>\n<summary>Agent "bad" failed: no network</summary>\n</task-notification>' }, answered('u3', 'They work on it.'), { type: 'system', uuid: 'u4', subtype: 'turn_duration', durationMs: 5 });
   await openLong('s-1', dir);
   await start();
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');

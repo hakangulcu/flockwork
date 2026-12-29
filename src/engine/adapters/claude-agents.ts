@@ -110,6 +110,15 @@ export class ClaudeAgents {
     this.report(id, (callId) => ({ type: 'subagent', callId, status: 'done', description: '', ...(text ? { text } : {}) }));
   }
 
+  // An error ended its turn. Is it one of the chat's agents?
+  broke(id: string, why: string): boolean {
+    const a = this.agents.get(id);
+    if (!a?.working) return !!a;
+    a.working = false;
+    this.report(id, (callId) => ({ type: 'subagent', callId, status: 'failed', description: '', ...(why ? { text: why } : {}) }));
+    return true;
+  }
+
   // An item of an agent, under the call that started it.
   report(id: string, item: (callId: string) => TranscriptItem): void {
     const a = this.agents.get(id);

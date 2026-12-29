@@ -548,7 +548,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
               <code>{c.text}</code> · {name(c.by)}
             </>
           }
-          warn={[c.after && `${c.after}.`, c.covered && 'A later run of it passed.'].filter(Boolean).join(' ')}
+          warn={[c.after && `${c.after}.`, c.covered && `A later “${c.covered}” passed.`].filter(Boolean).join(' ')}
         >
           {c.words}
         </Proof>
