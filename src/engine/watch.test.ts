@@ -270,6 +270,10 @@ it('says that an agent ended without a report when who started it goes on for te
   expect(c.list()).toHaveLength(1);
   c.starts('Review the cart again');
   expect(c.list()).toEqual([]);
+  // One whose end says why failed: that is no missing report.
+  c.agent(c.starts('Count the shelves'), 'failed', { text: 'API Error: 529 Overloaded' });
+  c.later(11 * MIN);
+  expect(c.list()).toEqual([]);
   // Those that end together are one line, which he knows as one.
   for (const callId of ['one', 'two', 'three'].map((x) => c.starts(x))) c.agent(callId, 'failed');
   c.later(11 * MIN);

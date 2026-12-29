@@ -144,6 +144,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly spent = new Map<string, { input: number; cached: number; output: number }>(); // by reply: each of its blocks repeats it
   private lastWords = ''; // the last text of this prompt in the transcript
   private lastText = ''; // the same, as it was written
+  private ownError = false; // its session file says that an API error ended this turn itself
   private dropped: string | null = null; // what a Stop ended with, after which the CLI seemed to go on
   private said = ''; // a last text that went out before the transcript had it
   private partial = { id: '', text: '' };
@@ -626,6 +627,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.planned = 'cut';
     this.escaped = this.outlivesEsc = false;
     this.idleSeen = 0;
+    this.ownError = false;
     this.lastWords = this.lastText = '';
     this.dropped = null;
     this.setState('working');
@@ -697,8 +699,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         });
         return true;
       case 'SubagentStop':
-        this.closeRequests((r) => r.agent === String(body.agent_id));
-        this.haveEnded((b) => agentOf(b) === agentOf(body));
+        this.agentOver(body);
         return this.agents.stopped(body);
       case 'Stop':
         this.haveEnded((b) => !b.agent_id); // here, not in cliDone: a tool of the next turn may be let go before that
@@ -710,12 +711,30 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         if (Array.isArray(body.background_tasks)) this.planned = Array.isArray(body.session_crons) ? body.session_crons.length : 'unsaid';
         return;
       case 'StopFailure': {
+        const error = String(body.last_assistant_message || body.error || 'The turn ended with an error.');
+        if (!main) {
+          this.agentOver(body);
+          return void this.agents.broke(String(body.agent_id), error);
+        }
         this.haveEnded((b) => !b.agent_id);
         this.agents.promptEnded(null);
-        const error = String(body.last_assistant_message || body.error || 'The turn ended with an error.');
         return this.ends('', error, body.error === 'rate_limit' && !isClaudeThrottle(error));
       }
     }
+  }
+
+  // Nothing of it waits any more.
+  private agentOver(body: Json): void {
+    this.closeRequests((r) => r.agent === String(body.agent_id));
+    this.haveEnded((b) => agentOf(b) === agentOf(body));
+  }
+
+  // The session file says that an error ended an agent. A StopFailure that named nobody was of that one, unless the file has an error
+  // of the chat itself: then the chat goes on. Should it rest all the same, its turn ends by itself (endsAfterAll).
+  private agentBroke(id: string, why: string): void {
+    if (!this.agents.broke(id, why) || !this.ending?.failed || this.ownError || !/\bAPI error\b/i.test(why)) return;
+    this.dropped = '';
+    this.ending.drop();
   }
 
   // A tool goes on as it would, also to a question, or it is refused. The CLI starts agents in the background otherwise.
@@ -1063,6 +1082,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.skipCopied(m)) return;
     const over = m.type === 'queue-operation' && m.operation === 'enqueue' && notified(m.content);
     if (over) this.emit({ type: 'command_over', task: over.id });
+    if (over && over.status === 'failed') this.agentBroke(over.id, over.text);
     this.turnLines.got(m);
     if (m.type === 'assistant') return this.onAssistant(m.message ?? {});
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });
@@ -1125,7 +1145,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   }
 
   private onAssistant(message: Json): void {
-    if (message.model === '<synthetic>') return; // an error or a limit: StopFailure says it
+    if (message.model === '<synthetic>') return void (this.ownError = true); // an error or a limit: StopFailure says it
     if (this.busy) this.tookUp();
     const u = message.usage;
     if (u) {

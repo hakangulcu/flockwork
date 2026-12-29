@@ -318,7 +318,7 @@ export interface CheckRow {
   by: Id | 'user';
   at: string;
   after?: string; // "3 files changed after it"
-  covered?: true;
+  covered?: string; // what passed later in its place
   test: boolean; // tests are in it
   unsettled?: true; // it failed, and nobody can say whether it still does
   name: string; // what it was run for, when that was not everything

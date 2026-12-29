@@ -1671,7 +1671,7 @@ export interface TrailSummary {
     end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
     failedBefore?: true; // it is unknown now, and failed before
     notAgain?: true; // it failed, and later only a script of its kind passed there ("npm test"): nobody knows whether that ran it
-    covered?: true; // the same kind of check passed later for all of its folder, so this run says nothing any more
+    covered?: string; // the command that passed later there, for all of its folder: this run says nothing any more
     after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
     step: string;
   }[];

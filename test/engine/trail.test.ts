@@ -688,7 +688,7 @@ it('shows every order in a task, whoever got it, or those of one chat, and sums 
     ['test', '', 'Coder', 'passed', { files: 1, commands: 0 }, 'vitest run 2>&1 | tail -5'],
     ['test', 'login', 'Coder', 'failed', { files: 1, commands: 0 }, 'vitest run login'],
   ]);
-  expect([s.checks[3]!.covered, s.counts, s.changed]).toEqual([true, { open: 2, maybe: 2, settled: 0 }, { files: 1, added: 4, removed: 2 }]);
+  expect([s.checks[3]!.covered, s.counts, s.changed]).toEqual(['npx vitest run', { open: 2, maybe: 2, settled: 0 }, { files: 1, added: 4, removed: 2 }]);
   expect(s.files).toMatchObject([{ path: '/tmp/notes.md', away: true }, { path: '/r/a.ts', added: 4, removed: 2 }]);
   expect(s.problems.map((p) => [p.settled ? 'settled' : (p.maybe ?? 'open'), p.text, p.why])).toEqual([
     ['open', 'npm run build', 'no space'],
@@ -768,7 +768,7 @@ it.each<[string, TranscriptItem[], number, string]>([
   ['files that changed after the tests', [...bash('npm test'), ...edit('/r/a.ts'), ...edit('/r/b.ts')], 0, 'test passed +2'],
   ['what changed counts from the last run of all', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npm run test'), ...edit('/r/b.ts')], 0, 'test passed +1'],
   ['a runner is not the script that may run more: of two the one that proves less speaks', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npx vitest run')], 0, 'test passed +1'],
-  ['but the whole script speaks for a runner that passed before', [...bash('node --test'), ...edit('/r/a.ts'), ...bash('git commit -am x', ''), ...bash('npm test')], 0, 'test passed'],
+  ['but the whole script speaks for a runner that passed before, or whose result nobody knew', [...bash('node --test'), ...bash('npx jest | head', '?'), ...edit('/r/a.ts'), ...bash('git commit -am x', ''), ...bash('npm test')], 0, 'test passed'],
   ['nor does it settle a failure of the script, nor one script that of another, nor a linter that of a formatter', [
     ...bash('npm run typecheck', 'a.ts(1,2): error TS2322: no', false), ...bash('npx tsc --noEmit', ''), ...bash('make test', FAILS, false), ...bash('npm test'), ...bash('npm run build', 'error', false), ...bash('npx vite build', ''), ...bash('npx biome check .', 'error', false), ...bash('npx biome lint .', ''),
   ], 4, 'test failed, types failed, lint failed, build failed'],
