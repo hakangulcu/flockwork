@@ -30,6 +30,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   ['a question', { state: 'asked_you' }, [1, 0, 0]],
   ['behind another chat that asks whether the project is trusted', { state: 'working', asksTrust: { since: '2026-12-22T14:00:00Z', first: false } }, [0, 0, 0]],
   ['crashed', { state: 'crashed' }, [1, 0, 0]],
+  ['answers a short question of another chat', { state: 'working', found: 'command', parentId: 'lead' }, [0, 0, 0]],
   ['no sign for long', { state: 'working', quietSince: '2026-12-22T14:00:00Z' }, [0, 0, 0]],
   ['used up, and nobody knows until when', { state: 'account_limit' }, [0, 0, 0]],
   ['used up, and it asks', { state: 'account_limit', needs: [{ id: 'n', what: 'Turn on the VPN', at: '2026-12-22T14:00:00Z', mergeOf: null }] }, [1, 0, 0]],

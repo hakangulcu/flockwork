@@ -135,6 +135,10 @@ describe('a piece', () => {
     expect(kids(l, 'lead')).toEqual([['Lead', 'At work'], ['Chat r4', '11:55'], ['2 agents at work', ''], ['3 questions to Gemini: 1 at work, 2 answered', '']]);
     expect(kids(l, 'rests')).toEqual([['2 questions to Gemini, all answered', '']]);
     expect(l.groups[0]!.pieces.map((p) => p.key)).toEqual(['lead', 'rests']); // no question has a row of its own
+    // They are no chats, as on the map. One that asks him is, until he answered it.
+    const asks = listOf(modelOf([chat('lead', 9, works), chat('helper', 9, { parentId: 'lead' }), run('r1', 'lead', works), run('r2', 'lead'), run('r3', 'lead', { state: 'needs_permission' })]));
+    expect(kids(asks, 'lead').map(([name]) => name)).toEqual(['Lead', 'Chat helper', 'Chat r3', '2 questions to Gemini: 1 at work, 1 answered']);
+    expect(asks.groups[0]!.pieces[0]!.title()).toContain('2 chats in this piece of work, 1 at work');
   });
 
   it('says in its sign that something in it is open', () => {

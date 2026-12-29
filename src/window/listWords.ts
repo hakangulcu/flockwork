@@ -3,7 +3,7 @@ import { asksHim, startsNow } from '../shared/map-data';
 import type { Chat } from '../shared/protocol';
 import { SILENT, silentFor, usedUp } from '../shared/says';
 import { usedUpUntil } from './accountWords';
-import { isCalm, isSilent, waitsForHim } from './counts';
+import { isCalm, isShort, isSilent, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
 import { clock, CUT_OFF, isWorking, SIGNS, type Model, type Shape, type Sign } from './model';
 import { chatsText, signTogether } from './taskFold';
@@ -78,6 +78,7 @@ export function taskWords(model: Model, chats: readonly Chat[], offers = 0): Pic
 }
 
 export function chatsAtWork(model: Model, chats: readonly Chat[], where: string): string {
-  const n = chats.filter((c) => model.atWork(c) && !isSilent(c)).length;
-  return `${chatsText(chats.length)} ${where}${n ? `, ${n} at work` : ''}`;
+  const own = chats.filter((c) => !isShort(c));
+  const n = own.filter((c) => model.atWork(c) && !isSilent(c)).length;
+  return `${chatsText(own.length)} ${where}${n ? `, ${n} at work` : ''}`;
 }

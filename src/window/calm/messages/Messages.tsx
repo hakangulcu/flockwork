@@ -11,7 +11,7 @@ import { gist, senderOf, together, type Exchange } from '../../exchanges';
 import { listWords } from '../../listWords';
 import { firstSentence } from '../../markdown';
 import { ago, clock, type Model } from '../../model';
-import { PROVIDERS } from '../../ruleDraft';
+import { NAMES } from '../../map/next/wings/questions';
 import { vendorOf } from '../../side/parts';
 import type { Limits } from '../../state/sizes';
 import { Sign, whenOf } from '../parts';
@@ -270,7 +270,7 @@ function Group({ model, group, view, open, onOpen, onPick }: { model: Model; gro
             to={
               <b className="mg-whom">
                 <Sign vendor={vendor} size={11} />
-                          {PROVIDERS.find((p) => p.id === vendor)!.name}
+                          {NAMES[vendor!]}
               </b>
             }
           />

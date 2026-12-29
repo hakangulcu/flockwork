@@ -6,12 +6,12 @@ import type { Chat, Id, IsoTime, Provider, Task } from '../../../shared/protocol
 import { endedAsking, isNew, nameOf, presentAgents } from '../../../shared/says';
 import { holds } from '../../../shared/text';
 import { pairOf, pairThing } from '../../both/words';
-import { isSilent, waitsForHim } from '../../counts';
+import { isShort, isSilent, waitsForHim } from '../../counts';
 import { openAt } from '../../home';
 import { chatsAtWork, listWords as wordsOf, taskWords, type ListWords } from '../../listWords';
 import { clock, type Model } from '../../model';
 import { dayOf } from '../../projects/columns';
-import { PROVIDERS } from '../../ruleDraft';
+import { NAMES } from '../../map/next/wings/questions';
 import type { Thing } from '../../side/thing';
 import { agentsText } from '../../taskFold';
 import { haltedAt, waitsSince } from '../../waitsSince';
@@ -184,7 +184,7 @@ const chatKid = (model: Model, c: Chat, name: string): Kid => ({
 function kidsOf(model: Model, { tasks, chats, lead }: Together, opens: Thing): Kid[] {
   if (!lead) return [];
   const asked = new Map<Provider | null, Chat[]>();
-  for (const c of chats) if (c.found === 'command' && c !== lead) asked.set(vendorOf(model, c), [...(asked.get(vendorOf(model, c)) ?? []), c]);
+  for (const c of chats) if (isShort(c) && !asksHim(c) && c !== lead) asked.set(vendorOf(model, c), [...(asked.get(vendorOf(model, c)) ?? []), c]);
   const groups = [...asked].filter(([, l]) => l.length >= FEW);
   const grouped = new Set(groups.flatMap(([, l]) => l));
   const own = chats.filter((c) => !grouped.has(c));
@@ -204,7 +204,7 @@ function kidsOf(model: Model, { tasks, chats, lead }: Together, opens: Thing): K
       const failed = l.filter((c) => c.state === 'crashed').length;
       const answered = l.filter((c) => !atWork(c) && c.state !== 'crashed' && (c.words?.answeredAt || c.lastTurnAt)).length;
       const how = answered === l.length ? ', all answered' : [now && `${now} at work`, answered && `${answered} answered`, failed && `${failed} failed`].filter(Boolean).join(', ').replace(/^(?=.)/, ': ');
-      const name = `${l.length} questions to ${PROVIDERS.find((p) => p.id === vendor)?.name ?? 'another model'}${how}`;
+      const name = `${l.length} questions to ${vendor ? NAMES[vendor] : 'another model'}${how}`;
       return { key: `q:${lead.id}:${vendor}`, kind: 'asked', name, vendor, ids: l.map((c) => c.id), chatId: lead.id, title: () => name };
     }),
   ];
@@ -250,7 +250,7 @@ function pieceOf(model: Model, all: Together): Piece {
   const { key, tasks, chats, lead } = all;
   const [task] = tasks;
   const lost = key.startsWith('asked:');
-  const name = task?.name ?? (lost && chats.length >= FEW ? `${chats.length} questions to ${PROVIDERS.find((p) => p.id === vendorOf(model, lead!))?.name ?? 'another model'}` : nameOf(lead!));
+  const name = task?.name ?? (lost && chats.length >= FEW ? `${chats.length} questions to ${vendorOf(model, lead!) ? NAMES[vendorOf(model, lead!)!] : 'another model'}` : nameOf(lead!));
   const pair = pairOf(model, task);
   const base = { key, name, taskId: task?.id ?? null, tasks: tasks.map((t) => t.id), chats: chats.map((c) => c.id) };
   if (task?.status === 'suggested' && !chats.length)
@@ -278,7 +278,7 @@ function pieceOf(model: Model, all: Together): Piece {
     found && `${found} ${found === 1 ? 'thing' : 'things'} you may not have heard`,
     task?.merged && `Its work is in ${task.baseBranch}`,
     done && 'Its chats can still be read',
-    chats.length > 1 && chatsAtWork(model, chats, 'in this piece of work'),
+    chats.filter((c) => !isShort(c)).length > 1 && chatsAtWork(model, chats, 'in this piece of work'),
     lead && placeOf(model, lead),
   ];
   return { ...base, is, says: ring, end: at.end, strong: at.rank < RANK.still || at.rank === RANK.new, still: w.still, title: () => tip().filter(Boolean).join('\n'), opens, kids, rank: at.rank, last: at.last };

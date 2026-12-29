@@ -7,7 +7,6 @@ import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
-import { droppedOnNames } from '../wings/names';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { talkRoom, wantHim } from '../wings/world';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
@@ -121,6 +120,7 @@ export function frames(m: Model): void {
 export function lift(m: Model, id: string): Held | null {
   const c = m.byId.get(id);
   const g = m.bunches.find((x) => BUNCH + x.id === id && !isPair(x.id));
+  if (c?.is === 'chat' && c.asked) return null; // no chat: it goes with the one that asked
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
   const own = c?.is === 'chat' ? groundOf(m, id) : null;
   return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, rest: false, own } : null;
@@ -172,7 +172,6 @@ function cornerOf(m: Model, c: Chat, { x, y }: Spot = { x: c.X, y: c.Y }): Recor
 }
 // What he held, where he let it go. Only that is kept, and the cards of its group; the others give way by themselves.
 export function dropped(m: Model, held: Held): Arrange | null {
-  if (m.byName) return droppedOnNames(m, held);
   const { id, into } = held;
   const c = m.byId.get(id);
   const g = m.bunches.find((b) => BUNCH + b.id === id);

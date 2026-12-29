@@ -22,7 +22,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, endOf, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, endOf, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, toPiece, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
@@ -31,6 +31,8 @@ import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model, type To
 import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
+import { PIECE, afarReader, isAfar } from './pieces';
+import { toggle } from './questions';
 import { recountRows } from './rows';
 import { font, forget } from './text';
 import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
@@ -119,6 +121,8 @@ function idOf(t: Thing | null): string | null {
 function thingOf(m: Model, id: string): Thing | null {
   const o = m.byId.get(id);
   const t = m.talks.get(id);
+  if (m.within.has(id)) return { kind: 'chat', id }; // one short question in the list
+  if (o?.is === 'chat' && o.asked) return null; // these are no chat
   if (o) return o.is === 'chat' ? { kind: 'chat', id } : { kind: 'agent', chatId: o.chat.id, agentId: id };
   if (t) return { kind: 'talk', a: t.a.id, b: t.b.id };
   const far = m.far.find((f) => farKey(f) === id);
@@ -164,6 +168,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
   const [end, setEnd] = useState<-1 | 0 | 1>(0); // of the zoom
+  const [away, setAway] = useState(false); // from so far that the pieces of work stand there, and not the chats (pieces.ts)
+  const size = useRef<HTMLButtonElement>(null); // written in each frame of a zoom: nothing else of the page changes for it
   const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
   const [edges, setEdges] = useState<Outside[]>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
@@ -216,11 +222,6 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     for (const [id, box] of askers.current) {
       const c = m.byId.get(id);
       if (c?.is !== 'chat') continue;
-      if (m.byName) {
-        close(box, id, true);
-        box.style.visibility = 'hidden'; // nothing is answered there, and its height is that of the size of reading
-        continue;
-      }
       const s = m.Z * m.k;
       const [high, more] = highOf(m, box);
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
@@ -248,21 +249,27 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     setFree(isLoose(m));
     setNames(canName(m));
     setEnd(endOf(m));
+    setAway(isAfar(m));
+    const per = `${Math.round(m.k * 100)} %`;
+    if (size.current && size.current.textContent !== per) {
+      size.current.textContent = per;
+      size.current.setAttribute('aria-label', `Size ${per}. Show 100 %`);
+    }
     root.current?.toggleAttribute('data-cut', isCut(m));
     setFolds(m.chats.flatMap((c) => (c.folded ? [c.id] : [])).join());
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
     const out = outside(m);
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     const rests = !goes && !m.moving && m.still >= 11;
-    const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
+    const comes = awaited.current && !isAfar(m) && m.hits.some(([id]) => id === awaited.current);
     if (!rests) wake();
     else r.last = 0;
     if (!rests && !comes) return;
     if (comes) awaited.current = null;
     // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
     const at = new Map<string, [number, number, number, number]>();
-    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id)) at.set(id, [x, y, w, h]);
-    const next = readerOf(m).flatMap(({ id, name }): Reached[] => {
+    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id) || id.startsWith(PIECE)) at.set(id, [x, y, w, h]); // a piece at its words, which come last
+    const next = (isAfar(m) ? afarReader(m) : readerOf(m)).flatMap(({ id, name }): Reached[] => {
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
@@ -276,7 +283,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const drawAtOnce = () => {
     const [m, r] = [model.current!, run.current];
     if (!m.VW || behind.current || (r.drawn && !(m.auto && opens(m)))) return;
-    const boxes = [...askers.current].flatMap(([id, box]) => m.chats.filter((c) => c.id === id && !m.byName).map((c) => [c, box] as const));
+    const boxes = [...askers.current].flatMap(([id, box]) => m.chats.filter((c) => c.id === id).map((c) => [c, box] as const));
     const measured = () => boxes.map(([c, box]) => !isOther(c, box) && hasButtons(m, c, ...highOf(m, box), !r.drawn));
     for (let i = 0; i < 4 && measured().includes(true); i++);
     if (boxes.some(([c, box]) => isOther(c, box)) && r.tries++ < 4) return drawAgain();
@@ -438,6 +445,18 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
     if (far) return call.current.onBeyond?.(far.id);
     const m = model.current!;
+    if (id.startsWith(PIECE)) {
+      const c = toPiece(m, id);
+      const had = document.activeElement;
+      if (c && had instanceof HTMLElement && had.dataset.reach === id) {
+        had.blur(); // the keyboard goes on from the chat in the middle
+        awaited.current = c.id;
+        ask({ id: c.id });
+      }
+      return wake();
+    }
+    const some = m.byId.get(id.replace(/:all$/, ''));
+    if (some?.is === 'chat' && some.asked) return (toggle(m, id), wake());
     const g = m.bunches.find((b) => BUNCH + b.id === id);
     if (g) {
       const at = root.current!.getBoundingClientRect();
@@ -446,7 +465,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     const t = thingOf(m, id);
     if (t) call.current.onOpen(t);
-  }, []);
+  }, [wake]);
   const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
     if (id.startsWith(BUNCH)) return call.current.onGroup?.(id.slice(BUNCH.length), { x, y }, from);
     const t = thingOf(model.current!, id.replace(TOLD, '')); // these lines have the menu of their card
@@ -476,20 +495,21 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const stands = (opened?.kind === 'task' && !sel && app.tasks.find((t) => t.id === opened.id)?.suggestedBy) || null;
   useLayoutEffect(() => {
     const m = model.current!;
-    [m.sel, m.stands] = [sel, stands];
+    const at = sel && (m.within.get(sel) ?? sel); // of one short question: the card of all of them
+    [m.sel, m.stands] = [at, stands];
     // Who was pressed unfolds; the one before folds up.
-    const o1 = sel ? m.byId.get(sel) : undefined;
+    const o1 = at ? m.byId.get(at) : undefined;
     const chat = o1?.is === 'agent' ? o1.chat : o1;
     if (chat?.is === 'chat' && chat.agents.length && m.unfolded !== chat.id) {
       m.unfolded = chat.id;
       m.seen = null;
       if (m.alive) recountRows(m); // before it unfolds: who stands in its list never shows beside it
     }
-    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, sel);
+    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, at);
     const asks = opened?.kind === 'heard';
     if (asks || !sideWidth) m.room = sideWidth; // out of sight it leaves all of the window to them
-    if (sel && sideWidth) show(m, sel, sideWidth);
-    else if (!sel && !(asks && !m.heard)) unreveal(m); // until there is an answer the map stays as it is
+    if (at && sideWidth) show(m, at, sideWidth);
+    else if (!at && !(asks && !m.heard)) unreveal(m); // until there is an answer the map stays as it is
     if (sideWidth && !asks) m.fills = true;
     wake();
   }, [sel, stands, sideWidth, opened?.kind === 'heard', wake]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -508,8 +528,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const el = canvas.current!;
     const m = model.current!;
     // x, y: where the pointer is, on the page. gx, gy: what it took hold of, on the map. holds: he took something, and not the map.
-    // over: it began on the buttons of a card. band: on the ground where the map ends.
-    let drag: { x: number; y: number; far: boolean; id: string | null; gx: number; gy: number; holds: boolean; over: boolean; band?: true } | null = null;
+    // over: it began on the buttons of a card. band: on the ground where the map ends. map: with the space bar or the middle button, so it is
+    // the map that he takes, whatever is there.
+    let space = false;
+    let drag: { x: number; y: number; far: boolean; id: string | null; gx: number; gy: number; holds: boolean; over: boolean; band?: true; map?: true } | null = null;
     // Nothing he does to the page while he holds something may lose it: Escape puts it back, and so does whatever ends the drag.
     const letGo = () => {
       drag = null;
@@ -533,9 +555,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       carry(m, m.held, { x: x - drag.gx, y: y - drag.gy }, { x, y });
     };
     // whole: the card, also where its count of those that finished, or what nobody told him, is pressed for itself.
-    const pick = (e: MouseEvent, whole = false): string | null => {
+    // cards: not the piece of work that it belongs to from afar.
+    const pick = (e: MouseEvent, whole = false, cards = false): string | null => {
       const [x, y] = ground(e);
-      return m.hits.findLast(([id, hx, hy, w, h]) => !(whole && (id.startsWith('done:') || id.startsWith(TOLD))) && x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
+      return m.hits.findLast(([id, hx, hy, w, h]) => !(cards && id.startsWith(PIECE)) && !(whole && (id.startsWith('done:') || id.startsWith(TOLD))) && x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
     };
     // Near the edge of the window the map goes along, for as long as he holds it there.
     run.current.along = () => {
@@ -561,7 +584,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     on('wheel', wheel);
     const press = (e: PointerEvent, over: boolean) => {
       const [gx, gy] = ground(e);
-      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e, true), gx, gy, holds: false, over };
+      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e, true), gx, gy, holds: false, over, ...((space || e.button === 1) && { map: true }) };
+      if (drag.map) el.style.cursor = 'grabbing';
     };
     // The second press of a double click on a button of a card can come on the map, as the card gets smaller at once: it was not meant for it.
     let onButton: PressAt | null = null;
@@ -572,22 +596,22 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (button) onButton = { x: e.clientX, y: e.clientY, at: e.timeStamp, on: button, stray: false };
     }, { capture: true, signal: off.signal });
     on('pointerdown', (e) => {
-      if (e.button || e.ctrlKey || isSecond(e)) return; // ctrlKey: that is a right click
+      if (e.button > 1 || e.ctrlKey || isSecond(e)) return; // ctrlKey: that is a right click
       press(e, false);
       el.setPointerCapture(e.pointerId);
     });
     const move = (e: PointerEvent) => {
-      if (drag && !(e.buttons & 1)) letGo(); // the button went up where nobody told us
+      if (drag && !(e.buttons & (drag.map ? 5 : 1))) letGo(); // the button went up where nobody told us
       if (!drag) {
         const id = pick(e);
-        el.style.cursor = id ? 'pointer' : '';
+        el.style.cursor = space ? 'grab' : id ? 'pointer' : '';
         return point(id);
       }
       const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
       if (!drag.far && Math.abs(dx) + Math.abs(dy) <= 4) return;
       if (!drag.far) {
         el.setPointerCapture(e.pointerId);
-        if (drag.id && call.current.onDrop && !m.offline) grab(m, drag.id);
+        if (drag.id && call.current.onDrop && !m.offline && !drag.map) grab(m, drag.id);
         if (m.held) {
           m.opened = -Infinity; // what he moves something in has found its order
           m.dropped = null;
@@ -606,7 +630,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // A card that asks is full of buttons: it is taken by them too, once the pointer goes off with one. A press alone is theirs.
     const own = { signal: off.signal };
     const onCard = (e: PointerEvent) => e.target !== el && !!(e.target as HTMLElement).closest('.wings-ask') && !(e.target as HTMLElement).closest('input,textarea,.ov-whole,.ask-pop');
-    root.current!.addEventListener('pointerdown', (e) => !e.button && !e.ctrlKey && onCard(e) && press(e, true), own);
+    root.current!.addEventListener('pointerdown', (e) => e.button < 2 && !e.ctrlKey && onCard(e) && press(e, true), own);
     root.current!.addEventListener('pointermove', (e) => e.target !== el && drag?.over && move(e), own);
     root.current!.addEventListener('pointerup', (e) => e.target !== el && drag?.over && (drag = null), own);
     // Under a band nothing can be pressed: it is as the ground there. What he drags or turns goes to the map.
@@ -631,7 +655,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         }
         return letGo();
       }
-      if (!was || was.far || was.over) return;
+      if (!was || was.far || was.over || was.map) return;
       const id = was.band ? null : pick(e);
       if (call.current.onDrop && (e.shiftKey || e.metaKey) && id && m.joins.has(id)) {
         m.picked = new Set(m.picked.has(id) ? [...m.picked].filter((x) => x !== id) : [...m.picked, id]);
@@ -655,6 +679,21 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       wake();
     };
     addEventListener('keydown', key, { capture: true, signal: off.signal });
+    // The space bar is his hand on the map, but not while something that takes it has the keyboard.
+    addEventListener('keydown', (e) => {
+      if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || !el.clientWidth) return;
+      const at = e.target;
+      if (!(at instanceof HTMLElement) || (at !== document.body && !root.current!.contains(at)) || at.closest('input,textarea,select,button,a,[contenteditable],[role=button],[role=menu],.ui-menu')) return;
+      e.preventDefault();
+      if (!space && !drag) el.style.cursor = 'grab';
+      space = true;
+    }, own);
+    const noSpace = () => {
+      if (space && !drag) el.style.cursor = '';
+      space = false;
+    };
+    addEventListener('keyup', (e) => e.code === 'Space' && noSpace(), own);
+    addEventListener('blur', noSpace, own);
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
       if (isSecond(e) || document.elementFromPoint(e.clientX, e.clientY)?.closest('.wings-band')) return;
@@ -664,7 +703,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     });
     // Also over the buttons of a card, but a field keeps the menu of the Mac.
     const right = (e: MouseEvent) => {
-      const id = (e.target as HTMLElement).closest('input,textarea,.wings-top,.wings-tools,.wings-band') ? null : pick(e);
+      const id = (e.target as HTMLElement).closest('input,textarea,.wings-top,.wings-tools,.wings-band') ? null : pick(e, false, true);
       if (!id) return;
       e.preventDefault();
       menuAt(id, e.clientX, e.clientY, null);
@@ -684,6 +723,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     return {
       fit: () => act(fit),
       zoom: (by: number) => act((m) => zoomTo(m, by)),
+      full: () => act((m) => zoomTo(m, 1 / (m.aim?.[0] ?? m.k))),
       slide: (edge: Edge) => act((m) => slideTo(m, edge)),
       stay: () => act((m) => stay(m, m.VW - covered.current)),
       focus: (what: string | Thing) => {
@@ -714,7 +754,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
   const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
   const isNarrow = !!m && sideWidth > 0 && m.VW - sideWidth >= 100 && m.VW - sideWidth < 400;
-  const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No question is open"
+  const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No chat asks you"
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
@@ -752,7 +792,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             )}
             {offers && more}
             {say.failed > 0 && (
-              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
+              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed' || c.asked?.some((q) => q.is === 'failed'))], 'failed')}>
                 {say.failed} failed
               </button>
             )}
@@ -814,6 +854,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         ))}
         {moreTools}
         <span className="wings-zoom">
+          <button ref={size} className="wings-size" onClick={tools.full} title="Show 100 %" />
           <button disabled={end < 0} onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
             −
           </button>
@@ -823,7 +864,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           </button>
         </span>
         {m && names && (
-          <button className="wings-names" onClick={tools.names}>
+          <button className="wings-names" style={{ visibility: away ? 'hidden' : undefined }} onClick={tools.names}>
             {m.names ? 'Show fewer names' : 'Show more names'}
           </button>
         )}

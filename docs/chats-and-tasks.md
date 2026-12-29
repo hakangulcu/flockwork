@@ -55,7 +55,7 @@ The lines under **Limits**, **Permissions** and **Chats** in **Settings** can be
 
 ## Chats that a chat starts with a command
 
-When a chat on the map runs `agy -p` or `claude -p` in a command, also through scripts, the chat this starts shows under it by itself: in the same project and task, wherever the command runs. This holds for the chats of the app and for the ones that are only open on this Mac.
+When a chat on the map runs `agy -p` or `claude -p` in a command, also through scripts, the chat this starts shows under it by itself: in the same project and task, wherever the command runs. From two on that one chat asks the same model, they are one card on the map, with a list of the questions. This holds for the chats of the app and for the ones that are only open on this Mac.
 
 - **What was asked and answered**: each run is one ask from the chat that made it, with the last reply as its answer, on the map and in Messages. A run that failed or was killed shows as failed, with the reason if the CLI wrote one. When a subagent ran the command, the message names it.
 - **What a message is about**: Messages, the lines of the map and All projects show each question from its first sentence of its own. A slash command, the sentences that the same chat also put at the beginning of other messages, and a heading or a word like "Task:" before it are left out there; where nothing else is in it, it stands as it was written. The open message has all of it.

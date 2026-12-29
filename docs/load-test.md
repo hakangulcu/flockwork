@@ -27,7 +27,7 @@ It also stops when the disk has less than 10 GB free. However it ends, it ends e
 
 Three projects with six tasks each, on two Claude accounts and one Gemini account. Every chat does a step of 1 to 5 seconds after the other, some with 100 KB or 1 MB of output. The chats ask and tell each other all the time, also in a circle, and also chats that work, are at their limit or are stopped. At a known share of the time: many chats start at once, a CLI dies, the window is closed and opened, the user stops a chat, an account reaches its limit and its chats move, a session file gets a broken line and another one is cut, the engine is killed, a terminal is closed.
 
-The user goes from project to project meanwhile, to **All projects** and to Home. On a map he does one of three things in turn: he presses the card of the chat with most agents, so that it opens at the side and its agents unfold; he looks at all of the map with **Fit**, by names when it is large; or he opens a chat, closes it, moves and zooms the map for four seconds and presses **Fit**. On the other two pages he scrolls.
+The user goes from project to project meanwhile, to **All projects** and to Home. On a map he does one of three things in turn: he presses the card of the chat with most agents, so that it opens at the side and its agents unfold; he looks at all of the map with **Fit**, small when it is large; or he opens a chat, closes it, moves and zooms the map for four seconds and presses **Fit**. On the other two pages he scrolls.
 
 It measures the look that is on by default. The earlier look (**Settings, Look**) is not measured any more.
 

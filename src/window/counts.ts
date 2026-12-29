@@ -11,7 +11,7 @@ export interface Counts {
   asks: Chat[]; // of these, all but who only failed. Only they "wait for you", and make a number yellow
   tasks: Task[]; // the suggested ones, the oldest first: each stands still until he presses Start or Dismiss
   ended: Chat[]; // whose question to him at the end of a turn is still open, the newest first. Nothing stands still for it: it is in no number
-  chats: number; // at work, as far as the app knows: not a silent one. One that waits for him is counted there, not here
+  chats: number; // at work, as far as the app knows: not a silent one, nor one that answers a short question. One that waits for him is counted there, not here
   agents: number; // at work, whatever their chat does
   reads: boolean; // the first look at the open chats goes on: what is not found yet does not count as nobody
 }
@@ -33,6 +33,9 @@ export const mayAsk = (model: Model, c: Chat): boolean => model.offline || !!c.a
 // Of these, those whose terminal shows a question now, as far as the app knows.
 export const asksOnScreen = (c: Chat): boolean => awaitsAnswer(c) || !!c.asksTrust || !!c.screenWaits;
 
+// A command of a chat asked a model one thing (map/next/wings/questions.ts): that is a question, and no chat of his.
+export const isShort = (c: Pick<Chat, 'found' | 'parentId'>): boolean => c.found === 'command' && !!c.parentId;
+
 // project: of that one alone; else of all.
 export function countOf(model: Model, project?: Id): Counts {
   if (model.offline) return { waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }; // not known
@@ -47,7 +50,7 @@ export function countOf(model: Model, project?: Id): Counts {
       .flatMap((c) => [endedAsking(c, model.now)].flatMap((q) => (q ? [{ c, at: q.at }] : [])))
       .sort((a, b) => b.at.localeCompare(a.at) || a.c.id.localeCompare(b.c.id))
       .map((x) => x.c),
-    chats: live.filter((c) => isWorking(c) && !isSilent(c) && !waitsForHim(model, c)).length,
+    chats: live.filter((c) => !isShort(c) && isWorking(c) && !isSilent(c) && !waitsForHim(model, c)).length,
     agents: live.reduce((n, c) => n + (c.agents ?? []).filter((a) => a.state === 'working').length, 0),
     reads: !!model.app.readsOpenChats,
   };
@@ -58,7 +61,7 @@ export const needsHim = ({ waits, tasks }: Pick<Counts, 'waits' | 'tasks'>): num
 
 export const suggestedWait = (n: number): string => `${n} suggested ${n === 1 ? 'task waits' : 'tasks wait'} for you`;
 // Not "nobody waits for you": a chat at its limit does, in a way.
-export const NOBODY_WAITS = 'No question is open';
+export const NOBODY_WAITS = 'No chat asks you';
 export const endedWords = (n: number): string => `${n} ${n === 1 ? 'chat' : 'chats'} ended with a question`;
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
