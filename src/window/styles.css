@@ -52,7 +52,7 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .lr{display:grid;grid-template-columns:48px minmax(190px,320px) minmax(150px,1fr) 80px;gap:0 var(--s12);align-items:baseline;width:100%;padding:var(--s4) var(--s8);border-radius:var(--r-card);line-height:18px;white-space:nowrap}
 .lr:hover{background:var(--hover)}.lr.on{background:var(--pick)}.lr time{color:var(--second)}
 .lr .who,.xh h2{display:flex;gap:var(--s8);align-items:baseline;overflow:hidden}.verb{flex:none;color:var(--second);font-weight:400}
-.whom{display:inline-flex;gap:var(--s8);align-items:baseline;font-weight:500;overflow:hidden}.whom svg.ic{color:var(--c);align-self:center}.whom span{overflow:hidden;text-overflow:ellipsis}.whom .whom-own{flex:none;margin-left:-4px}.whom i{font-style:normal;font-weight:400;color:var(--second)}
+.whom{display:inline-flex;gap:var(--s8);align-items:baseline;font-weight:500;overflow:hidden}.whom svg.ic{color:var(--c);align-self:center}.whom span{overflow:hidden;text-overflow:ellipsis}.whom i{font-style:normal;font-weight:400;color:var(--second)}
 .gist{color:var(--text)}.gist>span{display:block}.gist .ans{color:var(--second)}.gist .ans b{font-weight:400;margin-right:var(--s8)}
 .state{font-size:var(--small);color:var(--second);text-align:right}.state.waiting{color:var(--needs)}.state.failed{color:var(--stuck)}
 .log,.log .ui-button{font-size:var(--frame)}.log :is(.where,time,.verb,.state,.note){font-size:var(--rare)}

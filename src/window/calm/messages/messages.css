@@ -1,0 +1,46 @@
+/* What the chats write to each other: the line at the foot, and the panel above it. */
+@import '../values.css';
+
+/* ---------- the line ---------- */
+/* it gives way before the limits at the right do: first the words of the message, then the names. Its head always stands */
+.status .mg-line{flex:0 9999 auto;min-width:102px;display:flex;align-items:center;gap:12px;height:28px;margin:0 -10px;padding:0 10px;overflow:hidden;border-radius:7px;color:var(--c-ink2);font:var(--c-small);text-align:left;white-space:nowrap}
+.status .mg-line:hover{background:var(--c-hover);color:var(--c-ink2)}.status .mg-line[aria-expanded=true]{background:var(--c-pick)}
+.mg-head{flex:none;display:flex;align-items:center;gap:6px;color:var(--c-ink1);font-weight:500}.mg-line[aria-expanded=true] .mg-head{color:var(--c-ink)}
+.mg svg.ic,.mg-line svg.ic{width:12px;height:12px;color:var(--c-ink3)}
+.mg-new{flex:0 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;height:20px;overflow:hidden} /* what has no room at all goes on below, where nobody sees it */
+.mg-new::before{content:'';align-self:flex-start;width:0;height:20px;margin-right:-6px} /* so the names go too where they have no room */
+.mg-new time{margin-right:4px;color:var(--c-ink3)}
+.mg-names{flex:9999 1 130px;min-width:0;max-width:max-content;display:flex;align-items:baseline;gap:6px;overflow:hidden}.mg-names>i{flex:none}
+.mg-names .mg-whom{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mg-names .mg-whom>.c-sign{top:4px}
+.mg-what{flex:1 1 40px;min-width:0;max-width:max-content;margin-left:6px;overflow:hidden;color:var(--c-ink1);text-overflow:ellipsis}
+.mg-wait{flex:none;color:var(--c-ink3)}
+.mg-whom{position:relative;color:var(--c-ink1);font-weight:500}.mg-whom:has(>.c-sign){padding-left:17px}.mg-whom>.c-sign{position:absolute;left:0;top:3px} /* no line ends between a sign and its name */
+:is(.mg,.mg-line) i{color:var(--c-ink3);font-style:normal;font-weight:400}
+
+/* ---------- the panel ---------- */
+.mg{position:relative;flex:none;display:flex;flex-direction:column;border-top:1px solid var(--c-line);background:var(--c-ground);color:var(--c-ink1);font:var(--c-words)}
+.mg header{flex:none;display:flex;align-items:center;gap:12px;height:44px;padding:0 24px;white-space:nowrap}
+.mg header strong{color:var(--c-ink);font-weight:600}.mg-where{overflow:hidden;color:var(--c-ink3);font:var(--c-small);text-overflow:ellipsis}
+.mg-pick{flex:none;display:flex;gap:2px;margin-left:12px}
+.mg-pick button{height:26px;padding:0 10px;border-radius:7px;color:var(--c-ink2);font:var(--c-small);font-weight:500}.mg-pick button:hover{background:var(--c-hover)}.mg-pick button[aria-pressed=true]{background:var(--c-pick);color:var(--c-ink)}
+.mg-rows{flex:1;overflow:auto;padding:0 14px 12px}.mg-none{padding:5px 10px;color:var(--c-ink3)}
+.mg-row{display:grid;grid-template-columns:72px 480px minmax(0,1.1fr) minmax(0,1fr) 96px;gap:0 16px;align-items:baseline;width:100%;padding:5px 10px;border-radius:8px;text-align:left}.mg-row:hover{background:var(--c-hover)}
+.mg-row>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mg-row>.mg-from{white-space:normal;overflow-wrap:anywhere} /* a name is never cut: it goes on below */
+.mg-row time,.mg-state{color:var(--c-ink3);font:var(--c-small);font-variant-numeric:tabular-nums}
+.mg-state{text-align:right}.mg-row:is([data-is=waiting],[aria-expanded]) .mg-state{color:var(--c-ink1)}
+.mg-ask{color:var(--c-ink)}.mg-ask b{font-weight:500}.mg-ask svg.ic{margin-left:4px;vertical-align:-1px}.mg-answer{color:var(--c-ink2)}
+.mg-ask em,.mg-row[data-is=failed] .mg-state{color:var(--c-failed);font-style:normal}
+.mg-rows[data-only-waits] .mg-row{grid-template-columns:72px 480px minmax(0,1fr) 0 minmax(96px,auto)}
+/* a question of a group: the line at its left goes from one to the next */
+.mg-row[data-in-group]{padding-block:0}.mg-row[data-in-group]>*{padding-block:3px}
+.mg-row[data-in-group] .mg-ask{padding-left:16px;border-left:1px solid var(--c-line);color:var(--c-ink1)}
+
+/* less room: the answer below its question, and at the foot the chat without its task */
+@media (max-width:1699px){
+  .mg-line .mg-task{display:none}
+  .mg-row,.mg-rows[data-only-waits] .mg-row{grid-template-columns:72px minmax(260px,1fr) minmax(0,2fr) minmax(96px,auto)}
+  .mg-answer{grid-area:2/3}.mg-answer:empty{display:none}.mg-state{grid-area:1/4}
+  .mg-row[data-in-group] .mg-answer{padding-left:16px;border-left:1px solid var(--c-line)}}
+@media (max-width:1399px){.mg-new time{display:none}}

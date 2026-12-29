@@ -24,7 +24,7 @@
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:"SF Mono",Menlo,Consolas,monospace;
   /* five sizes. Weights: 400, 500 for what one clicks, 600 for names and titles. */
   --rare:12px;--small:13px;--normal:14px;--title:17px;--page:24px;
-  --frame:13px; /* what stands around the work: the tabs, the list of chats, Messages, the bottom line */
+  --frame:13px; /* what stands around the work: the tabs, the list of chats, the bottom line, and Messages in the earlier look */
   /* space, in steps of 8; 4 and its odd steps for the inside of small things */
   --s4:4px;--s8:8px;--s12:12px;--s16:16px;--s20:20px;--s24:24px;--s32:32px;--s40:40px;
   /* corners: areas, cards and controls, dots and chips */
