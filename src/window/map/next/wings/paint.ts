@@ -1108,8 +1108,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       return hi < lo ? null : [lo, hi];
     };
     // Where words begin so that no line runs through them, and how much room they have there, up to the next line or the end. Where a line
-    // leaves too little room they begin behind it, but at most so many px (off) farther: else they would stand at something else.
-    const between = (x: number, y: number, end: number, off = Infinity): [x: number, room: number] => {
+    // leaves less room than they need they begin behind it, but at most so many px (off) farther: else they would stand at something else.
+    const between = (x: number, y: number, end: number, off = Infinity, need = 60): [x: number, room: number] => {
       const most = x + off;
       const all: (readonly [number, number])[] = [];
       for (const { s, at } of linesAt(y)) {
@@ -1120,7 +1120,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       }
       for (const [lo, hi] of all.sort((p, q) => p[0] - q[0])) {
         if (hi <= x - 6 || lo >= end) continue;
-        if (lo - 6 - x >= 60) return [x, Math.min(lo - 6 - x, roomAt(x, y))];
+        if (lo - 6 - x >= need) return [x, Math.min(lo - 6 - x, roomAt(x, y))];
         x = hi + 12;
         if (x > most) return [x, 0];
       }
@@ -1139,9 +1139,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [ty, colour, alpha] = [crosses ? Math.min(y, Y(c.y)) - 7 : y + 4, work ? C.ink2 : C.failed, far * c.vis * lit(c.id)];
       // Above that line they end where it turns to the first of those.
       const turns = crosses ? [...c.kids.map((o) => leadCurves(m, o)), ...c.jobs.map((t) => jobCurves(m, t))].flatMap((way) => way.filter((p) => p[7] < p[1] - 1).map((p) => X(p[0]))) : [];
-      const [x, room] = between(x0, ty, Math.min(right, ...turns), 80);
+      const few = plural(all.length, 'agent');
+      const [x, room] = between(x0, ty, Math.min(right, ...turns), 80, all.length > 1 ? widthAt(m, few, 12) : undefined);
       if (all.length === 1) lay(`of ${c.id}`, all[0]!.id, all[0]!.full, x, ty, room, colour, alpha);
-      else lay(`of ${c.id}`, null, counts, x, ty, room, colour, alpha, true) || lay(`all ${c.id}`, null, plural(all.length, 'agent'), x, ty, room, colour, alpha, true);
+      else lay(`of ${c.id}`, null, counts, x, ty, room, colour, alpha, true) || lay(`all ${c.id}`, null, few, x, ty, room, colour, alpha, true);
     }
     // The last words of a talk: beside its line where that is farthest out, or above it.
     for (const { t, way } of [...letters.lines].reverse()) {
