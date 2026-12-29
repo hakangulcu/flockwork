@@ -3,7 +3,7 @@
 // each with all that it leads, down to the next task. Nothing changes its place for it, and nothing is drawn here (paint.ts).
 import type { Id } from '../../../../shared/protocol';
 import { endedAsking, planNow, planSays } from '../../../../shared/says';
-import { endedWords, isShort } from '../../../counts';
+import { isShort } from '../../../counts';
 import { stepText } from '../../../model';
 import { startsNow } from '../../../../shared/map-data';
 import { farY } from './beyond';
@@ -13,7 +13,7 @@ import { MIN, clamp, ease, isLive, one, type Chat, type Look, type Model } from 
 import { half } from './paths';
 import { countsOf } from './questions';
 import { clean, grown, widthAt, wrapAt } from './text';
-import { askers, lasted, plural, wantHim, when } from './world';
+import { askers, failedOnes, lasted, plural, wantHim, when } from './world';
 
 export type Stands = 'asks' | 'failed' | 'works' | 'still' | 'ended' | 'over' | 'rests'; // still: silent, or its limit is used up; ended: with a question to him; over: finished or merged
 interface Bit { s: string; bad?: boolean } // bad: something failed
@@ -29,6 +29,7 @@ export interface Piece {
   /* its words */
   name: string;
   is: Stands;
+  failed: boolean; // something in it did, also when it stands otherwise
   state: string;
   goes: Bit[]; // what goes on: what it asks, why it failed, its step, or at rest how far it came
   then: string; // the next step of its plan
@@ -128,7 +129,7 @@ export function sentenceOf(m: Model, c: Chat): { s: string; is: Stands } {
 function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const H = half(m);
   const [first] = whole as [Chat];
-  const chats = whole.filter((c) => !isShort(c.now)); // short questions are counted for themselves
+  const chats = whole.filter((c) => c === first || !isShort(c.now)); // short questions are counted for themselves
   const task = m.tasks.get(taskOf(m, first) ?? '') ?? null;
   const its = (...k: Chat['t']['st']['k'][]) => chats.filter((c) => k.includes(c.t.st.k));
   const [failed, works, still, over, ended] = [its('failed'), its('works'), its('limit', 'silent'), chats.filter(isOver), chats.filter((c) => question(m, c))];
@@ -136,13 +137,15 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const is: Stands = asks[0] ? 'asks' : failed[0] ? 'failed' : isWork ? 'works' : still[0] ? 'still' : task?.merged ? 'over' : ended[0] ? 'ended' : isOver(first) ? 'over' : 'rests';
   const by = (c: Chat, s: string) => (s ? `${c !== first ? `${c.role}: ` : ''}${clean(s.slice(0, MOST_SAID))}` : '');
   const one1 = asks[0] ?? failed[0] ?? still[0] ?? first;
-  const since = first.order ? ` since ${when(m, first.order.at)}` : '';
+  const since = first.order && first.now.words?.orderBy !== 'chat' ? ` since ${when(m, first.order.at)}` : '';
   const state = is === 'asks' ? `${asks.length > 1 ? `${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : one1.t.st.text}${m.now - one1.since < MIN ? '' : `, ${lasted(m.now - one1.since)}`}`
     : is === 'works' ? `At work${since}`
     : is === 'ended' ? 'Ended with a question'
     : is === 'over' ? (task?.merged ? 'Merged' : `Finished ${when(m, Math.max(...over.map((c) => c.last)))}`)
     : one1.t.st.text;
 
+  // What the head counts as failed and nothing else here names: chats, also one that answered a short question, and agents.
+  const [broken, lost] = [whole.filter((c) => !c.asked && c.t.st.k === 'failed').length, whole.reduce((a, c) => a + failedOnes(m, c.id).length, 0)];
   const n = chats.length;
   const agents = chats.reduce((a, c) => a + c.t.n.work, 0);
   const checks = task?.pullNews?.failed?.count;
@@ -156,18 +159,21 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const does = [first, ...works.sort((a, b) => time(b.now.step?.since) - time(a.now.step?.since))].find(stepNow);
   const rests = is === 'over' || is === 'rests' || is === 'still';
   const says = is === 'asks' ? by(one1, one1.inShort || one1.asks || '') : is === 'failed' ? by(one1, whyOf(one1)) : is === 'ended' ? by(ended[0]!, question(m, ended[0]!)) : step || (is === 'works' && does ? by(does, stepNow(does)) : '');
+  const open = (is === 'ended' ? ended.slice(1) : ended).map((c) => ({ s: `Ended with a question: ${by(c, question(m, c))}` })); // its chat works on, or something else comes first
   const forChats = !!helps(m, first);
   const marks = whole.flatMap((c) => c.agents.filter((a) => a.app > 0.5 && (isLive(a) || c.open > 0.5)).map((a) => a.gx));
   return {
-    id, first, chats: whole, is, state,
+    id, first, chats: whole, is, state, failed: broken + lost > 0 || whole.some((c) => c.asked?.some((q) => q.is === 'failed')),
     x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8)),
     y0: Math.min(...whole.map((c) => c.y - c.U)), y1: Math.max(...whole.map((c) => c.y + c.D)),
     name: task?.name ?? first.name,
     goes: says ? [{ s: says }] : rests ? far : [],
     then: next ? `Then: ${next}` : '',
     who: [
+      ...(broken > Number(is === 'failed') ? [{ s: `${broken} failed`, bad: true }] : []),
+      ...(lost ? [{ s: `${plural(lost, 'agent')} failed`, bad: true }] : []),
+      ...open,
       ...(rests && !says ? [] : far),
-      ...(ended.length && is !== 'ended' ? [{ s: endedWords(ended.length) }] : []), // it works on, or something else comes first
       ...(agents ? [{ s: `${plural(agents, 'agent')} at work` }] : []),
       ...whole.filter((c) => c.asked).map((c) => ({ s: `${c.name}${c.asked!.every((q) => q.is === 'over') ? ', ' : ': '}${countsOf(c).map((x) => x.text).join(', ')}`, bad: c.asked!.some((q) => q.is === 'failed') })),
     ],
@@ -206,7 +212,7 @@ export interface Word { s: string; x: number; y: number; size: number; weight: n
 interface Columns { wide: number; two: boolean; left: number; state: number; time: number; behind: number } // wide: all of it; left: the first part; state, behind: where the state begins, and what stands behind that
 const [FIRST, LOW, LINE, BETWEEN] = [28, 14, 26, 48]; // px: the first baseline, below the last one, a row of one line, between the two parts
 const TWO = 1000; // px: from here on a row has two parts
-type Level = 0 | 1 | 2 | 3; // 1: without lines 3 and 4, and each sentence in one line; 2: one line; 3: no words
+type Level = 0 | 1 | 2 | 3; // 1: each sentence in one line, without the next step, and of who works on it only what failed; 2: one line; 3: no words
 
 // Words that are joined by a point, in so many lines at most. One that has no room at all is cut.
 function flow(m: Model, bits: readonly Bit[], x: number, y: number, room: number, size: number, most: number, high: number, ink: Word['ink']): { words: Word[]; lines: number } {
@@ -238,8 +244,10 @@ function wordsOf(m: Model, p: Piece, level: Level, c: Columns): { words: Word[];
   const goes = p.is === 'over' || p.is === 'rests' ? 'ink2' : 'ink1';
   const [newest] = p.came;
   if (one1) {
-    const room = c.wide - c.behind;
-    if (room >= 120) words.push(...flow(m, p.goes.length ? p.goes : newest ? [{ s: newest.text }] : [], c.behind, y, room, 14, 1, 22, goes).words);
+    const bad = flow(m, p.who.filter((b) => b.bad), c.behind, y, c.wide - c.behind, 14, 1, 22, goes).words;
+    words.push(...bad);
+    const x = bad.length ? Math.max(...bad.map((w) => w.x + widthAt(m, w.s, 14, w.weight))) + 16 : c.behind;
+    if (c.wide - x >= 120) words.push(...flow(m, p.goes.length ? p.goes : newest ? [{ s: newest.text }] : [], x, y, c.wide - x, 14, 1, 22, goes).words);
     return { words, high: LINE };
   }
   const [lines, right] = [level ? 1 : 2, c.two ? p.came : []];
@@ -258,7 +266,8 @@ function wordsOf(m: Model, p: Piece, level: Level, c: Columns): { words: Word[];
     if (at) words.push({ s: at, x: 0, y: low + 22, size: 13, weight: 400, ink: 'ink3' });
     add([{ s: newest.text }], 14, goes, lines, at ? widthAt(m, at, 13) + 12 : 0);
   }
-  if (!level && p.who.length) add(p.who, 13, 'ink3', 2);
+  const who = level ? p.who.filter((b) => b.bad) : p.who;
+  if (who.length) add(who, 13, 'ink3', level ? 1 : 2);
   let down = y;
   right.forEach((q, i) => {
     const x = c.left + BETWEEN;
@@ -368,7 +377,7 @@ export function rowsAt(m: Model, [k, tx, ty]: Look, step: Step = (key, v, off, o
 // More words than there is room for go in three steps (Level), each time first of those at rest, then of who is silent, at work, failed;
 // who asks him loses them last, and in each the oldest first. One row always stays.
 const RANK: readonly Stands[] = ['asks', 'failed', 'works', 'still', 'ended', 'over', 'rests'];
-const rankOf = (p: Piece): number => [0, 1, 2, 3, 3, 4, 4][RANK.indexOf(p.is)]!;
+const rankOf = (p: Piece): number => Math.min(p.failed ? 1 : 4, [0, 1, 2, 3, 3, 4, 4][RANK.indexOf(p.is)]!);
 function fitted(m: Model, all: readonly Piece[], columns: Columns, gap: number, free: number): Map<Piece, { words: Word[]; high: number }> {
   const out = new Map(all.map((p) => [p, wordsOf(m, p, 0, columns)]));
   let sum = [...out.values()].reduce((a, w) => a + w.high + gap, -gap);

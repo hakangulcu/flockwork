@@ -2681,13 +2681,13 @@ it('a piece of work is a task, or a chat that he gave an order to, with all that
 
 it('at work a piece says the step of its plan and the next one, who helps it and its short questions; that it waits is no result, and at rest no plan stands', () => {
   const words = (change?: (c: MapChat) => Partial<MapChat>) => wordsOfPieces(away(afarDay('shape', 1440, 900, change)));
-  const look = 'Fresh look at the checkout';
+  const look = 'Checkout before the sale';
   const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
   const its = words();
-  expect(its[look]!.slice(2)).toEqual(['Step 3 of 7: Collect the findings · Then: Check the five worst ones', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'The first fault is confirmed: a gift card can be used twice when two pages are open.']]);
-  expect(its['Order data']!.slice(2, 4)).toEqual(['Reading the bills of last month', `Helps ${look}`]);
+  expect(its[look]!.slice(2)).toEqual(['Step 2 of 6: Try each way to pay · Then: Pay with a bad network', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'A gift card can be used twice when two pages are open.']]);
+  expect(its['Order data']!.slice(1, 4)).toEqual(['At work', 'Reading the bills of last month', `Helps ${look}`]);
   // One from before his last order: nobody knows whether it still holds.
-  expect(words((c) => (c.plan ? { plan: { ...c.plan, at: ago(60) } } : {}))[look]![2]).toBe('Reading answers');
+  expect(words((c) => (c.plan ? { plan: { ...c.plan, at: ago(60) } } : {}))[look]![2]).toBe('Paying with a gift card');
   // A lead that waits for a chat keeps its plan.
   expect(words((c) => (c.plan ? { state: 'waiting_for_chat', agents: [], step: null } : {}))[look]![2]).toBe(its[look]![2]);
   const over = words((c) => (c.found === 'command' || c.plan ? { state: 'idle', agents: [] } : {}));
@@ -2695,12 +2695,16 @@ it('at work a piece says the step of its plan and the next one, who helps it and
   // A question to him stays open while its chat goes on: what it said since is the news, and the question stands beside it.
   const asks = (state: 'idle' | 'working') => words((c) => (c.name === 'Autumn prices' ? { state, words: { ...c.words!, ends: { id: 'e', text: 'Shall the old prices go?', at: ago(40), over: true } } } : {}))['Autumn prices']!;
   expect(asks('idle').slice(1)).toEqual(['Ended with a question', 'Shall the old prices go?', '', its['Autumn prices']![4]]);
-  expect([asks('working')[1], asks('working')[3]]).toEqual([expect.stringMatching(/^At work/), '1 chat ended with a question']);
+  expect([asks('working')[1], asks('working')[3]]).toEqual([expect.stringMatching(/^At work/), 'Ended with a question: Shall the old prices go?']);
+  // What failed stands in red on its row, whatever else goes on there.
+  const red = (which: string, change: (c: MapChat) => Partial<MapChat>) => piecesOf(away(afarDay(which, 1440, 900, change))).flatMap((p) => p.who.filter((b) => b.bad).map((b) => [p.name, b.s]));
+  expect(red('lead', (c) => (c.id === 'refunds-reviewer' ? { state: 'crashed' } : {}))).toEqual([['Refunds over two cards', '1 failed']]);
+  expect(red('shape', (c) => (c.id === 'look-q1' ? { state: 'crashed' } : c.found === 'command' ? { parentId: null, found: null } : {}))).toEqual([[look, '1 failed']]);
   // His next word to the one that helps ends that.
   expect(words((c) => (c.name === 'Order data' ? { words: { ...c.words!, userAt: new Date(NOW).toISOString() } } : {}))['Order data']![3]).toBe('');
 });
 it.each([
-  ['I am waiting for the last three answers.', ''],
+  ['I am waiting for the others.', ''],
   ['Thanks. The bill is right now.', 'The bill is right now.'],
   ['Son yanıtları bekliyorum.', ''],
   ['I passed the list on to the tester.', ''],
@@ -2729,6 +2733,9 @@ it('short questions of one chat to one model are one card and no chats in the ti
   // One alone stays the card of that chat.
   const one1 = afarDay('shape', 1440, 900, (c) => (c.found === 'command' && c.id !== 'look-q1' ? { parentId: null, found: null } : {}));
   expect([one1.chats.some((c) => c.asked), one1.byId.has('look-q1')]).toEqual([false, true]);
+  // Whose lead stands in another project: a piece of its own, with its answer.
+  const lone = wordsOfPieces(away(afarDay('shape', 1440, 900, (c) => (c.id === 'look-q4' ? { words: { ...c.words!, said: { text: 'Yes, the bill is complete.', at: c.words!.answeredAt! } } } : c.id.startsWith('look-') ? { projectId: 'elsewhere' } : {}))));
+  expect(Object.values(lone).filter(([, , , , came]) => came[0] === 'Yes, the bill is complete.').map(([n, state]) => [n, state])).toEqual([[1, `Finished ${clock(NOW - 22 * 60_000)}`]]);
   expect(questionIn('You are a reviewer. Read only the file below. May tax be rounded twice? Answer in one line.')).toBe('May tax be rounded twice?');
 });
 
@@ -2792,6 +2799,17 @@ it('what comes and goes with the size does not go to and fro while the size does
 });
 
 it('beside an open chat the pieces have their words in the part of the window that is free', () => {
+  // Also where they lie over the small map: a press there goes to the piece whose words he sees.
+  for (const k of [0.43, 0.35]) {
+    const m = afarDay('lead');
+    m.side = 480;
+    zoomTo(m, k / m.k);
+    rest(m);
+    drawn(m);
+    const { rows, over } = rowsAt(m, [m.k, m.tx, m.ty]);
+    expect(over).not.toBeNull();
+    for (const r of rows) for (let x = r.x; x < r.right; x += 20) for (const y of [r.y0 + 2, (r.y0 + r.y1) / 2, r.y1 - 2]) expect([r.p.name, pressed(m, (x - m.tx) / m.k, (y - m.ty) / m.k)]).toEqual([r.p.name, r.p.id]);
+  }
   const m = afarDay('four');
   m.side = 700;
   away(m);
@@ -2824,6 +2842,29 @@ it('from afar a press on a piece brings all of it near, or who asks him in it; a
       away(m);
     }
   }
+  // Also while the small map shows who heard a sentence.
+  const lit = afarDay('four');
+  light(lit, heardBy(lit, [lit.chats[0]!.id]));
+  for (let n = 0; n < 8; n++) (zoomTo(lit, 0.8), rest(lit), drawn(lit));
+  grab(lit, lit.chats[1]!.id);
+  expect([lit.near, lit.held]).toEqual([0, null]);
+});
+it('from afar he who points at the line of a talk reads its last words', () => {
+  let n = 0;
+  for (const m of [away(afarDay('four')), away(afarDay('lead')), away(afarDay('shape'))]) {
+    const { rows } = rowsAt(m, [m.k, m.tx, m.ty]);
+    for (const { t, way } of known(m).now!.lines) {
+      const [x, y] = middle(way[Math.floor(way.length / 2)]!);
+      if (x * m.k + m.tx > Math.min(...rows.map((r) => r.x)) || m.chats.some((c) => Math.abs(c.x - x) < half(m) && Math.abs(c.y - y) < c.h! / 2)) continue;
+      n++;
+      expect(pressed(m, x, y)).toBe(t.key);
+      m.hov = t.key;
+      expect(drawn(m).words.map((w) => w.s).join(' ')).toMatch(/ (?:to|told) .*\d+ messages?, /);
+      m.hov = null;
+      drawn(m);
+    }
+  }
+  expect(n).toBeGreaterThan(3);
 });
 
 /* ---------- as far out as he likes ---------- */

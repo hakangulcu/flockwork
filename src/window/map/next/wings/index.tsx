@@ -268,7 +268,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (comes) awaited.current = null;
     // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
     const at = new Map<string, [number, number, number, number]>();
-    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id)) at.set(id, [x, y, w, h]);
+    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id) || id.startsWith(PIECE)) at.set(id, [x, y, w, h]); // a piece at its words, which come last
     const next = (isAfar(m) ? afarReader(m) : readerOf(m)).flatMap(({ id, name }): Reached[] => {
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];

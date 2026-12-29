@@ -779,11 +779,21 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     rows.forEach(lane);
     g.restore();
   }
-  function pieces({ rows, lanes, quiet, more: rest }: Afar): void {
+  function pieces({ rows, lanes, quiet, more: rest, over: hides }: Afar): void {
     const presses = isAfar(m);
     const press = (id: string, x0: number, y0: number, x1: number, y1: number) => m.hits.push([id, (x0 - m.tx) / k, (y0 - m.ty) / k, (x1 - x0) / k, (y1 - y0) / k]);
     const cards = (p: Piece) => p.chats.forEach((c) => m.hits.push([p.id, c.x - H, c.y - c.h! / 2, 2 * H, c.h!]));
-    if (presses) quiet.forEach(cards);
+    // What lies above wins: the lanes, on them the lines of the talks (he points at one and reads it), the cards, and the words of all rows.
+    // Under the words that lie over the small map nothing can be pressed.
+    if (presses) {
+      for (const { p, lane: l } of rows) for (const q of l.slice(0, -1)) press(p.id, q.x0, q.y0, q.x1, q.y1);
+      const more = Math.max(0, 7 / k - 12); // px: a line is at least 14 wide to the pointer
+      for (const [id, x, y, w, h] of letters.hits) if (m.talks.has(id) && !lost.has(id)) m.hits.push([id, x - more, y - more, w + 2 * more, h + 2 * more]);
+      for (const p of [...quiet, ...rows.map((r) => r.p)]) cards(p);
+      const until = hides ? (hides.x0 - m.tx) / k : Infinity;
+      m.hits = m.hits.flatMap(([id, x, y, w, h]) => (x < until ? [[id, x, y, Math.min(w, until - x), h] as (typeof m.hits)[number]] : []));
+      for (const { p, lane: l } of rows) press(p.id, l.at(-1)!.x0, l.at(-1)!.y0, l.at(-1)!.x1, l.at(-1)!.y1);
+    }
     g.textAlign = 'left';
     const say = (s: string, x: number, y: number, size: number, weight: number, colour: string) => {
       g.globalAlpha = shows;
@@ -792,13 +802,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.fillText(s, px(x), px(y));
     };
     if (rest) say(rest.text, rest.x, rest.y, 13, 400, C.ink3);
-    for (const { p, lane: l, x, y, words: all } of rows) {
-      if (presses) {
-        const s = l.at(-1)!;
-        press(p.id, s.x0, s.y0, s.x1, s.y1); // first its words: there the keyboard finds it
-        for (const q of l.slice(0, -1)) press(p.id, q.x0, q.y0, q.x1, q.y1);
-        cards(p);
-      }
+    for (const { p, x, y, words: all } of rows) {
       if (!lanes && p.id === m.hov)
         for (const c of p.chats) {
           box(c.x - H, c.y - c.h! / 2, 2 * H, c.h!, one(m, 'card-r'));
