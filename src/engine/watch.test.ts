@@ -82,6 +82,15 @@ it('counts no three different commands as one, and no pass in another folder', (
   expect(c.says()).toHaveLength(1);
   c.bash('npm run lint');
   expect(c.says()).toEqual([]);
+
+  // Behind a line that failed the shell may stand where its cd went.
+  for (const cd of ['cd web', 'cd /repo/web', 'cd "$W"']) {
+    const d = chat();
+    for (let n = 0; n < 4; n++) d.bash(`${cd} && npm run lint`, false, 'boom');
+    expect([cd, d.says().length]).toEqual([cd, 1]);
+    d.bash('npm run lint');
+    expect([cd, d.says()]).toEqual([cd, []]);
+  }
 });
 
 it('counts no command that he stopped as one that failed', () => {
@@ -118,7 +127,7 @@ it('says since when a command runs, unless it is made to stay or may wait for hi
   expect(c.list()).toEqual([]);
 
   const callId = c.call('Bash', { command: 'python slow.py' });
-  c.watch.stands('c', true, { asks: true });
+  c.watch.stands('c', true, { asks: true, at: new Date(START + 61 * MIN).toISOString() });
   c.later(61 * MIN);
   expect(c.list()).toEqual([]);
   c.watch.stands('c', true, { at: new Date(START + 130 * MIN).toISOString() }); // he allowed it: it runs since then
@@ -164,6 +173,37 @@ it('says of a command without a result that it runs only while who ran it waits 
   c.back(before, true, 'x');
   c.bash('ls', true, '', by);
   c.later(61 * MIN);
+  expect(c.says()).toEqual(['A command runs since 09:00: python train.py']);
+});
+
+it('moves the time of a command only when that one waited for his answer', () => {
+  const at = (min: number) => new Date(START + min * MIN).toISOString();
+  // tells: the app has the request itself. Else, as in a terminal, it knows only that the chat asks.
+  for (const tells of [true, false]) {
+    const c = chat();
+    const [one, two] = [c.starts('Train'), c.starts('Publish')];
+    c.call('Bash', { command: 'python train.py' }, one);
+    c.later(70 * MIN);
+    expect([tells, c.says()]).toEqual([tells, ['A command runs since 09:00: python train.py']]);
+    const callId = c.call('Bash', { command: 'python publish.py' }, two);
+    if (tells) c.line({ type: 'permission_request', requestId: 'r1', tool: 'Bash', input: { command: 'python publish.py' } });
+    c.watch.stands('c', true, { asks: true, at: at(70) });
+    c.later(70 * MIN);
+    expect([tells, c.says()]).toEqual([tells, ['A command runs since 09:00: python train.py']]);
+    if (tells) c.line({ type: 'permission_closed', requestId: 'r1', allow: true });
+    c.watch.stands('c', true, { at: at(140) });
+    c.later(61 * MIN);
+    expect([tells, c.says()]).toEqual([tells, ['A command runs since 09:00: python train.py', 'A command runs since 11:20: python publish.py']]);
+    c.back(callId, true);
+  }
+  // A question is about no command, also of one that has just begun.
+  const c = chat();
+  c.call('Bash', { command: 'python train.py' }, c.starts('Train'));
+  c.line({ type: 'question', requestId: 'q1', questions: [] });
+  c.watch.stands('c', true, { asks: true, at: at(0) });
+  c.later(30 * MIN);
+  c.watch.stands('c', true, { at: at(30) });
+  c.later(31 * MIN);
   expect(c.says()).toEqual(['A command runs since 09:00: python train.py']);
 });
 

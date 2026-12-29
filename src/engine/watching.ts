@@ -1,6 +1,7 @@
 // The chats, the clock and the database for watch.ts: it gives it every event of the engine, puts what it found on the chat (Chat.watched),
 // and keeps what it knows over a restart. It asks no model, runs nothing and writes to no chat, so it needs no trust.
 import { createHash } from 'node:crypto';
+import { WAITS_FOR_USER } from '../shared/describe.js';
 import { asksUser } from '../shared/trail.js';
 import type { Chat, EngineEvent, Id, IsoTime } from '../shared/protocol.js';
 import type { Store } from './store.js';
@@ -123,7 +124,9 @@ export class Watching {
   }
 
   private stands(chat: Chat): void {
-    this.watch.stands(chat.id, works(chat), { asks: asksUser(chat), gone: isGone(chat), at: this.iso() });
+    const asks = asksUser(chat);
+    const at = asks && chat.step?.text === WAITS_FOR_USER ? chat.step.since : this.iso(); // outside, the app can see it late
+    this.watch.stands(chat.id, works(chat), { asks, gone: isGone(chat), at });
   }
 
   private forget(id: Id): void {

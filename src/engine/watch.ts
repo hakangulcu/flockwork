@@ -18,6 +18,7 @@ export const LIMITS = {
   reportMs: 10 * 60_000, // an agent ended without a report, and its starter did nothing about it for so long
   keepMs: 24 * 60 * 60_000, // what failed longer ago says nothing about now
 };
+const SOON_MS = 60_000; // a command that began so long before a question to the user was running by then
 const MANY = 200; // of anything that is kept for one chat
 const FEW = 30; // checks that were taken away
 const COMMAND = 1_000; // characters of a command without a result that are kept over a restart
@@ -211,7 +212,9 @@ const EMPTY = () => ({
   home: '',
   dir: null as string | null, // where its shell stands; null: not known
   works: true, // its turn is open
-  asks: false,
+  asks: '', // since when something of it waits for the user, so that a call without a result may not run
+  told: false, // and what waits came as a request or a question of its own
+  requests: new Map<string, { at: IsoTime; seq: number; command: string }>(), // the open ones, by their id. '': about no command
   cut: false,
   calls: new Map<string, Call>(),
   fails: new Map<string, Row & { times: number; last: IsoTime; words: string; placed: boolean }>(), // by sameAs
@@ -230,7 +233,7 @@ function put<V>(map: Map<string, V>, key: string, value: V): void {
   if (map.size > MANY) map.delete(map.keys().next().value!);
 }
 // What was kept can be of another version, or damaged.
-const NEEDS: Partial<Record<keyof Kept, string[]>> = { calls: ['name', 'command'], fails: ['what', 'last', 'callId', 'words'], behind: ['what', 'callId'], agents: ['name', 'state'] };
+const NEEDS: Partial<Record<keyof Kept, string[]>> = { calls: ['name', 'command'], requests: ['command'], fails: ['what', 'last', 'callId', 'words'], behind: ['what', 'callId'], agents: ['name', 'state'] };
 const strings = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isTime = (v: unknown): boolean => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 type Any = Record<string, unknown>;
@@ -314,15 +317,22 @@ export class Watch {
 
   /* ---------- what it hears ---------- */
 
-  // How the chat stands now. asks: something of it waits for the user, so a call without a result may not run. gone: its CLI has ended,
+  // How the chat stands now. asks: something of it waits for the user, since `at`. gone: its CLI has ended,
   // and all that ran in it.
   stands(id: Id, works: boolean, { asks = false, gone = false, at = '' }: { asks?: boolean; gone?: boolean; at?: IsoTime } = {}): void {
     const c = this.chats.get(id);
     if (!c) return;
     const rests = !works && c.works;
-    if (c.works === works && c.asks === asks && !(gone && (c.behind.size || c.agents.size || c.calls.size))) return;
-    if (c.asks && !asks) for (const call of c.calls.values()) call.at = at > call.at ? at : call.at; // it runs since he answered, at the earliest
-    [c.works, c.asks] = [works, asks];
+    if (c.works === works && !!c.asks === asks && !(gone && (c.behind.size || c.agents.size || c.calls.size))) return;
+    if (c.asks && !asks) {
+      this.answeredHim(this.waiting(c), at);
+      c.requests.clear();
+      c.told = false;
+    }
+    if (!asks) c.asks = '';
+    else if (!c.asks) c.asks = at;
+    c.works = works;
+    if (!asks && (rests || gone)) c.requests.clear();
     if (rests) {
       for (const [callId, call] of c.calls) if (!call.by) c.calls.delete(callId);
       this.leftAlone(c, null);
@@ -333,6 +343,18 @@ export class Watch {
       c.calls.clear();
     }
     this.changed.add(id);
+  }
+
+  // The commands that wait for his answer, or may: the one that a request names, the newest when several are the same. When nobody says
+  // which one it is, each that had not begun long before.
+  private waiting(c: Kept, requests = [...c.requests.values()]): Call[] {
+    const open = [...c.calls.values()].filter((x) => x.command);
+    const young = (since: IsoTime) => open.filter((x) => !(Date.parse(x.at) < Date.parse(since) - SOON_MS));
+    const named = requests.filter((q) => q.command).flatMap((q) => open.findLast((x) => x.command === q.command) ?? young(q.at));
+    return c.asks && !c.told ? [...named, ...young(c.asks)] : named;
+  }
+  private answeredHim(calls: Call[], at: IsoTime): void {
+    for (const call of calls) if (at > call.at) call.at = at; // it runs since then, at the earliest
   }
 
   // A command in the background has ended, by the id that its CLI gave it.
@@ -356,6 +378,15 @@ export class Watch {
     else if (item.type === 'tool_call') this.called(c, seq, at, item);
     else if (item.type === 'tool_result') this.answered(c, chatId, seq, at, item);
     else if (item.type === 'subagent') this.agent(c, seq, at, item);
+    else if (item.type === 'question') c.told = true;
+    else if (item.type === 'permission_request') {
+      c.told = true;
+      put(c.requests, item.requestId, { at, seq, command: isShell(item.tool) ? ranIn(item.tool, item.input) : '' });
+    } else if (item.type === 'permission_closed') {
+      const request = c.requests.get(item.requestId);
+      if (request) this.answeredHim(this.waiting(c, [request]), at);
+      c.requests.delete(item.requestId);
+    }
     else return;
     this.changed.add(chatId);
   }
@@ -459,8 +490,8 @@ export class Watch {
   private goes(c: Kept, leaves: string[] | null, item: { ok: boolean; text: string }, behind: boolean): void {
     const said = SHELL_AT.exec(item.text)?.[1];
     if (said) c.dir = go(null, said.trim());
-    else if (!item.ok || behind) return;
-    else if (leaves === null) c.dir = null;
+    else if (behind) return;
+    else if (leaves === null || (!item.ok && leaves.length)) c.dir = null; // how far a line came that failed nobody knows
     else if (leaves.length) {
       const [home, to] = [go(null, c.home), go(c.dir, ...leaves)];
       c.dir = to !== null && home !== null && (to === home || to.startsWith(`${home}/`)) ? to : null;
@@ -529,7 +560,8 @@ export class Watch {
     };
     for (const f of c.fails.values()) if (f.times >= this.limits.again && since(f.last) < this.limits.keepMs) say('again', f.callId, f.what, f, { times: f.times });
     for (const b of c.behind.values()) if (since(b.at) >= this.limits.longMs) say('long', b.callId, b.what, b);
-    if (!c.asks) for (const [callId, x] of c.calls) if (x.command && !x.left && since(x.at) >= this.limits.longMs && !staysOn(x.command)) say('long', callId, this.said(x.command), x);
+    const waits = this.waiting(c);
+    for (const [callId, x] of c.calls) if (x.command && !waits.includes(x) && !x.left && since(x.at) >= this.limits.longMs && !staysOn(x.command)) say('long', callId, this.said(x.command), x);
     for (const group of this.lost(c)) {
       const left = group.filter(([callId]) => !c.known.includes(`lost ${callId}`));
       const [callId, a] = left[0] ?? [];
