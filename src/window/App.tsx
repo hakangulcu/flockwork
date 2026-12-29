@@ -45,6 +45,7 @@ import { readyTasks, readyWords } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { useAllMerges } from './state/merges';
+import { useForgets } from './home-new/visit';
 import { InFront } from './state/looks';
 import { preview } from './markdown';
 import { askBefore, giveTrust, inTurn, passedOn, type Asked, type TrustAsk } from './trust';
@@ -382,6 +383,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     [app, client.transcripts, client.past, client.answered, hidden, tick, offline, seen],
   );
   latest.current = model;
+  useForgets(model);
   const stateNow = useRef(client.app); // as the engine said it last, with what is on its way out
   stateNow.current = client.app;
   // Not connected, the small window still says who needed him and who was at work.

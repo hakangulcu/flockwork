@@ -5,7 +5,7 @@
 import type { Id, IsoTime } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import type { Model } from '../model';
-import { foundIn, SEEN_FOR, type Out, type Piece, type Waiting } from './brought';
+import { foundIn, isHis, SEEN_FOR, type Out, type Piece, type Waiting } from './brought';
 import { isFresh, type Ended } from './ended';
 import type { LookRow } from './looks';
 
@@ -70,8 +70,13 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
   const at: Record<'works' | 'limit' | 'silent', PieceRow[]> = { works: [], limit: [], silent: [] };
   const rest: ResultRow[] = [];
   const alone: LookRow[] = x.looks.filter((l) => !of.has(l.chatId));
-  const result = (p: Piece, out: Out, more: Partial<ResultRow> = {}): ResultRow => ({ key: out.key, p, taskId: null, out, inside: false, looks: [], found: 0, name: p.name, project: p.project, at: out.at, isNew: out.isNew, ...more });
+  const result = (p: Piece, out: Out, more: Partial<ResultRow> = {}): ResultRow => ({ key: out.key, p: stillFailed(p, out.key), taskId: null, out, inside: false, looks: [], found: 0, name: p.name, project: p.project, at: out.at, isNew: out.isNew, ...more });
 
+  // His press is a look at the agents of it that failed, and the line that says so stays as long as its row.
+  const stillFailed = (p: Piece, key: string): Piece => {
+    const agents = p.far.agents ?? x.stand.find((r) => r.key === key)?.p?.far.agents;
+    return agents && !p.far.agents ? { ...p, far: { ...p.far, agents } } : p;
+  };
   for (const p of x.pieces) {
     const [looks, asked] = [looksOf(p), askedOf(p)];
     const row: PieceRow = { key: p.key, p, looks, found: p.found };
@@ -80,7 +85,9 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
     asked.forEach((y, i) => (isFresh(y.at, x.visit) ? fresh : ended)!.push(endedRow(model, y, p, only && !i ? { looks, found: p.found } : { looks: [], found: 0 }, only)));
     // What several chats of a task answered him has a row for each, also while the piece stands elsewhere: one press reads only that one.
     const inside = p.inside.filter((o) => !o.failed && !o.asks && o.isNew).map((o) => result(p, o, { inside: true, name: `${p.name} · ${o.name}` }));
-    if (p.is !== 'works' && p.is !== 'waits') rest.push(...inside, ...x.stand.filter((r) => r.inside && r.p?.key === p.key && !inside.some((y) => y.key === r.key)).map((r) => ({ ...r, isNew: false })));
+    const goesOn = p.is === 'works' || p.is === 'waits'; // then only what was for him: the rest comes at the end
+    const read = x.stand.filter((r) => r.inside && r.p?.key === p.key && !inside.some((y) => y.key === r.key) && (!goesOn || r.out!.marks.some((id) => isHis(model.chat(id)))));
+    rest.push(...inside, ...read.map((r) => ({ ...r, isNew: false })));
     if (p.waits.length || x.laned.has(p.key)) lanes[p.key] = row;
     else if (only) continue;
     else if (p.is === 'works' || p.is === 'limit' || p.is === 'silent') at[p.is].push(row);
@@ -115,7 +122,7 @@ function endedRow(model: Model, x: Ended, p: Piece | null, more: With, only: boo
 /* ---------- the lists stand still ---------- */
 
 // A new result comes in on top, but not while he points at the list: then only the head counts it. All others keep their places.
-export function rowsOf(was: readonly ResultRow[] | null, now: readonly ResultRow[], held: boolean): { rows: ResultRow[]; more: number } {
+export function rowsOf<T extends { key: string }>(was: readonly T[] | null, now: readonly T[], held: boolean): { rows: T[]; more: number } {
   if (!was) return { rows: [...now], more: 0 };
   const by = new Map(now.map((x) => [x.key, x]));
   const had = new Set(was.map((x) => x.key));

@@ -6,6 +6,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState, Chat } from '../../shared/protocol';
 import { useMerge, useMergeAgain } from '../calm/task/useMerge';
 import { makeDemo } from '../demo/data';
+import type { Task } from '../../shared/protocol';
+import { awayFromHome, useAway, useForgets, useVisit } from '../home-new/visit';
 import { useKeysOut } from '../components/Screen';
 import { Splitter } from '../components/Splitter';
 import { focusBack } from '../focus';
@@ -410,4 +412,35 @@ it('a question that opens while the keys are in the terminal by themselves gets 
   terminal.focus();
   await show('there', true);
   expect(document.activeElement).toBe(terminal);
+});
+
+it('a chat in full size over Home is no look at Home: a question of the night is still fresh when that is shut', async () => {
+  const none = new Set<string>();
+  let been = 0;
+  const Home = ({ since, now }: { since: string; now: number }) => ((been = useVisit(since, none, now).been), null);
+  const at = (min: number, since: string, front: string | null) => (vi.setSystemTime(START + min * 60_000), act(async () => root.render(createElement(InFront, { value: front }, createElement(Home, { since, now: START + min * 60_000 })))));
+  await at(0, 'evening', 'home');
+  await at(30, 'evening', null);
+  await at(600, 'morning', null);
+  await at(610, 'morning', 'home');
+  expect(been).toBe(START);
+  await at(700, 'noon', 'home');
+  expect(been).toBe(START + 610 * 60_000);
+});
+
+it('a check that failed again after all had passed is news on Home, also when they passed while he was on another page', async () => {
+  const demo = makeDemo(START).events.reduce(reduce, initialState).app!;
+  const [t] = demo.tasks;
+  const modelOf = (failed: string | null) => new Model({ ...demo, tasks: [{ ...t!, pull: { repo: 'demo/app', number: 1 }, pullNews: { at: new Date(START).toISOString(), failed: failed ? { of: failed, count: 1, at: new Date(START).toISOString() } : null, asks: null } } as Task] }, {}, new Set(), START);
+  let away: readonly string[] = [];
+  const Home = () => ((away = useAway()), null);
+  const App = ({ model, home }: { model: Model; home: boolean }) => (useForgets(model), home ? createElement(Home) : null);
+  const show = (failed: string | null, home: boolean) => act(async () => root.render(createElement(App, { model: modelOf(failed), home })));
+  await show('a', true);
+  await act(async () => awayFromHome({ key: `pull ${t!.id}`, matter: ['failed'] }));
+  expect(away).toEqual([`pull ${t!.id}\nfailed`]);
+  await show('a', false);
+  await show(null, false);
+  await show('b', true);
+  expect(away).toEqual([]);
 });

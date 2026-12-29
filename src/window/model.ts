@@ -110,9 +110,10 @@ export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) &
 export const isRunning = (c: Chat) =>
   !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || awaitsAnswer(c) || c.state === 'waiting_for_chat' || agentsGoOn(c));
 
-// What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
+// What went wrong with a chat and when, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.
-export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
+const crashOf = (c: Chat) => `${c.id} crashed`;
+export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${crashOf(c)} ${c.words?.failed?.at ?? c.lastTurnAt ?? ''}` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
 
 // The same for the agents of a chat that failed in its present work: another one makes it news again.
 const agentsFailed = (c: Chat) => presentAgents(c).filter((a) => a.state === 'failed');
@@ -125,7 +126,9 @@ const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} 
 export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null, byLook = !NEXT): readonly string[] {
   const next = chats.flatMap((c) => {
     const trouble = troubleOf(c);
-    return [trouble, failedOf(c)].filter((x): x is string => !!x && ((c.id === lookingAt && (byLook || x !== trouble || c.state !== 'crashed')) || seen.includes(x)));
+    // Versions before kept a crash without its time: that stands for the one that is there now.
+    const old = c.state === 'crashed' && seen.includes(crashOf(c));
+    return [trouble, failedOf(c)].filter((x): x is string => !!x && ((old && x === trouble) || (c.id === lookingAt && (byLook || x !== trouble || c.state !== 'crashed')) || seen.includes(x)));
   });
   return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
 }

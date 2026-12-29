@@ -314,6 +314,14 @@ describe('chats that need the user', () => {
     const seen = [troubleOf(crashed.app!.chats.find((c) => c.id === 'c-tcode')!)!]; // what the press keeps
     for (const at of [null, 'c-tcode']) expect(needs(crashed, look(crashed, at, seen))).toBe(false);
     expect(needs(crashed, look(setState(crashed, 'working'), null, seen))).toBe(true); // it ran, and crashed again
+    // It ran while the window was shut: the time of the failure tells it from the one that he saw.
+    const failed = (at: string) => ({ ...crashed, app: { ...crashed.app!, chats: crashed.app!.chats.map((c) => (c.id === 'c-tcode' ? { ...c, words: { seq: 1, ...c.words, failed: { text: 'It broke.', at } } } : c)) } });
+    const [first, second] = ['2026-12-22T10:00:00Z', '2026-12-22T11:00:00Z'].map(failed);
+    const saw = [troubleOf(first!.app!.chats.find((c) => c.id === 'c-tcode')!)!];
+    expect([needs(first!, look(first!, null, saw)), needs(second!, look(second!, null, saw))]).toEqual([false, true]);
+    // An older version kept no time: that counts for the one that is there, once.
+    const kept = look(first!, null, ['c-tcode crashed']);
+    expect([needs(first!, kept), needs(second!, look(second!, null, kept))]).toEqual([false, true]);
   });
 
   it('one that is silent stops counting once the user has looked, until it happens again', () => {

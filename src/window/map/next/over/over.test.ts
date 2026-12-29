@@ -5,7 +5,7 @@ import { APP_QUIT } from '../../../../shared/cuts';
 import type { Chat, Task, TranscriptItem } from '../../../../shared/protocol';
 import { countOf, waitsForHim } from '../../../counts';
 import { stateDay, type StateDay } from '../../../demo/map-states';
-import { Model } from '../../../model';
+import { Model, troubleOf } from '../../../model';
 import { wantsTerminal } from '../../../state/opened';
 import { onCard, type OnCard } from '../hands';
 import { offersBy } from '../hands/Offer';
@@ -132,7 +132,7 @@ it('a silent chat keeps Stop and says only what it did last, a failed one says b
   press(over('u'), 'Restart');
   expect(did.mock.calls).toEqual([['onStop', 's'], ['onRestart', 'u']]);
   // He has looked at it: no number counts it, so no card says that it waits.
-  const seen = { ...actsOf(day).acts, model: new Model(day.app, day.transcripts, new Set(), NOW, {}, false, ['u crashed']) };
+  const seen = { ...actsOf(day).acts, model: new Model(day.app, day.transcripts, new Set(), NOW, {}, false, [troubleOf(day.app.chats.find((c) => c.id === 'u')!)!]) };
   expect([waitsForHim(seen.model, seen.model.chat('u')!), overOf(seen, seen.model.chat('u')!)!.beside]).toEqual([false, 'keeps its work']);
 });
 

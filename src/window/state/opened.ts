@@ -19,6 +19,7 @@ export function wantsTerminal(id: Id): boolean {
 
 // The results that he opened on Home, by their keys: they are not new any more.
 export const OPENED = 'home:opened';
+export const MOST_OPENED = 400;
 export function openedOnHome(): readonly string[] {
   const was = read(OPENED);
   return Array.isArray(was) ? was.filter((x) => typeof x === 'string') : [];

@@ -3,7 +3,7 @@ import type { Chat } from '../../shared/protocol';
 import { ALLOW_HOLD_MS, mayAllow, standing, type Place, type Stood } from '../allowGuard';
 import { makeDemo } from '../demo/data';
 import { stateOf } from '../map/scene';
-import { Model, taskRun } from '../model';
+import { Model, taskRun, troubleOf } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
 import { heldAgain, matchShortcut } from '../shortcuts';
@@ -335,7 +335,7 @@ describe('panel sizes', () => {
     expect(onlyLimit.dot).toBe('limit');
     expect(onlyLimit.border).toBe('bad');
     expect(onlyLimit.alerts.map((c) => c.id)).toEqual(['c-tskep']);
-    const seenCrash = new Model(state.app!, state.transcripts, new Set(), now, {}, false, ['c-dedit crashed']);
+    const seenCrash = new Model(state.app!, state.transcripts, new Set(), now, {}, false, [troubleOf(state.app!.chats.find((c) => c.id === 'c-dedit')!)!]);
     const onlyCrash = taskSummary(seenCrash, [seenCrash.chat('c-dedit')!]);
     expect(onlyCrash.dot).toBe('crashed');
     expect(onlyCrash.border).toBe('bad');
