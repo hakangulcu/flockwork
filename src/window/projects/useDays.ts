@@ -1,12 +1,12 @@
-// What the strips of the day show: asked of the engine when the page opens, and when a chat of these projects begins or ends its work;
-// not at each event, as each answer reads the lines of a whole day. One project after the other.
+// What the strips of the day show: asked of the engine when the page opens, and when a chat of these projects begins or ends its work,
+// and every few minutes while one works, as the Mac can sleep meanwhile; not at each event, as each answer reads the lines of a whole day. One project after the other.
 import { useEffect, useRef, useState } from 'react';
 import type { Id, ProjectDay } from '../../shared/protocol';
 import { atWork } from '../../shared/map-data';
 import type { Model } from '../model';
 import type { Connection } from '../state/client';
 import { useInFront } from '../state/looks';
-import { askedSince } from './day';
+import { READ_MS, askedSince } from './day';
 
 const CALM_MS = 1_500; // several that end together are one reason
 
@@ -19,6 +19,7 @@ export function useDays(conn: Pick<Connection, 'send'>, model: Model, ids: reado
   const [read, setRead] = useState<DaysRead | null>(null);
   const shows = useInFront('all');
   const works = model.chats.filter((c) => ids.includes(c.projectId) && atWork(c)).map((c) => c.id).sort().join();
+  const again = works && Math.floor(model.now / READ_MS); // a sleep changes it too, once the clock of the window goes on
   const today = new Date(model.now).toDateString();
   const now = useRef(model.now);
   now.current = model.now;
@@ -45,6 +46,6 @@ export function useDays(conn: Pick<Connection, 'send'>, model: Model, ids: reado
       off = true;
       clearTimeout(timer);
     };
-  }, [conn, shows, model.offline, ids.join(), works, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [conn, shows, model.offline, ids.join(), works, again, today]); // eslint-disable-line react-hooks/exhaustive-deps
   return read;
 }

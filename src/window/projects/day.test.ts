@@ -10,7 +10,7 @@ const NOW = at('14:00');
 const day = (...chats: string[]): ProjectDay => ({
   projectId: 'p',
   from: '',
-  to: '',
+  to: new Date(NOW).toISOString(),
   chats: chats.map((c) => {
     const [chatId, ...spans] = c.split(' ');
     return { chatId: chatId!, spans: spans.map((s) => ({ from: new Date(at(s.slice(0, 5))).toISOString(), to: new Date(s.endsWith('now') ? NOW : at(s.slice(6))).toISOString(), ...(s.endsWith('now') ? { open: true as const } : {}) })) };
@@ -42,6 +42,11 @@ describe('the strip of the day', () => {
     const all = day('coder 09:00-10:00', 'reviewer 10:40-now');
     expect(said(all, [piece('t', 'works', chats)])).toEqual(['over 09:00-10:00', 'failed 10:00-10:00', 'works 10:40-14:00']);
     expect(said(all, [piece('t', 'asks', { ...chats, at: at('13:00') })])).toEqual(['over 09:00-10:00', 'failed 10:00-10:00', 'over 10:40-13:00', 'asks 13:00-14:00']);
+  });
+
+  it('goes on until now only as long as it was read lately: the Mac may have slept', () => {
+    const until = (now: string) => barsOf(day('a 13:00-now'), [piece('a', 'works')], { from: at('08:00'), to: at(now), hours: [] }, () => undefined).map((b) => `${b.is} ${hm(b.until)}`);
+    expect([until('14:05'), until('22:00')]).toEqual([['works 14:05'], ['over 14:00']]);
   });
 
   it('knows the true times beside those that it draws', () => {

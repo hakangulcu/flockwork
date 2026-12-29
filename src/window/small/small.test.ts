@@ -137,6 +137,16 @@ describe('who stands where', () => {
     expect([row.word, row.thing, row.label.endsWith('used up'), now.held]).toEqual(['Used up', { kind: 'task', id: task.id }, true, 1]);
   });
 
+  it('a task that something holds back says that, in the words of Home, and is not called ready', () => {
+    const { s } = day('usual');
+    const name = 'Weight limits per country';
+    const model = modelOf(s);
+    const id = s.app!.tasks.find((t) => t.name === name)!.id;
+    const merges: Merges = new Map(mergeAsks(model).map((a) => [a.key, a.taskId === id ? { step: 'conflict', way: 'merge', conflicts: ['a.ts'] } : { step: 'empty', way: 'merge' }]));
+    const row = smallOf(model, model, merges, new Set(), s.app!.projects.map((p) => p.id)).rows.done.find((r) => r.name === name)!;
+    expect([row.word, row.thing]).toEqual(['Not ready: conflicts with main', { kind: 'task', id }]);
+  });
+
   it('one that was cut off, or that he cancelled in its terminal, says so with the word of the list, and did not finish', () => {
     const { s } = day('usual');
     const name = 'Undo for deleted orders';
