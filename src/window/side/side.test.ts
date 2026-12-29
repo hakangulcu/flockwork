@@ -258,6 +258,16 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   expect(over).toContain('1 that you know');
   expect(over).not.toContain('Only the first 20');
 
+  // The chat told him since: of a small thing that nobody asked about again the page does not say that nobody did.
+  const nobody = /under 3 cents.*Nobody told you, as far as the app can see/;
+  const small: BranchLook = { ...autumn, findings: autumn.findings.map((f): BranchFinding => ({ ...f, loud: f.kind === 'open' })) };
+  const told: BranchLook = { ...small, asked: { at: ago(2), got: ago(2), check: 'over' }, findings: small.findings.map((f): BranchFinding => (f.kind === 'left out' ? { ...f, quiet: { why: 'He was told.', told: 'only the first 20' } } : f)) };
+  const since = (l: BranchLook): BranchLook => ({ ...l, findings: l.findings.map((f): BranchFinding => ({ ...f, loud: false })) });
+  expect(drawn(told).page).toMatch(nobody); // a loud one was asked about: he was not told
+  // Quiet ones stand behind a fold, which is shut here.
+  const words = (l: BranchLook) => questionOf(modelOf(app), l, l.findings.find((f) => f.kind === 'open')!);
+  expect([words(since(small)), words(since(told))].map((x) => x.includes('I did not read that from you.'))).toEqual([true, false]);
+
   // Into a chat of the app the question goes by itself, for him to send.
   expect(drawn(autumn, { chats: app.chats.map((c) => (c.id === 'o-autumn' ? { ...c, found: undefined } : c)) }).page).toMatch(/Ask Autumn prices ?… I know/);
   const closed = drawn(autumn, { chats: [], removedChats: [] });
