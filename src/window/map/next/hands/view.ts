@@ -69,7 +69,7 @@ export function whole(m: Model, id: string, wide: number): void {
   const both = first && first !== c ? box(c, first) : null;
   const fits = both && both[2] - both[0] <= wide - 2 * EDGE && both[3] - both[1] <= low(m) - TOOLS - roof(m, both[0]) - 2 * EDGE;
   const by = into(m, ...(fits ? both : box(c)), wide);
-  if (Math.abs(by.x) + Math.abs(by.y) < 0.5) return;
+  if (!by.x && !by.y) return;
   m.aim = [m.k, m.tx + by.x, m.ty + by.y];
   m.brings = new Map(askers(m).map((q) => [q.id, null]));
 }

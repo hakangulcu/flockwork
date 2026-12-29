@@ -26,7 +26,7 @@ import { listOf } from '../calm/list/pieces';
 import { toldOn, type OnCard } from '../map/next/hands';
 import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
-import { piecesOf as rowsOfMap, sentenceOf } from '../map/next/wings/pieces';
+import { sentenceOf } from '../map/next/wings/pieces';
 import { stateOf, sync, topOf } from '../map/next/wings/world';
 import { looksIn } from '../side/thing';
 import { newLooks } from '../told';
@@ -823,9 +823,9 @@ describe('what nobody told him about a pushed branch', () => {
   });
 });
 
-const mapOf = (s: ClientState, model: Model, merges: Parameters<typeof verdictsOf>[1] = new Map()) => {
+const mapOf = (s: ClientState, model: Model) => {
   const map = newModel(valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!), (text) => text.length * 7, NOW);
-  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', verdicts: verdictsOf(model, merges), saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
+  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
   sized(map, 1440, 900);
   layout(map);
   for (const c of map.chats) c.vis = 1;
@@ -890,8 +890,6 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     // The tab of a project is red only for what is red there, and says the same.
     const tab = taskWords(model, model.chats.filter((x) => x.taskId === task.id), 0, verdictsOf(model, merges));
     expect([tab.sign === 'problem', tab.sign === 'problem' ? tab.short.toLowerCase() : '']).toEqual([sign === 'failed', sign === 'failed' ? `finished, ${words.toLowerCase()}` : '']);
-    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
-    expect({ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over']).toBe(sign);
   });
 
   it('the red cross of a failed check stands on the row that names it, not on that of another chat of the task that finished well', () => {
@@ -932,15 +930,13 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const [rest, goes] = [[...c.lanes.flatMap((l) => l.q?.row ?? []), ...c.rests].find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];
     const [inList] = listOf(model).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === key);
     const map = mapOf(now, model);
-    const far = rowsOfMap(map).find((p) => p.id === `piece:${key.replace('t:', '')}`)!;
-    const signs = { over: 'done', still: 'open', rests: 'stopped', failed: 'failed', works: 'works', ended: 'ended', asks: 'asks' };
-    expect([/class="cw-sign" data-is="(\w+)"/.exec(onHome)![1], goes ? { works: 'works', limit: 'open' }[goes.is as 'works'] : rest!.is, inList!.is, signs[far.sign]]).toEqual([sign, sign, sign, sign]);
-    const said1 = [far.state, ...far.chats.map((x) => sentenceOf(map, x).s)].join(' ');
-    expect(said1).toMatch(words);
-    const heads = [inList!.title(), inList!.end, said1, wordsOf(onHome).join(' '), rest ? `${rest.word} ${rest.text}` : goes!.says].join(' | ');
+    expect([/class="cw-sign" data-is="(\w+)"/.exec(onHome)![1], goes ? { works: 'works', limit: 'open' }[goes.is as 'works'] : rest!.is, inList!.is]).toEqual([sign, sign, sign]);
+    // On the map each chat speaks for itself: of one alone its card says it.
+    const onMap = map.chats.filter((x) => x.id === key).map((x) => `${stateOf(map, x).text} ${sentenceOf(map, x).s}`);
+    onMap.forEach((s) => expect(s).toMatch(words));
+    const heads = [inList!.title(), inList!.end, ...onMap, wordsOf(onHome).join(' '), rest ? `${rest.word} ${rest.text}` : goes!.says].join(' | ');
     expect(heads).not.toMatch(never);
-    // Near, its card says the same, and the head counts no failure that he has seen.
-    if (key === alone) expect(stateOf(map, map.chats.find((x) => x.id === alone)!).text.split(' ')[0]).toBe(far.state.split(' ')[0]);
+    // The head counts no failure that he has seen.
     expect(topOf(map).failed).toBe(0);
   });
 
@@ -952,10 +948,11 @@ describe('Home, All projects, the list, the map from afar and the page of a task
       const [inList] = listOf(model).groups.flatMap((g) => g.pieces).filter((p) => p.key === alone);
       const map = mapOf(now, model);
       map.now += 5 * 60_000; // the window has seen it for so long
-      return [w!.w!.at, inList!.end, rowsOfMap(map).find((p) => p.id === `piece:${alone}`)!.state];
+      const card = map.chats.find((x) => x.id === alone)!;
+      return [w!.w!.at, inList!.end, card.timed && Math.round((map.now - card.since) / 60_000)];
     };
-    expect(times({ found: 'terminal' })).toEqual([ago(5), '5 min', 'Asks you, 10 min']);
-    expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', 'Asks you']);
+    expect(times({ found: 'terminal' })).toEqual([ago(5), '5 min', 10]);
+    expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', false]);
   });
 
   it('says once in a row that agents failed: not beside a verdict whose words name them', () => {

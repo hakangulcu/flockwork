@@ -9,9 +9,8 @@ import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { broke, talkRoom, wantHim } from '../wings/world';
-import { LANE, PAD, SAID, footOf, framesOf, headOf, regroup, isBetween, isOver, isTwo, toldBy } from '../wings/groups';
 import { groundOf as groundOfJob, roomOf } from '../wings/tracks';
-import { ROOM, down, lay, layFrames, letGo, type Box, type Laid, type Plan, type Unit } from './column';
+import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
 export interface Arranged {
   places: ReadonlyMap<Id, Spot>; // of chats: the upper left corner of the card
@@ -39,7 +38,6 @@ export const PAIR = 'pair:';
 export const isPair = (group: Id): boolean => group.startsWith(PAIR);
 const LINE = 40; // px beside the others of a column that still count as in it
 const EDGE = 24; // px around a group that still count for one that he takes from it
-const ORDER = 24; // px above a single chat for his order
 export const HEAD = 34; // for the name of a group, seen from near: m.head is what it has now
 
 const boxOf = (c: Chat, x = c.X, y = c.Y): Box => [x - c.ext.L, y - c.U, x + c.ext.R, y + c.D];
@@ -61,27 +59,20 @@ const highOf = (c: Chat): number => Math.max(c.h ?? 0, c.kept);
 function planOf(m: Model): Plan {
   // Its jobs stand below whom it leads, each on so much ground that the lines are as far apart as they should be.
   const jobs = (c: Chat): Unit[] => c.jobs.map((t) => ({ id: t.id, kids: [], boxes: [[-half(m), -roomOf(m, t), half(m), roomOf(m, t)]], left: half(m), reach: half(m), h: 2 * roomOf(m, t) }));
-  const boxes = (c: Chat): Box[] => {
-    const [card, ...more] = ground(m, c) as [Box, ...Box[]];
-    const [over, under] = [isOver(m, c) ? ORDER * m.Z : 0, !c.group && toldBy(m, c) ? SAID * m.Z : 0];
-    return over || under ? [[card[0], card[1] - over, card[2], card[3] + under], ...more] : [card, ...more];
-  };
-  const unit = (c: Chat): Unit => ({ id: c.id, ...(c.group === c ? { frame: { pad: PAD, head: headOf(m), foot: footOf(m, c) } } : {}), kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: boxes(c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
+  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
   // Beside a wing there is room for what he said; before a bare card it needs some.
   const n = m.roots.length;
   const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
-  // Beside frames the lines have no words, but in one column a single chat has them.
-  if (m.deal?.framed) [you.left, you.card] = [you.left + PAD, isTwo(m) ? 0 : you.card];
   return {
     roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'), you,
     groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id), ...(isPair(g.id) ? { fixed: true as const } : {}) })),
-    talks: m.rooms, sides: m.deal?.framed ? { second: m.deal.second, top: m.deal.top ?? 0, x: m.second, lane: LANE } : null,
+    talks: m.rooms,
   };
 }
 // What he arranged is kept, so a fault in it would come back each time the map opens. Then it stands in the order of the app.
 function laidOut(plan: Plan, was: Laid | null): Laid {
   try {
-    return plan.sides ? layFrames(plan, was, was?.out ?? new Set()) : lay(plan, was);
+    return lay(plan, was);
   } catch (e) {
     console.error('The map could not be laid out as it is arranged', e);
     return lay({ ...plan, places: new Map(), groups: [], mid: null }, null);
@@ -89,7 +80,7 @@ function laidOut(plan: Plan, was: Laid | null): Laid {
 }
 // Two that talk get room for their words as others lose theirs, and give it back so. Never changed in place: rows.ts puts it back.
 export function talkRooms(m: Model): void {
-  const goal = new Map([...m.talks].filter(([, t]) => t.a.parent !== t.b && t.b.parent !== t.a && !isBetween(m, t)).map(([key, t]) => [key, talkRoom(m, t)]));
+  const goal = new Map([...m.talks].filter(([, t]) => t.a.parent !== t.b && t.b.parent !== t.a).map(([key, t]) => [key, talkRoom(m, t)]));
   const gap = level(m, 'gap');
   const all = [...new Set([...goal.keys(), ...m.rooms.keys()])].map((key) => {
     const o = { room: m.rooms.get(key) ?? gap };
@@ -102,14 +93,8 @@ export function talkRooms(m: Model): void {
 // nobody is there.
 export function stand(m: Model): Laid['him'] | null {
   if (!m.roots.length) return (m.laid = null);
-  let plan = planOf(m);
-  // The first frames come while he looks: who stood in the middle stays there.
-  if (m.deal?.framed && m.deal.top === null) {
-    const [id, at] = [m.mid?.id ?? '', m.laid?.at];
-    m.deal = { ...m.deal, top: at?.has(id) ? at.get(id)!.y - laidOut(plan, null).at.get(id)!.y : 0 };
-    plan = planOf(m);
-  }
-  const key = JSON.stringify([plan, [...m.places], [...plan.talks], [...(m.deal?.second ?? [])]]);
+  const plan = planOf(m);
+  const key = JSON.stringify([plan, [...m.places], [...plan.talks]]);
   if (!m.laid) m.stood = new Map();
   if (m.laid?.key !== key) {
     // The same places and groups again, as after an Undo: then who stood above whom holds again too, and
@@ -117,8 +102,6 @@ export function stand(m: Model): Laid['him'] | null {
     const arranged = JSON.stringify([[...m.places].sort(([a], [b]) => (a < b ? -1 : 1)), plan.groups.map((g) => [g.id, [...g.chats].sort()])]);
     const known = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid);
     m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, ...known, him: m.laid.his.length ? m.laid.him : known!.him }) };
-    m.second = Math.max(m.second, m.laid.second ?? 0);
-    regroup(m);
     m.stood = new Map([...m.stood, [arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks, him: m.laid.him }]]); // not changed in place, as m.rooms
   }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
@@ -129,10 +112,9 @@ export function stand(m: Model): Laid['him'] | null {
 // Around the cards of each group, wherever they are now: its name stands there, and what is dropped in it comes into it. The group
 // of a chat that he holds stays as it was.
 export function frames(m: Model): void {
-  m.frames = framesOf(m);
   for (const g of m.bunches) {
     if (m.held?.own?.id === g.id) continue;
-    const [x0, y0, x1, y1] = around([...g.chats.map((c) => boxOf(c, c.x, c.y)), ...m.frames.filter((f) => g.chats.includes(f.root)).map((f): Box => [f.x0, f.y0, f.x1, f.y1])]);
+    const [x0, y0, x1, y1] = around(g.chats.map((c) => boxOf(c, c.x, c.y)));
     g.frame = rect([x0, y0 - m.head, x1, y1]);
   }
 }
@@ -212,7 +194,7 @@ function beside(m: Model, held: Held): number {
   const [, was] = held.all.find(([q]) => q === c)!;
   const there = m.chats.filter((q) => !held.all.some(([h]) => h === q));
   const group = m.bunches.find((g) => g.id === held.into)?.chats.filter((q) => there.includes(q)).map((q) => q.X) ?? [];
-  const app = (c.parent ? c.parent.X + reach(m, c.parent) : m.deal?.second.has(c.id) ? m.second : 0) + c.ext.L;
+  const app = (c.parent ? c.parent.X + reach(m, c.parent) : 0) + c.ext.L;
   const lines = [...(group.length ? [Math.min(...group)] : []), ...there.map((q) => q.X).filter((x) => Math.abs(x - was) < 1).slice(0, 1), app];
   const dx = lines.map((x) => x - was - held.by.x).find((d) => Math.abs(d) <= LINE + 0.01);
   return dx ?? 0;

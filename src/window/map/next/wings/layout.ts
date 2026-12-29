@@ -403,7 +403,6 @@ export function bounds(m: Model): [number, number, number, number] {
     [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   }
   for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
-  for (const f of m.frames) [x0, y0, x1, y1] = [Math.min(x0, f.x0), Math.min(y0, f.y0), Math.max(x1, f.x1), Math.max(y1, f.y1)];
   return [x0, y0, x1, y1];
 }
 
@@ -419,8 +418,8 @@ export function span(m: Model): [x0: number, ends: [x: number, words: number][]]
     if (!all.length) return [];
     return [[Math.max(c.x, ...right.map((a) => a.gx)), 9 + (all.length === 1 ? Math.min(FEW_WORDS, widthAt(m, all[0]!.full, 12)) : 130)] as [number, number]];
   });
-  const x0 = Math.min(m.him.x - 40, ...chats.map((c) => c.x - H), ...m.agents.filter((a) => isLive(a) && a.app > 0.5).map((a) => a.gx - 8), ...m.frames.map((f) => f.x0));
-  return [x0, [[m.him.x + 60, 0], ...chats.map((c): [number, number] => [c.x + H, 0]), ...m.jobs.filter((t) => t.vis >= 0.3).map((t): [number, number] => [t.x + H, 0]), ...m.frames.map((f): [number, number] => [f.x1, 0]), ...dots]];
+  const x0 = Math.min(m.him.x - 40, ...chats.map((c) => c.x - H), ...m.agents.filter((a) => isLive(a) && a.app > 0.5).map((a) => a.gx - 8));
+  return [x0, [[m.him.x + 60, 0], ...chats.map((c): [number, number] => [c.x + H, 0]), ...m.jobs.filter((t) => t.vis >= 0.3).map((t): [number, number] => [t.x + H, 0]), ...dots]];
 }
 
 /* ---------- how close: a small window shows less, not smaller ---------- */

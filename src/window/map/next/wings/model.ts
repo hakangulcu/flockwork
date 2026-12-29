@@ -5,7 +5,6 @@ import type { Question } from './questions';
 import type { Laid } from '../hands/column';
 import type { Bunch, Held } from '../hands/places';
 import type { OnMap } from '../../../heard';
-import type { Verdict } from '../../../../shared/verdict';
 import type { Known, Shown } from './lettering';
 import type { MapAgent, MapChat, Team } from '../../../../shared/map-data';
 import type { Id, Message, Provider, Task } from '../../../../shared/protocol';
@@ -136,27 +135,6 @@ export interface Shut {
   weight: number;
 }
 
-// How his chats stand in columns while several pieces of work go on. Settled when the map opens and with "Tidy up"; in between nobody
-// changes his column. Never changed in place: rows.ts puts it back.
-export interface Deal {
-  framed: boolean; // each group stands in a frame: there were several once
-  second: ReadonlySet<Id>; // who stands in the second column
-  known: ReadonlySet<Id>; // of his chats: who has a column
-  tall: number; // how much higher the heads of the groups are than from near, so that their letters have room when all of it is in the window
-  top: number | null; // where both begin; null: that comes with the next layout
-  kept: boolean; // from before he went to another project
-  old: boolean; // somebody came or went since: dealt anew, they could stand elsewhere
-  other: boolean; // the window is another one, and dealt anew they would stand in another number of columns
-}
-// The frame of a group: around all of it, wherever its cards are now.
-export interface Frame {
-  root: Chat;
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
 export interface Chat {
   is: 'chat';
   id: Id;
@@ -209,7 +187,6 @@ export interface Chat {
   /* where it stands */
   away: boolean; // he moved it, or it is in a group elsewhere: it does not stand in the column of those that its lead leads
   bunch: Id | null; // the group it is in
-  group: Chat | null; // who leads the piece of work in whose frame it stands (pieces.ts)
   led: Chat[]; // who stands in the column behind it
   open: number; // 1: its agents stand on wings with their names; 0: folded, as a few dots and a count
   foldW: number; // the room of those dots
@@ -354,7 +331,7 @@ export interface Focus {
 export type Look = [k: number, tx: number, ty: number]; // px of the window: across(m, k) * x + tx, k * y + ty
 export type Gaps = [left: number, right: number, top: number, foot: number]; // px of the window
 // All that says how the map is shown.
-export type Before = Pick<Model, 'fits' | 'fitFor' | 'auto' | 'chosen' | 'all' | 'back' | 'k' | 'columns' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'deal' | 'second' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
+export type Before = Pick<Model, 'fits' | 'fitFor' | 'fitFoot' | 'auto' | 'chosen' | 'all' | 'back' | 'k' | 'columns' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
 export type Fits = 'all' | 'width' | 'open';
 export interface Model {
   v: Values;
@@ -380,9 +357,6 @@ export interface Model {
   left: ReadonlySet<Id>; // who stood here when he went to another project a short time ago: none of them becomes an older chat
   opened: number | null; // when its chats were first known
   mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
-  deal: Deal | null;
-  second: number; // px: how far the second column stood from the first at most
-  frames: Frame[];
   laid: (Laid & { key: string; arranged: string }) | null; // where all stand now, and what that came from
   rooms: ReadonlyMap<string, number>; // px between two that talk, by the key of the talk
   stood: ReadonlyMap<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks' | 'him'>>; // who stood above whom, where he himself stood and which rooms were given up, for each way in which he arranged them while it is open
@@ -402,7 +376,6 @@ export interface Model {
   within: Map<Id, Id>; // of a chat that answers one short question: the card that it stands in
   lists: Set<string>; // of such cards whose list he opened
   tasks: ReadonlyMap<Id, Task>;
-  verdicts: ReadonlyMap<Id, Verdict>;
   saw: ReadonlySet<Id>; // chats and agents that failed, and he has seen it (counts.ts, seenFailures)
   /* the window */
   VW: number;
@@ -416,6 +389,7 @@ export interface Model {
   ty: number;
   fits: Fits | null; // what he fitted into the window: it stays so while the window or what is open beside the map changes, until he zooms or drags
   fitFor: string; // the room and the chat that this was last done for
+  fitFoot: number; // px: how high the tools were at most since then
   auto: boolean;
   chosen: boolean; // the app chose this view (a press on "12 chats above", a chat open at the side, an answer, the way from the names to one of them), and he did not drag or zoom since
   answered: Gaps | null; // he answered on a map that is cut, so it stands, until all of it can be read: what was empty beside it then (camera.ts)
@@ -487,7 +461,7 @@ export const viewOf = (m: Model): { lettering: Known | null } => m.all ?? m.befo
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null, stands: null, fills: true,
-    fits: null, fitFor: '', v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], jobs: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, deal: null, second: 0, frames: [], laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), verdicts: new Map(), saw: new Set(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, columns: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, orders: 1, brings: new Map(), aim: null, back: null,
+    fits: null, fitFor: '', fitFoot: 0, v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], jobs: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), saw: new Set(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, columns: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, orders: 1, brings: new Map(), aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, foot: 0, footAt: '', rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
   };
 }

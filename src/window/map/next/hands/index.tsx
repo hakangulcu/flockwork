@@ -8,7 +8,7 @@ import type { Run } from '../../../components/chat';
 import { countOf, seenFailures } from '../../../counts';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
-import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
+import { mergeAsks, readyTasks, type Merges } from '../../../home';
 import { looksIn, type Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
@@ -90,7 +90,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), tidy: () => now().tidy(), columns: (to) => now().columns(to), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
+    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
   }, []);
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<At | null>(null);
@@ -103,8 +103,6 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   });
   const ready = useMemo(() => new Map(now), [JSON.stringify(now)]); // eslint-disable-line react-hooks/exhaustive-deps
   const { arranged } = hands.props;
-  const weighed = [...verdictsOf(model, merges)];
-  const verdicts = useMemo(() => new Map(weighed), [JSON.stringify(weighed)]); // eslint-disable-line react-hooks/exhaustive-deps
   const known = [...seenFailures(model)];
   const saw = useMemo(() => new Set(known), [known.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const offered = offersBy(countOf(model, map.project).tasks);
@@ -139,7 +137,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} verdicts={verdicts} saw={saw} more={more} under={under} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} saw={saw} more={more} under={under} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

@@ -12,15 +12,13 @@ import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
 import { askedAt, waitsSince } from '../../../waitsSince';
-import type { Verdict } from '../../../../shared/verdict';
 import { FAILED, SILENT, canceledThere, chatSays, commandFailed, endedAsking, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { gaps } from './camera';
-import { dealt, inOneColumn } from './groups';
-import { PIECE, piecesOf, telling } from './pieces';
+import { telling } from './pieces';
 import { clean, wrap } from './text';
 
 export interface Input {
@@ -31,7 +29,6 @@ export interface Input {
   keeps?: ReadonlySet<Id>; // chats that never become older ones
   guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
-  verdicts?: ReadonlyMap<Id, Verdict>; // on the tasks that rest
   saw?: ReadonlySet<Id>; // what failed and he has seen (Model.saw)
 }
 
@@ -77,12 +74,8 @@ const time = (iso: string | null | undefined): number | null => (iso ? Date.pars
 
 /* ---------- words ---------- */
 
-// In a frame a card has its role: the head has the name of all. One with a task of its own has all of its name.
-const isOfTask = (c: Chat): boolean => !!c.now.taskId && !!c.role && c.group?.now.taskId === c.now.taskId;
-export const inFrame = (c: Chat): string => (isOfTask(c) ? c.role : c.group === c ? 'Lead' : c.name);
 // With its task before it, it is not split, nor when the first part alone would be the name of two.
 export function parts(c: Chat): [name: string, about: string] {
-  if (c.group === c || (c.group && isOfTask(c))) return [inFrame(c), ''];
   return c.name === c.role && !c.twin ? nameParts(c.name) : [c.name, ''];
 }
 // As the user wrote it: nameParts() begins the second part with a capital letter, because there it stands alone.
@@ -212,7 +205,7 @@ export function sameHere(was: Input, now: Input): boolean {
 const asksAtEnd = (c: MapChat | undefined): boolean => !!c && !!endedAsking(c as Protocol);
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, verdicts, saw }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, saw }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -224,7 +217,6 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const known = new Map(app.chats.map((c) => [c.id, c]));
   const tasks = new Map(app.tasks.map((t) => [t.id, t]));
   m.tasks = tasks;
-  m.verdicts = verdicts ?? new Map();
   m.saw = saw ?? new Set();
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
@@ -332,7 +324,6 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   if (chats.length) m.opened ??= now;
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
   inOrder(m);
-  dealt(m);
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) c.bunch = null;
   const begins = chats.map((c) => (c.name === c.role ? nameParts(c.name)[0] : ''));
@@ -347,7 +338,6 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
     for (const c of own) c.bunch = id;
     return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
-  inOneColumn(m);
   const groups = m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id), ...(isPair(g.id) ? { fixed: true as const } : {}) }));
   const his = hisOf(m.places, groups);
   const rows = rowsOf(m.roots, m.mid?.id ?? null, his, groups.filter((g) => !his.has(g.chats[0]!)));
@@ -440,7 +430,7 @@ function inOrder(m: Model): void {
     for (const c of born) {
       if (m.roots.includes(c)) continue;
       const above = m.roots.findIndex((x) => x.id === m.mid!.id);
-      if (!m.deal?.framed && above >= 0 && above < m.roots.length - 1 - above) (m.roots.unshift(c), m.order.unshift(c.id));
+      if (above >= 0 && above < m.roots.length - 1 - above) (m.roots.unshift(c), m.order.unshift(c.id));
       else (m.roots.push(c), m.order.push(c.id));
     }
     if (!all.has(m.mid.id)) m.mid = m.roots[0] ? { ...m.mid, id: m.roots[0].id } : null; // all others went
@@ -453,14 +443,13 @@ function inOrder(m: Model): void {
 export function asLeft(m: Model, was: Model): void {
   [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id).filter((id) => !was.guests.has(id)))];
   m.lists = was.lists;
-  m.deal = was.deal && { ...was.deal, kept: true };
 }
 // Whether a map that opens now would show other chats, or the same ones in another order.
 export function isPast(m: Model, input: Input, at: number): boolean {
   const now = newModel(m.v, m.measure, at);
   sync(now, input, at);
   const rows = (all: readonly Chat[]): unknown[] => all.map((c) => [c.id, rows(c.kids)]);
-  return !!m.deal?.old || !!m.deal?.other || JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
+  return JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
 }
 // Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group. One that was cut off does not
 // count: it can wait for days.
@@ -470,14 +459,14 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(PIECE) || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
+const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, timed: false, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
-    away: false, bunch: null, group: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
+    away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
@@ -869,10 +858,7 @@ export function readerOf(m: Model): { id: string; name: string }[] {
   const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.asked ? countsOf(c).map((x) => x.text).join(', ') : '', c.kids.some((q) => !q.asked) ? `leads ${plural(c.kids.filter((q) => !q.asked).length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', allOf(c).length ? `leads ${plural(allOf(c).length, 'job')}` : '', c.doing?.text ?? c.says.at(-1)?.text].filter(Boolean).join('. ');
   const leads = m.chats.filter((c) => ahead(c) || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
-  const heads = m.deal?.framed ? piecesOf(m).filter((p) => p.first.group) : [];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) {
-    const head = heads.find((p) => p.first === c);
-    if (head) out.push({ id: head.id, name: [`Group ${head.name}`, head.state, head.count].filter(Boolean).join(', ') });
     out.push({ id: c.id, name: chat(c) });
     for (const t of c.jobs) out.push({ id: t.id, name: trackReader(m, t) });
   }

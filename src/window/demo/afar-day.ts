@@ -1,4 +1,4 @@
-// Several pieces of work at once in one project, to look at them from afar (?afar=four, lead, many, shape, nine, full, groups, and those of jobs-day.ts): every name and word here is made up.
+// Several pieces of work at once in one project, to look at them from afar (?afar=four, lead, many, shape, nine, full, and those of jobs-day.ts): every name and word here is made up.
 import type { AgentJob, Chat, ChatAgent, EngineEvent, Id, ChatWords, MergeState, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
@@ -27,7 +27,6 @@ function shapeOf(ago: (min: number) => string): Work[] {
     { id: 'data', name: null, who: [{ n: 'Order data', a: 'acc-work', order: [124, 'Give me the orders of last month as a table.'], says: [[94, 'The table of last month stands in orders.csv: 4,812 orders.'], [4, '31 gift cards were used twice in the last 90 days. The list is ready.']], x: { state: 'working', step: { text: 'Reading the bills of last month', since: ago(1) } }, words: { orderAt: ago(31), orderBy: 'chat' } }] },
   ];
 }
-
 
 // The shape of a usual day: nine chats, most of them done, that hardly lead each other.
 const sayNine: [string, Id, Id, number, string][] = [['n1', 'stock-stock-on-the-page', 'costs-costs-of-the-pictures', 95, 'Look again for pictures that nobody uses.'], ['n2', 'letters-letters-to-shops', 'letters2-letters-to-shops-2', 41, 'Which shops got the letter twice?'], ['n3', 'cards-gift-cards', 'bills-bills-of-last-month', 22, 'Are the cards of October in the bills too?']];
@@ -83,8 +82,7 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
     },
   ];
   const full = which === 'full';
-  const groups = which === 'groups';
-  if (full || groups) which = 'jobsday';
+  if (full) which = 'jobsday';
   const withJobs = JOB_DAYS.includes(which);
   if (withJobs) {
     const pages = works.find((w) => w.id === 'delivery')!;
@@ -101,11 +99,6 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
     const words: Who = { n: 'Words on the pages', a: 'acc-work', order: [180, 'Clean up the words on four pages.'], says: [[33, 'All four pages have the new words. Three wait on GitHub.']], jobs: WORDS };
     const others: Work[] = which === 'jobsday' ? [...works.filter((w) => w !== pages), { id: 'words', name: null, who: [words] }] : [];
     if (full) others.push(...nineOf(ago).filter((w) => ['stock', 'titles', 'letters', 'bills', 'cards', 'sort'].includes(w.id)));
-    if (groups) {
-      const imp = others.find((w) => w.id === 'import')!;
-      imp.who[1]!.x = { state: 'working', step: { text: 'Running the import on the copy', since: ago(2) } };
-      others.push(...nineOf(ago).filter((w) => ['letters', 'bills'].includes(w.id)), ...nineOf(ago).filter((w) => w.id === 'sort').map((w) => ({ ...w, who: w.who.map((q) => ({ ...q, order: [40, q.order![1]] as [number, string], says: [[7, q.says![0]![1]] as [number, string]] })) })));
-    }
     works.splice(0, works.length, ...others, { id: 'faults', name: null, who: [lead] }, ...(which === 'jobsmany' ? [] : [pages]));
   }
   if (which === 'many') {
@@ -158,7 +151,7 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
   const say = (id: string, from: string, to: string, min: number, text: string): Message => ({ id, from, to, kind: 'tell', text, replyTo: null, status: 'delivered', reason: null, at: ago(min) });
   if (which === 'shape') messages.push(...say4.map((x) => say(...x)));
   else if (which === 'nine') messages.push(...sayNine.map((x) => say(...x)));
-  else if (withJobs) messages.push(...(groups ? [say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.')] : full ? [say(...sayNine[2]!), say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.')] : []), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
+  else if (withJobs) messages.push(...(full ? [say(...sayNine[2]!), say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.')] : []), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
   else messages.push(say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.'), say('m2', 'refunds-reviewer', 'refunds-lead', 21, 'One case is missing: a card that was refunded in part before.'), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
   const state = { ...snap.state, projects: [{ ...project('p-shop', 'web-shop'), ...(jobs.length ? { jobs } : {}) }, project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges };
