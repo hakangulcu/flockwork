@@ -608,9 +608,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (loose && !stands(m, Y(t.y) - 22, Y(t.y) + 20)) return;
     g.textAlign = 'left';
     g.globalAlpha = alpha;
-    g.fillStyle = C.ink;
-    g.font = font(14, 600);
-    g.fillText(wrapAt(m, nameOf(t), 14, 600, room, 1)[0]!, px(x), px(Y(t.y) - 10));
+    const weight = t.now ? 600 : 400;
+    g.fillStyle = t.now ? C.ink : C.ink2;
+    g.font = font(14, weight);
+    g.fillText(wrapAt(m, nameOf(t), 14, weight, room, 1)[0]!, px(x), px(Y(t.y) - 10));
     g.fillStyle = is === 'failed' ? C.failed : is === 'asks' ? C.waits : is === 'works' ? C.ink1 : C.ink2;
     g.font = font(13);
     const [says] = wrapAt(m, doesOf(t), 13, 400, room, 1);
