@@ -1680,7 +1680,7 @@ it('work is older after six hours of rest, on a full map sooner, but never withi
   expect([older(50, 12), older(70, 12), older(70, 7)]).toEqual([0, 1, 0]);
   // One whose last turn ended with a question that is still open waits for him, however long ago that was.
   const day = used({ x: 5000, w: 0 });
-  const chats = day.app.chats.map((c) => (c.id === 'x' ? { ...c, words: { ...c.words!, ends: { id: 'e', text: 'Shall I go on?', at: new Date(NOW - 5000 * 60_000).toISOString(), over: true } } } : c));
+  const chats = day.app.chats.map((c) => (c.id === 'x' ? { ...c, words: { ...c.words!, ends: { id: 'e', text: 'Shall I go on?', at: new Date(NOW - 5000 * 60_000).toISOString(), over: true as const } } } : c));
   expect([open(day, 1440, 900).older.length, open({ ...day, app: { ...day.app, chats } }, 1440, 900).older.length]).toEqual([1, 0]);
 });
 
