@@ -2,16 +2,16 @@
 // there. A small map is shown in a closer way before its words get small. The sentence at the top left stays free.
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
-import { bounds, layout, span } from './layout';
+import { bounds, layout } from './layout';
 import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
-import { calm, clamp, level, mix, one, viewOf, wide, ease, type Agent, type Before, type Chat, type Fits, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
+import { calm, clamp, level, mix, one, viewOf, wide, type Agent, type Before, type Chat, type Fits, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, HEAD, isPair } from '../hands/places';
 import { half, winged } from './paths';
 import { piecesOf } from './pieces';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
-import { across, farAt, grown, widest, width, wrap } from './text';
+import { grown, width, wrap } from './text';
 import { DOWN, UP, atWorkIn, groundOf, trackAt } from './tracks';
 import { askers, broke, brokenOnes, failedAt, failedOnes, opens, silentOnes } from './world';
 
@@ -35,27 +35,26 @@ export function wanted(m: Model): Look {
 }
 const cutSize = (m: Model): number => (one(m, 'type-least') + 0.3) / grown(m, 14);
 
-// All of a map that is too large to be read: as large as it has room, so with narrower or lower cards that say less. Who heard a sentence:
-// all of those, as near as they fit.
+// All of a map that is too large to be read: as large as it has room in both directions, so with small cards that say less, in the middle of
+// the free room. Who heard a sentence: all of those, as near as they fit.
 function allIn(m: Model): Look {
   const top = m.top.bottom + ROOF;
   const [w, h] = [freeOf(m) - 2 * EDGE, m.VH - top - FOOT];
   const H = half(m);
   const lit = m.heard ? m.chats.filter((c) => m.heard!.chats.has(c.id)) : [];
-  const b = fromAfar(m);
+  const b = bounds(m);
   const his = lit.some((c) => m.heard!.chats.get(c.id)!.way?.from === 'user') ? [[m.him.X - 30, m.him.Y - 30, m.him.X, m.him.Y + 30] as Box] : [];
   const box = lit.length ? around([...his, ...lit.map((c): Box => [c.X - H, c.Y - c.U, c.X + H, c.Y + c.D])]) : (m.seen = m.seen ? around([m.seen, b]) : b); // as fitted: it does not breathe with each agent
-  const k = clamp(Math.min(Math.max(w / (box[2] - box[0]), leastWide(m)), h / (box[3] - box[1]), cutSize(m)), WITH_ALL, MOST);
+  const k = clamp(Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]), cutSize(m)), WITH_ALL, MOST);
   const at = centred(m, k, box, freeOf(m));
-  const q = across(m, k);
   if (!m.heard) {
     // Where it has no room it begins below the sentence and at the left edge, and who is open stands in the view.
     const open = openBox(m);
-    if ((b[2] - b[0]) * q > w + 1) at[1] = within(EDGE - b[0] * q, q, [b[0], b[2]], [EDGE, freeOf(m) - EDGE], open && [open[0], open[2]]);
+    if ((b[2] - b[0]) * k > w + 1) at[1] = within(EDGE - b[0] * k, k, [b[0], b[2]], [EDGE, freeOf(m) - EDGE], open && [open[0], open[2]]);
     if ((b[3] - b[1]) * k > h + 1) at[2] = within(top - b[1] * k, k, [b[1], b[3]], [top, m.VH - FOOT], open && [open[1], open[3]]);
     at[2] = overTools(m, at[2], k, open);
   }
-  m.all!.over = b[0] * q + at[1] < 0 || b[2] * q + at[1] > freeOf(m) || b[1] * k + at[2] < top - 1 || b[3] * k + at[2] > m.VH - FOOT + 1;
+  m.all!.over = b[0] * k + at[1] < 0 || b[2] * k + at[1] > freeOf(m) || b[1] * k + at[2] < top - 1 || b[3] * k + at[2] > m.VH - FOOT + 1;
   return at;
 }
 // Where a map that is larger than its room lies in one direction: there, or as far beside it as it needs for what is open to be in the room;
@@ -84,26 +83,7 @@ function openChat(m: Model): Chat | null {
 // That box in the middle of so much of the window.
 function centred(m: Model, k: number, [x0, y0, x1, y1]: Box, room: number): Look {
   const top = m.top.bottom + ROOF;
-  return [k, (room - (x0 + x1) * across(m, k)) / 2, top + (m.VH - top - FOOT - (y0 + y1) * k) / 2];
-}
-// At which size all columns stand beside each other in the free width: from afar no card is wider than that. While he looks from afar at a
-// place of his own it stays, or the map would slide under his pointer with each agent that comes.
-function measureColumns(m: Model): void {
-  if (!m.auto && !m.fits && m.k < farAt(m)) return;
-  ease(m, m, 'columns', clamp(m.all && !m.heard && m.seen ? Math.min(allBeside(m), (freeOf(m) - 2 * EDGE) / (m.seen[2] - m.seen[0])) : allBeside(m), leastWide(m), widest(m)), 5);
-}
-// Narrower no card says who it is: then the columns go on at the right. Who heard a sentence are all in the window.
-const NARROWEST = 140; // px
-const leastWide = (m: Model): number => (m.heard ? WITH_ALL : NARROWEST / (2 * half(m)));
-export function allBeside(m: Model): number {
-  const [x0, ends] = span(m);
-  return Math.min(...ends.map(([x, words]) => (freeOf(m) - 2 * EDGE - words) / (x - x0)));
-}
-// All of it as it stands there.
-function fromAfar(m: Model): Box {
-  const [x0, ends] = span(m);
-  const [, y0, , y1] = bounds(m);
-  return [x0, y0, Math.max(...ends.map(([x, words]) => x + words / m.columns)), y1];
+  return [k, (room - (x0 + x1) * k) / 2, top + (m.VH - top - FOOT - (y0 + y1) * k) / 2];
 }
 function chatOf(m: Model, id: Id): Chat | undefined {
   const c = m.byId.get(id);
@@ -207,8 +187,7 @@ function part(m: Model): Look {
 // How much of the window stays empty beside a map that is cut, at the left, the right, the top and the foot; under 0: it goes on there.
 export function gaps(m: Model): Gaps {
   const [x0, y0, x1, y1] = bounds(m);
-  const q = across(m);
-  return [x0 * q + m.tx - EDGE, m.VW - EDGE - x1 * q - m.tx, y0 * m.k + m.ty - m.top.bottom - ROOF, m.VH - FOOT - y1 * m.k - m.ty];
+  return [x0 * m.k + m.tx - EDGE, m.VW - EDGE - x1 * m.k - m.tx, y0 * m.k + m.ty - m.top.bottom - ROOF, m.VH - FOOT - y1 * m.k - m.ty];
 }
 // After he answered it stands, but it does not show empty ground at one side while it goes on at the other one. most: what was empty then.
 function withoutGaps(m: Model, most: Gaps): Look | null {
@@ -234,10 +213,10 @@ export function fitted(m: Model, spare = 0): Look {
   const below = (top: number): Look => {
     const h = m.VH - top - 60;
     const k = clamp(Math.min(w / (x1 - x0), h / (y1 - y0)), LEAST, 1.12);
-    return [k, pad + (w - (x0 + x1) * across(m, k)) / 2, top + (h - (y0 + y1) * k) / 2];
+    return [k, pad + (w - (x0 + x1) * k) / 2, top + (h - (y0 + y1) * k) / 2];
   };
   const a = below(26);
-  const free = (f: Look) => freeOf(m) - pad - (x1 * across(m, f[0]) + f[1]);
+  const free = (f: Look) => freeOf(m) - pad - (x1 * f[0] + f[1]);
   const even = (f: Look): Look => {
     if (m.level) f[1] += Math.min(16, Math.max(0, free(f)) * 0.35);
     return f;
@@ -245,7 +224,7 @@ export function fitted(m: Model, spare = 0): Look {
   // The map steps aside for the words, and where there is no room for that it begins below them.
   let need = m.step.right;
   const see = (x: number, y: number) => {
-    if (y * a[0] + a[2] < m.top.bottom + 18) need = Math.max(need, m.top.right + 64 - (x * across(m, a[0]) + a[1]));
+    if (y * a[0] + a[2] < m.top.bottom + 18) need = Math.max(need, m.top.right + 64 - (x * a[0] + a[1]));
   };
   for (const c of m.chats) {
     if (c.vis < 0.3) continue;
@@ -391,7 +370,6 @@ export function settle(m: Model, soft = false): void {
   if (m.cut && (all || m.heard)) m.all = all ?? { over: false, lettering: null };
   m.aim = null;
   m.still = soft ? 0 : 9;
-  measureColumns(m);
   [m.k, m.tx, m.ty] = soft ? was : wanted(m);
   m.swift = soft ? 0.9 : 0;
   m.alive = soft && alive;
@@ -467,7 +445,6 @@ export function look(m: Model): boolean {
     m.moving = true;
     if (m.auto) anew(m);
   }
-  measureColumns(m);
   if (m.shows && m.fits === 'all' && !m.heard && openBox(m)) m.shows = null; // it stands in the view as that is fitted
   if (m.shows) follow(m);
   if (m.auto) m.chosen = false;
@@ -501,11 +478,8 @@ export function look(m: Model): boolean {
   const all = to[0] / m.k;
   const by = all ** e;
   const part = Math.abs(all - 1) < 1e-6 ? e : (1 - by) / (1 - all);
-  // Sideways the same, seen from the middle of the window: there its size can stand still while the height goes on.
-  const [x, was] = [rightOf(m) / 2, across(m)];
-  const wide = across(m, to[0]) / was;
   m.k *= by;
-  m.tx = x + (m.tx - x) * (across(m) / was) + (to[1] - x - (m.tx - x) * wide) * part;
+  m.tx = m.tx * by + (to[1] - m.tx * all) * part;
   m.ty = m.ty * by + (to[2] - m.ty * all) * part;
   m.still = 0;
   return true;
@@ -535,9 +509,14 @@ export function endOf(m: Model): -1 | 0 | 1 {
   const k = m.auto ? m.k : (m.aim?.[0] ?? m.k);
   return k <= LEAST ? -1 : k >= MOST ? 1 : 0;
 }
+// How much nearer one event of a pinch or of a wheel goes, dy in px. A pinch sends a few at a time, a notch of a mouse wheel 100 at once:
+// one event counts at most NOTCH, so that he never jumps past what he looks at.
+const [WHEEL, NOTCH] = [0.01, 18];
+export const byWheel = (dy: number): number => Math.exp(-clamp(dy, -NOTCH, NOTCH) * WHEEL);
+// What is under the pointer stays there, and all grows alike in both directions.
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
   const n = clamp(m.k * by, Math.min(LEAST, m.k), MOST);
-  m.tx = x - ((x - m.tx) * across(m, n)) / across(m);
+  m.tx = x - ((x - m.tx) * n) / m.k;
   m.ty = y - ((y - m.ty) * n) / m.k;
   m.k = n;
   byHand(m);
@@ -547,16 +526,16 @@ export function zoomAt(m: Model, x: number, y: number, by: number): void {
 export function zoomTo(m: Model, by: number): void {
   const [k, tx, ty] = m.aim ?? [m.k, m.tx, m.ty];
   const n = clamp(k * by, Math.min(LEAST, k), MOST);
-  const [x, y, was, will] = [rightOf(m) / 2, m.VH / 2, across(m, k), across(m, n)];
+  const [x, y] = [rightOf(m) / 2, m.VH / 2];
   byHand(m);
-  const b = n < farAt(m) ? fromAfar(m) : bounds(m);
+  const b = bounds(m);
   const mid = centred(m, n, b, 2 * x);
-  const [isWide, isHigh] = [(b[2] - b[0]) * will > 2 * x - 2 * EDGE, (b[3] - b[1]) * n > m.VH - m.top.bottom - ROOF - FOOT];
-  m.aim = [n, isWide ? x - ((x - tx) * will) / was : mid[1], isHigh ? y - ((y - ty) * n) / k : mid[2]];
+  const [isWide, isHigh] = [(b[2] - b[0]) * n > 2 * x - 2 * EDGE, (b[3] - b[1]) * n > m.VH - m.top.bottom - ROOF - FOOT];
+  m.aim = [n, isWide ? x - ((x - tx) * n) / k : mid[1], isHigh ? y - ((y - ty) * n) / k : mid[2]];
   if (!m.chats.length || !isBare(m, m.aim)) return;
-  const far = (c: Chat) => Math.hypot(c.x * was + tx - x, c.y * k + ty - y);
+  const far = (c: Chat) => Math.hypot(c.x * k + tx - x, c.y * k + ty - y);
   const c = m.chats.reduce((a, q) => (far(q) < far(a) ? q : a));
-  m.aim = [n, x - c.x * will, y - c.y * n];
+  m.aim = [n, x - c.x * n, y - c.y * n];
 }
 export function goTo(m: Model, x: number, y: number): void {
   const k = Math.min(MOST, Math.max(1.15, m.k * 1.3));
@@ -580,7 +559,7 @@ export function fitTo(m: Model, way: Fits): void {
   m.fits = way;
   refit(m, true);
 }
-const fitFor = (m: Model): string => `${m.VW} ${m.VH} ${m.side}${m.fits === 'all' ? '' : ` ${m.sel} ${m.columns.toFixed(3)}`}`;
+const fitFor = (m: Model): string => `${m.VW} ${m.VH} ${m.side}${m.fits === 'all' ? '' : ` ${m.sel}`}`;
 function refit(m: Model, soft: boolean): void {
   [m.fitFor, m.fitFoot] = [fitFor(m), 0];
   m.back = null;
@@ -607,17 +586,17 @@ function fitBox(m: Model, box: Box): Look {
   const [w, h] = [freeOf(m) - 2 * BESIDE, m.VH - m.top.bottom - ROOF - FOOT];
   return centred(m, clamp(Math.min(w / (box[2] - box[0]), h / (box[3] - box[1])), LEAST, 1.12), box, freeOf(m));
 }
-// All columns beside each other, as near as they have room. What he looked at stays in the middle of the height.
+// All columns beside each other, as near as they have room, but no nearer than they are drawn. What he looked at stays in the middle of the height.
 function fitWide(m: Model): Look {
   const [x0, y0, x1, y1] = bounds(m);
   const [left, right, top, end] = [EDGE, freeOf(m) - EDGE, m.top.bottom + ROOF, m.VH - FOOT];
-  const k = clamp(Math.max((right - left) / (x1 - x0), leastWide(m)), WITH_ALL, 1.12);
-  const [b, q, open]: [Box, number, Box | null] = [k < farAt(m) ? fromAfar(m) : [x0, y0, x1, y1], across(m, k), openBox(m)];
-  const [, tx, ty] = centred(m, k, b, freeOf(m));
+  const k = clamp((right - left) / (x1 - x0), WITH_ALL, 1);
+  const open = openBox(m);
+  const [, tx, ty] = centred(m, k, [x0, y0, x1, y1], freeOf(m));
   const mid = (top + end) / 2;
   return [
     k,
-    (b[2] - b[0]) * q > right - left + 1 ? within(left - b[0] * q, q, [b[0], b[2]], [left, right], open && [open[0], open[2]]) : tx,
+    (x1 - x0) * k > right - left + 1 ? within(left - x0 * k, k, [x0, x1], [left, right], open && [open[0], open[2]]) : tx,
     (y1 - y0) * k > end - top + 1 ? within(mid - ((mid - m.ty) / m.k) * k, k, [y0, y1], [top, end], open && [open[1], open[3]]) : ty,
   ];
 }
@@ -645,7 +624,7 @@ function anewOf(m: Model): void {
   m.auto = false;
   allOf(m);
 }
-const LOOKS = ['fits', 'fitFor', 'fitFoot', 'auto', 'chosen', 'all', 'back', 'k', 'columns', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills', 'laid', 'rooms', 'stood'] as const satisfies readonly (keyof Before)[];
+const LOOKS = ['fits', 'fitFor', 'fitFoot', 'auto', 'chosen', 'all', 'back', 'k', 'tx', 'ty', 'cut', 'tight', 'level', 'KF', 'head', 'rows', 'seen', 'step', 'focus', 'fills', 'laid', 'rooms', 'stood'] as const satisfies readonly (keyof Before)[];
 // The answer came: so he looked at the map before it.
 export function light(m: Model, heard: OnMap): void {
   const [k, tx, ty] = (m.returns && m.aim) ?? [m.k, m.tx, m.ty]; // on his way back from the last one
@@ -695,9 +674,8 @@ function withItsChat(m: Model, a: Agent, covered: number): void {
   const [H, h] = [half(m), (c.h ?? 0) / 2];
   const [x, y] = [a.x - c.x + c.X, a.y - c.y + c.Y];
   const k = m.auto ? wanted(m)[0] : (m.aim?.[0] ?? m.k);
-  const q = across(m, k);
-  const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / q), Math.max(c.X + H, x + ITS_NAME / q)];
-  if ((x1 - x0) * q > m.VW - covered - 2 * EDGE) return reveal(m, c.X, c.Y, H, covered, h);
+  const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / k), Math.max(c.X + H, x + ITS_NAME / k)];
+  if ((x1 - x0) * k > m.VW - covered - 2 * EDGE) return reveal(m, c.X, c.Y, H, covered, h);
   const long = Math.max(2 * h, (low(m) - 92 - m.top.bottom - ROOF) / k);
   const [y0, y1] = [Math.max(Math.min(c.Y - h, y - 24), c.Y + h - long), Math.min(Math.max(c.Y + h, y + 24), c.Y - h + long)];
   reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
@@ -732,7 +710,7 @@ function fill(m: Model, at: Look): boolean {
   m.fills = !bare;
   if (!bare || !may) return false;
   const [k, tx, ty] = at;
-  const far = (c: Chat) => Math.hypot(c.X * across(m, k) + tx - (m.VW - m.side) / 2, c.Y * k + ty - m.VH / 2);
+  const far = (c: Chat) => Math.hypot(c.X * k + tx - (m.VW - m.side) / 2, c.Y * k + ty - m.VH / 2);
   const isHere = (id: string) => m.byId.has(id.replace(/^done:/, '')) || !!trackAt(m, id) || m.talks.has(id) || m.beyond.some((f) => farKey(f) === id);
   const id = [m.sel, m.stands].find((x) => x && isHere(x)) ?? m.chats.filter((c) => c.vis > 0.5).reduce((a, b) => (far(b) < far(a) ? b : a)).id; // not one that is leaving
   show(m, id, m.side);
@@ -744,7 +722,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const room = m.VW - covered;
   if (room < 100) return; // the side has the whole window
   const [k, tx, ty] = m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
-  const [sx, sy, w] = [x * across(m, k) + tx, y * k + ty, wide * across(m, k)];
+  const [sx, sy, w] = [x * k + tx, y * k + ty, wide * k];
   // One that is wider than the room shows its left end, where its name begins.
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
   // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
@@ -775,8 +753,7 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
     return a >= lo - spare && b <= hi + spare ? was : clamp(was, lo + long / 2 - at, Math.max(lo + long / 2, hi - long / 2) - at);
   };
   const { k, tx, ty } = m;
-  const q = across(m);
-  return [to(sideways, tx, c.X * q, 2 * half(m) * q, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
+  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
 // Goes to those that lie outside in that direction, at the size one looks at now: to the one of them who waits longest for him, and when
 // nobody there asks at most one window far. Says whether the map goes anywhere for it.
@@ -784,7 +761,7 @@ export function slideTo(m: Model, edge: Edge): boolean {
   const its = those(m, edge);
   if (!its.length) return false;
   const { k, tx, ty, VW, VH } = m;
-  const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number, size = k) => most(...its.map(of)) * size;
+  const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
   const [asks] = askingAt(m, edge);
   const to = asks && toCard(m, asks, edge === 'left' || edge === 'right');
@@ -795,8 +772,8 @@ export function slideTo(m: Model, edge: Edge): boolean {
   m.swift = 0.9;
   if (edge === 'below') m.aim = [k, x, Math.max(to ? y : ty - page, low(m) - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, x, Math.min(to ? y : ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
-  else if (edge === 'left') m.aim = [k, Math.min(to ? x : tx + VW * 0.7, 40 - far((b) => b.x0, Math.min, across(m))), y];
-  else m.aim = [k, Math.max(to ? x : tx - VW * 0.7, right - 40 - far((b) => b.x1, Math.max, across(m))), y];
+  else if (edge === 'left') m.aim = [k, Math.min(to ? x : tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), y];
+  else m.aim = [k, Math.max(to ? x : tx - VW * 0.7, right - 40 - far((b) => b.x1, Math.max)), y];
   return Math.hypot(m.aim[1] - tx, m.aim[2] - ty) >= 1;
 }
 // A press at the same place soon after one on a word below the map goes on in its direction (sameWay). Says what the next press is measured

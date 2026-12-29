@@ -11,7 +11,7 @@ import { foldedWords } from './layout';
 import { isOnWay, orderOf, waysOf } from './heard';
 import { ahead, calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
 import { elsewhere, half, inLine, hisX, hisY, jobCurves, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
-import { across, width, wrap } from './text';
+import { width, wrap } from './text';
 import { groundOf } from './tracks';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
 
@@ -214,8 +214,7 @@ function agentsOf(m: Model, c: Chat): Box[] {
   return out;
 }
 export function inSight(m: Model, b: Box, [k, tx, ty]: Look = [m.k, m.tx, m.ty]): boolean {
-  const wide = across(m, k);
-  const [x0, y0, x1, y1] = [b[0] * wide + tx, b[1] * k + ty, b[2] * wide + tx, b[3] * k + ty];
+  const [x0, y0, x1, y1] = [b[0] * k + tx, b[1] * k + ty, b[2] * k + tx, b[3] * k + ty];
   return y0 >= 8 && isClear(m, x0 - 8, y0, x1 + 8, y1, m.side) && y1 <= m.VH - 8 && !(x0 < m.top.right + 12 && y0 < m.top.bottom + 10); // small letters stand up to 4 above it
 }
 

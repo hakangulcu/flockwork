@@ -17,7 +17,7 @@ import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
-import { across, clean, farAt, font, grown, width, widthAt, wrap, wrapAt } from './text';
+import { clean, farAt, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords, RING } from './layout';
 import { atWorkIn, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
 import { NOT_HEARD } from '../../../told';
@@ -29,8 +29,8 @@ export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
 
 export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: number, dragged: boolean): void {
-  const [{ k }, kx] = [m, across(m)]; // of the height, and of the width: from afar it is the larger one
-  const X = (x: number) => x * kx + m.tx;
+  const { k } = m;
+  const X = (x: number) => x * k + m.tx;
   const Y = (y: number) => y * k + m.ty;
   const px = (v: number) => (m.still > 8 ? Math.round(v * sharp) / sharp : v);
   const least = one(m, 'type-least');
@@ -117,11 +117,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (near < 0.5) return;
     g.globalAlpha = 1;
     g.fillStyle = C.ground;
-    g.fillRect(X(x - 4), Y(y), (w + 8) * kx, h * k);
+    g.fillRect(X(x - 4), Y(y), (w + 8) * k, h * k);
   }
   function box(x: number, y: number, w: number, h: number, r: number): void {
     g.beginPath();
-    g.roundRect(X(x), Y(y), w * kx, h * k, r * k);
+    g.roundRect(X(x), Y(y), w * k, h * k, r * k);
   }
   function lift(on: boolean, s = k, held = false): void {
     g.shadowColor = on && s > 0.4 ? C[held ? 'held-lift' : 'lift'] : 'transparent';
@@ -291,26 +291,19 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.strokeStyle = g.fillStyle = colour;
     g.lineWidth = w * k;
     if (!head) return stroke(way);
-    // In px of the window: from afar the map is wider than it is high, and the head keeps its form.
-    const on = way.map((s) => s.map((v, i) => (i % 2 ? Y(v) : X(v)) / k) as unknown as Curve);
-    const e = on.at(-1)!;
-    const all = headed(on, w, k);
-    const less = Math.min(1, (Math.hypot(e[6] - on[0]![0], e[7] - on[0]![1]) * 0.6) / all.long, lerp(1, 10 / (all.long * k), far)); // from afar no head is longer than 10 px, nor than its line
+    const e = way.at(-1)!;
+    const all = headed(way, w, k);
+    const less = Math.min(1, (Math.hypot(e[6] - way[0]![0], e[7] - way[0]![1]) * 0.6) / all.long, lerp(1, 10 / (all.long * k), far)); // from afar no head is longer than 10 px, nor than its line
     const { line, ux, uy, long, high } = { ...all, long: all.long * less, high: all.high * less };
     g.lineCap = 'butt';
-    g.beginPath();
-    line.forEach((s, i) => {
-      if (!i) g.moveTo(s[0] * k, s[1] * k);
-      g.bezierCurveTo(s[2] * k, s[3] * k, s[4] * k, s[5] * k, s[6] * k, s[7] * k);
-    });
-    g.stroke();
+    stroke(line);
     g.lineCap = 'round';
     g.setLineDash([]); // the head is whole
     const [x, y] = [e[6] - ux * 1.5, e[7] - uy * 1.5];
     g.beginPath();
-    g.moveTo(x * k, y * k);
-    g.lineTo((x - ux * long - uy * high) * k, (y - uy * long + ux * high) * k);
-    g.lineTo((x - ux * long + uy * high) * k, (y - uy * long - ux * high) * k);
+    g.moveTo(X(x), Y(y));
+    g.lineTo(X(x - ux * long - uy * high), Y(y - uy * long + ux * high));
+    g.lineTo(X(x - ux * long + uy * high), Y(y - uy * long - ux * high));
     g.closePath();
     g.fill();
   }
@@ -343,11 +336,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     let b = box;
     if (you?.on || m.hisX !== null) {
       const R = Math.max(one(m, 'him-r') * k, 17) / k;
-      const from = you!.x + (R * k + 10) / kx;
+      const from = you!.x + R + 10 / k;
       if (of === 'you' && to !== undefined && who[0] === you!.on && from > b[0]) {
         b = [from, b[1], from + b[2] - b[0], b[3]];
         if (b[2] > to) return null;
-      } else if (over(b, [-Infinity, you!.y - R, you!.x + (R * k) / kx, you!.y + R], 4 / k)) return null;
+      } else if (over(b, [-Infinity, you!.y - R, you!.x + R, you!.y + R], 4 / k)) return null;
     }
     // His lines came nearer to words that had their place before he moved the map.
     if (his.some((l) => meets(l, b, 4))) return null;
@@ -420,8 +413,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     text(wrap(m, [`In ${f.project}`, m.heard?.words.get(f.id)?.short].filter(Boolean).join(' · '), small, 400, room - 20, 1)[0], L + 20, y + 26.5 * Z, small, 400, C.ink2, 'left', alpha * near);
     text(wrap(m, f.name, words, 500, room, 1)[0], L, y + 47 * Z, words, 500, C.ink1, 'left', alpha * near);
     if (far > 0.01 && f.h * k >= 17) {
-      sign(f, c.x - H + 19 / kx, y + f.h / 2, 6 / k, alpha * far * 0.6);
-      say(`${f.name}, ${f.project}`, X(c.x - H) + 34, Y(y + f.h / 2) + 4.5, 13, 400, C.ink2, w * kx - 47, alpha * far);
+      sign(f, c.x - H + 19 / k, y + f.h / 2, 6 / k, alpha * far * 0.6);
+      say(`${f.name}, ${f.project}`, X(c.x - H) + 34, Y(y + f.h / 2) + 4.5, 13, 400, C.ink2, w * k - 47, alpha * far);
     }
     gone = c.inside < 0.5 || farOut(m, f);
     hit(id, c.x - H, y, w, f.h);
@@ -472,7 +465,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     gone = slid;
     // Where its words are drawn below: from afar they keep their size, so the place to press does too.
     const [wide, high] = [Math.max(120 * k, 90), Math.max(24 * k, 24)];
-    if (m.older.length) hit('older', x - wide / 2 / kx, lerp(Y(y) + Math.max(r * k, 17) + 13, Y(olderAt.y) - 4 * k, near) / k - m.ty / k - high / 2 / k, wide / kx, high / k);
+    if (m.older.length) hit('older', x - wide / 2 / k, lerp(Y(y) + Math.max(r * k, 17) + 13, Y(olderAt.y) - 4 * k, near) / k - m.ty / k - high / 2 / k, wide / k, high / k);
     gone = false;
     if (!seen) return;
     if (you.on) {
@@ -532,16 +525,16 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const above = Math.max(-Infinity, ...others.filter((c) => c.x + H > x && c.x - H < x + 2 * H && c.y < top).map((c) => c.y + c.h! / 2));
       if ((top - above) * k < size + 5) continue; // no room for it above the card
       // From far it may be longer than the card is wide, up to what stands next to it at that height.
-      const next = Math.min(b.frame.x + Math.max(w, 260 / kx), ...others.filter((c) => c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / kx));
+      const next = Math.min(b.frame.x + Math.max(w, 260 / k), ...others.filter((c) => c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / k));
       const pair = isPair(b.id) && near > 0.5; // what the two do is never cut off by the question
-      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * kx - (pair ? 14 + widthAt(m, howMany(m, b), Math.max(least, grown(m, small) * k)) : 0)), 1)[0]!;
+      const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * k - (pair ? 14 + widthAt(m, howMany(m, b), Math.max(least, grown(m, small) * k)) : 0)), 1)[0]!;
       const [sx, sy] = [X(x), Y(top) - Math.max(5, 14 * k)];
       const long = widthAt(m, s, size, 600);
       if (!shown(sy, size) || beside(sx, long)) continue;
       const few = Math.max(least, grown(m, small) * k);
       const count = howMany(m, b);
       const ends = long + 12 + widthAt(m, count, few);
-      const both = near > 0.5 && !!count && (pair || s === b.name) && ends <= 2 * H * kx + 1;
+      const both = near > 0.5 && !!count && (pair || s === b.name) && ends <= 2 * H * k + 1;
       const all = both ? ends : long;
       if (alpha > 0.5) {
         g.globalAlpha = 1; // a line that comes by stops at it
@@ -566,7 +559,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         }
       }
       const high = Math.max(28 * k, 26);
-      hit(id, x - 8 / kx, top - high / k, (all + 16) / kx, high / k);
+      hit(id, x - 8 / k, top - high / k, (all + 16) / k, high / k);
     }
   }
 
@@ -650,7 +643,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (a > 0.02) {
         g.globalAlpha = alpha;
         g.fillStyle = ground;
-        g.fillRect(X(x - 3), Y(y - 8 * Z), (width(m, s, small) + 6) * kx, 16 * Z * k);
+        g.fillRect(X(x - 3), Y(y - 8 * Z), (width(m, s, small) + 6) * k, 16 * Z * k);
       }
       text(s, x, y + 4.5 * Z, small, 400, C.ink3, 'left', a);
     }
@@ -688,7 +681,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [works, calls] = [is === 'works', is === 'asks' || is === 'failed'];
     const colour = works ? vendor(t.lead) : is === 'failed' ? C.failed : is === 'asks' ? C.waits : C.ink3;
     if (works) light(x0 + 5, y, colour, alpha);
-    else dot(t.x - H + 5 / kx, t.y, 3.4, colour, alpha);
+    else dot(t.x - H + 5 / k, t.y, 3.4, colour, alpha);
     const apart = (t.now ? 116 : 92) * Z * k; // px to the next line
     if (apart < 16 || (loose && !stands(m, y - 20, y + 8))) return;
     const [mid, on] = [smooth(0.42, 0.46, k), Math.max(smooth(28, 23, apart), smooth(23, 20, roomAbove(t.lead)))];
@@ -725,20 +718,19 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [cx, cy, cx1, cy1] = closed(m, c); // what is seen of it: at the edge it is closed
     const h = c.h!;
     const [x, y, asks] = [c.x - H, c.y - h / 2, c.asks !== null];
-    const r = lerp(one(m, 'card-r'), Math.max(one(m, 'card-r'), 8 / k), far);
-    // From afar who is idle steps back, and a card is a little higher than the map says, but never as high as the gap.
+    const r = one(m, 'card-r');
+    // From afar who is idle steps back.
     const [works, needs] = [!m.offline && (c.works || c.agents.some((a) => a.st === 'work')), asks || t.st.k === 'failed'];
-    const more = c.shut || c.opens !== null ? 0 : (far * Math.max(0, Math.min(41, h * k * 1.14) - h * k)) / k / 2;
     if ((m.heard || far > 0) && alpha > 0.05) {
       // Who stepped back is still a card: no line shows through it.
       g.globalAlpha = c.vis * c.inside;
       g.fillStyle = C.ground;
-      box(cx, cy - more, cx1 - cx, cy1 - cy + 2 * more, r);
+      box(cx, cy, cx1 - cx, cy1 - cy, r);
       g.fill();
     }
     g.globalAlpha = alpha * (works || needs ? 1 : lerp(1, 0.55, far));
     g.fillStyle = C.card;
-    box(cx, cy - more, cx1 - cx, cy1 - cy + 2 * more, r);
+    box(cx, cy, cx1 - cx, cy1 - cy, r);
     lift(far < 0.5 || m.hand.has(c.id), k, m.hand.has(c.id));
     g.fill();
     lift(false);
@@ -759,10 +751,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // Its edge says something else already: that he is on it, or has it open, stands around it.
     if (isOn(c.id) && says) {
       g.globalAlpha = bright;
-      const [out, up] = [4 / kx, 4 / k + more];
+      const out = 4 / k;
       g.strokeStyle = vendor(c);
       g.lineWidth = 1.6;
-      box(cx - out, cy - up, cx1 - cx + 2 * out, cy1 - cy + 2 * up, r + 4 / k);
+      box(cx - out, cy - out, cx1 - cx + 2 * out, cy1 - cy + 2 * out, r + out);
       g.stroke();
     }
     g.globalAlpha = alpha;
@@ -770,7 +762,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     else hit(c.id, cx, cy, cx1 - cx, cy1 - cy);
     // The words of one that stepped back stay as strong as they are today in such a case: 4.5:1.
     const strong = m.heard && lit(c.id) < 1 ? (alpha * one(m, 'dim')) / one(m, 'dim-heard') : alpha;
-    if (far > 0.01) smallCard(c, strong * far, works, needs, [X(cx), Y(cy - more), X(cx1), Y(cy1 + more)]);
+    if (far > 0.01) smallCard(c, strong * far, works, needs, [X(cx), Y(cy), X(cx1), Y(cy1)]);
     const a = strong * smooth(0.4, 1, near);
     if (a < 0.02) return;
 
@@ -907,7 +899,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const colour = asks ? C.waits : st.k === 'failed' ? C.failed : works ? C.ink : C.ink3;
     stateSign(R - 6, base - 4.5, c, works && !loud && !open, alpha);
     if (has) say(says, R - 17, base, 12, strong ? 600 : 400, colour, wide + 20, alpha, 'right');
-    if (R - L > 50) sign(c, (L + 6 - m.tx) / kx, (base - 4.5 - m.ty) / k, 6 / k, alpha * (strong ? 1 : 0.6));
+    if (R - L > 50) sign(c, (L + 6 - m.tx) / k, (base - 4.5 - m.ty) / k, 6 / k, alpha * (strong ? 1 : 0.6));
     say(name, L + 21, base, 13, strong ? 600 : open ? 500 : 400, strong || open ? C.ink : C.ink2, room - 17 - (has ? wide + 12 : 4), alpha);
     g.font = font(12);
     g.fillStyle = is === 'failed' ? C.failed : asks || (word && word.strong) ? C.ink : strong || open || word ? C.ink1 : C.ink3;
@@ -1040,10 +1032,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [line] = room >= 60 && words ? wrapAt(m, words, 12, 400, Math.floor(room), 1) : [];
       if (!line) return false;
       const b: Area = [x - 3, y - 12, x + widthAt(m, line, 12) + 3, y + 5];
-      if (taken.some((t) => over(t, b)) || behind(b[0], b[1], b[3]) || !inSight(m, [(b[0] - m.tx) / kx, (b[1] - m.ty) / k, (b[2] - m.tx) / kx, (b[3] - m.ty) / k])) return false;
+      if (taken.some((t) => over(t, b)) || behind(b[0], b[1], b[3]) || !inSight(m, [(b[0] - m.tx) / k, (b[1] - m.ty) / k, (b[2] - m.tx) / k, (b[3] - m.ty) / k])) return false;
       taken.push(b);
       say(line, x, y, 12, 400, colour, room, alpha);
-      if (id && far > 0.5) hit(id, (b[0] - m.tx) / kx, (b[1] - m.ty) / k, (b[2] - b[0]) / kx, (b[3] - b[1]) / k);
+      if (id && far > 0.5) hit(id, (b[0] - m.tx) / k, (b[1] - m.ty) / k, (b[2] - b[0]) / k, (b[3] - b[1]) / k);
       return true;
     };
     // Its agents: a name, or how many they are, beside the uppermost dot.
@@ -1456,8 +1448,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     else lost.add(id);
   }
   // From afar a line is still so wide to the pointer that he can point at it.
-  const thin = far > 0.5 ? [Math.max(0, 7 / kx - 12), Math.max(0, 7 / k - 12)] as const : null;
-  const widened = (h: (typeof m.hits)[number]): (typeof m.hits)[number] => (thin && m.talks.has(h[0]) ? [h[0], h[1] - thin[0], h[2] - thin[1], h[3] + 2 * thin[0], h[4] + 2 * thin[1]] : h);
+  const thin = far > 0.5 ? Math.max(0, 7 / k - 12) : 0;
+  const widened = (h: (typeof m.hits)[number]): (typeof m.hits)[number] => (thin && m.talks.has(h[0]) ? [h[0], h[1] - thin, h[2] - thin, h[3] + 2 * thin, h[4] + 2 * thin] : h);
   const layer = (hand: boolean): void => {
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);

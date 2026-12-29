@@ -19,7 +19,7 @@ import { canName, spread } from './calm';
 import { carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { FOOT, allBeside, byHand, endOf, fit, fitTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { FOOT, byHand, byWheel, endOf, fit, fitTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf, type Pressed } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
@@ -30,7 +30,7 @@ import { COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, 
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
-import { across, width, wrap } from './text';
+import { width, wrap } from './text';
 import { recountRows } from './rows';
 import { DOWN, JOB, REST, UP, doesIn, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
@@ -2671,7 +2671,7 @@ const away = (m: Model) => {
   return m;
 };
 // A point of the map on the screen.
-const onScreen = (m: Model, x: number, y: number) => [x * across(m) + m.tx, y * m.k + m.ty] as const;
+const onScreen = (m: Model, x: number, y: number) => [x * m.k + m.tx, y * m.k + m.ty] as const;
 
 it('a piece of work is a task, or a chat that he gave an order to, with all that it leads', () => {
   const m = afarDay('lead', 1440, 900, (c) => (c.id === 'delivery-tester' ? { taskId: null, parentId: null, startedBy: { chatId: 'delivery-lead', name: 'Lead' } } : {}));
@@ -2763,7 +2763,7 @@ const beside = (m: Model, id: string | null, side: number) => {
 };
 const isInView = (m: Model, id: string) => {
   const c = m.byId.get(id) as Chat;
-  const [x, w, y, h] = [c.x * across(m) + m.tx, half(m) * across(m), c.y * m.k + m.ty, (c.h! / 2) * m.k];
+  const [x, w, y, h] = [c.x * m.k + m.tx, half(m) * m.k, c.y * m.k + m.ty, (c.h! / 2) * m.k];
   return x - w >= 0 && x + w <= m.VW - m.side && y - h >= m.top.bottom && y + h <= m.VH - 40;
 };
 
@@ -2775,7 +2775,7 @@ it('Fit stays on while the window, the list or the side get another width, and s
     rest(m);
     const inView = () => {
       const [x0, y0, x1, y1] = bounds(m);
-      return x0 * across(m) + m.tx >= 0 && x1 * across(m) + m.tx <= m.VW - m.side + 1 && y0 * m.k + m.ty >= m.top.bottom - 1 && y1 * m.k + m.ty <= m.VH;
+      return x0 * m.k + m.tx >= 0 && x1 * m.k + m.tx <= m.VW - m.side + 1 && y0 * m.k + m.ty >= m.top.bottom - 1 && y1 * m.k + m.ty <= m.VH;
     };
     const was = view(m);
     expect([which, inView()]).toEqual([which, true]);
@@ -2819,7 +2819,7 @@ it('fits the width, and whom he opened with those that one leads; both stay on t
   expect(m.fits).toBeNull();
   fitTo(m, 'width');
   rest(m);
-  const wide = (x0 = bounds(m)[0], x1 = bounds(m)[2]) => [x0 * across(m) + m.tx, x1 * across(m) + m.tx].map(Math.round);
+  const wide = (x0 = bounds(m)[0], x1 = bounds(m)[2]) => [x0 * m.k + m.tx, x1 * m.k + m.tx].map(Math.round);
   const [l, r] = wide();
   expect([l! >= 0, r! <= 1440, r! - l! > 1300 || m.k >= 1.1]).toEqual([true, true, true]);
   const [a, c] = m.roots.filter((q) => q.kids.length) as [Chat, Chat];
@@ -2828,7 +2828,7 @@ it('fits the width, and whom he opened with those that one leads; both stay on t
   fitTo(m, 'open');
   rest(m);
   const now = () => piecesOf(m).find((q) => q.first.id === m.sel)!;
-  const isIn = () => [now().x0 * across(m) + m.tx >= 0, now().x1 * across(m) + m.tx <= m.VW - m.side, now().y0 * m.k + m.ty >= m.top.bottom, now().y1 * m.k + m.ty <= m.VH];
+  const isIn = () => [now().x0 * m.k + m.tx >= 0, now().x1 * m.k + m.tx <= m.VW - m.side, now().y0 * m.k + m.ty >= m.top.bottom, now().y1 * m.k + m.ty <= m.VH];
   expect([isIn(), m.fits]).toEqual([[true, true, true, true], 'open']);
   beside(m, c.id, 600); // the next one that he opens
   expect(isIn()).toEqual([true, true, true, true]);
@@ -2860,29 +2860,37 @@ function* sizes(m: Model, step = 0.96): Iterable<number> {
   byHand(m);
   m.alive = false;
   for (let k = 1.2; k > 0.1; k *= step) {
-    [m.k, m.tx, m.ty] = [k, 60 - bounds(m)[0] * across(m, k), 160 - bounds(m)[1] * k];
+    [m.k, m.tx, m.ty] = [k, 60 - bounds(m)[0] * k, 160 - bounds(m)[1] * k];
     yield k;
   }
 }
 const AFAR = ['four', 'lead', 'many', 'nine', 'full'] as const;
 
-it('from near to far it is one way: nothing changes its place, each card gets lower with the zoom, is 312 px wide as long as all columns fit, and nothing jumps', () => {
+it('zooms as a picture that comes nearer: at every size and with the pointer anywhere all distances and all cards grow by the factor of the zoom, both ways', () => {
   for (const which of AFAR)
-    for (const [w, h] of [[2102, 1053], [1440, 900], [1054, 739]] as const) {
-      const m = afarDay(which, w, h);
-      const [places, narrow] = [spotsOf(m), m.columns];
-      let was: number | null = null;
-      for (const k of sizes(m, 0.99)) {
-        drawn(m);
-        const [x0, , x1] = bounds(m);
-        const wide = 2 * half(m) * across(m);
-        if (was !== null) expect([which, w, k, Math.abs(was - wide) <= was * 0.0101]).toEqual([which, w, k, true]);
-        if (k < 0.5) expect([which, w, k, Math.round(wide)]).toEqual([which, w, k, Math.round(Math.max(k * 2 * half(m), Math.min(312, allBeside(m) * 2 * half(m))))]);
-        if (k < 0.5 && k > narrow) expect((x1 - x0) * across(m)).toBeLessThanOrEqual(Math.max((x1 - x0) * k, w - 40) + 1);
-        was = wide;
+    for (const [px, py] of [[160, 220], [720, 450], [1300, 800]] as const) {
+      const m = afarDay(which);
+      const places = spotsOf(m);
+      zoomAt(m, px, py, 0.1 / m.k);
+      const seen = () => drawn(m, 2).edges.map((e) => e.box); // the cards as they are painted
+      const under = [(px - m.tx) / m.k, (py - m.ty) / m.k] as const;
+      for (const by of [...Array(67).fill(1.05), ...Array(67).fill(1 / 1.05)] as number[]) {
+        const [was, k] = [seen(), m.k];
+        zoomAt(m, px, py, by);
+        const at = Math.hypot(under[0] * m.k + m.tx - px, under[1] * m.k + m.ty - py);
+        const now = seen();
+        const off = now.flatMap((q, i) => q.map((v, n) => Math.abs(v - (n % 2 ? py : px) - (was[i]![n]! - (n % 2 ? py : px)) * (m.k / k))));
+        expect([which, m.k, now.length === m.chats.length, at < 0.5, Math.max(...off) < 0.01]).toEqual([which, m.k, true, true, true]);
       }
-      expect([which, spotsOf(m) === places]).toEqual([which, true]);
+      expect(spotsOf(m)).toBe(places);
     }
+});
+
+it('one notch of a mouse wheel with Cmd goes a fifth nearer, and a pinch as fast as before', () => {
+  expect(byWheel(-100)).toBeGreaterThan(1.15);
+  expect(byWheel(-100)).toBeLessThanOrEqual(1.2);
+  expect(byWheel(100) * byWheel(-100)).toBeCloseTo(1);
+  expect(byWheel(-6)).toBeCloseTo(Math.exp(0.06));
 });
 
 it('at every size each word stands on its own card or beside it: none lies on another word or touches another card, and none is small', () => {
@@ -2910,16 +2918,16 @@ it('"older" can be pressed where it stands, at every size', () => {
   rest(m);
   for (const by of [1, 2.6, 6]) {
     if (by > 1) zoomAt(m, 300, 450, by);
-    [m.tx, m.ty] = [300 - m.him.x * across(m), 450 - m.him.y * m.k];
+    [m.tx, m.ty] = [300 - m.him.x * m.k, 450 - m.him.y * m.k];
     rest(m);
     const word = drawn(m).words.find((q) => /^2 older/.test(q.s))!;
     const [, x, y, w, h] = m.hits.find(([id]) => id === 'older')!;
-    const box = [x * across(m) + m.tx, y * m.k + m.ty, (x + w) * across(m) + m.tx, (y + h) * m.k + m.ty] as const;
+    const box = [x * m.k + m.tx, y * m.k + m.ty, (x + w) * m.k + m.tx, (y + h) * m.k + m.ty] as const;
     expect([by, box[0] <= word.x0 && box[2] >= word.x1, box[1] <= word.y0 && box[3] >= word.y1, box[3] - box[1] >= 20]).toEqual([by, true, true, true]);
   }
 });
 
-it('what is under the pointer stays under it while he zooms, on a card, on a line and on free ground, though the width follows the zoom later than the height', () => {
+it('what is under the pointer stays under it while he zooms, on a card, on a line and on free ground', () => {
   for (const which of AFAR) {
     const m = afarDay(which);
     drawn(m);
@@ -2928,16 +2936,13 @@ it('what is under the pointer stays under it while he zooms, on a card, on a lin
     for (const [x, y] of [[m.chats[0]!.x, m.chats[0]!.y], [c.x + half(m) - 9, c.y + 9], line, [m.him.x - 200, m.him.y + 170]] as const) {
       const [sx, sy] = onScreen(m, x, y);
       const id = pressed(m, x, y);
-      let small = false;
       for (const by of [...Array(60).fill(0.96), ...Array(90).fill(1.03), ...Array(20).fill(0.9)] as number[]) {
         zoomAt(m, sx, sy, by);
         const [nx, ny] = onScreen(m, x, y);
         expect([which, m.k, Math.hypot(nx - sx, ny - sy) < 0.01]).toEqual([which, m.k, true]);
-        small ||= across(m) > m.k * 1.2;
       }
       drawn(m);
       if (id && m.byId.has(id)) expect(pressed(m, x, y)).toBe(id);
-      expect(small || m.columns < 0.5).toBe(true);
       fit(m);
       rest(m);
     }
@@ -2953,9 +2958,9 @@ it('with − and + a map that has room as a whole stands whole in the free part 
       for (let i = 0; i < 9; i++) {
         zoomTo(m, 0.8);
         rest(m);
-        const all = m.chats.map((c) => [c.x * across(m) + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.y + c.h! / 2) * m.k + m.ty] as const);
+        const all = m.chats.map((c) => [c.x * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.y + c.h! / 2) * m.k + m.ty] as const);
         const [top, end] = [Math.min(...all.map((q) => q[1])), Math.max(...all.map((q) => q[2]))];
-        if (bounds(m)[3] * m.k - bounds(m)[1] * m.k > h - 80 - 110 || allBeside(m) < across(m) - 0.001) continue;
+        if (bounds(m)[3] * m.k - bounds(m)[1] * m.k > h - 80 - 110 || (bounds(m)[2] - bounds(m)[0]) * m.k > w - 48) continue;
         whole++;
         expect([which, w, m.k, top >= 80, end <= h - 80, all.every(([x]) => x > 0 && x < w)]).toEqual([which, w, m.k, true, true, true]);
       }
@@ -3016,7 +3021,7 @@ it.each(whose.flatMap(([what, day, of]) => zooms.map(([by, go]) => [what, by, da
   drawn(m);
   const [k, was] = [m.k, spotsOf(m)];
   const [x, y] = how === '−' ? [720, 450] : [300, 640];
-  const under = () => [(x - m.tx) / across(m), (y - m.ty) / m.k] as const;
+  const under = () => [(x - m.tx) / m.k, (y - m.ty) / m.k] as const;
   const [ux, uy] = under();
   for (let n = 0; n < 100 && endOf(m) !== -1; n++) {
     const last = m.aim?.[0] ?? m.k;
@@ -3035,7 +3040,7 @@ it.each(whose.flatMap(([what, day, of]) => zooms.map(([by, go]) => [what, by, da
   // "−" has no pointer: the map stands in the window.
   if (how === '−') {
     const [x0, y0, x1, y1] = bounds(m);
-    const all = [x0 * across(m) + m.tx, x1 * across(m) + m.tx - 1440, m.top.bottom - y0 * m.k - m.ty, y1 * m.k + m.ty - 820];
+    const all = [x0 * m.k + m.tx, x1 * m.k + m.tx - 1440, m.top.bottom - y0 * m.k - m.ty, y1 * m.k + m.ty - 820];
     expect([all[0]! > 0, all.slice(1).filter((v) => v > 0)]).toEqual([true, []]);
   }
   // As after a drag: a new chat, the side, another window.

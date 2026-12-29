@@ -22,7 +22,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, endOf, fit, fitTo, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, byWheel, endOf, fit, fitTo, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
@@ -35,7 +35,7 @@ import { Sizes } from './Sizes';
 import { toggle } from './questions';
 import { recountRows } from './rows';
 import { JOB, REST, brokenJobs, silentIn, trackAt, trackWith } from './tracks';
-import { across, font, forget } from './text';
+import { font, forget } from './text';
 import { asLeft, brokenOnes, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
 import { ToSwitches } from '../../../switches/ways';
 import '../../../calm/values.css';
@@ -84,7 +84,6 @@ export interface WingsHandle {
 }
 
 const BEAT = 15_000; // ages go on by themselves
-const WHEEL = 0.01;
 const placesOf = (m: Model): string => JSON.stringify([...m.places]);
 
 // Another project is another map, and so is the same one when it opens anew: nothing of the old one is left in it. Within half an
@@ -216,7 +215,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     const goes = look(m) || carried || waits;
     paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
-    if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${across(m)},${m.k})`;
+    if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
     const close = (box: HTMLElement, id: Id, shut: boolean) => {
       const had = shut && document.activeElement;
       if (had instanceof HTMLElement && box.contains(had)) {
@@ -231,13 +230,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (c?.is !== 'chat') continue;
       const s = m.Z * m.k;
       const [high, more] = highOf(m, box);
-      box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * across(m) + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
+      box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
       const inHand = m.hand.has(id);
       const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
       const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, m.heard ? 'dim-heard' : 'dim') : c.vis) * m.near * c.inside; // what he holds lies over it
       const other = isOther(c, box);
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
-      const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * across(m) + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * across(m)];
+      const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * m.k, covered.current);
       close(box, id, shut);
       box.style.opacity = String(seen);
@@ -251,7 +250,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (!other) hasButtons(m, c, high, more);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
-    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * across(m) + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
+    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
     m.alive = true;
     setFree(isLoose(m));
     setNames(canName(m));
@@ -458,7 +457,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (g) {
       const at = root.current!.getBoundingClientRect();
       const from = document.activeElement as HTMLElement | null;
-      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * across(m) + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
+      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * m.k + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
     }
     const t = thingOf(m, id);
     if (t) call.current.onOpen(t);
@@ -475,8 +474,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const m = model.current!;
       const h = id && isLoose(m) ? [...m.hits, ...m.gone].find((x) => x[0] === id) : undefined;
       if (h) {
-        const [x, y] = [(h[1] + h[3] / 2) * across(m) + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
-        if (x < 40 || y < roof(m, h[1] * across(m) + m.tx) + 40 || x > m.VW - 40 || y > low(m) - 100) {
+        const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
+        if (x < 40 || y < roof(m, h[1] * m.k + m.tx) + 40 || x > m.VW - 40 || y > low(m) - 100) {
           forHim(m);
           m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
         }
@@ -543,7 +542,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     };
     const ground = (e: { clientX: number; clientY: number }): [number, number] => {
       const [sx, sy] = spot(e);
-      return [(sx - m.tx) / across(m), (sy - m.ty) / m.k];
+      return [(sx - m.tx) / m.k, (sy - m.ty) / m.k];
     };
     // What he holds stays under the pointer, also when the map goes on under it.
     const hand = () => {
@@ -569,7 +568,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const isBand = (e: Event) => !!(e.target as HTMLElement).closest('.wings-band');
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) zoomAt(m, ...spot(e), Math.exp(-e.deltaY * WHEEL));
+      if (e.ctrlKey || e.metaKey) zoomAt(m, ...spot(e), byWheel(e.deltaY));
       else pan(m, -e.deltaX, -e.deltaY);
       if (m.held) {
         byHand(m);
