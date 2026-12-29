@@ -144,6 +144,29 @@ it('says since when a command runs, unless it is made to stay or may wait for hi
   expect(c.list()).toEqual([]);
 });
 
+it('says of a command without a result that it runs only while who ran it waits for it', () => {
+  // The result was never written, and the chat went on: with a word, or with the next call. The same of an agent.
+  for (const goesOn of ['text', 'call', 'agent']) {
+    const c = chat();
+    const by = goesOn === 'agent' ? c.starts('Measure') : null;
+    c.call('Bash', { command: 'cat look.mjs; date' }, by);
+    c.later(61 * MIN);
+    expect([goesOn, c.says().length]).toEqual([goesOn, 1]); // nobody can know it yet
+    if (goesOn === 'text') c.line({ type: 'assistant_text', text: 'The data settles it.' });
+    else c.back(c.call('Read', { file_path: '/repo/a.ts' }, by), true, 'x');
+    expect([goesOn, c.says()]).toEqual([goesOn, []]);
+  }
+  // The chat waits: what an agent of it does meanwhile, and the end of what began before, say nothing about it.
+  const c = chat();
+  const by = c.starts('Look');
+  const before = c.call('Read', { file_path: '/repo/a.ts' });
+  c.call('Bash', { command: 'python train.py' });
+  c.back(before, true, 'x');
+  c.bash('ls', true, '', by);
+  c.later(61 * MIN);
+  expect(c.says()).toEqual(['A command runs since 09:00: python train.py']);
+});
+
 it('keeps each check that was taken away until he knows it or it is back', () => {
   const c = chat();
   const by = c.starts('Fix the cart');

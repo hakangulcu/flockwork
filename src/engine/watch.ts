@@ -193,6 +193,7 @@ interface Call {
   command: string; // '': none
   folder?: string; // that it names for it
   behind?: true;
+  left?: true; // something newer came from who ran it
   file?: string;
   skips?: Skips[];
   of?: string[]; // the tasks and agents that it ends, or asks about
@@ -342,9 +343,9 @@ export class Watch {
   }
 
   line({ chatId, seq, at, item }: TranscriptEvent, home = ''): void {
-    if (item.type === 'assistant_text' || item.type === 'thinking') return;
     const c = this.of(chatId);
     if (seq <= c.seq) return;
+    if (item.type === 'assistant_text' || item.type === 'thinking') return void (this.wentOn(c, null) && this.changed.add(chatId));
     c.seq = seq;
     if (home && home !== c.home) [c.home, c.dir] = [home, go(null, home)];
     if (item.type === 'user_text') {
@@ -359,7 +360,16 @@ export class Watch {
     this.changed.add(chatId);
   }
 
+  // A chat or an agent waits for its commands. When something newer comes from it, one without a result does not run: the result was
+  // never written. Of several that it started at once only the last one is sure. True: there was one.
+  private wentOn(c: Kept, by: string | null): boolean {
+    const open = [...c.calls.values()].filter((x) => x.command && x.by === by && !x.left);
+    for (const x of open) x.left = true;
+    return open.length > 0;
+  }
+
   private called(c: Kept, seq: number, at: IsoTime, { callId, name, input, subagentOf: by }: Extract<TranscriptItem, { type: 'tool_call' }>): void {
+    this.wentOn(c, by);
     const call = { by, name, at, seq, command: '' };
     if (isShell(name)) {
       const folder = folderIn(name, input);
@@ -519,7 +529,7 @@ export class Watch {
     };
     for (const f of c.fails.values()) if (f.times >= this.limits.again && since(f.last) < this.limits.keepMs) say('again', f.callId, f.what, f, { times: f.times });
     for (const b of c.behind.values()) if (since(b.at) >= this.limits.longMs) say('long', b.callId, b.what, b);
-    if (!c.asks) for (const [callId, x] of c.calls) if (x.command && since(x.at) >= this.limits.longMs && !staysOn(x.command)) say('long', callId, this.said(x.command), x);
+    if (!c.asks) for (const [callId, x] of c.calls) if (x.command && !x.left && since(x.at) >= this.limits.longMs && !staysOn(x.command)) say('long', callId, this.said(x.command), x);
     for (const group of this.lost(c)) {
       const left = group.filter(([callId]) => !c.known.includes(`lost ${callId}`));
       const [callId, a] = left[0] ?? [];
