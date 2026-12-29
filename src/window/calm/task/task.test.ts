@@ -49,7 +49,7 @@ it('says beside the merge that the tests passed only when all of them did and no
   const part = check({ name: 'src/a.test.ts', end: 'failed', step: 'a' });
   expect(says([check(), part])).toMatchObject({ is: 'bad', step: 'a' });
   expect(says([check(), part, { ...part, step: 'b' }]).text).toBe('src/a.test.ts failed, and 1 more failed');
-  expect(says([check(), { ...part, covered: true }])).toMatchObject({ is: 'good' });
+  expect(says([check(), { ...part, covered: 'npm test' }])).toMatchObject({ is: 'good' });
   expect(says([check(), check({ kind: 'build', end: 'failed', step: 'b' })])).toMatchObject({ text: 'Build failed', is: 'bad', step: 'b' });
   expect(says([check(), check({ folder: 'web', end: 'unknown' })])).toMatchObject({ is: 'unknown' });
 });
