@@ -110,7 +110,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillText(s, px(X(x)), px(Y(y)));
     return true;
   }
+  const drawnLines: Curve[] = []; // of this picture, as long as words can stand beside them from afar
   function trace(l: readonly Curve[]): void {
+    if (far > 0.01) drawnLines.push(...l);
     l.forEach((s, i) => {
       if (!i) g.moveTo(X(s[0]), Y(s[1]));
       g.bezierCurveTo(X(s[2]), Y(s[3]), X(s[4]), Y(s[5]), X(s[6]), Y(s[7]));
@@ -681,6 +683,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // beginning above the line at every size, and goes on beyond the end of a short one where nothing stands.
   type Area = readonly [x0: number, y0: number, x1: number, y1: number]; // px of the window
   const labels: Area[] = [];
+  let named: (typeof m.hits)[number][] = []; // where the names of jobs stand: larger than the line there, so they are pressed for themselves
   let cards: Area[] | null = null;
   const cardsNow = (): Area[] => (cards ??= m.chats.filter((c) => c.vis > 0.3).map((c): Area => [X(c.x - H), Y(c.y - c.h! / 2), X(c.x + H), Y(c.y + c.h! / 2)]));
   function fewWords(t: Track, is: Way, alpha: number): void {
@@ -708,7 +711,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const stated = st ? comes(t.steps, 'state', Math.min(readable, (GAP * k * (left - x0 + long + 14 + stLong)) / (x1 - x0))) : 0;
     const shown = cutAt(m, name, size, weight, t.steps.state?.on ? x1 - stLong - 14 - left : end - left);
     put(shown, left, base, size, weight, weight === 600 ? C.ink : C.ink2, alpha);
-    labels.push([left - 3, top - 2, left + widthAt(m, shown, size, weight) + 3, base + 4]);
+    const wide = widthAt(m, shown, size, weight) + 6;
+    labels.push([left - 3, top - 2, left - 3 + wide, base + 4]);
+    if (t.inside >= 0.5) named.push([t.id, (left - 3 - m.tx) / k, (top - 2 - m.ty) / k, wide / k, (base + 6 - top) / k]);
     put(st, x1, base - high, stSize, calls ? 600 : 400, calls ? colour : C.ink3, alpha * stated, 'right');
     const does = comes(t.steps, 'does', Math.max(readable * 0.56, (size * 1.5 + LINE + 12) / ((t.now ? 116 : 92) * Z)));
     const under = y + Math.max(15, (t.now ? 27 : 25) * high);
@@ -803,7 +808,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const loud = t.st.k === 'limit' || t.st.k === 'silent'; // it stands still, but nothing failed
     const [glows, Q] = [works && !needs && !open && !loud, Math.max(1, drawn(small) / 12)];
     const [left, right, top, mark] = [X(L), X(R), Y(y) + (afar?.y ?? 0), Y(y) + signAt(h, k) - 4.5 * (Q - 1)];
-    if (!hasName(m, h)) {
+    c.wordy = hasName(m, h, m.alive && c.wordy ? k * GAP : k);
+    if (!c.wordy) {
       // So small that no word has room: only who needs him or works says so.
       if (works || needs || open) stateSign(right - 5, mark, c, glows, strong, Q);
       return;
@@ -1070,6 +1076,56 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (id && far > 0.5) hit(id, (b[0] - m.tx) / k, (b[1] - m.ty) / k, (b[2] - b[0]) / k, (b[3] - b[1]) / k);
       return true;
     };
+    // The lines of this picture by height, each in every strip of the window through which it goes. at: where it lies, px of the window.
+    const STRIP = 48; // px
+    let strips: { s: Curve; at: Area }[][] | null = null;
+    const linesAt = (y: number): readonly { s: Curve; at: Area }[] => {
+      if (!strips) {
+        strips = [];
+        for (const s of drawnLines) {
+          const at: Area = [X(Math.min(s[0], s[2], s[4], s[6])), Y(Math.min(s[1], s[3], s[5], s[7])), X(Math.max(s[0], s[2], s[4], s[6])), Y(Math.max(s[1], s[3], s[5], s[7]))];
+          if (at[2] < 0 || at[0] > right) continue;
+          for (let n = Math.max(0, Math.floor((at[1] - 5) / STRIP)); n <= Math.min(m.VH, at[3] + 12) / STRIP; n++) (strips[n] ??= []).push({ s, at });
+        }
+      }
+      return strips[Math.floor(y / STRIP)] ?? [];
+    };
+    // From where to where a line runs behind words at that height, in px of the window. null: it does not come there.
+    const behindWords = (s: Curve, y: number): readonly [number, number] | null => {
+      const [top, low] = [y - 12, y + 5];
+      let [lo, hi, x0, y0] = [Infinity, -Infinity, X(s[0]), Y(s[1])];
+      for (let i = 1; i <= 24; i++) {
+        const [u, v] = [i / 24, 1 - i / 24];
+        const [a, b, c, d] = [v * v * v, 3 * v * v * u, 3 * v * u * u, u * u * u];
+        const [x1, y1] = [X(a * s[0] + b * s[2] + c * s[4] + d * s[6]), Y(a * s[1] + b * s[3] + c * s[5] + d * s[7])];
+        if (Math.max(y0, y1) >= top && Math.min(y0, y1) <= low)
+          for (const edge of [top, low]) {
+            const x = y1 === y0 ? (edge === top ? x0 : x1) : lerp(x0, x1, clamp((edge - y0) / (y1 - y0)));
+            [lo, hi] = [Math.min(lo, x), Math.max(hi, x)];
+          }
+        [x0, y0] = [x1, y1];
+      }
+      return hi < lo ? null : [lo, hi];
+    };
+    // Where words begin so that no line runs through them, and how much room they have there, up to the next line or the end. Where a line
+    // leaves less room than they need they begin behind it, but at most so many px (off) farther: else they would stand at something else.
+    const between = (x: number, y: number, end: number, off = Infinity, need = 60): [x: number, room: number] => {
+      const most = x + off;
+      const all: (readonly [number, number])[] = [];
+      for (const { s, at } of linesAt(y)) {
+        if (at[2] <= x - 6 || at[0] >= end || at[1] > y + 5 || at[3] < y - 12) continue;
+        // One that lies flat or stands upright is there from its one end to the other.
+        const own = at[3] - at[1] < 1 || at[2] - at[0] < 1 ? ([at[0], at[2]] as const) : behindWords(s, y);
+        if (own) all.push(own);
+      }
+      for (const [lo, hi] of all.sort((p, q) => p[0] - q[0])) {
+        if (hi <= x - 6 || lo >= end) continue;
+        if (lo - 6 - x >= need) return [x, Math.min(lo - 6 - x, roomAt(x, y))];
+        x = hi + 12;
+        if (x > most) return [x, 0];
+      }
+      return [x, Math.min(end - x, roomAt(x, y))];
+    };
     // Its agents: a name, or how many they are, beside the uppermost dot.
     for (const c of m.chats) {
       const all = c.inside > 0.5 && c.vis > 0.3 ? c.agents.filter((a) => isLive(a) && a.app > 0.5 && !hidden(a)) : [];
@@ -1078,27 +1134,30 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const counts = [work && `${plural(work, 'agent')} at work`, failed && (work ? `${failed} failed` : `${plural(failed, 'agent')} failed`)].filter(Boolean).join(', ');
       const own = all.filter((a) => a.sg > 0);
       const top = (own.length ? own : all).reduce((a, b) => (b.gy < a.gy ? b : a));
-      const [x, y] = [Math.max(...(own.length ? own : all).filter((a) => (a.gy - top.gy) * k < 14).map((a) => X(a.gx))) + 9, Y(top.gy)];
+      const [x0, y] = [Math.max(...(own.length ? own : all).filter((a) => (a.gy - top.gy) * k < 14).map((a) => X(a.gx))) + 9, Y(top.gy)];
       const crosses = ahead(c) > 0 && Math.abs(y - Y(c.y)) < 12; // the line to those it leads
       const [ty, colour, alpha] = [crosses ? Math.min(y, Y(c.y)) - 7 : y + 4, work ? C.ink2 : C.failed, far * c.vis * lit(c.id)];
       // Above that line they end where it turns to the first of those.
-      const turns = crosses ? [...c.kids.map((o) => leadCurves(m, o)), ...c.jobs.map((t) => jobCurves(m, t))].flatMap((way) => way.filter((p) => p[7] < p[1] - 1).map((p) => X(p[0]) - x)) : [];
-      const room = Math.min(roomAt(x, ty), ...turns);
+      const turns = crosses ? [...c.kids.map((o) => leadCurves(m, o)), ...c.jobs.map((t) => jobCurves(m, t))].flatMap((way) => way.filter((p) => p[7] < p[1] - 1).map((p) => X(p[0]))) : [];
+      const few = plural(all.length, 'agent');
+      const [x, room] = between(x0, ty, Math.min(right, ...turns), 80, all.length > 1 ? widthAt(m, few, 12) : undefined);
       if (all.length === 1) lay(`of ${c.id}`, all[0]!.id, all[0]!.full, x, ty, room, colour, alpha);
-      else lay(`of ${c.id}`, null, counts, x, ty, room, colour, alpha, true) || lay(`all ${c.id}`, null, plural(all.length, 'agent'), x, ty, room, colour, alpha, true);
+      else lay(`of ${c.id}`, null, counts, x, ty, room, colour, alpha, true) || lay(`all ${c.id}`, null, few, x, ty, room, colour, alpha, true);
     }
-    // The last words of a talk: beside its line, or above it.
+    // The last words of a talk: beside its line where that is farthest out, or above it.
     for (const { t, way } of [...letters.lines].reverse()) {
       const last = lost.has(t.key) || (m.heard && isOnWay(m, t.key)) ? undefined : latest(t);
       if (!last) continue;
       const alpha = far * lit(t.key) * Math.min(t.a.vis, t.b.vis);
       const colour = t.now ? C.ink1 : C.ink2;
-      const pieces1 = way.map((s) => [X(s[0]), Y(s[1]), X(s[6]), Y(s[7])] as const).sort((p, q) => Math.hypot(q[2] - q[0], q[3] - q[1]) - Math.hypot(p[2] - p[0], p[3] - p[1]));
-      for (const [ax, ay, bx, by] of pieces1.slice(0, 3)) {
+      const pieces1 = way.map((s) => [X(s[0]), Y(s[1]), X(s[6]), Y(s[7]), s] as const).sort((p, q) => Math.hypot(q[2] - q[0], q[3] - q[1]) - Math.hypot(p[2] - p[0], p[3] - p[1]));
+      for (const [ax, ay, bx, by, s] of pieces1.slice(0, 3)) {
         const upright = Math.abs(ax - bx) < 2 && Math.abs(ay - by) >= 17;
         if (!upright && Math.abs(ay - by) > 2) continue;
-        const [x, y] = upright ? [ax + 12, (ay + by) / 2 + 4] : [Math.min(ax, bx) + 12, ay - 6];
-        if (lay(`talk ${t.key}`, t.key, clean(last.text), x, y, Math.min(upright ? 320 : Math.abs(bx - ax) - 28, roomAt(x, y)), colour, alpha)) break;
+        const y = upright ? (ay + by) / 2 + 4 : ay - 6;
+        const from = (upright ? (behindWords(s, y)?.[1] ?? ax) : Math.min(ax, bx)) + 12;
+        const [x, room] = between(from, y, upright ? from + 320 : Math.max(ax, bx) - 16, upright ? 0 : Infinity);
+        if (lay(`talk ${t.key}`, t.key, clean(last.text), x, y, room, colour, alpha)) break;
       }
     }
     // What he ordered goes first when the map gets smaller.
@@ -1108,8 +1167,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       for (const c of m.chats) {
         const [part] = c.his && c.order && !m.loud.has(c.id) && c.inside > 0.5 ? leadCurves(m, c).slice(-1) : [];
         if (!part || Math.abs(part[1] - part[7]) > 1) continue;
-        const [x, y] = [X(part[0]) + 10, Y(part[7]) - 6];
-        lay(`you ${c.id}`, `you|${c.id}`, clean(c.order!.text), x, y, X(part[6]) - x - 10, C.ink2, orders * both(c.id, 'you') * c.vis);
+        const y = Y(part[7]) - 6;
+        const [x, room] = between(X(part[0]) + 10, y, X(part[6]) - 10);
+        lay(`you ${c.id}`, `you|${c.id}`, clean(c.order!.text), x, y, room, C.ink2, orders * both(c.id, 'you') * c.vis);
       }
   }
 
@@ -1501,7 +1561,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
     if (!hand) trips();
     names(of(m.bunches, (b) => [BUNCH + b.id]));
+    named = [];
     for (const t of of(m.jobs, (t) => [t.lead.id])) track(t);
+    m.hits.push(...named); // over the line of every job, and under the cards
     for (const c of chats) {
       gone = c.inside < 0.5;
       card(c);

@@ -119,11 +119,14 @@ function untilThen(m: Model, c: Chat): string {
 }
 // Its CLI ended with an error, and he has not seen that yet: what the head counts, as every page does.
 export const broke = (m: Model, c: Chat): boolean => c.now.state === 'crashed' && !m.saw.has(c.id);
-const badOnes = (m: Model, c: Chat): number => (c.asked ? c.asked.filter((q) => q.is === 'failed' && !m.saw.has(q.id)).length : Number(broke(m, c)));
+export const badOnes = (m: Model, c: Chat): number => (c.asked ? c.asked.filter((q) => q.is === 'failed' && !m.saw.has(q.id)).length : Number(broke(m, c)));
 // The chats that the head counts as failed: with one that answered a short question, their one card.
 export const brokenOnes = (m: Model): Chat[] => m.chats.filter((c) => badOnes(m, c) > 0);
 // Those whose last turn ended with a question to him that is still open (counts.ts, questionOf), the newest first.
-export const endedOnes = (m: Model): Chat[] => (m.offline ? [] : m.chats.filter((c) => endedAsking(c.now as Protocol)).sort((a, b) => b.last - a.last));
+export function endedOnes(m: Model): Chat[] {
+  const at = (c: Chat): string => endedAsking(c.now as Protocol)?.at ?? '';
+  return m.offline ? [] : m.chats.filter(at).sort((a, b) => at(b).localeCompare(at(a)) || a.id.localeCompare(b.id));
+}
 const resting = (c: Chat): boolean => c.now.state === 'idle' || c.now.state === 'finished_unread';
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.
@@ -471,7 +474,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, timed: false, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, wordy: false, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
