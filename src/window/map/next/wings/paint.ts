@@ -1080,8 +1080,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [x, y] = [Math.max(...(own.length ? own : all).filter((a) => (a.gy - top.gy) * k < 14).map((a) => X(a.gx))) + 9, Y(top.gy)];
       const crosses = ahead(c) > 0 && Math.abs(y - Y(c.y)) < 12; // the line to those it leads
       const [ty, colour, alpha] = [crosses ? Math.min(y, Y(c.y)) - 7 : y + 4, work ? C.ink2 : C.failed, far * c.vis * lit(c.id)];
-      if (all.length === 1) lay(`of ${c.id}`, all[0]!.id, all[0]!.full, x, ty, roomAt(x, ty), colour, alpha);
-      else lay(`of ${c.id}`, null, counts, x, ty, roomAt(x, ty), colour, alpha, true) || lay(`all ${c.id}`, null, plural(all.length, 'agent'), x, ty, roomAt(x, ty), colour, alpha, true);
+      // Above that line they end where it turns to the first of those.
+      const turns = crosses ? [...c.kids.map((o) => leadCurves(m, o)), ...c.jobs.map((t) => jobCurves(m, t))].flatMap((way) => way.filter((p) => p[7] < p[1] - 1).map((p) => X(p[0]) - x)) : [];
+      const room = Math.min(roomAt(x, ty), ...turns);
+      if (all.length === 1) lay(`of ${c.id}`, all[0]!.id, all[0]!.full, x, ty, room, colour, alpha);
+      else lay(`of ${c.id}`, null, counts, x, ty, room, colour, alpha, true) || lay(`all ${c.id}`, null, plural(all.length, 'agent'), x, ty, room, colour, alpha, true);
     }
     // The last words of a talk: beside its line, or above it.
     for (const { t, way } of [...letters.lines].reverse()) {

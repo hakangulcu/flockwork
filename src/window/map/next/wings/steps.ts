@@ -56,7 +56,7 @@ export const apart = (m: Model, k: number): number => Math.max(LINE, 21 * m.Z * 
 export const DETAILS: readonly Detail[] = ['state', 'account', 'name', 'row', 'foot', 'all'];
 const EACH = 1.04; // from one to the next
 const SAYS = 100; // px: on a narrower card no sentence says anything
-const FOOT = 6; // px from the foot of a line to the edge of its card, at least
+const FOOT = 5; // px from the foot of a line to the edge of its card, at least
 // Of the size at which all can be read. One turn of the wheel does not reach from one of these to the next.
 const AT = { account: 0.77, name: 0.8, row: 0.87, foot: 0.945, low: 0.955, late: 0.975 };
 // short: how it stands, in the fewest words. speaks: whether it has a sentence that says what it does or what came of it.
@@ -67,9 +67,9 @@ export function ladderOf(m: Model, c: Chat, name: string, weight: number, short:
   if (c.ladder && c.ladder.of.every((x, i) => x === of[i])) return c.ladder;
   const has = !!t.foot.length || !!t.end;
   const footTop = has ? h - 20 - (t.foot.length && t.end ? 24 * m.Z : 0) : h;
-  // With so many lines of its name: does the n-th line below it have room? above: the line of its foot is there too.
+  // Does the n-th line below its name have room, also below all of its name where that stands there? above: the line of its foot is there too.
   const fits = ({ y, step, lines }: Named, k: number, n: number, above: boolean): boolean => {
-    const at = y + Math.max((lines.length - 1) * step, (t.name.length - 1) * 24 * m.Z * k) + below(m, k) + (n - 1) * apart(m, k);
+    const at = y + Math.max((lines.length - 1) * step, k * CLOSE < near * AT.name ? 0 : (t.name.length - 1) * 24 * m.Z * k) + below(m, k) + (n - 1) * apart(m, k);
     return at + (above ? 13 : FOOT) <= (above ? footTop : h) * k;
   };
   // A card with a foot and no line for anything else has its sentence where the foot comes to stand: then that comes last.
@@ -79,7 +79,7 @@ export function ladderOf(m: Model, c: Chat, name: string, weight: number, short:
   const from = Array.from({ length: most }, () => Infinity);
   let clear = near * 0.93;
   const least = SAYS / (2 * half(m));
-  for (let k = clear, [lines, isClear] = [most, true]; k * GAP > least && (lines || isClear); k /= 1.02) {
+  for (let k = clear, [lines, isClear] = [most, true]; k * GAP > least && (lines || isClear); k /= 1.035) {
     const named = nameAt(m, h, k, name, weight);
     while (lines && !fits(named, k, lines, has && !isLow && k > (near * AT.foot) / GAP)) lines--;
     for (let n = 0; n < lines; n++) from[n] = k;
