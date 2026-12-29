@@ -39,7 +39,7 @@ it('says of a job how it stands, what it does and what is known of its branch', 
   expect(stand.map((j) => [j.key, j.is, j.word, j.does, j.pull?.text ?? null, j.branch, j.agents.map((a) => a.id).join(' '), j.atWork])).toEqual([
     ['shop/reader', 'works', 'At work', 'Editing wait.ts', 'Pushed', 'late-answer', 'late-answer reader try', 2],
     ['shop/gift', 'works', 'At work', 'Newer', 'Pull request 230 merged', 'gift', 'gift older newer', 2],
-    ['shop/asking', 'asks', 'Asks you', 'It wants to run: npm run try-bank', null, 'asking', 'asking', 1],
+    ['shop/asking', 'asks', 'Asks you', 'Wants to run a command: npm run try-bank', null, 'asking', 'asking', 1],
     ['shop/mails', 'failed', `Failed ${clock(at(30))}`, 'The test mail server did not start.', null, null, 'mails', 0],
     ['shop/week', 'silent', `Ended ${clock(at(30))}`, 'It ended without a report.', null, null, 'week', 0],
     ['shop/cut', 'silent', `Ended ${clock(at(30))}`, 'It ended without a report.', null, 'cut', 'cut', 0],

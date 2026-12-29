@@ -45,12 +45,10 @@ export type Way = JobNow['is'] | 'unknown'; // unknown: the engine is gone, and 
 export const wayOf = (m: Model, t: Track): Way => (!t.now ? (t.rest.every((j) => j.is === 'finished' || j.is === 'merged') ? 'finished' : 'silent') : m.offline && goes(t.now) ? 'unknown' : t.now.is);
 export const wordOf = (m: Model, t: Track): string => (!t.now ? '' : wayOf(m, t) === 'unknown' ? 'Not known' : t.now.word);
 export const nameOf = (t: Track): string => t.now?.name ?? moreLine(t.rest).text;
-// What it asks stands in the words of the card of its lead, where it is answered.
-const asked = (s: string): string => s.replace(/^It wants to run([^:]*): /, 'Wants to run a command$1: ').replace(/^It wants /, 'Wants ');
 export function doesIn(t: Track): { s: string; bad?: boolean }[] {
   const more = moreLine(t.rest);
   const does = t.now?.does ?? '';
-  return (t.now ? [{ s: t.now.is === 'asks' ? asked(does) : does }] : [{ s: more.failed, bad: true }, { s: more.rest }]).filter((b) => b.s);
+  return (t.now ? [{ s: does }] : [{ s: more.failed, bad: true }, { s: more.rest }]).filter((b) => b.s);
 }
 export const doesOf = (t: Track): string => doesIn(t).map((b) => b.s).join(' · ');
 export const branchOf = ({ now }: Track): string => now?.branch ?? (now?.job.unnamed && !now.job.gone ? 'Its branch has no name yet' : '');
