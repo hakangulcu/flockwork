@@ -260,13 +260,13 @@ it.each([
 });
 
 describe('planNow', () => {
-  const steps = [{ text: 'Read the rules', state: 'done' as const }, { text: 'Collect the findings', state: 'now' as const, since: ago(9) }, { text: 'Check them', state: 'open' as const }];
+  const steps = [{ text: 'Fill the cart', state: 'done' as const }, { text: 'Try each way to pay', state: 'now' as const, since: ago(9) }, { text: 'Pay with a bad network', state: 'open' as const }];
   const plan = { steps, at: ago(9), callId: 'p' };
   const busy = { state: 'working', plan } as const;
 
   it('says how far the plan is while the chat or an agent of its works, and nothing at rest or once all is done', () => {
-    expect(planNow(chat(busy))).toEqual({ of: 3, done: 1, step: { n: 2, text: 'Collect the findings', since: ago(9) }, next: 'Check them', at: ago(9) });
-    expect(planSays(chat(busy))).toBe('Step 2 of 3: Collect the findings');
+    expect(planNow(chat(busy))).toEqual({ of: 3, done: 1, step: { n: 2, text: 'Try each way to pay', since: ago(9) }, next: 'Pay with a bad network', at: ago(9) });
+    expect(planSays(chat(busy))).toBe('Step 2 of 3: Try each way to pay');
     expect(planNow(chat({ plan, agents: [{ id: 'a', state: 'working' } as ChatAgent] }))?.done).toBe(1);
     expect(planNow(chat({ plan }))).toBeNull();
     expect(planNow(chat({ ...busy, plan: { ...plan, steps: steps.map(({ text }) => ({ text, state: 'done' as const })) } }))).toBeNull();
@@ -274,6 +274,6 @@ describe('planNow', () => {
 
   it('is no line for what he asked after the plan was last touched', () => {
     expect(planSays(chat(busy, [5, ORDER]))).toBeNull();
-    expect(planSays(chat(busy, [12, ORDER]))).toBe('Step 2 of 3: Collect the findings');
+    expect(planSays(chat(busy, [12, ORDER]))).toBe('Step 2 of 3: Try each way to pay');
   });
 });

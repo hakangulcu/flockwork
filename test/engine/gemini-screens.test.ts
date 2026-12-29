@@ -385,7 +385,8 @@ alone('a turn waits for a subagent whose command runs in the background, and not
 });
 
 alone('an ask waits for a command that the chat runs in the background, and not for one that never tells its end', async () => {
-  await begin(['Boss', 'A', 'Killed', 'Serves']);
+  let on = 0; // so much later than now
+  await begin(['Boss', 'A', 'Killed', 'Serves'], {}, {}, { now: () => Date.now() + on, watchTickMs: 50 });
   const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
   const serves = ask('Serves', 'TESTS');
   const [tested, killed] = await Promise.all([ask('A', 'TESTS 2500'), ask('Killed', 'TESTS 2500 killed')]);
@@ -394,6 +395,11 @@ alone('an ask waits for a command that the chat runs in the background, and not 
   expect(killed).toMatch(/I wait for the tests\.\n\n\(The app: a command .*runs on, or ended without a word/);
 
   expect(h.chat('Serves').state).toBe('working');
+  // The app says of the one that still runs that it takes long, and knows that the other has ended.
+  on = 61 * 60_000;
+  await h.waitFor(() => !!h.chat('Serves').watched, 'the long command');
+  expect(['Serves', 'A'].map((c) => h.chat(c).watched?.map((w) => [w.kind, w.what]))).toEqual([[['long', 'npm test']], undefined]);
+  on = 0;
   const now = Date.now;
   const later = vi.spyOn(Date, 'now').mockImplementation(() => now() + 31 * 60_000);
   try {

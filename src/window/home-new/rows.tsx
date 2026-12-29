@@ -22,6 +22,7 @@ export interface Does {
   look(l: LookRow): void;
   noticed(x: Noticed): void;
   away(x: Noticed): void;
+  known(x: NonNullable<Noticed['watched']>): void; // he knows these: the engine leaves them out from now on
   map(projectId: Id): void;
   all(): void;
   act(a: HomeAct, said?: { key: string; text: string }): void;
@@ -181,11 +182,17 @@ export const EndedLine = memo(function EndedLine({ row, lit, does }: { row: Ende
 
 export const NoticedLine = memo(function NoticedLine({ x, lit, does }: { x: Noticed; lit: boolean; does: Does }) {
   return (
-    <WorkRow item={`noticed:${x.key}`} is="open" still name={x.name} project={x.project} onProject={() => x.projectId && does.map(x.projectId)} state={whenOf(x.since, does.now)} at={x.since} text={x.says} title={x.says} lit={lit} onOpen={() => does.noticed(x)}
+    <WorkRow item={`noticed:${x.key}`} is="open" still name={x.name} project={x.project} onProject={() => x.projectId && does.map(x.projectId)} state={whenOf(x.since, does.now)} at={x.since} text={x.says} most={x.watched && 3} title={x.says} lit={lit} onOpen={() => does.noticed(x)}
       far={
-        <button type="button" className="c-link" title="It does not come back for the same matter" onClick={() => does.away(x)}>
-          Seen
-        </button>
+        x.watched ? (
+          <button type="button" className="c-link" onClick={() => does.known(x.watched!)}>
+            I know
+          </button>
+        ) : (
+          <button type="button" className="c-link" title="It does not come back for the same matter" onClick={() => does.away(x)}>
+            Seen
+          </button>
+        )
       }
     />
   );

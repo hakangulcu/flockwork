@@ -223,6 +223,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
       now.open(x.thing);
     },
     away: (x) => setAway((all) => putAway(all, x)),
+    known: ({ chatId, ids }) => ids.forEach((finding) => void conn.send({ type: 'watched_known', chatId, finding }).catch(() => {})),
     map: (id) => {
       leave();
       onMap(id);

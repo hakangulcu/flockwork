@@ -1,5 +1,5 @@
 // Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { afterEach, expect, it as alone, vi } from 'vitest';
@@ -1412,4 +1412,18 @@ it('a copy of a chat that asks on its screen gets the other answer, and the ques
   await h.waitFor(() => h.chat('A (2)').state === 'finished_unread', 'the end of its turn');
   expect((await items('A (2)')).filter(({ item }) => item.type === 'question')).toHaveLength(1); // it does not ask again
   expect(prompts().filter((p) => p.includes('For you he chose answer'))).toHaveLength(1);
+});
+
+it('hears on the screen of a chat that a command in the background ended', async () => {
+  await begin(['A']);
+  await send('hello');
+  await answered('done: hello');
+  const over: string[] = [];
+  h.engine['watching'].over = (_chat, task) => void over.push(task);
+  const { accountId, sessionId, cwd } = h.chat('A');
+  const file = createClaudeAdapter({ command: 'false' }).sessionFile!(h.engine.snapshot().accounts.find((a) => a.id === accountId)!, sessionId!, cwd)!;
+  appendFileSync(file, `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(), content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>' })}\n`);
+  await send('and now');
+  await answered('done: and now');
+  expect(over).toEqual(['b1']);
 });

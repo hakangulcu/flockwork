@@ -1,6 +1,6 @@
 // Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, held, noticed, suggested, brakes, night, slept, first, told, rows, comes or full): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
-import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
+import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem, type Watched } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
@@ -176,6 +176,9 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
         ['f-units', 'Cups and grams', 'Flour and sugar are right. Butter is next.', { projectId: 'p-recipes' }],
         ['f-print', 'Print a recipe', 'It fits on one page with up to twelve lines.', { projectId: 'p-recipes', ...outside('terminal') }],
       ];
+      const wrong = (id: Id, kind: Watched['kind'], what: string, min: number, x: Partial<Watched> = {}): Watched => ({ id, kind, what, since: ago(min), seq: 1, ...x });
+      works[3]![3].watched = [wrong('w1', 'again', 'npm run lint', 31, { times: 3 }), wrong('w2', 'again', 'npm test -- gift-cards', 9, { times: 5 }), wrong('w3', 'long', 'node scripts/load-old-cards.mjs', 74)];
+      works[4]![3].watched = [wrong('w4', 'taken', "it.skip('the bot says goodbye', () => {", 26, { how: 'skip' }), wrong('w5', 'lost', 'Read the old answers', 17)];
       works.forEach(([id, name, text, more], i) => chat(id, name, { ...doing(['Running npm test', 'Editing refunds.js', 'Reading basket.ts', 'Reading files'][i % 4]!), ...more }, [you(40 + i, `${name}, please.`), ...(text ? [says(4 + i, text)] : [])]));
       const asks = (id: Id, name: string, min: number, question: string, options: [string, string][], more: Partial<Chat> = {}) => chat(id, name, { state: 'asked_you', ...more }, [you(min + 30, `${name}, please.`), [min, { type: 'question', requestId: `${id}-q`, questions: [{ question, header: 'Choice', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }] }]]);
       asks('f-tax', 'The new tax table', 7, 'The table names three rates for books. Which one counts for a book that is sold together with a toy, when both stand in one line of the order, the customer paid with a gift card, and one of the two comes back later? The old shop took the higher rate for the whole line and corrected it by hand at the end of the month; eleven of those corrections are still open, and nobody wrote down why. I can take the higher rate, split the line, or stop such a line and ask the person at the counter. Whichever it is counts from the next order on.', [['Split the line', 'Each part gets its own rate. Old orders stay as they are.'], ['The higher rate', 'As the old shop did it.']]);

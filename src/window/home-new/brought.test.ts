@@ -540,6 +540,25 @@ describe('what the app noticed', () => {
     expect(lines({ failed: { ...failed, of: 'c2 a' } }, opened)).toHaveLength(1); // of a newer commit
   });
 
+  it('says what went wrong in a chat once: not again after he opened it, but the next one', () => {
+    const one = { id: 'again c1', kind: 'again' as const, what: 'npm test', times: 3, since: ago(9), seq: 12 };
+    const two = { ...one, id: 'taken c2 0', kind: 'taken' as const, how: 'forced' as const, what: 'git push -f' };
+    const with_ = (...watched: Chat['watched'] & object) => app({ progress: [], sameWork: [], tasks: alone, chats: s.app!.chats.filter((c) => c.id === 'n-vat').map((c) => ({ ...c, watched })) });
+    const [line] = noticed(with_(one));
+    expect([line!.name, line!.says, line!.thing]).toEqual(['Prices with VAT', '“npm test” failed 3 times in a row', { kind: 'chat', id: 'n-vat', seq: 12 }]);
+    expect(noticed(with_({ ...one, times: 4 }, two), [openedAs(line!)]).map((x) => x.says)).toEqual(['A push with force: git push -f']);
+  });
+
+  it('puts what went wrong of one kind in a chat in one row, whose "I know" is only for what it shows, and keeps it as long as the engine does', () => {
+    const skip = (i: number) => ({ id: `t${i}`, kind: 'taken' as const, how: 'skip' as const, what: `it.skip('part ${i}')`, since: ago(6000 - i), seq: i, ...(i === 5 ? { agent: { callId: 'a', name: 'Fixer' } } : {}) });
+    const x = change(app({ progress: [], sameWork: [], tasks: alone }), 'n-vat', { watched: [1, 2, 3, 4, 5].map(skip) });
+    const [row, ...others] = noticed(x).filter((n) => n.watched);
+    expect([others, row!.watched]).toEqual([[], { chatId: 'n-vat', ids: ['t5', 't4', 't3'] }]);
+    expect(row!.says).toBe("Agent Fixer: A test was switched off: it.skip('part 5') · A test was switched off: it.skip('part 4') · A test was switched off: it.skip('part 3') · 2 more");
+    const html = rowOf(drawn(x, since), 'noticed:watched n-vat taken');
+    expect([wordsOf(html).at(-1), countOf(modelOf(x))]).toEqual(['I know', countOf(modelOf(app({ progress: [], sameWork: [], tasks: alone })))]);
+  });
+
   it('goes by itself once it is not true any more, and says nothing of what is not known', () => {
     const kinds = (x: ClientState, offline = false) => noticed(x, [], offline).map((n) => n.key.split(' ')[0]);
     expect(kinds(s)).toEqual(['busy', 'meanwhile', 'same', 'same', 'silent']);
