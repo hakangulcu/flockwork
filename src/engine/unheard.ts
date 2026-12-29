@@ -64,6 +64,7 @@ const SETTLE_MS = 3_000; // after the last chat came to rest
 const LEAD_LETTERS = 40_000; // of what the user was told: one that is cut makes the model say that he was not told
 const NEWEST_LETTERS = 4_000; // of these for the lead's newest words, before all else
 const FIRST_WORDS = 3; // of the lead after each report
+const BLOCK_LETTERS = 1_500; // of a block between ``` marks, such as a text to paste into another chat, when his words do not fit whole
 const PULL_LETTERS = 20_000;
 const MOST_LETTERS = 120_000; // of one question: about 46,000 tokens
 const QUOTE = { min: 10, max: 1_500 };
@@ -102,21 +103,41 @@ export interface ToldWords {
   text: string;
   place: UnheardFinding['place'];
   about?: boolean; // it speaks of this task. Only of a lead that is not in it, which has others too
+  whole?: string; // all of it, where toldIn cut a block of `text`
 }
 export interface Material {
   title: string;
   reports: readonly HeardReport[]; // oldest first
-  told: readonly ToldWords[]; // oldest first
+  told: readonly ToldWords[]; // whole, oldest first
   pull: string | null;
 }
 
 const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
 const name = (text: string): string => inside(cutTo(text.replace(/\s+/g, ' '), 80));
 
-// All of it, when there is room. Of a long talk: the lead's newest words, as they can be what led to the question; what speaks of this
-// task; the lead's first words after each report; and of the rest the newest.
-export function toldIn({ reports, told }: Pick<Material, 'reports' | 'told'>, most = LEAD_LETTERS): ToldWords[] {
-  if (told.reduce((n, w) => n + w.text.length, 0) <= most) return [...told];
+// From a line that opens a block to the one that closes it, or to the end when none does. Lists and quotes can hold one.
+const BLOCK = /^(?:[^\S\n]|>|(?:[-*+]|\d{1,3}[.)])[^\S\n])*(`{3,})[^`\n]*\n[\s\S]*?(^(?:[^\S\n]|>)*\1`*[^\S\n]*$|(?![\s\S]))/gm;
+// The beginning of each long block, how much is left out, and the line that closes it.
+const shortBlocks = (text: string): string =>
+  text.replace(BLOCK, (block: string, _marks, end: string) => {
+    if (block.length <= BLOCK_LETTERS) return block;
+    const all = block.slice(0, block.length - end.length).replace(/\n$/, '');
+    const sign = (n: number) => `\n[… ${n.toLocaleString('en')} more letters of this block are not shown here]${end && `\n${end}`}`;
+    const shown = cutTo(all, BLOCK_LETTERS - sign(all.length).length);
+    return shown + sign(all.length - shown.length);
+  });
+
+// All of it, when there is room. Of a long talk long blocks are cut, so that a text to paste pushes out nothing that he was told. When that
+// is still too long: the lead's newest words, as they can be what led to the question; what speaks of this task; the lead's first words
+// after each report; and of the rest the newest. The words come here without the secrets: half a key is not known as one.
+export function toldIn({ reports, told: all }: Pick<Material, 'reports' | 'told'>, most = LEAD_LETTERS): ToldWords[] {
+  const fits = (list: readonly ToldWords[]) => list.reduce((n, w) => n + w.text.length, 0) <= most;
+  if (fits(all)) return [...all];
+  const told = all.map((w): ToldWords => {
+    const text = shortBlocks(w.text);
+    return text === w.text ? w : { ...w, text, whole: w.text };
+  });
+  if (fits(told)) return told;
   const keep = new Set<ToldWords>();
   let left = most;
   const take = (w: ToldWords) => void (!keep.has(w) && (left -= w.text.length, keep.add(w)));
@@ -133,8 +154,8 @@ export function toldIn({ reports, told }: Pick<Material, 'reports' | 'told'>, mo
 }
 
 // Null: what the lead told leaves no room for the newest report. Reports go in whole; of too many the oldest stay out: what was settled
-// since is then not asked about.
-export function materialOf(m: Material): { text: string; reports: readonly HeardReport[] } | null {
+// since is then not asked about. told: all of it, for what comes after the answer.
+export function materialOf(m: Material): { text: string; reports: readonly HeardReport[]; told: readonly ToldWords[] } | null {
   const told = toldIn(m);
   const pull = m.pull && cutTo(m.pull, PULL_LETTERS);
   let left = MOST_LETTERS - told.reduce((n, w) => n + w.text.length, 0) - (pull?.length ?? 0);
@@ -152,7 +173,7 @@ export function materialOf(m: Material): { text: string; reports: readonly Heard
     (pull && inside(pull)) || '(no pull request)',
     '\n===== END =====',
   ].join('\n');
-  return { text, reports };
+  return { text, reports, told: m.told };
 }
 
 /* ---------- the answer ---------- */
@@ -202,8 +223,9 @@ export function moreIn(answer: string): number {
 
 const KINDS: readonly UnheardFinding['kind'][] = ['open', 'never real', 'decision'];
 
-// What of the model's answer counts: at most two, and only words of a report. Null: it cannot be read.
-export function findingsIn(answer: string, reports: readonly HeardReport[], told: readonly ToldWords[]): UnheardFinding[] | null {
+// What of the model's answer counts: at most two, and only words of a report that the lead did not tell him word for word since. told: all of
+// it, also what the model did not get. unplaced: how many of the two have another kind, or words that stand in no report. Null: it cannot be read.
+export function findingsIn(answer: string, reports: readonly HeardReport[], told: readonly ToldWords[]): { findings: UnheardFinding[]; unplaced: number } | null {
   let list: unknown;
   try {
     list = (JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) as { unheard?: unknown }).unheard;
@@ -212,6 +234,7 @@ export function findingsIn(answer: string, reports: readonly HeardReport[], told
   }
   if (!Array.isArray(list)) return null;
   const out: UnheardFinding[] = [];
+  let unplaced = 0;
   for (const x of list.slice(0, 2)) {
     const kind = isMap(x) && KINDS.find((k) => k === x.kind);
     const place = <T extends { text: string }>(all: readonly T[], quote: unknown) => {
@@ -222,15 +245,19 @@ export function findingsIn(answer: string, reports: readonly HeardReport[], told
       return null;
     };
     const said = kind && place(reports, x.agent_words);
-    if (!said || out.some((f) => sameQuote(f.text, said.text))) continue;
+    if (!said) {
+      unplaced++;
+      continue;
+    }
     const { by, at, place: where } = said.from;
+    if (out.some((f) => sameQuote(f.text, said.text)) || told.some((w) => w.at >= at && wordsIn(w.text, x.agent_words))) continue;
     const more = place(told, (x as Record<string, unknown>).chat_words);
     out.push({
       ...{ id: randomUUID(), kind, by, at, text: said.text, place: where },
       told: more && { chatId: more.from.chatId, at: more.from.at, text: more.text, place: more.from.place },
     });
   }
-  return out;
+  return { findings: out, unplaced };
 }
 
 /* ---------- in the engine ---------- */
@@ -318,7 +345,7 @@ interface Look {
   material?: DoneMaterial;
   parts?: Parts;
 }
-// What the question about the reports gets, without the secrets.
+// What the question about the reports gets, without the secrets, and before anything is cut.
 export type Compared = Pick<Material, 'title'> & Pick<TaskRecord, 'reports' | 'told'> & { pull: { title: string; text: string } | null };
 type Gone = Pick<UnheardFinding, 'text' | 'outside'>;
 type Lead = { chat: Chat; from: IsoTime | null; accountId: Id | null };
@@ -359,7 +386,7 @@ export async function cleaned(
   store: Store,
   m: Compared & Pick<DoneMaterial, 'asked' | 'orders'> & { words: readonly ToldWords[]; whose: readonly Whose[] },
   read: (known: Set<string>) => Promise<Change | null | undefined>,
-): Promise<{ secrets: string[]; compared: Compared; change: Change | null | undefined; commands: Command[] }> {
+): Promise<{ secrets: string[]; compared: Compared; words: ToldWords[]; change: Change | null | undefined; commands: Command[] }> {
   const pause = pauses();
   const known = new Set(ownSecrets());
   const { title, pull, reports, words, told, asked, orders } = m;
@@ -367,21 +394,22 @@ export async function cleaned(
   const commands = await commandsIn(store, m.whose, known);
   const change = await read(known);
   const secrets = listed(known);
+  const clean = new Map<object, object>(); // `words` has `told` too
   const hidden = async <T extends { name: string | null; text: string }>(all: readonly T[]): Promise<T[]> => {
-    const out: T[] = [];
     for (const x of all) {
-      out.push({ ...x, name: x.name && hide(x.name, secrets), text: hide(x.text, secrets) });
+      if (clean.has(x)) continue;
+      clean.set(x, { ...x, name: x.name && hide(x.name, secrets), text: hide(x.text, secrets) });
       await pause();
     }
-    return out;
+    return all.map((x) => clean.get(x) as T);
   };
   const compared: Compared = {
     title: hide(title, secrets),
     pull: pull && { title: hide(pull.title, secrets), text: hide(pull.text, secrets) },
     reports: await hidden(reports),
-    told: await hidden(toldIn({ reports, told })),
+    told: await hidden(told),
   };
-  return { secrets, compared, change, commands };
+  return { secrets, compared, words: await hidden(words), change, commands };
 }
 
 // What was done: the question, and the one that follows when something was found. Null: the app closes. warned: of a branch the loud findings
@@ -976,13 +1004,14 @@ export class UnheardLook {
     return this.deps.task(task.id) !== task || this.stop.signal.aborted;
   }
 
-  private async compare(task: Task, lead: Lead, way: Way, { reports: all, told, leftOut, apart }: TaskRecord, material: { text: string; reports: readonly HeardReport[] }, base: Omit<Unheard, 'state' | 'at'>): Promise<void> {
+  private async compare(task: Task, lead: Lead, way: Way, { reports: all, leftOut, apart }: TaskRecord, material: NonNullable<ReturnType<typeof materialOf>>, base: Omit<Unheard, 'state' | 'at'>): Promise<void> {
     const { deps } = this;
     const { id } = task;
     const got = await this.askModel('reports compared', task, lead, way, SYSTEM, QUESTIONS[way.questions[0]!], material.text);
     if (this.stop.signal.aborted) return;
     const more = 'why' in got ? 0 : moreIn(got.text);
-    const findings = 'why' in got ? null : findingsIn(got.text, material.reports, toldIn({ reports: material.reports, told }));
+    const read = 'why' in got ? null : findingsIn(got.text, material.reports, material.told);
+    const { findings, unplaced } = read ?? {};
     for (const f of findings ?? []) {
       const outside = await this.outsideOf(material.reports.find((r) => r.place.chatId === f.place.chatId && r.place.seq === f.place.seq && r.at === f.at)!);
       if (outside) f.outside = outside;
@@ -996,7 +1025,7 @@ export class UnheardLook {
     const kept = this.keptOf(id, findings, last?.findings, earlier, (a, b) => sameQuote(a.text, b.text), (f) => ({ text: f.text, ...(f.outside ? { outside: f.outside } : {}) }));
     this.put(task, {
       ...{ state: 'answered', at, leadId: lead.chat.id, asked: base.asked, newer: null, toldSince: null, apart },
-      answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings, ...(more ? { more } : {}) },
+      answer: { at, model: way.name, reports: material.reports.length, leftOut: leftOut + all.length - material.reports.length, findings, ...(more ? { more } : {}), ...(unplaced ? { unplaced } : {}) },
       earlier: kept,
       ...(done ? { done } : {}),
     });
@@ -1037,7 +1066,7 @@ export class UnheardLook {
         return to && typeof s.from !== 'string' && ((s.kind === 'order' && to.agent) || ((s.kind === 'ask' || s.kind === 'tell') && whose.some((w) => w.chatId === to.chatId))) ? [{ at: s.at, to: to.agent ? 'an agent' : nameOf(to.chatId), text: s.text }] : [];
       })
       .sort((a, b) => a.at.localeCompare(b.at));
-    const { secrets, compared, change, commands } = await cleaned(
+    const { secrets, compared, words: heard, change, commands } = await cleaned(
       deps.store,
       { title: task.name, pull, reports, words, told: record.told, asked, orders, whose },
       (known) =>
@@ -1049,7 +1078,7 @@ export class UnheardLook {
     if (!two) return { look: null, compared };
     if (!change) return { look: { at, why: change === null ? 'big' : 'failed' }, compared };
     const ran = await ranOf(deps.store, commands, secrets);
-    const material: DoneMaterial = { title: task.name, asked, orders, reports, told: toldIn({ reports, told: words }, ROOM.told), change, ran };
+    const material: DoneMaterial = { title: task.name, asked, orders, reports, told: toldIn({ reports, told: heard }, ROOM.told), change, ran };
     return { look: { at, material, parts: partsOf(material, secrets) }, compared };
   }
 

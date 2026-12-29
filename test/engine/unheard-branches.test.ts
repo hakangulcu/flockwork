@@ -154,6 +154,30 @@ it('looks once at a branch that an agent of a chat pushed, with the words since 
   expect(looks()).toEqual([]);
 });
 
+it('keeps what he was told in both questions beside long texts to paste, and shows nothing as untold that stands in the part of these that was cut', async () => {
+  await setup();
+  const steps = Array.from({ length: 12 }, (_, i) => `Step ${i + 1} of refund-cards. ${'It goes on as planned. '.repeat(95)}End of step ${i + 1}.`);
+  const paste = (last: string) => `Paste this about refund-cards into the other chat:\n\`\`\`text\n${'Read the plan before you begin.\n'.repeat(235)}${last}\n\`\`\`\nTell me what it says.`;
+  gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'never real', agent_words: WARNS, chat_words: null, why: '' }, { kind: 'risk', agent_words: OPEN, chat_words: null, why: '' }] }), usage });
+  const TOLD = 'The notes of the members stay behind.';
+  judges = (text) => (text.includes(TOLD) ? { told: TOLD } : {});
+  await turn((ctx) => {
+    agent(ctx, 'refund-cards');
+    for (const step of steps) says(ctx, step);
+    for (const last of [WARNS, TOLD]) says(ctx, paste(last));
+  });
+  await looked();
+  for (const { text } of [reports[0]!, changes[0]!]) {
+    expect(steps.filter((s) => !text.includes(s))).toEqual([]);
+    expect(text.match(/more letters of this block are not shown here/g)).toHaveLength(2);
+    expect(text).toContain('Tell me what it says.');
+    expect(text).not.toContain(TOLD);
+  }
+  const [look] = looks();
+  expect(look!.findings).toMatchObject([{ what: DONE.what, loud: false, quiet: { told: TOLD.slice(0, -1) } }]);
+  expect(look!.reports).toMatchObject({ read: 1, unplaced: 1 }); // the kind that it does not know
+});
+
 it('cannot loop: not after a restart, a failure, the same push again, a rebase or a second branch at the same commit', async () => {
   await setup();
   finds = () => ({ why: 'failed' });

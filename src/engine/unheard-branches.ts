@@ -584,7 +584,7 @@ export class BranchLooks {
     const one = compared.reports.length ? materialOf({ title: compared.title, reports: compared.reports, told: compared.told, pull: null }) : null;
     let two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null = null;
     if (change) {
-      const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told }, ROOM.told), change, ran: await ranOf(store, commands, secrets), beside: work.beside, away: work.away };
+      const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told: compared.told }, ROOM.told), change, ran: await ranOf(store, commands, secrets), beside: work.beside, away: work.away };
       two = { material, parts: partsOf(material, secrets) };
     }
     // Reading took a moment: once more, right before it costs something.
@@ -621,16 +621,17 @@ export class BranchLooks {
     const reportOf = (f: UnheardFinding) => one!.reports.find((r) => r.at === f.at && r.place.seq === f.place.seq && r.place.chatId === f.place.chatId)!;
     const compare = async () => {
       const warned = one && (await this.shared.askModel('reports compared', null, lead, way, SYSTEM, QUESTIONS[way.questions[0]!], one.text));
-      const found = warned && !('why' in warned) ? findingsIn(warned.text, one!.reports, two?.material.told ?? []) : null;
+      const read = warned && !('why' in warned) ? findingsIn(warned.text, one!.reports, one!.told) : null;
+      const found = read && read.findings;
       for (const f of found ?? []) {
         const outside = await this.outsideOf(reportOf(f));
         if (outside) f.outside = outside;
         if (reportOf(f).unplaced === 'doubt') f.unplaced = true;
       }
-      return { warned, found };
+      return { warned, found, unplaced: read?.unplaced };
     };
     const compared = compare();
-    const [{ warned, found }, done] = await Promise.all([
+    const [{ warned, found, unplaced }, done] = await Promise.all([
       compared,
       two &&
         askDone(
@@ -660,7 +661,7 @@ export class BranchLooks {
       ...(asked ? { asked } : {}),
       ...{ state: read ? 'looked' : 'not', at: this.iso() },
       findings: findings.sort((a, b) => Number(b.loud) - Number(a.loud)),
-      reports: { ...start.reports, ...(more ? { more } : {}), ...(warned && 'why' in warned ? { why: warned.why } : one && !found ? { why: 'unreadable' } : {}) },
+      reports: { ...start.reports, ...(more ? { more } : {}), ...(unplaced ? { unplaced } : {}), ...(warned && 'why' in warned ? { why: warned.why } : one && !found ? { why: 'unreadable' } : {}) },
       change: { ...start.change, ...(done && 'not' in done ? { why: done.not.why } : done?.unplaced ? { unplaced: done.unplaced } : {}) },
     });
   }
@@ -861,8 +862,8 @@ export class BranchLooks {
     const all = apart ? null : await headsOf(project);
     const tip = all && baseOfHead(project, head.ref, branch, all);
     const base = tip && (await this.baseAt(project, head, tip).catch(() => null));
-    const { secrets, change, commands } = await cleaned(store, { title: branch, pull: null, reports, words: told, told, asked, orders, whose }, async (known) => (base ? readChange(project.repoPath, base, commit, known, this.stop.signal).catch(() => undefined) : undefined));
-    const material: DoneMaterial = { title: branch, asked, orders, reports, told: toldIn({ reports, told }, ROOM.told), change: change ?? { text: '', lines: [], read: 0, of: 0 }, ran: await ranOf(store, commands, secrets), beside, away };
+    const { secrets, compared, change, commands } = await cleaned(store, { title: branch, pull: null, reports, words: told, told, asked, orders, whose }, async (known) => (base ? readChange(project.repoPath, base, commit, known, this.stop.signal).catch(() => undefined) : undefined));
+    const material: DoneMaterial = { title: branch, asked, orders, reports, told: toldIn({ reports, told: compared.told }, ROOM.told), change: change ?? { text: '', lines: [], read: 0, of: 0 }, ran: await ranOf(store, commands, secrets), beside, away };
     const parts = partsOf(material, secrets);
     const look = this.looks.find((l) => l.id === id);
     const found = look?.findings.filter((f) => f.loud && !f.did).flatMap(bothOf) ?? [];

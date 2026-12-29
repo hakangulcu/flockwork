@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 83;
+export const PROTOCOL_VERSION = 84;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -480,6 +480,9 @@ export interface UnheardAnswer {
   leftOut: number; // that it did not get: they are from an account that the lead's may not see, or the oldest of too many
   findings: UnheardFinding[]; // none, one or two, the most important first
   more?: number; // so many more warnings the model counted in the reports beside these two. Missing: it named none
+  // So many of its two the app threw away, as it does not know their kind or their words stand in no report. Kept only to see how often: it
+  // shows nowhere. Missing: none.
+  unplaced?: number;
 }
 
 export interface UnheardFinding {
@@ -586,7 +589,7 @@ export interface BranchLook {
   told: { at: IsoTime; text: string; place: { chatId: Id; seq: number } }[];
   findings: BranchFinding[]; // the loud ones first
   // What the question about the agents' reports had. why none: nobody reported anything
-  reports: { read: number; leftOut: number; more?: number; why?: UnheardWhy };
+  reports: { read: number; leftOut: number; more?: number; unplaced?: number; why?: UnheardWhy }; // unplaced: as in UnheardAnswer
   // What the question about what was done had, as in DoneAnswer
   change: { letters: { read: number; of: number }; commands: { read: number; of: number }; unplaced?: number; why?: UnheardDoneWhy };
   by?: { chatId: Id; agent: string | null }; // whose command pushed it; agent: the call that started that one. Missing: a look of an older version
