@@ -43,15 +43,15 @@ describe('who stands where', () => {
     const { s, ready } = day('usual');
     const now = shows(s, ready);
     expect(names(now)).toEqual({
-      waits: ['Move orders to the new API', 'Fix the parcel price at weight boundaries'],
-      done: ['Weight limits per country', 'Undo for deleted orders', 'Search in the names of brands', 'Synonyms for colours'], // the last one he has opened, but not merged
+      waits: ['Move orders to the new API', 'Fix the parcel price at weight boundaries', 'Search in the names of brands'], // the last one ended with a question
+      done: ['Weight limits per country', 'Undo for deleted orders', 'Synonyms for colours'], // the last one he has opened, but not merged
       work: ['Table of zones for 2027', 'Second carrier for islands', 'Push messages in the background', 'Measure the first page'],
       seen: 12,
     });
-    expect([words(now, 'done'), words(now, 'work'), words(now, 'seen')]).toEqual(['4 finished, 3 new', '4 at work', '12 finished and seen']);
+    expect([words(now, 'done'), words(now, 'work'), words(now, 'seen')]).toEqual(['3 finished, 2 new', '4 at work', '12 finished and seen']);
     const all = Object.values(now.rows).flat();
     expect(new Set(all.map((r) => r.key)).size).toBe(all.length);
-    expect(now.rows.done.map((r) => r.word)).toEqual(['Ready to merge', '', 'Left a question', 'Ready to merge']);
+    expect(now.rows.done.map((r) => r.word)).toEqual(['Ready to merge', '', 'Ready to merge']);
   });
 
   it('the number is that of Home, the tabs and the Dock, whoever of them only failed, went silent or is a suggested task', () => {
@@ -103,14 +103,15 @@ describe('who stands where', () => {
     expect(Object.values(shows(fresh).rows).flat().some((r) => r.name === 'Fresh')).toBe(false);
   });
 
-  it('an old question to him does not hide that the chat failed after it', () => {
+  it('a question to him that is still open and what the chat did after it have a row each', () => {
     const { s } = day('usual');
     const name = 'Undo for deleted orders';
     const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
     const words = { seq: 9, orderAt: at(30), answeredAt: at(5), said: { text: 'I look at it.', at: at(5) }, ends: { id: 'ends:1', text: 'May I clean the old logs?', at: at(20), over: true as const } };
-    const row = (x: Partial<Chat['words']>) => shows(change(s, name, { state: 'idle', unread: false, words: { ...words, ...x } as Chat['words'] })).rows.done.find((r) => r.name === name)!;
-    expect(row({ failed: { text: 'It broke.', at: at(5) } })).toMatchObject({ is: 'failed', word: 'Failed', title: expect.stringMatching(/Failed .*\n.*May I clean the old logs\?/) });
-    expect(row({ answeredAt: at(20) })).toMatchObject({ is: 'came', word: 'Left a question' });
+    const rows = (x: Partial<Chat['words']>) => Object.entries(shows(change(s, name, { state: 'idle', unread: false, words: { ...words, ...x } as Chat['words'] })).rows).flatMap(([group, all]) => all.filter((r) => r.name === name).map((r) => [group, r.is, r.word, r.title.includes('May I clean the old logs?')]));
+    const asks = ['waits', 'ended', 'Left a question', true];
+    expect(rows({ failed: { text: 'It broke.', at: at(5) } })).toEqual([asks, ['done', 'failed', 'Failed', false]]);
+    expect(rows({ answeredAt: at(20) })).toEqual([asks]);
   });
 
   it('a row for the news of several chats of a task: a press marks only the one that opens, Seen marks all', () => {

@@ -111,6 +111,15 @@ export function endedAsking(c: Chat): Ends | null {
   return !ends || others || stopped(ends) || c.state === 'stopped' ? null : ends;
 }
 
+// Before `line`, the first start with a version that keeps it for as long, a question went after three days once the chat had gone on.
+// One that had gone then does not come back. w: the words as they were at that moment, or at one before it.
+export function withoutGone(w: ChatWords, line: IsoTime): ChatWords {
+  const gone = (x: Ends) => ((w.answeredAt ?? '') > x.at || (w.orderAt ?? '') > x.at) && Date.parse(line) - Date.parse(x.at) >= NEWS_FOR;
+  const { ends, ...rest } = w;
+  if (ends?.over && gone(ends)) return rest;
+  return ends?.before && gone(ends.before) ? { ...w, ends: { ...ends, before: undefined } } : w;
+}
+
 // The last thing that it said ends with that question. Else what it said after it is the news, and the question stands beside it.
 export function endsAsking(c: Chat): Ends | null {
   const ends = works(c) ? null : endedAsking(c);

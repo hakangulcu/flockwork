@@ -20,7 +20,7 @@ const LINES: Record<Exclude<WorkIs, 'ended' | 'works'>, string> = {
 };
 
 // Never a colour alone. Only who works is lit: a dot in the colour of its model in a ring that breathes, and nothing else on any page
-// does. vendor: of who works there; null or missing: a local model, or several models together (modelAtWork in counts.ts).
+// does. vendor: of who works there; null or missing: a local model, or several of a project together (pieceAtWork and modelAtWork in counts.ts).
 export const WorkSign = ({ is, says = SAYS[is], vendor }: { is: WorkIs; says?: string; vendor?: Vendor }) =>
   is === 'ended' || is === 'works' ? (
     <i className="cw-sign" data-is={is} data-by={(is === 'works' && vendor) || undefined} role="img" aria-label={says}>

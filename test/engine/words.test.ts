@@ -208,6 +208,43 @@ it('keeps a Seen over a restart, also of a chat whose sentence names a tag of th
   store.close();
 });
 
+it('brings back no question that had gone before a question stayed until he answers it, and lets none go from then on', async () => {
+  const opts = { home, dataDir: path.join(home, 'data') };
+  const names = ['Gone', 'Behind', 'Rests', 'Lately'];
+  h = open = await startHarness(opts);
+  await h.setup(Object.fromEntries(names.map((name) => [name, 'Claude Work'])));
+  const asks = 'The menu is short now. Shall I merge it?';
+  for (const name of names) {
+    h.scripts.set(name, (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'assistant_text', text: asks } }), asks));
+    await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'Make the menu shorter.' });
+    await h.waitFor(() => endedAsking(h.chat(name)) && h.chat(name).state === 'finished_unread', `the question of ${name}`);
+  }
+  const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const change = (change: (store: Store, chat: ReturnType<Store['listChats']>[number]) => void) => {
+    const store = new Store(opts.dataDir);
+    for (const chat of store.listChats()) change(store, chat);
+    store.close();
+  };
+  const stillOpen = () => names.filter((name) => endedAsking(h.chat(name)));
+  await h.close(true);
+  change((store, c) => {
+    const asked = days(c.name === 'Lately' ? 2 : 8);
+    const later = { Gone: days(7), Lately: days(1) }[c.name];
+    store.putChat({ ...c, words: { ...c.words!, answeredAt: later ?? asked, orderAt: later ?? asked, orderBy: later ? 'chat' : 'user', ends: { ...c.words!.ends!, at: asked, over: true } } });
+    // Written while the app was closed: no version has read it yet.
+    if (c.name === 'Behind') for (const item of [{ type: 'user_text', text: 'Look at the prices.', from: 'chat' }, { type: 'assistant_text', text: 'The prices are right.' }] as const) store.appendTranscript(c.id, days(7), item as Parameters<Store['appendTranscript']>[2]);
+    store.putSetting('endsStay', '');
+  });
+  h = open = await startHarness(opts);
+  await h.waitFor(() => h.chat('Behind').words?.said?.text === 'The prices are right.', 'what was written meanwhile');
+  expect(stillOpen()).toEqual(['Rests', 'Lately']);
+
+  await h.close(true);
+  change((store, c) => c.name === 'Rests' && store.putChat({ ...c, words: { ...c.words!, answeredAt: days(0), orderAt: days(0), orderBy: 'chat' } }));
+  h = open = await startHarness(opts);
+  expect(stillOpen()).toEqual(['Rests', 'Lately']);
+});
+
 it('finds them in a store from before, where the last order stands behind a thousand lines of work', () => {
   const store = new Store(path.join(home, 'old'));
   const at = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();

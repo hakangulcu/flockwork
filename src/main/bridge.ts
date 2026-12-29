@@ -54,7 +54,7 @@ export interface OrchestratorBridge {
   setAwake(on: boolean): void; // Night mode is on and a chat works: the Mac does not go to sleep by itself
   setUnsaved(on: boolean): void; // changes in Settings that a quit would lose
   notify(n: { chatId: string; title: string; body: string }): void; // a Mac notification
-  setNeedsYou(chatIds: string[]): void; // the chats that need the user: the Dock shows how many
+  setNeedsYou(ids: string[], more: number): void; // who stands still for the user, and how many others need him: the Dock shows how many, and jumps for a new one of the first
   onNotesOff(listener: (why: NotesOff | null) => void): () => void; // told now and on every change; null while they show
   onReader(listener: (on: boolean) => void): () => void; // told now and on every change: a screen reader is on
   lastRun(): Promise<string | null>; // once per start of the app: that its last run ended without closing

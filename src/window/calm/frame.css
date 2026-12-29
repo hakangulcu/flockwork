@@ -16,7 +16,10 @@
 [data-pages=new] .tb-count{background:none;padding:0;min-width:0;font-size:var(--frame)}
 /* nobody asks: a number of those that only failed is white, as is the sign of a tab where all are silent or used up */
 [data-pages=new] :is(.tb-count,.need)[data-calm],[data-pages=new] .tb-tabs [data-still] .ui-sign{color:var(--c-ink)}
-[data-pages=new] .status :is(.out,.lim .low,.night){color:var(--c-ink);font-weight:500}[data-pages=new] .status .ui-sign.working{color:var(--c-ink2)}
+[data-pages=new] .status :is(.out,.lim .low,.night){color:var(--c-ink);font-weight:500}
+/* their signs are those of the rows (work.css): who works is lit, a question at the end is a yellow "?", who is idle is quiet */
+:is(.tb-tabs,.status) .cw-sign{flex:none}:is(.tb-tabs,.status) .cw-sign[data-is=works]{margin:0 2px}.tb-tabs .cw-sign[data-is=ended]{width:12px;margin:0;font-size:14px;line-height:20px}
+[data-pages=new] :is(.tb-tabs,.status) .ui-sign:is(.done,.unread,.paused){color:var(--c-off)}
 [data-pages=new] .status{height:32px;border-color:var(--c-line);color:var(--c-ink3)}
 /* the list of all chats comes from the left, as the side does from the right: over the page, which stays */
 [data-pages=new] .body{overflow:clip}

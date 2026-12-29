@@ -113,12 +113,22 @@ export function atWorkWords({ chats, agents }: Pick<Counts, 'chats' | 'agents'>)
   return who && `${who} at work`;
 }
 
-// Whose colour the sign of a piece of work, a tab or a project has: of the one model that is at work there. Null: several are, or a
-// local one. While only a job of it goes on, of those that lead it.
+// Whose colour the lit sign has, null: white, as for a local model.
+const colourOf = (model: Model, c: Chat): Provider | null => [model.accountOf(c).provider].find((p) => p && p !== 'local') ?? null; // in the Claude app nobody may know the account
+const isLit = (c: Chat): boolean => isWorking(c) && !isSilent(c);
+// Of a project, a tab or the bottom line: that of the one model at work there, white where several are.
 export function modelAtWork(model: Model, chats: readonly Chat[]): Provider | null {
-  const at = chats.filter((c) => isWorking(c) && !isSilent(c));
-  const [one, ...more] = new Set((at.length ? at : chats).map((c) => model.accountOf(c).provider));
-  return one && !more.length && one !== 'local' ? one : null;
+  const at = chats.filter(isLit);
+  const [one, ...more] = new Set((at.length ? at : chats).map((c) => colourOf(model, c)));
+  return more.length ? null : (one ?? null);
+}
+// Of a piece of work: that of its lead, who is the first of these, while he or his agents work; else of who has worked longest. While
+// only a job of it goes on, of the lead.
+export function pieceAtWork(model: Model, [lead, ...others]: readonly Chat[]): Provider | null {
+  if (!lead) return null;
+  const since = (c: Chat) => c.words?.orderAt ?? c.lastTurnAt ?? c.createdAt;
+  const [longest] = isLit(lead) ? [] : others.filter(isLit).sort((a, b) => since(a).localeCompare(since(b)));
+  return colourOf(model, longest ?? lead);
 }
 
 const goes = (c: Chat): boolean => !isSilent(c) && (isWorking(c) || (c.state === 'starting' && !c.asksTrust));

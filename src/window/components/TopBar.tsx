@@ -1,5 +1,5 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
-import { countOf, leftOut, needsHim, type Counts } from '../counts';
+import { countOf, leftOut, modelAtWork, needsHim, type Counts } from '../counts';
 import { taskWords } from '../listWords';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Id, Project } from '../../shared/protocol';
@@ -9,6 +9,8 @@ import { moved } from '../state/tabs';
 import { keepInSight } from './openTab';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
+import type { Vendor } from '../calm/parts';
+import { WorkSign } from '../calm/work';
 import { projectItems } from '../calm/find/ThingMenus';
 import { nightLine } from '../night';
 import { NEXT } from '../state/pages';
@@ -21,8 +23,9 @@ export interface ProjectTab {
   found?: boolean; // only there while a chat is open in its folder
   is: Shape; // the sign that the project has in the list of chats too (taskWords)
   says?: string; // that sign in words
+  vendor?: Vendor; // whose colour that has while somebody is at work there
   still?: boolean; // silent or used up: white
-  needs: number; // chats that need the user, and suggested tasks
+  needs: number; // needsHim
   calm?: boolean; // of these nobody asks, they only failed: the number is white
 }
 
@@ -31,8 +34,9 @@ export const tabsOf = (model: Model, projects: readonly Project[], verdicts?: Re
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
     const at = countOf(model, p.id);
     if (!NEXT) return { id: p.id, name: p.name, found: p.found, ...earlier(model, chats, at), needs: needsHim(at) };
-    const { sign, short, still, calm } = taskWords(model, chats.filter((c) => !leftOut(model).has(c.id)), at.tasks.length, verdicts);
-    return { id: p.id, name: p.name, found: p.found, is: sign, says: short, still, needs: needsHim(at), calm: calm && !at.tasks.length };
+    const shown = chats.filter((c) => !leftOut(model).has(c.id));
+    const { sign, short, still, calm } = taskWords(model, shown, at.tasks.length, verdicts);
+    return { id: p.id, name: p.name, found: p.found, is: sign, says: short, vendor: modelAtWork(model, shown), still, needs: needsHim(at), calm: calm && !at.tasks.length };
   });
 
 // The earlier look: green as long as one works there, else who needs him.
@@ -229,7 +233,7 @@ export function TopBar(props: {
         })
       }
     >
-      {p && signed(p) && <Sign is={p.is} title={p.says} />}
+      {p && signed(p) && (NEXT && (p.is === 'working' || p.is === 'ended') ? <WorkSign is={p.is === 'ended' ? 'ended' : 'works'} vendor={p.vendor} /> : <Sign is={p.is} title={p.says} />)}
       <span>{name}</span>
       {p && p.needs > 0 && <Count n={p.needs} calm={p.calm} />}
     </button>

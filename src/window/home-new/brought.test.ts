@@ -53,11 +53,10 @@ const change = (s: ClientState, id: string, x: Partial<Chat>, words: Partial<Cha
 const pieces = (s: ClientState, opened: string[] = []) => piecesOf(modelOf(s), new Map(), new Set(opened));
 const piece = (list: Piece[], key: string) => list.find((p) => p.key === key)!;
 // Where all stands when he comes to Home now.
-const places = (s: ClientState, x: { been?: number; model?: Model; opened?: string[]; heard?: string[]; stand?: Places['results'] } = {}): Places => {
+const places = (s: ClientState, x: { model?: Model; opened?: string[]; heard?: string[]; stand?: Places['results'] } = {}): Places => {
   const model = x.model ?? modelOf(s);
   const list = piecesOf(model, new Map(), new Set(x.opened ?? []));
-  const visit = { came: NOW, been: x.been ?? NOW };
-  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), []), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
+  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), []), heard: new Set(x.heard ?? []), laned: new Set(), stand: x.stand ?? [] });
 };
 const keysOf = (list: { p?: Piece | null; key: string }[]) => list.map((x) => x.p?.key ?? x.key);
 const asked = (list: EndedRow[]) => list.map((x) => x.x.text);
@@ -132,7 +131,7 @@ describe('what came out', () => {
     const read = (stand: Places['results'], x = s) => {
       const model = modelOf(x);
       const list = piecesOf(model, new Map(), new Set([ids!.key]));
-      return placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand });
+      return placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), laned: new Set(), stand });
     };
     const now = read(before.results);
     expect(keys(now)).toEqual(keys(before));
@@ -145,7 +144,7 @@ describe('what came out', () => {
     const [model, opened] = [modelOf(full), new Set(places(full).results.map((r) => r.key))];
     const git = new Map(mergeAsks(model).filter((a) => a.taskId === 't-start').map((a) => [a.key, { step: 'ready', way: 'merge' }]));
     const list = piecesOf(model, git as never, opened);
-    const at = placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand: [] });
+    const at = placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), laned: new Set(), stand: [] });
     expect([keysOf(at.merge), at.results]).toEqual([['t:t-start', 't:t-limits'], []]);
   });
 
@@ -249,11 +248,11 @@ it('an old question to him hides no newer result: the question stands in its own
   expect(homeNow(model, list, ago(60)).ended.map((x) => x.text)).toContain('May I clean the old logs?');
   const at = places(s);
   expect(at.results.map((x) => x.out?.text)).toContain('Three tests fail on main.');
-  expect([asked(at.fresh), at.fresh[0]!.only]).toEqual([['May I clean the old logs?'], false]);
+  expect([asked(at.ended), at.ended[0]!.only]).toEqual([['May I clean the old logs?'], false]);
   // The same when it failed after it: its lane stands beside the question.
   const broke = change(s, 'h-hello', { state: 'crashed' }, { failed: { text: 'It broke.', at: ago(4) } });
   const after = places(broke);
-  expect([keysOf(Object.values(after.lanes)), asked(after.fresh)]).toEqual([['h-hello'], ['May I clean the old logs?']]);
+  expect([keysOf(Object.values(after.lanes)), asked(after.ended)]).toEqual([['h-hello'], ['May I clean the old logs?']]);
   expect(piece(pieces(broke), 'h-hello').waits).toMatchObject([{ is: 'failed', at: ago(4) }]);
 });
 
@@ -301,7 +300,7 @@ describe('the first lines', () => {
 
   it('says who waits, and below it only what he would not expect', () => {
     const [asks, back] = [day('asks'), day('back')];
-    expect(of(asks.s, asks.since)).toEqual(['4 chats need you']);
+    expect(of(asks.s, asks.since)).toEqual(['6 chats need you']); // two of them ended with a question
     expect(of(back.s, back.since)).toEqual(['No chat asks you']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
@@ -455,7 +454,7 @@ describe('a suggested task', () => {
   it('stands after who asks and before what failed', () => {
     const x = add(day('asks').s, { createdAt: ago(1) }, { createdAt: ago(5), suggestedBy: 'h-pdf-lead' }, { createdAt: ago(3) });
     expect(inTurn(pieces(x)).map((p) => p.key)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 't:t-more1', 't:t-more2', 't:t-more0', 'h-slow']);
-    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['4 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
+    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['6 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
   });
 
   it('a chat that only failed is counted, but nobody asked: the title is not yellow', () => {
@@ -632,7 +631,7 @@ describe('what the app noticed', () => {
 describe('Seen at what the app noticed', () => {
   const { s, since } = day('noticed');
   const model = (more: Partial<AppState>) => modelOf({ ...s, app: { ...s.app!, ...more } });
-  const kinds = (m: Model, away: Away) => homeNow(m, [], since, new Set(), undefined, away).noticed.map((x) => x.key.split(' ')[0]);
+  const kinds = (m: Model, away: Away) => homeNow(m, [], since, new Set(), away).noticed.map((x) => x.key.split(' ')[0]);
   const all = homeNow(modelOf(s), [], since).noticed.reduce<Away>(putAway, []);
   const refund = s.app!.tasks.find((t) => t.id === 't-refund')!;
   const with_ = (x: Partial<Task>) => model({ tasks: s.app!.tasks.map((t) => (t.id === refund.id ? { ...t, ...x } : t)) });
@@ -714,7 +713,7 @@ it('has the two that build both answers of a question as one piece, that opens b
   expect(both('rest', asks).out).toMatchObject({ asks: true, text: 'Dialog is finished. Side panel ended with a question.' });
   const now = (x: ClientState) => {
     const at = places(x);
-    return [[...at.fresh, ...at.ended].map((e) => e.x.chatId), [...at.results, ...at.earlier].filter((r) => r.out?.thing.kind === 'pair').length];
+    return [at.ended.map((e) => e.x.chatId), [...at.results, ...at.earlier].filter((r) => r.out?.thing.kind === 'pair').length];
   };
   expect([now(s), now(asks)]).toEqual([[[], 1], [['b-two'], 0]]);
 });
@@ -782,7 +781,7 @@ describe('what nobody told him about a pushed branch', () => {
     for (const [name, x] of Object.entries(states)) {
       const open = newLooks(modelOf(x), new Set()).map((l) => l.id).sort();
       const at = places(x);
-      const shown = [...Object.values(at.lanes), ...at.fresh, ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
+      const shown = [...Object.values(at.lanes), ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
       expect([name, shown]).toEqual([name, open]);
       expect(open).toHaveLength(3);
     }
@@ -925,9 +924,9 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const old = modelOf(now);
     const model = new Model(old.app, old.transcripts, new Set(), NOW, now.answered, false, old.chats.flatMap((c) => (c.state === 'crashed' ? [troubleOf(c)!] : [])));
     const list = piecesOf(model);
-    const home = placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand: [] });
+    const home = placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: [], heard: new Set(), laned: new Set(), stand: [] });
     const html = drawn(now, since, {}, model);
-    const items = [...home.fresh, ...home.ended].filter((r) => r.p?.key === key).map((r) => r.key).concat([`piece:${key}`, `row:${key}`]);
+    const items = home.ended.filter((r) => r.p?.key === key).map((r) => r.key).concat([`piece:${key}`, `row:${key}`]);
     const onHome = items.map((item) => rowOf(html, item)).find(Boolean)!;
     const c = columnsOf(model).find((x) => x.id === 'p-shop')!;
     const [rest, goes] = [c.rests.find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];

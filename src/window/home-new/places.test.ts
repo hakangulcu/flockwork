@@ -1,8 +1,7 @@
 // The rules that keep Home still, each with the clock given in.
 import { describe, expect, it } from 'vitest';
 import type { Piece, Waiting } from './brought';
-import { isFresh } from './ended';
-import { holds, lanesOf, nextSpot, rowsOf, type Lanes, type ResultRow } from './places';
+import { heldRows, holds, lanesOf, nextSpot, rowsOf, type Lanes, type ResultRow } from './places';
 
 const HOUR = 3_600_000;
 const T = Date.parse('2026-12-29T08:00:00Z');
@@ -73,18 +72,11 @@ describe('the lanes', () => {
   });
 });
 
-describe('a question that ended a turn', () => {
-  // Of 23:00, read on Home at 8:00 and at 9:00.
-  const night = at(T - 9 * HOUR);
-  it.each([
-    ['of the night, the first time he comes to Home in the morning', night, { came: T, been: T - 10 * HOUR }, true],
-    ['the same, when he comes again', night, { came: T + HOUR, been: T }, false],
-    ['of three hours, that he has seen', at(T - 3 * HOUR), { came: T, been: T - HOUR }, true],
-    ['of five hours, that he has seen', at(T - 5 * HOUR), { came: T, been: T - HOUR }, false],
-    ['that came while he is on Home', at(T + 6 * HOUR), { came: T, been: T - HOUR }, true],
-  ])('is fresh or from before: %s', (_, asked, visit, fresh) => {
-    expect(isFresh(asked, visit)).toBe(fresh);
-  });
+it('while he points at the questions none changes its place: one that is over keeps it and has nothing to press, and a new one stands below', () => {
+  const list = (...keys: string[]) => keys.map((key) => ({ key }));
+  const show = (x: ReturnType<typeof heldRows>) => x.map((r) => (r.gone ? `(${r.row.key})` : r.row.key)).join(' ');
+  expect(show(heldRows(list('c', 'b', 'a'), list('d', 'c', 'a'), true))).toBe('c (b) a d');
+  expect(show(heldRows(list('c', 'b', 'a'), list('d', 'c', 'a'), false))).toBe('d c a');
 });
 
 it('a new result comes in on top, but not while he points at the list; what stands there keeps its place', () => {

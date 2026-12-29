@@ -5,7 +5,7 @@ import type { Chat, ChatAgent } from '../shared/protocol';
 import { StatusBar } from './components/chrome';
 import { tabsOf } from './components/TopBar';
 import { listOf } from './calm/list/pieces';
-import { NOBODY_WAITS, asksOnScreen, atWorkWords, countOf, mayAsk, needsHim, needsUser, seenFailures, waitsForHim } from './counts';
+import { NOBODY_WAITS, asksOnScreen, atWorkWords, countOf, mayAsk, needsHim, modelAtWork, needsUser, pieceAtWork, seenFailures, waitsForHim } from './counts';
 import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
 import { withHomeDay } from './demo/home-days';
@@ -71,6 +71,21 @@ it('a chat that ended with a question needs him, once, and nothing waits for it:
   expect(seen({ words: { ...words, ends: undefined } })).toEqual([false, 0, 0, false]); // Seen
 });
 
+it('a piece of work is lit in the colour of its lead while he or his agents work, else of who has worked longest; a project is white where several models work', () => {
+  const accounts = [...app.accounts, { ...app.accounts[0]!, id: 'local', provider: 'local' as const }];
+  const on = (provider: string) => accounts.find((a) => a.provider === provider)!.id;
+  const of = (id: string, provider: string, min: number | null, over: Partial<Chat> = {}) => plain({ id, accountId: on(provider), state: min === null ? 'idle' : 'working', words: { seq: 1, orderAt: new Date(Date.now() - (min ?? 90) * 60_000).toISOString() }, ...over });
+  const lit = (...chats: Chat[]) => {
+    const model = new Model({ ...app, accounts, chats }, {});
+    return [pieceAtWork(model, chats), modelAtWork(model, chats)];
+  };
+  expect(lit(of('lead', 'claude', 1), of('b', 'gemini', 60))).toEqual(['claude', null]);
+  expect(lit(of('lead', 'claude', null, { agents: agents('working') }), of('b', 'gemini', 60))).toEqual(['claude', null]);
+  expect(lit(of('lead', 'claude', null), of('b', 'claude', 5), of('c', 'gemini', 60))).toEqual(['gemini', null]);
+  expect(lit(of('lead', 'claude', null), of('b', 'gemini', 5))).toEqual(['gemini', 'gemini']);
+  expect(lit(of('lead', 'local', 5))).toEqual([null, null]);
+});
+
 it('says them in one way', () => {
   expect([atWorkWords({ chats: 1, agents: 2 }), atWorkWords({ chats: 0, agents: 1 }), atWorkWords({ chats: 0, agents: 0 })]).toEqual(['1 chat and 2 agents at work', '1 agent at work', '']);
 });
@@ -82,17 +97,23 @@ it.each([
   const now = Date.now();
   const { app: read, transcripts } = dayOf(now).events.reduce(reduce, initialState);
   const suggested = { ...app.tasks.find((t) => t.status === 'suggested')!, projectId: read!.projects[0]!.id };
-  const day = { ...read!, tasks: [...read!.tasks.filter((t) => t.status !== 'suggested'), suggested] };
+  // One of them, at rest, ended with a question to him five days ago, and another chat wrote to it since.
+  const [asked, then] = [5 * 86_400_000, 60_000].map((ms) => new Date(now - ms).toISOString());
+  const rests = read!.chats.find((c) => c.state === 'idle' && !c.found && !c.needs?.length && read!.tasks.every((t) => t.id !== c.taskId || t.status === 'open'))!;
+  const ends = { id: 'e', text: 'Shall I merge it?', at: asked!, over: true as const };
+  const chats_ = read!.chats.map((c) => (c === rests ? { ...c, startedBy: null, stoppedAt: null, words: { seq: 1, userAt: asked!, orderAt: then!, orderBy: 'chat' as const, answeredAt: then!, ends } } : c));
+  const day = { ...read!, chats: chats_, tasks: [...read!.tasks.filter((t) => t.status !== 'suggested'), suggested] };
   const model = new Model(day, transcripts, new Set(), now);
-  const { waits, chats, agents } = countOf(model);
-  const needs = waits.length + 1; // and the suggested task
+  const { waits, ended, chats, agents } = countOf(model);
+  expect(ended.map((c) => c.id)).toContain(rests.id);
+  const needs = waits.length + ended.length + 1; // and the suggested task
   expect([waits.length > 1, chats > 1, agents > 1]).toEqual([true, true, true]);
   if (asking) expect(waits.length).toBe(asking);
 
   const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
   expect(bar).toContain(`${chats} chats at work${needs} need you`);
   const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
-  expect(home.title).toBe(`${waits.length} chats and 1 suggested task need you`);
+  expect(home.title).toBe(`${needs - 1} chats and 1 suggested task need you`);
 
   const tabs = tabsOf(model, model.projects);
   const columns = columnsOf(model);
@@ -127,7 +148,7 @@ it('the head of a map leaves the agents out where the side would cut it', () => 
   expect([topOf(m, at).title, topOf(m, at, (s) => s.length < 30).title, topOf(m, at, () => true).title]).toEqual(['2 of 3 chats and 40 agents at work', '2 of 3 chats at work', '2 of 3 chats and 40 agents at work']);
 });
 
-it('the head of a map, All projects and the small window say like Home that chats ended with a question, whether they rest or work', () => {
+it('chats that ended with a question need him on Home and in the small window, whether they rest or work, and the head of a map and All projects say how many', () => {
   const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const asked = (id: string, min: number, over: Partial<Chat> = {}) => plain({ id, words: { seq: 2, orderAt: at(min + 1), answeredAt: at(min), ends: { id: `ends:${id}`, text: 'Shall I merge it?', at: at(min), over: true } }, ...over });
   const both = (...chats: Chat[]) => {
@@ -135,17 +156,16 @@ it('the head of a map, All projects and the small window say like Home that chat
     const m = newModel(valuesOf(() => '1'), () => 0, Date.now());
     sync(m, { app: { ...app, tasks: [], chats }, transcripts: {}, project: chats[0]!.projectId }, Date.now());
     const { ended, asks, rest } = topOf(m, countOf(model));
-    const said = ended?.text ?? NOBODY_WAITS;
     const small = { model, before: model, conn: null, since: at(0), projects: [], note: '' } as unknown as SmallWindowProps;
     const html = renderToStaticMarkup(createElement(SmallWindow, small));
-    expect([said, NOBODY_WAITS].map((x) => html.includes(x))).toEqual([true, !ended]);
-    expect(new RegExp(`<button class="[^"]*"( title="[^"]*")?>${said}</button>`).test(html)).toBe(!!ended); // one can press it, and it is not yellow
+    expect(/<h2 class="sw-head sw-need" data-asks="true" aria-label="(\d+)/.exec(html)?.[1]).toBe(ended ? `${chats.length}` : undefined); // yellow
+    expect([html.includes(NOBODY_WAITS), html.match(/data-group="waits" data-is="ended"/g)?.length ?? 0]).toEqual([!ended, ended ? chats.length : 0]);
     const there = columnsOf(model).flatMap((c) => goesOf(c, Date.now()).ended ?? []);
-    expect(there).toEqual(ended ? [{ says: said.replace(/ chats?/, ''), chatId: ended.id }] : []);
+    expect(there).toEqual(ended ? [{ says: ended.text.replace(/ chats?/, ''), chatId: ended.id }] : []);
     return [ended, asks, rest, homeNow(model, piecesOf(model), at(0)).title];
   };
   expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);
-  expect(both(asked('a', 9), asked('b', 5, { state: 'working' }))).toEqual([{ id: 'b', text: '2 chats ended with a question' }, null, false, '2 chats ended with a question']);
+  expect(both(asked('a', 9), asked('b', 5, { state: 'working' }))).toEqual([{ id: 'b', text: '2 chats ended with a question' }, null, false, '2 chats need you']);
   expect(both(plain({}))).toEqual([null, null, true, NOBODY_WAITS]);
 });
 

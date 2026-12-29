@@ -27,7 +27,7 @@ button.sw-head:hover{background:var(--c-hover)}
 .sw-need i{min-width:20px;padding:0 5px;margin-right:7px;border-radius:10px;background:var(--c-pick);font-style:normal;text-align:center}.sw-need[data-asks] i{background:var(--c-waits-fill);color:var(--c-on-waits)}
 
 /* one thing, one row: its state, whose model, the project and what is with it, the name */
-.sw-row{position:relative;display:grid;grid-template-columns:10px 12px minmax(0,1fr);column-gap:8px;padding:5px 10px;border-radius:7px}
+.sw-row{position:relative;display:grid;grid-template-columns:12px 12px minmax(0,1fr);column-gap:7px;padding:5px 10px;border-radius:7px}
 .sw-row:has(.sw-open:hover){background:var(--c-hover)}
 .sw-first{display:flex;justify-content:space-between;gap:10px;min-width:0}
 .sw .sw-open{flex:0 1 auto;min-width:0;color:var(--c-ink1)}
@@ -41,8 +41,7 @@ button.sw-head:hover{background:var(--c-hover)}
 /* too narrow for all: first the time goes, then the project is cut, never the word */
 .sw-with{display:flex;flex-wrap:wrap;justify-content:flex-end;flex:0 99999 auto;min-width:min-content;height:20px;font:400 13px/20px var(--c-font);color:var(--c-ink3);font-variant-numeric:tabular-nums;white-space:pre;overflow:hidden}
 .sw-with b{font-weight:400;color:var(--c-ink2)}.sw-with b[data-is=failed]{color:var(--c-failed)}
-.sw-dot{width:8px;height:8px;margin:6px 1px 0;border-radius:50%;background:var(--c-waits-edge)}.sw-row[data-is=failed] .sw-dot{background:var(--c-failed)}.sw-row[data-is=silent] .sw-dot{background:var(--c-ink3)}
-.sw-tick{width:12px;height:12px;margin:4px 0 0 -1px;fill:none;stroke:var(--c-ink3);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.sw-row[data-new] .sw-tick{stroke:var(--c-ink)}.sw-row[data-is=failed] .sw-tick{stroke:var(--c-failed)}
+.sw-row .cw-sign{width:12px;height:12px;margin:4px 0 0}.sw-row .cw-sign[data-is=works]{width:8px;height:8px;margin:6px 2px 0}.sw-row .cw-sign[data-is=ended]{height:20px;margin:0;font-size:13px;line-height:20px}.sw-row[data-is=silent] .cw-sign{color:var(--c-ink)}
 .sw-row .c-sign{margin-top:4px}
 .sw .sw-seen{position:relative;z-index:1;display:none;flex:none;height:19px;font:400 13px/18px var(--c-font);color:var(--c-ink1);border-bottom:1px solid var(--c-edge)}.sw .sw-seen:hover{color:var(--c-ink)}
 .sw-row[data-new]:is(:hover,:focus-within) .sw-seen{display:block}.sw-row[data-new]:is(:hover,:focus-within) .sw-with{display:none}
@@ -57,5 +56,5 @@ button.sw-head:hover{background:var(--c-hover)}
 .sw .sw-foot [data-is=night]{color:var(--c-ink);font-weight:500}
 
 /* not connected, or over while he points at it: nothing calls him */
-[data-offline] .sw-row :is(.sw-open,.sw-name,.sw-with b){color:var(--c-ink2)}[data-offline] .sw-row .sw-dot{background:var(--c-ink3)}[data-offline] .sw-row .sw-tick{stroke:var(--c-ink3)}[data-offline] .sw-head [data-is=failed]{color:inherit}
-.sw-row[data-over] :is(.sw-open,.sw-name,.sw-with,.sw-with b){color:var(--c-ink3)}.sw-row[data-over] .sw-dot{background:var(--c-ink3)}.sw-row[data-over] .sw-tick{stroke:var(--c-ink3)}
+[data-offline] .sw-row :is(.sw-open,.sw-name,.sw-with b){color:var(--c-ink2)}[data-offline] .sw-row .cw-sign{color:var(--c-ink3)}[data-offline] .sw-head [data-is=failed]{color:inherit}
+.sw-row[data-over] :is(.sw-open,.sw-name,.sw-with,.sw-with b){color:var(--c-ink3)}.sw-row[data-over] .cw-sign{color:var(--c-ink3)}

@@ -1,6 +1,6 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and the first line of the page. places.ts says where each stands. Pure.
-import { countOf, endedWords, farWords, isSilent, leftOut, NOBODY_WAITS, questionWords, suggestedWait } from '../counts';
+import { countOf, endedWords, farWords, isSilent, leftOut, needsHim, NOBODY_WAITS, onlyFailed, pieceAtWork, questionWords, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
@@ -21,7 +21,7 @@ import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
 import { haltedAt } from '../waitsSince';
 import { askedOf, called, pairOf, pairThing, saysBoth, standing, standsOf, whoBuilds, type Asked } from '../both/words';
-import { endedOf, isFresh, type Ended } from './ended';
+import { endedOf, type Ended } from './ended';
 import { noticedOf, type Away, type Noticed } from './noticed';
 
 /* ---------- the parts ---------- */
@@ -84,6 +84,7 @@ export interface Piece {
   project: { id: Id; name: string };
   vendor: Provider | null; // of the one that leads, or that is at its limit or silent
   account: string;
+  lit: Provider | null; // whose colour its sign has while it is at work (pieceAtWork)
   far: Far;
   chatId: Id; // that is opened with it: whose words these are, or its first one. '': of a suggested task
   taskId: Id | null;
@@ -114,7 +115,7 @@ export interface Far {
 export interface HomeNow {
   offline: boolean;
   title: string;
-  asks: boolean; // somebody asked him, so the title is yellow. Not for one that only failed or went silent
+  asks: boolean; // somebody asked him, also at the end of a turn, so the title is yellow. Not for one that only failed
   lines: string[]; // under it, only what he would not expect
   night: string; // that Night mode is on, and what it did: he can turn it off there
   pieces: Piece[];
@@ -297,6 +298,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       project,
       vendor: provider,
       account: model.accountOf(its).name,
+      lit: pieceAtWork(model, [lead, ...chats.filter((c) => c !== lead)]),
       chatId: shown.id,
       taskId: task?.id ?? null,
       chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
@@ -372,6 +374,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
         ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, verdict: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
         ...{ says, by: speaks ? name(speaks) : '', saysAt: (at ?? speaks ?? newest!).saysAt, way: at?.way },
         ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
+        lit: pieceAtWork(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!)),
         far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed)), jobs),
         jobs: jobs.length ? jobs : undefined,
         // Its row opens the two side by side, and is new as long as one of them is.
@@ -404,6 +407,7 @@ function offerOf(model: Model, t: Task, turn: number, from: string | null): Piec
     project: { id: t.projectId, name: model.project(t.projectId)?.name ?? '' },
     vendor: by ? model.account(by.accountId).provider : null,
     account: by ? model.accountOf(by).name : '',
+    lit: null,
     far: { vendor: null, at: '', more: [], agents: null },
     chatId: '',
     taskId: t.id,
@@ -528,17 +532,16 @@ export const SEEN_FOR = 7 * DAY;
 
 export const whenOf = (at: string | number, now: number): string => dayOf(new Date(at).toISOString(), now, clock);
 
-// lookedAt: when he last had the window in front. opened: what he had opened when he came to this page. visit: when that was, and
-// when he was there before. away: what he put away of what the app noticed.
-export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened: ReadonlySet<string> = new Set(), visit = { came: model.now, been: Date.parse(lookedAt) }, away: Away = []): HomeNow {
+// lookedAt: when he last had the window in front. opened: what he had opened when he came to this page. away: what he put away of what the app noticed.
+export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened: ReadonlySet<string> = new Set(), away: Away = []): HomeNow {
   const ended = endedOf(model);
   const at = countOf(model);
   const waiting = pieces.flatMap((p) => p.waits).filter((w) => at.waits.some((c) => c.id === w.chat));
-  const some = at.waits.length + at.tasks.length > 0;
+  const some = needsHim(at) > 0;
   return {
     offline: model.offline,
-    title: model.offline ? 'Not connected' : at.reads && !some ? STILL_READING : titleOf(at.waits.length, at.tasks.length, waiting[0], ended.filter((x) => isFresh(x.at, visit)).length),
-    asks: at.asks.length + at.tasks.length > 0,
+    title: model.offline ? 'Not connected' : at.reads && !some ? STILL_READING : titleOf(at.waits.length + at.ended.length, at.tasks.length, at.ended.length ? 'ended' : waiting[0]?.is),
+    asks: !onlyFailed(at),
     lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads && some ? STILL_READING : '', ...movedLines(model, lookedAt)].filter(Boolean),
     night: morning(model, lookedAt),
     // How each ended is not known then either.
@@ -549,11 +552,12 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened:
   };
 }
 
-function titleOf(n: number, tasks: number, first: Waiting | undefined, ended: number): string {
+// n: the chats. one: how the only one waits.
+function titleOf(n: number, tasks: number, one: Waiting['is'] | 'ended' | undefined): string {
   if (tasks) return n ? `${count(n, 'chat')} and ${count(tasks, 'suggested task')} need you` : suggestedWait(tasks);
-  if (!n) return ended ? endedWords(ended) : NOBODY_WAITS;
-  if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
-  return first?.is === 'silent' ? '1 chat went silent' : first?.is === 'failed' ? '1 chat failed' : '1 chat waits for you';
+  if (!n) return NOBODY_WAITS;
+  if (n > 1) return `${n} chats need you`; // also those that failed or only ended with a question: they do not wait for him
+  return one === 'ended' ? endedWords(1) : one === 'silent' ? '1 chat went silent' : one === 'failed' ? '1 chat failed' : '1 chat waits for you';
 }
 
 // The accounts that are used up or nearly so. says: the sentence; short: the same on a narrow line.

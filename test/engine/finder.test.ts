@@ -1505,6 +1505,23 @@ it('goes on in a copy of a chat that is still open, in the task it stands in and
   expect(steps.map((s) => [s.kind, s.text, !!s.fromFile])).toEqual([['order', 'go', false], ['ask', 'what is it?', false]]);
 });
 
+it('keeps a chat of the Claude app that is closed on the map as long as its question to the user is open', async () => {
+  const dir = repo('code/app');
+  await start();
+  for (const [sid, title] of [['s-asks', 'Sort by date'], ['s-done', 'Fix the login']] as const) session(sid, dir, title);
+  write(fileOf('s-asks', dir), said(dir, 'n1', 'And the page of returns'), answered('n2', 'It sorts now. Shall I do the same on the page of returns?'), { type: 'system', uuid: 'n3', subtype: 'turn_duration', durationMs: 5 });
+  const clis = [await openInApp('s-asks', dir), await openInApp('s-done', dir)];
+  await h.waitFor(() => h.chat('Fix the login') && h.chat('Sort by date')?.words?.ends, 'both');
+  for (const c of clis) c.close();
+  await h.waitFor(() => chats().every((c) => c.closedAt), 'closed');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !h.chat('Fix the login'), 'the other one off the map');
+  await looks();
+  expect(chats().map((c) => c.name)).toEqual(['Sort by date']);
+  await h.cmd({ type: 'close_need', chatId: h.chat('Sort by date').id, needId: h.chat('Sort by date').words!.ends!.id });
+  await h.waitFor(() => !chats().length, 'off the map too, once he has seen it');
+});
+
 it('goes on here with a chat that left the map, in the repository it was in, and removes one for good', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

@@ -28,7 +28,7 @@ import { homeNow, piecesOf, restarts, type Answer, type HomeNow } from './brough
 import { LaneRow } from './Lane';
 import { looksOnHome, pageOf } from './looks';
 import { NOTICED, besideRows, openedAs, type Noticed } from './noticed';
-import { holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type Lanes, type Places, type ResultRow } from './places';
+import { heldRows, holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type EndedRow, type Lanes, type Places, type ResultRow } from './places';
 import { awayFromHome, useAway, useVisit, type Visit } from './visit';
 import { EndedLine, NoticedLine, PieceLine, ResultLine, opensAt, type Does } from './rows';
 import './home-new.css';
@@ -77,11 +77,13 @@ const SETTLED = 8000; // ms after the window opened: the app still reads which c
 interface Kept {
   visit: Visit;
   lanes: Lanes;
+  ended: EndedRow[];
   rows: ResultRow[];
   noticed: Noticed[];
   work: string[]; // the keys as they stand
 }
 const MOST = 12; // new results
+const LOOKS = 60_000; // a pointer that has not moved for so long lies there, but nobody looks
 const reallyAt = (words: Pick<Answer, 'text'>): Answer => ({ ...words, at: Date.now() });
 
 export function HomeNew({ model, conn, since, noAccount, opened, covered, side, onOpen, onMap, onAll, onAct, onMerges, starting, children }: HomeNewProps) {
@@ -117,10 +119,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const settles = !touched.current && performance.now() < SETTLED;
   const before = kept.current?.visit === visit && !settles ? kept.current : null; // read here, and written below: React can call this once more
   const [onLeft, onList, onNoticed] = [useRef(false), useRef(false), useRef(false)]; // he points at what needs him, at the new results, or at what the app noticed
-  const leftAt = useRef(0);
+  const [leftAt, movedAt] = [useRef(0), useRef(0)]; // when he went from the left column, and when he last moved there
 
   const was = useRef<{ home?: HomeNow; places?: Places; laned?: string }>({});
-  const home = useMemo(() => (was.current.home = share(was.current.home as HomeNow, homeNow(model, piecesOf(model, merges, seen), since, visit.opened, visit, away))), [model, merges, seen, since, visit, away]);
+  const home = useMemo(() => (was.current.home = share(was.current.home as HomeNow, homeNow(model, piecesOf(model, merges, seen), since, visit.opened, away))), [model, merges, seen, since, visit, away]);
   const waits = home.pieces.flatMap((p) => p.waits.map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
   const lanes = lanesOf(kept.current?.visit === visit ? kept.current.lanes : null, waits, { at: Date.now(), held: onLeft.current, left: leftAt.current });
   const laned = lanes.all.map((l) => l.p.key).join(' ');
@@ -130,16 +132,17 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const heard = useMemo(() => new Set([...openedOnes, ...openLooks]), [openedOnes, openLooks]);
   const looks = useMemo(() => looksOnHome(model, visit.looks, openLooks), [model, visit, openLooks]);
   const places = useMemo(
-    () => (was.current.places = share(was.current.places as Places, placesOf(model, { pieces: home.pieces, ended: home.ended, looks, heard, visit, laned: new Set(laned.split(' ').filter(Boolean)), stand: before?.rows ?? [] }))),
-    [model, home, looks, heard, visit, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
+    () => (was.current.places = share(was.current.places as Places, placesOf(model, { pieces: home.pieces, ended: home.ended, looks, heard, laned: new Set(laned.split(' ').filter(Boolean)), stand: before?.rows ?? [] }))),
+    [model, home, looks, heard, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
   );
+  const ended = heldRows(before?.ended ?? null, places.ended, onLeft.current && Date.now() - movedAt.current < LOOKS);
   const { rows } = rowsOf(before?.rows ?? null, places.results, onList.current);
   const toNotice = besideRows(home.noticed, saysOfChecks(places));
   const notes = onNoticed.current && before ? rowsOf(before.noticed, toNotice, true).rows : toNotice;
   const at = (key: string) => before?.work.indexOf(key) ?? -1;
   const work = [...places.work].sort((a, b) => (at(a.key) + 1 || Infinity) - (at(b.key) + 1 || Infinity) || 0); // who begins comes in below the others
   useLayoutEffect(() => {
-    kept.current = { visit, lanes, rows: share(kept.current?.rows ?? [], rows), noticed: notes, work: work.map((r) => r.key) };
+    kept.current = { visit, lanes, ended: ended.map((r) => r.row), rows: share(kept.current?.rows ?? [], rows), noticed: notes, work: work.map((r) => r.key) };
     if (lanes.next === null) return;
     const timer = setTimeout(look, Math.max(50, lanes.next - Date.now() + 20));
     return () => clearTimeout(timer);
@@ -242,7 +245,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const news = places.results.filter((r) => r.isNew).length;
   const shown = allNew ? rows : rows.slice(0, MOST);
   const noticed = allNoticed ? notes : notes.slice(0, NOTICED);
-  const isBefore = places.ended.length + toNotice.length + places.earlier.length + places.older > 0;
+  const isBefore = toNotice.length + places.earlier.length + places.older > 0;
 
   return (
     <div className="hn-box">
@@ -250,7 +253,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
         <div className="hn-in" data-columns={columns} data-under={under || undefined} ref={box} style={{ gridTemplateColumns: columns === 1 || under ? `${first}px` : columns === 2 ? `${first}px ${first}px` : `${first}px ${first}px ${last}px`, columnGap: gap }}>
           <div
             className="hn-first"
-            onMouseMove={() => void (onLeft.current = true)}
+            onMouseMove={() => {
+              onLeft.current = true;
+              movedAt.current = Date.now();
+            }}
             onMouseLeave={() => {
               onLeft.current = false;
               leftAt.current = Date.now();
@@ -290,15 +296,15 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                     return (
                       <Fragment key={key}>
                         <LaneRow p={its} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} jobs={first && its.jobs && <JobsFold jobs={its.jobs} open={!!jobsOpen[p.key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [p.key]: on }))} />} does={does} />
-                        {first && jobsOpen[p.key] && <JobRows of={p.key} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
+                        {first && jobsOpen[p.key] && <JobRows of={p.key} vendor={its.lit} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
                       </Fragment>
                     );
                   })}
                 </ul>
               )}
-              <List head="Ended with a question" n={places.fresh.length}>
-                {places.fresh.map((r) => (
-                  <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
+              <List head="Ended with a question" n={places.ended.length} shown={ended.length}>
+                {ended.map(({ row: r, gone }) => (
+                  <EndedLine key={r.key} row={r} gone={gone} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
                 ))}
               </List>
             </section>
@@ -335,11 +341,6 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               {isBefore && (
                 <section className="hn-before" aria-label="From before">
                   <h1>From before</h1>
-                  <List head="Ended with a question" n={places.ended.length}>
-                    {places.ended.map((r) => (
-                      <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
-                    ))}
-                  </List>
                   <div onMouseMove={() => void (onNoticed.current = true)} onMouseLeave={() => ((onNoticed.current = false), look())}>
                     <List head="Noticed" n={toNotice.length}>
                       {noticed.map((x) => (
@@ -374,9 +375,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   );
 }
 
-// quiet: without its number, which another place says or nobody needs.
-const List = ({ head, n, quiet, beside, children }: { head: string; n: number; quiet?: boolean; beside?: ReactNode; children: ReactNode }) =>
-  n > 0 && (
+// quiet: without its number, which another place says or nobody needs. shown: more rows than that stand there.
+const List = ({ head, n, shown = n, quiet, beside, children }: { head: string; n: number; shown?: number; quiet?: boolean; beside?: ReactNode; children: ReactNode }) =>
+  shown > 0 && (
     <>
       <h2>
         {head}
