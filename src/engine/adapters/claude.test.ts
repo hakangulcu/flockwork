@@ -195,6 +195,7 @@ describe('claude adapter', () => {
           { out: { type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', status: 'completed', handback_report: { text: 'found it' } } },
           toolResult('toolu_A', 'found it'),
           { out: { type: 'system', subtype: 'task_started', task_id: 'b1', tool_use_id: 'toolu_C', description: 'sleep', task_type: 'local_bash' } },
+          { out: { type: 'system', subtype: 'task_notification', task_id: 'b1', tool_use_id: 'toolu_C', status: 'completed' } },
           {
             out: {
               type: 'rate_limit_event',
@@ -232,6 +233,7 @@ describe('claude adapter', () => {
       { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'progress', description: 'Look around' } },
       { type: 'item', item: { type: 'subagent', callId: 'toolu_A', status: 'done', description: 'Look around', text: 'found it' } },
       { type: 'item', item: { type: 'tool_result', callId: 'toolu_A', ok: true, text: 'found it' } },
+      { type: 'command_over', task: 'b1' },
       {
         type: 'limits',
         fiveHour: { usedPct: 7, resetsAt: new Date(1797555000_000).toISOString() },

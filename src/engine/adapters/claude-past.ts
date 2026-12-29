@@ -215,6 +215,13 @@ export function notified(content: unknown): { id: string; callId: string; status
   return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : /^(killed|stopped)$/.test(status) ? 'stopped' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] ?? '', TEXT_MAX) } : null;
 }
 
+// The commands and agents that these lines say ended behind a turn, by the id of the CLI.
+export const commandsOver = (lines: readonly string[]): string[] =>
+  lines.flatMap((line) => {
+    const l = line.includes('<task-notification>') && line.includes('"type":"queue-operation"') ? json(line) : null;
+    return (l?.operation === 'enqueue' && notified(l.content)?.id) || [];
+  });
+
 // How the agent of a call ended, as its line in the transcript.
 export const endLine = (callId: string, { status, text }: { status: 'done' | 'failed' | 'stopped'; text: string }): TranscriptItem => ({
   type: 'subagent',

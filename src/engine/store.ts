@@ -518,7 +518,7 @@ export class Store {
   }
 
   putChat(chat: Chat): void {
-    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, ...kept } = chat; // ended-agents.ts keeps those that ended
+    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, watched: _watched, ...kept } = chat; // ended-agents.ts keeps those that ended
     this.every('INSERT INTO chats (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(chat.id, JSON.stringify(kept));
   }
 
@@ -528,7 +528,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, `watched:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });

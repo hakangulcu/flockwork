@@ -687,7 +687,9 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
         return this.onResult(l);
       case 'SYSTEM_MESSAGE': {
         const text = String(l.content ?? '');
-        const ended = this.tasks.delete(/ sender=([\w/-]+) /.exec(text)?.[1] ?? '');
+        const task = / sender=([\w/-]+) /.exec(text)?.[1] ?? '';
+        const ended = this.tasks.delete(task);
+        if (ended) this.emit({ type: 'command_over', task });
         if (!this.agents.told(this.sessionId, text) && !(ended && this.busy)) return;
         if (!this.busy) {
           this.began(null);

@@ -2382,3 +2382,24 @@ it('looks at a branch that an agent of a chat in a terminal pushed without namin
   expect(asked.some((t) => t.includes('It was never tried for real.'))).toBe(true);
   expect(asked.some((t) => t.includes('The last line of the order.'))).toBe(true);
 });
+
+it('says of a chat in a terminal which command runs for more than an hour, also after a restart, until its CLI says that it ended', async () => {
+  const dir = repo('app');
+  session('s-1', dir, 'Train');
+  await open('s-1', dir);
+  await start({ watchTickMs: 20 });
+  await h.waitFor(() => h.chat('Train'), 'the chat');
+  await looks();
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Train it'), runs('c-1', 'python train.py'), gave('c-1', 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output'));
+  await h.waitFor(async () => (await lines('Train')).some((l) => l?.includes('ID: b1')), 'the lines');
+  clock += 61 * MINUTE;
+  const runsLong = (n: number) => h.waitFor(() => (h.chat('Train')?.watched ?? []).length === n, `${n} that run for long`);
+  await runsLong(1);
+  expect(h.chat('Train').watched).toMatchObject([{ kind: 'long', what: 'python train.py' }]);
+  const { dataDir } = h;
+  await h.close(true);
+  await start({ dataDir, watchTickMs: 20 });
+  await runsLong(1);
+  write(fileOf('s-1', dir), over('b1', 'completed', ''));
+  await runsLong(0);
+});

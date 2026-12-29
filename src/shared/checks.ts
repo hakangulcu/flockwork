@@ -128,7 +128,7 @@ const RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
 const TWO_WORDS = /^(?:(?:pnpm|yarn|npm) (?:exec|dlx)|(?:uv|poetry|pipenv|pdm|hatch|rye) run|bundle exec|python[\d.]* -m)$/;
 
 // The command itself, without what stands in front of it.
-function bare(words: readonly string[]): string[] {
+export function bare(words: readonly string[]): string[] {
   let w = words.filter((x, i) => !(VARIABLE.test(x) && words.slice(0, i).every((y) => VARIABLE.test(y) || FRONT.has(y))));
   const flags = () => {
     while (w[0]?.startsWith('-')) w = w.slice(['-p', '--package', '--with', '--project', '--directory', '-k', '-s'].includes(w[0]) ? 2 : 1);

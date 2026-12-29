@@ -544,6 +544,14 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'branch_looks', list });
         return null;
       }
+      case 'set_watches':
+        this.emit({ type: 'watches', on: body.on });
+        return null;
+      case 'watched_known': {
+        const c = this.app.chats.find((k) => k.id === body.chatId)!;
+        this.emit({ type: 'chat', chat: { ...c, watched: c.watched?.filter((w) => w.id !== body.finding) } });
+        return null;
+      }
       case 'unheard_open': {
         const t = this.app.tasks.find((k) => k.id === body.taskId)!;
         if (t.unheard?.why !== 'before') return null;
