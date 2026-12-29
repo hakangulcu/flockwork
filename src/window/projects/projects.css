@@ -14,7 +14,7 @@
 .pj-through{min-width:0;max-width:720px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* the places beside each other. With the side open and no room for two, the second one goes below the first */
-.pj-places{flex:1 0 auto;display:flex;gap:var(--gap);margin-top:-8px;padding:0 32px;overflow-x:clip}.pj-places[data-under]{flex-direction:column;gap:0}
+.pj-places{flex:1 0 auto;display:flex;gap:var(--gap);margin-top:-8px;padding:0 32px;overflow-x:clip}.pj-top+.pj-places{margin-top:0;border-top:2px solid var(--c-rule)}.pj-places[data-under]{flex-direction:column;gap:0}
 .pj-place{position:relative;flex:none;min-width:0}
 .pj-place>*{position:relative;padding:34px 0 44px}
 .pj-places[data-under] .pj-place:empty{display:none}
