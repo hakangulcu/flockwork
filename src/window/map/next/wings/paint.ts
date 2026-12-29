@@ -207,9 +207,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (shared.length) add(shared, colour);
       if (!look.own) add(own);
     }
+    g.strokeStyle = C.ink;
     g.lineWidth = Math.max(1, one(m, 'line-lead') * k);
     for (const { alpha, ways, colour } of [...sets.values()].sort((a, b) => Number(!!a.colour) - Number(!!b.colour) || a.alpha - b.alpha)) {
-      g.strokeStyle = colour ?? C.ink;
+      if (colour) g.strokeStyle = colour; // these come last
       g.globalAlpha = alpha * (colour ? ink[1]! : inkLead);
       g.beginPath();
       for (const w of ways) trace(w);
