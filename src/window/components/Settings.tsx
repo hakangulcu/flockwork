@@ -8,6 +8,7 @@ import { Model, shortPath } from '../model';
 import { useRuleDraft, type RuleDraft, type Unsaved } from '../ruleDraft';
 import { NEXT } from '../state/pages';
 import { useSession } from '../state/session';
+import type { TrustAsk } from '../trust';
 import { AccountLines, AccountLook, AccountNotes, AccountSignInRow, AccountStatus, AddAccountDialog, LocalModel, RemoveAccountDialog, SignOutDialog, useAccountDraft, type Add } from './accounts';
 import type { Run } from './chat';
 import { Choose, Switch } from './choose';
@@ -43,6 +44,7 @@ export interface SettingsProps {
   onBack(): void;
   onNewProject(): void;
   onRemoveProject(projectId: Id): void;
+  onTrust(ask: TrustAsk): void; // opens the question whether he trusts a project
   children?: ReactNode; // what lies over it: messages of the app
 }
 
@@ -645,7 +647,7 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
         project.found
           ? { id: 'found', name: 'An open folder', body: <FoundLines p={project} run={run} onRemove={() => props.onRemoveProject(id)} /> }
           : { id: 'new', name: 'New tasks', body: <ProjectLines p={project} draft={draft} run={run} /> },
-        ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} run={run} /> }]),
+        ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} model={model} run={run} onTrust={props.onTrust} /> }]),
         ...ruleCards(p),
         ...(project.found && !tasks.length
           ? []

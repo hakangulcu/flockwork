@@ -1,10 +1,11 @@
 // What the window asks before it sends a command that lets git work in a project.
 import { expect, it } from 'vitest';
-import type { Project } from '../shared/protocol';
+import type { Project, RuleSet } from '../shared/protocol';
 import { DemoEngine } from './demo/engine';
+import { UNHEARD_SETTING } from './demo/unheard-day';
 import { Model } from './model';
 import { tellHome } from './requestAbout';
-import { askBefore, inTurn, taskAsk, type TrustAsk } from './trust';
+import { askBefore, giveTrust, inTurn, looksAsk, ownAsk, taskAsk, type TrustAsk } from './trust';
 
 it('a task of a project that he has not trusted asks for that first, with the question of its chats, and nothing else does', () => {
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
@@ -46,4 +47,44 @@ it('asks about one project after the other, and once for all that waits in it', 
   expect(await Promise.all(answers)).toEqual([true, true, false]);
   void ask(of('a')); // another time is another question
   expect(now()).toBe('a');
+});
+
+it('says on the page of a project that its branches are not looked at only while his trust is all that is missing', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const { id, repoPath } = app.projects.find((p) => !p.found)!;
+  const says = (project: Partial<Project> = {}, more: Partial<typeof app> = {}, offline = false) => {
+    const model = new Model({ ...app, unheard: UNHEARD_SETTING, projects: app.projects.map((p) => (p.id === id ? { ...p, trusted: undefined, ...project } : p)), ...more }, {}, new Set(), Date.now(), {}, offline);
+    return !!looksAsk(model, model.project(id));
+  };
+  const noClaude: RuleSet = { ...app.rules[0]!, scope: { level: 'project', projectId: id }, allowedProviders: ['gemini'] };
+
+  expect([says(), says({ otherFolder: true })]).toEqual([true, true]);
+  expect([says({ trusted: { at: '2026-12-01T08:00:00Z', folder: repoPath } }), says({ tooWide: true }), says({ found: true }), says({}, {}, true)]).toEqual([false, false, false, false]);
+  expect([says({}, { unheard: { ...UNHEARD_SETTING, on: false } }), says({}, { unheard: { ...UNHEARD_SETTING, fixed: 'no' } }), says({}, { unheard: undefined })]).toEqual([false, false, false]);
+  expect([
+    says({}, { rules: [...app.rules, noClaude] }),
+    says({}, { policy: { file: '/x', problem: null, weak: false, note: null, lines: [] } }),
+    says({}, { accounts: app.accounts.filter((a) => a.provider !== 'claude') }),
+  ]).toEqual([false, false, false]);
+});
+
+it('sends his trust only once he gave it in the question, when he asked for that himself', async () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const model = new Model(app, {});
+  const ask = ownAsk(model, { ...app.projects.find((p) => !p.found)!, trusted: undefined })!;
+  expect(ask.holds).toBe('One answer for all tasks and chats of this project.');
+  let shown: { said(yes: boolean): void } | null = null;
+  const asks = inTurn((x) => (shown = x));
+  const sent: unknown[] = [];
+  const press = () => giveTrust(ask, asks, async (body) => sent.push(body));
+
+  const no = press();
+  shown!.said(false);
+  await no;
+  const yes = press();
+  await Promise.resolve();
+  expect(sent).toEqual([]);
+  shown!.said(true);
+  await yes;
+  expect(sent).toEqual([{ type: 'trust_project', projectId: ask.projectId, on: true }]);
 });

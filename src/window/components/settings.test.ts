@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const demo = () => (new DemoEngine(0) as unknown as { app: AppState }).app;
 const page = (app: AppState, at: SettingsAt) =>
-  renderToStaticMarkup(createElement(Settings, { model: new Model(app, {}), run: () => new Promise(() => {}), at, from: null, guard: { current: null }, onGo() {}, onBack() {}, onNewProject() {}, onRemoveProject() {} }));
+  renderToStaticMarkup(createElement(Settings, { model: new Model(app, {}), run: () => new Promise(() => {}), at, from: null, guard: { current: null }, onGo() {}, onBack() {}, onNewProject() {}, onRemoveProject() {}, onTrust() {} }));
 
 // Read from the shared types themselves, so that a setting that is added there without a place on the page fails here.
 function settingsOfTheTypes(): string[] {

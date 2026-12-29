@@ -68,6 +68,23 @@ export function TaskTrust({ ask, run }: { ask: TrustAsk; run: Run }) {
   );
 }
 
+// In the head of a project's page, while the app does not look at its branches for want of his trust (looksAsk). It is no question to
+// him. Once it stood, its room stays empty until another project shows: the map goes by how large the head is, and must not move.
+export function LooksWait({ ask, onAsk }: { ask: TrustAsk | null; onAsk(ask: TrustAsk): void }) {
+  const stood = useRef(false);
+  stood.current ||= !!ask;
+  return (
+    stood.current && (
+      <p className="looks-wait" data-gone={!ask || undefined}>
+        <span>Its branches are not looked at until you trust this project.</span>
+        <button type="button" className="c-link" title="Then the app looks there for what agents did and nobody told you" onClick={() => ask && onAsk(ask)}>
+          Trust
+        </button>
+      </p>
+    )
+  );
+}
+
 // Over the window, before what he pressed: that goes on with his Trust, and with anything else it does not.
 export function TrustDialog({ ask, onSaid }: { ask: TrustAsk; onSaid(yes: boolean): void }) {
   const ref = useRef<HTMLDialogElement>(null);
