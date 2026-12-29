@@ -3,11 +3,12 @@
 import { farRoom, pick } from './beyond';
 import { brief, calmWings, fewOf } from './calm';
 import { BEHIND } from '../../../../shared/says';
-import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
+import { HALVES, MIN, WINGS, ahead, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
 import { countsOf, listHigh } from './questions';
 import { NOT_HEARD } from '../../../told';
 import { frames, stand, talkRooms } from '../hands/places';
+import { allOf, failedIn, groundOf } from './tracks';
 import { firstOf, width, wrap } from './text';
 import { AGAIN, askers, isBusy, when, doneIn, nameLines, newest, parts, plural, stateOf } from './world';
 
@@ -75,16 +76,21 @@ function cardOf(m: Model, c: Chat): Card {
   // Nothing else says it. Among many chats the small cards count them where their last sentence stood, and so does the unfolded one.
   const has = m.rows >= 0 && (!m.told || m.told.has(c.id));
   const counts = (has || (m.unfolded === c.id && m.chats.length > one(m, 'many'))) && !c.listOn && c.done.length + n.stopped > 0;
-  if (close || c.asked || level(m, 'foot') || c.kids.length || c.big || counts || step) {
+  if (close || c.asked || level(m, 'foot') || ahead(c) || c.big || counts || step) {
     const leads = c.kids.filter((q) => !q.asked).length;
+    const jobs = allOf(c).length;
+    const its = [leads && plural(leads, 'chat'), jobs && plural(jobs, 'job'), n.work && plural(n.work, 'agent')].filter((x): x is string => !!x);
     if (c.asked) foot.push(...countsOf(c));
+    else if (jobs) foot.push({ text: `Leads ${its.join(', ').replace(/, ([^,]*)$/, ' and $1')}`, is: 'work' });
     else if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
     else if (n.work) foot.push({ text: `${plural(n.work, 'agent')} at work`, is: 'work' });
-    if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
+    const failed = n.failed + failedIn(c);
+    if (failed) foot.push({ text: `${failed} failed`, is: 'failed' });
     if (!c.listOn && c.done.length) foot.push({ text: `${n.done} finished`, is: 'over', opens: true });
     if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over', opens: true });
     const wide = () => foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
-    if (wide() > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
+    if (wide() > room && jobs) foot[0] = { text: its.join(', '), is: 'work' };
+    else if (wide() > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
     while (wide() > room && foot.at(-1)!.is === 'over') foot.pop(); // who failed stays
     if (step && room - wide() > 100) foot.push({ text: wrap(m, step, small, 400, room - wide() - 16, 1)[0]!, is: 'over' });
   }
@@ -204,10 +210,11 @@ function sizes(m: Model): void {
     farRoom(m, c);
   }
 
+  for (const t of m.jobs) ease(m, t, 'vis', 1, 5);
   talkRooms(m);
 }
 function glide(m: Model): void {
-  for (const o of [m.him, ...m.chats]) {
+  for (const o of [m.him, ...m.chats, ...m.jobs]) {
     if (Number.isNaN(o.x)) [o.x, o.y] = [o.X, o.Y]; // who is new comes where he will stand
     ease(m, o, 'x', o.X, 7);
     ease(m, o, 'y', o.Y, 7);
@@ -228,12 +235,17 @@ function glide(m: Model): void {
 // While he holds something all others stand still; who comes meanwhile gets his place when he lets go.
 function hold(m: Model): void {
   const { all, by } = m.held!;
-  for (const [c, x, y] of all) [c.x, c.y] = [c.X, c.Y] = [x + by.x, y + by.y];
+  for (const [c, x, y] of all) {
+    const [dx, dy] = [x + by.x - c.x, y + by.y - c.y];
+    for (const t of c.jobs) if (!Number.isNaN(t.x)) [t.x, t.y] = [t.X, t.Y] = [t.x + dx, t.y + dy];
+    [c.x, c.y] = [c.X, c.Y] = [x + by.x, y + by.y];
+  }
   for (const c of m.chats) {
     if (!Number.isNaN(c.x)) continue;
     [c.X, c.Y] = c.parent ? [c.parent.X, c.parent.Y] : [m.him.X, m.him.Y];
     c.vis = 0;
   }
+  for (const t of m.jobs) if (Number.isNaN(t.x)) [t.X, t.Y, t.vis] = [t.lead.X, t.lead.Y, 0];
 }
 function place(m: Model): void {
   const him = stand(m);
@@ -247,7 +259,7 @@ function place(m: Model): void {
 function wings(m: Model, c: Chat): void {
   const H = half(m);
   const Z = m.Z;
-  const kids = c.kids.length > 0;
+  const kids = ahead(c) > 0;
   const quiet = !m.chats.some((x) => x.works); // nobody is at work: what came out keeps its name
   const bottom = 34; // under the spine there are no words
   ease(m, c, 'lane', kids && c.agents.length ? 1 : 0, 5);
@@ -352,7 +364,7 @@ function fold(m: Model, c: Chat): void {
   ease(m, c, 'open', m.unfolded === c.id ? 1 : 0, 6);
   const H = half(m);
   const live = c.agents.filter(isLive);
-  const free = c.kids.length ? 12 : DOT / 2; // the line to those it leads goes through the middle
+  const free = ahead(c) ? 12 : DOT / 2; // the line to those it leads goes through the middle
   const rows = Math.max(2, Math.floor((Math.min(c.h!, 190) / 2 - free - 14) / DOT));
   live.forEach((a, i) => {
     a.fx = H + 44 + Math.floor(i / (2 * rows)) * DOT;
@@ -362,7 +374,7 @@ function fold(m: Model, c: Chat): void {
   c.foldW = live.length ? 44 + Math.floor((live.length - 1) / (2 * rows)) * DOT : 0;
   c.foldH = live.length ? free + (Math.min(rows, Math.ceil(live.length / 2)) - 1) * DOT : 0;
   const words = Math.max(0, ...foldedWords(m, c).map((s) => width(m, s, one(m, 'type-small'))));
-  const right = H + (words ? (c.foldW || 0) + (c.kids.length ? 0 : 16 + words) : 0);
+  const right = H + (words ? (c.foldW || 0) + (ahead(c) ? 0 : 16 + words) : 0);
   c.ext.L = lerp(H, c.ext.L, c.open);
   c.ext.R = lerp(right, c.ext.R, c.open);
   c.bow.R = lerp(right, c.bow.R || right, c.open);
@@ -384,6 +396,11 @@ export function bounds(m: Model): [number, number, number, number] {
     x1 = Math.max(x1, c.x + c.ext.R);
     y0 = Math.min(y0, c.y - c.U);
     y1 = Math.max(y1, c.y + c.D);
+  }
+  for (const t of m.jobs) {
+    if (t.vis < 0.3) continue;
+    const b = groundOf(m, t);
+    [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   }
   for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
   return [x0, y0, x1, y1];

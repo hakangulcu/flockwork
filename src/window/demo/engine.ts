@@ -526,6 +526,8 @@ export class DemoEngine implements Connection {
         const t = this.app.tasks.find((t) => t.id === body.taskId);
         return t?.pull ? `https://github.com/${t.pull.repo}/pull/${t.pull.number}` : t?.branch ? this.merge(body.taskId).link : null;
       }
+      case 'look_at_jobs':
+        return null;
       case 'get_pull':
         return this.pull(body.taskId);
       case 'give_pull':

@@ -79,4 +79,22 @@ describe('the strip of the day', () => {
     expect(axisOf(days, DAY, new Date(2026, 4, 7, 9).getTime())!.hours.length).toBeLessThan(10); // a long one names fewer hours
     expect(axisOf([day()], DAY, NOW)).toBeNull();
   });
+
+  it('has a line for each job, by the times of its agents, and the one who leads it goes on while a job works', () => {
+    const iso = (hour: string) => new Date(at(hour)).toISOString();
+    const ran = (from: string, to?: string) => ({ startedAt: iso(from), endedAt: to ? iso(to) : null, lastAt: iso(to ?? '13:59'), state: to ? ('done' as const) : ('working' as const) });
+    const first = ran('10:07', '11:21');
+    const second = ran('12:40');
+    const tax = piece('tax', 'over', { chats: [], job: true, agents: [first] });
+    const bank = piece('bank', 'works', { chats: [], job: true, agents: [{ ...second, startedAt: iso('09:00'), wokenAt: iso('12:40') }] });
+    // Its own turn was over at 10:30.
+    const all = drawn(day('lead 10:00-10:30'), [piece('lead', 'works', { agents: [first, second] }), tax, bank], at('14:01'));
+    expect(all.map((x) => x.slice(2)).sort()).toEqual(['BANK 12:40-14:01 works', 'LEAD 10:00-11:21 over', 'LEAD 12:40-14:01 works', 'TAX 10:07-11:21 over']);
+  });
+
+  it('leaves out jobs before pieces, also those at work', () => {
+    const jobs = Array.from({ length: 9 }, (_, i) => piece(`j${i}`, 'works', { chats: [], job: true, agents: [{ startedAt: new Date(at('12:00')).toISOString(), endedAt: null, state: 'working' }] }));
+    const all = drawn(day('a 12:00-12:30', 'b 12:00-12:20'), [...jobs, piece('a'), piece('b')]);
+    expect([all.length, all.filter((x) => / [AB] /.test(x)).length]).toEqual([8, 2]);
+  });
 });

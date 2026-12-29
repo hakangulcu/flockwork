@@ -9,12 +9,12 @@
 // the process began that has the session open now has ended without a word: with an earlier process.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { AgentRun, TranscriptItem } from '../../shared/protocol.js';
+import type { AgentRun, AgentWorktree, TranscriptItem } from '../../shared/protocol.js';
 import { AgentTree, KEPT } from '../agents.js';
 import { cutByUser, INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { agentsAtWork } from '../../shared/describe.js';
 import { isAnswer } from '../../shared/result.js';
-import { modelOf, runOf } from './claude-agent-files.js';
+import { modelOf, runOf, worktreeOf } from './claude-agent-files.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
 import { endLine, notified } from './claude-past.js';
 import { capText } from './common.js';
@@ -51,6 +51,7 @@ interface Agent {
   job: string;
   model?: string;
   run?: AgentRun;
+  worktree?: AgentWorktree;
   depth: number;
   finished: boolean;
   metaMs: number;
@@ -273,6 +274,7 @@ export class ClaudeOutsideAgents {
       kind: word(about.agentType),
       job: word(about.description),
       ...modelOf(about),
+      ...worktreeOf(about),
       ...(run ? { run: runOf(path.dirname(this.dir), run, about) } : {}),
       depth: Number(about.spawnDepth) || 1,
       finished,
@@ -442,7 +444,7 @@ export class ClaudeOutsideAgents {
       this.tree.follow(call(by?.works ? by.callId : null));
       this.tree.follow({ type: 'tool_result', callId: a.callId, ok: true, text: '' }); // whoever made the call goes on
     }
-    const started: TranscriptItem = { type: 'subagent', callId: a.callId, status: 'started', description: a.job, agentId: a.id, kind: a.kind, ...(a.model ? { model: a.model } : {}), ...(a.run ? { run: a.run } : {}) };
+    const started: TranscriptItem = { type: 'subagent', callId: a.callId, status: 'started', description: a.job, agentId: a.id, kind: a.kind, ...(a.model ? { model: a.model } : {}), ...(a.run ? { run: a.run } : {}), ...(a.worktree ? { worktree: a.worktree } : {}) };
     this.tree.follow(started);
     a.shown = a.works = this.news.changed = true;
     if (!this.told.calls.has(a.callId)) this.tell(at, call(by?.callId ?? this.runOf(a), await this.jobOf(a)));

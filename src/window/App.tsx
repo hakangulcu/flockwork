@@ -375,6 +375,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
+  // He is back at the window: what GitHub says of the jobs of agents may be old. The engine asks at most once a minute.
+  const hasJobs = !!app?.projects.some((p) => p.jobs?.length);
+  useEffect(() => {
+    if (!hasJobs) return;
+    const look = () => void conn.send({ type: 'look_at_jobs' }).catch(() => {});
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [conn, hasJobs]);
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
   const model = useMemo(
     () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen, client.past) : null),

@@ -327,7 +327,7 @@ const QUESTIONS = new Set(['AskUserQuestion', 'ask_question']);
 const AGENTS = new Set(['Task', 'Agent', 'invoke_subagent']);
 export const FROM_CHAT = /^Message from (?:"[^\n]*?"|another Claude chat): /; // of another chat outside the app, as claude-history.ts writes it
 
-function wants(tool: string, input: unknown): string {
+export function wants(tool: string, input: unknown): string {
   const { whole, text, command, file } = readRequest(tool, input);
   if (OWN_REQUESTS.includes(tool)) return whole ? text : 'It wants to go on.';
   if (tool === 'ExitPlanMode') return 'It has a plan and wants your yes.';

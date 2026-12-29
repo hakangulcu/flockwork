@@ -1,5 +1,5 @@
 // The agents of one Claude chat on a screen, as its hooks report them: which call started which agent, at any depth.
-import type { AgentRun, TranscriptItem } from '../../shared/protocol.js';
+import type { AgentRun, AgentWorktree, TranscriptItem } from '../../shared/protocol.js';
 import { aboutAgent } from './claude-agent-files.js';
 import type { Json } from './claude-common.js';
 
@@ -14,6 +14,7 @@ interface Agent {
   description: string;
   model?: string;
   run?: AgentRun; // a workflow started it: no call did, and no turn waits for it
+  worktree?: AgentWorktree;
   returned: boolean; // its call has its result, so no turn waits for it: it started in the background, or was woken later
   working: boolean;
   cut: number; // when the turn that waited for it ended without it; 0: it did not
@@ -78,15 +79,16 @@ export class ClaudeAgents {
       this.early.delete(id);
       if (early.call) this.calls.set(early.callId, early.call);
       a.returned = true;
+      a.worktree = aboutAgent(sessionOf(body), id)?.worktree;
       return this.known(id, a, early.callId);
     }
-    const session = String(body.transcript_path ?? '').replace(/\.jsonl$/, '');
+    const session = sessionOf(body);
     const until = Date.now() + META_MS;
     const look = () => {
       if (!a.held) return;
       const fits = [...this.calls].filter(([, c]) => c.kind === kind).map(([callId]) => callId);
       const about = aboutAgent(session, id);
-      if (about) Object.assign(a, { model: about.model, run: about.run, returned: a.returned || !!about.run, description: about.job || kind });
+      if (about) Object.assign(a, { model: about.model, run: about.run, worktree: about.worktree, returned: a.returned || !!about.run, description: about.job || kind });
       const callId = about?.callId ?? (about?.run ? id : fits.length === 1 ? fits[0] : undefined);
       if (callId) return this.known(id, a, callId);
       if (Date.now() >= until) return this.known(id, a, fits[0] ?? id);
@@ -194,4 +196,5 @@ export class ClaudeAgents {
 }
 
 const failed = ({ callId, byUser }: Agent): TranscriptItem => ({ type: 'subagent', callId, status: 'failed', description: '', ...(byUser ? { stopped: true } : {}) });
-const startedItem = (agentId: string, { kind, description, model, run }: Agent, callId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'started', description, agentId, kind, ...(model ? { model } : {}), ...(run ? { run } : {}) });
+const sessionOf = (body: Json): string => String(body.transcript_path ?? '').replace(/\.jsonl$/, '');
+const startedItem = (agentId: string, { kind, description, model, run, worktree }: Agent, callId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'started', description, agentId, kind, ...(model ? { model } : {}), ...(run ? { run } : {}), ...(worktree ? { worktree } : {}) });

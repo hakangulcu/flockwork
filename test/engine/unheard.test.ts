@@ -743,8 +743,10 @@ describe('in the engine', () => {
     for (const id of ids) h.engine['unheard'].soon(id);
     await quiet();
     expect(questions).toEqual([]);
-    h.scripts.set('Boss', (p: string, ctx: TurnContext) => (ctx.emit(text(p)), 'ok'));
-    await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'Refund rules: it can run twice.' });
+    // Not what it was given: the app can have put a note in front that names both tasks, as both changed a.txt.
+    const words = 'Refund rules: it can run twice.';
+    h.scripts.set('Boss', (_p: string, ctx: TurnContext) => (ctx.emit(text(words)), 'ok'));
+    await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: words });
     await h.waitFor(() => questions.length, 'what is new since');
     await quiet();
     expect(questions).toHaveLength(1);

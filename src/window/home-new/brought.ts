@@ -8,12 +8,14 @@ import { startsNow, works } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
 import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, failedSince, isNew, lineOf, nameOf, onlyReady, saidNothing, planNow, planSays, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, stepText } from '../model';
+import type { JobNow } from '../../shared/jobs';
 import type { Verdict } from '../../shared/verdict';
 import { foundFolders, fullUntil, needCards, openAt, readyTasks, verdictsOf, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
 import { morning, notStarted } from '../night';
 import { limitEnds, limitSays, limitWords, nextThere, triesAgain, USED_UP, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
+import { besideJobs, goesOn as jobGoesOn, jobsWords, standOf } from '../calm/jobs';
 import { openOf } from '../calm/task/unheardLines';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
@@ -55,6 +57,7 @@ interface AnyWaiting {
   choices: UserQuestion[]; // of a question that is answered elsewhere: only to be read
   about: ReadWith | null; // where the command would run, and what the app knows that it does
   where: string; // "your terminal" when it can be answered only there; ''
+  job?: string; // the job whose agent wants this, by its name
 }
 
 export type Asking = AnyWaiting & { card: NeedCard; offer: null; both: Asked | null }; // a chat. both: whether both answers of its question can be built
@@ -97,13 +100,14 @@ export interface Piece {
   found: number; // things in its task that he may not have heard and did nothing with. 0 while somebody works on it again
   way?: { chatId: Id; name: string; to: NonNullable<NeedCard['move']> }; // at its limit: another account has room for that chat
   pair?: Thing; // two tasks that build two answers to one question are one piece: the two side by side
+  jobs?: JobNow[]; // of agents of its chats: they stand below it, and are no pieces
 }
 
 // How far it is, as far as the app knows. '' and null: nothing to say.
 export interface Far {
   vendor: Provider | null;
   at: string; // its account, or "In your terminal"
-  more: { says: string; failed?: true; checks?: true }[]; // checks: that they failed on GitHub; the step of its plan, its pull request, its chats, its agents, its short questions and who helps whom
+  more: { says: string; failed?: true; checks?: true; bad?: string; is?: 'jobs' | 'agents' }[]; // checks: that they failed on GitHub. bad: the end of it that failed. is: of its jobs, or how many agents are at work beside them. The step of its plan, its pull request, its chats, its jobs, its other agents, its short questions and who helps whom
   agents: { says: string; thing: Thing } | null; // those that failed since he looked at their chat
 }
 
@@ -208,8 +212,8 @@ function planOf(lead: Chat, now: number): string | null {
 
 const upper = (s: string) => s.replace(/^./, (x) => x.toLocaleUpperCase('en'));
 // failing: the agents of each chat that failed since he looked at it (failedOf).
-function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | undefined, failing: readonly Out[]): Far {
-  const agents = chats.flatMap((c) => c.agents ?? []).filter((a) => a.state === 'working').length;
+function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | undefined, failing: readonly Out[], jobs: readonly JobNow[] = []): Far {
+  const agents = chats.flatMap((c) => besideJobs(model, c)).filter((a) => a.state === 'working').length;
   const failed = failing.reduce((n, x) => n + x.failed!, 0);
   const open = task?.status === 'open' && !task.merged;
   const checks = open ? task.pullNews?.failed?.count : 0;
@@ -223,7 +227,8 @@ function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | und
       ...bad(checks && `${count(checks, 'check')} failed`).map((x) => ({ ...x, checks: true as const })),
       ...says(open && task.pull && !task.pull.merged && `Pull request ${task.pull.number} open`),
       ...says(farWords(chats)),
-      ...says(agents && `${count(agents, 'agent')} at work`),
+      ...jobsWords(jobs),
+      ...says(agents && `${count(agents, 'agent')} at work`).map((x) => (jobs.length ? { ...x, is: 'agents' as const } : x)),
       ...questionWords(chats, (c) => model.account(c.accountId).provider).flatMap((x) => [...says(x.says), ...bad(x.failed)]),
     ],
     agents: failed ? { says: `${count(failed, 'agent')} failed`, thing: failing[0]!.thing } : null,
@@ -268,8 +273,10 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const pieces = [...all].map(([key, chats]) => {
     const task = key.startsWith('t:') ? model.task(key.slice(2)) : undefined;
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
-    const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task || model.chat(x.id) !== lead), turn: cards.indexOf(x) }));
-    const is = waits.length ? 'waits' : model.offline ? 'rests' : standsAt(chats);
+    const jobs = standOf(model, chats);
+    const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task || model.chat(x.id) !== lead, jobs), turn: cards.indexOf(x) }));
+    const at = standsAt(chats);
+    const is = waits.length ? 'waits' : model.offline ? 'rests' : at === 'rests' && jobs.some(jobGoesOn) ? 'works' : at; // an agent of another chat can work on a job of it
     const quiet = is === 'silent' && chats.find(isSilent);
     const held = is === 'limit' ? heldOf(model, chats) : quiet ? { c: quiet, says: `${SILENT} since ${clock(quiet.quietSince!, model.now)}` } : null;
     // A task speaks through any of its chats. A chat that leads others speaks for itself: its card has its name.
@@ -294,7 +301,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       taskId: task?.id ?? null,
       chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
       waits,
-      far: farOf(model, chats, its, task, failing),
+      far: farOf(model, chats, its, task, failing, jobs),
       says: now ? now.text : held ? (chats.length > 1 && nameOf(held.c) !== name ? ofWhom(nameOf(held.c), held.says) : held.says) : '',
       by: now?.by ?? '',
       saysAt: now ? now.at : (says?.at ?? null),
@@ -305,6 +312,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       verdict: (task && verdicts.get(task.id)) ?? null,
       found: is === 'works' ? 0 : foundIn(task),
       ...(held?.way ? { way: held.way } : {}),
+      ...(jobs.length ? { jobs } : {}),
     };
     const behind = piece.is === 'rests' && chats.find((c) => c.asksTrust);
     if (behind) piece.out = outOf(behind, { key: `${key}:trust`, is: 'made', isNew: false, text: `${BEHIND}.`, name, by: '', project: project.name, at: behind.asksTrust!.since, thing: { kind: 'chat', id: behind.id }, waits: true });
@@ -356,6 +364,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     const at = is === 'limit' || is === 'silent' ? held[0]! : null;
     // Not "still at work" of one that is silent: then only the other one speaks.
     const speaks = works === 2 ? newest! : works && held.some((x) => x.is === 'silent') ? two.find((x) => x.is === 'works')! : null;
+    const jobs = two.flatMap((x) => x.jobs ?? []);
     const says = speaks ? speaks.says : at ? held.map((x) => ofWhom(name(x), x.says, ': ')).reduce((a, b) => `${a}${a.endsWith('.') ? '' : ','} ${b}`) : both;
     return [
       {
@@ -363,7 +372,8 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
         ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, verdict: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
         ...{ says, by: speaks ? name(speaks) : '', saysAt: (at ?? speaks ?? newest!).saysAt, way: at?.way },
         ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
-        far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed))),
+        far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed)), jobs),
+        jobs: jobs.length ? jobs : undefined,
         // Its row opens the two side by side, and is new as long as one of them is.
         out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, both: stands.every((x) => x.is === 'rests') || undefined, asks: stands.some((x) => x.is === 'ended') || undefined } : null,
       },
@@ -413,7 +423,7 @@ function offerOf(model: Model, t: Task, turn: number, from: string | null): Piec
 
 /* ---------- who waits for him ---------- */
 
-function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit<Asking, 'turn'> {
+function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean, jobs: readonly JobNow[]): Omit<Asking, 'turn'> {
   const says = chatSays(c, { now: model.now, clock });
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
   const asked = says?.kind === 'asks' ? says.text : '';
@@ -422,6 +432,8 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   // The window has not read its lines yet. That it failed stands above it.
   const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? (c.words?.failed?.text.replace(/^./, (x) => x.toLocaleUpperCase('en')) ?? says.text) : '';
   const choices = there ? choicesOf(model, c) : [];
+  // Two requests at once: nobody says which of them is of the job.
+  const job = card.pending && (c.openRequests?.length ?? 0) < 2 ? jobs.find((j) => j.is === 'asks' && j.job.agents.some((a) => a.chatId === c.id)) : undefined;
   // The question itself, and only where nobody knows it that it asks something.
   const known = choices.length && (!asked || !c.words?.asks) ? choices.map((q) => q.question).join(' ') : '';
   const question = known || (card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? plain(why || card.text) : asked);
@@ -438,6 +450,7 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
     about: card.pending && readWith(c.cwd, card.pending),
     where: there ? foundPlace(c) : '',
     both: card.ask ? askedOf(model, c, card.ask.requestId) : null,
+    ...(job && { job: job.name }),
   };
 }
 
@@ -487,10 +500,11 @@ function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId
   };
 }
 
-// The agents of a chat that failed since he last looked at it or wrote to it, in one line. What the others brought is no result of
-// the piece: it is in the chat's panel and on the map.
+// The agents of a chat that failed since he last looked at it or wrote to it, in one line; not those of its jobs, which say it
+// themselves. What the others brought is no result of the piece: it is in the chat's panel and on the map.
 function failedOf(model: Model, c: Chat, name: string, project: string, opened: ReadonlySet<string>): Out[] {
-  const failed = failedSince(c).map((a) => ({ ...a, at: a.endedAt!, key: a.id })).sort(newest);
+  const beside = besideJobs(model, c);
+  const failed = failedSince(c).filter((a) => beside.includes(a)).map((a) => ({ ...a, at: a.endedAt!, key: a.id })).sort(newest);
   const [last] = failed;
   if (!last) return [];
   const n = failed.length;

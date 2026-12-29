@@ -3,7 +3,7 @@
 // <session>/workflows/scripts/<name>-<run>.js.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentRun } from '../../shared/protocol.js';
+import type { AgentRun, AgentWorktree } from '../../shared/protocol.js';
 import type { Json } from './claude-common.js';
 
 const RUNS = 'workflows';
@@ -13,6 +13,7 @@ export interface AboutAgent {
   job: string;
   model?: string;
   run?: AgentRun;
+  worktree?: AgentWorktree;
 }
 
 const list = (dir: string): string[] => {
@@ -31,6 +32,10 @@ export function runOf(session: string, id: string, about: Json): AgentRun {
 
 export const modelOf = (about: Json): { model?: string } => (typeof about.model === 'string' && about.model ? { model: about.model } : {});
 
+// The branch that the lines of its session name (gitBranch) is often another one: that of its chat.
+export const worktreeOf = ({ worktreePath: path, worktreeBranch: branch, spawnDepth }: Json): { worktree?: AgentWorktree } =>
+  typeof path === 'string' && path.startsWith('/') ? { worktree: { path, branch: typeof branch === 'string' && branch ? branch : null, depth: Number(spawnDepth) || 1 } } : {};
+
 // Null: its file is not there yet, or half written.
 export function aboutAgent(session: string, id: string): AboutAgent | null {
   const dir = path.join(session, 'subagents');
@@ -38,7 +43,7 @@ export function aboutAgent(session: string, id: string): AboutAgent | null {
     try {
       const about = JSON.parse(readFileSync(path.join(dir, ...(run ? [RUNS, run] : []), `agent-${id}.meta.json`), 'utf8')) as Json;
       const { toolUseId, description } = about;
-      return { callId: typeof toolUseId === 'string' ? toolUseId : null, job: typeof description === 'string' ? description : '', ...modelOf(about), ...(run ? { run: runOf(session, run, about) } : {}) };
+      return { callId: typeof toolUseId === 'string' ? toolUseId : null, job: typeof description === 'string' ? description : '', ...modelOf(about), ...worktreeOf(about), ...(run ? { run: runOf(session, run, about) } : {}) };
     } catch {
       // look in the next one
     }

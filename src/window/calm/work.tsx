@@ -17,13 +17,13 @@ const LINES: Record<Exclude<WorkIs, 'ended' | 'works'>, string> = {
 };
 
 // Never a colour alone.
-export const WorkSign = ({ is }: { is: WorkIs }) =>
+export const WorkSign = ({ is, says = SAYS[is] }: { is: WorkIs; says?: string }) =>
   is === 'ended' || is === 'works' ? (
-    <i className="cw-sign" data-is={is} role="img" aria-label={SAYS[is]}>
+    <i className="cw-sign" data-is={is} role="img" aria-label={says}>
       {is === 'ended' && '?'}
     </i>
   ) : (
-    <svg className="cw-sign" data-is={is} viewBox="0 0 13 13" width="13" height="13" role="img" aria-label={SAYS[is]}>
+    <svg className="cw-sign" data-is={is} viewBox="0 0 13 13" width="13" height="13" role="img" aria-label={says}>
       <path d={LINES[is]} />
     </svg>
   );
@@ -31,6 +31,7 @@ export const WorkSign = ({ is }: { is: WorkIs }) =>
 export interface WorkRowProps {
   item: string; // its key on the page
   is: WorkIs;
+  says?: string; // what its sign stands for, where that has another word here
   name: string; // the task, else the chat. Never cut
   project?: string;
   onProject?(): void;
@@ -39,6 +40,7 @@ export interface WorkRowProps {
   text?: ReactNode; // what goes on or what came of it
   most?: number; // rows of it, then "…"
   far?: ReactNode; // the third line, only when there is something to say
+  job?: boolean; // it stands below the one who leads it, and is smaller (jobRows.tsx)
   lane?: boolean; // he has to act: a frame of its own
   over?: boolean; // of a lane: nothing waits there any more
   dim?: boolean; // he opened it: only its sign and its name get paler
@@ -51,11 +53,11 @@ export interface WorkRowProps {
   children?: ReactNode; // between the text and the third line
 }
 
-export function WorkRow({ item, is, name, project, onProject, state, at, text, most = 2, far, lane, over, dim, still, before, lit, height, title, onOpen, children }: WorkRowProps) {
+export function WorkRow({ item, is, says: sign, name, project, onProject, state, at, text, most = 2, far, job, lane, over, dim, still, before, lit, height, title, onOpen, children }: WorkRowProps) {
   const says = state && (at ? <time className="cw-state" dateTime={at}>{state}</time> : <span className="cw-state">{state}</span>);
   return (
-    <li className="cw-row" data-item={item} data-is={is} data-lane={lane || undefined} data-over={over || undefined} data-dim={dim || undefined} data-still={still || undefined} data-before={before || undefined} data-lit={lit || undefined} style={height ? { minHeight: height } : undefined}>
-      <WorkSign is={is} />
+    <li className="cw-row" data-item={item} data-is={is} data-job={job || undefined} data-lane={lane || undefined} data-over={over || undefined} data-dim={dim || undefined} data-still={still || undefined} data-before={before || undefined} data-lit={lit || undefined} style={height ? { minHeight: height } : undefined}>
+      <WorkSign is={is} says={sign} />
       <div className="cw-in">
         <div className="cw-top">
           <button type="button" className="cw-name" title={title} onClick={onOpen}>

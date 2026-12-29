@@ -1,6 +1,6 @@
 // The list at the left of the new pages: each project with its pieces of work, one row for each, in the order of Home. A row opens to
-// its chats, its agents at work and its short questions to other models. What it says: pieces.ts.
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+// its chats, the jobs of its agents, its other agents at work and its short questions to other models. What it says: pieces.ts.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usedAccount, type Chat, type Id } from '../../../shared/protocol';
 import { Icon, Own, accColor } from '../../components/icons';
 import { treeKeys } from '../../components/treeKeys';
@@ -12,7 +12,7 @@ import { sameThing, type Thing } from '../../side/thing';
 import { always, useSession } from '../../state/session';
 import { Sign } from '../parts';
 import { WorkSign, type WorkIs } from '../work';
-import { finds, hold, listOf, needsFound, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
+import { finds, hold, listOf, needsFound, opensItself, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
 import './list.css';
 
 export interface ChatListProps {
@@ -45,7 +45,9 @@ const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
   ) : (
     <WorkSign is={is} />
   );
-const opensOf = (k: Kid): Thing => (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
+const opensOf = (k: Kid): Thing => k.job?.opens ?? (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
+
+const treeId = (p: Piece): string => (p.taskId ? p.key : `c:${p.key}`);
 
 export function ChatList(props: ChatListProps) {
   const { model, view, merges, shown, only, needsOnly } = props;
@@ -90,9 +92,16 @@ export function ChatList(props: ChatListProps) {
   const turn = (keys: string[], open: boolean) =>
     setByHand((o) => {
       const known = new Set([...model.projects.map((p) => p.id), ...model.tasks.map((t) => `t:${t.id}`), ...model.chats.map((c) => c.id)]);
-      const next = Object.fromEntries(Object.entries(o).filter(([k]) => known.has(k.replace(/^(all|map|older):/, '')) || k.startsWith('asked:')));
+      const next = Object.fromEntries(Object.entries(o).filter(([k]) => known.has(k.replace(/^(all|map|older|jobs):/, '')) || k.startsWith('asked:')));
       return { ...next, ...Object.fromEntries(keys.map((k) => [k, open])) };
     });
+
+  // Who leads jobs opens by itself once, with the first of them that goes on, unless he shut it before. Never while he is in the list, as
+  // that would move the rows under his pointer.
+  const opens = over || keys || model.offline ? '' : opensItself(live, byHand).join(' ');
+  useEffect(() => {
+    if (opens) turn(opens.split(' '), true);
+  }, [opens]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The first head says which account it is, on its own line: one more would push the accounts down.
   let told = false;
@@ -121,7 +130,7 @@ export function ChatList(props: ChatListProps) {
       <div key={p.key} className="wl-piece">
         <div className="wl-row" data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
           {kids.length > 0 ? arrow(p.key, open, p.name, open ? 'Shut it (Option+click: all of this project)' : 'Show its chats and agents (Option+click: all of this project)', () => (siblings ?? [p]).filter((x) => x.kids.length).map((x) => x.key)) : <i />}
-          <button type="button" className="wl-name" data-tree-row="" data-tree-id={p.taskId ? p.key : `c:${p.key}`} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
+          <button type="button" className="wl-name" data-tree-row="" data-tree-id={treeId(p)} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
             <StateSign is={p.is} says={p.says} />
             <span className="n">
               {p.name}
@@ -130,7 +139,21 @@ export function ChatList(props: ChatListProps) {
             <span className="wl-end">{p.end}</span>
           </button>
         </div>
-        {open && kids.map((k) => kidRow(k, p.taskId ? p.key : `c:${p.key}`))}
+        {open && kids.map((k) => (k.kind === 'more' ? moreRow(k, p) : (!k.behind || isOpen(`jobs:${p.key}`)) && kidRow(k, treeId(p))))}
+      </div>
+    );
+  };
+  // The finished jobs that have no row of their own yet.
+  const moreRow = (k: Kid, p: Piece) => {
+    const all = isOpen(`jobs:${p.key}`);
+    return (
+      <div key={k.key} className="wl-row wl-kid" data-job="more" data-gone={k.gone}>
+        <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={treeId(p)} aria-expanded={all} title={k.title()} {...leftOr(k.gone, () => turn([`jobs:${p.key}`], !all))}>
+          <i className="wl-v">
+            <Icon name="chevron" />
+          </i>
+          <span className="n">{k.name}</span>
+        </button>
       </div>
     );
   };
@@ -138,9 +161,9 @@ export function ChatList(props: ChatListProps) {
     const thing = opensOf(k);
     const says = k.says?.();
     return (
-      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
+      <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-job={k.job?.is} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
         <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} {...leftOr(k.gone, () => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing)))} onDoubleClick={k.kind === 'chat' && !k.gone ? () => props.onFull(thing) : undefined}>
-          <i className="wl-v">{k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
+          <i className="wl-v">{k.job ? <WorkSign is={k.job.is} says={k.job.says} /> : k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
           <span className="wl-end">{says?.end}</span>
         </button>

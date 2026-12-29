@@ -495,7 +495,7 @@ export class Store {
     return this.readable('project');
   }
 
-  putProject(project: Project): void {
+  putProject({ jobs: _, ...project }: Project): void {
     this.db.prepare('INSERT INTO projects (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(project.id, JSON.stringify(project));
   }
 

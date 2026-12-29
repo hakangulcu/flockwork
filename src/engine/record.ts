@@ -110,7 +110,7 @@ interface Past {
 
 const KINDS: Partial<Record<TrailStep['kind'], Order['kind']>> = { order: 'order', ask: 'ask', tell: 'tell', started: 'command' };
 const MERGED = /^(\S+) was merged into (.+)\.$/; // as the task's log has it
-const GIT = /(?:^|[;&|(\n{]|\b(?:then|do|else)\s)\s*(?:\w+=\S*\s+|(?:sudo|time|command|exec|env)\s+)*(?:git((?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S*)?)*)\s+(commit|merge|push|rebase|cherry-pick|revert|am)|gh\s+pr\s+(create|merge))(?![-\w])([^;&|\n)]*)/g;
+const GIT = /(?:^|[;&|(\n{]|\b(?:then|do|else)\s)\s*(?:\w+=\S*\s+|(?:sudo|time|command|exec|env)\s+)*(?:git((?:\s+-[cC]\s+\S+|\s+-(?![cC]\s)[\w-]+(?:=\S*)?)*)\s+(commit|merge|push|rebase|cherry-pick|revert|am)|gh\s+pr\s+(create|merge))(?![-\w])([^;&|\n)]*)/g;
 // What git does in a command, for example push. Not what only stands in quotes, in a text that is handed over or behind #,
 // nor what is only tried.
 export function gitDoes(command: string): string[] {

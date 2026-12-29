@@ -19,7 +19,7 @@ export function lastOut({ chats }: Pick<Model, 'chats'>): Last | null {
 }
 
 export function LastOut({ m, onOpen }: { m: Model; onOpen(id: string): void }) {
-  const last = m.chats.some((c) => c.works || c.asks !== null) ? null : lastOut(m);
+  const last = m.chats.some((c) => c.works || c.asks !== null) || m.jobs.some((t) => t.now?.is === 'works') ? null : lastOut(m);
   return (
     last && (
       <button className="c-link ov-last" title={last.text} onClick={() => onOpen(last.id)}>
