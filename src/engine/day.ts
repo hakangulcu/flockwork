@@ -164,9 +164,9 @@ export async function readDay(store: Store, chats: Iterable<Chat>, { projectId, 
       }
       await pause();
     }
-    // He can write the same to two chats at once. Work is never the same.
+    // He can write the same to two chats at once, and two turns can end at once. What was done or said is never the same.
     const twice = (x: DayLine) => !!x.key && had.has(x.key);
-    const mine = all.some((x) => x.is !== 'order' && twice(x)) ? all.filter((x) => !twice(x)) : all;
+    const mine = all.some((x) => ['call', 'back', 'said'].includes(x.is) && twice(x)) ? all.filter((x) => !twice(x)) : all;
     for (const { key } of mine) if (key) had.add(key);
     const spans = spansOf(mine, {
       from,
