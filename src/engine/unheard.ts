@@ -57,7 +57,6 @@ import { timesIn } from './trail.js';
 import { TaskNames } from './unheard-about.js';
 import type { Change } from './unheard-change.js';
 import { byRoom, checkText, type Command, commandsIn, doneIn, doneText, type DoneMaterial, DOUBT, inside, type Parts, partsOf, quietIn, ranOf, ROOM, sameDone, sameIn, type Unplaced, type Whose } from './unheard-done.js';
-import { type SpeaksTo, turnsOf } from './unheard-lead.js';
 import { DONE_SYSTEM, doneCheck, doneQuestion, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after the last chat came to rest
@@ -357,7 +356,6 @@ export interface Not<Why = UnheardDoneWhy | UnheardWhy> {
 interface Talk {
   said: (Said & { named: Set<Id> })[];
   agents: ReadonlyMap<string, AgentOf> | undefined;
-  speaksTo: (seq: number) => SpeaksTo;
 }
 // What the question about the change gets, or why it gets nothing.
 interface Look {
@@ -866,7 +864,6 @@ export class UnheardLook {
       return [{ chatId: s.from.chatId, name: null, at: s.at, text: s.text, place: { chatId: s.from.chatId, seq: s.seq! } }];
     });
     let talk: Talk['said'] = [];
-    let speaksTo: Talk['speaksTo'] | null = null;
     const mine = new Set<string>();
     const theirs = new Set<string>();
     if (from) {
@@ -874,8 +871,8 @@ export class UnheardLook {
       const its = (id: Id, at: IsoTime) => timesIn(deps.chat(id)!, known.task).some((t) => t.id === task.id && at >= t.from && (!t.to || at <= t.to));
       const unasked = since ? [] : (await sayings(store, known, { of: { taskId: task.id }, from })).filter((s) => s.kind === 'words');
       for (const s of unasked) if (typeof s.from !== 'string' && !s.from.agent) told.push({ chatId: s.from.chatId, name: null, at: s.at, text: s.text, place: { chatId: s.from.chatId, seq: s.seq! } });
-      const { said, agents, speaksTo: to } = await this.talkOf(lead, from, task.projectId);
-      [talk, speaksTo] = [said, to];
+      const { said, agents } = await this.talkOf(lead.id, from, task.projectId);
+      talk = said;
       const isNew = newReports();
       const orders = new Map<string, Set<Id>>(); // of its own agents: the tasks that they name
       const strangers = new Set<string>();
@@ -916,13 +913,12 @@ export class UnheardLook {
     };
     const count = reports.length;
     reports = reports.filter((r) => sees(r.by)).sort((a, b) => a.at.localeCompare(b.at));
-    const leadTo = speaksTo ?? (await turnsOf(store, lead, task.createdAt));
-    // The lead speaks to the user, but for a turn that another chat began. Another chat works for the lead: what it remarks meanwhile stands
-    // where he does not read, and would let its warnings pass for told. So its words count only where he wrote to it himself, and not when they
-    // are its answer to a chat too, which is that report. What it asked him or showed him counts always.
+    // The lead speaks to the user, also in a turn that another chat began: what goes to that one goes by a message. Another chat works for the
+    // lead: what it remarks meanwhile stands where he does not read, and would let its warnings pass for told. So its words count only where he
+    // wrote to it himself, and not when they are its answer to a chat too, which is that report. What it asked him or showed him counts always.
     const answers = reports.filter((r) => !r.by.agent).map((r) => ({ chatId: r.by.chatId, text: r.text }));
     const heard = (all: ToldWords[]) => all
-      .filter((w) => sees(w) && (w.chatId === lead.id ? leadTo(w.place.seq) !== 'other' : this.source.line(w.chatId, w.place.seq)?.item.type !== 'assistant_text' || (this.source.worksFor(w.chatId, w.place.seq) === 'user' && !answers.some((a) => a.chatId === w.chatId && holdsQuote(a.text, w.text)))))
+      .filter((w) => sees(w) && (w.chatId === lead.id || this.source.line(w.chatId, w.place.seq)?.item.type !== 'assistant_text' || (this.source.worksFor(w.chatId, w.place.seq) === 'user' && !answers.some((a) => a.chatId === w.chatId && holdsQuote(a.text, w.text)))))
       .map((w) => (w.chatId === lead.id ? w : { ...w, name: nameOf(w.chatId) }))
       .sort((a, b) => a.at.localeCompare(b.at));
     told = heard(told);
@@ -930,8 +926,7 @@ export class UnheardLook {
   }
 
   // Read once for all its tasks, as they are looked at one after the other.
-  private async talkOf(lead: Chat, from: IsoTime, projectId: Id): Promise<Talk> {
-    const chatId = lead.id;
+  private async talkOf(chatId: Id, from: IsoTime, projectId: Id): Promise<Talk> {
     const { store, tasks, chats } = this.deps;
     const mark = `${store.lastSeq(chatId)} ${this.source.answersTo(chatId)}`;
     const was = this.talk;
@@ -944,7 +939,7 @@ export class UnheardLook {
         said.push({ ...s, named: s.kind === 'words' || s.kind === 'order' ? names.in(s.text) : new Set() });
         await pause();
       }
-      this.talk = { chatId, from, mark, projectId, got: { said, agents: agents.get(chatId), speaksTo: await turnsOf(store, lead, from) } };
+      this.talk = { chatId, from, mark, projectId, got: { said, agents: agents.get(chatId) } };
     }
     const { got } = this.talk!;
     return { ...got, said: got.said.filter((s) => s.at >= from) };

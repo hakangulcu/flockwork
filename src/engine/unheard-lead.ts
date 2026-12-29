@@ -4,7 +4,6 @@
 // gets the order and the report, and is told so: only what shows that it worked elsewhere hides an agent.
 import type { Chat, Id, IsoTime, Task, TranscriptItem } from '../shared/protocol.js';
 import { isShell, ranIn, toolArgs } from '../shared/request.js';
-import { ChatReader } from '../shared/sayings.js';
 import { askedAtEnd } from '../shared/sentence.js';
 import { fold } from '../shared/text.js';
 import { callKind } from '../shared/trail.js';
@@ -132,102 +131,32 @@ export async function orderBehind(store: Store, lead: Chat, by: Pusher, since: I
   return his[beginningOf(his, given)]?.at ?? '';
 }
 
-// To whom the lead speaks at a line, by who began the turn. him: the user did. other: another chat did, and what it says there it says to that
-// one. A turn that the report of an agent begins is for whoever the turn was for in which that agent got its order. null: the app does not know,
-// or it can be to both: the app began it, a command in the background or nothing that is written down, a chat came back that it had given work
-// itself, another one wrote into a turn that ran, or agents of two turns reported. Only 'him' takes a finding away that it was given to tell him;
-// only 'other' keeps its words from counting as told, or he would be shown what he has read.
-export type SpeaksTo = 'him' | 'other' | null;
-// The message that began a turn. by: the other chat, where it is known.
-interface Cause {
-  to: SpeaksTo;
-  by?: Id;
-}
-const UNKNOWN: Cause = { to: null };
-const both = (a: Cause, b: Cause): Cause => (a === b || (a.to === 'him' && b.to === 'him') ? a : UNKNOWN);
-const TO_CHAT = /^(?:SendMessage|send_message)$|__(?:tell|ask)$/;
-
-export async function turnsOf(store: Store, lead: Chat, since: IsoTime): Promise<(seq: number) => SpeaksTo> {
+// The lines that the lead wrote in a turn for the user: one that he began, or the report of an agent of its own. Not in one that another chat or
+// the app began, or of which nobody knows who did: what it says there it says to that one. began: when he began the work.
+export async function turnsForHim(store: Store, lead: Chat, began: IsoTime): Promise<(seq: number) => boolean> {
   const source = new SayingsIn(store);
-  const reader = new ChatReader(lead.id); // an agent from before that is not looked up: for whom it works stays unknown
   const pause = pauses();
-  const sent = source.sent(lead.id, since).filter((m) => m.kind !== 'answer' && m.kind !== 'note');
-  const got = source.got(lead.id, since, '9');
-  const turns: { seq: number; at: IsoTime; of: Cause }[] = [];
-  const wrote: { at: IsoTime; text: string; of: Cause }[] = []; // to other chats, which can read it much later
-  const causes = new Map<Id, Cause>(); // of the turns in which these messages were written
-  const sentIn = (m: (typeof sent)[number]): Cause => {
-    const known = causes.get(m.id);
-    if (known) return known;
-    const { of } = wrote.findLast((w) => w.at <= m.at && w.text.includes(m.text.trim().slice(0, SHORT))) ?? turns.findLast((t) => t.at <= m.at) ?? { of: UNKNOWN };
-    causes.set(m.id, of);
-    return of;
-  };
-  // What it wrote to a chat in a turn that this one began is an answer, and gives it no work.
-  const gave = (to: Id | undefined, at: IsoTime): boolean => sent.some((m) => m.to === to && m.at <= at && !(sentIn(m).to === 'other' && sentIn(m).by === to));
-  const causeOf = (item: TranscriptItem, at: IsoTime): Cause => {
-    // Outside the app the line of a message is a note, without its sender.
-    const m = item.type !== 'user_text' ? got.findLast((x) => x.at <= at && item.type === 'note' && item.text.includes(x.text.slice(0, SHORT))) : item.messageId ? store.getMessage(item.messageId) : undefined;
-    const by = item.type === 'user_text' ? item.from : m?.from;
-    return by !== 'app' && (m?.kind === 'ask' || !gave(by, at)) ? { to: 'other', ...(by ? { by } : {}) } : UNKNOWN;
-  };
-  const agents = new Map<string, Cause>(); // of the turn in which each got its order
-  const busy = new Set<string>(); // which of them did not report yet
-  const returned = new Set<string>(); // calls with a result: an agent that reports after that ran in the background
-  const shown = new Set<number>(); // what it asks him or shows him he sees, whoever began the turn
-  // woken: a report began the turn. reported: while the turn ran, and that can begin the next one. may: that one, before it is seen to run
-  let [runs, woken, may] = [false, false, false];
-  let reported: Cause | null = null;
+  const from: { seq: number; his: boolean }[] = [];
+  let [runs, reported] = [false, false]; // reported: while the last turn ran, and that can begin the next one
   for (let after: number | null = 0; after !== null; await pause()) {
-    const page = source.page(lead.id, after, since);
-    for (const e of page.events) {
-      const { item, seq, at } = e;
-      const now = turns.at(-1)?.of ?? UNKNOWN;
-      const begin = (of: Cause) => void turns.push({ seq, at, of });
-      const s = reader.read(e);
-      const by = s && typeof s.from !== 'string' && s.from.agent ? (agents.get(s.from.agent) ?? UNKNOWN) : now;
-      if (s?.kind === 'order' && s.to && typeof s.to !== 'string' && s.to.agent) {
-        const { agent } = s.to;
-        agents.set(agent, busy.has(agent) ? both(agents.get(agent)!, by) : by);
-        busy.add(agent);
-      } else if (s?.kind === 'call' && s.tool && TO_CHAT.test(s.tool)) wrote.push({ at, text: s.text, of: by });
-
-      const ended = item.type === 'turn_end';
+    const page = source.page(lead.id, after, began);
+    for (const { item, seq } of page.events) {
       if (item.type === 'user_text' || isPeerNote(item)) {
-        if (item.type === 'user_text' && item.from === 'user') {
-          begin({ to: 'him' });
-          // He is there now: what an agent of another chat reports from here on, he can be told too.
-          for (const [agent, of] of agents) if (of.to === 'other') agents.set(agent, UNKNOWN);
-        } else if (!runs) begin(causeOf(item, at));
-        else if (now.to !== 'other') begin(UNKNOWN);
-        [runs, woken, may, reported] = [true, false, false, null];
-      } else if (ended || (item.type === 'assistant_text' && !item.goesOn && ranOutside(lead, seq))) {
-        // What ran outside has no end of a turn but its last words. Behind those of a turn of his nobody knows more than before.
-        if (ended || ((runs || may) && (reported || now.to === 'other'))) begin(reported ?? UNKNOWN);
-        [runs, woken, may, reported] = [false, false, !!reported, null];
-      } else if (item.type === 'subagent' && item.status === 'started') {
-        // One whose order is not known as such, as of a workflow.
-        const { callId, by: parent } = reader.agent(item.callId, seq);
-        if (!agents.has(callId)) agents.set(callId, parent ? (agents.get(parent) ?? UNKNOWN) : now);
+        runs = true;
+        reported = false;
+        from.push({ seq, his: item.type === 'user_text' && item.from === 'user' });
+      } else if (item.type === 'turn_end') {
+        runs = false;
+        from.push({ seq, his: reported });
+        reported = false;
       } else if (item.type === 'subagent' && (item.status === 'done' || item.status === 'failed')) {
-        const { callId } = reader.agent(item.callId, seq);
-        const of = agents.get(callId) ?? UNKNOWN;
-        busy.delete(callId);
-        if (!runs) {
-          begin(may ? both(now, of) : of);
-          [runs, woken, may] = [true, true, false];
-        } else {
-          // What the lead says from here on can be about this one too. A turn that he began himself stays his.
-          if (now.to === 'other' || woken) begin(both(now, of));
-          if (of.to === 'him' || returned.has(item.callId)) reported = reported ? both(reported, of) : of;
-        }
-      } else if (item.type === 'tool_call' && !item.subagentOf && ranOutside(lead, seq)) [runs, woken, may] = [true, woken || may, false];
-      else if (item.type === 'tool_result') returned.add(item.callId);
-      if (now.to === 'other' && item.type !== 'assistant_text') shown.add(seq);
+        if (runs) reported = true;
+        else from.push({ seq, his: true });
+      }
     }
     after = page.to;
   }
-  return (seq) => ((to) => (to === 'other' && shown.has(seq) ? null : to))(turns.findLast((t) => t.seq < seq)?.of.to ?? null);
+  return (seq) => !!from.findLast((t) => t.seq < seq)?.his;
 }
 
 // Did it say something to him since then, in a turn that was for him?

@@ -762,7 +762,7 @@ describe('in the engine', () => {
     expect(leadOf(h.engine.snapshot().chats.filter((c) => c.taskId === taskId))!.name).toBe('Coder');
   });
 
-  it('counts what the lead told the user since it gave the work with `tell`, and what it showed him with need_user, but not what it wrote to a chat that asked it', async () => {
+  it('counts what the lead told the user since it gave the work with `tell`, and what it showed him with need_user, also in a turn that another chat began, but not what it sent to that one', async () => {
     await team();
     await open('Other', { taskId: null });
     h.scripts.set('Other', async (_p: string, ctx: TurnContext) => (await ctx.call('ask', { chat: 'Lead', message: 'What is wrong?' }), 'ok'));
@@ -779,7 +779,11 @@ describe('in the engine', () => {
       return 'Done.';
     });
     h.scripts.set('Lead', async (p: string, ctx: TurnContext) => {
-      if (p.includes('What is wrong?')) return ctx.emit(text('To Other: it can run twice.')), 'ok';
+      if (p.includes('What is wrong?')) {
+        await ctx.call('tell', { chat: 'Other', message: 'Sent: it can run twice.' });
+        ctx.emit(text('Written: I answered the other chat.'));
+        return 'ok';
+      }
       if (p !== 'Build it') return ctx.emit(text('Noted.')), 'ok'; // it hears that the coder is done
       await ctx.call('tell', { chat: 'Coder', message: 'Build it' });
       ctx.emit(text('A refund may still run twice, know that.'));
@@ -790,7 +794,8 @@ describe('in the engine', () => {
     await until('answered');
     const told = questions[0]!.text.split('===== WHAT THE LEAD TOLD THE USER =====')[1];
     expect(told).toMatch(/A refund may still run twice, know that\.\n\n.*Decide whether that may go in/);
-    expect(told).not.toContain('To Other');
+    expect(told).toContain('Written: I answered the other chat.');
+    expect(questions[0]!.text).not.toContain('Sent:');
   });
 
   it('counts what another chat showed him as told, also when its answer says it too, but not the words of that answer', async () => {

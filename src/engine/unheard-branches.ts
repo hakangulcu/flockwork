@@ -27,7 +27,7 @@ import { type AskedBranch, askedText, heldSays, isAnswer, loudOf } from './unhea
 import { readChange } from './unheard-change.js';
 import { Commands } from './unheard-commands.js';
 import { checkedAgain, checkText, type DoneMaterial, partsOf, quietIn, ranOf, ROOM, sameDone } from './unheard-done.js';
-import { type BranchWork, type Named, orderBehind, type Pusher, spokeSince, turnsOf, type Whole, workOf } from './unheard-lead.js';
+import { type BranchWork, type Named, orderBehind, type Pusher, spokeSince, turnsForHim, type Whole, workOf } from './unheard-lead.js';
 import { baseOfHead, beforeMerge, begunAt, type Folders, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, type Pushed, pushedAt } from './unheard-pushed.js';
 import { type Around, branchAt, type Cuts, mayHaveWritten, pusherOf, READ_MS } from './unheard-pusher.js';
 import { DONE_SYSTEM, doneCheck, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
@@ -565,10 +565,8 @@ export class BranchLooks {
   private async look(project: Project, head: Head, base: string, by: Pusher, lead: Lead, w: Waiting, work: BranchWork, may: () => boolean, asks?: IsoTime): Promise<boolean> {
     const { deps, shared } = this;
     const { store } = deps;
-    const { asked, orders, reports, told: words, whose } = work;
-    const speaksTo = await turnsOf(store, lead.chat, work.began);
-    const told = words.filter((w) => speaksTo(w.place.seq) !== 'other');
-    const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words, told, asked, orders, whose }, (known) =>
+    const { asked, orders, reports, told, whose } = work;
+    const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words: told, told, asked, orders, whose }, (known) =>
       readChange(project.repoPath, base, head.commit, known, this.stop.signal).catch((err: unknown) => {
         if (!this.stop.signal.aborted) this.log(`reading what the pushed commit ${head.commit.slice(0, 8)} changed failed: ${appError(err)}`);
         return undefined;
@@ -839,8 +837,7 @@ export class BranchLooks {
       if (held && held.why !== 'cap') continue;
       const upTo = deps.store.lastSeq(chat.id);
       if (this.unsaid.get(l.id) === upTo) continue; // it wrote nothing since
-      const speaksTo = await turnsOf(deps.store, chat, l.began);
-      const forHim = (seq: number) => speaksTo(seq) === 'him';
+      const forHim = await turnsForHim(deps.store, chat, l.began);
       if (!(await spokeSince(deps.store, chat, got, forHim))) {
         this.unsaid.set(l.id, upTo);
         continue;

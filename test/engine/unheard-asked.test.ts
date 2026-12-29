@@ -380,12 +380,8 @@ it('counts as told only what it said in a turn of the user or of its own agents,
 it('hears what it tells him in a turn that the report of its own agent began', async () => {
   await h.setup({ Lead: 'Claude Work' });
   judges = (t) => (t.includes(TELLS) ? { told: 'the notes of the members are gone in it' } : {});
+  await turn(async (ctx) => (agent(ctx, 'refund-cards'), void (await ask('Lead'))));
   const line = (i: object) => h.engine['transcript'](h.chat('Lead').id, i as TranscriptItem);
-  await turn(async (ctx) => {
-    agent(ctx, 'refund-cards');
-    await ask('Lead');
-    line({ type: 'subagent', callId: 'late', status: 'started', description: 'Review', agentId: 'id-late' });
-  });
   line({ type: 'subagent', callId: 'late', status: 'done', description: 'Review', text: 'Looks good.' });
   line({ type: 'assistant_text', text: TELLS });
   await quiet();
