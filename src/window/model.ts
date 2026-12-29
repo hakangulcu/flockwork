@@ -58,7 +58,8 @@ export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Vi
 // or was stopped. problem: it ended, but not all of it went well (Model.outcome).
 // cut: the quit of the app cut it off, and he has opened it since: nothing waits for him, and it never finished.
 export type Sign = 'cut' | 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'trust' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
-export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'paused';
+// ended: with a question to him that is still open (questionOf in counts.ts).
+export type Shape = 'ended' | 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'paused';
 export const CUT_OFF = 'Cut off when the app quit';
 export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },

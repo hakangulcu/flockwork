@@ -4,7 +4,7 @@ import type { Chat, Id } from '../shared/protocol';
 import { SILENT, limitUntil, silentFor, usedUp } from '../shared/says';
 import type { Verdict } from '../shared/verdict';
 import { usedUpUntil } from './accountWords';
-import { isCalm, isShort, isSilent, leftOut, waitsForHim } from './counts';
+import { isCalm, isShort, isSilent, leftOut, needsUser, questionOf, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
 import { clock, CUT_OFF, isWorking, SIGNS, type Model, type Shape, type Sign } from './model';
 import { chatsText, signTogether } from './taskFold';
@@ -22,13 +22,22 @@ const RING: Shape = 'new';
 // SIGNS has the words of the earlier look for these two.
 const shortOf = (sign: Sign): string => (sign === 'working' ? 'At work' : sign === 'done' ? 'Finished' : SIGNS[sign].word);
 
+const says = (sign: Shape, short: string, full = short, still = false): ListWords => ({ sign, word: short, full, short, still });
+
+// Silent or used up, whatever else is so.
+export function stillWords(model: Model, c: Chat): ListWords | null {
+  if (model.offline) return null;
+  if (c.state === 'account_limit') return says(RING, cap(usedUp('')), cap(usedUpUntil(limitUntil(c, model.now), model.now)), true);
+  return c.quietSince ? says(RING, SILENT, silentFor(lasted(model.now - Date.parse(c.quietSince))), true) : null;
+}
+
 export function listWords(model: Model, c: Chat): ListWords {
-  const says = (sign: Shape, short: string, full = short, still = false): ListWords => ({ sign, word: short, full, short, still });
   if (!model.offline) {
     if (asksHim(c)) return says('waiting', 'Asks you');
     if (model.cutOff(c)) return says('waiting', 'Cut off', CUT_OFF);
-    if (c.state === 'account_limit') return says(RING, cap(usedUp('')), cap(usedUpUntil(limitUntil(c, model.now), model.now)), true);
-    if (c.quietSince) return says(RING, SILENT, silentFor(lasted(model.now - Date.parse(c.quietSince))), true);
+    if (!waitsForHim(model, c) && questionOf(model, c)) return says('ended', 'Ended with a question');
+    const still = stillWords(model, c);
+    if (still) return still;
   }
   const is = model.sign(c);
   const sign = is === 'working' && startsNow(c) ? 'starting' : is;
@@ -66,12 +75,13 @@ export function taskWords(model: Model, chats: readonly Chat[], offers = 0, verd
     : (waits.find((x) => x.full !== CUT_OFF) ??
       waits[0] ??
       (offers ? says('waiting', 'Suggested') : null) ??
+      all.find((x) => x.sign === 'ended') ??
       failed ??
       all.find((x) => x.sign === 'working' || x.sign === 'starting') ??
       (problem ? says('problem', `${shortOf('done')}, ${problem}`) : null) ??
       all.find((x) => x.still) ??
       says(rest, shortOf(one ? model.sign(one) : 'new')));
-  const counted = chats.filter((c) => waitsForHim(model, c));
+  const counted = chats.filter((c) => needsUser(model, c));
   return { sign, short, still, needCount: counted.length, calm: isCalm(model, counted), failed: !!failed };
 }
 

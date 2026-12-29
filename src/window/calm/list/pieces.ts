@@ -165,6 +165,8 @@ const isOf = (w: Pick<ListWords, 'sign' | 'still'>): WorkIs => {
       return w.still ? 'open' : 'stopped';
     case 'waiting':
       return 'asks';
+    case 'ended':
+      return 'ended';
     case 'crashed':
       return 'failed';
     case 'working':
@@ -309,7 +311,7 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
   const found = tasks.reduce((n, t) => n + foundIn(t), 0);
   // As on Home, who leads speaks for work without a task.
   const failed = is === 'done' && !!lead && commandFailed(lead);
-  const ended = is === 'done' && !failed && chats.some((c) => endedAsking(c, model.now));
+  const ended = is === 'done' && !failed && chats.some((c) => endedAsking(c));
   if (ended) at.end = words(model, at.last); // also of one that is merged: the question is what is open there
   // Of a task what its verdict says, as on Home and in All projects.
   const verdict = is === 'done' && !done && !pair && task ? (verdicts.get(task.id) ?? null) : null;
