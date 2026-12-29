@@ -44,7 +44,7 @@ describe('from when to when a chat was at work', () => {
   });
 
   it('begins at midnight for one that worked through it, and says nothing without a line', () => {
-    expect(spansOf([{ at: DAY - 4 * 60_000, is: 'call' }, { at: DAY + 3 * 60_000, is: 'back' }], { from: DAY, now: at('15:00'), works: false, own: false, worked: () => false })).toEqual([{ from: DAY, to: DAY + 3 * 60_000 }]);
+    expect(spansOf([{ at: DAY - 4 * 60_000, is: 'back' }, { at: DAY + 3 * 60_000, is: 'call' }], { from: DAY, now: at('15:00'), works: false, own: false, worked: () => false })).toEqual([{ from: DAY, to: DAY + 3 * 60_000 }]);
     expect(spans('')).toEqual([]);
   });
 });
