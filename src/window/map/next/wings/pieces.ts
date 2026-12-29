@@ -249,7 +249,7 @@ export interface JobRow { t: Track; is: Way; y: number; high: number; words: Wor
 interface Said { words: Word[]; high: number; jobs: JobRow[] } // high: with the rows of its jobs
 export const INTO = 20; // px: so much farther right than its lead a job stands
 const SPARE = 8; // px: between the row of the lead and the first job, and as much below the last one
-const ends = (t: Track): boolean => !t.now || !['asks', 'works', 'failed'].includes(t.now.is);
+const hasEnded = (t: Track): boolean => !t.now || !['asks', 'works', 'failed'].includes(t.now.is);
 const calls = (t: Track): boolean => t.now?.is === 'asks' || t.now?.is === 'failed';
 const stateIn = (m: Model, t: Track): string => {
   const [says, ms] = [wordOf(m, t), m.now - time(t.now?.at)];
@@ -263,7 +263,7 @@ function jobRow(m: Model, t: Track, one1: boolean, c: Columns): JobRow {
   const y = one1 ? 18 : 24;
   const [name] = wrapAt(m, nameOf(t), 15, 600, Math.max(30, c.state - INTO - 18), 1);
   const words: Word[] = [{ s: name!, x: INTO, y, size: 15, weight: 600, ink: 'ink' }, { s: stateIn(m, t), x: c.state, y, size: 14, weight: 600, ink: 'state' }];
-  const ink = ends(t) ? 'ink2' : 'ink1';
+  const ink = hasEnded(t) ? 'ink2' : 'ink1';
   if (one1) {
     if (goes.s && c.wide - c.behind >= 120) words.push(...flow(m, [goes], c.behind, y, c.wide - c.behind, 14, 1, 22, ink).words);
     return { t, is, y: 0, high: LINE, words };
@@ -286,7 +286,7 @@ function jobRow(m: Model, t: Track, one1: boolean, c: Columns): JobRow {
 function wordsOf(m: Model, p: Piece, level: Level, c: Columns): Said {
   if (level === 3) return { words: [], high: 0, jobs: [] };
   if (!p.jobs.length) return { ...pieceWords(m, p, level === 2.5 ? 2 : level < 1 ? 0 : (level as 1 | 2), c), jobs: [] };
-  const jobs = p.jobs.filter((t) => (level === 0 ? true : level <= 1 ? !ends(t) : level === 2 && calls(t))).map((t) => jobRow(m, t, level >= 0.6, c));
+  const jobs = p.jobs.filter((t) => (level === 0 ? true : level <= 1 ? !hasEnded(t) : level === 2 && calls(t))).map((t) => jobRow(m, t, level >= 0.6, c));
   const own = pieceWords(m, p, level < 1 ? 0 : level === 1 ? 1 : 2, c);
   return { words: own.words, high: own.high + jobs.reduce((a, j) => a + j.high, 0) + (jobs.length ? 2 * SPARE : 0), jobs };
 }
@@ -321,7 +321,7 @@ function pieceWords(m: Model, p: Piece, level: 0 | 1 | 2, c: Columns): { words: 
     if (at) words.push({ s: at, x: 0, y: low + 22, size: 13, weight: 400, ink: 'ink3' });
     add([{ s: newest.text }], 14, goes, lines, at ? widthAt(m, at, 13) + 12 : 0);
   }
-  const who = [...p.leads, ...(level ? p.who.filter((b) => b.bad) : p.who)];
+  const who = [...p.leads, ...(level && !p.leads.length ? p.who.filter((b) => b.bad) : p.who)]; // the line of its jobs stands anyway
   if (who.length) add(who, 13, 'ink3', level ? 1 : 2);
   let down = y;
   right.forEach((q, i) => {

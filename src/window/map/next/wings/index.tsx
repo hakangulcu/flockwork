@@ -118,6 +118,7 @@ function idOf(t: Thing | null): string | null {
   if (t.kind === 'heard') return null;
   if (t.kind === 'agent') return t.agentId;
   if (t.kind === 'job') return JOB + t.key;
+  if (t.kind === 'jobs') return REST + t.chatId;
   if (t.kind === 'talk') return t.a < t.b ? `${t.a}|${t.b}` : `${t.b}|${t.a}`;
   if (t.kind === 'pair') return BUNCH + PAIR + t.id;
   return t.kind === 'team' ? `done:${t.chatId}` : t.kind;
@@ -132,7 +133,7 @@ function thingOf(m: Model, id: string): Thing | null {
   const far = m.far.find((f) => farKey(f) === id);
   if (far) return { kind: 'talk', a: far.here.id, b: far.id };
   if (id.startsWith(JOB)) return { kind: 'job', key: id.slice(JOB.length) };
-  if (id.startsWith(REST)) return { kind: 'chat', id: id.slice(REST.length) }; // all of its jobs stand at its side
+  if (id.startsWith(REST)) return { kind: 'jobs', chatId: id.slice(REST.length) };
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id.startsWith('you|')) return { kind: 'chat', id: id.slice(4) }; // the line of his order
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };

@@ -565,7 +565,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.lineTo(end, Y(y));
     g.stroke();
     const r = Math.max(3.2, 6.5 * k);
-    if (is === 'silent') shape('bar', end, Y(y), r, alpha);
+    if (is === 'silent' && t.now) shape('bar', end, Y(y), r, alpha);
     else if (!opens && t.now) shape(is === 'asks' || is === 'failed' ? is : 'over', X(x1 - 7), Y(y), r, alpha * (is === 'asks' || is === 'failed' ? 1 : 0.9));
     // Its agents: the first one does the job, the others in the order in which they came.
     const all = t.now?.agents ?? [];

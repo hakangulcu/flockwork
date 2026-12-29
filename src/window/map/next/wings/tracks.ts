@@ -41,7 +41,8 @@ export function tracksOf(m: Model, lead: Chat, all: readonly JobNow[], was: Read
 /* ---------- how it stands, and its words ---------- */
 
 export type Way = JobNow['is'] | 'unknown'; // unknown: the engine is gone, and it was at work or asked
-export const wayOf = (m: Model, t: Track): Way => (!t.now ? 'finished' : m.offline && goes(t.now) ? 'unknown' : t.now.is);
+// Those without a line of their own have the tick only when nothing else is among them.
+export const wayOf = (m: Model, t: Track): Way => (!t.now ? (t.rest.every((j) => j.is === 'finished' || j.is === 'merged') ? 'finished' : 'silent') : m.offline && goes(t.now) ? 'unknown' : t.now.is);
 export const wordOf = (m: Model, t: Track): string => (!t.now ? '' : wayOf(m, t) === 'unknown' ? 'Not known' : t.now.word);
 export const nameOf = (t: Track): string => t.now?.name ?? moreLine(t.rest).text;
 export const doesOf = (t: Track): string => (t.now ? (t.now.does ?? '') : moreLine(t.rest).pulls);
