@@ -768,6 +768,7 @@ it.each<[string, TranscriptItem[], number, string]>([
   ['files that changed after the tests', [...bash('npm test'), ...edit('/r/a.ts'), ...edit('/r/b.ts')], 0, 'test passed +2'],
   ['what changed counts from the last run of all', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npm run test'), ...edit('/r/b.ts')], 0, 'test passed +1'],
   ['a runner is not the script that may run more: of two the one that proves less speaks', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npx vitest run')], 0, 'test passed +1'],
+  ['but the whole script speaks for a runner that passed before', [...bash('node --test'), ...edit('/r/a.ts'), ...bash('git commit -am x', ''), ...bash('npm test')], 0, 'test passed'],
   ['nor does it settle a failure of the script, nor one script that of another, nor a linter that of a formatter', [
     ...bash('npm run typecheck', 'a.ts(1,2): error TS2322: no', false), ...bash('npx tsc --noEmit', ''), ...bash('make test', FAILS, false), ...bash('npm test'), ...bash('npm run build', 'error', false), ...bash('npx vite build', ''), ...bash('npx biome check .', 'error', false), ...bash('npx biome lint .', ''),
   ], 4, 'test failed, types failed, lint failed, build failed'],
