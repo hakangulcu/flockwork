@@ -59,6 +59,7 @@ interface Places {
   main: string; // the card that he reads first
   wide: boolean; // it is larger than the others
   dense: boolean;
+  beside: boolean; // his order stands on the line, not in the card: it was the only one, and what comes later does not change that
   top: number; // of the first card
   up?: number; // how far the page went up, so that a card that asks stood still
   down?: number; // the same where all stands in one column: free above the first card
@@ -101,6 +102,7 @@ const DISC = 56;
 const NARROW = 620; // below this everything stands one under the other, without him
 const BESIDE = 900; // below this what came out stands under the cards
 const FOOT = 40; // free under the last card
+const ON_LINE = 150; // a line longer than this has room for his order
 interface Room {
   width: number; // free of what is open at the right, or will be
   stands: 'all' | 'cards' | null; // what keeps its place when something opens there: all, he and his cards, or nothing
@@ -208,6 +210,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const stands = useRef<{ places: Places; all: Stands[] } | null>(null);
   const stays = !made && !room.narrow && places?.of === of && stands.current?.all.find((c) => c.key === turn[0]?.key && isSeen(c, scroller.current!));
   const dense = made ? made.dense : stays ? places!.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
+  // With his order on the line, whoever comes stands below: a line to a card above would go through the words.
+  const onLine = made ? made.beside : stays ? places!.beside : null; // null: as many cards as there are now say it
   const cards = (made ? made.keys : placed(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
   const main = made?.main ?? turn[0]?.key ?? '';
   const wide = made?.wide ?? (turn[0]?.is === 'waits' || turn.length < 3);
@@ -218,15 +222,16 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     const el = box.current;
     const heights = turn.map((p) => el.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`)?.offsetHeight ?? 0);
     const least = leastOf(el);
-    const fit = room.narrow ? turn : fitting(turn, heights, gap, size.h - least - FOOT);
+    const below = stays && onLine; // the first one stays the uppermost
+    const fit = room.narrow ? turn : fitting(turn, heights, gap, size.h - (below ? stays.y - scroller.current!.scrollTop : least) - FOOT);
     if (!dense && !stays && fit.length < turn.length && turn[fit.length]!.is === 'waits') return setTight(of);
-    const keys = placed(fit.map((p) => p.key));
+    const keys = below ? fit.map((p) => p.key) : placed(fit.map((p) => p.key));
     const tall = (key: string) => heights[turn.findIndex((p) => p.key === key)]! + gap;
     const sum = keys.reduce((n, key) => n + tall(key), -gap);
     const above = keys.slice(0, Math.max(0, keys.indexOf(fit[0]?.key ?? ''))).reduce((sum, key) => sum + tall(key), 0);
     const middle = Math.round(size.h * 0.49 - (heights[0] ?? 0) / 2 - above);
     const at = stays ? holds(places!, stays.y - above, least, scroller.current!.scrollTop) : { top: Math.max(least, Math.min(middle, size.h - FOOT - sum)) };
-    setPlaces({ of, all, keys, main: fit[0]?.key ?? '', wide, dense, ...at, right: null });
+    setPlaces({ of, all, keys, main: fit[0]?.key ?? '', wide, dense, beside: onLine ?? (keys.length === 1 && room.line > ON_LINE), ...at, right: null });
     setOpen(first);
   });
   useLayoutEffect(() => {
@@ -453,7 +458,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   };
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
   useBack(scroller, covered > 0, room.stands !== 'all');
-  const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
+  const alone = (onLine ?? cards.length === 1) && cards[0]?.key === main && room.line > ON_LINE ? mainCard?.order : null;
 
   return (
     <div className="hn-box">
