@@ -4,7 +4,7 @@
 import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
-import { firstOf, wrap } from './text';
+import { across, firstOf, wrap } from './text';
 import { UP, groundOf, trackAt, type Track } from './tracks';
 import { askers, plural, wantHim } from './world';
 
@@ -39,11 +39,11 @@ export const closes = (m: Model): boolean => rests(m) && (isCut(m) || m.short); 
 export const rightOf = (m: Model): number => m.VW - m.side; // the side counts as outside
 // Whether the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
 const isUnder = (m: Model, x0: number): boolean => isCut(m) || x0 < m.top.right + 90;
-export const isTopped = (m: Model, c: { x: number }): boolean => isUnder(m, (c.x - half(m)) * m.k + m.tx);
+export const isTopped = (m: Model, c: { x: number }): boolean => isUnder(m, (c.x - half(m)) * across(m) + m.tx);
 function isShort(m: Model): boolean {
   if (!rests(m) || isCut(m) || (m.auto && !m.side)) return false;
   const goesOut = (c: { x: number }, y0: number, y1: number, [begins, ends]: readonly [number, number] = [OPENS, SHUT]) => {
-    const [x, H, top, end] = [c.x * m.k + m.tx, half(m) * m.k, y0 * m.k + m.ty, y1 * m.k + m.ty];
+    const [x, H, top, end] = [c.x * across(m) + m.tx, half(m) * across(m), y0 * m.k + m.ty, y1 * m.k + m.ty];
     if (x - H < -0.5 || x + H > rightOf(m) + 0.5) return true;
     return !m.auto && (end > low(m) - ends + 0.5 || (top < m.top.bottom + begins - 0.5 && isTopped(m, c)));
   };
@@ -67,12 +67,12 @@ interface Body {
 // pad: px between its side and its words. stands: how far these stay from the head and from the lower edge. closed: it stands whole or not at all.
 function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number, pad = one(m, 'card-pad'), stands = [BEGINS, ENDS] as const, closed = closes(m)): Edge | null {
   if (!isLoose(m)) return null;
-  const [mid, X, H] = [y * m.k + m.ty, x * m.k + m.tx, half(m) * m.k];
+  const [mid, X, H] = [y * m.k + m.ty, x * across(m) + m.tx, half(m) * across(m)];
   const top = mid - (h / 2) * m.k;
   if (mid > low(m) - MIDDLE || (closed && top + last * m.k > low(m) - stands[1])) return 'below';
   const head = (closes(m) ? isUnder(m, X - H) : isCut(m) || X - H < m.top.right + 16) ? m.top.bottom : -HIGHEST;
   if (mid < head + HIGHEST || (closed && top + first * m.k < head + stands[0])) return 'above';
-  const over = closed ? (pad - 4) * m.k - H : 0;
+  const over = closed ? (pad - 4) * across(m) - H : 0;
   return X + over < 0 ? 'left' : X - over > rightOf(m) ? 'right' : null;
 }
 // first, last: how far below its upper edge its name begins, and the last line of it stands, as paint.ts draws them.
@@ -96,7 +96,7 @@ export function ends(m: Model): void {
   // Whatever moves the map meanwhile, and whatever stops it: only where the card is drawn counts, so nothing can leave it without buttons.
   for (const [id, was] of m.brings) {
     const c = m.byId.get(id);
-    const at: Look | null = c?.is === 'chat' ? [m.k, c.x * m.k + m.tx, c.y * m.k + m.ty] : null;
+    const at: Look | null = c?.is === 'chat' ? [m.k, c.x * across(m) + m.tx, c.y * m.k + m.ty] : null;
     if (!at || (was && Math.abs(at[0] - was[0]) * 900 + Math.hypot(at[1] - was[1], at[2] - was[2]) < STANDS * m.dt)) m.brings.delete(id);
     else m.brings.set(id, at);
   }
@@ -147,7 +147,7 @@ export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, 
   const [H, h] = [half(m), c.h! / 2];
   const all: [number, number, number, number] = [c.x - H, c.y - h, c.x + H, c.y + h];
   if (!closes(m)) return all;
-  const [x, y] = [(v: number) => (v - m.tx) / m.k, (v: number) => (v - m.ty) / m.k];
+  const [x, y] = [(v: number) => (v - m.tx) / across(m), (v: number) => (v - m.ty) / m.k];
   const x0 = Math.max(all[0], x(SIDE));
   let y0 = Math.max(all[1], y(isTopped(m, c) ? m.top.bottom + OPENS : SIDE));
   // Its first row has no room there (paint.ts): the card opens above its name.
@@ -254,10 +254,11 @@ export function seat(m: Model): Seat | null {
   m.slid = false;
   m.hisX = m.hisY = null;
   moved(m);
+  const wide = across(m);
   const R = Math.max(one(m, 'him-r') * m.k, 17);
   const at = LAST + R;
   const own: Seat = { x: m.him.x, y: m.him.y, on: null };
-  const [X, Y] = [(v: number) => v * m.k + m.tx, (v: number) => v * m.k + m.ty];
+  const [X, Y] = [(v: number) => v * wide + m.tx, (v: number) => v * m.k + m.ty];
   const cards = [...m.chats.filter((c) => c.inside > 0.5 && c.vis > 0.3).map((c) => closed(m, c)), ...m.jobs.filter((t) => t.inside > 0.5 && t.vis > 0.3).map((t) => groundOf(m, t))];
   const [hi, lo] = [m.top.bottom + BAND + R, low(m) - WORDS - R];
   const free = (y: number, x = at) => y >= hi && y <= lo && !cards.some(([x0, y0, x1, y1]) => X(x0) < x + R + 10 && X(x1) > x - at && Y(y0) < y + R + 4 && Y(y1) > y - R - 4);
@@ -278,7 +279,7 @@ export function seat(m: Model): Seat | null {
   const high = (closes(m) && y < hi ? [hi, lo] : closes(m) && y > lo ? [lo, hi] : [y]).find((v) => free(v));
   m.slid = high !== undefined && first > at + R + 20 && (closes(m) || slid);
   if (high !== undefined && first > at + R + 20 && (m.slid || X(forkX(m)) > 0)) {
-    m.hisX = (at - m.tx) / m.k;
+    m.hisX = (at - m.tx) / wide;
     if (high === y) return { ...own, x: m.hisX };
     m.hisY = (high - m.ty) / m.k;
     moved(m);
@@ -293,5 +294,5 @@ export function seat(m: Model): Seat | null {
   const mid = m.byId.get(m.mid?.id ?? '');
   const near = mid?.is === 'chat' && Y(mid.y) > 0 && Y(mid.y) < m.VH ? Y(mid.y) : m.VH / 2;
   const [on] = row.sort((a, b) => Math.abs(Y(a.y) - near) - Math.abs(Y(b.y) - near));
-  return on ? { x: (at - m.tx) / m.k, y: on.y, on } : null;
+  return on ? { x: (at - m.tx) / wide, y: on.y, on } : null;
 }

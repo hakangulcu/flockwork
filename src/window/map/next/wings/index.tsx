@@ -32,11 +32,11 @@ import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
 import type { Verdict } from '../../../../shared/verdict';
-import { PIECE, afarReader, isAfar } from './pieces';
+import { PIECE } from './pieces';
 import { toggle } from './questions';
 import { recountRows } from './rows';
 import { JOB, REST, brokenJobs, isTrack, silentIn, trackAt, trackWith } from './tracks';
-import { font, forget } from './text';
+import { across, font, forget } from './text';
 import { asLeft, brokenOnes, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
 import { ToSwitches } from '../../../switches/ways';
 import '../../../calm/values.css';
@@ -61,7 +61,7 @@ export interface WingsProps {
   onMenu?(what: Thing, at: { x: number; y: number }, from: HTMLElement | null): void; // a right click, or the menu key: from is what had the focus
   keeps?: ReadonlySet<Id>; // chats that stand on the map however old they are
   saw?: ReadonlySet<Id>; // what failed and he has seen
-  verdicts?: ReadonlyMap<Id, Verdict>; // by task: what the rows from afar say of one that rests
+  verdicts?: ReadonlyMap<Id, Verdict>; // by task: how a piece of work that rests came out
   arranged?: Arranged; // where he put chats, and his groups
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
@@ -176,7 +176,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
   const [end, setEnd] = useState<-1 | 0 | 1>(0); // of the zoom
-  const [away, setAway] = useState(false); // from so far that the pieces of work stand there, and not the chats (pieces.ts)
+  const [away, setAway] = useState(false); // from so far that no names of agents stand there
   const size = useRef<HTMLButtonElement>(null); // written in each frame of a zoom: nothing else of the page changes for it
   const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
   const [edges, setEdges] = useState<Outside[]>([]);
@@ -217,7 +217,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     const goes = look(m) || carried || waits;
     paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
-    if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
+    if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${across(m)},${m.k})`;
     const close = (box: HTMLElement, id: Id, shut: boolean) => {
       const had = shut && document.activeElement;
       if (had instanceof HTMLElement && box.contains(had)) {
@@ -232,13 +232,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (c?.is !== 'chat') continue;
       const s = m.Z * m.k;
       const [high, more] = highOf(m, box);
-      box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
+      box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * across(m) + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
       const inHand = m.hand.has(id);
       const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
       const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, m.heard ? 'dim-heard' : 'dim') : c.vis) * m.near * c.inside; // what he holds lies over it
       const other = isOther(c, box);
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
-      const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
+      const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * across(m) + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * across(m)];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * m.k, covered.current);
       close(box, id, shut);
       box.style.opacity = String(seen);
@@ -252,12 +252,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (!other) hasButtons(m, c, high, more);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
-    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
+    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * across(m) + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
     m.alive = true;
     setFree(isLoose(m));
     setNames(canName(m));
     setEnd(endOf(m));
-    setAway(isAfar(m));
+    setAway(m.near < 0.5);
     const per = `${Math.round(m.k * 100)} %`;
     if (size.current && size.current.textContent !== per) {
       size.current.textContent = per;
@@ -269,15 +269,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const out = outside(m);
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     const rests = !goes && !m.moving && m.still >= 11;
-    const comes = awaited.current && !isAfar(m) && m.hits.some(([id]) => id === awaited.current);
+    const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
     if (!rests) wake();
     else r.last = 0;
     if (!rests && !comes) return;
     if (comes) awaited.current = null;
     // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
     const at = new Map<string, [number, number, number, number]>();
-    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id) || id.startsWith(PIECE) || (isAfar(m) && isTrack(id))) at.set(id, [x, y, w, h]); // a piece, and a job, at its words, which come last
-    const next = (isAfar(m) ? afarReader(m) : readerOf(m)).flatMap(({ id, name }): Reached[] => {
+    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id)) at.set(id, [x, y, w, h]);
+    const next = readerOf(m).flatMap(({ id, name }): Reached[] => {
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
@@ -469,7 +469,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (g) {
       const at = root.current!.getBoundingClientRect();
       const from = document.activeElement as HTMLElement | null;
-      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * m.k + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
+      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * across(m) + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
     }
     const t = thingOf(m, id);
     if (t) call.current.onOpen(t);
@@ -486,8 +486,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const m = model.current!;
       const h = id && isLoose(m) ? [...m.hits, ...m.gone].find((x) => x[0] === id) : undefined;
       if (h) {
-        const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
-        if (x < 40 || y < roof(m, h[1] * m.k + m.tx) + 40 || x > m.VW - 40 || y > low(m) - 100) {
+        const [x, y] = [(h[1] + h[3] / 2) * across(m) + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
+        if (x < 40 || y < roof(m, h[1] * across(m) + m.tx) + 40 || x > m.VW - 40 || y > low(m) - 100) {
           forHim(m);
           m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
         }
@@ -554,7 +554,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     };
     const ground = (e: { clientX: number; clientY: number }): [number, number] => {
       const [sx, sy] = spot(e);
-      return [(sx - m.tx) / m.k, (sy - m.ty) / m.k];
+      return [(sx - m.tx) / across(m), (sy - m.ty) / m.k];
     };
     // What he holds stays under the pointer, also when the map goes on under it.
     const hand = () => {

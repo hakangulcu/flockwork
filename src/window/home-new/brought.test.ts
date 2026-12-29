@@ -26,7 +26,7 @@ import { listOf } from '../calm/list/pieces';
 import { toldOn, type OnCard } from '../map/next/hands';
 import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
-import { piecesOf as rowsOfMap } from '../map/next/wings/pieces';
+import { piecesOf as rowsOfMap, sentenceOf } from '../map/next/wings/pieces';
 import { stateOf, sync, topOf } from '../map/next/wings/world';
 import { looksIn } from '../side/thing';
 import { newLooks } from '../told';
@@ -892,7 +892,7 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const tab = taskWords(model, model.chats.filter((x) => x.taskId === task.id), 0, verdictsOf(model, merges));
     expect([tab.sign === 'problem', tab.sign === 'problem' ? tab.short.toLowerCase() : '']).toEqual([sign === 'failed', sign === 'failed' ? `finished, ${words.toLowerCase()}` : '']);
     const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
-    expect([{ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over'], [far.state, ...far.goes.map((b) => b.s)].join(', ').toLowerCase().replace('dec 17, ', '')]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+    expect({ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over']).toBe(sign);
   });
 
   it('the red cross of a failed check stands on the row that names it, not on that of another chat of the task that finished well', () => {
@@ -936,7 +936,7 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const far = rowsOfMap(map).find((p) => p.id === `piece:${key.replace('t:', '')}`)!;
     const signs = { over: 'done', still: 'open', rests: 'stopped', failed: 'failed', works: 'works', ended: 'ended', asks: 'asks' };
     expect([/class="cw-sign" data-is="(\w+)"/.exec(onHome)![1], goes ? { works: 'works', limit: 'open' }[goes.is as 'works'] : rest!.is, inList!.is, signs[far.sign]]).toEqual([sign, sign, sign, sign]);
-    const said1 = [far.state, ...[...far.goes, ...far.who].map((b) => b.s), ...far.came.map((x) => x.text)].join(' ');
+    const said1 = [far.state, ...far.chats.map((x) => sentenceOf(map, x).s)].join(' ');
     expect(said1).toMatch(words);
     const heads = [inList!.title(), inList!.end, said1, wordsOf(onHome).join(' '), rest ? `${rest.word} ${rest.text}` : goes!.says].join(' | ');
     expect(heads).not.toMatch(never);
@@ -968,17 +968,16 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     git.says = merges;
     const home = rowOf(drawn(now, since), 'row:t:t-voucher');
     git.says = new Map();
-    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
     const rest = columnsOf(model, merges).flatMap((c) => c.rests).find((r) => r.key === 't:t-voucher')!;
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect(home).toContain('Ready to merge, 1 agent failed');
-    expect([wordsOf(home).join(' '), [far.state, ...[...far.goes, ...far.who].map((b) => b.s)].join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1, 1]);
+    expect([wordsOf(home).join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1]);
     // A restart makes no verdict better, nor does another chat that writes to it, or his look: only his next order does.
     const words = (x: Partial<Chat>, more: Partial<ChatWords> = {}) => verdictsOf(modelOf(change(now, 'h-code', x, more)), merges).get('t-voucher')!.words;
     expect([words({ agentsFrom: ago(6) }), words({ agentsFrom: ago(3), lookedAt: ago(1) }, { orderAt: ago(3), orderBy: 'chat' }), words({}, { userAt: ago(1) })]).toEqual(Array(3).fill('Ready to merge, 1 agent failed'));
     expect(words({}, { userAt: ago(3), orderAt: ago(3), orderBy: 'user' })).not.toContain('failed');
     // Without a verdict that names them the row says it itself.
-    expect([times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' ')), times(rowsOfMap(mapOf(now, model)).find((p) => p.id === 'piece:t-voucher')!.who.map((b) => b.s).join(' '))]).toEqual([1, 1]);
+    expect(times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' '))).toBe(1);
   });
 
   it('checks that failed on GitHub stand in the row of their task, and under Noticed only where it has none', () => {

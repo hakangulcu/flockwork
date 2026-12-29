@@ -5,18 +5,21 @@ import { anew, byHand, forHim } from '../wings/camera';
 import { edgeOf, isCut, low, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
+import { across } from '../wings/text';
 import { askers } from '../wings/world';
 import { lift } from './places';
 
+const NAMELESS = 17; // px: a card lower than this has only its sign (paint.ts)
 const NEAR = 48; // px from the edge of the window
 const EDGE = 24; // px that what has to be whole stands inside the edge
 const TOOLS = 68; // px at the lower edge: the map fades out above its tools
 const FASTEST = 900; // px a second, at the edge itself and outside it
 
 // He moves a card and not the map: while he holds it he sees all that goes on beyond the edges, and after it the map ends there as before.
-// Where the letters on the cards can not be read it is always the map that he moves.
+// So far away that no card has its name it is always the map that he moves.
 export function grab(m: Model, id: string): void {
-  const held = m.near < 0.5 ? null : lift(m, id);
+  const c = m.byId.get(id);
+  const held = c?.is === 'chat' && c.h! * m.k < NAMELESS ? null : lift(m, id);
   if (!held) return;
   const rest = rests(m);
   byHand(m);
@@ -33,13 +36,13 @@ export function release(m: Model): void {
 export function along(m: Model, at: Spot, wide: number): boolean {
   if (!m.held) return false;
   const others = m.chats.filter((c) => !m.held!.all.some(([h]) => h === c));
-  const go = (v: number, size: number, way: number, lo: number, hi: number) => {
+  const go = (v: number, size: number, k: number, way: number, lo: number, hi: number) => {
     const into = (d: number) => Math.min(1, Math.max(0, 1 - d / NEAR));
     const by = FASTEST * (into(v) - into(size - v)) * m.dt;
-    return by > 0 ? Math.min(by, Math.max(0, NEAR - lo * m.k - way)) : Math.max(by, Math.min(0, size - NEAR - hi * m.k - way));
+    return by > 0 ? Math.min(by, Math.max(0, NEAR - lo * k - way)) : Math.max(by, Math.min(0, size - NEAR - hi * k - way));
   };
   const [H, xs, ys] = [half(m), others.map((c) => c.x), (d: number) => others.map((c) => c.y + (d * c.h!) / 2)];
-  const [x, y] = [go(at.x, wide, m.tx, Math.min(...xs) - H, Math.max(...xs) + H), go(at.y, m.VH, m.ty, Math.min(...ys(-1)), Math.max(...ys(1)))];
+  const [x, y] = [go(at.x, wide, across(m), m.tx, Math.min(...xs) - H, Math.max(...xs) + H), go(at.y, m.VH, m.k, m.ty, Math.min(...ys(-1)), Math.max(...ys(1)))];
   if (!x && !y) return false;
   [m.tx, m.ty] = [m.tx + x, m.ty + y];
   return true;
@@ -60,7 +63,7 @@ export function whole(m: Model, id: string, wide: number): void {
   if (c?.is !== 'chat' || m.all) return;
   const box = (...all: Chat[]) => {
     const [xs, y0, y1] = [all.map((q) => q.X), all.map((q) => q.Y - q.h! / 2), all.map((q) => q.Y + q.h! / 2)];
-    return [(Math.min(...xs) - half(m)) * m.k + m.tx, Math.min(...y0) * m.k + m.ty, (Math.max(...xs) + half(m)) * m.k + m.tx, Math.max(...y1) * m.k + m.ty] as const;
+    return [(Math.min(...xs) - half(m)) * across(m) + m.tx, Math.min(...y0) * m.k + m.ty, (Math.max(...xs) + half(m)) * across(m) + m.tx, Math.max(...y1) * m.k + m.ty] as const;
   };
   const first = askers(m).find((q) => edgeOf(m, { ...q, x: q.X, y: q.Y }) === null); // where they come to stand
   const both = first && first !== c ? box(c, first) : null;
@@ -75,10 +78,10 @@ export function whole(m: Model, id: string, wide: number): void {
 export function stay(m: Model, wide: number): void {
   if (m.all) return; // there all of it is in the window
   forHim(m);
-  const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
+  const [x, y] = [(wide / 2 - m.tx) / across(m), (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);
   const [c] = [...m.chats].sort((a, b) => far(a) - far(b));
-  m.stays = c ? { id: c.id, x: c.x * m.k + m.tx, y: c.y * m.k + m.ty, more: null, wide, look: [m.k, m.tx, m.ty] } : null;
+  m.stays = c ? { id: c.id, x: c.x * across(m) + m.tx, y: c.y * m.k + m.ty, more: null, wide, look: [m.k, m.tx, m.ty] } : null;
 }
 // All agents with their names, or only those with news. The size stays: a map that is cut stays cut, and on another one the chat in the
 // middle keeps its place.
@@ -95,7 +98,7 @@ function toGroup(m: Model, c: Chat, x: number, y: number, wide: number): Spot {
   const g = m.bunches.find((b) => b.all.includes(c.id));
   if (!g) return { x: 0, y: 0 };
   const its = m.chats.filter((q) => g.all.includes(q.id));
-  const [sx, sy] = [(v: number) => x + (v - c.X) * m.k, (v: number) => y + (v - c.Y) * m.k];
+  const [sx, sy] = [(v: number) => x + (v - c.X) * across(m), (v: number) => y + (v - c.Y) * m.k];
   const [top, end] = [sy(Math.min(...its.map((q) => q.Y - q.h! / 2), ...g.chats.map((q) => q.Y - q.U)) - m.head), sy(Math.max(...its.map((q) => q.Y + q.h! / 2)))];
   if (end - top > low(m) - TOOLS - 2 * EDGE) return { x: 0, y: 0 };
   return into(m, sx(Math.min(...its.map((q) => q.X)) - half(m)), top, sx(Math.max(...its.map((q) => q.X)) + half(m)), end, wide);
@@ -116,7 +119,7 @@ export function stays(m: Model): void {
     }
     if (s.more.x || s.more.y) m.moving = true;
   }
-  [m.tx, m.ty] = [s.x - c.x * m.k, s.y - c.y * m.k];
+  [m.tx, m.ty] = [s.x - c.x * across(m), s.y - c.y * m.k];
   s.look = [m.k, m.tx, m.ty];
   if (s.more && !s.more.x && !s.more.y && c.x === c.X && c.y === c.Y) m.stays = null;
 }

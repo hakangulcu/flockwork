@@ -1,7 +1,7 @@
 // The jobs of agents on the map (shared/jobs.ts says which, and in what words). A job is no chat and has no card: it is the line of the
 // chat that leads it, and that goes on, as a branch does in git. The beads on it are its agents. One looks at it and opens it, and it
 // goes along with its lead: it has no place of its own that is kept, and nobody can take it alone. No drawing here (paint.ts).
-import { jobsParts, moreLine, type JobNow } from '../../../../shared/jobs';
+import { moreLine, type JobNow } from '../../../../shared/jobs';
 import { half } from './paths';
 import { MIN, isLive, level, one, type Chat, type Model } from './model';
 
@@ -62,15 +62,9 @@ export const failedIn = (c: Chat): number => allOf(c).filter((j) => j.is === 'fa
 export const brokenIn = (m: Model, c: Chat): JobNow[] => (m.offline ? [] : allOf(c).filter((j) => j.is === 'failed' && !j.agents.some((a) => m.saw.has(a.id))));
 export const brokenJobs = (m: Model): { id: string }[] => m.chats.flatMap((c) => brokenIn(m, c).map((j) => ({ id: JOB + j.key })));
 export const liveIn = (c: Chat): number => c.agents.filter(isLive).length + c.jobs.reduce((n, t) => n + (t.now?.atWork ?? 0), 0);
-// All of them in the row of their lead: "5 jobs: 3 at work, 1 finished, 1 failed". bad: red. joined: a comma stands before it, and no point.
-export function leadsLine(m: Model, jobs: readonly JobNow[]): { s: string; bad?: boolean; joined?: boolean }[] {
-  if (m.offline && jobs.some(goes)) return [{ s: `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}` }];
-  const { text, failed, pulls } = jobsParts(jobs);
-  return [...(text ? [{ s: text }] : []), ...(failed ? [{ s: failed, bad: true, joined: !!text }] : []), ...(pulls ? [{ s: pulls }] : [])];
-}
-// What a screen reader says of it, after its lead. lead: as that is called there.
-export const readerOf = (m: Model, t: Track, lead = t.lead.name): string =>
-  [nameOf(t), wordOf(m, t), doesOf(t), t.now?.pull?.text, `For ${lead}`].filter((s) => !!s).map((s) => s!.replace(/[.]$/, '')).join('. ');
+// What a screen reader says of it, after its lead.
+export const readerOf = (m: Model, t: Track): string =>
+  [nameOf(t), wordOf(m, t), doesOf(t), t.now?.pull?.text, `For ${t.lead.name}`].filter((s) => !!s).map((s) => s!.replace(/[.]$/, '')).join('. ');
 
 /* ---------- its room, in px of the map ---------- */
 

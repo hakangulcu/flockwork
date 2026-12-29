@@ -13,7 +13,7 @@ import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
 import { askedAt, waitsSince } from '../../../waitsSince';
 import type { Verdict } from '../../../../shared/verdict';
-import { FAILED, SILENT, canceledThere, chatSays, commandFailed, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
+import { FAILED, SILENT, canceledThere, chatSays, commandFailed, endedAsking, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
@@ -203,6 +203,9 @@ export function sameHere(was: Input, now: Input): boolean {
 
 /* ---------- him, and who is there ---------- */
 
+// Its last turn ended with a question to him that is still open.
+const asksAtEnd = (c: MapChat | undefined): boolean => !!c && !!endedAsking(c as Protocol);
+
 // Says true when somebody came or left.
 export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, verdicts, saw }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
@@ -225,7 +228,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
   const jobs = (whole.projects ?? []).flatMap((p) => p.jobs ?? []);
   const goOn = new Set(jobs.flatMap((j) => (j.state === 'working' || j.state === 'asks' ? [j.leadId] : []))); // an agent of another chat can work on it
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => goOn.has(c.id)) && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id) || guests?.has(c.id)) && !w.asks.length && !w.chats.some((c) => (m.byId.has(c.id) && !m.guests.has(c.id)) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => goOn.has(c.id)) && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id) || guests?.has(c.id)) && !w.asks.length && !w.chats.some((c) => (m.byId.has(c.id) && !m.guests.has(c.id)) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust || asksAtEnd(known.get(c.id))));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
   const rested = (w: Work) => now - Date.parse(w.lastAt);

@@ -6,6 +6,16 @@ export const font = (size: number, weight = 400): string => `${weight} ${size}px
 // The size a word gets in the map so that one can read it when the map is drawn smaller.
 export const grown = (m: Model, size: number): number => (m.KF < 0.93 ? Math.max(size, Math.round((2 * (one(m, 'type-least') + 0.3)) / m.KF) / 2) : size);
 
+// Far begins where the letters of the cards would be smaller than this, in px of the window. From there on all goes on getting lower, but
+// not narrower, as long as all columns have room beside each other: so a card stays wide enough for its name. Between the two there is
+// no border: the width only stops, and goes on with the height once the columns would not fit any more.
+const LETTERS = 11.5;
+export const farAt = (m: Model): number => LETTERS / grown(m, one(m, 'type-words')); // the size at which that is
+export function across(m: Model, k = m.k): number {
+  const far = farAt(m);
+  return k >= far ? k : Math.max(k, Math.min(far, m.columns));
+}
+
 const widths = new Map<string, number>();
 const lines = new Map<string, string[]>();
 export function forget(): void {
