@@ -80,7 +80,7 @@ else if (args[1] === 'graphql' && input.query.includes('statusCheckRollup')) {
 } else if (args[1] === 'graphql' && input.query.includes('b0:pullRequests(')) {
   const v = input.variables;
   const node = (p) => ({ number: p.number, title: p.title ?? 'Somebody else wrote this', state: p.state ?? 'OPEN', createdAt: p.createdAt ?? '2026-12-20T09:00:00Z', mergedAt: p.mergedAt ?? null, headRefOid: p.oid ?? branch(`refs/heads/${p.head}`), headRepository: { nameWithOwner: p.from } });
-  const of = (name) => hub.pulls.filter((p) => p.repo === `${v.owner}/${v.name}` && p.head === name && p.state !== 'CLOSED').map(node);
+  const of = (name) => hub.pulls.filter((p) => p.repo === `${v.owner}/${v.name}` && p.head === name).map(node);
   const each = Object.keys(v).filter((k) => /^b\d+$/.test(k)).map((k) => [k, { nodes: of(v[k]) }]);
   end({ data: { repository: { nameWithOwner: hub.repo, ...Object.fromEntries(each) }, rateLimit: { remaining: 4990, resetAt: hub.resetAt ?? null } } });
 } else if (args[1] === 'graphql') {

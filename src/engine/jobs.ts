@@ -4,28 +4,40 @@
 //   with a name of its own. One that only reads stays an agent, and so does one of which the app does not know the branch.
 // - Which branch a worktree is on says git's own list of them (one of READS, so also where the user trusts nothing yet). Its CLI names only
 //   the one that it began with. When the worktree is gone, the job stays with the last branch that the app saw there: that is kept on disk.
-// - Git is asked when such an agent starts, changes something for the first time or ends, and after a command that pushes a branch or gives it
-//   another name; for each project at most once in five seconds. GitHub is asked only for trusted projects: all branches of one in one
-//   question, at most once a minute after such news, and else every five minutes while one of them is pushed and not merged.
+// - Git is asked when such an agent starts, changes something for the first time or ends, after a command that moves or names a branch or
+//   pushes one, and every minute while there are jobs; for each project at most once in five seconds.
+// - GitHub is asked only for trusted projects, and only about branches that git saw on the remote that is asked: up to 20 of one project in
+//   one question. After news of a branch (it was pushed, or a pull request was opened), and when the user comes to the window: at most
+//   once a minute. Else every five minutes while a chat of the project is at work, every half hour while none is, and every hour for a
+//   branch without news for a day. Never again once its pull request is merged or closed, until there is news. All projects together
+//   have 200 questions an hour, and two while gh is not signed in: then what was known stays.
 // - What the app opened for a task, and the worktrees inside of it, are the task's and no jobs.
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentJob, AgentJobState, Chat, ChatAgent, EngineEvent, Id, IsoTime, JobPull, Project, Task } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { isShell, ranIn } from '../shared/request.js';
 import { DAY_MS } from './agents.js';
-import { type FoundPull, type Gh, githubRepo, pullPage, pullsOf } from './github.js';
+import { BRANCHES, type FoundPull, type Gh, githubRepo, pullPage, pullsOf } from './github.js';
 import { gitDoes } from './record.js';
 import { isMap, isText, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
-import { namesBranch } from './unheard-commands.js';
+import { gitSteps } from './unheard-commands.js';
 import { git, inside, listWorktrees, realParent, remoteOf } from './worktrees.js';
 
 const READ_MS = 5_000;
-const ASK_MS = 60_000;
-const USUAL_MS = 5 * 60_000;
+const ASK_MS = 60_000; // after news, and when he comes to the window
+const BUSY_MS = 5 * 60_000; // a chat of the project is at work
+const QUIET_MS = 30 * 60_000;
+const OLD_MS = 60 * 60_000; // no news for a day
+const HOUR_MS = 60 * 60_000;
+const MOST_AN_HOUR = 200; // questions, of all projects
+const SIGNED_OUT_MS = 30 * 60_000;
 const KEPT = 'agent-jobs:'; // setting, and the id of a project: what neither git nor the CLI can say again
 const KEPT_MS = 2 * DAY_MS; // longer than an agent that ended stays with its chat
 const NAMES_ONE = /\bgit\b[^\n;|&]{0,300}?\s(?:(?:checkout|switch)\s(?:[^\n;|&]{0,300}?\s)?(?:-[bBcC]|--create|--force-create)|branch\s(?:[^\n;|&]{0,300}?\s)?(?:-[mMcC]|--move|--copy))(?=\s)/;
+const RESETS = /\bgit\b[^\n;|&]{0,300}?\sreset(?=\s|$)/;
+const MOVES = ['commit', 'merge', 'push', 'rebase', 'cherry-pick', 'revert', 'am', 'pr create', 'pr merge']; // as gitDoes has it
 const OPENED = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 
 /* ---------- from agents to jobs ---------- */
@@ -33,7 +45,9 @@ const OPENED = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 // What is known of a branch.
 export interface BranchFacts {
   head: string | null; // its commit here; null: it is not here any more
-  pushed: boolean;
+  headAt?: IsoTime; // when that was committed
+  pushed: boolean; // a remote has that commit
+  ahead?: true; // a remote has the branch, and only an older commit of it
   pushedAt?: IsoTime; // missing: it was there before the app looked
   gone?: true; // neither here nor on a remote
   pull: (JobPull & Partial<Pick<FoundPull, 'openedAt' | 'mergedAt' | 'head'>>) | null;
@@ -76,7 +90,7 @@ export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: 
     const [first] = own;
     if (!first) return [];
     const known = facts.get(branch);
-    const pull = known?.pull && holds(known.pull, known.head, own) ? known.pull : null;
+    const pull = known?.pull && holds(known.pull, known, own) ? known.pull : null;
     const [state, since, doer, asks] = standing(members, own, asking, pull, !!known?.pushed);
     const changed = own.flatMap(({ a }) => a.worktree!.changedAt ?? []).sort()[0];
     return [
@@ -100,9 +114,14 @@ export function jobsOf(chats: readonly Lead[], branchOf: (a: ChatAgent, chatId: 
   });
 }
 
-// One that was merged is of this work only when no agent began on the branch after that, or the branch has not gone on since.
-const holds = (pull: BranchFacts['pull'] & object, head: string | null, own: readonly Member[]): boolean =>
-  pull.state !== 'merged' || (!!head && head === pull.head) || own.every(({ a }) => beganAt(a) < (pull.mergedAt ?? ''));
+// Is it a pull request of this work? One that was merged only when all of the work is in it: no commit came after it or stayed here, and
+// no agent that began after it changed something.
+function holds(pull: BranchFacts['pull'] & object, { head, headAt = '~', ahead }: BranchFacts, own: readonly Member[]): boolean {
+  if (pull.state !== 'merged') return true;
+  const { mergedAt } = pull;
+  if (!mergedAt || own.some(({ a }) => beganAt(a) > mergedAt && a.worktree!.changedAt)) return false;
+  return !head || head === pull.head || (!ahead && headAt < mergedAt);
+}
 
 const beganAt = (a: ChatAgent): IsoTime => a.wokenAt ?? a.startedAt;
 
@@ -118,6 +137,17 @@ function standing(members: readonly Member[], own: readonly Member[], asking: Re
   if (last.state === 'failed' || last.state === 'stopped') return [last.state, end, last.id];
   return [pull?.state === 'open' ? 'pull_open' : pushed ? 'pushed' : last.result ? 'finished' : 'no_report', end, last.id];
 }
+
+// The branch that `gh pr create` names. Undefined: none, so it takes that of its folder. Null: one that only the shell knows.
+function headOf(words: readonly (string | null)[]): string | null | undefined {
+  for (const [i, w] of words.entries()) {
+    const value = w === '--head' || w === '-H' ? (words[i + 1] ?? null) : /^(?:--head=|-H=?)(.+)$/s.exec(w ?? '')?.[1];
+    if (value !== undefined) return value && value.replace(/^[^:/]+:/, ''); // owner:branch
+  }
+  return undefined;
+}
+
+const atWork = (c: Chat): boolean => c.state === 'starting' || c.state === 'working' || !!c.agents?.some((a) => a.state === 'working');
 
 /* ---------- what happens ---------- */
 
@@ -142,32 +172,45 @@ interface Stood {
 }
 interface Known extends BranchFacts {
   at: IsoTime;
+  on?: string[]; // what the remotes had of it last: "origin <commit>"
+  newsAt?: IsoTime; // when something of it that GitHub can know changed last
+  doneAt?: IsoTime; // when GitHub said that its pull request is merged or closed
+}
+interface OpenedPull {
+  chatId: Id;
+  command: string;
+  agent: string | null; // the call that started it
+  pull: JobPull & { openedAt: IsoTime };
 }
 interface Kept {
   agents: Record<Id, Stood>;
   branches: Record<string, Known>;
 }
 const isStood = (x: unknown): x is Stood => isMap(x) && isText(x.branch) && isText(x.at);
-const isKnown = (x: unknown): x is Known => isMap(x) && isText(x.at) && (x.head === null || isText(x.head)) && (x.pull === null || (isMap(x.pull) && isText(x.pull.repo) && isText(x.pull.url)));
+const isKnown = (x: unknown): x is Known => isMap(x) && isText(x.at) && (x.head === null || isText(x.head)) && (x.on === undefined || (Array.isArray(x.on) && x.on.every(isText))) && (x.pull === null || (isMap(x.pull) && isText(x.pull.repo) && isText(x.pull.url)));
 
 export class AgentJobs {
   private readonly seen = new Map<Id, { projectId: Id; agents: Chat['agents']; news: Map<Id, string> }>(); // chats with such an agent -> what the app knew last of each of their agents
   private readonly kept = new Map<Id, Kept>(); // by project
   private readonly before = new Map<Id, ReadonlySet<string>>(); // agents -> the branches that were there when git was asked first
-  private readonly calls = new Map<string, { command: string; agent: string | null; opens: boolean }>(); // still running
-  private readonly opened = new Map<Id, { command: string; agent: string | null; pull: JobPull & { openedAt: IsoTime } }[]>(); // by project: pull requests whose branch is not known yet
+  private readonly calls = new Map<string, { chatId: Id; command: string; agent: string | null; opens: boolean; merges: boolean }>(); // still running
+  private readonly opened = new Map<Id, OpenedPull[]>(); // by project: pull requests whose branch is not known yet
   private readonly requests = new Map<string, { chatId: Id; agentId: Id } & Asked>(); // open ones
   private readonly remotes = new Map<Id, ReadonlySet<string>>(); // by project: the branches on its remotes, as git said last
   private readonly timers = new Map<Id, NodeJS.Timeout>();
   private readonly readAt = new Map<Id, number>();
-  private readonly askedAt = new Map<Id, number>();
-  private readonly unasked = new Set<Id>(); // projects with news since GitHub was asked
+  private readonly askedAt = new Map<string, number>(); // by project, and by project and branch
+  private readonly merging = new Set<Id>(); // projects in which a command merged a pull request since GitHub was asked
+  private questions: number[] = []; // to GitHub, in the last hour
+  private signedOutAt = -Infinity;
+  private cameAt = -Infinity; // the user, to the window
   private work: Promise<void> = Promise.resolve(); // one project after the other
   private closed = false;
 
   constructor(
     private readonly deps: JobsDeps,
     private readonly readMs = READ_MS,
+    private readonly mostAnHour = MOST_AN_HOUR,
   ) {}
 
   // Once the chats are there, and when a project came back with its own.
@@ -207,10 +250,15 @@ export class AgentJobs {
 
   // The clock of the engine, every minute.
   turn(): void {
-    for (const id of this.projectIds()) {
-      const waits = this.deps.now() - (this.askedAt.get(id) ?? -Infinity);
-      if (waits >= (this.unasked.has(id) ? ASK_MS : USUAL_MS)) this.next(id, (p) => this.ask(p));
-    }
+    const newest = (id: Id) => Object.values(this.keptOf(id).branches).reduce((at, b) => (b.newsAt && b.newsAt > at ? b.newsAt : at), '');
+    const ids = [...this.projectIds()].filter((id) => this.deps.project(id)?.jobs?.length);
+    for (const id of ids.sort((a, b) => newest(b).localeCompare(newest(a)))) this.due(id);
+  }
+
+  // The user came to the window.
+  came(): void {
+    this.cameAt = this.deps.now();
+    this.turn();
   }
 
   // some: only these changed.
@@ -258,14 +306,14 @@ export class AgentJobs {
       const command = ranIn(item.name, item.input);
       if (!/\b(?:git|gh)\b/.test(command)) return;
       const does = gitDoes(command);
-      const opens = does.includes('pr create');
-      if (opens || does.includes('push') || does.includes('pr merge') || NAMES_ONE.test(command)) this.calls.set(item.callId, { command, agent: item.subagentOf, opens });
+      if (does.some((d) => MOVES.includes(d)) || RESETS.test(command) || NAMES_ONE.test(command)) this.calls.set(item.callId, { chatId, command, agent: item.subagentOf, opens: does.includes('pr create'), merges: does.includes('pr merge') });
     } else if (item.type === 'tool_result') {
       const call = this.calls.get(item.callId);
       if (!call) return;
       this.calls.delete(item.callId);
       const [url, repo, number] = (call.opens && item.ok && OPENED.exec(item.text)) || [];
-      if (url) this.opened.set(chat.projectId, [...(this.opened.get(chat.projectId) ?? []), { ...call, pull: { repo: repo!, number: Number(number), url: pullPage({ repo: repo!, number: Number(number) }), title: null, state: null, openedAt: at || new Date(this.deps.now()).toISOString() } }]);
+      if (url) this.opened.set(chat.projectId, [...(this.opened.get(chat.projectId) ?? []), { chatId, command: call.command, agent: call.agent, pull: { repo: repo!, number: Number(number), url: pullPage({ repo: repo!, number: Number(number) }), title: null, state: null, openedAt: at || new Date(this.deps.now()).toISOString() } }]);
+      if (call.merges && item.ok) this.merging.add(chat.projectId);
       this.due(chat.projectId);
     }
   }
@@ -294,13 +342,14 @@ export class AgentJobs {
     const mine = [...this.chatsOf(project.id)].flatMap((c) => (c.agents ?? []).filter((a) => a.worktree && !this.isOfTask(project, c, a)));
     if (!mine.length) return;
     const trees = new Map((await listWorktrees(project.repoPath)).map((w) => [w.path, w.branch]));
-    const refs = await git(project.repoPath, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes']);
+    const refs = await git(project.repoPath, ['for-each-ref', '--format=%(refname) %(objectname) %(committerdate:unix)', 'refs/heads', 'refs/remotes']);
     if (!trees.size || !refs.ok || this.closed) return; // git did not say: what was known stays
-    const [here, there] = [new Map<string, string>(), new Map<string, string[]>()];
+    const [here, there] = [new Map<string, { commit: string; at: number }>(), new Map<string, { remote: string; commit: string; at: number }[]>()];
     for (const line of refs.out.split('\n')) {
-      const [, local, remote, commit] = /^refs\/(?:heads\/(\S+)|remotes\/[^/\s]+\/(\S+)) (\S+)$/.exec(line) ?? [];
-      if (local) here.set(local, commit!);
-      else if (remote) there.set(remote, [...(there.get(remote) ?? []), commit!]);
+      const [, local, remote, branch, commit = '', secs] = /^refs\/(?:heads\/(\S+)|remotes\/([^/\s]+)\/(\S+)) (\S+) (\d+)$/.exec(line) ?? [];
+      const at = Number(secs) * 1000;
+      if (local) here.set(local, { commit, at });
+      else if (branch) there.set(branch, [...(there.get(branch) ?? []), { remote: remote!, commit, at }]);
     }
     const [kept, at, names] = [this.keptOf(project.id), new Date(this.deps.now()).toISOString(), new Set(here.keys())];
     for (const { id, state, worktree } of mine) {
@@ -316,51 +365,98 @@ export class AgentJobs {
     }
     const before = this.remotes.get(project.id);
     for (const branch of new Set(mine.flatMap(({ id }) => kept.agents[id]?.branch ?? []))) {
-      const [head, on, was] = [here.get(branch) ?? null, there.get(branch), kept.branches[branch]];
-      const pushed = on ? !head || on.includes(head) : !head && !!was?.pushed;
+      const [now, on, was] = [here.get(branch), there.get(branch), kept.branches[branch]];
+      const head = now?.commit ?? null;
+      const pushed = on ? !head || on.some((r) => r.commit === head) : !head && !!was?.pushed;
       const came = pushed && !was?.pushedAt && (was ? !was.pushed : before && !before.has(branch)); // since the app looked last
       const pushedAt = came ? at : was?.pushedAt;
-      const is: Known = { head, pushed, ...(pushedAt ? { pushedAt } : {}), ...(head || on ? {} : { gone: true }), pull: was?.pull ?? null, at };
-      if (JSON.stringify({ ...was, at }) !== JSON.stringify(is)) kept.branches[branch] = is;
+      const has = on?.map((r) => `${r.remote} ${r.commit}`).sort() ?? was?.on;
+      const newsAt = has && `${has}` !== `${was?.on}` ? (was || came ? at : new Date(Math.min(this.deps.now(), Math.max(...on!.map((r) => r.at)))).toISOString()) : was?.newsAt;
+      const is: Known = {
+        ...{ head, pushed, pull: was?.pull ?? null, at },
+        ...(now ? { headAt: new Date(now.at).toISOString() } : {}),
+        ...(now && on && !pushed && on.every((r) => r.at <= now.at) ? { ahead: true } : {}),
+        ...(pushedAt ? { pushedAt } : {}),
+        ...(now || on ? {} : { gone: true }),
+        ...(has ? { on: has } : {}),
+        ...(newsAt ? { newsAt } : {}),
+        ...(was?.doneAt ? { doneAt: was.doneAt } : {}),
+      };
+      if (!was || !isDeepStrictEqual({ ...was, at }, is)) kept.branches[branch] = is;
     }
     this.remotes.set(project.id, new Set(there.keys()));
     this.placeOpened(project, kept, at);
     this.keep(project.id, mine);
     this.tell(project.id);
-    this.unasked.add(project.id);
-    if (this.deps.now() - (this.askedAt.get(project.id) ?? -Infinity) >= ASK_MS) await this.ask(project);
+    await this.ask(project);
   }
 
-  // Whose the pull requests are that a command opened: of the job whose agent ran it, else of the only branch that it names.
+  // Whose the pull requests are that a command opened: of the job on the branch that it names as --head, or in whose worktree it ran. Any
+  // other word of it says nothing: a pull request speaks of other branches too.
   private placeOpened(project: Project, kept: Kept, at: IsoTime): void {
-    for (const { command, agent, pull } of this.opened.get(project.id) ?? []) {
-      const jobs = this.jobsIn(project);
-      const callIds = new Map([...this.chatsOf(project.id)].flatMap((c) => (c.agents ?? []).map((a) => [a.id, a.callId])));
-      const by = agent ? jobs.filter((j) => j.agents.some((a) => callIds.get(a.id) === agent)) : [];
-      const [job, second] = by.length ? by : jobs.filter((j) => namesBranch(command, j.branch));
-      const known = job && !second && kept.branches[job.branch];
-      if (known && known.pull?.number !== pull.number) kept.branches[job.branch] = { ...known, pull, at };
+    const all = new Map([...this.chatsOf(project.id)].flatMap((c) => (c.agents ?? []).map((a): [string, ChatAgent] => [`${c.id} ${a.callId}`, a])));
+    const ids = new Map([...all.values()].map((a) => [a.id, a]));
+    const trees = [...all.values()].flatMap((a) => (a.worktree ? [{ id: a.id, path: realParent(a.worktree.path) }] : []));
+    const jobs = new Set(this.jobsIn(project).map((j) => j.branch));
+    for (const { chatId, command, agent, pull } of this.opened.get(project.id) ?? []) {
+      let by = agent ? all.get(`${chatId} ${agent}`) : undefined;
+      for (let n = 0; by && !by.worktree && n < 20; n++) by = ids.get(by.parentId ?? '');
+      const [made, second] = (gitSteps(command, by?.worktree?.path ?? null) ?? []).filter(({ tool, words }) => tool === 'gh' && words[0] === 'pr' && words[1] === 'create');
+      if (!made || second) continue;
+      const folder = made.at && realParent(made.at);
+      const tree = folder ? trees.find((t) => inside(folder, t.path)) : undefined;
+      if (folder && !tree && !inside(folder, realParent(project.repoPath))) continue; // in another repository
+      const head = headOf(made.words);
+      const branch = head === undefined ? tree && kept.agents[tree.id]?.branch : head;
+      const known = branch && jobs.has(branch) && kept.branches[branch];
+      if (known && known.pull?.number !== pull.number) kept.branches[branch] = { ...known, pull, at, newsAt: at };
     }
     this.opened.delete(project.id);
   }
 
   private async ask(project: Project): Promise<void> {
-    const { gh, trusted, now } = this.deps;
-    if (!gh || !trusted(project)) return;
+    const { gh, trusted } = this.deps;
+    const now = this.deps.now();
+    const last = (of: string) => this.askedAt.get(of) ?? -Infinity;
+    if (!gh?.found || !trusted(project) || now - last(project.id) < ASK_MS || now - this.signedOutAt < SIGNED_OUT_MS) return;
     const kept = this.keptOf(project.id);
-    // One that is merged needs no more, and of one that is only here GitHub knows nothing.
-    const branches = this.jobsIn(project).flatMap(({ branch, pull }) => (pull?.state !== 'merged' && (kept.branches[branch]?.pushed || pull) ? [branch] : []));
-    this.unasked.delete(project.id);
-    if (!branches.length) return;
-    this.askedAt.set(project.id, now());
+    const merging = this.merging.has(project.id);
+    const usual = [...this.chatsOf(project.id)].some(atWork) ? BUSY_MS : QUIET_MS;
+    const open = this.jobsIn(project).flatMap(({ branch }) => {
+      const { on, pull, newsAt = '', doneAt } = kept.branches[branch] ?? {};
+      if ((!on && !pull) || (doneAt && newsAt <= doneAt)) return [];
+      const [asked, news] = [last(`${project.id} ${branch}`), Date.parse(newsAt) || 0];
+      const old = now - news > DAY_MS;
+      const fresh = news > asked || (merging && pull?.state === 'open') || (!old && this.cameAt > asked);
+      return [{ branch, news, old, due: now - asked >= (fresh ? ASK_MS : old ? OLD_MS : usual) }];
+    });
+    if (!open.some((b) => b.due)) return;
+    this.askedAt.set(project.id, now);
     const remote = await remoteOf(project.repoPath, project.baseBranch);
     const repo = remote && githubRepo((await git(project.repoPath, ['remote', 'get-url', '--push', remote])).out.split('\n')[0]!);
-    const found = repo && (await pullsOf(gh, repo, branches));
-    if (!found || this.closed) return;
-    for (const [branch, pull] of found) {
-      const known = kept.branches[branch];
-      // One that GitHub does not name under this branch can be in the repository that this one is a fork of.
-      if (known && (pull || known.pull?.state)) kept.branches[branch] = { ...known, pull, at: new Date(now()).toISOString() };
+    const there = (branch: string) => kept.branches[branch]?.on?.some((r) => r.startsWith(`${remote} `)) ?? true; // else only a command said that there is one
+    // Those that are not due yet come along: that costs no more.
+    const all = open.filter((b) => b.due || !b.old).sort((a, b) => b.news - a.news).map((b) => b.branch);
+    const wanted = repo ? all.filter(there) : [];
+    for (const branch of all) if (!wanted.includes(branch)) this.askedAt.set(`${project.id} ${branch}`, now);
+    for (let from = 0; from < wanted.length && !this.closed; from += BRANCHES) {
+      this.questions = this.questions.filter((at) => now - at < HOUR_MS);
+      if (this.questions.length >= this.mostAnHour) break;
+      this.questions.push(now);
+      const some = wanted.slice(from, from + BRANCHES);
+      for (const branch of some) this.askedAt.set(`${project.id} ${branch}`, now);
+      const found = await pullsOf(gh, repo as Exclude<typeof repo, '' | null>, some);
+      if (found === 'signed out') this.signedOutAt = now;
+      if (typeof found === 'string' || this.closed) break;
+      this.merging.delete(project.id);
+      const at = new Date(now).toISOString();
+      for (const [branch, { pull, closed }] of found.of) {
+        const known = kept.branches[branch];
+        // One that GitHub does not name under this branch stays only when it is in another repository, as in the one that this one is a fork of.
+        if (!known || (!pull && known.pull && known.pull.repo.toLowerCase() !== found.repo.toLowerCase())) continue;
+        const { doneAt: _was, ...rest } = known;
+        kept.branches[branch] = { ...rest, pull, at, ...(closed || pull?.state === 'merged' ? { doneAt: at } : {}) };
+      }
     }
     this.keep(project.id);
     this.tell(project.id);
