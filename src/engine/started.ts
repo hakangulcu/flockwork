@@ -3,15 +3,17 @@
 // - Who: the nearest process above a CLI that holds a chat of the app. What stood above a process when it was first seen
 //   counts, as a script may end before what it started. A command that names the session (called.ts) counts too. When the
 //   engine was killed, its CLIs end, and what a command of theirs started runs on with nothing above it: then the command
-//   itself, which has no result, says whose it is.
+//   itself, which has no result, says whose it is. What a command left behind (`&`) has nothing above it either: it belongs to
+//   the one command that runs just this in the same folder (left-behind.ts), and to nobody where two do.
 // - What: every prompt that the started chat got while a run of it went on is an ask of the chat that made the run, and the
 //   last reply before the run ended is its answer. Both come from the started chat's own lines, and their ids from its
 //   transcript, so none is there twice: not when a conversation goes on ten times, and not after a restart.
 import { promises as fs } from 'node:fs';
 import type { Chat, Id, IsoTime, Message, TranscriptEvent } from '../shared/protocol.js';
 import { ranIn } from '../shared/request.js';
-import { runsPrint, type Process } from './adapters/common.js';
+import { openFilesOf, runsPrint, type Process } from './adapters/common.js';
 import type { OpenSession } from './adapters/types.js';
+import { isLeftBy, type Ran } from './left-behind.js';
 import { loadFollowCursor } from './outside.js';
 import { beginningOf } from './packed.js';
 import { isMap, isNumber, isText, listOf, saved } from './saved.js';
@@ -24,6 +26,9 @@ const READ_MS = 10_000; // what a run wrote is read by then, also when its last 
 const RESTS_MS = 3_000; // nobody is known to run it, and its file is as old as this: nobody does
 const GONE_MS = 60_000; // what stood above a process is known for this long after its end
 const CALL_MS = 30 * 60_000; // a command behind the turn, or without a result, may still start it for as long
+const BEGAN_MS = 1_500; // ps gives the start to the second
+const TOLD_MS = 5_000; // so long after a run began the app has read which commands its chats ran
+const LINE = 20_000; // so much is kept of a line of the list of processes
 const PART_SAYS = 10; // so many letters of a command say which one it is a part of
 const CALLS = 2_000; // of the caller's lines, to find the command that made a run
 const ENDED = 'It ended before it answered.';
@@ -69,7 +74,16 @@ export interface CutCommand {
   at: number;
 }
 
+// A command that ran in the background of its shell (`&`).
+export interface Behind extends Ran {
+  by: Id;
+  callId: string;
+  at: number;
+  to: number | null;
+}
+
 export interface StartedDeps {
+  home: string;
   store: Store;
   chat(id: Id): Chat | undefined; // on the map
   chatWith(accountId: Id, sessionId: string): Chat | undefined; // on the map
@@ -88,8 +102,10 @@ interface Above {
 export const isRunAsk = (id: Id): boolean => id.startsWith(RUN_ID);
 
 const keyOf = (p: { pid: number; startedAt: string }) => `${p.pid} ${p.startedAt}`;
-// ps escapes what is no plain letter, and a shell its quotes.
-export const plain = (text: string) => text.replace(/\\(?:\d{3}|M?[-^].)/g, '').replace(/[^A-Za-z0-9]+/g, '').slice(0, 2_000);
+const beganAt = (key: string): number => Date.parse(`${key.slice(key.indexOf(' ') + 1)} UTC`);
+// ps shows a line break as "\012" and "é" as "M-CM-)", and a shell escapes its quotes.
+export const letters = (text: string) => text.replace(/\\(?:\d{3}|[-^].)|M[-^]./g, '').replace(/[^A-Za-z0-9]+/g, '');
+export const plain = (text: string) => letters(text).slice(0, 2_000);
 
 export class StartedChats {
   private kept: Runs[];
@@ -98,6 +114,8 @@ export class StartedChats {
   private readonly sessions = new Map<string, { accountId: Id; sessionId: string }>(); // process -> what it had open last
   private readonly known = new Map<string, Id>(); // process -> the chat it held last
   private readonly oldClis = new Map<string, Id>(); // process -> chat: the CLIs of an engine that died
+  private behind: Behind[] = [];
+  private readonly alone = new Map<string, { line: string; cwd: string; from?: Behind | null }>(); // process with nothing above it -> the command that left it; null: nobody can say
   cutCommands: readonly CutCommand[] = []; // of these chats, without a result
   cutKnown: Promise<void> = Promise.resolve(); // all of them are read
 
@@ -138,8 +156,58 @@ export class StartedChats {
     const byPid = new Map(processes.map((p) => [p.pid, p]));
     return (p) => {
       const above = this.above.get(keyOf(p)) ?? parents(p, byPid).map((x) => ({ key: keyOf(x), pid: x.pid, command: x.command }));
-      return above.some((x) => RUNS_CLI.test(x.command) || !!this.deps.ownChat(x.pid)) || !!this.cutBy(p, above);
+      return above.some((x) => RUNS_CLI.test(x.command) || !!this.deps.ownChat(x.pid)) || !!this.cutBy(p, above) || this.mayBeLeft(p, above);
     };
+  }
+
+  // A command that a chat ran in the background of its shell.
+  ranBehind(command: Behind): void {
+    if (this.behind.some((b) => b.by === command.by && b.callId === command.callId)) return;
+    this.behind = [...this.behind.filter((b) => Date.now() - b.at <= CALL_MS), command];
+  }
+
+  // Its shell has ended, or went behind the turn: what it left behind began before.
+  shellOver(by: Id, callId: string, at: number): void {
+    const command = this.behind.find((b) => b.by === by && b.callId === callId);
+    if (command) command.to ??= at;
+  }
+
+  // Whose are the runs that have nothing above them? The folder of one is read once, and only when it began while such a
+  // command ran.
+  async findLeft(processes: readonly Process[]): Promise<void> {
+    const byPid = new Map(processes.map((p) => [p.pid, p]));
+    for (const p of processes) {
+      if (!this.behind.length || p.tty || !RUNS_CLI.test(p.command)) continue;
+      const top = parents(p, byPid).at(-1) ?? p;
+      const key = keyOf(top);
+      if (this.alone.has(key) || this.deps.ownChat(top.pid) || !this.near(key).length) continue;
+      const cwd = (await openFilesOf([top.pid]))?.get(top.pid)?.cwd;
+      if (cwd) this.alone.set(key, { line: top.command.slice(0, LINE), cwd });
+    }
+    const alive = new Set(this.alone.size ? processes.map(keyOf) : []);
+    for (const [key, one] of this.alone) {
+      const age = Date.now() - beganAt(key);
+      if (age > CALL_MS && !alive.has(key)) this.alone.delete(key);
+      // Another chat may have run the same: nothing is said before the commands of all of them are read.
+      if (one.from !== undefined || age < TOLD_MS) continue;
+      const fits = this.near(key).filter((b) => isLeftBy(one.line, one.cwd, b, this.deps.home));
+      if (fits.length || age > GONE_MS) one.from = fits.length === 1 ? fits[0]! : null;
+    }
+  }
+
+  // The commands that can have left a process that began then.
+  private near(key: string): Behind[] {
+    const from = beganAt(key);
+    return this.behind.filter((b) => from + BEGAN_MS >= b.at && from <= (b.to ?? b.at + CALL_MS) + BEGAN_MS);
+  }
+
+  // It has nothing above it, and a command may have left it: not known yet, or known.
+  mayBeLeft(p: Process, above = this.above.get(keyOf(p)) ?? []): boolean {
+    return !!this.alone.get(above.at(-1)?.key ?? keyOf(p)) && this.leftBy(p, above) !== null;
+  }
+
+  private leftBy(p: Process, above: readonly Above[]): Behind | null | undefined {
+    return this.alone.get(above.at(-1)?.key ?? keyOf(p))?.from;
   }
 
   // One look: the CLIs that run outside the app now.
@@ -150,7 +218,7 @@ export class StartedChats {
       if (!p) continue;
       const key = keyOf(p);
       const now = parents(p, byPid);
-      if (now.length > (this.above.get(key)?.length ?? -1)) this.above.set(key, now.map((x) => ({ key: keyOf(x), pid: x.pid, command: x.command.slice(0, 20_000) })));
+      if (now.length > (this.above.get(key)?.length ?? -1)) this.above.set(key, now.map((x) => ({ key: keyOf(x), pid: x.pid, command: x.command.slice(0, LINE) })));
       if (s.sessionId && s.accountId) this.sessions.set(key, { accountId: s.accountId, sessionId: s.sessionId });
       this.seenAt.set(key, Date.now());
     }
@@ -182,7 +250,7 @@ export class StartedChats {
     const key = keyOf(p);
     if (!from || from.chat.id === chat.id || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
     // Without what the CLI puts before its command: of a long one only the beginning is kept, and compared.
-    this.add(chat, { by: from.chat.id, key, from: Date.parse(`${p.startedAt} UTC`), to: null, process: true, one: runsPrint(p.command) && !p.command.includes('--input-format'), asked: false, doubt: false, shell: plain(commandIn(from.command)) });
+    this.add(chat, { by: from.chat.id, key, from: Date.parse(`${p.startedAt} UTC`), to: null, process: true, one: runsPrint(p.command) && !p.command.includes('--input-format'), asked: false, doubt: false, shell: plain(commandIn(from.command)), ...(from.callId ? { callId: from.callId } : {}) });
   }
 
   // A run of it that only a command of the caller tells of.
@@ -260,7 +328,7 @@ export class StartedChats {
   }
 
   // The nearest chat above a process, and the command of it that led here.
-  private origin(p: Process, accountId: Id | null): { chat: Chat; command: string } | null {
+  private origin(p: Process, accountId: Id | null): { chat: Chat; command: string; callId?: string } | null {
     let command = p.command;
     for (const a of this.above.get(keyOf(p)) ?? []) {
       const s = this.sessions.get(a.key);
@@ -270,6 +338,9 @@ export class StartedChats {
       if (chat) return !accountId || this.deps.canTalk(chat, accountId) ? { chat, command } : null;
       command = a.command;
     }
+    const left = this.leftBy(p, this.above.get(keyOf(p)) ?? []);
+    const its = left && this.deps.chat(left.by);
+    if (its) return !accountId || this.deps.canTalk(its, accountId) ? { chat: its, command: left.command, callId: left.callId } : null;
     const cut = this.cutBy(p, this.above.get(keyOf(p)) ?? []);
     const chat = cut && this.deps.chat(cut.by);
     return chat && (!accountId || this.deps.canTalk(chat, accountId)) ? { chat, command: cut.command } : null;
@@ -281,7 +352,7 @@ export class StartedChats {
   private cutBy(p: Process, above: readonly Above[]): { by: Id; command: string } | null {
     if (!this.cutCommands.length) return null;
     const top = above.at(-1) ?? { key: keyOf(p), command: p.command };
-    const from = Date.parse(`${top.key.slice(top.key.indexOf(' ') + 1)} UTC`) + 1_500; // ps gives the start to the second
+    const from = beganAt(top.key) + BEGAN_MS;
     const near = this.cutCommands.filter((c) => from >= c.at && from - c.at <= CALL_MS);
     const ran = near.length ? plain(commandIn(top.command)) : '';
     // A shell can have some more around the command than the app knows.

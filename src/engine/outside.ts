@@ -269,6 +269,7 @@ export interface OutsideDeps {
   endedAgents(tree: AgentTree, chatId: Id, since?: IsoTime): void; // those the app knows of the last day, into this tree
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
+  agentsDid(chat: Chat, steps: readonly Pick<ImportedTranscriptEntry, 'at' | 'item' | 'ran'>[]): void; // new steps of the agents of an outside chat
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null, leftOut: boolean): void; // new lines of an outside run, the model they name, and whether there were more in front of them
   moved(chat: Chat): void; // its session file went to another folder
   skipped(chat: Chat, since: IsoTime | null): void; // so much was new that only the end of it was read. since: what was read before ends here
@@ -1099,6 +1100,7 @@ export class OutsideFollower {
       });
       entry.cursor = { ...cursor, agents: offsets };
     }
+    this.deps.agentsDid(chat, entries);
     this.agentsWrote(entry, claude.wroteMs);
     if (first) this.deps.endedAgents(claude.tree, chat.id, claude.lastOrder);
     if (changed) this.deps.tellAgents(chat, claude.tree);
