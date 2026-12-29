@@ -56,6 +56,11 @@
 /* the way into the chat shows at the letter he points at, and always for the newest */
 .s-lt:not(.first,:hover,:focus-within) .s-line.way{opacity:0}
 
+/* a job of agents: how it stands, its branch, and a line of a list that has a sign */
+.s-job[data-is=works]{color:var(--c-ink);font-weight:500}.s-job[data-is=failed]{color:var(--c-failed);font-weight:600}.s-job[data-is=asks]{color:var(--c-waits);font-weight:600}
+.s-branch svg.ic{width:13px;height:13px;margin-right:5px;vertical-align:-2px;color:var(--c-ink3)}
+.s-signed{display:grid;grid-template-columns:13px minmax(0,1fr);gap:0 9px}.s-signed>div>p:first-child{font-weight:500}.s-to-allow{margin-top:14px}
+
 /* the foot: what he can do now */
 .s-foot{flex:none;display:flex;align-items:center;gap:10px;min-height:56px;padding:12px var(--c-side-pad);border-top:1px solid var(--c-line);color:var(--c-ink2);font:var(--c-small)}.s-foot p{flex:1;overflow:hidden;text-overflow:ellipsis}
 .s-go,.c-side .ui-bar .ui-button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500;white-space:nowrap}.s-go:hover{background:var(--hover)}
