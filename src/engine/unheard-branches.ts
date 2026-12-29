@@ -121,6 +121,8 @@ export interface Asked {
 type Finding = BranchLook['findings'][number];
 const isLoud = (f: Finding): boolean => ('what' in f ? !f.quiet : f.kind !== 'open');
 const bothOf = (f: Finding): (Finding | UnheardFinding)[] => ('what' in f && f.warned ? [f, f.warned] : [f]); // one matter, in one row
+// The same words of the same report. What the change shows beside them is a matter of its own.
+const sameWarning = (known: Finding, f: Finding): boolean => !('what' in f) && bothOf(known).some((k) => !('what' in k) && k.at === f.at && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && sameQuote(k.text, f.text));
 const isOpen = (l: BranchLook): boolean => l.findings.some((f) => f.loud && !f.did); // with a loud finding that he did nothing with
 
 export class BranchLooks {
@@ -427,9 +429,11 @@ export class BranchLooks {
     const upTo = `${deps.store.lastSeq(lead.chat.id)} ${deps.store.lastSeq(by.chat.id)}`;
     if (w.work?.upTo !== upTo) w.work = { upTo, is: await this.workFor(project, head, at, by, lead, w) };
     const work = w.work.is;
-    w.came = Math.max(0, ...work.reports.map((r) => Date.parse(r.at)));
-    // An agent whose order does not name the branch may be one that never ends. A chat that asks can ask again.
-    const helps = () => (this.atWork(lead.chat, by, work.helpers) ? Math.min(deps.now() + AGAIN_MS, Date.parse(by.at) + TELLS_MS) : 0);
+    const last = (reports: BranchWork['reports']) => Math.max(0, ...reports.map((r) => Date.parse(r.at)));
+    w.came = last(work.reports.filter((r) => !r.unplaced));
+    // Agents whose order does not name the branch can go on without an end, one after the other: for them it waits only so long after the push. A
+    // chat that asks can ask again.
+    const helps = () => Math.min(Date.parse(by.at) + TELLS_MS, this.tellsUntil(lead.chat, by, last(work.reports), work.helpers));
     const until = () => (asked ? tells(w.came, new Set([...work.agents, ...work.helpers])) : Math.max(tells(w.came, work.agents), helps()));
     if (until() > now) return waits(until());
     const apart = [...deps.chats()].filter((c) => !deps.sees(lead.accountId!, c));
@@ -451,13 +455,20 @@ export class BranchLooks {
     const fresh = await this.foldersOf(project);
     const folders = fresh.of;
     const names = heads.filter((h) => h.branch !== head.branch).sort((a, b) => b.madeAt - a.madeAt).slice(0, OTHERS);
+    const isGone = (branch: string) => branch !== head.branch && !heads.some((h) => h.branch === branch);
     const pushes = await this.pushesFor(lead, project, mine, { store: deps.store, whole: deps.whole, heads, folders: fresh });
     const commands = this.commands.get(project.id) ?? new Commands();
     this.commands.set(project.id, commands);
     await commands.know(new Map(fresh.now.map((w) => [w.path, w.branch])));
     const named = (branch: string, commit: string): Named => ({ branch, commit, folder: folders.get(branch) ?? null, pull: this.looks.find((l) => l.projectId === project.id && l.branch === branch && l.pull)?.pull ?? null, pushes: pushes.get(branch) });
-    const here = fresh.now.flatMap(({ branch: b, head: tip }) => (!b || b === project.baseBranch || heads.some((h) => h.branch === b) ? [] : [{ ...named(b, tip), here: true }]));
-    return workOf(deps.store, lead.chat, by, named(head.branch, head.commit), [...names.map((h) => named(h.branch, h.commit)), ...here], commands, deps.whole, new Date(at - KEPT.ms).toISOString(), [...deps.tasks()].filter((t) => t.projectId === project.id));
+    // An order names a branch also when it is merged and deleted since: those that had a look, and those that were pushed for this chat.
+    const seen = new Map<string, string>();
+    for (const l of this.looks) if (l.projectId === project.id && isGone(l.branch) && !seen.has(l.branch) && seen.size < OTHERS) seen.set(l.branch, l.commit);
+    for (const w of this.waiting.get(project.id)?.values() ?? []) if (pushes.has(w.head.branch) && isGone(w.head.branch)) seen.set(w.head.branch, w.head.commit);
+    const here = fresh.now.flatMap(({ branch: b, head: tip }) => (!b || b === project.baseBranch || !isGone(b) ? [] : [{ ...named(b, tip), here: true, seen: seen.has(b) }]));
+    const gone = [...seen].filter(([b]) => !here.some((n) => n.branch === b)).map(([b, commit]) => named(b, commit));
+    const apart = [...deps.projects()].flatMap((p) => (`${project.repoPath}/`.startsWith(`${p.repoPath}/`) ? [] : [p.repoPath]));
+    return workOf(deps.store, lead.chat, by, named(head.branch, head.commit), [...names.map((h) => named(h.branch, h.commit)), ...gone, ...here], commands, deps.whole, new Date(at - KEPT.ms).toISOString(), [...deps.tasks()].filter((t) => t.projectId === project.id), apart);
   }
 
   // Which other branches were pushed for this lead, as far as that is known: of those that wait, and of those that had their look since the
@@ -601,6 +612,7 @@ export class BranchLooks {
       for (const f of found ?? []) {
         const outside = await this.outsideOf(reportOf(f));
         if (outside) f.outside = outside;
+        if (reportOf(f).unplaced === 'doubt') f.unplaced = true;
       }
       return { warned, found };
     };
@@ -616,18 +628,16 @@ export class BranchLooks {
     ]);
     if (closing()) return; // the next start says that it failed
     const more = found ? moreIn((warned as Extract<LoneAnswer, { text: string }>).text) : 0;
-    // What he knew of an earlier commit of the branch he knows here.
+    // What he knew of an earlier commit of the branch he knows here, and what he knew of a report also when that stood at another branch.
     const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => l.findings.filter((f) => f.did));
+    const knewOf = this.looks.filter((l) => l.chatId === start.chatId).flatMap((l) => l.findings.filter((f) => f.did));
     const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && sameQuote(a.text, b.text));
     // What the change shows for the first time is new to him, also beside a warning that he knew.
     const same = (k: Finding, now: Finding) => bothOf(k).some((x) => oneIs(x, now));
     const ofChange = done && 'findings' in done ? done.findings : [];
-    // Each of several branches gets a report of which nobody can tell for which one it is: what it warns of stands at one of them.
-    const others = this.looks.filter((l) => l.id !== start.id && l.chatId === start.chatId).flatMap((l) => l.findings.flatMap(bothOf));
-    const stands = (f: UnheardFinding) => reportOf(f).unplaced === 'doubt' && others.some((k) => !('what' in k) && k.at === f.at && k.place.seq === f.place.seq && sameQuote(k.text, f.text));
-    const findings = [...ofChange, ...(found ?? []).filter((f) => !ofChange.some((d) => d.warned === f) && !stands(f))].map((f): BranchFinding => {
+    const findings = [...ofChange, ...(found ?? []).filter((f) => !ofChange.some((d) => d.warned === f))].map((f): BranchFinding => {
       const as = { ...f, loud: true } as BranchFinding;
-      const did = knew.find((k) => same(k, as))?.did;
+      const did = (knew.find((k) => same(k, as)) ?? knewOf.find((k) => sameWarning(k, as)))?.did;
       return { ...as, loud: isLoud(as), ...(did ? { did } : {}) };
     });
     const read = !!found || (!!done && 'findings' in done);
@@ -885,7 +895,11 @@ export class BranchLooks {
   know(id: Id, finding: Id, on: boolean): void {
     const look = this.looks.find((l) => l.id === id);
     if (!look) throw new Error('That look is not kept any more.');
-    this.put({ ...look, findings: look.findings.map(({ did, ...f }) => (f.id === finding ? { ...f, ...(on ? { did: did ?? { what: 'known', at: this.iso() } } : {}) } : { ...f, ...(did ? { did } : {}) }) as BranchFinding) });
+    const one = look.findings.find((f) => f.id === finding);
+    // The report of an agent that nobody can place stands at each of several branches.
+    const isIt = (f: Finding) => f.id === finding || (!!one && sameWarning(one, f));
+    for (const l of this.looks.filter((x) => x.id === id || (x.chatId === look.chatId && x.findings.some(isIt))))
+      this.put({ ...l, findings: l.findings.map(({ did, ...f }) => (isIt(f as Finding) ? { ...f, ...(on ? { did: did ?? { what: 'known', at: this.iso() } } : {}) } : { ...f, ...(did ? { did } : {}) }) as BranchFinding) });
   }
 
   // Words of a finding that he sends on are still those of a chat, or of the model that read the change.

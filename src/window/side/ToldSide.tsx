@@ -6,6 +6,7 @@ import { outsideSaid } from '../../shared/describe';
 import { literal } from '../../shared/literal';
 import type { BranchFinding, BranchLook, Chat, DoneFinding, Id, UnheardFinding } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
+import { UNPLACED } from '../../shared/unheard';
 import { whenOf } from '../calm/parts';
 import { Mark } from '../calm/task/Mark';
 import { Act, By, Proves, Words } from '../calm/task/Unheard';
@@ -262,6 +263,7 @@ function Wrote({ model, f, l }: { model: Model; f: UnheardFinding; l: BranchLook
             <span>wrote</span>
           </>
         )}
+        {f.unplaced && <span> ({UNPLACED})</span>}
       </p>
       <p className="literal">
         “<Words text={f.text} />”

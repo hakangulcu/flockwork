@@ -211,7 +211,7 @@ export const byRoom = <T extends { unplaced?: Unplaced }>(all: readonly T[]): T[
 function notShown(what: string, away: number, room: number): string {
   const are = (n: number) => (n === 1 ? 'is' : 'are');
   const why = [
-    ...(away ? [`${some(away, what)} ${are(away)} not shown, as the ${away === 1 && what === 'order' ? 'order' : 'orders of these agents'} name${away === 1 && what === 'order' ? 's' : ''} another branch, task or pull request.`] : []),
+    ...(away ? [`${some(away, what)} ${are(away)} not shown, as ${away === 1 ? 'its agent' : 'their agents'} worked for another branch, task, pull request or project.`] : []),
     ...(room ? [`${some(room, what)} ${are(room)} not shown, as there was no room.`] : []),
   ];
   return why.length ? `(The app says: ${why.join(' ')})` : '';

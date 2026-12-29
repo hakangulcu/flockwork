@@ -5,6 +5,7 @@
 // agent can say for which, and else nobody can: then the model gets its order and report, and is told so.
 import type { Chat, Id, IsoTime, Task, TranscriptItem } from '../shared/protocol.js';
 import { isShell, ranIn, toolArgs } from '../shared/request.js';
+import { fold } from '../shared/text.js';
 import { isPeerNote } from './adapters/claude-history.js';
 import type { WholeCall } from './adapters/claude-whole.js';
 import { gitDoes } from './record.js';
@@ -27,6 +28,7 @@ export interface Named {
   commit: string;
   pull: number | null;
   here?: boolean; // git has it only on this Mac: it can be this one under another name
+  seen?: boolean; // but the app knows that it was pushed under this one before
   pushes?: readonly Pusher[]; // of this branch, as far as the app knows them, by the same lead or for it
 }
 export interface Pusher {
@@ -55,9 +57,18 @@ export const isCut = (x: unknown): boolean => (typeof x === 'string' ? x.length 
 const idOf = (branch: string): Id => `refs/heads/${branch}`;
 // How a folder stands in a text for the branch that is checked out there.
 const folderOf = (branch: string | null): string => (branch ? `\u0001${branch}\u0001` : '\u0001');
-const namesOf = (all: readonly Named[], tasks: readonly Task[] = []): TaskNames =>
-  new TaskNames([...all.map(({ branch, pull }) => ({ id: idOf(branch), name: '', baseBranch: '', branch: ONE_WORD.test(branch) ? null : branch, worktreePath: folderOf(branch), ...(pull ? { pull: { number: pull } } : {}) }) as unknown as Task), ...tasks.map((t) => (ONE_WORD.test(t.name) || t.status !== 'open' ? { ...t, name: '' } : t))], []);
-const PULLS = /\b(?:pull request|pull|pr)[ /]?#?(\d+)/gi;
+// pushedAs: of a branch that is only here, the names under which it was pushed. Then it stands for these.
+type PushedAs = ReadonlyMap<string, ReadonlySet<string>>;
+const namesOf = (all: readonly Named[], pushedAs: PushedAs, tasks: readonly Task[] = []): TaskNames => {
+  const named = all.flatMap(({ branch, pull }) => {
+    const as = [...(pushedAs.get(branch) ?? [])];
+    return (as.length ? as : [branch]).map((of) => ({ id: idOf(of), name: '', baseBranch: '', branch: ONE_WORD.test(branch) ? null : branch, worktreePath: folderOf(branch), ...(pull ? { pull: { number: pull } } : {}) }) as unknown as Task);
+  });
+  return new TaskNames([...named, ...tasks.map((t) => ({ ...t, name: '' }))], []);
+};
+const PULLS = /(?:#|\b(?:pull request |pr )#?|\bpull\/)(\d+)\b/gi;
+// The name of a task can be words like any other: it counts in quote marks.
+const inQuotes = (text: string): string => fold(text).replace(/["'`“”„‘’«»]+/g, '"');
 
 function shown({ name, input }: Call): string {
   const args = toolArgs(input);
@@ -156,8 +167,8 @@ export async function spokeSince(store: Store, lead: Chat, since: IsoTime, forHi
 }
 const ranOutside = (lead: Chat, seq: number): boolean => !!lead.found || !!lead.outside?.some(([from, to]) => seq >= from && (to === null || seq <= to));
 
-// others: the other branches that he may speak of. since: nothing before that is read. tasks: of the project.
-export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named, others: readonly Named[], commands: Commands, whole: Whole, since: IsoTime, tasks: readonly Task[] = []): Promise<BranchWork> {
+// others: the other branches that he may speak of. since: nothing before that is read. tasks: of the project. apart: the folders of other projects.
+export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named, others: readonly Named[], commands: Commands, whole: Whole, since: IsoTime, tasks: readonly Task[] = [], apart: readonly string[] = []): Promise<BranchWork> {
   const source = new SayingsIn(store);
   const reader = source.reader(lead.id);
   const pause = pauses();
@@ -217,11 +228,27 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   }
   said.sort((a, b) => a.at.localeCompare(b.at));
 
+  // One that is only here can be a pushed one under another name: it stands at the same commit, or was pushed to that.
+  const pushedAs = async (list: readonly Ran[]): Promise<Map<string, Set<string>>> => {
+    const as = new Map(others.filter((n) => n.here).map((n) => [n.branch, new Set([branch, ...others].filter((r) => !r.here && r.commit === n.commit).map((r) => r.branch))]));
+    for (const c of list) {
+      if (!c.command.includes('push')) continue;
+      const { pushes, dirs } = commands.of(c.command);
+      for (const [from, to] of pushes) {
+        const was = from ?? (dirs.at(-1) ? commands.on(dirs.at(-1)!, Date.parse(c.at)) : null);
+        if (to && was) as.get(was)?.add(to);
+      }
+      await pause();
+    }
+    return as;
+  };
+  const known = await pushedAs(ran);
+
   // Whose pull request is which.
   const mine = idOf(branch.branch);
-  const all = [branch, ...others.filter((n) => !n.here)];
+  const all = [branch, ...others.filter((n) => !n.here || n.seen || known.get(n.branch)!.size)];
   const numbers = new Map(all.flatMap((n) => (n.pull ? [[idOf(n.branch), n.pull]] : [])));
-  const first = namesOf(all);
+  const first = namesOf(all, known);
   // A folder that a text names stands for the branch there, when no other one was checked out there since.
   const read = (text: string, at: IsoTime): string => commands.withFolders(text, folderOf, Date.parse(at));
   for (const { command, agent, at, pull } of pulls) {
@@ -229,7 +256,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     const of = named.size === 1 ? [...named][0]! : !named.size && !other && agent === by.agent ? mine : null;
     if (of) numbers.set(of, pull);
   }
-  const names = namesOf(all.map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })));
+  const names = namesOf(all.map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), known);
 
   // Which agents worked for it. One without a name in its order works for the one that started it.
   const agentIn = (x: Said['from'] | null): string | null => (x && typeof x !== 'string' && x.chatId === lead.id ? (x.agent ?? null) : null);
@@ -329,20 +356,9 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (c.at >= began && forThem(startOf(c.agent, c.at))) then.push(c);
     await pause();
   }
-  // One that is only here can be a pushed one under another name: it stands at the same commit, or was pushed to that.
-  const local = new Map<string, Set<string>>(others.filter((n) => n.here).map((n) => [n.branch, new Set([branch, ...others].filter((r) => !r.here && r.commit === n.commit).map((r) => r.branch))]));
-  const made = new Set<string>();
-  for (const c of [...then, ...ofOther]) {
-    const { pushes, makes, dirs } = commands.of(c.command);
-    for (const [from, to] of pushes) {
-      const was = from ?? (dirs.at(-1) ? commands.on(dirs.at(-1)!, Date.parse(c.at)) : null);
-      if (to) made.add(to);
-      if (to && was && local.has(was)) local.get(was)!.add(to);
-    }
-    for (const b of makes) made.add(b);
-    await pause();
-  }
-  const wide = namesOf([branch, ...others]);
+  const local = await pushedAs([...then, ...ofOther]);
+  const made = new Set([...then, ...ofOther].flatMap((c) => ((f) => [...f.pushes.flatMap(([, to]) => to ?? []), ...f.makes])(commands.of(c.command))));
+  const wide = namesOf([branch, ...others], known);
   const ordered = said.flatMap((s) => {
     const to = agentIn(s.to);
     const of = s.kind === 'order' && to && forThem(startOf(to, s.at)) ? wide.in(read(s.text, s.at)) : null;
@@ -355,7 +371,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
   const startOfPush = ({ chat, agent, at }: Pusher): IsoTime => (chat.id !== lead.id ? source.sent(lead.id, since).findLast((m) => m.to === chat.id && m.at <= at)?.at : startOf(agent, at)) ?? at;
   const beside = others.filter(isOther);
   const besides = new Set(beside.map((n) => n.branch));
-  const pushedOnes = new Set(others.flatMap((n) => (n.here ? [] : [n.branch])));
+  const pushedOnes = new Set(others.flatMap((n) => (n.here && !n.seen ? [] : [n.branch])));
 
   // Whose is a command? In doubt nobody's: then it is shown.
   type Is = 'mine' | 'theirs' | 'else' | 'doubt';
@@ -386,19 +402,25 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
 
   /* ---------- agents of the same messages whose order does not name this branch ---------- */
 
-  const notHere = elsewhere.filter((s) => s.at >= began && forThem(startOf(s.agent, s.at)));
+  // One that the chat started after his next message can be of that one: it counts only when its order names this branch, or its commands ran on it.
+  const next = his.find((s) => s.at > by.at)?.at;
+  const isLate = (agent: string, at: IsoTime): boolean => !!next && startOf(agent, at) >= next && !given.get(agent)?.has(mine) && !did.get(agent)?.has('mine');
   const did = new Map<string, Set<Is>>();
   for (const c of then) {
     if (c.agent) did.set(c.agent, (did.get(c.agent) ?? new Set()).add(whoseIs(c)));
     await pause();
   }
+  const notHere = elsewhere.filter((s) => s.at >= began && forThem(startOf(s.agent, s.at)) && !isLate(s.agent, s.at));
   // What their orders name, also of the tasks: an agent without a name in its order works for the one that started it.
-  const [pull, every] = [numbers.get(mine), namesOf([branch, ...others].map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), tasks)];
+  const [pull, every] = [numbers.get(mine), namesOf([branch, ...others].map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), known, tasks)];
+  const titles = tasks.filter((t) => t.status === 'open' && !ONE_WORD.test(t.name));
   const says = new Map<string, Set<Id>>();
   for (const s of notHere) {
     if (s.kind !== 'order') continue;
     const other = pull ? [...s.text.matchAll(PULLS)].filter((m) => Number(m[1]) !== pull).map((m) => `pull ${m[1]}`) : [];
-    says.set(s.agent, new Set([...(says.get(s.agent) ?? says.get(agentIn(s.from) ?? '') ?? []), ...every.in(read(s.text, s.at)), ...other]));
+    const [quoted, text] = [inQuotes(s.text), read(s.text, s.at)];
+    other.push(...titles.filter((t) => quoted.includes(`"${fold(t.name.trim())}"`)).map((t) => t.id), ...apart.filter((f) => text.split(f).slice(1).some((rest) => !/^[\w-]/.test(rest))));
+    says.set(s.agent, new Set([...(says.get(s.agent) ?? says.get(agentIn(s.from) ?? '') ?? []), ...every.in(text), ...other]));
     await pause();
   }
   // here: it worked for this branch. away: for something else. nobody: its order names several others.
@@ -408,7 +430,8 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (beside.length && (onlyTheirs(agent) || ofElse(agent))) return ofElse(agent) ? 'else' : 'away';
     if (worked?.has('mine') && !onOthers) return 'here';
     if (of?.size && !of.has(mine)) return beside.length ? 'nobody' : 'away';
-    if (!beside.length) return 'here';
+    if (beside.length && !of?.size && says.get(agent)?.size && !says.get(agent)!.has(mine)) return 'else';
+    if (!beside.length) return onOthers && !worked!.has('mine') && !worked!.has('doubt') && !of?.has(mine) ? 'away' : 'here';
     return onOthers && !worked!.has('mine') && !of?.has(mine) ? 'away' : 'doubt';
   };
   const places = new Map(notHere.map((s) => [s.agent, placeOf(s.agent)]));
@@ -430,7 +453,7 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     if (c.agent && ofElse(c.agent)) return 'no';
     const is = whoseIs(c);
     if (is === 'mine') return 'yes';
-    if (is !== 'doubt' || (c.agent && (onlyTheirs(c.agent) || !forThem(startOf(c.agent, c.at))))) return 'no';
+    if (is !== 'doubt' || (c.agent && (onlyTheirs(c.agent) || !forThem(startOf(c.agent, c.at)) || isLate(c.agent, c.at) || places.get(c.agent) === 'else'))) return 'no';
     return beside.length ? 'doubt' : !other && !by.agent ? 'yes' : 'no';
   };
   const more = { theirs: new Set<string>(), unnamed: new Set<string>(), away: new Set<string>() };

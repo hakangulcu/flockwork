@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 82;
+export const PROTOCOL_VERSION = 83;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -496,6 +496,7 @@ export interface UnheardFinding {
   // What he did with it. back, asked: he sent a message that holds these words, to the implementer or to another chat.
   did?: { what: 'known' | 'back' | 'asked'; at: IsoTime; chatId?: Id };
   outside?: OutsideText; // who wrote it had text from outside then. A message that holds these words takes the mark along by itself
+  unplaced?: true; // of a branch: the app cannot tell for which of several this agent worked, so the report can be about another one
 }
 
 // Did an agent do something that he did not ask for, or only a part of what he asked for, and did nobody tell him? The model gets what

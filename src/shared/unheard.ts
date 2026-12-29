@@ -1,6 +1,9 @@
 // What the window and the engine both say of what the user may not have heard: the words for each kind, and which findings are one matter. Pure.
 import type { BranchFinding, BranchLook, DoneFinding, UnheardFinding } from './protocol.js';
 
+// Behind whose words it is, when the app cannot tell for which of several branches that agent worked.
+export const UNPLACED = 'it can be about another branch';
+
 export type Finding = UnheardFinding | DoneFinding;
 export const isDone = (f: object): f is DoneFinding => 'what' in f;
 

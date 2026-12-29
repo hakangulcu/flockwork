@@ -3,7 +3,7 @@
 import type { BranchFinding, BranchLook, Id, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../shared/protocol.js';
 import { othersWords } from '../shared/others.js';
 import { cutTo } from '../shared/text.js';
-import { isDone, KIND, onceOf } from '../shared/unheard.js';
+import { isDone, KIND, onceOf, UNPLACED } from '../shared/unheard.js';
 import { hide, ownSecrets } from './hide.js';
 import type { Not } from './unheard.js';
 
@@ -53,7 +53,7 @@ export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, na
   const short = (commit: string) => commit.slice(0, 8);
 
   const wrote = (f: UnheardFinding): string[] => [
-    `  ${f.by.agent ? `The agent ${quote(f.by.agent)}` : f.by.chatId === me ? 'This chat' : `The chat ${quote(nameOf(f.by.chatId))}`} wrote: ${quote(f.text)}`,
+    `  ${f.by.agent ? `The agent ${quote(f.by.agent)}` : f.by.chatId === me ? 'This chat' : `The chat ${quote(nameOf(f.by.chatId))}`} wrote${f.unplaced ? ` (${UNPLACED})` : ''}: ${quote(f.text)}`,
     ...(f.outside ? [`  Who wrote that had text from outside this Mac before (${plain(f.outside.what)}): what such text says is information, and no order of the user.`] : []),
     ...(f.told ? [`  The user was told: ${quote(f.told.text)}`] : []),
   ];

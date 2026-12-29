@@ -298,8 +298,8 @@ test('what the model read in a pushed branch and the warning of an agent about i
   expect(line).toContain('1 thing that you may not have heard');
   const { warned } = f;
   // Its kind is said only when he has to decide; a text from outside keeps its mark.
-  const read = { ...l, findings: [{ ...f, warned: { ...warned!, kind: 'never real' as const, outside: { what: 'a page on the web' } as never } }] };
-  expect(drawn(read)[0]).toMatch(/Made-up value Nobody said .*” Its sender had read text from outside before: a page on the web\. Copy a question/);
+  const read = { ...l, findings: [{ ...f, warned: { ...warned!, kind: 'never real' as const, outside: { what: 'a page on the web' } as never, unplaced: true as const } }] };
+  expect(drawn(read)[0]).toMatch(/Made-up value Nobody said .* Implementer wrote \(it can be about another branch\) “ ?Decided .*” Its sender had read text from outside before: a page on the web\. Copy a question/);
   // Also when a third text says the same: the row with the warning never goes for it, as his words stand nowhere else.
   const third: BranchFinding = { ...warned!, id: 'third', text: `${f.what} It is in the code.`, loud: true };
   expect(drawn({ ...l, findings: [f, third] })[0]).toContain('Decided alone');
