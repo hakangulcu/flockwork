@@ -71,7 +71,7 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
   const add = (line: Line) => (lines.push(line), line.id);
   const lineOf = (x: Found): Line => ({
     id: x.id,
-    does: x.kind === 'do' ? 'Run' : 'Open',
+    does: x.kind === 'do' && x.action?.type !== 'settings' ? 'Run' : 'Open',
     onMap: x.thing && (() => onMap(x.thing!)),
     run: () => (x.thing ? onOpen(x.thing) : x.left ? onPlace(x.left, undefined, typed) : x.action?.type === 'search_chats' ? turn() : x.action && onDo(x.action)),
   });

@@ -680,8 +680,16 @@ function Question(props: QuestionProps) {
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
+  const sent = useRef(false); // a second Return while the engine takes the first sends nothing
   // What he picked goes only when it arrived; App does the same with his own words.
-  const send = (answers: Record<string, string> | null) => void (!shut && Promise.resolve(onAnswer(answers)).then((ok) => ok && choices.delete(id)));
+  const send = (answers: Record<string, string> | null) => {
+    if (shut || sent.current) return;
+    sent.current = true;
+    void Promise.resolve(onAnswer(answers))
+      .then((ok) => ok && choices.delete(id))
+      .finally(() => (sent.current = false));
+  };
+  const sendAll = () => ready && send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])));
   const one = questions.length === 1;
   const press = !!atOnce && one && !questions[0]!.multiSelect;
   const [below] = useState(() => !!field && one && !own[0]); // what was typed into its own field stays there
@@ -726,7 +734,18 @@ function Question(props: QuestionProps) {
             </div>
             <BothRow way={way} />
             {!below && (
-              <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
+              <Textarea
+                rows={1}
+                aria-label="Your own answer"
+                placeholder="Or write your own answer"
+                value={own[i] ?? ''}
+                onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  if (!e.repeat && own[i]?.trim()) sendAll();
+                }}
+              />
             )}
           </div>
         ))}
@@ -743,7 +762,7 @@ function Question(props: QuestionProps) {
         ) : (
           <>
             {questions.length > 0 && (!press || ready) && (
-              <RequestButton requestKey={`${id}:own`} kind="filled" disabled={!ready || shut} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+              <RequestButton requestKey={`${id}:own`} kind="filled" disabled={!ready || shut} onPress={sendAll}>
                 Answer
               </RequestButton>
             )}

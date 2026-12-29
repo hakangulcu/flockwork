@@ -9,6 +9,7 @@ import { useCut } from '../components/useCut';
 import { useRead } from '../components/WholeRequest';
 import { literal } from '../literal';
 import type { Connection } from '../state/client';
+import { useDraft } from '../state/drafts';
 import { Say } from './parts';
 import { asOf, cut, inFiles, sinceOf } from './words';
 
@@ -232,7 +233,7 @@ const notShown = (command: string) => (
 // The command is his own word. What it stands for in package.json is whole in sight before he starts it.
 function How({ setsUp, hasSetup, run, product, projectId, busy, act, onBlind, onDone, onCancel, more }: { setsUp: ReactNode; hasSetup: boolean; run: MixRun; product: string; projectId: string; busy: boolean; act: Act; onBlind(command: string): void; onDone(): void; onCancel?(): void; more: ReactNode }) {
   const { offer } = run;
-  const [typed, setTyped] = useState<string | null>(run.command);
+  const [typed, setTyped] = useDraft<string | null>(`mix:${projectId}`, run.command); // there again when a key took him to another page
   const words = (typed ?? offer?.command ?? '').trim();
   const [field, hides] = useCut<HTMLTextAreaElement>(typed ?? offer?.command ?? '');
   const offered = offer && words === offer.command ? offer : null;
@@ -243,6 +244,7 @@ function How({ setsUp, hasSetup, run, product, projectId, busy, act, onBlind, on
     const saw = offered ? { runs: offered.runs, unclear: offered.unclear } : {};
     const set = await act({ type: 'set_mix_command', projectId, command: words, ...saw });
     if (!set) return;
+    setTyped(null);
     onDone();
     if (set.run?.confirm) return; // the page shows it, and nothing runs before he confirmed that
     if (!offered) onBlind(words);
@@ -292,7 +294,7 @@ function How({ setsUp, hasSetup, run, product, projectId, busy, act, onBlind, on
         )}
       </div>
       <div className="mx-acts">
-        {onCancel && <Button onClick={onCancel}>Cancel</Button>}
+        {onCancel && <Button onClick={() => (setTyped(null), onCancel())}>Cancel</Button>}
         <RequestButton requestKey={`mix:command:${words}:${offered?.runs ?? ''}:${offered?.unclear ?? ''}:${reading.read?.turn ?? 0}`} disabled={!may || busy} title={words && !may ? 'Read it to its end first' : undefined} onPress={() => void go()}>
           {sure ? 'Start it like this' : 'Use this command'}
         </RequestButton>
