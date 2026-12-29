@@ -53,11 +53,12 @@ export function heldByDrag(f: () => void): boolean {
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);
 
 // The new pages begin beside the open list where the side fits there as well. In a narrower window the list lies over them, and they
-// begin beside its strip, as they do while it is folded, so that nothing of them moves when it opens. A window up to NO_TREE has neither.
+// begin where they do while it is folded, so that nothing of them moves when it opens: beside its strip on the map of a project, else at
+// the edge (strip). A window up to NO_TREE has neither.
 export const isBeside = (windowWidth: number, list: boolean): boolean => list && windowWidth >= LIST + PAGE + SIDE;
 export const listLimits = (windowWidth: number): Limits => ({ ...LIST_LIMITS, max: isBeside(windowWidth, true) ? Math.min(LIST_LIMITS.max, windowWidth - PAGE - SIDE) : LIST_LIMITS.max });
 export const listWidthOf = (wanted: unknown, windowWidth: number): number => clampSize(wanted, LIST, listLimits(windowWidth));
-export const pageWidth = (windowWidth: number, list: boolean, listWidth = LIST): number => windowWidth - (windowWidth <= NO_TREE ? 0 : isBeside(windowWidth, list) ? listWidth : STRIP);
+export const pageWidth = (windowWidth: number, list: boolean, strip: boolean, listWidth = LIST): number => windowWidth - (windowWidth <= NO_TREE ? 0 : isBeside(windowWidth, list) ? listWidth : strip ? STRIP : 0);
 
 // `wanted` can be anything a broken or old store holds.
 export function clampSize(wanted: unknown, fallback: number, { min, max }: Limits): number {

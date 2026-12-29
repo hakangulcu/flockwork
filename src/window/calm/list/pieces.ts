@@ -70,7 +70,6 @@ export interface Group {
   name: string;
   busy: boolean; // somebody asks, failed, works or is silent, or something came of it since yesterday
   is: WorkIs | null; // of a project that is shut: the piece that matters most; null: nothing there calls him
-  rests: { is: WorkIs; says?: string }; // then the sign of its newest piece, for the strip, where each project that is shut has one
   says?: string; // as of that piece
   by: Provider | null; // whose colour its sign has while it is at work, as in its tab (modelAtWork)
   end: string; // when something was there last
@@ -346,8 +345,6 @@ function sinceYesterday(now: number): number {
   return d.getTime();
 }
 
-const restOf = (p: Piece | undefined, offline: boolean): Group['rests'] => (p ? { is: p.is, says: p.says } : { is: offline ? 'unknown' : 'stopped', says: 'Nothing goes on there' });
-
 // shows: which chats, where he chose one account; then only what holds one of them stands there. view: a project, or all of them.
 // merges: what git said of the branches.
 export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all', merges: Merges = new Map()): WorkList {
@@ -372,7 +369,7 @@ export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all',
     const busy = now.some((x) => x.head !== 'idle' || x.last >= yesterday);
     const here = new Set(pieces.flatMap((x) => x.chats)); // one that ended outside is in History already while it still stands here
     const live = [...here].flatMap((id) => model.chat(id) ?? []);
-    return [{ id: p.id, name: p.name, busy, is: first?.is ?? null, says: first?.says, rests: restOf(pieces[0], model.offline), by: modelAtWork(model, live), end: last ? words(model, last) : '', fresh: now.some((x) => x.rank === RANK.new), title: () => chatsAtWork(model, live, `in ${p.name}`), pieces: now, older, closed: (closed.get(p.id) ?? []).filter((c) => !here.has(c.id)).length }];
+    return [{ id: p.id, name: p.name, busy, is: first?.is ?? null, says: first?.says, by: modelAtWork(model, live), end: last ? words(model, last) : '', fresh: now.some((x) => x.rank === RANK.new), title: () => chatsAtWork(model, live, `in ${p.name}`), pieces: now, older, closed: (closed.get(p.id) ?? []).filter((c) => !here.has(c.id)).length }];
   });
   const need = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view) && (!shows || shows(c)) && needsUser(model, c));
   const needs = need.map((c): Need => {

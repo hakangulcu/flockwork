@@ -69,8 +69,8 @@ const SIDE_SAYS: Record<SideIs, string> = {
 // The list at the left. The last four: it cannot be seen now, and why.
 export type ListIs = 'shown' | 'hidden' | 'narrow' | 'settings' | 'trail' | 'covered';
 const LIST_SAYS: Record<ListIs, string> = {
-  shown: NEXT ? 'Fold the list of chats to its signs' : 'Hide the list of chats',
-  hidden: 'Show the list of chats (⌘F)', // in the new pages its signs stay (calm/list/Strip.tsx)
+  shown: 'Hide the list of chats',
+  hidden: 'Show the list of chats (⌘F)',
   narrow: 'The window is too narrow for the list of chats',
   settings: 'Go back from Settings to see the list of chats',
   trail: 'Go back from What happened to see the list of chats',
@@ -93,6 +93,7 @@ export function TopBar(props: {
   onRemoveProject?(id: Id): void;
   list?: boolean; // the list of all chats is open
   listIs?: ListIs; // what the button for it says; without it the page has no such list
+  strip?: boolean; // folded, it leaves its signs there (calm/list/Strip.tsx)
   onList?(): void;
   onImport(): void;
   onHistory(): void;
@@ -250,7 +251,7 @@ export function TopBar(props: {
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
-    ...(NEXT && props.onList ? [{ label: props.list ? 'Fold the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
+    ...(NEXT && props.onList ? [{ label: props.list ? `${props.strip ? 'Fold' : 'Hide'} the list of chats` : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     { label: nightLine(props.night), onPick: props.onNight },
@@ -262,7 +263,7 @@ export function TopBar(props: {
       <Lights />
       {props.listIs && (
         // As at the other end: the press leaves the keys where they are.
-        <IconButton icon="list" className="tb-list" label={props.listIs === 'shown' ? `${NEXT ? 'Fold' : 'Hide'} the list of chats` : 'Show the list of chats'} title={LIST_SAYS[props.listIs]} aria-keyshortcuts={props.listIs === 'hidden' ? 'Meta+F' : undefined} disabled={props.listIs !== 'shown' && props.listIs !== 'hidden'} onMouseDown={(e) => e.preventDefault()} onClick={props.onList} />
+        <IconButton icon="list" className="tb-list" label={props.listIs === 'shown' ? `${props.strip ? 'Fold' : 'Hide'} the list of chats` : 'Show the list of chats'} title={props.strip && props.listIs === 'shown' ? 'Fold the list of chats to its signs' : LIST_SAYS[props.listIs]} aria-keyshortcuts={props.listIs === 'hidden' ? 'Meta+F' : undefined} disabled={props.listIs !== 'shown' && props.listIs !== 'hidden'} onMouseDown={(e) => e.preventDefault()} onClick={props.onList} />
       )}
       <div className="tb-tabs" role="tablist" aria-label="Home and projects" ref={list} onKeyDown={onKeyDown}>
         {tab('home', 'Home', 'Home (⌘1)')}

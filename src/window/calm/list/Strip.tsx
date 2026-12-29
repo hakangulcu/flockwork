@@ -9,13 +9,11 @@ import type { Head } from './pieces';
 
 export interface StripItem {
   key: string;
-  part: string; // its project and its head: a line stands where another one begins
-  head?: Head; // a project that is shut has one only while nothing calls him there
+  head: Head; // a line stands where another one begins
   is: WorkIs;
   sign?: string; // what its ring stands for
   by?: Provider | null; // whose colour it has at work
   name: string;
-  project?: string;
   says: string; // how it stands
   lit?: boolean; // it is open at the right
   gone?: true; // it has left while he points at the strip
@@ -59,11 +57,11 @@ export function Strip({ items, only, onAll, onUnfold }: { items: readonly StripI
       )}
       {items.map((x, i) => (
         <span key={x.key} className="wl-each">
-          {i > 0 && items[i - 1]!.part !== x.part && <hr />}
-          <button type="button" className="wl-mark" data-tree-row="" data-tree-id={x.key} data-head={x.head} data-is={x.is} data-lit={x.lit || undefined} data-gone={x.gone} aria-disabled={x.gone || undefined} aria-label={[x.name, x.project, x.says].filter(Boolean).join(', ')} onClick={x.gone ? undefined : x.onPress} onDoubleClick={x.gone ? undefined : x.onFull} {...names(x.key)}>
+          {i > 0 && items[i - 1]!.head !== x.head && <hr />}
+          <button type="button" className="wl-mark" data-tree-row="" data-tree-id={x.key} data-head={x.head} data-is={x.is} data-lit={x.lit || undefined} data-gone={x.gone} aria-disabled={x.gone || undefined} aria-label={`${x.name}, ${x.says}`} onClick={x.gone ? undefined : x.onPress} onDoubleClick={x.gone ? undefined : x.onFull} {...names(x.key)}>
             <WorkSign is={x.is} says={x.sign} vendor={x.by} />
           </button>
-          {tip(x.key, x.name, [x.project, x.says].filter(Boolean).join(' · '))}
+          {tip(x.key, x.name, x.says)}
         </span>
       ))}
     </>

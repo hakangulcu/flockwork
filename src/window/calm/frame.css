@@ -32,7 +32,7 @@
 /* what still opens in the earlier side (a task, History) lies over the page as the new one does */
 [data-pages=new] .body>.side{position:absolute;inset:0 0 0 auto;z-index:6;border:0;border-left:1px solid var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}
 
-/* where the page has the room it begins beside the list of all chats, and always beside its strip (state/sizes.ts) */
+/* where the page has the room it begins beside the list of all chats, and on the map of a project beside its strip (state/sizes.ts) */
 [data-pages=new] :is(.body[data-beside]>.tree,.body>.tree[data-folded]){position:relative;box-shadow:none}
 @media (min-width:861px){[data-pages=new] .body[data-over]{padding-left:48px}}
 /* an edge that he can drag has a mark in its middle */
