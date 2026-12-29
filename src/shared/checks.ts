@@ -211,6 +211,7 @@ const FOLDER_FLAG = /^(?:--prefix|-C|--cwd|--directory)$/; // of npm, pnpm, yarn
 const PRINTS_ONLY = /^(?:--|--verbose|-v|--silent|-s|--quiet|-q|--no-color|--colors?|--no-progress|--reporters?=.*)$/;
 
 const SCRIPTED = new Set(['npm', 'pnpm', 'yarn', 'bun', 'make', 'just']);
+export const isScript = ({ tool }: Pick<Step, 'tool'>): boolean => tool.includes(' ') && SCRIPTED.has(tool.split(' ')[0]!); // "bun" alone runs tests itself
 
 interface Check {
   kind: CheckKind;

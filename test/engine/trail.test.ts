@@ -771,6 +771,7 @@ it.each<[string, TranscriptItem[], number, string]>([
   ['nor does it settle a failure of the script, nor one script that of another, nor a linter that of a formatter', [
     ...bash('npm run typecheck', 'a.ts(1,2): error TS2322: no', false), ...bash('npx tsc --noEmit', ''), ...bash('make test', FAILS, false), ...bash('npm test'), ...bash('npm run build', 'error', false), ...bash('npx vite build', ''), ...bash('npx biome check .', 'error', false), ...bash('npx biome lint .', ''),
   ], 4, 'test failed, types failed, lint failed, build failed'],
+  ['nor does a script that runs only a part lift the failure of another file, nor one of another folder', [...bash('npx vitest run a.test.ts', FAILS, false), ...bash('npm test -- b.test.ts'), ...bash('npm run test:unit'), ...bash('cd web && npm test')], 1, 'test failed'],
   ['the same script is the same check, however it is called', [...bash('npm run test', FAILS, false), ...bash('npm t'), ...bash('pnpm lint', 'error', false), ...bash('pnpm run lint', '')], 0, 'test passed, lint passed'],
   ['one folder whole, and another only in part', [...bash('cd api && npm test'), ...bash('cd web && npx vitest run a.test.ts')], 0, 'test some'],
   ['only a part', bash('npx vitest run a.test.ts'), 0, 'test some'],
@@ -780,6 +781,21 @@ it.each<[string, TranscriptItem[], number, string]>([
   lines('L', user('go'), ...items, says('x'), end);
   const stands = checksNow((await read({ taskId: 'T' })).summary);
   expect([stands.failed, stands.kinds.map((k) => `${k.kind} ${k.is}${k.files ? ` +${k.files}` : ''}`).join(', ')]).toEqual([failed, kinds]);
+});
+
+it.each<[string, TranscriptItem[], [failed: number, notAgain: number | undefined, kinds: string, wentWrong: string]]>([
+  ['a file and all tests by a runner, then the script', [...bash('npx vitest run a.test.ts', FAILS, false), ...bash('npx vitest run', FAILS, false), ...bash('npm test')], [0, 2, 'test passed', '0 open, 2 maybe']],
+  ['the same, and then the runner in vain', [...bash('npx vitest run', FAILS, false), ...bash('npm test'), ...bash('npx vitest run', 'Command timed out after 2m 0s', false)], [0, 1, 'test passed', '1 open, 0 maybe']],
+  ['the same, and then the runner fails again', [...bash('npx vitest run', FAILS, false), ...bash('npm test'), ...bash('npx vitest run', FAILS, false)], [1, undefined, 'test failed', '1 open, 0 maybe']],
+  ['the same, and then the runner passes', [...bash('npx vitest run', FAILS, false), ...bash('npm test'), ...bash('npx vitest run')], [0, undefined, 'test passed', '0 open, 0 maybe']],
+  ['a linter for one file, then the script', [...bash('npx eslint src/a.ts', 'error', false), ...bash('npm run lint', '')], [0, 1, 'lint passed', '0 open, 1 maybe']],
+  ['the script, then its runner', [...bash('npm test', FAILS, false), ...bash('npx vitest run')], [1, undefined, 'test failed', '1 open, 0 maybe']],
+])('counts a check that failed by its runner as not run again, once the script of its kind passes: %s', async (_name, items, stands) => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  lines('L', user('go'), ...items, says('x'), end);
+  const { summary } = await read({ taskId: 'T' });
+  const { failed, notAgain, kinds } = checksNow(summary);
+  expect([failed, notAgain, kinds.map((k) => `${k.kind} ${k.is}`).join(', '), `${summary.counts.open} open, ${summary.counts.maybe} maybe`]).toEqual(stands);
 });
 
 // A pipe swallows how the tests ended: that they failed stands only in their text.

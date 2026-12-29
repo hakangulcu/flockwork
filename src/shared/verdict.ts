@@ -9,12 +9,12 @@ import { literal } from './literal.js';
 type Run = TrailSummary['checks'][number];
 const KINDS: CheckKind[] = ['test', 'types', 'lint', 'build'];
 
-// Those that failed, and that no later run settled.
-export const failedOf = (checks: readonly Run[]): Run[] => checks.filter((c) => c.end === 'failed' && !c.covered);
+// Those that failed, and that no later run settled. One that only a later script may have run again is not among them.
+export const failedOf = (checks: readonly Run[]): Run[] => checks.filter((c) => c.end === 'failed' && !c.covered && !c.notAgain);
 
 // The run that speaks for a kind of check. One folder says nothing of another: the one that proves the least counts.
 export function speaksFor(checks: readonly Run[], kind: CheckKind): { run: Run; is: TaskCheck['is'] } | null {
-  const runs = checks.filter((c) => c.kind === kind && !c.covered);
+  const runs = checks.filter((c) => c.kind === kind && !c.covered && !c.notAgain);
   const of = (is: TaskCheck['is'], run: Run | undefined) => run && { run, is };
   const whole = runs.filter((c) => !c.name);
   const passed = whole.filter((c) => c.end === 'passed').sort((a, b) => b.after.files - a.after.files || b.after.commands - a.after.commands || Number(!!b.after.more) - Number(!!a.after.more));
@@ -31,8 +31,10 @@ export function speaksFor(checks: readonly Run[], kind: CheckKind): { run: Run; 
 
 export function checksNow({ checks, partial }: Pick<TrailSummary, 'checks' | 'partial'>): TaskChecks {
   const noResult = checks.filter((c) => c.failedBefore && c.end === 'unknown' && !c.covered).length;
+  const notAgain = checks.filter((c) => c.notAgain).length;
   return {
     failed: failedOf(checks).length,
+    ...(notAgain ? { notAgain } : {}),
     ...(noResult ? { noResult } : {}),
     kinds: KINDS.flatMap((kind): TaskCheck[] => {
       const speaks = speaksFor(checks, kind);
@@ -104,12 +106,16 @@ function addsOf(f: Facts): string[] {
   const there = hub?.comments ? `${hub.moreComments ? 'at least ' : ''}${many(hub.comments, 'open comment')} on GitHub` : hub?.moreComments ? 'not all comments on GitHub were read' : null;
   const tests = checks?.kinds.find((c) => c.kind === 'test');
   const how = { running: 'tests still run', unknown: 'the result of the tests is not known', some: 'only some tests ran', passed: tests?.files ? `${many(tests.files, 'file')} changed after the tests` : tests?.mayChange ? 'files may have changed after the tests' : null, failed: null, none: 'no test run was seen' }[tests?.is ?? 'none'];
-  // What GitHub checked at this very commit needs no proof of this Mac.
+  const open = [
+    checks?.notAgain ? many(checks.notAgain, 'failed check was not run again by itself', 'failed checks were not run again by themselves') : null,
+    checks?.noResult ? `${many(checks.noResult, 'check has', 'checks have')} no result` : null,
+  ];
+  // What GitHub checked at this very commit needs no proof of this Mac. But what failed here counts.
   const proof = !checks
     ? ['its checks are not read yet']
     : passedThere(f)
-      ? [checks.failed ? `${many(checks.failed, 'check')} failed on this Mac` : null]
-      : [checks.noResult ? `${many(checks.noResult, 'check has', 'checks have')} no result` : null, checks.noResult && tests?.is === 'unknown' ? null : how, checks.partial ? 'not all of the work was read' : null];
+      ? [checks.failed ? `${many(checks.failed, 'check')} failed on this Mac` : null, ...open]
+      : [...open, checks.noResult && tests?.is === 'unknown' ? null : how, checks.partial ? 'not all of the work was read' : null];
   return [
     checks?.failed && passedThere(f) ? `${many(checks.failed, 'check')} failed on this Mac` : null,
     f.agentsFailed ? `${many(f.agentsFailed, 'agent')} failed` : null,

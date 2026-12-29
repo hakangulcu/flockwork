@@ -66,7 +66,8 @@ it.each<[string, Facts, string, string | null, string | null]>([
   ['all is well there', hub(), 'Ready to merge on GitHub', 'tick', 'Open on GitHub'],
   ['well there, and comments', hub({ comments: 4 }), 'Ready to merge on GitHub, 4 open comments on GitHub', 'ring', 'Open on GitHub (plain)'],
   ['its checks passed there, and one failed here', hub({}, {}, { checks: { ...tests({ files: 1 }), failed: 1, partial: true } }), 'Ready to merge on GitHub, 1 check failed on this Mac', 'ring', 'Open on GitHub (plain)'],
-  ['what is not known of the tests here counts for nothing there', hub({}, {}, { checks: { failed: 0, noResult: 1, kinds: [] } }), 'Ready to merge on GitHub', 'tick', 'Open on GitHub'],
+  ['what is not known of the tests here counts for nothing there', hub({}, {}, { checks: { failed: 0, kinds: [] } }), 'Ready to merge on GitHub', 'tick', 'Open on GitHub'],
+  ['but one that failed here before does', hub({}, {}, { checks: { failed: 0, notAgain: 1, kinds: [] } }), 'Ready to merge on GitHub, 1 failed check was not run again by itself', 'ring', 'Open on GitHub (plain)'],
   ['it has no checks there, and no test ran here', hub({}, { count: 0, passed: 0 }, { checks: { failed: 0, kinds: [] } }), 'Ready to merge on GitHub, no test run was seen', 'ring', 'Open on GitHub (plain)'],
   ['pushed', facts({ merge: git('pushed', { way: 'push' }) }), 'Pushed, no pull request yet', 'ring', 'Open pull request…'],
   ['ready', facts(), 'Ready to merge', 'tick', 'Merge into main'],
@@ -83,6 +84,7 @@ it('says "ready" alone only when nothing is open: else the heaviest thing stands
   );
   // Of one that failed before nobody knows how it stands: that weighs, whatever kind it is, and is said once.
   expect(add({ failed: 0, noResult: 1, kinds: tests({ is: 'unknown' }).kinds })).toEqual(['1 check has no result']);
+  expect(add({ ...tests(), notAgain: 2 })).toEqual(['2 failed checks were not run again by themselves']);
   // A linter that never proved anything is not a test: it weighs only when it failed.
   expect(add({ failed: 0, kinds: [...tests().kinds, { kind: 'lint', is: 'unknown', at, files: 3 }] })).toEqual([]);
 });

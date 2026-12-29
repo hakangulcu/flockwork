@@ -319,6 +319,7 @@ export interface Task {
 
 export interface TaskChecks {
   failed: number; // so many failed, and nothing settled them: one for each command and folder
+  notAgain?: number; // so many failed by their own runner, and since then only a script of their kind passed there: neither failed nor settled
   noResult?: number; // so many failed as far as their text said, and since then nobody knows
   kinds: TaskCheck[]; // one for each kind that ran
   partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
@@ -1638,6 +1639,7 @@ export interface TrailSummary {
     at: IsoTime;
     end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
     failedBefore?: true; // it is unknown now, and failed before
+    notAgain?: true; // it failed, and later only a script of its kind passed there ("npm test"): nobody knows whether that ran it
     covered?: true; // the same kind of check passed later for all of its folder, so this run says nothing any more
     after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
     step: string;
