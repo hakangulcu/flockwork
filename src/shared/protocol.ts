@@ -2011,7 +2011,8 @@ export type WindowCommandBody =
   // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
   // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
   // part: only with 'github': a check or a comment of its pull request, or a pull request or a commit of Task.meanwhile, by its key.
-  | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number }; part?: string }
+  // of a branch: only with 'github', the pull request of that job of agents (Project.jobs).
+  | { type: 'open_in'; of: { taskId: Id } | { chatId: Id } | { projectId: Id; branch: string }; what: OpenIn; file?: { at: MergeCommits; no: number }; part?: string }
   | { type: 'get_link'; taskId: Id } // the page that open_in 'github' opens, also of a done task. Reply data: string or null
   // GitHub is asked at most once a minute for the same pushed commit. Reply data: PullState.
   | { type: 'get_pull'; taskId: Id }

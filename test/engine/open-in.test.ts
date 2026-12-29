@@ -135,6 +135,13 @@ it('opens the page of a pushed branch on GitHub, and no address of another host'
   expect(await link()).toBe(page);
   await h.cmd({ type: 'open_in', of, what: 'github' });
   expect(opened).toEqual([[page]]);
+  // Of a job of agents only the pull request that the engine knows.
+  const { projects } = h.engine as unknown as { projects: Map<string, { jobs?: object[] }> };
+  projects.get(t.projectId)!.jobs = [{ branch: 'fix-login', pull: { repo: 'me/app', number: 7, url: 'https://evil.example' } }, { branch: 'fix-tax', pull: null }];
+  const ofJob = (branch: string, what: 'github' | 'finder' = 'github') => h.cmd({ type: 'open_in', of: { projectId: t.projectId, branch }, what });
+  await ofJob('fix-login');
+  expect(opened.splice(1)).toEqual([['https://github.com/me/app/pull/7']]);
+  for (const no of [ofJob('fix-tax'), ofJob('fix-login', 'finder')]) await expect(no).rejects.toThrow('no pull request');
   for (const url of ['https://github.com.evil.example/me/app.git', 'file:///Applications/Zed.app', '-a Zed']) {
     remote(url);
     await expect(h.cmd({ type: 'open_in', of, what: 'github' })).rejects.toThrow('no page on GitHub');
