@@ -1,7 +1,7 @@
 // The first line of a task: how it stands, in one sentence with its sign, and the one button that is next. It never scrolls. What makes it so
 // stands below, in the same order (Points.tsx).
 import type { ReactNode } from 'react';
-import type { Chat, CoderJob, Id, MergeChanges, Task } from '../../../shared/protocol';
+import type { Chat, CoderJob, Id, MergeChanges, Provider, Task } from '../../../shared/protocol';
 import { chatsWords } from '../../../shared/others';
 import { RequestButton } from '../../components/AllowButton';
 import type { Run } from '../../components/chat';
@@ -11,6 +11,7 @@ import type { Model } from '../../model';
 import { addToDraft } from '../../state/drafts';
 import { OpenPull } from '../dialogs/OpenPull';
 import { GivePull } from './GivePull';
+import { WorkSign } from '../work';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import type { Point } from './weighs';
@@ -22,6 +23,7 @@ import type { Pulling } from './usePull';
 import { backDraft, takerOf } from './words';
 
 export interface VerdictProps {
+  lit: Provider | null; // whose colour its sign has while it is at work (pieceAtWork)
   model: Model;
   run: Run;
   t: Task;
@@ -51,7 +53,7 @@ export function Verdict(p: VerdictProps) {
   const asked = merging.changed && merging.m;
   return (
     <div className="t-verdict" data-colour={colour} role="status">
-      {sign === 'triangle' ? <Sign is="waiting" /> : sign === 'dot' ? <i className="t-works" /> : sign ? <Mark is={SIGN[sign]} /> : <span />}
+      {sign === 'triangle' ? <Sign is="waiting" /> : sign === 'dot' ? <WorkSign is="works" vendor={p.lit} /> : sign ? <Mark is={SIGN[sign]} /> : <span />}
       <div>
         <p className="t-says">{words}</p>
         {asked ? (
