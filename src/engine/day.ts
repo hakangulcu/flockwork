@@ -12,7 +12,7 @@ const SHORT_MS = 3 * 60_000; // what lies closer together is one stretch
 const TRUST_MS = 10 * 60_000; // a model can think for so long without a line, and then its turn goes on
 const LONGEST_MS = 3 * 86_400_000; // nobody asks for more
 const SLICE_MS = 12; // of work before the engine may do something else
-const STEP = 500; // lines that are read at once
+const STEP = 100; // lines that are read at once
 const TICK_MS = 75_000; // the app writes down once a minute who was at work
 const MISSES_MS = SLOT_MS / 10; // so much of a slot may be missing: less than what is joined anyway
 

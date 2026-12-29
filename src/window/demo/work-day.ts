@@ -105,7 +105,7 @@ export function workDay(data: DemoData, state: AppState, busy: number, now: numb
         const found = Array.from({ length: w.heard ?? 0 }, (_, k) => ({ id: `f${k}`, kind: 'open' as const, by: { chatId: id, agent: 'Check the limits' }, at: ago(end), text: `Requests of part ${k + 1} that come in the same second are counted once.`, place: { chatId: id, seq: 1 }, told: null }));
         tasks.push({
           ...likeTask, id: taskId, projectId: project, name: w.n, status: 'open', branch: `task/${id}`, codeBranch: `task/${id}`, baseBranch: 'main', coderChatId: id, suggestedBy: null, reason: null, log: [], createdAt: ago(from),
-          merged: w.task === 'merged' ? { head: 'abc', at: ago(end) } : null, pull: null, pullNews: undefined, meanwhile: undefined, pair: undefined,
+          merged: w.task === 'merged' ? { head: 'abc', at: ago(end) } : null, pull: null, checks: { failed: 0, kinds: [{ kind: 'test', is: 'passed', at: ago(end), files: 0 }] }, pullNews: undefined, meanwhile: undefined, pair: undefined,
           unheard: found.length && w.task !== 'merged' ? { state: 'answered', at: ago(end), leadId: id, asked: ago(end), newer: null, toldSince: null, answer: { at: ago(end), model: 'Sonnet', reports: 2, leftOut: 0, findings: found }, earlier: [] } : undefined,
         });
         const all = { read: 1, of: 1 };
