@@ -56,7 +56,7 @@ export function JobSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { ki
       <Body thing={thing}>
         {j.is === 'asks' ? (
           <section className="s-now" aria-label="Now">
-            <p>Asks you{j.does ? `: ${j.does}` : ' for your yes'}</p>
+            <p>{j.does ?? 'Asks you for your yes'}</p>
             <div className="s-to-allow">
               <Go onClick={() => s.onGo(opensJob(model, j))}>Open to allow</Go>
             </div>
