@@ -6,6 +6,10 @@ export const font = (size: number, weight = 400): string => `${weight} ${size}px
 // The size a word gets in the map so that one can read it when the map is drawn smaller.
 export const grown = (m: Model, size: number): number => (m.KF < 0.93 ? Math.max(size, Math.round((2 * (one(m, 'type-least') + 0.3)) / m.KF) / 2) : size);
 
+// Where the letters of the cards would be smaller than this, in px of the window, a card says less (steps.ts), and so do the lines.
+const LETTERS = 11.5;
+export const farAt = (m: Model): number => LETTERS / grown(m, one(m, 'type-words')); // the size at which that is
+
 const widths = new Map<string, number>();
 const lines = new Map<string, string[]>();
 export function forget(): void {
@@ -78,6 +82,39 @@ export function wrapAt(m: Model, s: string, size: number, weight: number, room: 
       while (w(`${l} …`) > room && l.length > 1) l = l.slice(0, l.includes(' ') ? l.lastIndexOf(' ') : -1); // one long word: letter by letter
       out = [...out.slice(0, most - 1), `${l.replace(/[,;:.]$/, '')} …`];
     }
+  }
+  if (lines.size > 6000) lines.clear();
+  lines.set(key, out);
+  return out;
+}
+
+// So much of it as has room in one line, with "…". A word is cut only where it stands alone.
+export function cut(m: Model, s: string, size: number, weight: number, room: number): string {
+  if (widthAt(m, s, size, weight) <= room) return s;
+  let l = s;
+  while (l.includes(' ')) {
+    l = l.slice(0, l.lastIndexOf(' ')).trimEnd();
+    if (widthAt(m, `${l} …`, size, weight) <= room) return `${l.replace(/[\s,;:.·–-]+$/, '')} …`;
+  }
+  while (l.length > 1 && widthAt(m, `${l}…`, size, weight) > room) l = l.slice(0, -1);
+  return `${l}…`;
+}
+// In at most so many lines, that break only between words. It ends after a whole sentence if that is a good part of them, else with "…".
+export function linesAt(m: Model, s: string, size: number, weight: number, room: number, most: number): string[] {
+  const key = `by words|${size}|${weight}|${room}|${most}|${s}`;
+  const had = lines.get(key);
+  if (had) return had;
+  const all: string[] = [];
+  for (const x of s.trim().split(/\s+/)) {
+    const next = all.length ? `${all.at(-1)} ${x}` : '';
+    if (next && widthAt(m, next, size, weight) <= room) all[all.length - 1] = next;
+    else all.push(cut(m, x, size, weight, room));
+  }
+  let out = all;
+  if (all.length > most) {
+    const said = all.slice(0, most).join(' ');
+    const end = lastEnd(`${said} `);
+    out = end > said.length * 0.45 ? linesAt(m, said.slice(0, end + 1), size, weight, room, most) : [...all.slice(0, most - 1), cut(m, all.slice(most - 1).join(' '), size, weight, room)];
   }
   if (lines.size > 6000) lines.clear();
   lines.set(key, out);

@@ -1,5 +1,6 @@
 // The parts around the map: the chat tree and the status bar.
-import { countOf, waitsForHim } from '../counts';
+import { NEXT } from '../state/pages';
+import { countOf, onlyFailed, waitsForHim } from '../counts';
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id, type Task } from '../../shared/protocol';
@@ -396,7 +397,8 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
-  const { chats: works, asks, tasks } = countOf(model);
+  const counts = countOf(model);
+  const works = counts.chats;
   return (
     <footer className="status" hidden={hidden}>
       {model.offline ? (
@@ -411,7 +413,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
         </span>
       )}
       {needs > 0 && (
-        <button type="button" className="need" data-calm={(!asks.length && !tasks.length) || undefined} title="Goes to the next one (⌘J)" onClick={onNeeds}>
+        <button type="button" className="need" data-calm={onlyFailed(counts) || undefined} title="Goes to the next one (⌘J)" onClick={onNeeds}>
           {needs} {needs === 1 ? 'needs' : 'need'} you
         </button>
       )}

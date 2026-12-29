@@ -96,9 +96,9 @@ function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<
 }
 
 // The question to the user that a turn of it ended with, until he answers it or puts it away: also while the chat works on for
-// another chat, or after that. It keeps nothing standing still, so it is no 'asks'. Not once its terminal is closed: nobody can
-// answer there. The Claude app keeps a chat whose CLI it has ended. One behind which the chat went on stands for three days.
-export function endedAsking(c: Chat, now = Date.now()): Ends | null {
+// another chat, or after that, however long. It keeps nothing standing still, so it is no 'asks'. Not once its terminal is closed:
+// nobody can answer there. The Claude app keeps a chat whose CLI it has ended.
+export function endedAsking(c: Chat): Ends | null {
   const { ends: last, failed, answeredAt = '', orderAt = '', orderBy, hisAt } = c.words ?? {};
   const stopped = (x: Ends) => !!c.stoppedAt && c.stoppedAt >= x.at;
   if (!last || stopped(last) || (c.closedAt && c.found !== 'claude_app') || c.found === 'command' || asksNow(c)) return null;
@@ -108,13 +108,21 @@ export function endedAsking(c: Chat, now = Date.now()): Ends | null {
   if (others && orderBy === 'chat') return null;
   if ((others || !last.over) && last.at === answeredAt && last.at >= orderAt && !failed && rests(c) && !works(c) && !c.quietSince) return last;
   const ends = last.over ? last : last.before;
-  if (!ends || others || stopped(ends) || c.state === 'stopped') return null;
-  return (answeredAt > ends.at || orderAt > ends.at) && now - Date.parse(ends.at) >= NEWS_FOR ? null : ends;
+  return !ends || others || stopped(ends) || c.state === 'stopped' ? null : ends;
+}
+
+// Before `line`, the first start with a version that keeps it for as long, a question went after three days once the chat had gone on.
+// One that had gone then does not come back. w: the words as they were at that moment, or at one before it.
+export function withoutGone(w: ChatWords, line: IsoTime): ChatWords {
+  const gone = (x: Ends) => ((w.answeredAt ?? '') > x.at || (w.orderAt ?? '') > x.at) && Date.parse(line) - Date.parse(x.at) >= NEWS_FOR;
+  const { ends, ...rest } = w;
+  if (ends?.over && gone(ends)) return rest;
+  return ends?.before && gone(ends.before) ? { ...w, ends: { ...ends, before: undefined } } : w;
 }
 
 // The last thing that it said ends with that question. Else what it said after it is the news, and the question stands beside it.
-export function endsAsking(c: Chat, now = Date.now()): Ends | null {
-  const ends = works(c) ? null : endedAsking(c, now);
+export function endsAsking(c: Chat): Ends | null {
+  const ends = works(c) ? null : endedAsking(c);
   return ends && ends.at === c.words?.answeredAt ? ends : null;
 }
 
@@ -128,7 +136,7 @@ export function canceledThere(c: Pick<Chat, 'state' | 'words'>): IsoTime | null 
 export function chatSays(c: Chat, around: Around = {}): Says | null {
   const first = asksNow(c) ?? failedNow(c, around);
   if (first) return { ...first, text: c.taskId && !first.quoted ? first.text.replace(/^It (?=wants |has |asks )/, () => `${c.name} `) : first.text, chatId: c.id }; // in a task one must know who
-  const ends = endsAsking(c, around.now);
+  const ends = endsAsking(c);
   if (ends) return { kind: 'said', text: ends.text, at: ends.at, quoted: true, chatId: c.id, asks: true };
   const { said, asked, orderAt = '', answeredAt = '', shortAt = '' } = c.words ?? {};
   const by = asked?.byChat ? { byChat: true as const } : {};

@@ -9,6 +9,7 @@ export type Shortcut =
   | { kind: 'new_chat' } // Cmd+N
   | { kind: 'settings' } // Cmd+,
   | { kind: 'zoom'; dir: 'in' | 'out' | 'fit' } // Cmd+= / Cmd++ / Cmd+- / Cmd+0
+  | { kind: 'fit'; way: 'width' | 'open' } // Cmd+Shift+0 / Cmd+Option+0, on the map
   | { kind: 'undo' } // Cmd+Z: what was moved last on the map
   | { kind: 'fold_all'; fold: boolean }; // Cmd+Option+[ / Cmd+Option+]
 
@@ -53,6 +54,9 @@ export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null 
 
 function shortcutOf(e: KeyLike): Shortcut | null {
   if (!e.metaKey || e.ctrlKey) return null;
+
+  // With Shift or Option the key says another letter, on each keyboard another one.
+  if (e.code === 'Digit0' && e.shiftKey !== e.altKey) return { kind: 'fit', way: e.shiftKey ? 'width' : 'open' };
 
   // Cmd+Option+[ / Cmd+Option+] fold or unfold all open tasks in the project.
   // Check e.code too because Option+[ / Option+] produce typographic quotes on macOS keyboards.

@@ -28,7 +28,7 @@ import { homeNow, piecesOf, restarts, type Answer, type HomeNow } from './brough
 import { LaneRow } from './Lane';
 import { looksOnHome, pageOf } from './looks';
 import { NOTICED, besideRows, openedAs, type Noticed } from './noticed';
-import { holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type Lanes, type Places, type ResultRow } from './places';
+import { heldRows, holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type EndedRow, type Lanes, type PieceRow, type Places, type ResultRow } from './places';
 import { awayFromHome, useAway, useVisit, type Visit } from './visit';
 import { EndedLine, NoticedLine, PieceLine, ResultLine, opensAt, type Does } from './rows';
 import './home-new.css';
@@ -77,11 +77,15 @@ const SETTLED = 8000; // ms after the window opened: the app still reads which c
 interface Kept {
   visit: Visit;
   lanes: Lanes;
+  ended: EndedRow[];
   rows: ResultRow[];
   noticed: Noticed[];
-  work: string[]; // the keys as they stand
+  work: PieceRow[];
+  limit: PieceRow[];
+  silent: PieceRow[];
 }
 const MOST = 12; // new results
+const LOOKS = 60_000; // a pointer that has not moved for so long lies there, but nobody looks
 const reallyAt = (words: Pick<Answer, 'text'>): Answer => ({ ...words, at: Date.now() });
 
 export function HomeNew({ model, conn, since, noAccount, opened, covered, side, onOpen, onMap, onAll, onAct, onMerges, starting, children }: HomeNewProps) {
@@ -117,12 +121,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const settles = !touched.current && performance.now() < SETTLED;
   const before = kept.current?.visit === visit && !settles ? kept.current : null; // read here, and written below: React can call this once more
   const [onLeft, onList, onNoticed] = [useRef(false), useRef(false), useRef(false)]; // he points at what needs him, at the new results, or at what the app noticed
-  const leftAt = useRef(0);
+  const [leftAt, movedAt, onRows] = [useRef(0), useRef(0), useRef(false)]; // when he went from the left column, when he last moved there, and if that was at a row below the lanes
 
   const was = useRef<{ home?: HomeNow; places?: Places; laned?: string }>({});
-  const home = useMemo(() => (was.current.home = share(was.current.home as HomeNow, homeNow(model, piecesOf(model, merges, seen), since, visit.opened, visit, away))), [model, merges, seen, since, visit, away]);
+  const home = useMemo(() => (was.current.home = share(was.current.home as HomeNow, homeNow(model, piecesOf(model, merges, seen), since, visit.opened, away))), [model, merges, seen, since, visit, away]);
   const waits = home.pieces.flatMap((p) => p.waits.map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
-  const lanes = lanesOf(kept.current?.visit === visit ? kept.current.lanes : null, waits, { at: Date.now(), held: onLeft.current, left: leftAt.current });
+  const lanes = lanesOf(kept.current?.visit === visit ? kept.current.lanes : null, waits, { at: Date.now(), held: onLeft.current, left: leftAt.current, rowsUntil: onRows.current ? movedAt.current + LOOKS : undefined });
   const laned = lanes.all.map((l) => l.p.key).join(' ');
 
   const openedOnes = useSyncExternalStore(onLookOpened, openedLooks, openedLooks);
@@ -130,16 +134,20 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const heard = useMemo(() => new Set([...openedOnes, ...openLooks]), [openedOnes, openLooks]);
   const looks = useMemo(() => looksOnHome(model, visit.looks, openLooks), [model, visit, openLooks]);
   const places = useMemo(
-    () => (was.current.places = share(was.current.places as Places, placesOf(model, { pieces: home.pieces, ended: home.ended, looks, heard, visit, laned: new Set(laned.split(' ').filter(Boolean)), stand: before?.rows ?? [] }))),
-    [model, home, looks, heard, visit, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
+    () => (was.current.places = share(was.current.places as Places, placesOf(model, { pieces: home.pieces, ended: home.ended, looks, heard, laned: new Set(laned.split(' ').filter(Boolean)), stand: before?.rows ?? [] }))),
+    [model, home, looks, heard, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
   );
   const { rows } = rowsOf(before?.rows ?? null, places.results, onList.current);
   const toNotice = besideRows(home.noticed, saysOfChecks(places));
   const notes = onNoticed.current && before ? rowsOf(before.noticed, toNotice, true).rows : toNotice;
-  const at = (key: string) => before?.work.indexOf(key) ?? -1;
-  const work = [...places.work].sort((a, b) => (at(a.key) + 1 || Infinity) - (at(b.key) + 1 || Infinity) || 0); // who begins comes in below the others
+  const at = (key: string) => before?.work.findIndex((r) => r.key === key) ?? -1;
+  const looksThere = onLeft.current && Date.now() - movedAt.current < LOOKS;
+  const ended = heldRows(before?.ended ?? null, places.ended, looksThere);
+  const work = heldRows(before?.work ?? null, [...places.work].sort((a, b) => (at(a.key) + 1 || Infinity) - (at(b.key) + 1 || Infinity) || 0), looksThere); // who begins comes in below the others
+  const limit = heldRows(before?.limit ?? null, places.limit, looksThere);
+  const silent = heldRows(before?.silent ?? null, places.silent, looksThere);
   useLayoutEffect(() => {
-    kept.current = { visit, lanes, rows: share(kept.current?.rows ?? [], rows), noticed: notes, work: work.map((r) => r.key) };
+    kept.current = { visit, lanes, ended: ended.map((r) => r.row), rows: share(kept.current?.rows ?? [], rows), noticed: notes, work: work.map((r) => r.row), limit: limit.map((r) => r.row), silent: silent.map((r) => r.row) };
     if (lanes.next === null) return;
     const timer = setTimeout(look, Math.max(50, lanes.next - Date.now() + 20));
     return () => clearTimeout(timer);
@@ -242,7 +250,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const news = places.results.filter((r) => r.isNew).length;
   const shown = allNew ? rows : rows.slice(0, MOST);
   const noticed = allNoticed ? notes : notes.slice(0, NOTICED);
-  const isBefore = places.ended.length + toNotice.length + places.earlier.length + places.older > 0;
+  const isBefore = toNotice.length + places.earlier.length + places.older > 0;
 
   return (
     <div className="hn-box">
@@ -250,9 +258,14 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
         <div className="hn-in" data-columns={columns} data-under={under || undefined} ref={box} style={{ gridTemplateColumns: columns === 1 || under ? `${first}px` : columns === 2 ? `${first}px ${first}px` : `${first}px ${first}px ${last}px`, columnGap: gap }}>
           <div
             className="hn-first"
-            onMouseMove={() => void (onLeft.current = true)}
+            onMouseMove={(e) => {
+              const row = (e.target as Element).closest('[data-item]');
+              onLeft.current = true;
+              onRows.current = !!row && !row.closest('.hn-lanes');
+              movedAt.current = Date.now();
+            }}
             onMouseLeave={() => {
-              onLeft.current = false;
+              onLeft.current = onRows.current = false;
               leftAt.current = Date.now();
               look();
             }}
@@ -290,23 +303,24 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                     return (
                       <Fragment key={key}>
                         <LaneRow p={its} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} jobs={first && its.jobs && <JobsFold jobs={its.jobs} open={!!jobsOpen[p.key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [p.key]: on }))} />} does={does} />
-                        {first && jobsOpen[p.key] && <JobRows of={p.key} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
+                        {first && jobsOpen[p.key] && <JobRows of={p.key} vendor={its.lit} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
                       </Fragment>
                     );
                   })}
                 </ul>
               )}
-              <List head="Ended with a question" n={places.fresh.length}>
-                {places.fresh.map((r) => (
-                  <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
+              {!lanes.all.length && down > 0 && <div style={{ height: down }} />}
+              <List head="Ended with a question" n={places.ended.length} shown={ended.length}>
+                {ended.map(({ row: r, gone }) => (
+                  <EndedLine key={r.key} row={r} gone={gone} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
                 ))}
               </List>
             </section>
             <section className="hn-work" aria-label="At work">
-              {([['At work', work], [USED_UP, places.limit], [SILENT, places.silent]] as const).map(([head, list]) => (
+              {([['At work', work], [USED_UP, limit], [SILENT, silent]] as const).map(([head, list]) => (
                 <List key={head} head={head} n={list.length} quiet>
-                  {list.map((r) => (
-                    <PieceLine key={r.key} row={r} lit={lit(opensAt(r.p))} job={job} does={does} />
+                  {list.map(({ row: r, gone }) => (
+                    <PieceLine key={r.key} row={r} gone={gone} lit={lit(opensAt(r.p))} job={job} does={does} />
                   ))}
                 </List>
               ))}
@@ -335,11 +349,6 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               {isBefore && (
                 <section className="hn-before" aria-label="From before">
                   <h1>From before</h1>
-                  <List head="Ended with a question" n={places.ended.length}>
-                    {places.ended.map((r) => (
-                      <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
-                    ))}
-                  </List>
                   <div onMouseMove={() => void (onNoticed.current = true)} onMouseLeave={() => ((onNoticed.current = false), look())}>
                     <List head="Noticed" n={toNotice.length}>
                       {noticed.map((x) => (
@@ -374,9 +383,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   );
 }
 
-// quiet: without its number, which another place says or nobody needs.
-const List = ({ head, n, quiet, beside, children }: { head: string; n: number; quiet?: boolean; beside?: ReactNode; children: ReactNode }) =>
-  n > 0 && (
+// quiet: without its number, which another place says or nobody needs. shown: more rows than that stand there.
+const List = ({ head, n, shown = n, quiet, beside, children }: { head: string; n: number; shown?: number; quiet?: boolean; beside?: ReactNode; children: ReactNode }) =>
+  shown > 0 && (
     <>
       <h2>
         {head}
@@ -393,16 +402,17 @@ interface Stands {
   key: string;
   y: number; // in the page
   h: number;
+  holds: boolean; // it asks, or he points at it
 }
 const isSeen = ({ y, h }: Stands, page: HTMLElement): boolean => y + h > page.scrollTop && y < page.scrollTop + page.clientHeight;
-// The lanes that ask, first the one that he points at.
+// The lanes that ask and the row at the left that he points at, that one first. The others only so that their places are known.
 function asking(box: HTMLElement): Stands[] {
   const from = box.getBoundingClientRect().top;
-  return [...box.querySelectorAll<HTMLElement>('.hn-lanes>[data-item]:not([data-over])')].sort((a, b) => Number(b.matches(':hover')) - Number(a.matches(':hover'))).map((x) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight }));
+  return [...box.querySelectorAll<HTMLElement>('.hn-first [data-item]')].map((x) => ({ x, on: x.matches(':hover') })).sort((a, b) => Number(b.on) - Number(a.on)).map(({ x, on }) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight, holds: on || x.matches('.hn-lanes>:not([data-over])') }));
 }
 
 // A lane that asks and is in sight keeps its place in the window, whatever goes on above it: a line below the title that comes or goes.
-// So a button is never brought under his hand, nor taken from it. of: the layout; in another one all is placed anew.
+// The row that he points at does too, and before the lanes. So a button is never brought under his hand, nor taken from it. of: the layout; in another one all is placed anew.
 function useStandsStill(scroller: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, of: string, pointed: RefObject<boolean>): { down: number; up: number } {
   const [moved, setMoved] = useState({ of, down: 0, up: 0 });
   const now = moved.of === of ? moved : { of, down: 0, up: 0 };
@@ -419,7 +429,7 @@ function useStandsStill(scroller: RefObject<HTMLElement | null>, box: RefObject<
     const all = asking(box.current);
     const before = stood.current;
     if (before?.of === of) {
-      const held = all.map((c) => ({ c, y: before.all.find((x) => x.key === c.key && isSeen(x, el))?.y })).find((x) => x.y !== undefined);
+      const held = all.map((c) => ({ c, y: before.all.find((x) => c.holds && x.key === c.key && isSeen(x, el))?.y })).find((x) => x.y !== undefined);
       const by = held ? held.c.y - held.y! : 0;
       if (Math.abs(by) > 0.1) {
         const next = holds(now, now.down - by, el.scrollTop);
@@ -428,8 +438,8 @@ function useStandsStill(scroller: RefObject<HTMLElement | null>, box: RefObject<
       }
     }
     stood.current = { of, all };
-    el.style.overflowAnchor = all.some((c) => isSeen(c, el)) ? 'none' : ''; // else the browser moves the page for it too
-    if (!all.length && !pointed.current && (now.down || now.up) && el.scrollTop >= now.up) setMoved({ of, down: 0, up: 0 }); // nobody asks any more
+    el.style.overflowAnchor = all.some((c) => c.holds && isSeen(c, el)) ? 'none' : ''; // else the browser moves the page for it too
+    if (!all.some((c) => c.holds) && !pointed.current && (now.down || now.up) && el.scrollTop >= now.up) setMoved({ of, down: 0, up: 0 }); // nobody asks any more
   });
   return now;
 }

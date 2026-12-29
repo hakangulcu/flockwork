@@ -6,7 +6,7 @@ import type { Id, IsoTime } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import type { Model } from '../model';
 import { foundIn, isHis, SEEN_FOR, type Out, type Piece, type Waiting } from './brought';
-import { isFresh, type Ended } from './ended';
+import type { Ended } from './ended';
 import type { LookRow } from './looks';
 
 /* ---------- the rows ---------- */
@@ -42,13 +42,12 @@ export interface ResultRow extends With {
 
 export interface Places {
   lanes: Readonly<Record<string, PieceRow>>; // what else there is to say in the lane of a piece, by its key
-  fresh: EndedRow[];
+  ended: EndedRow[]; // the newest first
   work: PieceRow[];
   limit: PieceRow[];
   silent: PieceRow[];
   results: ResultRow[]; // the newest first; with those that he opened since he came
   merge: ResultRow[];
-  ended: EndedRow[];
   earlier: ResultRow[];
   older: number; // that stand only in All projects
 }
@@ -58,7 +57,7 @@ const newest = (a: ResultRow, b: ResultRow) => b.at.localeCompare(a.at) || a.key
 
 // looks: those that were new when he came. heard: those that he opened by now. laned: the pieces that have a lane, also when nothing waits there
 // any more. stand: the new results as they stood until now.
-export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: readonly Ended[]; looks: readonly LookRow[]; heard: ReadonlySet<Id>; visit: { came: number; been: number }; laned: ReadonlySet<string>; stand: readonly ResultRow[] }): Places {
+export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: readonly Ended[]; looks: readonly LookRow[]; heard: ReadonlySet<Id>; laned: ReadonlySet<string>; stand: readonly ResultRow[] }): Places {
   const of = new Map(x.pieces.flatMap((p) => p.chats.map((id) => [id, p] as const)));
   const inPiece = <T extends { chatId: Id }>(list: readonly T[]) => (p: Piece) => list.filter((y) => of.get(y.chatId) === p);
   const [looksOf, askedOf] = [inPiece(x.looks), inPiece(x.ended)];
@@ -66,7 +65,7 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
   const isNew = (looks: LookRow[]) => looks.some((l) => !x.heard.has(l.id));
 
   const lanes: Record<string, PieceRow> = {};
-  const [fresh, ended]: EndedRow[][] = [[], []];
+  const ended: EndedRow[] = [];
   const at: Record<'works' | 'limit' | 'silent', PieceRow[]> = { works: [], limit: [], silent: [] };
   const rest: ResultRow[] = [];
   const alone: LookRow[] = x.looks.filter((l) => !of.has(l.chatId));
@@ -82,7 +81,7 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
     const row: PieceRow = { key: p.key, p, looks, found: p.found };
     // Nothing came of it but the question: that row stands for the piece.
     const only = p.is === 'rests' && !!p.out?.asks && asked.length > 0 && !p.waits.length && !x.laned.has(p.key);
-    asked.forEach((y, i) => (isFresh(y.at, x.visit) ? fresh : ended)!.push(endedRow(model, y, p, only && !i ? { looks, found: p.found } : { looks: [], found: 0 }, only)));
+    asked.forEach((y, i) => ended.push(endedRow(model, y, p, only && !i ? { looks, found: p.found } : { looks: [], found: 0 }, only)));
     // What several chats of a task answered him has a row for each, also while the piece stands elsewhere: one press reads only that one.
     const inside = p.inside.filter((o) => !o.failed && !o.asks && o.isNew).map((o) => result(p, o, { inside: true, name: `${p.name} · ${o.name}` }));
     const goesOn = p.is === 'works' || p.is === 'waits'; // then only what was for him: the rest comes at the end
@@ -94,7 +93,7 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
     else if (!p.out || p.out.waits) alone.push(...looks); // behind his trust in the project: it has not begun
     else rest.push(result(p, p.out, { looks, found: p.found, isNew: (p.out.isNew && !p.failed) || isNew(looks) }));
   }
-  for (const y of x.ended) if (!of.has(y.chatId)) (isFresh(y.at, x.visit) ? fresh : ended)!.push(endedRow(model, y, null, { looks: [], found: 0 }, false));
+  for (const y of x.ended) if (!of.has(y.chatId)) ended.push(endedRow(model, y, null, { looks: [], found: 0 }, false));
   for (const l of alone) rest.push({ key: `told:${l.id}`, p: null, taskId: null, out: null, inside: false, looks: [l], found: 0, name: l.name, project: l.project, at: l.merged ?? l.at, isNew: isNew([l]) });
   const tasks = new Set(x.pieces.flatMap((p) => p.chats.map((id) => model.chat(id)?.taskId)));
   for (const t of model.offline ? [] : model.tasks) {
@@ -109,8 +108,8 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
   const known = others.filter((r) => !merge.includes(r));
   const earlier = known.filter((r) => model.now - Date.parse(r.at) < SEEN_FOR).slice(0, EARLIER);
   const lately = (list: PieceRow[]) => list.sort((a, b) => b.p.lastAt - a.p.lastAt);
-  const asked = (list: EndedRow[]) => list.sort((a, b) => b.x.at.localeCompare(a.x.at));
-  return { lanes, fresh: asked(fresh!), work: lately(at.works), limit: lately(at.limit), silent: lately(at.silent), results, merge, ended: asked(ended!), earlier, older: known.length - earlier.length };
+  ended.sort((a, b) => b.x.at.localeCompare(a.x.at) || a.key.localeCompare(b.key));
+  return { lanes, ended, work: lately(at.works), limit: lately(at.limit), silent: lately(at.silent), results, merge, earlier, older: known.length - earlier.length };
 }
 
 function endedRow(model: Model, x: Ended, p: Piece | null, more: With, only: boolean): EndedRow {
@@ -120,8 +119,8 @@ function endedRow(model: Model, x: Ended, p: Piece | null, more: With, only: boo
 }
 
 // The tasks whose row on the page says that checks failed on GitHub (rows.tsx). Of two that build both answers it says that of none.
-export function saysOfChecks({ lanes, fresh, work, limit, silent, results, merge, ended, earlier }: Places): Set<Id> {
-  const rows = [...Object.values(lanes), ...work, ...limit, ...silent, ...[...results, ...merge, ...earlier].filter((r) => !r.inside), ...[...fresh, ...ended].filter((r) => r.only)];
+export function saysOfChecks({ lanes, ended, work, limit, silent, results, merge, earlier }: Places): Set<Id> {
+  const rows = [...Object.values(lanes), ...work, ...limit, ...silent, ...[...results, ...merge, ...earlier].filter((r) => !r.inside), ...ended.filter((r) => r.only)];
   return new Set(rows.flatMap(({ p }) => (p?.taskId && p.far.more.some((x) => x.checks) ? [p.taskId] : [])));
 }
 
@@ -134,6 +133,14 @@ export function rowsOf<T extends { key: string }>(was: readonly T[] | null, now:
   const had = new Set(was.map((x) => x.key));
   const fresh = now.filter((x) => !had.has(x.key));
   return { rows: [...(held ? [] : fresh), ...was.flatMap((x) => by.get(x.key) ?? [])], more: held ? fresh.length : 0 };
+}
+
+// While he points at the left column, its rows keep their places, so that a second press never meets another one: one that is over or
+// stands elsewhere by now stays there until he looks away (gone), and one that comes waits until then. The heads count it at once.
+export function heldRows<T extends { key: string }>(was: readonly T[] | null, now: readonly T[], held: boolean): { row: T; gone: boolean }[] {
+  if (!was || !held) return now.map((row) => ({ row, gone: false }));
+  const by = new Map(now.map((x) => [x.key, x]));
+  return was.map((x) => ({ row: by.get(x.key) ?? x, gone: !by.has(x.key) }));
 }
 
 /* ---------- the lanes ---------- */
@@ -154,7 +161,8 @@ export const WAITS_MS = 10_000;
 // Who waits, each with a lane that is open from the start. They stand in the order of his arrival, and who asks later comes in below the
 // others. So nothing that goes on elsewhere moves a lane that asks: one that he answered keeps its place until he is away from
 // there for a while, and as long as one below it asks. now: who waits, in turn. held: he points at that column. left: when he went from it last.
-export function lanesOf(was: Lanes | null, now: readonly { p: Piece; w: Waiting }[], { at, held, left }: { at: number; held: boolean; left: number }): Lanes {
+// rowsUntil: he points at the rows below the lanes, and looks there until then: a lane that came in would push them down.
+export function lanesOf(was: Lanes | null, now: readonly { p: Piece; w: Waiting }[], { at, held, left, rowsUntil }: { at: number; held: boolean; left: number; rowsUntil?: number }): Lanes {
   if (!was) return { all: now.map(({ p, w }) => ({ key: w.key, p, w, over: null })), come: [], next: null };
   const by = new Map(now.map((x) => [x.w.key, x]));
   const all = was.all.map((l): Lane => {
@@ -163,18 +171,19 @@ export function lanesOf(was: Lanes | null, now: readonly { p: Piece; w: Waiting 
   });
   const asksBelow = (i: number) => all.slice(i + 1).some((l) => l.over === null);
   const come: Lanes['come'] = [];
+  const comesAt = (since: number) => rowsUntil ?? since + WAITS_MS;
   for (const { p, w } of now) {
     if (all.some((l) => l.key === w.key)) continue;
     // The next request of a chat stands where he answered the one before, unless somebody below would move.
     const i = all.findIndex((l, n) => l.over !== null && !!w.chat && l.w.chat === w.chat && !asksBelow(n));
     const since = was.come.find((x) => x.key === w.key)?.since ?? at;
     if (i >= 0) all[i] = { key: w.key, p, w, over: null };
-    else if (!held || at - since >= WAITS_MS) all.push({ key: w.key, p, w, over: null });
+    else if (!held || at >= comesAt(since)) all.push({ key: w.key, p, w, over: null });
     else come.push({ key: w.key, since });
   }
   const goesAt = (l: Lane, i: number) => (l.over === null || held || asksBelow(i) ? Infinity : Math.max(l.over, left) + WAITS_MS);
   const due = all.map(goesAt);
-  const next = Math.min(...due.filter((x) => x > at), ...come.map((x) => x.since + WAITS_MS));
+  const next = Math.min(...due.filter((x) => x > at), ...come.map((x) => comesAt(x.since)));
   return { all: all.filter((_, i) => due[i]! > at), come, next: next === Infinity ? null : next };
 }
 

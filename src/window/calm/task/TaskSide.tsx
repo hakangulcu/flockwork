@@ -20,7 +20,7 @@ import { Button, IconButton, MenuButton, Sign, type MenuItem } from '../../compo
 import { limitWords } from '../../accountWords';
 import { isSilent, waitsForHim } from '../../counts';
 import { needCards, type NeedCard } from '../../home';
-import { listWords } from '../../listWords';
+import { stillWords } from '../../listWords';
 import { literal } from '../../literal';
 import { saysOf } from '../../map/scene';
 import { clock, lastStep, shortPath } from '../../model';
@@ -192,7 +192,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
   const busy = chats.filter((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state) && !isSilent(c));
   const asks = chats.filter((c) => model.live(c) && waitsForHim(model, c));
-  const stopped = chats.filter((c) => model.live(c) && listWords(model, c).still); // silent or used up: he sees why nothing moves
+  const stopped = chats.filter((c) => model.live(c) && stillWords(model, c)); // silent or used up: he sees why nothing moves
   const work = r && lastWork(r.trail.steps, t.coderChatId, (id) => model.named(id)?.taskId === t.id);
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
   const summary = empty ? null : (trail?.summary ?? null);
@@ -480,7 +480,7 @@ function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; 
 // It is silent or used up: white, and in no number. There is nothing to answer.
 function Stopped({ s, c, card }: { s: SideProps; c: Chat; card: NeedCard }) {
   const { model } = s;
-  const { sign, full } = listWords(model, c);
+  const { sign, full } = stillWords(model, c)!;
   const { says, next } = limitWords(model, c);
   const text = c.state !== 'account_limit' ? lastStep(c) : c.limitModel ? `${says} ${next}` : next; // only one model of it: it says which
   const { move } = card;

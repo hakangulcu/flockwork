@@ -23,10 +23,10 @@ import { forgets, openedAs, putAway, type Away } from './noticed';
 import { looksOnHome, pageOf } from './looks';
 import { placesOf, type EndedRow, type Places } from './places';
 import { listOf } from '../calm/list/pieces';
-import { toldOn, type OnCard } from '../map/next/hands';
+import { signsOf, toldOn, type OnCard } from '../map/next/hands';
 import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
-import { piecesOf as rowsOfMap } from '../map/next/wings/pieces';
+import { heldOf, sentenceOf } from '../map/next/wings/pieces';
 import { stateOf, sync, topOf } from '../map/next/wings/world';
 import { looksIn } from '../side/thing';
 import { newLooks } from '../told';
@@ -53,11 +53,10 @@ const change = (s: ClientState, id: string, x: Partial<Chat>, words: Partial<Cha
 const pieces = (s: ClientState, opened: string[] = []) => piecesOf(modelOf(s), new Map(), new Set(opened));
 const piece = (list: Piece[], key: string) => list.find((p) => p.key === key)!;
 // Where all stands when he comes to Home now.
-const places = (s: ClientState, x: { been?: number; model?: Model; opened?: string[]; heard?: string[]; stand?: Places['results'] } = {}): Places => {
+const places = (s: ClientState, x: { model?: Model; opened?: string[]; heard?: string[]; stand?: Places['results'] } = {}): Places => {
   const model = x.model ?? modelOf(s);
   const list = piecesOf(model, new Map(), new Set(x.opened ?? []));
-  const visit = { came: NOW, been: x.been ?? NOW };
-  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), []), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
+  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), []), heard: new Set(x.heard ?? []), laned: new Set(), stand: x.stand ?? [] });
 };
 const keysOf = (list: { p?: Piece | null; key: string }[]) => list.map((x) => x.p?.key ?? x.key);
 const asked = (list: EndedRow[]) => list.map((x) => x.x.text);
@@ -132,7 +131,7 @@ describe('what came out', () => {
     const read = (stand: Places['results'], x = s) => {
       const model = modelOf(x);
       const list = piecesOf(model, new Map(), new Set([ids!.key]));
-      return placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand });
+      return placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), laned: new Set(), stand });
     };
     const now = read(before.results);
     expect(keys(now)).toEqual(keys(before));
@@ -145,7 +144,7 @@ describe('what came out', () => {
     const [model, opened] = [modelOf(full), new Set(places(full).results.map((r) => r.key))];
     const git = new Map(mergeAsks(model).filter((a) => a.taskId === 't-start').map((a) => [a.key, { step: 'ready', way: 'merge' }]));
     const list = piecesOf(model, git as never, opened);
-    const at = placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand: [] });
+    const at = placesOf(model, { pieces: list, ended: [], looks: [], heard: new Set(), laned: new Set(), stand: [] });
     expect([keysOf(at.merge), at.results]).toEqual([['t:t-start', 't:t-limits'], []]);
   });
 
@@ -249,11 +248,11 @@ it('an old question to him hides no newer result: the question stands in its own
   expect(homeNow(model, list, ago(60)).ended.map((x) => x.text)).toContain('May I clean the old logs?');
   const at = places(s);
   expect(at.results.map((x) => x.out?.text)).toContain('Three tests fail on main.');
-  expect([asked(at.fresh), at.fresh[0]!.only]).toEqual([['May I clean the old logs?'], false]);
+  expect([asked(at.ended), at.ended[0]!.only]).toEqual([['May I clean the old logs?'], false]);
   // The same when it failed after it: its lane stands beside the question.
   const broke = change(s, 'h-hello', { state: 'crashed' }, { failed: { text: 'It broke.', at: ago(4) } });
   const after = places(broke);
-  expect([keysOf(Object.values(after.lanes)), asked(after.fresh)]).toEqual([['h-hello'], ['May I clean the old logs?']]);
+  expect([keysOf(Object.values(after.lanes)), asked(after.ended)]).toEqual([['h-hello'], ['May I clean the old logs?']]);
   expect(piece(pieces(broke), 'h-hello').waits).toMatchObject([{ is: 'failed', at: ago(4) }]);
 });
 
@@ -301,7 +300,7 @@ describe('the first lines', () => {
 
   it('says who waits, and below it only what he would not expect', () => {
     const [asks, back] = [day('asks'), day('back')];
-    expect(of(asks.s, asks.since)).toEqual(['4 chats need you']);
+    expect(of(asks.s, asks.since)).toEqual(['6 chats need you']); // two of them ended with a question
     expect(of(back.s, back.since)).toEqual(['No chat asks you']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
@@ -455,7 +454,7 @@ describe('a suggested task', () => {
   it('stands after who asks and before what failed', () => {
     const x = add(day('asks').s, { createdAt: ago(1) }, { createdAt: ago(5), suggestedBy: 'h-pdf-lead' }, { createdAt: ago(3) });
     expect(inTurn(pieces(x)).map((p) => p.key)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 't:t-more1', 't:t-more2', 't:t-more0', 'h-slow']);
-    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['4 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
+    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['6 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
   });
 
   it('a chat that only failed is counted, but nobody asked: the title is not yellow', () => {
@@ -632,7 +631,7 @@ describe('what the app noticed', () => {
 describe('Seen at what the app noticed', () => {
   const { s, since } = day('noticed');
   const model = (more: Partial<AppState>) => modelOf({ ...s, app: { ...s.app!, ...more } });
-  const kinds = (m: Model, away: Away) => homeNow(m, [], since, new Set(), undefined, away).noticed.map((x) => x.key.split(' ')[0]);
+  const kinds = (m: Model, away: Away) => homeNow(m, [], since, new Set(), away).noticed.map((x) => x.key.split(' ')[0]);
   const all = homeNow(modelOf(s), [], since).noticed.reduce<Away>(putAway, []);
   const refund = s.app!.tasks.find((t) => t.id === 't-refund')!;
   const with_ = (x: Partial<Task>) => model({ tasks: s.app!.tasks.map((t) => (t.id === refund.id ? { ...t, ...x } : t)) });
@@ -714,7 +713,7 @@ it('has the two that build both answers of a question as one piece, that opens b
   expect(both('rest', asks).out).toMatchObject({ asks: true, text: 'Dialog is finished. Side panel ended with a question.' });
   const now = (x: ClientState) => {
     const at = places(x);
-    return [[...at.fresh, ...at.ended].map((e) => e.x.chatId), [...at.results, ...at.earlier].filter((r) => r.out?.thing.kind === 'pair').length];
+    return [at.ended.map((e) => e.x.chatId), [...at.results, ...at.earlier].filter((r) => r.out?.thing.kind === 'pair').length];
   };
   expect([now(s), now(asks)]).toEqual([[[], 1], [['b-two'], 0]]);
 });
@@ -782,7 +781,7 @@ describe('what nobody told him about a pushed branch', () => {
     for (const [name, x] of Object.entries(states)) {
       const open = newLooks(modelOf(x), new Set()).map((l) => l.id).sort();
       const at = places(x);
-      const shown = [...Object.values(at.lanes), ...at.fresh, ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
+      const shown = [...Object.values(at.lanes), ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
       expect([name, shown]).toEqual([name, open]);
       expect(open).toHaveLength(3);
     }
@@ -824,9 +823,9 @@ describe('what nobody told him about a pushed branch', () => {
   });
 });
 
-const mapOf = (s: ClientState, model: Model, merges: Parameters<typeof verdictsOf>[1] = new Map()) => {
+const mapOf = (s: ClientState, model: Model, merges: Parameters<typeof signsOf>[1] = new Map()) => {
   const map = newModel(valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!), (text) => text.length * 7, NOW);
-  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', verdicts: verdictsOf(model, merges), saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
+  sync(map, { app: s.app!, transcripts: s.transcripts, project: 'p-shop', signs: signsOf(model, merges), saw: seenFailures(model) } as Parameters<typeof sync>[1], NOW);
   sized(map, 1440, 900);
   layout(map);
   for (const c of map.chats) c.vis = 1;
@@ -891,8 +890,11 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     // The tab of a project is red only for what is red there, and says the same.
     const tab = taskWords(model, model.chats.filter((x) => x.taskId === task.id), 0, verdictsOf(model, merges));
     expect([tab.sign === 'problem', tab.sign === 'problem' ? tab.short.toLowerCase() : '']).toEqual([sign === 'failed', sign === 'failed' ? `finished, ${words.toLowerCase()}` : '']);
-    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
-    expect([{ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over'], [far.state, ...far.goes.map((b) => b.s)].join(', ').toLowerCase().replace('dec 17, ', '')]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+    // On the map from afar the card of who leads it has that sign in the place of the tick. One that is used up has its own on its card.
+    const map = mapOf(now, model, merges);
+    const its = map.chats.filter((x) => x.now.taskId === task.id);
+    if (its.every((x) => stateOf(map, x).text.startsWith('Finished'))) expect(heldOf(map).get(its[0]!) ?? 'done').toBe(sign);
+    else expect([words, heldOf(map).size]).toEqual([expect.stringMatching(/^Used up/), 0]);
   });
 
   it('the red cross of a failed check stands on the row that names it, not on that of another chat of the task that finished well', () => {
@@ -925,23 +927,21 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const old = modelOf(now);
     const model = new Model(old.app, old.transcripts, new Set(), NOW, now.answered, false, old.chats.flatMap((c) => (c.state === 'crashed' ? [troubleOf(c)!] : [])));
     const list = piecesOf(model);
-    const home = placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: [], heard: new Set(), visit: { came: NOW, been: NOW }, laned: new Set(), stand: [] });
+    const home = placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: [], heard: new Set(), laned: new Set(), stand: [] });
     const html = drawn(now, since, {}, model);
-    const items = [...home.fresh, ...home.ended].filter((r) => r.p?.key === key).map((r) => r.key).concat([`piece:${key}`, `row:${key}`]);
+    const items = home.ended.filter((r) => r.p?.key === key).map((r) => r.key).concat([`piece:${key}`, `row:${key}`]);
     const onHome = items.map((item) => rowOf(html, item)).find(Boolean)!;
     const c = columnsOf(model).find((x) => x.id === 'p-shop')!;
-    const [rest, goes] = [c.rests.find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];
+    const [rest, goes] = [[...c.lanes.flatMap((l) => l.q?.row ?? []), ...c.rests].find((r) => r.key === key), [...c.works, ...c.limit].find((p) => p.key === key)];
     const [inList] = listOf(model).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === key);
     const map = mapOf(now, model);
-    const far = rowsOfMap(map).find((p) => p.id === `piece:${key.replace('t:', '')}`)!;
-    const signs = { over: 'done', still: 'open', rests: 'stopped', failed: 'failed', works: 'works', ended: 'ended', asks: 'asks' };
-    expect([/class="cw-sign" data-is="(\w+)"/.exec(onHome)![1], goes ? { works: 'works', limit: 'open' }[goes.is as 'works'] : rest!.is, inList!.is, signs[far.sign]]).toEqual([sign, sign, sign, sign]);
-    const said1 = [far.state, ...[...far.goes, ...far.who].map((b) => b.s), ...far.came.map((x) => x.text)].join(' ');
-    expect(said1).toMatch(words);
-    const heads = [inList!.title(), inList!.end, said1, wordsOf(onHome).join(' '), rest ? `${rest.word} ${rest.text}` : goes!.says].join(' | ');
+    expect([/class="cw-sign" data-is="(\w+)"/.exec(onHome)![1], goes ? { works: 'works', limit: 'open' }[goes.is as 'works'] : rest!.is, inList!.is]).toEqual([sign, sign, sign]);
+    // On the map each chat speaks for itself: of one alone its card says it.
+    const onMap = map.chats.filter((x) => x.id === key).map((x) => `${stateOf(map, x).text} ${sentenceOf(map, x).s}`);
+    onMap.forEach((s) => expect(s).toMatch(words));
+    const heads = [inList!.title(), inList!.end, ...onMap, wordsOf(onHome).join(' '), rest ? `${rest.word} ${rest.text}` : goes!.says].join(' | ');
     expect(heads).not.toMatch(never);
-    // Near, its card says the same, and the head counts no failure that he has seen.
-    if (key === alone) expect(stateOf(map, map.chats.find((x) => x.id === alone)!).text.split(' ')[0]).toBe(far.state.split(' ')[0]);
+    // The head counts no failure that he has seen.
     expect(topOf(map).failed).toBe(0);
   });
 
@@ -953,10 +953,11 @@ describe('Home, All projects, the list, the map from afar and the page of a task
       const [inList] = listOf(model).groups.flatMap((g) => g.pieces).filter((p) => p.key === alone);
       const map = mapOf(now, model);
       map.now += 5 * 60_000; // the window has seen it for so long
-      return [w!.w.at, inList!.end, rowsOfMap(map).find((p) => p.id === `piece:${alone}`)!.state];
+      const card = map.chats.find((x) => x.id === alone)!;
+      return [w!.w!.at, inList!.end, card.timed && Math.round((map.now - card.since) / 60_000)];
     };
-    expect(times({ found: 'terminal' })).toEqual([ago(5), '5 min', 'Asks you, 10 min']);
-    expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', 'Asks you']);
+    expect(times({ found: 'terminal' })).toEqual([ago(5), '5 min', 10]);
+    expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', false]);
   });
 
   it('says once in a row that agents failed: not beside a verdict whose words name them', () => {
@@ -968,17 +969,16 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     git.says = merges;
     const home = rowOf(drawn(now, since), 'row:t:t-voucher');
     git.says = new Map();
-    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
     const rest = columnsOf(model, merges).flatMap((c) => c.rests).find((r) => r.key === 't:t-voucher')!;
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect(home).toContain('Ready to merge, 1 agent failed');
-    expect([wordsOf(home).join(' '), [far.state, ...[...far.goes, ...far.who].map((b) => b.s)].join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1, 1]);
+    expect([wordsOf(home).join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1]);
     // A restart makes no verdict better, nor does another chat that writes to it, or his look: only his next order does.
     const words = (x: Partial<Chat>, more: Partial<ChatWords> = {}) => verdictsOf(modelOf(change(now, 'h-code', x, more)), merges).get('t-voucher')!.words;
     expect([words({ agentsFrom: ago(6) }), words({ agentsFrom: ago(3), lookedAt: ago(1) }, { orderAt: ago(3), orderBy: 'chat' }), words({}, { userAt: ago(1) })]).toEqual(Array(3).fill('Ready to merge, 1 agent failed'));
     expect(words({}, { userAt: ago(3), orderAt: ago(3), orderBy: 'user' })).not.toContain('failed');
     // Without a verdict that names them the row says it itself.
-    expect([times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' ')), times(rowsOfMap(mapOf(now, model)).find((p) => p.id === 'piece:t-voucher')!.who.map((b) => b.s).join(' '))]).toEqual([1, 1]);
+    expect(times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' '))).toBe(1);
   });
 
   it('checks that failed on GitHub stand in the row of their task, and under Noticed only where it has none', () => {

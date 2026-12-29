@@ -77,9 +77,9 @@ const straight = (x0: number, y0: number, x1: number, y1: number): Curve => [x0,
 type Pt = [x: number, y: number];
 type Box = readonly [x0: number, y0: number, x1: number, y1: number];
 const boxOf = (m: Model, q: Chat, more: number): Box => [q.x - half(m) - more, q.y - q.h! / 2 - more, q.x + half(m) + more, q.y + q.h! / 2 + more];
-// With its agents, and what each team is for above them and below: from far away those words are larger than the rest.
+// With its agents, and what each team is for above them and below.
 const wingsOf = (m: Model, q: Chat): Box => {
-  const words = q.agents.length ? (m.near < 0.5 ? 130 : 76) : 4;
+  const words = q.agents.length ? 76 : 4;
   // A long name can reach beyond the room of its wing.
   const [l, r] = WINGS.map((w) => Math.max(q.ext[w], ...(calm(m, q) ? [] : q.agents.filter((a) => a.side === w && !a.listed).map((a) => a.rx + 15 + Math.min(a.nw, width(m, a.name, one(m, 'type-words'), 600))))));
   return [q.x - l! - 4, q.y - q.U - words, q.x + r! + 4, q.y + q.D + words];
@@ -390,7 +390,7 @@ const known = new WeakMap<Model, Known>();
 export function moved(m: Model): void {
   const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...m.chats, ...m.jobs].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
   const at = [
-    glides, m.him.x, m.him.y, m.hisY, m.near < 0.5,
+    glides, m.him.x, m.him.y, m.hisY,
     ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.opens, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
     ...m.chats.flatMap((c) => (c.open > 0.5 && !calm(m, c) ? c.agents.flatMap((a) => [a.name, !!doing(a), a.rx, a.ry, a.hp, a.app > 0.5, a.w! > 0.5, a.listed]) : [])),
     ...m.chats.flatMap((c) => (c.open > 0.5 && calm(m, c) ? c.parts.flatMap((p) => [p.head, p.len, p.list.some((a) => a.app > 0.5 && !a.listed)]) : [])),

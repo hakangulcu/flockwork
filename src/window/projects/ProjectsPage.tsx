@@ -1,7 +1,7 @@
 // All projects: how each one goes as a whole. Where something goes on a project has an area: how much of it asks, failed, works and
 // ended, his last order, the strip of the day, and a row for each piece of work, as on Home. Of a quiet one there is one line.
 // columns.ts says what there is, useColumns.ts which have an area, kept.ts what he did by hand.
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Id, Project, ProjectDay } from '../../shared/protocol';
 import type { JobNow } from '../../shared/jobs';
 import { howItRuns, isShell } from '../../shared/request';
@@ -13,9 +13,9 @@ import { JobRows, JobsFold } from '../calm/jobRows';
 import { goesOn, opensJob } from '../calm/jobs';
 import { Sign, lasted } from '../calm/parts';
 import { WorkRow } from '../calm/work';
-import { EDGE, widthsOf } from '../calm/widths';
+import { widthsOf } from '../calm/widths';
 import type { Merges } from '../home';
-import type { Piece } from '../home-new/brought';
+import type { Piece, Waiting } from '../home-new/brought';
 import { howFar, inOneRow, joined, opensAt } from '../home-new/rows';
 import { overOf, type OverActs, type Press } from '../map/next/over/state';
 import { clock, fileOf, inputText, STILL_READING, wantsTo, type Model } from '../model';
@@ -26,7 +26,7 @@ import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
 import { WaysTo } from '../switches/ways';
 import { switchesOn } from '../switches/on';
-import { STARTED, dayOf, daysOf, goesOf, needsNow, placesOf, startedSays, workersOf, type Column, type Lane, type Row } from './columns';
+import { STARTED, askedOf, dayOf, daysOf, goesOf, needsNow, placesOf, startedSays, workersOf, type Column, type Lane, type Open, type Row } from './columns';
 import type { Act, Kept } from './kept';
 import { askedSince, axisOf, barsOf, roomOf, type Axis } from './day';
 import { Strip } from './Strip';
@@ -34,7 +34,6 @@ import { useColumns } from './useColumns';
 import { useDays } from './useDays';
 import './projects.css';
 
-const UNDER = 40; // px between two that stand below each other
 const SOME = 20; // rows of an older day at a time
 
 export interface ProjectsPageProps {
@@ -61,6 +60,7 @@ interface Doing {
   keep(what: Act, id: Id): void;
   map(id: Id): void;
   chat(projectId: Id): void;
+  seen(q: Open): void;
   menu(id: Id, x: number, y: number): void;
   acts(): OverActs;
 }
@@ -91,11 +91,11 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const { all, whole, key } = useColumns(model, merges, kept, shown, room.columns, !!held);
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all]);
   const [stand, setStand] = useState<{ key: string; of: Id[][]; quiet: number } | null>(null);
-  const places = stand?.key === key ? stand : { ...placesOf(whole, room.columns, () => 1, UNDER), key };
+  const places = stand?.key === key ? stand : { ...placesOf(whole, room.columns, () => 1), key };
   useLayoutEffect(() => {
     if (!size || stand?.key === key) return;
     const tall = (id: Id) => page.current!.querySelector<HTMLElement>(`.pj-col[data-col="${CSS.escape(id)}"]`)?.offsetHeight ?? 0;
-    setStand({ key, ...placesOf(whole, room.columns, tall, UNDER) });
+    setStand({ key, ...placesOf(whole, room.columns, tall) });
   }, [key, size]); // eslint-disable-line react-hooks/exhaustive-deps
   // What he folds or moves with a key stands elsewhere then, and the keyboard stays with it.
   const follow = useRef<Id | null>(null);
@@ -130,6 +130,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
       open: (t) => latest.current.onOpen(t),
       keep: (what, id) => latest.current.onKeep(what, id),
       chat: (id) => latest.current.onNewChat(id),
+      seen: (q) => void latest.current.conn.send({ type: 'close_need', chatId: q.chatId, needId: q.id }).catch(() => {}),
       menu: (id, x, y) => setMenu({ id, x, y }),
       map(id) {
         left = { id, y: page.current?.scrollTop ?? 0 };
@@ -184,12 +185,12 @@ export function ProjectsPage(props: ProjectsPageProps) {
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
         {(note || through.length > 0) && (
-          <header className="pj-top" style={{ maxWidth: size ? size - covered - 2 * EDGE : undefined }}>
+          <header className="pj-top" style={{ maxWidth: size ? size - covered : undefined }}>
             {note && <p>{note}</p>}
             {through.map(({ c, first, more }) => (
               <p key={c.id}>
-                <button type="button" className="c-link pj-through" data-is={first.w.is === 'failed' ? 'failed' : 'asks'} onClick={() => act.open(thingOf(first))}>
-                  {c.name}, hidden: {first.p.name} {first.w.is === 'failed' ? 'failed' : `asks: ${first.w.question}`}
+                <button type="button" className="c-link pj-through" data-is={first.w?.is === 'failed' ? 'failed' : 'asks'} onClick={() => act.open(thingOf(first))}>
+                  {c.name}, hidden: {first.p.name} {first.w?.is === 'failed' ? 'failed' : `asks: ${first.w ? first.w.question : first.q.text}`}
                 </button>
                 {more > 0 && <span>and {more} more there</span>}
               </p>
@@ -197,7 +198,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
           </header>
         )}
         {size > 0 && (
-          <div className="pj-places" data-under={room.under || undefined} style={{ gap: room.under ? UNDER : room.gap }}>
+          <div className="pj-places" data-under={room.under || undefined} style={{ '--gap': `${room.gap}px` } as CSSProperties}>
             {places.of.map((ids, i) => (
               <div key={i} className="pj-place" style={{ width: i === 2 ? room.last : room.first }}>
                 {ids.map((id) => {
@@ -232,7 +233,9 @@ export function ProjectsPage(props: ProjectsPageProps) {
   );
 }
 
-const thingOf = ({ w }: Lane): Thing => (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id });
+const thingOf = ({ w, q }: Lane): Thing => (!w ? { kind: 'chat', id: q.chatId } : w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id });
+const keyOf = ({ w, q }: Lane): string => (w ? w.key : `ended:${q.chatId}:${q.id}`);
+const stands = (l: Lane): boolean => !!l.w || !!l.q.row; // its piece stands there and in no list below
 const lit = (opened: Thing | null, t: Thing) => sameThing(opened, t);
 
 function Acts({ c, folded, act }: { c: Column; folded?: boolean; act: Doing }) {
@@ -266,24 +269,24 @@ const knownOf = (c: Column, now: number): ProjectDay => ({ projectId: c.id, from
 
 const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts, act }: { c: Column; now: number; opened: Thing | null; axis: Axis | null; day: ProjectDay | null; held: boolean; offline: boolean; acts: OverActs; act: Doing }) {
   const [over, setOver] = useState<string | null>(null); // the piece that he points at, in the strip or in the rows
-  const { now: ended, head, yesterday, before } = useMemo(() => daysOf(c.rests, now), [c.rests, now]);
+  const { now: ended, head, yesterday, before } = useMemo(() => daysOf(c.rests, now, askedOf(c)), [c, now]);
   const model = acts.model;
   const workers = useMemo(() => workersOf(c), [c]);
   const named = (id: Id) => model.named(id)?.name;
   // Another one only when a piece came or stands otherwise, as the rows move then anyway: never because the engine answered.
   const room = useMemo(() => (axis ? roomOf(day, knownOf(c, now), workers, axis, named) : 0), [workers.map((w) => `${w.key} ${w.is}`).sort().join(), !axis]); // eslint-disable-line react-hooks/exhaustive-deps
   const bars = useMemo(() => (day && axis ? barsOf(day, workers, axis, named, room) : []), [workers, day, axis, room]); // eslint-disable-line react-hooks/exhaustive-deps
-  const things = new Map<string, Thing>([...c.started.slice(0, 1).map((r) => [STARTED, r.thing] as const), ...c.jobs.map((j) => [j.key, opensJob(model, j)] as const), ...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
+  const things = new Map<string, Thing>([...c.started.slice(0, 1).map((r) => [STARTED, r.thing] as const), ...c.jobs.map((j) => [j.key, opensJob(model, j)] as const), ...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.filter(stands).toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
   const [jobsOpen, setJobsOpen] = useSession<Record<string, boolean>>('jobs:lanes', {}); // the lanes whose jobs he opened below them, here and on Home
   // The jobs of its agents, directly below it.
-  const jobs = (of: string, all: JobNow[] | undefined, shut = false) => all && <JobRows key={`jobs ${of}`} of={of} jobs={all} shut={shut} now={now} lit={opened?.kind === 'job' ? opened.key : null} over={over} onOpen={(j) => act.open(opensJob(acts.model, j))} />;
+  const jobs = (of: string, all: JobNow[] | undefined, shut = false, vendor: Piece['lit'] = null) => all && <JobRows key={`jobs ${of}`} of={of} jobs={all} vendor={vendor} shut={shut} now={now} lit={opened?.kind === 'job' ? opened.key : null} over={over} onOpen={(j) => act.open(opensJob(acts.model, j))} />;
   const row = (r: Row) => [<Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />, jobs(r.key, r.jobs, true)];
   const list = (name: string, all: readonly Piece[]) =>
     all.length > 0 && (
       <>
         <h2>{name}</h2>
         <ul>
-          {all.map((p) => [<Goes key={p.key} p={p} now={now} over={over === p.key} opened={opened} act={act} />, jobs(p.key, p.jobs, p.is !== 'works' && !p.jobs?.some(goesOn))])}
+          {all.map((p) => [<Goes key={p.key} p={p} model={model} now={now} over={over === p.key} opened={opened} act={act} />, jobs(p.key, p.jobs, p.is !== 'works' && !p.jobs?.some(goesOn), p.lit)])}
         </ul>
       </>
     );
@@ -319,9 +322,10 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
         <ul className="pj-lanes">
           {c.lanes.map((l, i) => {
             const { key, jobs: its } = l.p;
-            const first = c.lanes.findIndex((x) => x.p.key === key) === i;
+            const first = c.lanes.findIndex((x) => x.p.key === key && stands(x)) === i;
             const fold = first && its && <JobsFold jobs={its} open={!!jobsOpen[key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [key]: on }))} />;
-            return [<LaneRow key={l.w.key} l={l} now={now} lit={over === key || lit(opened, thingOf(l))} jobs={fold} acts={acts} act={act} />, first && jobsOpen[key] && jobs(key, its)];
+            const at = { now, lit: over === key || lit(opened, thingOf(l)), jobs: fold, act };
+            return [l.w ? <LaneRow key={keyOf(l)} l={l} {...at} acts={acts} /> : <OpenRow key={keyOf(l)} p={l.p} q={l.q} {...at} />, first && jobsOpen[key] && jobs(key, its, false, l.p.lit)];
           })}
         </ul>
       )}
@@ -354,18 +358,11 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
 function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ways = useContext(WaysTo);
   if (offline) return <p className="pj-goes">Not known</p>;
-  const { parts, ended, done, ready, jobs } = goesOf(c, now);
+  const { parts, done, ready, jobs } = goesOf(c, now);
   const see = () => (ways && switchesOn(ways.model, c.id) ? ways.open(c.id) : act.open(ready!.rows[0]!.link!.thing));
   return (
     <p className="pj-goes">
       {parts.map((p) => (p.is === 'quiet' ? <span key={p.says}>{p.says}</span> : <b key={p.says} data-is={p.is}>{p.says}</b>))}
-      {ended && (
-        <span>
-          <button type="button" className="c-link" onClick={() => act.open({ kind: 'chat', id: ended.chatId })}>
-            {ended.says}
-          </button>
-        </span>
-      )}
       {done && (
         <span>
           {done}
@@ -381,12 +378,12 @@ function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: 
         </span>
       )}
       {jobs && <span>{jobs}</span>}
-      {!parts.length && !ended && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
+      {!parts.length && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
     </p>
   );
 }
 
-function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: boolean; opened: Thing | null; act: Doing }) {
+function Goes({ p, model, now, over, opened, act }: { p: Piece; model: Model; now: number; over: boolean; opened: Thing | null; act: Doing }) {
   const works = p.is === 'works';
   const { agents: failed } = p.far;
   const agents = failed && (
@@ -407,6 +404,7 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
       item={p.key}
       is={works ? 'works' : 'open'}
       still={!works}
+      vendor={p.lit}
       name={p.name}
       state={p.saysAt && dayOf(p.saysAt, now, clock)}
       at={p.saysAt}
@@ -418,6 +416,16 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
     />
   );
 }
+
+// The verdict on its task, and what he may not have heard beside it.
+const Verdict = ({ link, act }: { link: NonNullable<Row['link']>; act: Doing }) => (
+  <>
+    <button type="button" className="c-link" data-is={link.failed ? 'failed' : undefined} onClick={() => act.open(link.thing)}>
+      {link.says}
+    </button>
+    {link.beside && ` · ${link.beside}`}
+  </>
+);
 
 function Ended({ r, now, over, opened, act }: { r: Row; now: number; over: boolean; opened: Thing | null; act: Doing }) {
   return (
@@ -431,16 +439,7 @@ function Ended({ r, now, over, opened, act }: { r: Row; now: number; over: boole
       most={1}
       title={(r.link ? [r.link.says, r.link.beside].filter(Boolean).join(' · ') : r.text) || undefined}
       text={
-        r.link ? (
-          <>
-            <button type="button" className="c-link" data-is={r.link.failed ? 'failed' : undefined} onClick={() => act.open(r.link!.thing)}>
-              {r.link.says}
-            </button>
-            {r.link.beside && ` · ${r.link.beside}`}
-          </>
-        ) : (
-          r.text
-        )
+        r.link ? <Verdict link={r.link} act={act} /> : r.text
       }
       lit={over || lit(opened, r.thing)}
       onOpen={() => act.open(r.thing)}
@@ -469,10 +468,11 @@ function Older({ of, name, says, rows, row }: { of: Id; name: string; says?: str
 
 /* ---------- who needs him ---------- */
 
+type Asks = Extract<Lane, { w: Waiting }>;
 const upper = (s: string) => s.replace(/^./, (x) => x.toUpperCase());
 
 // A command is never whole here, so there is no Allow: he reads all of it at the side.
-function LaneRow({ l, now, lit, jobs, acts, act }: { l: Lane; now: number; lit: boolean; jobs: ReactNode; acts: OverActs; act: Doing }) {
+function LaneRow({ l, now, lit, jobs, acts, act }: { l: Asks; now: number; lit: boolean; jobs: ReactNode; acts: OverActs; act: Doing }) {
   const { p, w } = l;
   const open = () => act.open(thingOf(l));
   const failed = w.is === 'failed';
@@ -537,7 +537,7 @@ function LaneRow({ l, now, lit, jobs, acts, act }: { l: Lane; now: number; lit: 
 const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
 
 // A question is whole here, up to three lines, and a press on a short answer is the answer. A longer one is answered at the side.
-function AskRow({ l: { w }, base, jobs, acts, act }: { l: Lane; base: Omit<Parameters<typeof WorkRow>[0], 'text'>; jobs: ReactNode; acts: OverActs; act: Doing }) {
+function AskRow({ l: { w }, base, jobs, acts, act }: { l: Asks; base: Omit<Parameters<typeof WorkRow>[0], 'text'>; jobs: ReactNode; acts: OverActs; act: Doing }) {
   const c = acts.model.chat(w.card!.id);
   const over = c && overOf(acts, c);
   const [question, unread] = useCut<HTMLSpanElement>(w.question);
@@ -574,13 +574,33 @@ function AskRow({ l: { w }, base, jobs, acts, act }: { l: Lane; base: Omit<Param
   );
 }
 
+// Its turn ended with a question: he writes to it, or puts the question away, as on Home. It has the sign and the frame of those that ask.
+function OpenRow({ p, q, now, lit, jobs, act }: { p: Piece; q: Open; now: number; lit: boolean; jobs: ReactNode; act: Doing }) {
+  const open = () => act.open({ kind: 'chat', id: q.chatId });
+  const age = now - Date.parse(q.at);
+  const link = q.row?.link;
+  return (
+    <WorkRow item={p.key} is="asks" says="Ended with a question" name={p.name} state={['Asks you', age >= 60_000 && lasted(age)].filter(Boolean).join(', ')} at={q.at} text={`${q.who ? `${q.who} ended` : 'Ended'} with a question: ${q.text}`} title={q.text} most={3} far={link && <Verdict link={link} act={act} />} lane lit={lit} onOpen={open}>
+      <div className="pj-answers">
+        <RequestButton requestKey={`${q.chatId}:${q.id}:open`} onPress={open}>
+          Write an answer
+        </RequestButton>
+        <RequestButton requestKey={`${q.chatId}:${q.id}:seen`} title="Answered, or not needed any more" onPress={() => act.seen(q)}>
+          Seen
+        </RequestButton>
+      </div>
+      {jobs}
+    </WorkRow>
+  );
+}
+
 /* ---------- the quiet ones ---------- */
 
 // One line for each. Does something begin there while he looks, the line says so in the place of its last piece: it gets its area when he
 // comes again.
 function Quiet({ all, hidden, opened, held, now, offline, act, onNew }: { all: readonly Column[]; hidden: readonly Column[]; opened: Thing | null; held: Id | null; now: number; offline: boolean; act: Doing; onNew(): void }) {
   return (
-    <section className="pj-quiet" aria-label="Quiet projects">
+    <section className="pj-quiet" data-none={!all.length || undefined} aria-label="Quiet projects">
       {all.length > 0 && <h1>Quiet</h1>}
       <ul>
         {all.map((c) => {

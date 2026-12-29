@@ -6,7 +6,7 @@ import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } fr
 import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
-import { ChatList, OnlyThose, onlyThose } from './calm/list/ChatList';
+import { ChatList, OnlyThose, accountOfNew, onlyThose } from './calm/list/ChatList';
 import { Home, type HomeAct } from './components/Home';
 import { Mended } from './components/Mended';
 import { Bare, TopBar, tabsOf, type ListIs, type Page } from './components/TopBar';
@@ -19,6 +19,7 @@ import { Palette } from './components/Palette';
 import { RecordDialog } from './components/Record';
 import { SearchChats } from './components/SearchChats';
 import { SidePanel, type Panel } from './components/SidePanel';
+import { Splitter } from './components/Splitter';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
@@ -85,7 +86,7 @@ import { switchOf } from './switches/parts';
 import { switchesOn } from './switches/on';
 import { WaysTo, readyIn, type Ways } from './switches/ways';
 import { tabOf, type Tab } from './state/tab';
-import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, logLimits, logUsual, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
+import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, listLimits, listWidthOf, logLimits, logUsual, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
 import { RequestButton } from './components/AllowButton';
 import { Actions, Button, Empty, MessageBar, bringDialogsBack, putDialogsAway } from './components/parts';
@@ -204,8 +205,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
+  const strip = NEXT && page === 'map' && !!view && view !== 'all'; // only on the map of a project the list leaves its signs when it is folded
   const beside = NEXT && isBeside(width, treeOpen); // the page begins at the right of the list
-  const room = pageWidth(width, beside);
+  const [listSize, setListSize] = usePanelSize('list');
+  const listWidth = listWidthOf(listSize, width);
+  const room = NEXT ? pageWidth(width, treeOpen, strip, listWidth) : width;
   const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), room, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)), width);
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
@@ -511,11 +515,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   const since = useLookedAt(model?.now ?? Date.now(), lookedAt, small); // here, not in Home: the user looks at the map too
   const counts = model && countOf(model);
-  const needing: Extract<Thing, { kind: 'chat' | 'task' }>[] = counts ? [...counts.waits.map(({ id }) => ({ kind: 'chat' as const, id })), ...counts.tasks.map(({ id }) => ({ kind: 'task' as const, id }))] : [];
-  const needs = demo ? '' : model && !offline ? needing.map((x) => x.id).join(' ') : null; // null: not known, so the Dock keeps its badge
+  const needing: Extract<Thing, { kind: 'chat' | 'task' }>[] = counts ? [...counts.waits.map(({ id }) => ({ kind: 'chat' as const, id })), ...counts.tasks.map(({ id }) => ({ kind: 'task' as const, id })), ...counts.ended.map(({ id }) => ({ kind: 'chat' as const, id }))] : [];
+  // Who only ended with a question counts in the badge, but the Dock does not jump for him.
+  const asked = demo || !counts ? 0 : counts.ended.length;
+  const needs = demo ? '' : model && !offline ? needing.slice(0, needing.length - asked).map((x) => x.id).join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
-    if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
-  }, [bridge, needs]);
+    if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : [], asked);
+  }, [bridge, needs, asked]);
 
   // All projects, until the user chooses one, and again when that one is gone.
   useEffect(() => {
@@ -893,7 +899,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // run a chat it goes to what helps: the first steps on Home, or the accounts.
   const openNew = (known: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
     // On the account whose chats alone the list shows, or the new one would not be in it.
-    const fields = { ...(NEXT && only && listIs === 'shown' && { account: only }), ...known };
+    const account = NEXT ? accountOfNew(only, listIs, strip) : null;
+    const fields = { ...(account && { account }), ...known };
     const step = model ? beforeNewChat(model) : 'chat';
     if (step === 'install' || step === 'signin') {
       if (NEXT && isNew(model!)) go('home');
@@ -1113,6 +1120,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           e.preventDefault();
           if (settings?.at.place !== '') openSettings();
           return;
+        }
+        case 'fit': {
+          if (!NEXT || !mapShows) return;
+          e.preventDefault();
+          return nextMap.current?.fit(hit.way);
         }
         case 'zoom':
         case 'undo': {
@@ -1503,7 +1515,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logRoom = logLimits(bodyHeight);
   const logModel = logOnly ? onlyThose(model, logOnly.ids) : model;
   const logHeight = clampSize(logSize, NEXT ? logUsual(innerHeight) : LOG_HEIGHT, logRoom);
-  const sideRoom = sideLimits(width, treeOpen);
+  const sideRoom = NEXT ? sideLimits(room) : sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
   const onMap = NEXT && side.thing && projectOf(model, side.thing);
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
@@ -1818,6 +1830,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onList={() => setTreeOpen(!treeOpen)}
         list={treeOpen}
         listIs={listIs}
+        strip={strip}
         onImport={() => setDialog('existing')}
         onHistory={() => openHistory()}
         onPalette={() => setPaletteOpen(true)}
@@ -1828,10 +1841,17 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         side={sideIs}
         onSide={turnSide}
       />
-      <div className="body" ref={bodyRef} data-beside={beside || undefined}>
+      <div className="body" ref={bodyRef} data-beside={beside || undefined} data-over={(strip && treeOpen && !beside) || undefined}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
-          {NEXT && treeOpen && (
+          {NEXT && (treeOpen || strip) && (
             <ChatList
+              key={treeOpen ? 'list' : 'strip'}
+              folded={!treeOpen}
+              width={listWidth}
+              onUnfold={(byKeys) => {
+                setTreeOpen(true);
+                if (byKeys) setFinds((n) => n + 1); // the button that he pressed is gone: the keys go to the first field
+              }}
               model={model}
               view={shown}
               merges={merges}
@@ -1849,6 +1869,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               onHistory={(id) => (panel === 'history' && historyOf === id ? shutAll() : openHistory(id))}
             />
           )}
+          {NEXT && treeOpen && width > NO_TREE && <Splitter edge="right" at={listWidth - 3} label="Width of the list of chats" size={listWidth} limits={listLimits(width)} onSize={setListSize} />}
           {!NEXT && page === 'map' && treeOpen && <Tree
             model={model}
             view={shown}
@@ -1909,7 +1930,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   noAccount={noAccount}
                   opened={side.shown}
                   covered={side.covers}
-                  side={side.width}
+                  side={side.most}
                   onOpen={openThing}
                   onMap={goMap}
                   onAll={() => go('all')}
@@ -1940,7 +1961,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onKeep={keepProject}
                   opened={side.shown}
                   covered={side.covers}
-                  side={side.width}
+                  side={side.most}
                   onOpen={openThing}
                   onMap={(id) => {
                     go(id);

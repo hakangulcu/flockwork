@@ -12,14 +12,13 @@ import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
 import { askedAt, waitsSince } from '../../../waitsSince';
-import type { Verdict } from '../../../../shared/verdict';
-import { FAILED, SILENT, canceledThere, chatSays, commandFailed, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
+import { FAILED, SILENT, canceledThere, chatSays, commandFailed, endedAsking, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { gaps } from './camera';
-import { PIECE, telling } from './pieces';
+import { telling } from './pieces';
 import { clean, wrap } from './text';
 
 export interface Input {
@@ -30,7 +29,7 @@ export interface Input {
   keeps?: ReadonlySet<Id>; // chats that never become older ones
   guests?: ReadonlySet<Id>; // chats that stand here for a while, also older ones (Model.guests)
   arranged?: Arranged; // where he put them, and his groups
-  verdicts?: ReadonlyMap<Id, Verdict>; // on the tasks that rest
+  signs?: ReadonlyMap<Id, 'open' | 'failed'>; // the tasks that are not over although their chats finished (Model.signs)
   saw?: ReadonlySet<Id>; // what failed and he has seen (Model.saw)
 }
 
@@ -123,6 +122,8 @@ export const broke = (m: Model, c: Chat): boolean => c.now.state === 'crashed' &
 const badOnes = (m: Model, c: Chat): number => (c.asked ? c.asked.filter((q) => q.is === 'failed' && !m.saw.has(q.id)).length : Number(broke(m, c)));
 // The chats that the head counts as failed: with one that answered a short question, their one card.
 export const brokenOnes = (m: Model): Chat[] => m.chats.filter((c) => badOnes(m, c) > 0);
+// Those whose last turn ended with a question to him that is still open (counts.ts, questionOf), the newest first.
+export const endedOnes = (m: Model): Chat[] => (m.offline ? [] : m.chats.filter((c) => endedAsking(c.now as Protocol)).sort((a, b) => b.last - a.last));
 const resting = (c: Chat): boolean => c.now.state === 'idle' || c.now.state === 'finished_unread';
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.
@@ -203,8 +204,11 @@ export function sameHere(was: Input, now: Input): boolean {
 
 /* ---------- him, and who is there ---------- */
 
+// Its last turn ended with a question to him that is still open.
+const asksAtEnd = (c: MapChat | undefined): boolean => !!c && !!endedAsking(c as Protocol);
+
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, verdicts, saw }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, signs, saw }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -216,7 +220,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const known = new Map(app.chats.map((c) => [c.id, c]));
   const tasks = new Map(app.tasks.map((t) => [t.id, t]));
   m.tasks = tasks;
-  m.verdicts = verdicts ?? new Map();
+  m.signs = signs ?? new Map();
   m.saw = saw ?? new Set();
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
@@ -225,7 +229,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
   const jobs = (whole.projects ?? []).flatMap((p) => p.jobs ?? []);
   const goOn = new Set(jobs.flatMap((j) => (j.state === 'working' || j.state === 'asks' ? [j.leadId] : []))); // an agent of another chat can work on it
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => goOn.has(c.id)) && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id) || guests?.has(c.id)) && !w.asks.length && !w.chats.some((c) => (m.byId.has(c.id) && !m.guests.has(c.id)) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => goOn.has(c.id)) && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id) || guests?.has(c.id)) && !w.asks.length && !w.chats.some((c) => (m.byId.has(c.id) && !m.guests.has(c.id)) || m.left.has(c.id) || known.get(c.id)?.unread || known.get(c.id)?.asksTrust || asksAtEnd(known.get(c.id))));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
   const rested = (w: Work) => now - Date.parse(w.lastAt);
@@ -459,7 +463,7 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(PIECE) || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
+const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
@@ -467,7 +471,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, timed: false, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -808,7 +812,7 @@ export const questionState = (m: Model, q: Question): string => (q.is === 'works
 export interface Top {
   title: string;
   asks: { id: Id; text: string } | null;
-  ended: { id: Id; text: string } | null; // chats that ended with a question to him: the newest, and the words of Home. Not yellow
+  ended: { id: Id; text: string } | null; // chats that ended with a question to him: the newest, and the words of Home. Yellow as who asks: it needs him
   limits: string; // '' or what is used up
   failed: number;
   hush: { id: Id; text: string } | null; // chats without a sign

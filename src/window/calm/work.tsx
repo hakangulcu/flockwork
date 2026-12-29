@@ -1,10 +1,13 @@
 // One row for each piece of work: its name first, below it what goes on or what came of it, at its right one state. Home draws its
-// lists with it. The whole row is one press; what stands in it as a link lies above that. No state.
+// lists with it. The whole row is one press; what stands in it as a link lies above that.
+// No state.
 import type { ReactNode } from 'react';
+import type { Vendor } from './parts';
 import './values.css';
 import './work.css';
 
-// asks: waits for him. open: a result with something he may not have heard, and what only stands still. unknown: not connected.
+// Needs him: asks (it stands still for him), failed, ended (with a question that is still open). At work: works. Idle: done, open (a
+// result with something he may not have heard; also what only stands still) and stopped (also a new one). unknown: not connected.
 export type WorkIs = 'asks' | 'failed' | 'works' | 'done' | 'open' | 'ended' | 'stopped' | 'unknown';
 const SAYS: Record<WorkIs, string> = { asks: 'Asks you', failed: 'Failed', works: 'At work', done: 'Finished', open: 'Something is open', ended: 'Ended with a question', stopped: 'Stopped', unknown: 'Not known' };
 const LINES: Record<Exclude<WorkIs, 'ended' | 'works'>, string> = {
@@ -16,10 +19,11 @@ const LINES: Record<Exclude<WorkIs, 'ended' | 'works'>, string> = {
   unknown: 'M10.6 6.6a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z',
 };
 
-// Never a colour alone.
-export const WorkSign = ({ is, says = SAYS[is] }: { is: WorkIs; says?: string }) =>
+// Never a colour alone. With a vendor (pieceAtWork in counts.ts) who works is lit: a dot in the colour of that model, white for null, a local
+// one, in a ring that breathes. So are the rows of Home, All projects and the list. Everywhere else it is a plain white dot.
+export const WorkSign = ({ is, says = SAYS[is], vendor }: { is: WorkIs; says?: string; vendor?: Vendor }) =>
   is === 'ended' || is === 'works' ? (
-    <i className="cw-sign" data-is={is} role="img" aria-label={says}>
+    <i className="cw-sign" data-is={is} data-by={is === 'works' && vendor !== undefined ? (vendor ?? 'local') : undefined} role="img" aria-label={says}>
       {is === 'ended' && '?'}
     </i>
   ) : (
@@ -32,6 +36,7 @@ export interface WorkRowProps {
   item: string; // its key on the page
   is: WorkIs;
   says?: string; // what its sign stands for, where that has another word here
+  vendor?: Vendor; // whose colour its sign has while it is at work
   name: string; // the task, else the chat. Never cut
   project?: string;
   onProject?(): void;
@@ -44,7 +49,7 @@ export interface WorkRowProps {
   lane?: boolean; // he has to act: a frame of its own
   over?: boolean; // of a lane: nothing waits there any more
   dim?: boolean; // he opened it: only its sign and its name get paler
-  still?: boolean; // its sign is quiet: nobody asks and nothing came of it
+  still?: boolean; // silent or used up: nobody knows that it works
   before?: boolean; // from before: its name is not strong
   lit?: boolean; // it is open at the side
   height?: number; // it is never lower than this
@@ -53,11 +58,11 @@ export interface WorkRowProps {
   children?: ReactNode; // between the text and the third line
 }
 
-export function WorkRow({ item, is, says: sign, name, project, onProject, state, at, text, most = 2, far, job, lane, over, dim, still, before, lit, height, title, onOpen, children }: WorkRowProps) {
+export function WorkRow({ item, is, says: sign, vendor, name, project, onProject, state, at, text, most = 2, far, job, lane, over, dim, still, before, lit, height, title, onOpen, children }: WorkRowProps) {
   const says = state && (at ? <time className="cw-state" dateTime={at}>{state}</time> : <span className="cw-state">{state}</span>);
   return (
     <li className="cw-row" data-item={item} data-is={is} data-job={job || undefined} data-lane={lane || undefined} data-over={over || undefined} data-dim={dim || undefined} data-still={still || undefined} data-before={before || undefined} data-lit={lit || undefined} style={height ? { minHeight: height } : undefined}>
-      <WorkSign is={is} says={sign} />
+      <WorkSign is={is} says={sign} vendor={vendor ?? null} />
       <div className="cw-in">
         <div className="cw-top">
           <button type="button" className="cw-name" title={title} onClick={onOpen}>

@@ -5,6 +5,7 @@ import { anew, byHand, forHim } from '../wings/camera';
 import { edgeOf, isCut, low, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
+import { hasName } from '../wings/steps';
 import { askers } from '../wings/world';
 import { lift } from './places';
 
@@ -14,9 +15,10 @@ const TOOLS = 68; // px at the lower edge: the map fades out above its tools
 const FASTEST = 900; // px a second, at the edge itself and outside it
 
 // He moves a card and not the map: while he holds it he sees all that goes on beyond the edges, and after it the map ends there as before.
-// Where the letters on the cards can not be read it is always the map that he moves.
+// So far away that no card has its name it is always the map that he moves.
 export function grab(m: Model, id: string): void {
-  const held = m.near < 0.5 ? null : lift(m, id);
+  const c = m.byId.get(id);
+  const held = c?.is === 'chat' && !hasName(m, c.h!) ? null : lift(m, id);
   if (!held) return;
   const rest = rests(m);
   byHand(m);

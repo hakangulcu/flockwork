@@ -5,7 +5,7 @@ import { fold } from '../shared/text';
 import type { Verdict } from '../shared/verdict';
 import { called, pairOf } from './both/words';
 import type { Section } from './components/Settings';
-import { countOf, isSilent, leftOut, needsHim, waitsForHim } from './counts';
+import { countOf, isSilent, leftOut, needsHim, needsUser, waitsForHim } from './counts';
 import { listWords, taskWords } from './listWords';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
@@ -130,7 +130,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     const p = model.project(c.projectId);
     const t = model.task(c.taskId);
     const a = model.accountOf(c);
-    const needs = waitsForHim(model, c);
+    const needs = needsUser(model, c);
     // The groups of the map: one in a terminal of the user is no shared chat, no other chat can ask it.
     const at = model.standsIn(c);
     const where = [p?.name, model.task(at)?.name ?? (at === 'terminals' ? 'In your terminals' : 'Shared chats')].filter(Boolean).join(' / ');
@@ -138,7 +138,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       id: 'chat:' + c.id,
       kind: 'chat',
       label: c.name,
-      sub: needs ? `${where} · ${model.infoOf(c).doing}` : where,
+      sub: needs ? `${where} · ${waitsForHim(model, c) ? model.infoOf(c).doing : 'Ended with a question'}` : where,
       keywords: `${c.name} ${p?.name ?? ''} ${t?.name ?? ''} ${a.name} ${needs ? 'needs you waiting' : ''}`,
       dot: NEXT ? listWords(model, c).sign : model.dot(c),
       account: a,

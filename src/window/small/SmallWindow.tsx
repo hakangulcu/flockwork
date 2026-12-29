@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Id } from '../../shared/protocol';
 import { Sign } from '../calm/parts';
+import { WorkSign, type WorkIs } from '../calm/work';
 import { NOBODY_WAITS } from '../counts';
 import { holdRows, mergeAsks, share } from '../home';
 import type { Model } from '../model';
@@ -158,10 +159,6 @@ const Page = memo(function Page({ now, note, onRow, onSeen, onWhole, onFoot }: P
               {needs === 1 ? 'needs you' : 'need you'}
             </h2>
           )
-        ) : now.ended && !offline && !now.reads ? (
-          <button className="sw-head" title="Open the chat in the whole window" onClick={(e) => onRow({ thing: { kind: 'chat', id: now.ended!.opens }, opens: [] }, byOf(e))}>
-            {now.ended.says}
-          </button>
         ) : (
           !offline && <p className="sw-head">{now.reads || NOBODY_WAITS}</p>
         )}
@@ -234,7 +231,7 @@ function Head({ h, open, onTurn }: { h: NonNullable<ReturnType<typeof headOf>>; 
   );
 }
 
-const TICKS: Partial<Record<Row['is'], string>> = { came: 'M2 8.7L6.4 13L14 3.6', failed: 'M3 3L13 13M13 3L3 13', stopped: 'M3 8H13', cut: 'M3 8H13' }; // as on Home
+const SIGN: Record<Row['is'], WorkIs> = { asks: 'asks', ended: 'ended', failed: 'failed', silent: 'open', works: 'works', came: 'done', stopped: 'stopped', cut: 'stopped', made: 'stopped', unknown: 'unknown' }; // as on Home
 
 const Line = memo(function Line({ r, group, single, offline, onRow, onSeen }: { r: Row; group: Group; single: boolean; offline: boolean; onRow(r: Row, by: By): void; onSeen(r: Row): void }) {
   const waits = group === 'waits';
@@ -250,7 +247,7 @@ const Line = memo(function Line({ r, group, single, offline, onRow, onSeen }: { 
   );
   return (
     <div className="sw-row" data-row={r.key} data-group={group} data-is={r.is} data-new={r.isNew || undefined} data-over={r.over}>
-      {waits ? <i className="sw-dot" /> : TICKS[r.is] ? <svg className="sw-tick" viewBox="0 0 16 16" aria-hidden="true"><path d={TICKS[r.is]} /></svg> : <span />}
+      <WorkSign is={r.is === 'works' && (offline || r.over) ? 'unknown' : SIGN[r.is]} />
       <Sign vendor={r.vendor} size={12} />
       <div className="sw-first">
         <button className="sw-open" title={r.title} aria-label={r.label} onClick={(e) => onRow(r, byOf(e))}>

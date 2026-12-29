@@ -13,7 +13,7 @@ import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
 import { growth, growWithWindow, wideNow, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
-import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, pageWidth, sideLimits, sideWidthOf } from './sizes';
+import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, listWidthOf, logLimits, pageWidth, sideLimits, sideWidthOf } from './sizes';
 import { tabOf } from './tab';
 import { inOrder, moved, projectForNew } from './tabs';
 
@@ -38,9 +38,18 @@ describe('panel sizes', () => {
     expect(clampSize(10, 0, sideLimits(1440))).toBe(350);
   });
 
-  it('the page begins beside the open list where the side fits there too, and below that the list lies over it', () => {
-    expect([1299, 1300].map((w) => [pageWidth(w, false), pageWidth(w, true)])).toEqual([[1299, 1299], [1300, 1020]]);
-    expect(sideRoom(pageWidth(1300, true))).toEqual({ min: 700, max: 700 });
+  it('the page begins beside the open list where the side fits there too; below that the list lies over it, and it begins beside the strip, or at the edge where there is none', () => {
+    expect([860, 861, 1299, 1300].map((w) => [pageWidth(w, false, true), pageWidth(w, true, true)])).toEqual([[860, 860], [813, 813], [1251, 1251], [1252, 1020]]);
+    expect([861, 1299, 1300].map((w) => [pageWidth(w, false, false), pageWidth(w, true, false)])).toEqual([[861, 861], [1299, 1299], [1300, 1020]]);
+    // However wide he made the list, the side keeps its usual width beside it.
+    for (const w of [1300, 1380, 1440, 2102]) expect(sideRoom(pageWidth(w, true, true, listWidthOf(5000, w))).max, `beside the list in ${w}`).toBeGreaterThanOrEqual(700);
+  });
+
+  it('the side gets as narrow as he likes, but never too narrow for the 80 columns of a terminal, and in a small window stays as it was', () => {
+    const width = (page: number, terminal = 0) => clampSize(300, 700, sideRoom(page, terminal));
+    expect([width(1200), width(1200, 676), width(1200, 860)]).toEqual([480, 676, 860]);
+    expect(width(900, 860)).toBe(700); // large letters in a small window: some of the page is still in sight
+    expect([1000, 812, 600].map((page) => clampSize(null, 700, sideRoom(page)))).toEqual([700, 700, 600]);
   });
 
   it('the side panel takes a third of the window until the user drags it, never less than 350 px nor more than 640', () => {
@@ -154,6 +163,9 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('n'), false)).toEqual({ kind: 'new_chat' });
     expect(matchShortcut(key(','), false)).toEqual({ kind: 'settings' });
     expect(matchShortcut(key('0'), false)).toEqual({ kind: 'zoom', dir: 'fit' });
+    // With Shift or Option the key writes another sign, on each keyboard another one.
+    expect(matchShortcut(key('=', { shiftKey: true, code: 'Digit0' }), false)).toEqual({ kind: 'fit', way: 'width' });
+    expect(matchShortcut(key('º', { altKey: true, code: 'Digit0' }), false)).toEqual({ kind: 'fit', way: 'open' });
     expect(matchShortcut(key('='), false)).toEqual({ kind: 'zoom', dir: 'in' });
     expect(matchShortcut(key('+', { shiftKey: true }), false)).toEqual({ kind: 'zoom', dir: 'in' });
     expect(matchShortcut(key('-'), false)).toEqual({ kind: 'zoom', dir: 'out' });

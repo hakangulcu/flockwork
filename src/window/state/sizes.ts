@@ -14,8 +14,11 @@ const SIDE_USUAL = 640; // the most that it takes until the user drags it wider
 export const NARROW = 999; // up to this window width the side panel floats over the map (as in styles.css)
 export const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
 const TREE = 256; // of the earlier look
-const LIST = 280; // the list of chats beside the new pages (as in calm/list/list.css)
+const LIST = 280; // the list of chats at the left of the new pages, until the user drags its edge
+const LIST_LIMITS: Limits = { min: 220, max: 420 };
+export const STRIP = 48; // the same list folded to its signs (as in calm/list/list.css)
 export const SIDE = 700; // the side of the new pages: 80 columns of a terminal, or a good line of text
+export const SIDE_MIN = 480; // as narrow as the user can make it
 export const PAGE = 320; // beside it, so much of the page stays in sight
 const MAP_HEIGHT = 170; // the map always keeps at least this much
 const MAP_WIDTH = 320; // beside the side panel
@@ -49,9 +52,13 @@ export function heldByDrag(f: () => void): boolean {
 // The width beside the list: the map is put in order again when it changes, and not when a panel opens beside or over it.
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);
 
-// The new pages begin beside the open list where the side fits there as well. In a narrower window the list lies over them.
+// The new pages begin beside the open list where the side fits there as well. In a narrower window the list lies over them, and they
+// begin where they do while it is folded, so that nothing of them moves when it opens: beside its strip on the map of a project, else at
+// the edge (strip). A window up to NO_TREE has neither.
 export const isBeside = (windowWidth: number, list: boolean): boolean => list && windowWidth >= LIST + PAGE + SIDE;
-export const pageWidth = (windowWidth: number, list: boolean): number => windowWidth - (isBeside(windowWidth, list) ? LIST : 0);
+export const listLimits = (windowWidth: number): Limits => ({ ...LIST_LIMITS, max: isBeside(windowWidth, true) ? Math.min(LIST_LIMITS.max, windowWidth - PAGE - SIDE) : LIST_LIMITS.max });
+export const listWidthOf = (wanted: unknown, windowWidth: number): number => clampSize(wanted, LIST, listLimits(windowWidth));
+export const pageWidth = (windowWidth: number, list: boolean, strip: boolean, listWidth = LIST): number => windowWidth - (windowWidth <= NO_TREE ? 0 : isBeside(windowWidth, list) ? listWidth : strip ? STRIP : 0);
 
 // `wanted` can be anything a broken or old store holds.
 export function clampSize(wanted: unknown, fallback: number, { min, max }: Limits): number {
