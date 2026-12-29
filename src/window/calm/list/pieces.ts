@@ -7,7 +7,7 @@ import type { Verdict } from '../../../shared/verdict';
 import { FAILED, TOGETHER, chatSays, commandFailed, endedAsking, isNew, nameOf, presentAgents } from '../../../shared/says';
 import { holds } from '../../../shared/text';
 import { pairOf, pairThing } from '../../both/words';
-import { MODELS, isShort, isSilent, modelAtWork, needsUser, questionWords } from '../../counts';
+import { MODELS, isShort, isSilent, needsUser, pieceAtWork, questionWords } from '../../counts';
 import { openAt, verdictsOf, type Merges } from '../../home';
 import { besideOf, foundIn, signOf } from '../../home-new/brought';
 import { chatsAtWork, listWords as wordsOf, taskWords, type ListWords } from '../../listWords';
@@ -45,7 +45,7 @@ const ORDER = Object.keys(HEADS) as Head[];
 export interface Piece {
   key: string; // "t:…" of a task, else the id of the chat that leads it: also what is open is kept by it
   head: Head;
-  by: Provider | null; // whose colour its sign has while it is at work (modelAtWork)
+  by: Provider | null; // whose colour its sign has while it is at work (pieceAtWork)
   is: WorkIs;
   says?: string; // what its ring stands for, where that is no result with something open: silent, used up, waits
   name: string;
@@ -330,7 +330,7 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
     chats.filter((c) => !isShort(c)).length > 1 && chatsAtWork(model, chats, 'in this piece of work'),
     lead && placeOf(model, lead),
   ];
-  return { ...base, head: headOf(is, at.rank, w.still || w.sign === 'blocked'), by: is === 'works' ? modelAtWork(model, chats) : null, is, says: ring ?? (is === 'open' && verdict ? verdict.words : undefined), end, strong: at.rank < RANK.still || at.rank === RANK.new, still: w.still, title: () => tip().filter(Boolean).join('\n'), opens, kids, jobs: goes, rank: at.rank, last: at.last };
+  return { ...base, head: headOf(is, at.rank, w.still || w.sign === 'blocked'), by: is === 'works' ? pieceAtWork(model, chats) : null, is, says: ring ?? (is === 'open' && verdict ? verdict.words : undefined), end, strong: at.rank < RANK.still || at.rank === RANK.new, still: w.still, title: () => tip().filter(Boolean).join('\n'), opens, kids, jobs: goes, rank: at.rank, last: at.last };
 }
 
 /* ---------- the list ---------- */
