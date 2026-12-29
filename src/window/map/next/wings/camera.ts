@@ -194,7 +194,7 @@ export function fitted(m: Model, spare = 0): Look {
   }
   if (m.step.below || need > free(a)) {
     m.step.below = true;
-    return even(below(92));
+    return even(below(Math.max(92, m.top.bottom + 12))); // it can have more lines
   }
   if (need > 0) {
     m.step.right = need;

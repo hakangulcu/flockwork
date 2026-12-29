@@ -966,6 +966,19 @@ it('brings the card he pressed clear of the sentence at the top left', () => {
   }
 });
 
+it.each([['as the map opens', true], ['once it stands', false]])('no card lies under the head when that gets a third line %s', (_, opens) => {
+  // Three chats of his below each other, and one that the first leads: as wide and as high as the window.
+  const day = crew(14, { work: 2 });
+  const [a] = day.app.chats as [MapChat];
+  day.app.chats = [...day.app.chats, { ...a, id: 'k', name: 'Reader', parentId: 'a', agents: a.agents!.slice(0, 5).map((x) => ({ ...x, id: `${x.id}k` })) }];
+  const m = open(day, 2102, 971);
+  rest(m);
+  Object.assign(m, { top: { right: 440, bottom: 103 }, step: { right: 0, below: false }, recount: true }); // as the window measures it
+  if (opens) settle(m);
+  rest(m);
+  expect(m.chats.filter((c) => (c.x - half(m)) * m.k + m.tx < 440 && (c.y - c.h! / 2) * m.k + m.ty < 103).map((c) => c.id)).toEqual([]);
+});
+
 it('zooms from where the map is, also right after the side is shut', () => {
   const m = open(dayOf('led', NOW), 1440, 900);
   rest(m);
