@@ -3750,6 +3750,7 @@ export class Engine {
   // One that was started again goes back to what it was.
   private showStarted(chat: Chat, r: Runtime): void {
     if (chat.state === 'starting' && this.begun(r)) {
+      if (chat.words?.failed) chat.words = { ...chat.words, failed: undefined }; // it runs again: only a new failure counts
       chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : this.atLimit.stands(chat.id) ? 'account_limit' : chat.unread ? 'finished_unread' : 'idle';
       if (r.inTurn) chat.step = this.stepNow(chat, r);
     }
