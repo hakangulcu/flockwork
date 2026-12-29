@@ -56,7 +56,7 @@ function around(m: Model, all: readonly Chat[], at: 'now' | 'later'): Box {
 // The map opens, or he pressed "Tidy up": in the order of the map each goes to the column that is shorter, if one has no room for all.
 export function deal(m: Model, lay: () => void): void {
   const groups = groupsOf(m);
-  const one: Deal = { framed: groups.length > 1, second: new Set(), known: new Set(m.roots.map((c) => c.id)), tall: m.deal?.tall ?? 1, other: false, top: 0, kept: false, old: false };
+  const one: Deal = { framed: false, second: new Set(), known: new Set(m.roots.map((c) => c.id)), tall: m.deal?.tall ?? 1, other: false, top: 0, kept: false, old: false };
   [m.deal, m.second] = [one, 0];
   mark(m, groups);
   if (!one.framed || m.roots.length < 2) return;
@@ -92,7 +92,7 @@ export function dealAs(m: Model, to: Deal): void {
 export function dealt(m: Model): void {
   const [groups, was] = [groupsOf(m), m.deal];
   if (was) {
-    const framed = was.framed || groups.length > 1;
+    const framed = was.framed;
     const fresh = m.roots.filter((c) => !was.known.has(c.id));
     const gone = [...was.known].some((id) => !m.roots.some((c) => c.id === id));
     if (fresh.length || gone || framed !== was.framed) {
