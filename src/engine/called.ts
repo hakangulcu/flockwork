@@ -22,7 +22,7 @@ import type { Store } from './store.js';
 
 // Also a script or an alias that has the name in it (~/agy-gemini/ask.py, claude-work), but not a folder of the CLI:
 // ~/.claude, or ~/.claude/projects/-Users-me-shop--claude-worktrees.
-const RUNS_CLI = /(?<![.\w-])(agy|claude)\b(?!-\d)/;
+export const RUNS_CLI = /(?<![.\w-])(agy|claude)\b(?!-\d)/;
 const IDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 const RUNS_PROMPT = /\b(agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
 const CHECK_MS = 2_000;
@@ -46,7 +46,8 @@ export interface CalledDeps {
   saveChat(chat: Chat): void;
   started: StartedChats;
   // Shows it under the chat that called it. False: the switch for open chats is off. Null: it cannot be shown.
-  show(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false>;
+  // command: that it ran.
+  show(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean, command?: string): Promise<Chat | null | false>;
   found(): Chat[]; // that came from outside, on the map or not
   log(line: string): void;
 }
@@ -68,16 +69,14 @@ async function begun(file: string | null | undefined): Promise<number> {
 const PART = /(?:"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|[^|;&\n"'\\])+/g;
 const LOOKS = /^[\s({!]*(?:(?:do|then|else|if|while|until|time|env|nohup|sudo|command|\w+=\S*)\s+)*(?:\S*\/)?(?:ps|pgrep|pkill|kill|lsof|[ef]?grep|rg|find|ls|cat|head|tail|less|wc|stat|file|which|type|echo|printf|sed|awk|jq|sort|cut|diff)(?=\s|$)/;
 const INSIDE = /\$\(|[<>]\(|`|\s-exec(?:dir)?\s/;
-function running(command: string, deep = 0): string {
-  return (command.match(PART) ?? [])
-    .map((part) => {
-      if (deep > 20 || !LOOKS.test(part)) return part;
-      const inside = INSIDE.exec(part);
-      return inside ? running(part.slice(inside.index + inside[0].length), deep + 1) : '';
-    })
-    .filter(Boolean)
-    .join(' ; ');
+export function runsIn(command: string, deep = 0): string[] {
+  return (command.match(PART) ?? []).flatMap((part) => {
+    if (deep > 20 || !LOOKS.test(part)) return [part];
+    const inside = INSIDE.exec(part);
+    return inside ? runsIn(part.slice(inside.index + inside[0].length), deep + 1) : [];
+  });
 }
+const running = (command: string): string => runsIn(command).join(' ; ');
 // A command that names a session. doubt: it does not say that it runs it.
 interface Named {
   call: Call & { command?: string };
@@ -191,7 +190,7 @@ export class CalledChats {
   private async showBegun(
     chat: Chat,
     { command, text, at }: { command: string; text: string; at: number },
-    call: Call,
+    call: Call & { command?: string },
     when: (began: number) => boolean,
     others: (prompt: string, began: number) => boolean,
     listed = new Map<Id, Promise<ExistingChat[]>>(),
@@ -210,7 +209,7 @@ export class CalledChats {
     if (fits.length !== 1) return;
     const { e, account, prompt, began } = fits[0]!;
     if (others(prompt, began) || e.openElsewhere || !this.deps.canTalk(chat, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) return;
-    const shown = await this.deps.show(chat, account, e.sessionId, e, true);
+    const shown = await this.deps.show(chat, account, e.sessionId, e, true, call.command ?? command);
     if (shown) this.deps.started.called(chat, shown, call, true);
   }
 
@@ -336,7 +335,7 @@ export class CalledChats {
         if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(chat, sessionId)) continue;
         if (first) {
           const runs = calls.slice(calls.indexOf(first)).filter((c) => c.doubt || ran(c));
-          const shown = await this.deps.show(chat, owner.account, sessionId, e, runs.every((c) => c.doubt));
+          const shown = await this.deps.show(chat, owner.account, sessionId, e, runs.every((c) => c.doubt), first.call.command);
           if (shown) for (const { call, doubt } of runs) this.deps.started.called(chat, shown, call, doubt);
           if (shown !== false) continue;
         }

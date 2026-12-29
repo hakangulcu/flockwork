@@ -254,7 +254,7 @@ const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)
 // The last one that it wrote to that chat, within the hour.
 function letterOf(model: Model, from: Piece, to: Id, until: IsoTime): Letter | null {
   const m = model.app.messages.findLast((m) => m.from === from.id && m.to === to && m.at <= until && !['note', 'shell'].includes(m.kind) && !['dropped', 'failed'].includes(m.status));
-  return m && Date.parse(until) - Date.parse(m.at) < HOUR ? { name: from.name, vendor: from.vendor, text: wordsOf(m), at: m.at } : null;
+  return m && Date.parse(until) - Date.parse(m.at) < HOUR ? { name: from.name, vendor: from.vendor, text: wordsOf(m, model.app.messages), at: m.at } : null;
 }
 
 function atWorkIn(model: Model, project: Id): { waits: number; chats: number; agents: number } {

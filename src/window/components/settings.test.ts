@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppState, RuleSet, UnheardSetting } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
+import { settingLines } from '../palette';
 import { flipped, rebased } from '../ruleDraft';
 import { Settings, type SettingsAt } from './Settings';
 
@@ -47,6 +48,20 @@ it('every setting of the shared types has its line in Settings', () => {
   const all = settingsOfTheTypes();
   expect(all.length).toBeGreaterThan(20); // the types were found
   expect(all.filter((x) => !shown.has(x))).toEqual([]);
+});
+
+// More is shut here: a line behind it that was asked for shows all the same.
+it('Cmd+K knows every line of Settings that counts for the whole app, and each of its lines stands on the page where it leads', () => {
+  const app = demo();
+  app.unheard = { on: true, most: 20, today: 0, ways: [], fixed: null };
+  const model = new Model(app, {});
+  const lines = settingLines({ model, projects: model.projects });
+  const placeOf = (x: (typeof lines)[number]) => (typeof x.at === 'string' ? '' : x.at.place);
+  const gone = lines.filter((x) => !new RegExp(`data-(setting|card)="${x.line}"`).test(page(app, { place: placeOf(x), line: x.line })));
+  expect(gone).toEqual([]);
+  const known = new Set(lines.filter((x) => !placeOf(x)).map((x) => x.line));
+  expect([...page(app, { place: '' }).matchAll(/data-setting="(\w+)"/g)].map((m) => m[1]!).filter((x) => !known.has(x))).toEqual([]);
+  expect(lines.length).toBeGreaterThan(20);
 });
 
 it("the company's rules show as fixed, and a file that cannot be used says so", () => {
