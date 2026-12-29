@@ -10,7 +10,7 @@ import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, answersHere, around, besides, fitting, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
+import { answered, answersHere, around, besides, fitting, holds, homeNow, inOneLine, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece, type Waiting } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
 import { toldRows } from './ToldList';
@@ -211,6 +211,25 @@ describe('where each stands', () => {
 
   it('puts the first one in the middle and the next ones below and above it in turn', () => {
     expect(around(['a', 'b', 'c', 'd', 'e'])).toEqual(['e', 'c', 'a', 'b', 'd']);
+  });
+
+  it('a card that asks stands still while those above it get higher and lower: the free room goes first, then the page, and that comes back first', () => {
+    const [least, before] = [104, 137];
+    let at = { top: 109, up: 0 };
+    let above = before;
+    const stands = () => at.top + above - at.up; // in the window
+    const says = (height: number, scrolled = at.up) => {
+      at = holds(at, at.top - (height - above), least, scrolled);
+      above = height;
+      return at;
+    };
+    const place = stands();
+    expect([says(116), stands()]).toEqual([{ top: 130, up: 0 }, place]);
+    expect([says(200), stands()]).toEqual([{ top: 104, up: 58 }, place]);
+    expect([says(before), stands()]).toEqual([{ top: 109, up: 0 }, place]);
+    // He has scrolled up himself: the page has nothing to give back.
+    says(200);
+    expect(says(before, 0)).toEqual({ top: 167, up: 58 });
   });
 
   it('who waits takes the middle once the one there is done, never from one that works or is open', () => {
