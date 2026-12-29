@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 85;
+export const PROTOCOL_VERSION = 86;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -313,6 +313,23 @@ export interface Task {
   // One of the two tasks that go_both made of one question: each builds one of its answers. Until one of them is finished, merged or
   // gone, or the user keeps one (keep_one). Missing: it is a task like any other.
   pair?: TaskPair;
+  // How its checks stand, read from what its chats ran. Not kept on disk. Missing: not read since the app began, or since somebody worked on it.
+  checks?: TaskChecks;
+}
+
+export interface TaskChecks {
+  failed: number; // so many failed, and nothing settled them: one for each command and folder
+  kinds: TaskCheck[]; // one for each kind that ran
+  partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
+}
+// Of all folders of the task the one that proves the least speaks. failed: nothing settled it. some: only a part of it ran, in one folder at
+// least. unknown: it ran, and nothing proves how it went.
+export interface TaskCheck {
+  kind: CheckKind;
+  is: 'failed' | 'running' | 'unknown' | 'some' | 'passed';
+  at: IsoTime; // when that run began
+  files: number; // changed after it
+  mayChange?: true; // a command ran after it that may have changed files, or not all was read of what others did there
 }
 
 export interface TaskPair {
@@ -368,6 +385,10 @@ export interface PullNews {
   // What the user may want to hear of, only while the task's branch is at the commit that GitHub speaks of. of: what it is about.
   failed: { of: string; count: number; at: IsoTime } | null; // checks
   asks: { of: string; by: string[]; at: IsoTime } | null; // who asked for changes
+  now: boolean; // it speaks of the last commit that was pushed: else nothing of it counts for the task as it is
+  checks: { count: number; running: number; passed: number; unread: boolean }; // unread: GitHub did not show all checks or reviews
+  needsReview: boolean;
+  draft: boolean;
 }
 
 export interface PullLate {
@@ -726,7 +747,9 @@ export interface MergeState {
   behind: boolean; // the base went on since
   conflicts: string[]; // the files in conflict: still open when `unfinished`, else foreseen and nothing touched
   unfinished: boolean; // a merge of the base waits in the task worktree
-  blocker: (FinishBlocker & { ask: CoderJob | null }) | null; // for 'blocked'; ask: what the coder can do about it
+  // For 'blocked'. ask: what the coder can do about it. is: which one it is, where the window has words of its own for it. files: of
+  // 'uncommitted', how many.
+  blocker: (FinishBlocker & { ask: CoderJob | null; is?: 'uncommitted' | 'in the way' | 'busy'; files?: number }) | null;
   link: string | null; // GitHub's page to compare the pushed branch with its base
   running: 'merge' | 'push' | null; // the app is at it now
   waitsFor: MergeLook[]; // for 'waits': who is still at it, each with a Stop
@@ -1590,12 +1613,12 @@ export interface TrailStep {
   more?: true; // something under it is left out here: get_trail of { messageId, only } begins at this step
 }
 
-export type CheckKind = 'test' | 'types' | 'build';
+export type CheckKind = 'test' | 'types' | 'lint' | 'build';
 
 // What one wants to know first of finished work. Each `step` is the id of the step that shows it. "passed" and "settled" are
 // said only where that is certain; what the app does not know, it says. Of a very long list the newest 200 are here.
 export interface TrailSummary {
-  // The last run of each check in each folder of the work, failed ones first. No whole 'test' among them: the app saw none.
+  // The last run of each check in each folder of the work, failed ones first; after one that failed only a run whose end is known. No whole 'test' among them: the app saw none.
   checks: {
     kind: CheckKind;
     name: string; // what it was run for: "src/a.test.ts"; empty: everything
@@ -1605,7 +1628,7 @@ export interface TrailSummary {
     by: Id | 'user';
     at: IsoTime;
     end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
-    covered?: true; // it failed, and all tests of its folder passed later
+    covered?: true; // the same kind of check passed later for all of its folder, so this run says nothing any more
     after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
     step: string;
   }[];

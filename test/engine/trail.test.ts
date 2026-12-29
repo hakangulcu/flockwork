@@ -8,7 +8,8 @@ import { readTrail } from '../../src/engine/trail.js';
 import { WAITS_FOR_USER } from '../../src/shared/describe.js';
 import type { Chat, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TrailSummary, TranscriptItem } from '../../src/shared/protocol.js';
 import { callKind } from '../../src/shared/trail.js';
-import { startHarness } from './harness.js';
+import { checksNow } from '../../src/shared/verdict.js';
+import { gate, startHarness, type TurnContext } from './harness.js';
 
 let dir: string;
 let store: Store;
@@ -721,7 +722,7 @@ const LONG = '# deploy step\naws s3 sync dist x\n'.repeat(100);
 // "test in web passed, 2 files and 1 command after it"
 const checked = ({ checks }: TrailSummary) => checks.map(({ kind, name, folder, end: how, after: { files, commands } }) => `${kind}${name ? ` (${name})` : ''}${folder === null ? ' in ?' : folder ? ` in ${folder}` : ''} ${how}${files || commands ? `, ${files} files and ${commands} commands after it` : ''}`).sort();
 it.each<[string, TranscriptItem[], string[], string[]]>([
-  ['a timeout settles nothing', [...bash('npm test', FAILS, false), ...bash('npm test', '> vitest run\n\nCommand did not complete within its 300s timeout and was moved to the background (ID: b1).')], ['test unknown'], ['open npm test']],
+  ['a timeout settles nothing', [...bash('npm test', FAILS, false), ...bash('npm test', '> vitest run\n\nCommand did not complete within its 300s timeout and was moved to the background (ID: b1).')], ['test failed'], ['open npm test']],
   ['a command of agy that goes on after its turn has not ended', [call('d', 'run_command', { CommandLine: 'npm test', IsDaemon: true }), back('d', 'Command exited with code 0.\n\nCommand output:\n      Tests  9 passed (9)')], ['test unknown'], []],
   ['a file that Gemini wrote or edited counts as one of Claude does, and not where it was denied', [...bash('npm test'), call('g1', 'edit_file', { Path: '/r/a.ts', Target: 'a', Replacement: 'b' }), back('g1', 'no match', false), call('g2', 'edit_file', { Path: '/r/a.ts', Target: 'c', Replacement: 'b' }), back('g2'), call('g3', 'write_file', { Path: '/r/b.ts', Content: 'x', Overwrite: true }), back('g3'), call('g4', 'write_file', { Path: '/r/c.ts', Content: 'x' }), back('g4', 'Permission denied', false)], ['test passed, 2 files and 0 commands after it'], ['open /r/c.ts', 'maybe /r/a.ts']],
   ['the same command in another folder is another one', [...bash('cd web && npm test', FAILS, false), ...bash('cd api && npm test')], ['test in web failed', 'test in api passed'], ['open npm test']],
@@ -750,6 +751,30 @@ it.each<[string, TranscriptItem[], string[], string[]]>([
   const { summary } = await read({ taskId: 'T' });
   expect(checked(summary)).toEqual(checks.sort());
   expect(summary.problems.map((p) => `${p.settled ? 'settled' : p.maybe ? 'maybe' : 'open'} ${p.text}`)).toEqual(problems);
+});
+
+// How the checks of a task stand, and what of them the page lists as failed: "test failed, lint passed".
+const edit = (file: string): TranscriptItem[] => {
+  const id = `e${(now += 1)}`;
+  return [call(id, 'Edit', { file_path: file }), back(id, '', true, file)];
+};
+it.each<[string, TranscriptItem[], number, string]>([
+  ['one lint failure early, and tests that pass later', [...bash('npm run lint', 'a.ts: error', false), ...bash('npm test')], 1, 'test passed, lint failed'],
+  ['a wide run settles a narrow failure', [...bash('npx vitest run a.test.ts', FAILS, false), ...bash('npx vitest run')], 0, 'test passed'],
+  ['a narrow run settles no wide failure', [...bash('npx vitest run', FAILS, false), ...bash('npx vitest run a.test.ts'), ...bash('npx vitest run -t "one"')], 1, 'test failed'],
+  ['a later run whose result nobody can tell settles nothing', [...bash('npm test', FAILS, false), ...bash('npm test || true', '?')], 1, 'test failed'],
+  ['another folder settles nothing', [...bash('cd web && npm test', FAILS, false), ...bash('cd api && npm test')], 1, 'test failed'],
+  ['a check of an agent counts, and one there that passed settles it', [...agent('general-purpose', ...bash('npm test', FAILS, false)), ...bash('npm run build', 'error', false), ...bash('npm test')], 1, 'test passed, build failed'],
+  ['files that changed after the tests', [...bash('npm test'), ...edit('/r/a.ts'), ...edit('/r/b.ts')], 0, 'test passed +2'],
+  ['what changed counts from the last run of all, whatever it was called', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npx vitest run'), ...edit('/r/b.ts')], 0, 'test passed +1'],
+  ['one folder whole, and another only in part', [...bash('cd api && npm test'), ...bash('cd web && npx vitest run a.test.ts')], 0, 'test some'],
+  ['only a part', bash('npx vitest run a.test.ts'), 0, 'test some'],
+  ['no check at all', bash('ls'), 0, ''],
+])('knows how the checks of a task stand: %s', async (_name, items, failed, kinds) => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  lines('L', user('go'), ...items, says('x'), end);
+  const stands = checksNow((await read({ taskId: 'T' })).summary);
+  expect([stands.failed, stands.kinds.map((k) => `${k.kind} ${k.is}${k.files ? ` +${k.files}` : ''}`).join(', ')]).toEqual([failed, kinds]);
 });
 
 it('counts neither the checks nor the files of a chat that works elsewhere, but what others changed in the same folder', async () => {
@@ -996,6 +1021,51 @@ it('reads the trail of a real order through the engine, also once a chat of it w
       expect(told.steps.map((x) => [x.kind, x.text, x.state])).toEqual([['order', 'Tell them', 'done'], ['tell', 'Say it', 'done']]);
       expect(await h.cmd({ type: 'get_trail', of, rows: told.steps[0]!.rows })).toMatchObject({ answer: 'All know it' });
     }
+  } finally {
+    await h.close();
+  }
+});
+
+it('sends with a task how its checks stand: once its chats rest, not while they work, and again after a start', async () => {
+  const ran = (ok: boolean) => async (_p: string, ctx: TurnContext) => {
+    for (const item of bash('npm test', ok ? PASS : FAILS, ok)) ctx.emit({ type: 'item', item });
+    return 'done';
+  };
+  let h = await startHarness();
+  try {
+    const { taskId } = await h.setup({ Coder: 'Claude Work' }, { task: true });
+    const task = () => h.engine.snapshot().tasks.find((t) => t.id === taskId)!;
+    const told = () => h.events.flatMap((e) => (e.type === 'task' && e.task.id === taskId ? [e.task.checks?.failed] : []));
+    await h.waitFor(() => task().checks, 'the first look');
+    expect(task().checks).toEqual({ failed: 0, kinds: [] });
+    const open = gate();
+    h.scripts.set('Coder', async (p, ctx) => {
+      const said = await ran(false)(p, ctx);
+      await open.promise;
+      return said;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'Test it' });
+    await h.waitFor(() => !task().checks, 'what was known is old');
+    await new Promise((r) => setTimeout(r, 500)); // longer than it settles
+    expect(task().checks).toBeUndefined();
+    open.open();
+    await h.waitFor(() => task().checks, 'the end of the turn');
+    expect(task().checks).toMatchObject({ failed: 1, kinds: [{ kind: 'test', is: 'failed' }] });
+    const before = told().length;
+    h.scripts.set('Coder', () => 'Nothing was run');
+    await h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'Say hello' });
+    await h.waitFor(() => h.turns.some((t) => t.result === 'Nothing was run') && h.chat('Coder').state !== 'working', 'a turn without a command');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(told().slice(before)).toEqual(told().slice(before).map(() => 1)); // it was not read anew, nor taken away
+    const turns = h.turns.length;
+    // Read again from the lines, as nothing of it is on the disk.
+    await h.close(true);
+    const store = new Store(h.dataDir);
+    expect(store.listTasks().find((t) => t.id === taskId)).not.toHaveProperty('checks');
+    store.close();
+    h = await startHarness({ dataDir: h.dataDir });
+    await h.waitFor(() => task().checks, 'the look after the start');
+    expect([task().checks!.failed, h.turns.length, turns]).toEqual([1, 0, 2]);
   } finally {
     await h.close();
   }

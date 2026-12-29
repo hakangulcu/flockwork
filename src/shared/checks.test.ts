@@ -8,11 +8,13 @@ const says = (command: string, ok = true, output = VITEST()) => {
   const ends = endsOf(reading, ok, output);
   return reading.steps.flatMap((s, i) => (s.kind ? [`${s.kind}${s.name ? ` (${s.name})` : ''} ${ends[i]}`] : [])).join(', ');
 };
-it('knows tests, type checks and builds by a closed list of runners and script names, and what else than everything they ran', () => {
+it('knows tests, type checks, linters and builds by a closed list of runners and script names, and what else than everything they ran', () => {
   const of = (says: string, ...commands: string[]) => commands.map((c) => [c, says]);
   for (const [command, expected] of [
-    ...of('test passed', 'npm test', 'npm t', 'cd web && CI=1 npx vitest run', 'pnpm test', 'bun test', 'npm --prefix web run test > out.txt 2>&1', './node_modules/.bin/jest --ci', 'uv run pytest -q', 'python3 -m pytest', 'timeout 60 go test ./...', 'make test', 'make -j4 test', 'cargo test', 'npm run lint; npm test', 'set -o pipefail; npm test | tail -5', '(cd web && npm test)', "cat > a.txt <<'EOF'\nnpm run build\nEOF\nnpm test"),
+    ...of('test passed', 'npm test', 'npm t', 'cd web && CI=1 npx vitest run', 'pnpm test', 'bun test', 'npm --prefix web run test > out.txt 2>&1', './node_modules/.bin/jest --ci', 'uv run pytest -q', 'python3 -m pytest', 'timeout 60 go test ./...', 'make test', 'make -j4 test', 'cargo test', 'npm run docs; npm test', 'set -o pipefail; npm test | tail -5', '(cd web && npm test)', "cat > a.txt <<'EOF'\nnpm run build\nEOF\nnpm test"),
     ...of('types passed', 'npx tsc --noEmit', 'npm run typecheck', 'cargo check'),
+    ...of('lint passed', 'npm run lint', 'npx eslint . --max-warnings 0', 'eslint --fix', 'ruff check .', 'npx prettier --check .', 'cargo clippy'),
+    ...of('lint (src/a.ts) passed', 'npx eslint src/a.ts'),
     ...of('build passed', 'npm run build', 'npx vite build', 'go build ./...'),
     ...of('test (src/a.test.ts) passed', 'npx vitest run src/a.test.ts', 'npm test -- src/a.test.ts'),
     ...of('test (-t a | b) passed', 'npx vitest run -t "a | b"'),
@@ -54,10 +56,11 @@ it('says "passed" only where the command proves it, and else that it is not know
     ['timeout 60 npm test; echo "exit $?"', true, 'exit 124', 'test unknown'],
     ['npm test > out.txt 2>&1; echo "exit $?"', true, 'exit 1', 'test failed'],
     ['npm test | tail -3; echo "exit $?"', true, 'exit 0', 'test unknown'], // that of tail
-    ['npm run lint || npm test; echo "exit $?"', true, 'exit 0', 'test unknown'], // it may not have run
+    ['npx eslint . | tail -3', true, '✖ 3 problems (2 errors, 1 warning)', 'lint failed'],
+    ['npm run docs || npm test; echo "exit $?"', true, 'exit 0', 'test unknown'], // it may not have run
     ['npm test; echo $?', true, '0\n[more lines truncated]', 'test unknown'], // whose number that is, is not known
-    ['set -e; npm test; npm run lint', true, VITEST(), 'test passed'],
-    ['set -e; set +e; npm test; npm run lint', true, VITEST(), 'test unknown'],
+    ['set -e; npm test; npm run docs', true, VITEST(), 'test passed'],
+    ['set -e; set +e; npm test; npm run docs', true, VITEST(), 'test unknown'],
     ['set -e; (npm test; ls) && ls', true, VITEST(), 'test unknown'], // -e does not hold in front of an &&
     // What came behind an && has a result, so the one before it passed.
     ['npm run typecheck && npx vitest run | tail', true, VITEST(1), 'types passed, test failed'],
