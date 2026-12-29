@@ -9,7 +9,7 @@ import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { isOnWay, orderOf, waysOf } from './heard';
-import { NAMES, calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
+import { calm, isLive, level, mix, one, viewOf, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Say, type Talk } from './model';
 import { elsewhere, half, inLine, hisX, hisY, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
@@ -632,7 +632,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   }
 
   // He points at the line itself as well, from 12 behind one card to 12 before the other. First its middle: there the keyboard finds it.
-  const r = m.byName ? 12 / NAMES : 12;
+  const r = 12;
   const touch = (id: string, line: Line, [ex, ey]: readonly [number, number]) => {
     const long = longOf(line);
     const put = (u: number, high: number) => {
@@ -648,7 +648,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   };
   // An order whose words have no place: beside all that its chat has alone of the line.
   const orders: Lettering['orders'] = new Map();
-  if (!m.byName) for (const { id, of, who: [c], line } of items) {
+  for (const { id, of, who: [c], line } of items) {
     if (of !== 'you' || places.has(id) || !line) continue;
     orders.set(id, { c, own: line });
     touch(id, line, along(line, 1));

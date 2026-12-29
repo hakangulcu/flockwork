@@ -14,7 +14,7 @@ import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { describeTool } from '../../shared/describe.js';
 import { behindNotes, withoutImages, withoutShell } from '../../shared/own-words.js';
-import type { Account, ExistingChat, TranscriptItem } from '../../shared/protocol.js';
+import type { Account, ChatPull, ExistingChat, TranscriptItem } from '../../shared/protocol.js';
 import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
@@ -466,7 +466,19 @@ export interface ClaudeParseResult {
   contextTokens: number | null;
   compacted: boolean;
   lastTurnAt: string | null;
+  pulls: (ChatPull & { sessionId: string })[]; // each once. sessionId: whose line it is, as a fork has copies of them
   state: ClaudeParseState;
+}
+
+// What a `pr-link` line says. Null: of another shape, or not on github.com.
+function pullIn({ prNumber: number, prRepository: repo, prUrl: url, sessionId }: Json): ClaudeParseResult['pulls'][number] | null {
+  return Number.isInteger(number) && typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo) && url === `https://github.com/${repo}/pull/${number}` && typeof sessionId === 'string' ? { repo, number, url, sessionId } : null;
+}
+
+// Those of this session that are new to the chat behind the ones it has: the same list when there are none.
+export function withPulls(had: ChatPull[] | undefined, pulls: ClaudeParseResult['pulls'], sessionId: string): ChatPull[] | undefined {
+  const more = pulls.flatMap(({ sessionId: of, ...p }) => (of === sessionId && !had?.some((x) => x.url === p.url) ? [p] : []));
+  return more.length ? [...(had ?? []), ...more] : had;
 }
 
 // Parses complete Claude JSONL lines incrementally, sharing exact formatting between import and live tailing.
@@ -520,12 +532,18 @@ export function* parsingClaude(
   let contextTokens: number | null = null;
   let compacted = false;
   let lastTurnAt: string | null = null;
+  const pulls = new Map<string, ClaudeParseResult['pulls'][number]>();
 
   for (let i = 0; i < parsed.length; i++) {
     yield;
     const { m, key, n } = parsed[i]!;
     let fresh = false;
     try {
+      if (m?.type === 'pr-link') {
+        const pull = pullIn(m); // the CLI writes the same one again and again
+        if (pull) pulls.set(`${pull.sessionId} ${pull.url}`, pull);
+        continue;
+      }
       if (mode === 'append' && key.startsWith('u:') && seenSet.has(key)) continue;
       const emit = mode === 'append' ? true : i > lastMatchIdx && !seenSet.has(key);
       fresh = emit;
@@ -617,7 +635,7 @@ export function* parsingClaude(
           } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
             hadContent = true;
             turn.said();
-            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX), ...(msg.stop_reason === 'tool_use' || calls.length ? { goesOn: true as const } : {}) } });
+            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX), ...(msg.stop_reason === 'tool_use' || calls.length ? { goesOn: true as const } : !msg.stop_reason ? { unsure: true as const } : {}) } });
           } else if (block?.type === 'tool_use' && block.id && block.name) {
             hadToolUse = true;
             turn.said();
@@ -645,6 +663,7 @@ export function* parsingClaude(
                 at,
                 key,
                 item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: agentOf },
+                ...(typeof rawInput?.command === 'string' ? { ran: { command: rawInput.command, cwd: typeof m.cwd === 'string' ? m.cwd : null } } : {}),
               });
             }
           }
@@ -722,6 +741,7 @@ export function* parsingClaude(
     contextTokens,
     compacted,
     lastTurnAt,
+    pulls: [...pulls.values()],
     state: {
       lastAt,
       inTurn,
@@ -779,6 +799,7 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       model: parsed.model,
       costUsd: parsed.costUsd,
       contextTokens: parsed.contextTokens,
+      pulls: withPulls(undefined, parsed.pulls, sessionId),
       cursor: baseCursor(past.end, parsed.state),
     };
   } finally {

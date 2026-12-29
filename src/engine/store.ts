@@ -518,7 +518,7 @@ export class Store {
   }
 
   putChat(chat: Chat): void {
-    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, ...kept } = chat; // ended-agents.ts keeps those that ended
+    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, watched: _watched, ...kept } = chat; // ended-agents.ts keeps those that ended
     this.every('INSERT INTO chats (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(chat.id, JSON.stringify(kept));
   }
 
@@ -528,7 +528,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, `watched:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
@@ -940,6 +940,22 @@ export class Store {
     }
     const one = this.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?');
     const rows = [...seqs].sort((a, b) => a - b).map((seq) => one.get(chatId, seq) as Row);
+    return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }));
+  }
+
+  // What says how far its plan is, of the lines after this one up to that one, oldest first: the calls of these tools with their answers, also
+  // to a call from before (callId), the notes, and behind the last of these calls what tells when its turns ended and began.
+  planLines(chatId: Id, after: number, upTo: number, tools: readonly string[], callId?: string): TranscriptEvent[] {
+    const rows = this.db
+      .prepare(
+        `WITH lines AS MATERIALIZED (
+           SELECT seq, at, item, json_extract(item, '$.type') AS type, json_extract(item, '$.callId') AS call, json_extract(item, '$.subagentOf') AS agent FROM transcript
+           WHERE chat_id = ? AND seq > ? AND seq <= ? AND json_extract(item, '$.type') IN ('tool_call', 'tool_result', 'note', 'user_text', 'assistant_text', 'turn_end', 'error')
+         ), calls AS (SELECT seq, call FROM lines WHERE type = 'tool_call' AND agent IS NULL AND json_extract(item, '$.name') IN (${tools.map(() => '?').join(', ')}))
+         SELECT seq, at, item FROM lines WHERE type = 'note' OR call = ? OR call IN (SELECT call FROM calls)
+           OR (type <> 'tool_result' AND agent IS NULL AND seq > (SELECT COALESCE(MAX(seq), ?) FROM calls)) ORDER BY seq`,
+      )
+      .all(chatId, after, upTo, ...tools, callId ?? '', callId ? after : Number.MAX_SAFE_INTEGER) as Row[];
     return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }));
   }
 

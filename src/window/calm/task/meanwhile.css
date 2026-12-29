@@ -1,12 +1,7 @@
-/* what others did meanwhile at the same files: the lines in the end, the section (Meanwhile.tsx), and the box that tells the
+/* what others did meanwhile at the same files: what a line of theirs opens to (Meanwhile.tsx), and the box that tells the
    implementer (TellOf.tsx) */
-.t-mean[data-quiet]{color:var(--c-ink2);font:var(--c-small)}
-.t-tests.t-mean span{white-space:normal;text-wrap:pretty}
-.t-mean span,.c-side .t-mean-in{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
-.t-tests.t-mean:hover span,.c-side .t-mean-in:hover{text-decoration-color:currentColor}
-.c-side .t-mean-in{display:inline;color:inherit;font:inherit;text-align:left}
-.t-meanwhile{scroll-margin-top:14px}
-.t-meanwhile .c-row b{font-weight:500;color:var(--c-ink)}.t-meanwhile .c-row p+p{margin-top:2px}
+.c-side .t-mean-in{display:inline;color:inherit;font:inherit;text-align:left;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.c-side .t-mean-in:hover{text-decoration-color:currentColor}
+.t-shares b{font-weight:500;color:var(--c-ink)}.t-shares>*+*{margin-top:6px}
 .t-when{margin-top:8px}
 .t-shares ul{margin:0;padding:0;list-style:none}.t-shares>.t-hub{margin-bottom:8px}
 .t-shares li{padding:1px 0}.t-shares li>code{color:var(--c-ink2);overflow-wrap:anywhere}

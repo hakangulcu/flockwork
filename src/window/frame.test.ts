@@ -8,8 +8,11 @@ import { APP_QUIT } from '../shared/cuts';
 import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
-import { Tree, runningCount } from './components/chrome';
-import { Log, waiting } from './components/messages';
+import { ChatList, onlyThose } from './calm/list/ChatList';
+import { runningCount } from './components/chrome';
+import { MessagesLine, MessagesPanel } from './calm/messages/Messages';
+import { shownIn } from './calm/messages/room';
+import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { projectItems } from './calm/find/ThingMenus';
@@ -22,6 +25,15 @@ const NOW = Date.parse('2026-12-17T12:00:00Z');
 const day = () => withMapDay(makeDemo(NOW), NOW, 50).events.reduce(reduce, initialState);
 type App = ConstructorParameters<typeof Model>[0];
 const modelOf = (app: App, transcripts = {}) => new Model(app, transcripts, new Set(), NOW);
+
+// open: what he opened or shut himself, by its key in the list; the projects stand shut without it.
+const drawnList = (model: Model, view: string, only: string | null = null, open: Record<string, boolean> = Object.fromEntries(model.projects.map((p) => [`all:${p.id}`, false]))) => {
+  const nothing = () => {};
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'list:open' ? JSON.stringify(open) : null) });
+  const html = renderToStaticMarkup(createElement(ChatList, { model, view, shown: null, only, needsOnly: false, history: null, onOpen: nothing, onFull: nothing, onGo: nothing, onAsked: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
+  vi.unstubAllGlobals();
+  return html;
+};
 
 describe('the tabs', () => {
   const projects: ProjectTab[] = [
@@ -54,7 +66,7 @@ describe('the tabs', () => {
 
   it('show the calm tick only where all went well and nothing needs the user', () => {
     const s = day();
-    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, agents: undefined, found: null, openElsewhere: false };
+    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, agents: undefined, found: null, openElsewhere: false, taskId: null };
     const is = (x: Partial<Chat>) => {
       const model = modelOf({ ...s.app!, chats: [rest, { ...rest, id: 'other', ...x }] });
       return tabsOf(model, [model.project(rest.projectId)!])[0]!.is;
@@ -67,8 +79,8 @@ describe('the tabs', () => {
 
   it('have the sign that the project and the folded task have in the list of chats: of all there the one that matters most', () => {
     const s = day();
-    const task: Task = { ...s.app!.tasks.find((t) => t.status === 'open')!, id: 'one', merged: null };
-    const plain: Chat = { ...s.app!.chats[0]!, projectId: task.projectId, taskId: task.id, parentId: null, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, openRequests: undefined, screenWaits: undefined, agents: [], failedCommand: undefined, words: undefined, limitResetsAt: null, found: undefined, openElsewhere: false };
+    const task: Task = { ...s.app!.tasks.find((t) => t.status === 'open')!, id: 'one', merged: null, checks: { failed: 1, kinds: [] } };
+    const plain: Chat = { ...s.app!.chats[0]!, projectId: task.projectId, taskId: task.id, parentId: null, isCoder: false, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, openRequests: undefined, screenWaits: undefined, agents: [], failedCommand: undefined, words: undefined, limitResetsAt: null, found: undefined, openElsewhere: false };
     const quit = { chatId: 'cut', seq: 1, at: '2026-12-17T11:00:00Z', item: { type: 'note' as const, text: APP_QUIT } };
     const suggested: Task = { ...task, id: 'two', status: 'suggested' };
     // What matters most comes first. Each stands with all that come after it.
@@ -78,7 +90,7 @@ describe('the tabs', () => {
       ['suggested', null, 'waiting', 'Suggested'],
       ['failed', { state: 'crashed' }, 'crashed', 'Failed'],
       ['works', { state: 'working' }, 'working', 'At work'],
-      ['problem', { failedCommand: 'npm test' }, 'problem', 'Finished, npm test failed'],
+      ['problem', { isCoder: true }, 'problem', 'Finished, 1 check failed'],
       ['silent', { state: 'working', quietSince: '2026-12-17T11:46:00Z' }, 'new', 'Silent', true],
       ['used up', { state: 'account_limit' }, 'new', 'Used up', true],
       ['finished', {}, 'done', 'Finished'],
@@ -86,14 +98,17 @@ describe('the tabs', () => {
     order.forEach(([name, , sign, words, still = false], i) => {
       const there = order.slice(i).flatMap(([id, x]) => (x ? [{ ...plain, id, name: id, ...x }] : []));
       const offers = name === 'suggested';
-      const model = modelOf({ ...s.app!, chats: there, tasks: offers ? [task, suggested] : [task] }, { cut: [quit] });
+      const model = modelOf({ ...s.app!, chats: there, tasks: offers ? [task, suggested] : [name === 'finished' ? { ...task, checks: { failed: 0, kinds: [] } } : task] }, { cut: [quit] });
       const project = model.project(task.projectId)!;
       const [tab] = tabsOf(model, [project]);
       expect([tab!.is, tab!.says, !!tab!.still], name).toEqual([sign, words, still]);
-      const list = (view: string) => renderToStaticMarkup(createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set([task.id]), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
-      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*><i class="ui-sign (\\w+)"`).exec(html)?.[1];
-      expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(sign);
-      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(sign); // the suggested one is a row of its own
+      const list = (view: string) => drawnList(model, view);
+      const signOf = (html: string, id: string) => new RegExp(`data-tree-id="${id}"[^>]*>(?:<span class="wl-sign" role="img" aria-label="[^"]*">)?<(?:svg|i) class="cw-sign" data-is="(\\w+)"`).exec(html)?.[1];
+      // Shut, a project has it; one that stands open has it at the piece. The list has fewer signs: silent and used up are both a ring,
+      // and as long as somebody there is not done, a command that failed at the end of another chat is none.
+      const inList = { waiting: 'asks', crashed: 'failed', working: 'works', problem: 'open', new: 'open' }[sign];
+      expect(signOf(list('all'), `p:${project.id}`), `project: ${name}`).toBe(inList);
+      if (!offers) expect(signOf(list(project.id), `t:${task.id}`), `task: ${name}`).toBe(inList ?? 'done'); // the suggested one is a row of its own
     });
   });
 
@@ -152,18 +167,18 @@ describe('the chats list', () => {
     ],
   });
   const nothing = () => {};
-  const drawn = (view: string, only: string | null = null, of = model) =>
-    renderToStaticMarkup(createElement(Tree, { model: of, view, sel: null, only, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
-  const list = (view: string, only?: string, of?: Model) => [...drawn(view, only, of).matchAll(/<(?:h3><span class="on"[^>]*|h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
+  const list = (view: string, only: string | null = null, of = model, open?: Record<string, boolean>) => [...drawnList(of, view, only, open).matchAll(/<h3>(?:<span class="on"[^>]*>)?([^<]+)|data-tree-id="[ct]:([^"]+)"/g)].map((m) => m[1]?.trim() ?? m[2]);
 
-  it('has each chat where the map has it: those in the terminals of the user are not among the shared ones', () => {
-    expect(list(project.id)).toEqual(['Tasks', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
+  it('has a row for each piece of work, and what he opens there shows its chats', () => {
+    expect(list(project.id).sort()).toEqual(['Accounts', 'alone', 'helper', 'mine', 't1']);
+    const open = list(project.id, null, model, { 't:t1': true, mine: true });
+    expect(open.slice(open.indexOf('t1'), open.indexOf('t1') + 3)).toEqual(['t1', 'lead', 'run']);
+    expect(open.slice(open.indexOf('mine'), open.indexOf('mine') + 3)).toEqual(['mine', 'mine', 'sub']); // the piece, then the chat that leads it
   });
 
-  it('says so in the list of all projects too', () => {
-    vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'tree:openProjs' ? JSON.stringify([project.id]) : null) });
-    expect(list('all')).toEqual(['Projects', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
-    vi.unstubAllGlobals();
+  it('on Home a busy project stands open, and one that he shut stays shut', () => {
+    expect(list('all', null, model, {})).toEqual(expect.arrayContaining(['t1', 'alone', 'far']));
+    expect(list('all', null, model, { [`all:${project.id}`]: false })).toEqual(['far', 'Accounts']);
   });
 
   it('on Home holds the chats of all projects, whichever project he looked at last', async () => {
@@ -185,7 +200,7 @@ describe('the chats list', () => {
 
   it('says how many accounts there are, and at each one only its name', () => {
     const words = (html: string) => html.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' ');
-    const html = drawn('all');
+    const html = drawnList(model, 'all');
     expect(words(/<h3>Accounts.*?<\/h3>/.exec(html)![0])).toBe(`Accounts ${app.accounts.length}`);
     expect([...html.matchAll(/<button[^>]*data-tree-id="a:.*?<\/button>/g)].map((m) => words(m[0]))).toEqual(app.accounts.map((a) => a.name));
   });
@@ -207,12 +222,12 @@ describe('the chats list', () => {
         on('far', one, { projectId: app.projects[1]!.id }),
       ],
     });
-    expect(list(project.id, two, of)).toEqual([`${app.accounts[1]!.name} · Tasks`, 't1', 'code', 'Shared chats', 'alone', 'Done', 'over', 'Accounts']);
-    expect(list(project.id, undefined, of)).toEqual(['Tasks', 't1', 'lead', 'code', 't2', 'other', 'offer', 'Shared chats', 'alone', 'asks', 'Done', 'over', 'over2', 'Accounts']);
-    const projects = (only?: string) => [...drawn('all', only, of).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
-    expect([projects(two), projects()]).toEqual([[project.id], of.projects.map((p) => p.id)]);
+    expect(list(project.id, two, of, { 't:t1': true })).toEqual([`${app.accounts[1]!.name} · ${project.name}`, 'alone', 't1', 'code', 'over', 'Accounts']);
+    expect(list(project.id, null, of).sort()).toEqual(['Accounts', 'alone', 'asks', 'offer', 'over', 'over2', 't1', 't2']);
+    const projects = (only: string | null) => [...drawnList(of, 'all', only).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
+    expect([projects(two), projects(null)]).toEqual([[], of.projects.map((p) => p.id)]); // the only one left says the account in its head
     // What each account has is said of all, whatever shows; and the press says what it does.
-    const title = (only?: string) => [one, two].map((id) => new RegExp(`data-tree-id="a:${id}"[^>]*title="([^"]*)"`).exec(drawn(project.id, only, of))![1]);
+    const title = (only: string | null = null) => [one, two].map((id) => new RegExp(`data-tree-id="a:${id}"[^>]*title="([^"]*)"`).exec(drawnList(of, project.id, only))![1]);
     const [a, b] = app.accounts.map((x) => x.name);
     expect(title()).toEqual([`Show only the chats on ${a}: 3 chats in this project`, `Show only the chats on ${b}: 2 chats in this project`]);
     expect(title(two)).toEqual([title()[0], 'Show the chats of all accounts again']);
@@ -255,15 +270,16 @@ describe('all projects', () => {
   it('says of a task what went wrong in it, at rest and at work', () => {
     const s = day();
     const task = s.app!.tasks.find((t) => t.name === 'Price rounding')!;
-    const card = (all: Partial<Chat>, one: Partial<Chat>) => {
+    const card = (all: Partial<Chat>, one: Partial<Chat>, failed = 0, ready = 'Ready to merge') => {
       const chats = s.app!.chats.map((c) => (c.taskId !== task.id ? c : { ...c, state: 'idle' as const, step: null, waitingFor: null, ...all, ...(c.id === task.coderChatId ? one : {}) }));
-      const model = modelOf({ ...s.app!, chats });
-      const { is, says } = boxOf(model, model.project(task.projectId)!, new Map([[task.id, 'Ready to merge']])).cards.find((c) => c.taskId === task.id)!;
+      const model = modelOf({ ...s.app!, chats, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: { failed, kinds: [] } } : t)) });
+      const { is, says } = boxOf(model, model.project(task.projectId)!, new Map([[task.id, ready]])).cards.find((c) => c.taskId === task.id)!;
       return [is, says];
     };
     const agents: Chat['agents'] = [{ id: 'a', parentId: null, callId: 'a', name: 'Read', kind: '', state: 'failed', step: null, startedAt: '', endedAt: '' }];
     expect(card({}, {})).toEqual(['done', 'Ready to merge']);
-    expect(card({}, { failedCommand: 'npm test' })).toEqual(['problem', 'npm test failed, ready to merge']);
+    expect(card({}, { failedCommand: 'npm run docs' })).toEqual(['done', 'Ready to merge']); // no check: the task says nothing of it
+    expect(card({}, {}, 1, 'Not ready: 1 check failed')).toEqual(['problem', 'Not ready: 1 check failed']);
     expect(card({ state: 'working' }, { state: 'idle', agents })).toEqual(['working', '1 agent failed, 2 of 3 at work']);
   });
 
@@ -271,8 +287,8 @@ describe('all projects', () => {
     const s = day();
     const task = s.app!.tasks.find((t) => t.name === 'Price rounding')!;
     const signs = (other: Partial<Chat>, merged: Task['merged'] = null) => {
-      const chats = s.app!.chats.filter((c) => c.taskId === task.id).map((c) => ({ ...c, step: null, waitingFor: null, agents: [], state: 'idle' as const, ...(c.id === task.coderChatId ? { failedCommand: 'npm test' } : other) }));
-      const model = modelOf({ ...s.app!, chats, tasks: [{ ...task, merged }] });
+      const chats = s.app!.chats.filter((c) => c.taskId === task.id).map((c) => ({ ...c, step: null, waitingFor: null, agents: [], state: 'idle' as const, ...(c.id === task.coderChatId ? {} : other) }));
+      const model = modelOf({ ...s.app!, chats, tasks: [{ ...task, merged, checks: { failed: 1, kinds: [] } }] });
       const project = model.project(task.projectId)!;
       return [tabsOf(model, [project])[0]!.is, boxOf(model, project, new Map()).cards[0]!.is].map((is) => is === 'problem');
     };
@@ -296,22 +312,88 @@ it('a quit asks about a chat that works and about a command that the user runs i
   expect(runningCount([rest, { ...rest, state: 'working' }, { ...rest, shell: { id: 's', command: 'npm test', since: new Date(NOW).toISOString() } }])).toBe(2);
 });
 
-it('the messages that wait are the questions without an answer in all projects, and none to a chat that is gone', () => {
+describe('Messages', () => {
   const app = day().app!;
-  const [a, b] = app.projects.map((p) => app.chats.filter((c) => c.projectId === p.id)) as [Chat[], Chat[]];
-  const msg = (id: string, from: Chat, to: string, x: Partial<Message> = {}): Message => ({ id, from: from.id, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - Number(id.slice(1)) * 60_000).toISOString(), ...x });
-  const messages = [msg('m9', a[0]!, a[1]!.id), msg('m7', b[0]!, b[1]!.id), msg('m5', a[0]!, 'c-gone'), msg('m4', a[0]!, a[1]!.id, { status: 'answered' }), msg('m3', a[1]!, a[0]!.id, { kind: 'tell' }), msg('m2', b[0]!, a[1]!.id)];
-  expect(waiting(modelOf({ ...app, messages })).map((e) => e.id)).toEqual(['m9', 'm7', 'm2']);
-});
+  const [p, q] = app.projects.map((x) => x.id) as [string, string];
+  const task: Task = { ...app.tasks[0]!, id: 't', name: 'Refund flow', projectId: p };
+  const chat = (id: string, name: string, x: Partial<Chat> = {}): Chat => ({ ...app.chats[0]!, id, name, projectId: p, taskId: null, ...x });
+  const gemini = app.accounts.find((a) => a.provider === 'gemini')!.id;
+  const run = (n: number) => chat(`run${n}`, `Run ${n}`, { found: 'command', accountId: gemini });
+  const chats = [chat('a', 'Payments engineer', { taskId: 't' }), chat('b', 'Refund flow · Implementer', { taskId: 't' }), chat('c', 'Skeptic'), chat('d', 'Translator', { projectId: q }), chat('e', 'Editor', { projectId: q }), run(1), run(2), run(3)];
+  const msg = (id: string, from: string, to: string, min: number, x: Partial<Message> = {}): Message => ({ id, from, to, kind: 'ask', text: `Is ${id} right?`, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - min * 60_000).toISOString(), ...x });
+  const model = (messages: Message[]) => modelOf({ ...app, tasks: [task], chats, messages, messagesHidden: 0 });
+  const plain = (html: string) => html.replace(/<time.*?<\/time>/g, '').replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'").trim();
+  const line = (m: Model, view: string) => {
+    const html = renderToStaticMarkup(createElement(MessagesLine, { model: m, view, on: false, onLog() {} }));
+    return plain(/aria-label="Messages, [\d:]+[^,]*, (.*?)"/.exec(html)?.[1] ?? html);
+  };
+  const panel = (m: Model, view = p) => renderToStaticMarkup(createElement(MessagesPanel, { model: m, view, height: 300, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onOlder() {} }));
+  const rows = (html: string) => [...html.matchAll(/<button type="button" class="mg-row".*?<\/button>/g)].map(([x]) => plain(x.replaceAll('</span><span', '</span> | <span')));
 
-it('Messages says of which task a chat is, and keeps who it is apart', () => {
-  const app = day().app!;
-  const task: Task = { ...app.tasks[0]!, id: 't', name: 'Refund flow' };
-  const like: Chat = { ...app.chats[0]!, projectId: task.projectId };
-  const chats: Chat[] = [{ ...like, id: 'a', name: 'Payments engineer', taskId: 't' }, { ...like, id: 'b', name: 'Refund flow · Implementer', taskId: 't' }, { ...like, id: 'c', name: 'Skeptic', taskId: null }];
-  const msg = (id: string, from: string, to: string): Message => ({ id, from, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 60_000).toISOString() });
-  const props = { view: task.projectId, picked: null, height: 200, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onToggle() {}, onOlder() {} };
-  const html = renderToStaticMarkup(createElement(Log, { ...props, model: modelOf({ ...app, tasks: [task], chats, messages: [msg('m1', 'a', 'b'), msg('m2', 'c', 'a')] }) }));
-  const names = [...html.matchAll(/<b class="whom"[^>]*>(.*?)<\/b>/g)].map((x) => [...x[1]!.matchAll(/<span[^>]*>(.*?)<\/span>/g)].map((y) => y[1]));
-  expect(names).toEqual([['Skeptic'], ['Refund flow', '· Payments engineer'], ['Refund flow', '· Payments engineer'], ['Refund flow', '· Implementer']]);
+  it('those that wait are the questions without an answer, of all projects or of one, and none to a chat that is gone', () => {
+    const m = model([msg('m9', 'a', 'b', 9), msg('m7', 'd', 'e', 7), msg('m5', 'a', 'c-gone', 5), msg('m4', 'a', 'b', 4, { status: 'answered' }), msg('m3', 'b', 'a', 3, { kind: 'tell' }), msg('m2', 'd', 'b', 2)]);
+    expect([waiting(m), waiting(m, p), waiting(m, q)].map((x) => x.map((e) => e.id))).toEqual([['m9', 'm7', 'm2'], ['m9', 'm2'], ['m7', 'm2']]);
+  });
+
+  it('the line at the foot has the newest message of all projects on Home, and that of its own on the page of a project', () => {
+    const m = model([msg('q1', 'a', 'b', 9), msg('q2', 'd', 'e', 5), msg('r1', 'b', 'a', 3, { kind: 'answer', replyTo: 'q1', text: 'It rounds each part only once now. The test has both cards.' }), msg('q3', 'd', 'e', 1)]);
+    expect(line(m, 'all')).toBe('Translator asked Editor: Is q3 right? · 2 wait for an answer');
+    expect(line(m, p)).toBe('Refund flow · Implementer answered Payments engineer: It rounds each part only once now.');
+    expect(line(model([]), 'all')).toBe('Messages');
+  });
+
+  it('the line names both chats only beside 160 px of the words, then the one that was asked, then nobody, and cuts no name', () => {
+    const w = { time: 60, both: 200, one: 120, words: 400 };
+    expect([420, 419, 360, 359, 280, 279, 90].map((room) => shownIn(room, w))).toEqual(['time', 'both', 'both', 'one', 'one', 'words', 'words']);
+    expect([280, 279].map((room) => shownIn(room, { ...w, words: 80 }))).toEqual(['both', 'one']); // few words need no more than they have
+    expect(shownIn(300, { ...w, one: 0 })).toBe('words'); // a task that was suggested: nobody was asked
+  });
+
+  it('a row says of which task a chat is, once for two of the same, and a group how many of its questions were answered', () => {
+    const m = model([msg('q1', 'a', 'run1', 9), msg('q2', 'a', 'run2', 8, { status: 'failed', statusReason: 'It ended without an answer.' }), msg('q3', 'a', 'run3', 7), msg('r1', 'run1', 'a', 6, { kind: 'answer', replyTo: 'q1' }), msg('q4', 'c', 'a', 5), msg('q5', 'a', 'b', 4)]);
+    expect(rows(panel(m))).toEqual([
+      'Refund flow · Payments engineer asked Implementer | Is q5 right? |  | Waits, 4 min',
+      'Skeptic asked Refund flow · Payments engineer | Is q4 right? |  | Waits, 5 min',
+      'Refund flow · Payments engineer asked Gemini | 3 questions, 1 answered, 1 failed  |  | 1 waits',
+    ]);
+  });
+
+  it('the panel has only the messages of the short questions that he pressed in the list, also among those that wait', () => {
+    const m = model([msg('q1', 'a', 'run1', 9), msg('r1', 'run1', 'a', 8, { kind: 'answer', replyTo: 'q1' }), msg('q2', 'a', 'run2', 7), msg('q3', 'a', 'run3', 6), msg('q4', 'c', 'a', 5), msg('q5', 'a', 'b', 4)]);
+    const html = panel(onlyThose(m, ['run1', 'run2']));
+    expect(rows(html)).toEqual(['Refund flow · Payments engineer asked Gemini | 2 questions, 1 answered  |  | 1 waits']);
+    expect(html).toContain('>1 waits for an answer</button>');
+  });
+
+  it('questions that he pressed in the list stand open at once, also where they are one row', () => {
+    const many = model([1, 2, 3].map((n) => msg(`asked${n}`, 'a', `run${n}`, 10 - n)));
+    const drawn = (asked: object | null) => rows(renderToStaticMarkup(createElement(MessagesPanel, { model: many, view: p, asked, height: 300, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onOlder() {} }))).map((x) => x.split(' | ').find((y) => /question|Is /.test(y))!.replace('|', '').trim());
+    expect(drawn(null)).toEqual(['3 questions']);
+    expect(drawn({})).toEqual(['3 questions', 'Is asked3 right?', 'Is asked2 right?', 'Is asked1 right?']);
+  });
+
+  it('is shut at the first start although the list of before was open, and then as he left it', async () => {
+    vi.resetModules();
+    const kept: Record<string, string> = { view: '"all"', 'log:open': 'true' };
+    const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
+    const page = { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, classList: { contains: () => false } }, addEventListener() {} };
+    for (const [k, v] of Object.entries({ devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, localStorage: store, sessionStorage: store, document: page, addEventListener() {} })) vi.stubGlobal(k, v);
+    vi.doMock('./state/reducer', async (real) => ({ ...(await real<object>()), initialState: day() }));
+    try {
+      const { App } = await import('./App');
+      const conn = { send: async () => {}, subscribe: () => () => {}, onStatus: () => () => {}, close() {} };
+      const isOpen = async () => {
+        const { prelude } = await prerender(createElement(App, { conn, demo: '' } as unknown as Parameters<typeof App>[0]));
+        const html = await new Response(prelude).text();
+        return [/class="mg-line" aria-expanded="(\w+)"/.exec(html)?.[1], html.includes('class="mg"')];
+      };
+      expect(await isOpen()).toEqual(['false', false]);
+      kept['log:next'] = 'true';
+      expect(await isOpen()).toEqual(['true', true]);
+    } finally {
+      vi.doUnmock('./state/reducer');
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

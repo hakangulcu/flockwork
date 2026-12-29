@@ -1,4 +1,4 @@
-// Which commands test, check types or build, and how they went. One decides on a merge with it: "passed" is said only where
+// Which commands test, check types, lint or build, and how they went. One decides on a merge with it: "passed" is said only where
 // the command itself proves it. What this file does not know for certain is "unknown", and never settles anything.
 // It reads a command as the shell does, as far as it matters here; the runners and script names are closed lists.
 import type { CheckKind } from './protocol.js';
@@ -21,6 +21,7 @@ export interface Step {
   kind: CheckKind | null;
   name: string; // of a check: what it was run for, when that is not everything: "src/a.test.ts"
   whole: string[] | null; // the same check of everything, when `name` only picks some of its tests
+  tool: string; // of a check: its runner, or its script ("npm typecheck"): what that runs nobody can say, so it is another one than any runner
   cds: string[] | null; // the folders it went to before; null: nobody can say
   changes: boolean; // it may have changed files here
   sure: boolean; // its flags are known, so that an end without an error means that it went well
@@ -128,7 +129,7 @@ const RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
 const TWO_WORDS = /^(?:(?:pnpm|yarn|npm) (?:exec|dlx)|(?:uv|poetry|pipenv|pdm|hatch|rye) run|bundle exec|python[\d.]* -m)$/;
 
 // The command itself, without what stands in front of it.
-function bare(words: readonly string[]): string[] {
+export function bare(words: readonly string[]): string[] {
   let w = words.filter((x, i) => !(VARIABLE.test(x) && words.slice(0, i).every((y) => VARIABLE.test(y) || FRONT.has(y))));
   const flags = () => {
     while (w[0]?.startsWith('-')) w = w.slice(['-p', '--package', '--with', '--project', '--directory', '-k', '-s'].includes(w[0]) ? 2 : 1);
@@ -180,14 +181,18 @@ function ranAnyway(parts: readonly Part[]): boolean[] {
 const SCRIPTS: Record<CheckKind, Set<string>> = {
   test: new Set(['test', 'tests', 'test:unit', 'test:units', 'test:integration', 'test:e2e', 'test:ci', 'test:all', 'test:run', 'test:once', 'test:coverage', 'test:cov', 'test:browser', 'test:node', 'test:api', 'test:smoke', 'unit', 'unit-test', 'unit-tests', 'integration-test', 'integration-tests', 'e2e', 'vitest', 'jest', 'pytest', 'coverage']),
   types: new Set(['typecheck', 'type-check', 'typecheck:all', 'types', 'types:check', 'check-types', 'check:types', 'tsc', 'test:types']),
+  lint: new Set(['lint', 'lint:all', 'lint:check', 'lint:ci', 'lint:js', 'lint:ts', 'lint:css', 'lint:es', 'eslint', 'check:lint']),
   build: new Set(['build', 'build:all', 'build:prod', 'build:production']),
 };
 // Runners by their first words.
 const TOOLS: [CheckKind, string][] = [
   ...['vitest run', 'vitest', 'jest', 'mocha', 'ava', 'pytest', 'py.test', 'unittest', 'unittest discover', 'tox', 'nox', 'rspec', 'phpunit', 'ctest', 'playwright test', 'cypress run', 'go test', 'cargo test', 'cargo nextest run', 'swift test', 'dotnet test', 'mix test', 'rails test', 'flutter test', 'deno test', 'bun test', 'make test', 'just test', 'mvn test', 'mvnw test', 'mvn verify', 'mvnw verify', 'gradle test', 'gradlew test', 'manage.py test', 'node --test'].map((x): [CheckKind, string] => ['test', x]),
   ...['tsc', 'vue-tsc', 'svelte-check', 'mypy', 'pyright', 'basedpyright', 'cargo check', 'deno check'].map((x): [CheckKind, string] => ['types', x]),
+  ...['eslint', 'oxlint', 'biome check', 'biome lint', 'biome ci', 'next lint', 'stylelint', 'prettier --check', 'ruff check', 'flake8', 'pylint', 'black --check', 'rubocop', 'golangci-lint run', 'go vet', 'cargo clippy', 'swiftlint', 'ktlint'].map((x): [CheckKind, string] => ['lint', x]),
   ...['vite build', 'next build', 'nuxt build', 'astro build', 'webpack', 'rollup', 'cargo build', 'go build', 'swift build', 'dotnet build', 'mvn package', 'mvnw package', 'gradle build', 'gradlew build', 'make build', 'just build', 'docker build', 'zig build'].map((x): [CheckKind, string] => ['build', x]),
 ];
+// For these it is their version, for others only more words.
+const VERSION = new Set(['tsc', 'vue-tsc', 'eslint', 'prettier', 'stylelint', 'rubocop', 'jest', 'vitest', 'rspec', 'node', 'vite', 'next', 'webpack', 'rollup', 'make', 'mvn', 'mvnw', 'gradle', 'gradlew']);
 const NOT_RUN = /^(?:--(?:version|help|collect-only|co|no-run|dry-run|dry|list|list-tests|listTests|showConfig|init|clearCache|clear-cache|watch|watchAll|ui|if-present|fixtures|markers|setup-plan|setup-only|just-print|question)|-h|-V)$/;
 // make says with them what it would do, or does not say that there was nothing to do, or goes on behind a failure.
 const MAKE_NOT_RUN = /^(?:-[a-zA-Z]*[nqt][a-zA-Z]*|--recon|--touch)$/;
@@ -195,15 +200,18 @@ const MAKE_HARMLESS = /^(?:-j\d*|-B|--always-make|--no-print-directory|-w)$/;
 const VITEST_OTHER = new Set(['init', 'list', 'bench', 'related', 'watch', 'dev', 'typecheck']);
 
 // Flags that change neither which tests run nor whether an end without an error means that they passed.
-const HARMLESS = /^(?:--|--run|--ci|--bail|--reporters?|--coverage|--silent|--verbose|--quiet|--no-color|--colors?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--no-file-parallelism|--runInBand|--detectOpenHandles|--forceExit|--testTimeout|--test-timeout|--exitfirst|--maxfail|--tb|--durations|--no-header|--race|--release|--no-fail-fast|--locked|--offline|--workers|--retries|--no-watch|--watch(?:All)?=false|--noEmit|--pretty|--strict|--incremental|--no-warnings|--no-progress|-[ivqsxb]+|-r[aA]|-count=1|-race|-timeout)$/;
-const HARMLESS_VALUE = /^(?:--reporters?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--testTimeout|--test-timeout|--maxfail|--tb|--durations|--workers|-n|-j|-timeout)$/;
+const HARMLESS = /^(?:--|--run|--ci|--bail|--reporters?|--coverage|--silent|--verbose|--quiet|--no-color|--colors?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--no-file-parallelism|--runInBand|--detectOpenHandles|--forceExit|--testTimeout|--test-timeout|--exitfirst|--maxfail|--tb|--durations|--no-header|--race|--release|--no-fail-fast|--locked|--offline|--workers|--retries|--no-watch|--watch(?:All)?=false|--noEmit|--pretty|--strict|--incremental|--no-warnings|--no-progress|--cache|--fix|--no-fix|--no-error-on-unmatched-pattern|-[ivqsxb]+|-r[aA]|-count=1|-race|-timeout)$/;
+const HARMLESS_VALUE = /^(?:--reporters?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--testTimeout|--test-timeout|--maxfail|--max-warnings|--tb|--durations|--workers|-n|-j|-timeout)$/;
 // Flags that pick some of the tests: the same without them runs all.
 const PICKS = /^(?:-t|--testNamePattern|--test-name-pattern|--testPathPatterns?|--testRegex|-k|-g|--grep|-run|-m)$/;
 // And others that are known to make it another run.
-const OTHERS = /^(?:-c|--config|-p|--project|--shard|--exclude|--dir|--root|--changed|--environment|-u|--update|--update-snapshots?|-w|--workspace|--workspaces|--filter|-F|--package|--all|--all-features|--features|--bin|--lib|--target|--mode|--tsconfig|-b|--build|--cov|--cov-report|-f|--file|--tag|--ignore|--deselect)$/;
+const OTHERS = /^(?:-c|--config|-p|--project|--shard|--exclude|--dir|--root|--changed|--environment|-u|--update|--update-snapshots?|-w|--workspace|--workspaces|--filter|-F|--package|--all|--all-features|--features|--bin|--lib|--target|--mode|--tsconfig|-b|--build|--cov|--cov-report|-f|--file|--tag|--ignore|--deselect|--ext|-D|-W)$/;
 const ALONE = /^(?:-u|--update|--update-snapshots?|--workspaces|--all|--all-features|--lib|--changed|-b|--build|--cov)$/; // these take no word with them
 const FOLDER_FLAG = /^(?:--prefix|-C|--cwd|--directory)$/; // of npm, pnpm, yarn, make
 const PRINTS_ONLY = /^(?:--|--verbose|-v|--silent|-s|--quiet|-q|--no-color|--colors?|--no-progress|--reporters?=.*)$/;
+
+const SCRIPTED = new Set(['npm', 'pnpm', 'yarn', 'bun', 'make', 'just']);
+export const isScript = ({ tool }: Pick<Step, 'tool'>): boolean => tool.includes(' ') && SCRIPTED.has(tool.split(' ')[0]!); // "bun" alone runs tests itself
 
 interface Check {
   kind: CheckKind;
@@ -213,12 +221,14 @@ interface Check {
   sums: boolean;
   folder: string | null;
   chosen: string[]; // the words of `name`
+  tool: string; // as in Step
 }
 
 function checkOf(words: readonly string[]): Check | null {
   const w = bare(words);
   const tool = nameOf(w[0]);
   if (!tool || w.some((x) => NOT_RUN.test(x))) return null;
+  if ((VERSION.has(tool) && w.includes('-v')) || (tool === 'npm' && w.slice(0, (w.indexOf('--') + 1 || w.length + 1) - 1).includes('-v'))) return null;
   if (tool === 'make' && w.some((x) => MAKE_NOT_RUN.test(x))) return null;
   if (tool === 'go' && w.includes('-c')) return null; // it only builds the tests
   if (!['npm', 'pnpm', 'yarn', 'bun'].includes(tool) && w.includes('-w') && tool !== 'make' && tool !== 'pytest') return null; // it watches
@@ -226,9 +236,10 @@ function checkOf(words: readonly string[]): Check | null {
   let rest: string[] = [];
   let script = '';
   let folder: string | null = null;
+  let runs = tool;
   const others = ['mvn', 'mvnw', 'gradle', 'gradlew'].includes(tool); // their flags can leave the tests out
   const sums = tool === 'vitest' || tool === 'node';
-  if (['npm', 'pnpm', 'yarn', 'bun', 'make', 'just'].includes(tool)) {
+  if (SCRIPTED.has(tool)) {
     // Flags can stand in front of what it runs.
     rest = w.slice(1);
     const front: string[] = [];
@@ -243,8 +254,9 @@ function checkOf(words: readonly string[]): Check | null {
       const named = run === 'run' || run === 'run-script';
       if (named) [run = '', ...more] = more;
       if (!named && tool === 'npm' && run === 't') run = 'test';
-      if (named || tool === 'pnpm' || tool === 'yarn' || run === 'test' || tool === 'make' || tool === 'just') kind = (['test', 'types', 'build'] as const).find((k) => SCRIPTS[k].has(run));
-      script = run === 'test' || run === 'build' || kind === 'types' ? '' : run;
+      if (named || tool === 'pnpm' || tool === 'yarn' || run === 'test' || tool === 'make' || tool === 'just') kind = (['test', 'types', 'lint', 'build'] as const).find((k) => SCRIPTS[k].has(run));
+      script = run === 'test' || run === 'build' || run === 'lint' || kind === 'types' ? '' : run;
+      runs = `${tool} ${run}`;
     }
     rest = [...front, ...more];
     // The folder can stand behind it too: npm test --prefix web
@@ -256,6 +268,7 @@ function checkOf(words: readonly string[]): Check | null {
     const hit = TOOLS.filter(([, x]) => line === x || line.startsWith(`${x} `)).sort((a, b) => b[1].length - a[1].length)[0];
     if (!hit) return null;
     kind = hit[0];
+    runs = hit[1].replace(/ (?:run|discover)$/, '');
     rest = own.slice(hit[1].split(' ').length);
     if (tool === 'vitest' && VITEST_OTHER.has(rest[0] ?? '')) return null;
     if (tool === 'jest' && rest.includes('--findRelatedTests')) script = 'related tests';
@@ -274,6 +287,7 @@ function checkOf(words: readonly string[]): Check | null {
       continue;
     }
     if (tool === 'go' && x === './...') continue;
+    if (kind === 'lint' && (x === '.' || x === './')) continue;
     if (tool === 'docker' && (x === '.' || x === '-t')) {
       if (x === '-t') i++;
       continue;
@@ -295,7 +309,7 @@ function checkOf(words: readonly string[]): Check | null {
   }
   if (others && rest.some((x) => x !== '-q')) sure = false;
   if (tool === 'go' && kind === 'test' && !rest.includes('./...') && !chosen.some((x) => !x.startsWith('-'))) chosen.push('one package');
-  return { kind, name: [script, ...chosen].filter(Boolean).join(' '), picks: picks && chosen.length > 0, sure, sums, folder, chosen };
+  return { kind, name: [script, ...chosen].filter(Boolean).join(' '), picks: picks && chosen.length > 0, sure, sums, folder, chosen, tool: runs };
 }
 
 /* ---------- what a command does ---------- */
@@ -322,6 +336,8 @@ function mayChange(p: Part): boolean {
   if (tool === 'sort') return w.some((x) => /^-o|^--output/.test(x));
   return !LOOKS.has(tool);
 }
+// Its flags say whether a linter mends what it finds; of a script nobody knows that, and many do.
+const mends = (c: Check, p: Part): boolean => c.kind === 'lint' && (SCRIPTED.has(nameOf(bare(p.words)[0])) || p.words.some((w) => /^(?:--fix.*|--write|--auto-?correct.*|-[aA])$/.test(w)));
 export const HOOKED = /lint-staged|Applying modifications|reformatted|files were modified by this hook/i;
 
 const MANY = 100; // steps of one command: nobody writes more, and to follow them takes long
@@ -342,7 +358,7 @@ export function readCommand(command: string, cut = false): Reading {
     if (first === 'cd' || first === 'pushd' || first === 'popd') {
       const plain = first === 'cd' && p.words.length <= 2 && to !== undefined && !/^[-~]|[$`*?]/.test(to) && p.before !== '||' && p.before !== '|' && p.after !== '|' && p.after !== '&';
       cds.push({ to: plain ? to : null, group: p.group });
-      steps.push({ words: p.words, kind: null, name: '', whole: null, cds: [], changes: false, sure: true, sums: false, make: false, cd: true, part: p });
+      steps.push({ words: p.words, kind: null, name: '', whole: null, tool: '', cds: [], changes: false, sure: true, sums: false, make: false, cd: true, part: p });
       continue;
     }
     const at = cds.filter((c) => p.group.startsWith(c.group)).map((c) => c.to);
@@ -355,9 +371,10 @@ export function readCommand(command: string, cut = false): Reading {
       name: check?.name ?? '',
       whole: check?.picks ? words.filter((w) => !check.chosen.includes(w)) : null,
       cds: (loose && (!check || cds.length > 0)) || at.includes(null) ? null : (at as string[]),
-      changes: loose || (check && check.kind !== 'build' ? writesHere(p) || p.words.some((w) => /^(?:-u|--update.*|--snapshot-update)$/.test(w)) : mayChange(p)),
+      changes: loose || (check && check.kind !== 'build' ? writesHere(p) || mends(check, p) || p.words.some((w) => /^(?:-u|--update.*|--snapshot-update)$/.test(w)) : mayChange(p)),
       sure: !!check?.sure,
       sums: !!check?.sums,
+      tool: check?.tool ?? '',
       make: nameOf(bare(p.words)[0]) === 'make',
       cd: false,
       part: p,
@@ -396,6 +413,7 @@ const ANSWERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'find', 'diff', 'cmp', 
 const FAILS: Record<CheckKind, RegExp> = {
   test: /^[ \t]*(?:(?:Tests|Test Files|Test Suites|Type Errors):?\s.*\b[1-9]\d* failed|Errors\s+[1-9]\d* errors?\b|[#ℹ] (?:fail|cancelled) [1-9]|test result: FAILED|--- FAIL|FAIL(?:ED)?\s|[1-9]\d* failing\b|ERROR: Coverage|error: test failed)|^.*\b[1-9]\d* (?:failed|errors?)\b.* in [\d.]+s\b|coverage threshold|Required test coverage|^Coverage failure/m,
   types: /\berror TS\d+:|^Found [1-9]\d* errors?\b|^[1-9]\d* errors?,/m,
+  lint: /✖ \d+ problems? \([1-9]\d* errors?|^Found [1-9]\d* errors?\b|\b[1-9]\d* offenses? detected|Code style issues? (?:were )?found|^[1-9]\d* files? would be reformatted/m,
   build: /^npm (?:ERR!|error)|\b[Bb]uild failed\b/m,
 };
 // What a runner says when tests ran and passed: only such a line is a proof that some did. Its first number is how many, and
@@ -523,7 +541,7 @@ export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
     } else {
       const code = saidCode(reading, i, text);
       const bad = FAILS[s.kind].test(text);
-      // An end without an error says enough of a type check or a build, but make has to be seen: it can find nothing to do.
+      // An end without an error says enough of a type check, a linter or a build, but make has to be seen: it can find nothing to do.
       const did = s.sure && !bad && (s.kind === 'test' ? shows && !parts.some((_, k) => k !== i && showsOther(parts, k)) : !NOTHING.test(text) && (!s.make || (text.trim() !== '' && !s.part.writes.length && s.part.after !== '|')));
       dids[i] = did;
       const first = parts.slice(0, i).every((p) => !bare(p.words).length || FREE.has(p.words[0]!)); // nothing in front of it can be what failed
@@ -547,6 +565,17 @@ export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
     if (ends[i] === 'passed') proven[i] = true;
   }
   return ends;
+}
+// A pipe or an "|| true" swallows how a check ended: then only what it printed tells that it failed. 'fails': it did. 'none': it printed
+// something, and no failure. Null: the end of this one says more, or less.
+export function toldOnly(reading: Reading, i: number, end: End, ok: boolean, output: string): 'fails' | 'none' | null {
+  const { kind, part } = reading.steps[i]!;
+  if (!kind || !ok || end === 'passed') return null;
+  const text = plain(output);
+  const code = saidCode(reading, i, text);
+  if (end === 'failed') return code === null ? 'fails' : null;
+  const began = part.before !== '||' && reading.steps.slice(0, i).every((s) => s.part.after !== '&&' || FREE.has(s.words[0] ?? ''));
+  return began && !code && !reading.loose && text.trim() && !part.writes.length && ![FAILS[kind], NO_END, WENT_ON, NO_FOLDER, OUTPUT_CUT].some((re) => re.test(text)) ? 'none' : null;
 }
 // Does this step print lines of something else, in which a runner may have summed up too: a file, or what git has?
 function showsOther(parts: readonly Part[], k: number): boolean {

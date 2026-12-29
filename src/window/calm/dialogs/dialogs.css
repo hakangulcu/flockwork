@@ -75,8 +75,3 @@
 [data-pages=new] .ui-dialog.import .pills{gap:2px;margin:0 -8px}[data-pages=new] .ui-dialog.import .pills .ui-button{color:var(--c-ink2);font:var(--c-small);font-weight:500}
 [data-pages=new] .ui-dialog.import .pills .ui-button[aria-pressed=true]{color:var(--c-ink);background:var(--pick)}
 [data-pages=new] .ui-dialog .ui-segments{padding:0;gap:2px;background:none}[data-pages=new] .ui-dialog .ui-segments button[aria-pressed=true]{background:var(--pick)}
-
-/* which chats wait for an answer, over the foot */
-[data-pages=new] .ui-pop.waits{padding:18px 20px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);font:var(--c-words);box-shadow:var(--c-side-lift)}
-[data-pages=new] .waits>h2{font:var(--c-words);font-weight:600}[data-pages=new] .waits b{font-weight:500}[data-pages=new] .waits small{font:var(--c-small);color:var(--c-ink2)}
-[data-pages=new] .waits .ui-account.tile{width:auto;height:21px;background:none;align-self:flex-start}

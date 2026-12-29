@@ -1,5 +1,6 @@
 // Since when a chat waits for him, and when one stopped before it was done. All pages take these times from here.
 import { staysCutOff } from '../shared/cuts';
+import { WAITS_FOR_USER } from '../shared/describe';
 import { canceledThere } from '../shared/says';
 import { OWN_REQUESTS, type Chat, type IsoTime, type TranscriptEvent } from '../shared/protocol';
 
@@ -32,11 +33,11 @@ const cutSince = (c: { words?: Chat['words'] }, lines?: readonly TranscriptEvent
 export const haltedAt = (c: Chat): IsoTime | null => (c.state === 'stopped' ? c.stoppedAt : (canceledThere(c) ?? (staysCutOff(c) ? cutSince(c) : null))) ?? null;
 
 // isCut: the quit of the app cut it off, and he has not looked. null: nobody tells, as of a question on its own screen.
-// Never the time of its last turn: that ended before it began to ask.
+// Never the time of its last turn, nor that of its last step: that ended before it began to ask.
 type Asks = Pick<Chat, 'asksTrust' | 'screenWaits' | 'state' | 'needs' | 'step' | 'words'>;
 export function waitsSince(c: Asks, isCut: boolean, lines: readonly TranscriptEvent[] | undefined): number | null {
   if (isCut) return time(cutSince(c, lines));
   // Its lines can come after it, and it can ask in its last answer: the engine tells both.
   const told = c.screenWaits ? null : (c.words?.asks?.at ?? (c.state === 'asked_you' ? c.words?.said?.at : null));
-  return time(c.asksTrust?.since) ?? askedAt(lines) ?? time(told ?? c.needs?.[0]?.at ?? c.step?.since);
+  return time(c.asksTrust?.since) ?? askedAt(lines) ?? time(told ?? c.needs?.[0]?.at ?? (c.step?.text === WAITS_FOR_USER ? c.step.since : null));
 }

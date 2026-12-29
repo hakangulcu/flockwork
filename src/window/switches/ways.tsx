@@ -4,19 +4,20 @@ import { createContext, useContext } from 'react';
 import type { Id } from '../../shared/protocol';
 import { readyTasks, type Merges, type ReadyTask } from '../home';
 import type { Model } from '../model';
+import { isReady } from '../verdict';
 import { switchesOn } from './on';
 import './switches.css';
 
 export interface Ways {
   model: Model;
-  ready: ReadonlyMap<Id, readonly ReadyTask[]>; // of each project, those that would stand on its page as ready
+  ready: ReadonlyMap<Id, readonly ReadyTask[]>; // of each project, those whose verdict is that they are ready
   at: Id | null; // the page of this one shows
   open(projectId: Id): void;
 }
-// Counted once, for all of them: by what git said for "Ready to merge" on Home.
+// Counted once, for all of them: by the same verdict as the rows of Home.
 export function readyIn(model: Model, merges: Merges): Ways['ready'] {
   const ready = new Map<Id, ReadyTask[]>();
-  for (const r of merges.size ? readyTasks(model, merges) : [])
+  for (const r of merges.size ? readyTasks(model, merges).filter(isReady) : [])
     if (switchesOn(model, r.projectId) && model.task(r.taskId)?.baseBranch === model.project(r.projectId)?.baseBranch) ready.set(r.projectId, [...(ready.get(r.projectId) ?? []), r]);
   return ready;
 }
@@ -37,18 +38,15 @@ export function ToSwitches({ project }: { project: Id }) {
   );
 }
 
-// On Home: only the project with the most, and only when there are two to see together.
+// On Home, beside the head of what is still to merge: only the project with the most, and only when there are two to see together.
 export function MostReady() {
   const ways = useContext(WaysTo);
   const [most] = [...(ways?.ready ?? [])].sort(([, a], [, b]) => b.length - a.length);
   if (!most || most[1].length < 2) return null;
   return (
-    <>
-      {' · '}
-      <button type="button" className="c-link" title="See them together in one running product, before you merge" onClick={() => ways!.open(most[0])}>
-        {toDo(most[1])} in {ways!.model.project(most[0])!.name}
-      </button>
-    </>
+    <button type="button" className="c-link" title={`${toDo(most[1])} in ${ways!.model.project(most[0])!.name}: see them in one running product, before you merge`} onClick={() => ways!.open(most[0])}>
+      See them together
+    </button>
   );
 }
 

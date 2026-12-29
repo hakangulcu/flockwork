@@ -25,7 +25,7 @@ import { INTERRUPTED_HERE, INTERRUPTED_THERE, cutByQuit, cutOf, staysCutOff } fr
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { NO_PLACE_OF_AGENT, changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
-import { presentAgents } from '../shared/says';
+import { presentAgents, saidNothing } from '../shared/says';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -34,6 +34,7 @@ import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { BEHIND, FAILED, SILENT, canceledThere, failedFor, silentFor } from '../shared/says';
 import { asSettings } from './settingsName';
+import { NEXT } from './state/pages';
 import { askedOf, present, type Past } from './state/transcript';
 
 const MIN = 60_000;
@@ -109,9 +110,10 @@ export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) &
 export const isRunning = (c: Chat) =>
   !c.openElsewhere && (c.state === 'starting' || c.state === 'working' || awaitsAnswer(c) || c.state === 'waiting_for_chat' || agentsGoOn(c));
 
-// What went wrong with a chat, as a key the window keeps once the user has seen it. A turn the quit cut off needs
+// What went wrong with a chat and when, as a key the window keeps once the user has seen it. A turn the quit cut off needs
 // none: the engine keeps that chat unread until it is opened.
-export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
+const crashOf = (c: Chat) => `${c.id} crashed`;
+export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${crashOf(c)} ${c.words?.failed?.at ?? c.lastTurnAt ?? ''}` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
 
 // The same for the agents of a chat that failed in its present work: another one makes it news again.
 const agentsFailed = (c: Chat) => presentAgents(c).filter((a) => a.state === 'failed');
@@ -119,9 +121,14 @@ export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n,
 const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
 
 // The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
-export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null): readonly string[] {
+// A chat that failed is not seen by a look: it stays until it runs again, is removed, or they press Seen (state/seen.ts). The
+// earlier pages have no Seen, so there a look is enough.
+export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null, byLook = !NEXT): readonly string[] {
   const next = chats.flatMap((c) => {
-    return [troubleOf(c), failedOf(c)].filter((x): x is string => !!x && (c.id === lookingAt || seen.includes(x)));
+    const trouble = troubleOf(c);
+    // Versions before kept a crash without its time: that stands for the one that is there now.
+    const old = c.state === 'crashed' && seen.includes(crashOf(c));
+    return [trouble, failedOf(c)].filter((x): x is string => !!x && ((old && x === trouble) || (c.id === lookingAt && (byLook || x !== trouble || c.state !== 'crashed')) || seen.includes(x)));
   });
   return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
 }
@@ -137,8 +144,10 @@ export const ago = (iso: string, now = Date.now()) => {
 // The locale that times are written in: the Mac's own way, told at the start, else the browser's. 04:00 or 4:00 AM.
 let times: string | undefined;
 let time: Intl.DateTimeFormatOptions;
+const written = new Map<string, string>(); // the pages say the same times again at each event, and writing one is slow
 export function tellTimesAs(locale?: string): void {
   times = locale;
+  written.clear();
   const twelve = new Intl.DateTimeFormat(times, { hour: 'numeric' }).resolvedOptions().hour12;
   time = { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit' };
 }
@@ -147,8 +156,15 @@ tellTimesAs();
 export function clock(iso: string, now = Date.now()): string {
   const [at, today] = [new Date(iso), new Date(now)];
   const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (!days) return at.toLocaleTimeString(times, time);
-  return at.toLocaleString(times, { ...(days > 0 && days <= 6 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), ...time });
+  const how = !days ? 'time' : days > 0 && days <= 6 ? 'weekday' : 'date'; // worked out anew each time: at midnight it changes
+  const key = `${how} ${Math.floor(at.getTime() / MIN)} ${at.getTimezoneOffset()}`; // he may take the Mac to another time zone
+  let says = written.get(key);
+  if (says === undefined) {
+    says = how === 'time' ? at.toLocaleTimeString(times, time) : at.toLocaleString(times, { ...(how === 'weekday' ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), ...time });
+    if (written.size >= 5000) written.clear();
+    written.set(key, says);
+  }
+  return says;
 }
 // Formats a future limit reset time: "at 16:00" today, weekday + time within 6 days, month + day + time beyond that.
 export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
@@ -677,7 +693,7 @@ export class Model {
       case 'account_limit':
         return 'limit';
       case 'finished_unread':
-        return 'unread';
+        return NEXT && saidNothing(c) ? 'new' : 'unread';
       case 'stopped':
         return c.stopping ? 'stopping' : 'stopped';
       case 'starting':
@@ -685,6 +701,7 @@ export class Model {
         return c.state;
       default:
         if (staysCutOff(c)) return 'cut';
+        if (NEXT && saidNothing(c)) return 'new';
         return c.lastTurnAt || this.infoOf(c).jobs ? 'done' : 'new';
     }
   }
@@ -701,17 +718,19 @@ export class Model {
     return SIGNS[sign].label;
   }
   // What went wrong in the work of these chats (a task's, a project's, or one alone), as far as the app knows it for sure:
-  // agents that failed, and a last command that did. '' when nothing did, and as long as one of them works or needs the user:
+  // agents that failed, in a task the checks that did and that nothing settled, and elsewhere a last command. '' when nothing did, and as long as one of them works or needs the user:
   // then that is what counts. What a chat writes about its work is never read. It stays until the chat gets its next message,
   // also once the user has seen it; what was merged is settled.
   problem(chats: readonly Chat[]): string {
     if (chats.some((c) => isWorking(c) || this.needsYou(c))) return '';
-    const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
+    const over = chats.filter((c) => ['done', 'unread', 'new'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
     const agents = failedAgents(over);
-    const commands = [...new Set(over.flatMap((c) => c.failedCommand ?? []))];
+    const commands = [...new Set(over.flatMap((c) => (c.taskId ? null : c.failedCommand) ?? []))];
+    const checks = [...new Set(over.flatMap((c) => (c.isCoder && c.taskId) || []))].reduce((n, id) => n + (this.task(id)?.checks?.failed ?? 0), 0);
     const [first] = commands;
     const ran = commands.length > 1 ? `${commands.length} commands` : first && (first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first).replace(/\s+/g, ' ');
-    return agents || ran ? `${[agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, ran].filter(Boolean).join(' and ')} failed` : '';
+    const all = [agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, checks && `${checks} ${checks === 1 ? 'check' : 'checks'}`, ran].filter(Boolean);
+    return all.length ? `${all.join(' and ')} failed` : '';
   }
   // How it shows with that told apart from work that ended well: the sign, its word and its words in full.
   outcome(c: Chat): { is: Shape; word: string; label: string } {

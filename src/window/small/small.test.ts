@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Chat } from '../../shared/protocol';
+import { checksNow } from '../../shared/verdict';
 import { countOf, needsHim } from '../counts';
 import { makeDemo } from '../demo/data';
 import { withSmallDay, type SmallDay } from '../demo/small-days';
@@ -19,7 +20,10 @@ afterAll(() => void vi.useRealTimers());
 
 const day = (d: SmallDay) => {
   const data = withSmallDay(makeDemo(NOW), d, NOW);
-  return { s: data.events.reduce(reduce, initialState), ready: data.ready! };
+  const s = data.events.reduce(reduce, initialState);
+  const trusted = { at: new Date(NOW).toISOString(), folder: '/' };
+  const checks = checksNow({ checks: [{ kind: 'test', name: '', text: 'npm test', chatId: '', by: 'user', at: trusted.at, end: 'passed', after: { files: 0, commands: 0 }, step: '' }] });
+  return { s: { ...s, app: { ...s.app!, projects: s.app!.projects.map((p) => ({ ...p, trusted })), tasks: s.app!.tasks.map((t) => ({ ...t, checks })) } }, ready: data.ready! };
 };
 const modelOf = (s: ClientState, offline = false) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, offline);
 const shows = (s: ClientState, ready: readonly string[] = [], offline = false): Small => {
@@ -95,8 +99,18 @@ describe('who stands where', () => {
     const { s } = day('usual');
     expect(names(shows(change(s, 'Undo for deleted orders', { unread: false, state: 'idle', lookedAt: new Date(NOW).toISOString() })))).toMatchObject({ done: expect.not.arrayContaining(['Undo for deleted orders']), seen: 14 }); // with the one that is not ready to merge here
     const undo = s.app!.chats.find((c) => c.name === 'Undo for deleted orders')!;
-    const fresh = reduce(s, { type: 'chat', chat: { ...undo, id: 'fresh', name: 'Fresh', words: undefined, unread: false, state: 'idle' } });
+    const fresh = reduce(s, { type: 'chat', chat: { ...undo, id: 'fresh', name: 'Fresh', words: undefined, lastTurnAt: null, unread: false, state: 'idle' } });
     expect(Object.values(shows(fresh).rows).flat().some((r) => r.name === 'Fresh')).toBe(false);
+  });
+
+  it('an old question to him does not hide that the chat failed after it', () => {
+    const { s } = day('usual');
+    const name = 'Undo for deleted orders';
+    const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+    const words = { seq: 9, orderAt: at(30), answeredAt: at(5), said: { text: 'I look at it.', at: at(5) }, ends: { id: 'ends:1', text: 'May I clean the old logs?', at: at(20), over: true as const } };
+    const row = (x: Partial<Chat['words']>) => shows(change(s, name, { state: 'idle', unread: false, words: { ...words, ...x } as Chat['words'] })).rows.done.find((r) => r.name === name)!;
+    expect(row({ failed: { text: 'It broke.', at: at(5) } })).toMatchObject({ is: 'failed', word: 'Failed', title: expect.stringMatching(/Failed .*\n.*May I clean the old logs\?/) });
+    expect(row({ answeredAt: at(20) })).toMatchObject({ is: 'came', word: 'Left a question' });
   });
 
   it('a row for the news of several chats of a task: a press marks only the one that opens, Seen marks all', () => {
@@ -113,14 +127,24 @@ describe('who stands where', () => {
     }
   });
 
-  it('a task that is ready to merge says so and opens, also while a chat of it is at its limit', () => {
+  it('a task that git calls ready opens also while a chat of it is at its limit, and says that first', () => {
     const { s } = day('usual');
     const name = 'Weight limits per country';
     const task = s.app!.tasks.find((t) => t.name === name)!;
     const held = { ...s.app!.chats.find((c) => c.id === task.coderChatId)!, id: 'held', name: 'Lead', isCoder: false, parentId: null, state: 'account_limit' as const, limitResetsAt: null };
     const now = shows(reduce(s, { type: 'chat', chat: held }), [task.id]);
     const row = now.rows.work.find((r) => r.name === name)!;
-    expect([row.word, row.thing, row.label.endsWith('ready to merge, used up'), now.held]).toEqual(['Ready to merge', { kind: 'task', id: task.id }, true, 1]);
+    expect([row.word, row.thing, row.label.endsWith('used up'), now.held]).toEqual(['Used up', { kind: 'task', id: task.id }, true, 1]);
+  });
+
+  it('a task that something holds back says that, in the words of Home, and is not called ready', () => {
+    const { s } = day('usual');
+    const name = 'Weight limits per country';
+    const model = modelOf(s);
+    const id = s.app!.tasks.find((t) => t.name === name)!.id;
+    const merges: Merges = new Map(mergeAsks(model).map((a) => [a.key, a.taskId === id ? { step: 'conflict', way: 'merge', conflicts: ['a.ts'] } : { step: 'empty', way: 'merge' }]));
+    const row = smallOf(model, model, merges, new Set(), s.app!.projects.map((p) => p.id)).rows.done.find((r) => r.name === name)!;
+    expect([row.word, row.thing]).toEqual(['Not ready: conflicts with main', { kind: 'task', id }]);
   });
 
   it('one that was cut off, or that he cancelled in its terminal, says so with the word of the list, and did not finish', () => {

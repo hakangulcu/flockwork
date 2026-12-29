@@ -5,8 +5,8 @@ import type { Chat, Meanwhile as Found, MeanwhileBase, MeanwhileCommit, Meanwhil
 import { makeDemo } from '../../demo/data';
 import { clock, Model } from '../../model';
 import { initialState, reduce } from '../../state/reducer';
-import { Meanwhile } from './Meanwhile';
-import { baseLine, clashedWith, hereOf, inPlace, itemsOf, lookedLine, newsOf, othersLine, rowOf, underRows, type Here } from './meanwhileLines';
+import { Others } from './Meanwhile';
+import { clashedWith, hereOf, inPlace, itemLine, itemsOf, lacksSome, lookedLine, newsOf, rowOf, underRows, type Here } from './meanwhileLines';
 
 const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const [SPLIT, DOCS, TEST] = [{ path: 'src/split.ts' }, { path: 'docs/a.md' }, { path: 'test/a.test.ts' }];
@@ -29,46 +29,30 @@ const own = pull(219, 'me', [BAD], { mine: true });
 const more = (n: number, x: Partial<MeanwhilePull> = {}) => Array.from({ length: n }, (_, i) => pull(i + 1, `p${i}`, [TEST], x));
 const t = { id: 't', baseBranch: 'main' } as Task;
 
-it('says beside the merge who else is at the same files and how bad it is, and never takes "not known" for "no conflict"', () => {
-  const says = (m: Found | undefined, h: Here[] = []) => {
-    const line = othersLine(m, h);
-    return line && [line.text, line.loud];
-  };
-  expect(says(found([mira]))).toEqual(["mira-k's pull request #214 changes 3 of the same files, 1 would conflict", true]);
-  expect(says(found([pull(1, 'a', [BAD, { ...DOCS, conflict: true }])]))![0]).toBe("a's pull request #1 changes 2 of the same files, all would conflict");
-  expect(says(found([own]))).toEqual(['Your pull request #219 changes split.ts too, and would conflict', true]);
-  expect(says(found([{ ...quiet, draft: true }]))).toEqual(["mira-k's draft pull request #214 changes 2 of the same files", false]);
-  expect(says(found([{ ...quiet, conflict: 'unknown' }]))).toEqual(["mira-k's pull request #214 changes 2 of the same files, not known whether they conflict", false]);
-  expect(says(found([mira, own, ...more(18)], { pullCount: 47, more: true }))).toEqual(["mira-k's pull request #214 and your #219 would conflict, at least 45 more change the same files", true]);
-  expect(says(found([mira, own, pull(3, 'c', [BAD]), ...more(12)]))![0]).toBe('3 pull requests would conflict, 12 more change the same files');
-  expect(says(found(Array.from({ length: 20 }, (_, i) => pull(i, 'a', [BAD])), { pullCount: 24 }))![0]).toBe('At least 20 pull requests would conflict, 4 more change the same files');
-  expect(says(found([mira]), [here()])![0]).toBe("mira-k's pull request #214 would conflict, and your task Price rounding changed the same files");
-  expect(says(found(more(3)), [here()])).toEqual(['1 task here and 3 pull requests change the same files', false]);
-  expect(says(found([...more(1), ...more(1, { conflict: 'unknown' })]))![0]).toBe('2 pull requests change the same files, not known whether they conflict');
-  expect(says(found(more(20), { pullCount: 46, more: true }))![0]).toBe('At least 46 pull requests change the same files, not known whether they conflict'); // of 26 nothing more is known
-  expect(says(undefined, [here()])).toEqual(['Your task Price rounding changed split.ts too', false]);
-  expect(says(undefined, [here({ kind: 'main', name: '“Prices”', fileCount: 2 })])![0]).toBe("Your chat “Prices” changed 2 of the same files, in the project's main folder");
-  // GitHub did not answer since: what he reads is from before.
-  const [then, now] = [at(140), at(1)];
-  expect(says(found([mira], { at: then, late: { at: now } }))![0]).toBe(`mira-k's pull request #214 changes 3 of the same files, 1 would conflict, as of ${clock(then)}`);
-  // Files that many change say nothing here, and count nowhere.
-  const usual = pull(9, 'z', [TEST], { usual: true });
-  expect(says(found([mira, usual]))![0]).toBe(says(found([mira]))![0]);
-  expect([says(found([usual]), [here({ usual: true })]), says(found([])), says(undefined)]).toEqual([null, null, null]);
+// Each of them as a line among what weighs, with whether it would conflict.
+const lines = (m: Found | undefined, h: Here[] = [], boxed = false) => itemsOf(m, h).map((i) => [itemLine(i, boxed), i.loud]);
+
+it('has one line for each who is at the same files, says how bad it is, and never takes "not known" for "no conflict"', () => {
+  expect(lines(found([mira]))).toEqual([['Pull request 214 of mira-k would conflict: both change split.ts', true]]);
+  expect(lines(found([pull(1, 'a', [BAD, { ...DOCS, conflict: true }, TEST])]))[0]![0]).toBe('Pull request 1 of a would conflict: both change split.ts and 1 more');
+  expect(lines(found([pull(1, 'a', [BAD, { ...DOCS, conflict: true }], { fileCount: 60 })]))[0]![0]).toBe('Pull request 1 of a would conflict: both change split.ts and at least 1 more');
+  expect(lines(found([own]))).toEqual([['Your pull request 219 would conflict: both change split.ts', true]]);
+  expect(lines(found([{ ...quiet, draft: true }]))).toEqual([['Draft pull request 214 of mira-k changes 2 of the same files', false]]);
+  expect(lines(found([{ ...quiet, conflict: 'unknown' }]))).toEqual([['Pull request 214 of mira-k changes 2 of the same files, not known whether they conflict', false]]);
+  expect(lines(undefined, [here()])).toEqual([['Your task Price rounding changed split.ts too', false]]);
+  expect(lines(undefined, [here({ kind: 'main', name: '“Prices”', fileCount: 2 })])[0]![0]).toBe("Your chat “Prices” changed 2 of the same files, in the project's main folder");
+  // Of those that GitHub did not tell, or not now, a line below them all tells.
+  expect([found([mira]), found([mira], { pullCount: 24 }), found([mira], { more: true }), found([mira], { late: { at: at(1) } }), found([], { at: null })].map(lacksSome)).toEqual([false, true, true, true, true]);
 });
 
 it('says what came into the base, and whose lines they are only where that is certain', () => {
-  const says = (b: MeanwhileBase, boxed = false) => {
-    const line = baseLine(t, b, boxed);
-    return line && [line.text, line.loud];
-  };
+  const says = (b: MeanwhileBase, boxed = false) => lines(found([], { base: b }), [], boxed)[0]!;
   const [one, two] = [base([commit('1', 'Jonas Weber', 231)], [DOCS, TEST]), base([commit('1', 'Jonas Weber', 231), commit('2', 'Selin Aydın', null)], [BAD, DOCS])];
   expect(says(one)).toEqual(['Jonas Weber changed 2 of the same files on main since this began', false]);
   expect(says(two)).toEqual(['2 commits on main changed 2 of the same files since this began, 1 would conflict', true]);
-  expect(says(two, true)).toEqual(['2 commits on main changed 2 of the same files since this began', false]); // the box says that it conflicts
-  expect(says({ ...one, commitCount: 200, more: true })![0]).toMatch(/^At least 200 commits on main/);
-  expect(says({ ...one, files: [{ path: 'a, b.ts' }], fileCount: 1 })![0]).toBe('Jonas Weber changed a, b.ts too on main since this began');
-  expect(says(base([commit('1', 'Me', 7, { taskId: 't' })], [DOCS]))).toBeNull(); // the task's own work, merged before
+  expect(says(two, true)[0]).toBe('2 commits on main changed 2 of the same files since this began'); // the first line says that it conflicts
+  expect(says({ ...one, commitCount: 200, more: true })[0]).toMatch(/^At least 200 commits on main/);
+  expect(says({ ...one, files: [{ path: 'a, b.ts' }], fileCount: 1 })[0]).toBe('Jonas Weber changed a, b.ts too on main since this began');
 
   const box = (conflicts: string[]): Pick<MergeState, 'step' | 'way' | 'conflicts'> => ({ step: 'conflict', way: 'merge', conflicts });
   const his = base([commit('1', 'Selin Aydın', 187), commit('2', 'Selin Aydın', 187)], [BAD, DOCS]);
@@ -133,10 +117,11 @@ it('shows it while the implementer still works and nothing is committed: the fil
   const early = found([pull(190, 'jonas-w', [{ ...SPLIT, uncommitted: true }], { conflict: 'unknown' })]);
   const task = { ...app.tasks[0]!, id: 't', name: 'Rate limits', status: 'open', baseBranch: 'main', coderChatId: 'coder', meanwhile: early } as Task;
   const model = new Model({ ...app, tasks: [task], chats: [coder], sameWork: [] }, {}, new Set(), Date.now());
-  const html = renderToStaticMarkup(createElement(Meanwhile, { model, t: task, coder, m: null, run: async () => {}, going: null, onGo: () => {} }));
+  const item = itemsOf(early, [])[0]!;
+  const html = renderToStaticMarkup(createElement(Others, { model, t: task, run: async () => {}, x: item, boxed: false, tells: 'Backend engineer', onTell: () => {}, onGo: () => {} }));
   expect(html.replace(/<[^>]+>/g, ' ')).toMatch(/jonas-w\s+Title 190\s+Changes split\.ts too, not committed here yet.*Tell\s+Backend engineer/s);
   expect(html).not.toContain('onflict');
-  expect(othersLine(early, [])!.text).toBe("jonas-w's pull request #190 changes split.ts too, not committed here yet");
+  expect(itemLine(item, false)).toBe('Pull request 190 of jonas-w changes split.ts too, not committed here yet');
   expect(newsOf(early)!.text).toBe('jonas-w changes split.ts too');
 });
 
@@ -153,5 +138,5 @@ it('knows the others in this app: another task, a chat in the main folder, two c
     ['here 2', `“${c.name}”`, { kind: 'chat', id: c.id }],
     ['here 1', b.name, { kind: 'task', id: b.id }],
   ]);
-  expect(othersLine(undefined, [list[0]!])!.text).toBe(`“${c.name}” and “${d.name}” write in the same folder at the same time`);
+  expect(lines(undefined, [list[0]!])[0]![0]).toBe(`“${c.name}” and “${d.name}” write in the same folder at the same time`);
 });

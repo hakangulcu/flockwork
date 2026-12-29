@@ -8,12 +8,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeRunningSessions } from '../../src/engine/adapters/claude-history.js';
-import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { listProcesses, processStart, type Process } from '../../src/engine/adapters/common.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import { endedAsking, planNow, planSays } from '../../src/shared/says.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -485,8 +486,9 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   a.does(runs('a-1', 'npm run lint'), gave('a-1', 'ok'), calls('c-b', 'Agent', { description: 'x' }), launched('c-b'));
   const b = agentOf('s-1', dir, 'b', { toolUseId: 'c-b', parentAgentId: 'a', spawnDepth: 2 });
   b.does(calls('b-1', 'Read', { file_path: 'src/auth.ts' }));
-  agentOf('s-1', dir, 'bad', { toolUseId: 'c-bad', finished: true });
-  chat(over('bad', 'failed', 'no network'), answered('u3', 'They work on it.'), { type: 'system', uuid: 'u4', subtype: 'turn_duration', durationMs: 5 });
+  // An API error ended it: its file never says that it finished, and why stands in the summary alone.
+  agentOf('s-1', dir, 'bad', { toolUseId: 'c-bad' }).does({ type: 'assistant', isApiErrorMessage: true, message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error: 529' }] } });
+  chat({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>bad</task-id>\n<status>failed</status>\n<summary>Agent "bad" failed: no network</summary>\n</task-notification>' }, answered('u3', 'They work on it.'), { type: 'system', uuid: 'u4', subtype: 'turn_duration', durationMs: 5 });
   await openLong('s-1', dir);
   await start();
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');
@@ -812,6 +814,38 @@ it('shows what two chats wrote each other in the last days, each message once', 
   expect(tells()[0]).toMatchObject({ from: h.chat('Planner').id, to: h.chat('Builder').id, text: 'The plan is ready', summary: 'S1' });
 });
 
+it('keeps saying the plan of a lead that ended its turn to wait for a chat it gave work to, and not after an order of another one', async () => {
+  const dir = repo('code/app');
+  const min = (n: number) => ({ timestamp: new Date(Date.now() - n * MINUTE).toISOString() });
+  const items = ['Read', 'Collect', 'Check'].map((content, i) => ({ content, status: ['completed', 'in_progress', 'pending'][i] }));
+  for (const [id, name] of [['lead', 'Lead'], ['kid', 'Kid'], ['other', 'Other']]) {
+    write(fileOf(`s-${id}`, dir), { ...said(dir, `${id}-1`, name), ...min(90) }, { ...answered(`${id}-2`, 'Done.'), ...min(89) });
+    appRecord(id!, `s-${id}`);
+    await open(`s-${id}`, dir, '', { entrypoint: 'claude-desktop', status: 'busy' });
+  }
+  await start();
+  await h.waitFor(() => chats().length === 3, 'the three');
+  const lead = fileOf('s-lead', dir);
+  const shows = async (step: string) => {
+    await h.waitFor(() => h.chat('Lead').step?.text.includes(step), step);
+    await looks();
+    return planSays(h.chat('Lead'));
+  };
+  const works = (id: string, command: string, at: number) => ({ ...calls(id, 'Bash', { command }), ...min(at) });
+  write(lead, { ...calls('p', 'mcp__ccd_turn__update_plan', { items }), ...min(60) }, gives('p', 'Plan shown (3 steps).', {}, min(60)), ...toApp('1', 'kid', 'Look at the store', min(59)), { ...answered('e1', 'I wait for it.'), ...min(58) });
+  write(fileOf('s-kid', dir), fromApp('1', 'lead', 'Look at the store', min(59)));
+  await h.waitFor(() => h.engine.snapshot().messages.length === 1, 'the work it gave');
+  write(fileOf('s-kid', dir), ...toApp('2', 'lead', 'Two faults', min(30)), { ...answered('k1', 'I told the lead.'), ...min(29) });
+  write(lead, fromApp('2', 'kid', 'Two faults', min(30)), works('b1', 'make one', 30));
+  expect(await shows('make one')).toBe('Step 2 of 3: Collect');
+
+  // All of them rested, then somebody else gives it a job.
+  write(lead, gives('b1', 'ok', {}, min(28)), { ...answered('e2', 'Both faults are known now.'), ...min(28) });
+  write(fileOf('s-other', dir), ...toApp('3', 'lead', 'Now the import', min(5)));
+  write(lead, fromApp('3', 'other', 'Now the import', min(5)), works('b2', 'make two', 5));
+  expect(await shows('make two')).toBeNull();
+});
+
 // What the Claude app keeps of one of its sessions, far more than the app reads.
 const APP_SESSIONS = 'Library/Application Support/Claude/claude-code-sessions';
 const appRecord = (id: string, cliSessionId: string, more: Record<string, unknown> = {}) => {
@@ -917,6 +951,66 @@ it('knows which chat of the Claude app started which, also from another project 
   await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
   expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
   expect(h.chat('By the user').startedBy ?? null).toBeNull();
+
+  // Set free, by the chat or by the user: the record keeps who started it, and says so beside that.
+  const free = { lineageDetached: true, lineageDetachedBy: 'agent' };
+  const words = () => h.chat('Proposed, started later').words;
+  write(fileOf('s-later', one), answered('q1', 'The page is ready. Shall I push it?'));
+  await h.waitFor(() => words()?.ends, 'its question to the lead');
+  write(fileOf('s-later', one), fromApp('9', 'lead', 'Yes'), answered('q2', 'Pushed the page to the branch.'));
+  await h.waitFor(() => words()!.said?.text.startsWith('Pushed'), 'what it did then');
+  const startedIt = { spawnedFrom: { sessionId: 'local_lead', title: 'The lead' } };
+  appRecord('later', 's-later', { ...free, ...startedIt });
+  await h.waitFor(() => !h.chat('Proposed, started later').startedBy, 'it is on its own while the app runs');
+  expect(endedAsking(h.chat('Proposed, started later'))).toBeNull(); // the lead answered that: it is no question to the user now
+  await h.close(true);
+  appRecord('said', 's-said', { ...free, lineageDetachedBy: 'user', ...startedIt });
+  await start();
+  await h.waitFor(() => !h.chat('Started in its words').startedBy, 'it is on its own after a restart');
+  await looks();
+  expect(['Started in its words', 'Proposed, started later'].map((name) => h.chat(name).startedBy)).toEqual([null, null]);
+});
+
+it('knows how far the plan of a chat outside is, and which pull requests its file names, also of what an earlier version read', async () => {
+  const dir = repo('code/shop');
+  const plans = (n: string, input: Record<string, unknown>) => calls(n, 'mcp__ccd_turn__update_plan', input);
+  const link = (number: number, more = {}) => ({ type: 'pr-link', sessionId: 's-1', prNumber: number, prUrl: `https://github.com/acme/shop/pull/${number}`, prRepository: 'acme/shop', ...more });
+  const items = ['Read the rules', 'Mend the export', 'Check it'].map((content, i) => ({ content, status: i ? 'pending' : 'in_progress' }));
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Mend the export'), plans('1', { scope: 'first_task', items }), gives('1', 'Plan shown (3 steps).', {}), link(7), link(7));
+  await open('s-1', dir, '', { entrypoint: 'claude-desktop', status: 'busy' });
+  await start();
+  const one = () => h.chat('Mend the export');
+  const pull = (number: number) => ({ repo: 'acme/shop', number, url: `https://github.com/acme/shop/pull/${number}` });
+  await h.waitFor(() => one()?.plan && one().pulls, 'the plan and the pull request');
+  expect(planNow(one())).toMatchObject({ of: 3, done: 0, step: { n: 1, text: 'Read the rules' }, next: 'Mend the export' });
+  expect(one().pulls).toEqual([pull(7)]);
+
+  // Of a copied line of another session, and of an address that is another one than it says, the app says nothing.
+  write(fileOf('s-1', dir), plans('2', { advance: true }), gives('2', 'Plan updated: step 2 of 3 is in progress.', {}), link(8, { sessionId: 's-0' }), link(9, { prUrl: 'https://example.com/acme/shop/pull/9' }), link(10));
+  await h.waitFor(() => one().pulls!.length > 1 && planNow(one())?.done, 'what came since');
+  expect(one().pulls).toEqual([pull(7), pull(10)]);
+  expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
+
+  // It rests, and a chat gives it a new job: that plan was for the one before.
+  const later = (min: number) => ({ timestamp: new Date(Date.now() + min * MINUTE).toISOString() });
+  write(fileOf('s-1', dir), { ...answered('e1', 'I stop here.'), ...later(1) }, fromApp('5', 'lead', 'Now the import', later(30)), { ...calls('5b', 'Bash', { command: 'make import' }), ...later(30) });
+  await h.waitFor(() => one().step?.text.includes('make import'), 'its work on that');
+  expect(planNow(one())).toBeNull();
+  write(fileOf('s-1', dir), { ...plans('6', { start: 2 }), ...later(31) });
+  await h.waitFor(() => planSays(one()), 'the plan that it goes on with');
+
+  // An earlier version kept no plan: it is read once from the transcript.
+  await h.close(true);
+  const store = new Store(path.join(home, 'data'));
+  store.putSetting('plansKept', '');
+  const one1 = store.listChats().find((c) => c.sessionId === 's-1')!.id;
+  for (let i = 0; i < 250; i++) store.appendTranscript(one1, new Date().toISOString(), { type: 'thinking', text: 'x' }); // more than it reads in one go
+  const { plan: _, ...kept } = store.listChats().find((c) => c.sessionId === 's-1')!;
+  store.putChat(kept);
+  store.close();
+  await start();
+  await h.waitFor(() => one()?.plan && planSays(one()), 'the plan again');
+  expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
 });
 
 it('brings in the closed chats that an open one wrote with, or that started it, and those they wrote with', async () => {
@@ -1635,8 +1729,8 @@ it('shows a chat that another one started through scripts under it, with one ask
   write(fileOf('s-a', tree), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [agent('ag1', 'Reader'), agent('ag2', 'Critic')] } });
   await until(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Alpha').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_call'), 'the agents');
   await looks();
-  // Longer than what is kept of a command: it writes the question to a file first.
-  const long = `cat > ask.md <<E\n${'Look at the totals of the basket. '.repeat(120)}\nE\npython3 ask.py "review"`;
+  // Longer than what is kept of a command, with a sign that the list of processes shows as others: it writes the question to a file first.
+  const long = `cat > ask.md <<E\n${'Look at the totals — all of them. '.repeat(120)}\nE\npython3 ask.py "review"`;
   for (const [n, command, description] of [['ag1', 'python3 other.py', 'Reader'], ['ag2', long, 'Critic']] as const) {
     fs.mkdirSync(agents, { recursive: true });
     fs.writeFileSync(path.join(agents, `agent-${n}.meta.json`), JSON.stringify({ toolUseId: n, description }));
@@ -1645,7 +1739,7 @@ it('shows a chat that another one started through scripts under it, with one ask
 
   const file = fileOf('s-b', temp);
   const ask = (n: number, text: string) => write(file, { ...said(temp, `q${n}`, text), entrypoint: 'sdk-cli' });
-  const first = await startedBy(alpha.pid, long.replaceAll('\n', '\\012'), 's-b', temp);
+  const first = await startedBy(alpha.pid, long.replaceAll('\n', '\\012').replaceAll('—', 'M-bM^@M^T'), 's-b', temp);
   await looks(); // its file is not there yet
   ask(1, '<task>Review the plan</task>');
   await h.waitFor(() => messages().length === 1, 'the ask');
@@ -1838,6 +1932,71 @@ it('calls a Gemini chat as the command that started it does, and tells two of on
   // No command says it: the folder, as ever. The next one from there says what it is about.
   expect(await run('Is the search slow?')).toBe('side');
   expect(await run('Who may see the orders?')).toBe('side: Who may see the orders?');
+});
+
+// A command of a chat as its shell runs it, for real: the shell ends at once, and what it left behind has nobody above it.
+const TOOL = 'agy-tools/ask.py';
+async function leavesBehind(command: string, cwd: string) {
+  const shell = spawn('/bin/zsh', ['-c', `source /dev/null && eval '${command}'`], { cwd, stdio: 'ignore', env: { ...process.env, HOME: home } });
+  await new Promise((r) => shell.on('exit', r));
+  let all: Process[] = [];
+  await until(async () => (all = (await listProcesses()).filter((p) => p.command.includes(home) || p.command.includes(TOOL))).some((p) => /^agy -p/.test(p.command)), 'the run');
+  const cli = all.find((p) => /^agy -p/.test(p.command))!;
+  const top = all.find((p) => p.pid === cli.ppid)!;
+  left.push(top.pid, cli.pid);
+  expect(top.ppid).toBe(1);
+  return { all: [top, cli], cli };
+}
+const left: number[] = []; // by their numbers: what this test started
+const endLeft = () => left.splice(0).forEach((pid) => void (() => { try { process.kill(pid, 'SIGKILL'); } catch { /* it is over */ } })());
+
+it.each<[string, string, string | null]>([
+  ['shows a run that a command left behind under the chat that ran the command', 'other', 'basket-tax'],
+  ['says nothing of one that two chats ran with the same command', 'same', null],
+])('%s', async (_what, second, name) => {
+  const dir = repo('code/app');
+  for (const [sid, title] of [['s-a', 'Alpha'], ['s-b', 'Beta']] as const) session(sid, dir, title);
+  await open('s-a', dir);
+  await open('s-b', dir);
+  await start();
+  useAgy();
+  await h.waitFor(() => chats().length === 2, 'the two chats');
+  // A script that starts the CLI, as a real one does: the CLI holds no more than its prompt.
+  folder('agy-tools');
+  fs.writeFileSync(path.join(home, 'agy-tools/agy.sh'), `exec -a "agy -p go ${home}" sleep 30\n`);
+  fs.writeFileSync(path.join(home, TOOL), `import subprocess\nsubprocess.run(["/bin/bash", "${home}/agy-tools/agy.sh"])\n`);
+  const command = (label: string) => `S=/tmp; nohup python3 ~/${TOOL} new ${label} -f $S/q.md > /dev/null 2>&1 & echo started`;
+  write(fileOf('s-b', dir), { ...commands('k-s-b', command(second === 'same' ? 'basket-tax' : 'basket-total')), cwd: dir });
+  // An agent of Alpha runs it, behind more text than the app keeps of a command.
+  write(fileOf('s-a', dir), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'ag1', name: 'Agent', input: { description: 'Reader', prompt: 'x' } }] } });
+  const agents = path.join(fileOf('s-a', dir).replace('.jsonl', ''), 'subagents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'agent-ag1.meta.json'), JSON.stringify({ toolUseId: 'ag1', description: 'Reader' }));
+  const agent = path.join(agents, 'agent-ag1.jsonl');
+  write(agent, { ...commands('k-s-a', `cat > /dev/null <<E\n${'All of the basket. '.repeat(400)}\nE\n${command('basket-tax')}`), cwd: dir, isSidechain: true });
+  try {
+    const { all, cli } = await leavesBehind(command('basket-tax'), dir);
+    write(agent, { ...result('k-s-a', 'started'), isSidechain: true });
+    write(fileOf('s-b', dir), result('k-s-b', 'started'));
+    agyLog({ type: 'USER_INPUT', content: 'Is the tax added twice?' }, { type: 'PLANNER_RESPONSE', content: 'No' });
+    agyRuns.push({ pid: cli.pid, sessionId: GEMINI, accountId: h.account('Gemini').id, cwd: home, name: null, where: 'other_app', headless: true });
+    processes.push(...all);
+    if (name) {
+      await h.waitFor(() => messages().length === 1, 'the ask');
+      expect(h.chat(name)).toMatchObject({ parentId: h.chat('Alpha').id, sessionId: GEMINI });
+      expect(messages()[0]).toMatchObject({ from: h.chat('Alpha').id, text: 'Is the tax added twice?', reason: 'Its agent "Reader" ran the command.' });
+      processes = processes.filter((p) => !all.includes(p));
+      agyRuns.length = 0;
+      await h.waitFor(() => messages().length === 2, 'the answer');
+    } else {
+      await new Promise((r) => setTimeout(r, 6_500)); // the app says whose it is after five seconds
+      await looks();
+      expect([chats().length, messages()]).toEqual([2, []]);
+    }
+    expect([...h.claude.started, ...h.turns]).toEqual([]);
+  } finally {
+    endLeft();
+  }
 });
 
 it('knows how large the context of a chat is from what chats of the app said of its model, also after a restart, and not when it holds more', async () => {
@@ -2410,4 +2569,25 @@ it('looks at a branch that an agent of a chat in a terminal pushed without namin
   expect(h.engine.snapshot().branchLooks).toMatchObject([{ chatId: h.chat('Build the refunds').id, branch: 'refund-cards', told: [{ text: 'The refunds are ready.' }] }]);
   expect(asked.some((t) => t.includes('It was never tried for real.'))).toBe(true);
   expect(asked.some((t) => t.includes('The last line of the order.'))).toBe(true);
+});
+
+it('says of a chat in a terminal which command runs for more than an hour, also after a restart, until its CLI says that it ended', async () => {
+  const dir = repo('app');
+  session('s-1', dir, 'Train');
+  await open('s-1', dir);
+  await start({ watchTickMs: 20 });
+  await h.waitFor(() => h.chat('Train'), 'the chat');
+  await looks();
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Train it'), runs('c-1', 'python train.py'), gave('c-1', 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output'));
+  await h.waitFor(async () => (await lines('Train')).some((l) => l?.includes('ID: b1')), 'the lines');
+  clock += 61 * MINUTE;
+  const runsLong = (n: number) => h.waitFor(() => (h.chat('Train')?.watched ?? []).length === n, `${n} that run for long`);
+  await runsLong(1);
+  expect(h.chat('Train').watched).toMatchObject([{ kind: 'long', what: 'python train.py' }]);
+  const { dataDir } = h;
+  await h.close(true);
+  await start({ dataDir, watchTickMs: 20 });
+  await runsLong(1);
+  write(fileOf('s-1', dir), over('b1', 'completed', ''));
+  await runsLong(0);
 });

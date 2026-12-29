@@ -206,7 +206,7 @@ it.each([
 
 // A chat runs it in the shell of its CLI: without a terminal, and with the mark of the app's own chats.
 it.each<[string, string, FromDoor | null, number, string]>([
-  ['the answer, in its lines', '--branch fix-a --branch=fix-b', { type: 'unheard', text: 'Line one\nLine\x1b[2J two' }, 0, 'Line one\nLine [2J two\n'],
+  ['the answer, in its lines', '--branch fix-a --all --branch=fix-b', { type: 'unheard', text: 'Line one\nLine\x1b[2J two' }, 0, 'Line one\nLine [2J two\n'],
   ['why there is none', '', { type: 'end', ok: false, text: 'Not known.' }, 2, 'Not known.\n'],
   ['that the app is older', '', { type: 'end', ok: false, text: 'The app did not understand the flockwork command.' }, 2, 'not of the same version'],
   ['that the app is not open', '', null, 2, 'Flockwork is not open'],
@@ -216,7 +216,7 @@ it.each<[string, string, FromDoor | null, number, string]>([
   run(`unheard ${args} </dev/null 2>&1 | cat > '${dir}/out'; echo "$?" > /dev/null; '${process.execPath}' '${built}/orch/main.js' unheard ${args} </dev/null >/dev/null 2>&1`, { ORCHESTRATOR_CHAT: '1' });
   for (let n = 1; answer && n < 3; n++) {
     await until(`question ${n}`, () => got.length === n);
-    expect(got.at(-1)).toEqual({ type: 'unheard', version: ORCH_VERSION, branches: args ? ['fix-a', 'fix-b'] : [] });
+    expect(got.at(-1)).toEqual({ type: 'unheard', version: ORCH_VERSION, branches: args ? ['fix-a', 'fix-b'] : [], all: !!args });
     tell(answer);
   }
   await until('the shell', () => shown.includes('DONE'));

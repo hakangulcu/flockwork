@@ -169,6 +169,8 @@ const script = (text: string): string => {
 const near = (c: { ms: number; end: { ms: number } | null }, m: Message): boolean => c.ms <= ms(m.at) + NEAR_MS && (!c.end || c.end.ms >= ms(m.at) - NEAR_MS);
 const gist = (m: Message): string => line(m.summary || m.text);
 const isRun = (m: Message): boolean => m.id.startsWith('run-');
+// The agent of the chat that ran the command, where the app knows it (engine/started.ts). What a chat gives as its own reason is no such word.
+export const agentThatRan = (m: Message): string | undefined => (isRun(m) ? /^(?:.* )?Its agent "(.*)" ran the command\.$/.exec(m.reason ?? '')?.[1] : undefined);
 // Does this line hold the words of that message? The app quotes some of a letter's lines, so only its start counts.
 const holds = (text: string, message: string): boolean => {
   const flat = (t: string) => t.replace(/[\s>]+/g, '');
@@ -919,6 +921,11 @@ class Builder {
           ended = item.type === 'turn_end' ? e.seq + 1 : 0;
           alone = false;
         }
+        // The user ran it himself, with the chat at rest: it says as much of the checks and the files as what a chat ran.
+        if (!w.open && item.type.startsWith('shell') && !none && this.left > 0) {
+          take(e);
+          continue;
+        }
         if (until && e.at > until && !(item.type === 'turn_end' && ms(e.at) - ms(until) < NEAR_MS)) {
           next = e.seq;
           w.open = false;
@@ -929,7 +936,6 @@ class Builder {
           if (!until) w.tail = (yield* this.tail(start, order, Math.max(e.seq, start.seq + 1))) ?? undefined;
           break walk;
         }
-        if (!w.open && item.type.startsWith('shell')) continue; // the user's own, between two orders
         if (!w.open && item.type === 'error' && NO_START.test(item.text)) continue; // it was to start for the next order
         take(e);
       }
@@ -1198,11 +1204,11 @@ class Builder {
     const here = reached && chat && !chat.removedAt && !moved && !others ? chat : undefined;
     const asks = !!here && (!!BUSY[here.state] || (rests(here) && !how?.cut)) && asksUser(here, start.at);
     const busy = here && (!answer || w.woken) ? (asks && BUSY[here.state] ? 'waiting' : BUSY[here.state]) : undefined; // one that rests has ended, and its answer is there
-    // A move or a copy may come days behind it, and so may an error of a CLI at rest.
+    // A move or a copy may come days behind it, and so may an error of a CLI at rest, or a command of the user.
     let ended = false;
     const end = rows.reduce((max, e) => {
       if (e.item.type === 'turn_end' || works(e)) ended = e.item.type === 'turn_end';
-      return e.at > max && (e.item.type !== 'note' || cutOf(e.item.text)) && !(ended && e.item.type === 'error') ? e.at : max;
+      return e.at > max && (e.item.type !== 'note' || cutOf(e.item.text)) && !(ended && (e.item.type === 'error' || e.item.type.startsWith('shell'))) ? e.at : max;
     }, start.at);
     step.at = start.at;
     const read = w.ranges.at(-1)?.[1] ?? start.seq - 1;
@@ -1316,7 +1322,7 @@ class Builder {
     let owner = step.id;
     let ran: Call | null = null; // the command that started it: one row with it
     if (isRun(m)) {
-      const said = /^(?:.* )?Its agent "(.*)" ran the command\.$/.exec(m.reason ?? '')?.[1];
+      const said = agentThatRan(m);
       const named = said ? agents.filter((a) => a.name === said) : [];
       const by = (list: Call[]) => (named.length ? list.filter((c) => named.some((a) => a.id === c.owner)) : list);
       const direct = by(exact);
@@ -1639,8 +1645,10 @@ class Builder {
       } else if (item.type === 'shell') {
         const end = answers.get(item.id);
         const code = end?.item.type === 'shell_end' ? end.item.exitCode : null;
-        this.facts.command({ chatId, by: 'user', agent: null, seq: e.seq, at: e.at, text: item.command, said: script(item.command), live, step: stepId(chatId, e.seq), end: end?.item.type === 'shell_end' ? { ms: ms(end.at), ok: code === 0, text: end.item.text, behind: false } : null });
-        this.leaf(at(e), 'command', script(item.command), { by: 'user', state: end ? (code === 0 ? 'done' : 'failed') : live ? 'working' : 'stopped', ms: end ? ms(end.at) - ms(e.at) : null, tags: end && code !== 0 ? ['problem'] : [], rows: { chatId, ranges: [[e.seq, e.seq], ...(end ? [[end.seq, end.seq] as [number, number]] : [])] } });
+        const runs = !end && this.src.chat(chatId)?.shell?.id === item.id;
+        // behind: ended by somebody, it says nothing of how it would have gone.
+        this.facts.command({ chatId, by: 'user', agent: null, seq: e.seq, at: e.at, text: item.command, said: script(item.command), live: runs, step: stepId(chatId, e.seq), end: end?.item.type === 'shell_end' ? { ms: ms(end.at), ok: code === 0, text: end.item.text, behind: end.item.exitCode === null } : null });
+        this.leaf(at(e), 'command', script(item.command), { by: 'user', state: end ? (code === 0 ? 'done' : 'failed') : runs ? 'working' : 'stopped', ms: end ? ms(end.at) - ms(e.at) : null, tags: end && code !== 0 ? ['problem'] : [], rows: { chatId, ranges: [[e.seq, e.seq], ...(end ? [[end.seq, end.seq] as [number, number]] : [])] } });
       }
     }
   }

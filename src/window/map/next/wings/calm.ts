@@ -7,7 +7,7 @@ import { when, doing, lasted, why } from './world';
 
 // Whether he can ask for more names, or for fewer again: an agent at work stands in the window as a dot without its name.
 export const canName = (m: Model): boolean =>
-  !m.byName && m.chats.some((c) => c.big && c.open > 0.5 && c.inside > 0.5 && (m.names || c.agents.some((a) => a.st === 'work' && a.app > 0.5 && !a.named)));
+  m.chats.some((c) => c.big && c.open > 0.5 && c.inside > 0.5 && (m.names || c.agents.some((a) => a.st === 'work' && a.app > 0.5 && !a.named)));
 
 // Words keep the size of reading when one comes nearer.
 export const reading = (m: Model): number => Math.min(1, 1.12 / m.k);

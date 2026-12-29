@@ -64,7 +64,7 @@ it('says in two to four lines whether the tests passed, what changed, what is op
   const check = { ...of, by: 'c', name: '', text: 'npm run typecheck && npm test', after: { files: 1, commands: 0 } };
   const full: TrailSummary = {
     ...summary,
-    checks: [{ ...check, kind: 'build', end: 'failed', step: 'b' }, { ...check, kind: 'test', end: 'passed' }, { ...check, kind: 'types', end: 'passed' }, { ...check, kind: 'test', name: 'src/a.test.ts', end: 'failed', covered: true }],
+    checks: [{ ...check, kind: 'build', end: 'failed', step: 'b' }, { ...check, kind: 'test', end: 'passed' }, { ...check, kind: 'types', end: 'passed' }, { ...check, kind: 'test', name: 'src/a.test.ts', end: 'failed', covered: 'npm test' }],
     files: [{ path: '/tmp/x', added: 9, removed: 9, step: 'x', away: true }, { path: 'a.ts', added: 4, removed: 1, step: 'a' }, { path: 'b.ts', added: 1, removed: 0, step: 'b' }],
     changed: { files: 2, added: 5, removed: 1 },
     problems: [{ ...of, kind: 'command', text: 'make', step: 'open' }, { ...of, kind: 'command', text: 'lint', settled: true }],

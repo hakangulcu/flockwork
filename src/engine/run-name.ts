@@ -4,7 +4,7 @@
 import { RUNS_CLI, runsIn } from './called.js';
 import { commandIn } from './started.js';
 
-const SHELL = /^\S*sh\s+(?:-\w+\s+)*-\w*c\s/;
+export const SHELL = /^\S*sh\s+(?:-\w+\s+)*-\w*c\s/;
 const HEREDOC = /(<<-?\s*(['"\\]?)(\w+)\2[^\n]*)\n(?:[^]*?\n)??\s*\3(?=\s*(?:\n|$))/g;
 const TOKENS = /(?:"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|[^\s"'\\])+/g;
 const PROMPT = /^(?:-p|--print|--prompt|-m|--message)(?:=|$)/;
@@ -61,13 +61,23 @@ export function nameInShell(command: string): string | null {
   return names.size === 1 ? [...names][0]! : null;
 }
 
+// The command that a shell of a CLI runs, from its line in the list of processes. Claude Code puts it in single quotes.
+export const shellText = (line: string): string => commandIn(line).replace(/^'([^]*)'\s*$/, '$1').replace(/'(?:"'"|\\')'/g, "'");
+
+// Does it say which conversation it is for: by a name, or by the file of the prompt? null: a word that only the shell knows.
+export const tellsWhich = (words: readonly (string | null)[]): boolean =>
+  words.some((word, i) => {
+    const next = words[i + 1];
+    if (!word) return false;
+    const of = NAMES.exec(word) ?? FROM.exec(word);
+    return of ? !!(of[1] || next) : VERB.test(word) && SCRIPT.test(words[i - 1] ?? '') && WORD.test(next ?? '');
+  });
+
 // commands: those that stand above the CLI as the list of processes shows them, the nearest first.
 export function nameOfRun(commands: readonly string[]): string | null {
   for (const command of commands) {
     const shown = command.replaceAll('\\012', '\n').replaceAll('\\011', '\t');
-    // Claude Code puts the command in single quotes.
-    const inside = SHELL.test(shown) ? commandIn(shown).replace(/^'([^]*)'\s*$/, '$1').replace(/'(?:"'"|\\')'/g, "'") : null;
-    const name = inside !== null ? nameInShell(inside) : nameIn(shown, false);
+    const name = SHELL.test(shown) ? nameInShell(shellText(shown)) : nameIn(shown, false);
     if (name) return name;
   }
   return null;

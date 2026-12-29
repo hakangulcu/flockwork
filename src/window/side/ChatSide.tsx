@@ -21,6 +21,7 @@ import { lineIn } from './places';
 import type { Thing } from './thing';
 import { ToldLine } from './ToldSide';
 import { UNTURNED, turnOf } from './turn';
+import { WatchedLines } from './WatchedLines';
 
 type Face = 'chat' | 'terminal';
 
@@ -152,6 +153,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
         <>
           <Words words={aroundOf(model, c)} onGo={s.onGo} />
           <ToldLine s={s} c={c} />
+          <WatchedLines s={s} c={c} />
         </>
       }
       below={screen && !both && <Faces face={face} onTurn={turn} />}

@@ -7,9 +7,8 @@ import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
-import { droppedOnNames } from '../wings/names';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
-import { talkRoom, wantHim } from '../wings/world';
+import { broke, talkRoom, wantHim } from '../wings/world';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
 export interface Arranged {
@@ -121,6 +120,7 @@ export function frames(m: Model): void {
 export function lift(m: Model, id: string): Held | null {
   const c = m.byId.get(id);
   const g = m.bunches.find((x) => BUNCH + x.id === id && !isPair(x.id));
+  if (c?.is === 'chat' && c.asked) return null; // no chat: it goes with the one that asked
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
   const own = c?.is === 'chat' ? groundOf(m, id) : null;
   return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, rest: false, own } : null;
@@ -152,7 +152,7 @@ export function howMany(m: Model, g: Bunch): string {
   if (isPair(g.id)) return m.offline || g.chats.length < 2 ? '' : howBoth(g.chats.map((c) => standsOf(c.now as Protocol)));
   const its = g.all.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : []));
   if (its.length < 2) return ''; // the card below says all of it
-  const [asks, failed] = (['asks', 'failed'] as const).map((k) => its.filter((c) => c.t.st.k === k)) as [Chat[], Chat[]];
+  const [asks, failed] = [its.filter((c) => c.t.st.k === 'asks'), its.filter((c) => broke(m, c))];
   return `${its.length} chats${asks.length ? `, ${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : failed.length ? `, ${failed.length} failed` : ''}`;
 }
 export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => !isPair(g.id) && g.all.includes(id))?.id ?? null;
@@ -172,7 +172,6 @@ function cornerOf(m: Model, c: Chat, { x, y }: Spot = { x: c.X, y: c.Y }): Recor
 }
 // What he held, where he let it go. Only that is kept, and the cards of its group; the others give way by themselves.
 export function dropped(m: Model, held: Held): Arrange | null {
-  if (m.byName) return droppedOnNames(m, held);
   const { id, into } = held;
   const c = m.byId.get(id);
   const g = m.bunches.find((b) => BUNCH + b.id === id);

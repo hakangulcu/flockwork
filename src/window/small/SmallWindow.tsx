@@ -25,7 +25,7 @@ export interface SmallWindowProps {
   projects: readonly Id[]; // in the order of the tabs
   note: string; // what the app itself has to say
   bridge?: Pick<OrchestratorBridge, 'onPin' | 'setPin'>;
-  onRow(row: Row, by: By): void;
+  onRow(row: Pick<Row, 'thing' | 'opens'>, by: By): void;
   onWhole(by: By): void;
   onFoot(to: 'settings' | 'night', by: By): void;
 }
@@ -39,7 +39,7 @@ export function SmallWindow({ model, before, conn, since, projects, note, bridge
   const now = useMemo(() => (was.current = share(was.current as Small, smallOf(model, before, merges, opened, projects))), [model, before, merges, opened, order]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useRef({ conn, onRow, onWhole, onFoot });
   latest.current = { conn, onRow, onWhole, onFoot };
-  const press = useCallback((row: Row, by: By) => latest.current.onRow(row, by), []);
+  const press = useCallback((row: Pick<Row, 'thing' | 'opens'>, by: By) => latest.current.onRow(row, by), []);
   const whole = useCallback((by: By) => latest.current.onWhole(by), []);
   const foot = useCallback((to: 'settings' | 'night', by: By) => latest.current.onFoot(to, by), []);
   const seen = useCallback((row: Row) => {
@@ -158,6 +158,10 @@ const Page = memo(function Page({ now, note, onRow, onSeen, onWhole, onFoot }: P
               {needs === 1 ? 'needs you' : 'need you'}
             </h2>
           )
+        ) : now.ended && !offline && !now.reads ? (
+          <button className="sw-head" title="Open the chat in the whole window" onClick={(e) => onRow({ thing: { kind: 'chat', id: now.ended!.opens }, opens: [] }, byOf(e))}>
+            {now.ended.says}
+          </button>
         ) : (
           !offline && <p className="sw-head">{now.reads || NOBODY_WAITS}</p>
         )}

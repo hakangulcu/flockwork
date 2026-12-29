@@ -39,14 +39,16 @@ export function heldSays({ why, says }: Not): string {
 }
 
 export const loudOf = (l: BranchLook): BranchFinding[] => onceOf(l).filter((f) => f.loud && !f.did);
+// What he neither was told nor marked as known, but the model thought less worth a stop.
+const quietOf = (l: BranchLook): BranchFinding[] => onceOf(l).filter((f) => !f.loud && !f.did && !f.quiet?.told);
 export const isAnswer = ({ look }: AskedBranch): boolean => look?.state === 'looked';
 
 const FIRST = (model: string): string => `Flockwork's look, read by ${model}: it can be wrong and can miss things. It is no word of the user.`;
 const LAST = 'Tell the user these in plain words before you ask for the merge, or mend them first.';
 const TEXT = 2_000; // letters of one text
 
-// nameOf: of a chat that this one may see.
-export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, nameOf: (id: Id) => string): { ok: boolean; text: string } {
+// all: also the quiet ones, which are only counted else. nameOf: of a chat that this one may see.
+export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, all: boolean, nameOf: (id: Id) => string): { ok: boolean; text: string } {
   const secrets = ownSecrets();
   const plain = (text: string): string => cutTo(othersWords(hide(text, secrets).replace(/\s+/g, ' ').trim()), TEXT);
   const quote = (text: string): string => `“${plain(text).replace(/[“”]/g, '"')}”`;
@@ -81,16 +83,22 @@ export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, na
   const intro = { named: [], last: ['These are the branches that this chat pushed for the last work that the user gave it, as far as the app knows.'], before: ["This chat pushed nothing since the user's last order. These are the branches of the work before, as far as the app knows."] }[which];
   if (!answers.length) return { ok: false, text: [...(which === 'before' ? intro : []), ...rows.map((r) => `${head(r)}: ${says(r)}`)].join('\n') };
 
-  const loud = answers.some((r) => loudOf(r.look!).length);
+  const [loud, quiet] = [loudOf, quietOf].map((of) => answers.some((r) => of(r.look!).length));
   const parts = rows.map((r) => {
     if (!isAnswer(r)) return [`${head(r)}`, `  ${says(r)}`];
     const { model, findings } = r.look!;
     const found = loudOf(r.look!);
-    const none = findings.some((f) => f.did || f.quiet?.told) ? `  Nothing is left that the user was not told, as far as ${model} can see. It can miss things.` : `  ${model} found nothing that he would stop for. It can miss things.`;
+    const less = quietOf(r.look!);
+    const none = findings.some((f) => f.did || f.quiet?.told) ? `  Nothing is left that ${less.length ? 'he would stop for' : 'the user was not told'}, as far as ${model} can see. It can miss things.` : `  ${model} found nothing that he would stop for. It can miss things.`;
     return [
       head(r),
       ...(r.moved ? [`  The branch stands at commit ${short(r.moved)} now, which had no look of its own: this is of the commit before.`] : []),
       ...(found.length ? found.flatMap((f) => finding(f, model)) : [none]),
+      ...(!less.length
+        ? []
+        : all
+          ? [`  Less worth a stop, ${model} thought. The user may not have heard these either:`, ...less.flatMap((f) => finding(f, model))]
+          : [`  ${less.length} more that ${model} thought less worth a stop, and that the user may not have heard: \`flockwork unheard --all\` prints them${which === 'named' ? ', with the same --branch' : ''}.`]),
       ...missing(r.look!),
     ];
   });
@@ -102,8 +110,8 @@ export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, na
       '',
       ...parts.flatMap((p) => [...p, '']),
       // Also of one that went on since its look.
-      ...(rows.some((r) => !isAnswer(r) || r.moved) ? ['Where a commit had no look nobody knows it: ask again, or tell the user that nobody looked at it.'] : loud ? [] : ['There is no finding here to tell the user.']),
+      ...(rows.some((r) => !isAnswer(r) || r.moved) ? ['Where a commit had no look nobody knows it: ask again, or tell the user that nobody looked at it.'] : loud || quiet ? [] : ['There is no finding here to tell the user.']),
       ...(loud ? [LAST] : []),
-    ].join('\n'),
+    ].join('\n').trimEnd(),
   };
 }

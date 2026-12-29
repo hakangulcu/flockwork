@@ -4,6 +4,7 @@ import type { CheckKind, Id, Trail, TrailKind, TrailOf, TrailStep, TrailSummary,
 import { failLine, notAnswered } from '../shared/checks';
 import { toolArgs } from '../shared/describe';
 import { FAILED } from '../shared/says';
+import { isUnsettled } from '../shared/verdict';
 import { asksUser, callKind, CUT_WORDS, editedFile, isReading, NOT_ANSWERED, readOf } from '../shared/trail';
 import { clock, shortPath, type Model, type Shape } from './model';
 import { mainArg, toolName, went, type ToolCall } from './rows';
@@ -300,11 +301,11 @@ export function whyFailed(t: ToolCall): string {
 
 /* ---------- the summary ---------- */
 
-const CHECK: Record<CheckKind, string> = { test: 'tests', types: 'types', build: 'build' };
+const CHECK: Record<CheckKind, string> = { test: 'tests', types: 'types', lint: 'lint', build: 'build' };
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const END = { passed: 'passed', failed: 'failed', running: '', unknown: 'ran, the result is not known' } as const;
-const SHAPE: Record<keyof typeof END, Shape> = { passed: 'done', failed: 'crashed', running: 'working', unknown: 'paused' };
+const END = { passed: 'passed', failed: 'failed', running: '', unknown: 'ran, the result is not known', notAgain: 'failed, and no run by itself passed later' } as const;
+const SHAPE: Record<keyof typeof END, Shape> = { passed: 'done', failed: 'crashed', running: 'working', unknown: 'paused', notAgain: 'paused' };
 
 // The time, of another day with it.
 export const when = clock;
@@ -317,7 +318,10 @@ export interface CheckRow {
   by: Id | 'user';
   at: string;
   after?: string; // "3 files changed after it"
-  covered?: true;
+  covered?: string; // what passed later in its place
+  test: boolean; // tests are in it
+  unsettled?: true; // it failed, and nobody can say whether it still does
+  name: string; // what it was run for, when that was not everything
   step: string;
 }
 type OneCheck = TrailSummary['checks'][number];
@@ -340,16 +344,17 @@ function changesAfter({ after: { files, commands, more } }: OneCheck): string | 
 export function checkRows({ checks }: TrailSummary): CheckRow[] {
   const groups = new Map<string, OneCheck[]>();
   for (const [i, c] of checks.entries()) {
-    const key = c.name ? String(i) : `${c.step} ${c.at} ${c.end} ${c.folder}`;
+    const key = c.name ? String(i) : `${c.step} ${c.at} ${c.end} ${c.notAgain} ${c.failedBefore} ${c.folder}`;
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
   return [...groups.values()].map((g) => {
     const first = g[0]!;
-    const { end, text, chatId, by, at, covered, step } = first;
+    const { text, chatId, by, at, covered, step } = first;
+    const end = first.notAgain ? 'notAgain' : first.end;
     const kinds = g.map((c) => CHECK[c.kind]);
     const what = first.name ? picked(first) : kinds.length > 1 ? `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : kinds[0]!;
     const after = changesAfter(first);
-    return { words: end === 'running' ? `Now running: ${what}${inWhich(first)}` : `${first.name ? what : upper(what)} ${END[end]}${inWhich(first)}`, is: covered ? 'paused' : SHAPE[end], text, chatId, by, at, ...(covered ? { covered } : after ? { after } : {}), step };
+    return { words: end === 'running' ? `Now running: ${what}${inWhich(first)}` : `${first.name ? what : upper(what)} ${END[end]}${inWhich(first)}`, is: covered ? 'paused' : SHAPE[end], text, chatId, by, at, ...(covered ? { covered } : after ? { after } : {}), test: g.some((c) => c.kind === 'test'), ...(isUnsettled(first) ? { unsettled: true as const } : {}), name: first.name, step };
   });
 }
 

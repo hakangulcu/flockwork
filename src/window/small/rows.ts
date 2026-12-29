@@ -3,13 +3,13 @@
 import { staysCutOff } from '../../shared/cuts';
 import type { Chat, Id, Provider } from '../../shared/protocol';
 import { usedAccount } from '../../shared/protocol';
-import { FAILED, nameOf, SILENT } from '../../shared/says';
+import { endsAsking, FAILED, nameOf, SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
-import { countOf, needsHim } from '../counts';
+import { countOf, endedWords, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
-import { endedOf } from '../home-new/Ended';
+import { endedOf } from '../home-new/ended';
 import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
 import { modelLimitLabel, STILL_READING, type Model } from '../model';
 import { nightHint, nightOn } from '../night';
@@ -45,6 +45,7 @@ export interface Small {
   reads: string; // the first look at the open chats goes on: nobody knows yet that there is nothing
   needs: number;
   asks: boolean; // somebody asks him, so the number is yellow. Not for one that only failed or went silent
+  ended: { says: string; opens: Id } | null; // chats that ended with a question to him, in the words of Home, and the one that asked last
   rows: Record<Group, Row[]>;
   held: number; // of those at work, at their limit
   silent: number; // and without a sign for long
@@ -78,7 +79,8 @@ function whoseOf(model: Model, p: Piece, who: Chat | undefined): string[] {
   return [`${who.isCoder ? 'Implementer' : nameOf(who)}: ${saysWho(model, who)}`, `Also here: ${[...shown, ...(others.length > 3 ? [`${others.length - 3} more`] : [])].join('; ')}`];
 }
 
-const readyWord = ({ ready }: Piece): string => (ready ? `Ready to ${ready.push ? 'push' : 'merge'}` : '');
+const wordOn = ({ verdict }: Piece): string => verdict?.words ?? ''; // on its task: ready, or what holds it back
+const toTask = (p: Piece): boolean => !!p.taskId && !!(p.verdict ?? p.ready);
 
 // When he gave it. One that no word of his began: when its first chat came. What a chat says moves nothing.
 function beganAt(model: Model, p: Piece): number {
@@ -121,8 +123,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     const only = held && held.limitModel; // another model has room there
     const word = held ? (only ? ofWhom(modelLimitLabel(only), limitSays(before, held)) : limitSays(before, held)) : p.is === 'silent' ? SILENT : ''; // then the row is of that chat
     const time = offline || word ? '' : ageOf(now - beganAt(before, p));
-    const ready = readyWord(p); // his to do, so it goes before what one chat of it waits for
-    return row(p, { key: p.key, is: 'works', word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: p.ready ? { kind: 'task', id: p.ready.taskId } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
+    const ready = wordOn(p); // his to do, so it goes before what one chat of it waits for
+    return row(p, { key: p.key, is: 'works', word: ready || word, time: ready ? '' : time, asks: word ? p.chatId : undefined, thing: toTask(p) ? { kind: 'task', id: p.taskId! } : (p.pair ?? { kind: 'chat', id: p.chatId }), more: word ? [p.says] : [], says: [ready.toLowerCase(), (word || 'At work').toLowerCase(), time] });
   };
 
   const rows: Small['rows'] = { waits: [], done: [], work: [], seen: [] };
@@ -141,22 +143,23 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const news = [p.out, ...p.inside].filter((x) => x.isNew);
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
+      const last = !!asks && !!endsAsking(before.chat(asks)!, now); // nothing came after its question
       const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
       const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
       const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';
-      const left = p.ready ? readyWord(p) : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
+      const left = p.verdict ? wordOn(p) : asks && !bad ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({
         at: Date.parse(shown.at),
-        todo: news.length > 0 || !!left,
+        todo: news.length > 0 || !!left || !!asks,
         r: row(p, {
           key: p.key, is, isNew: news.length > 0, word, time: word && !single ? '' : when,
-          thing: p.ready ? { kind: 'task', id: p.ready.taskId } : asks && !news.length ? { kind: 'chat', id: asks } : shown.thing,
+          thing: toTask(p) ? { kind: 'task', id: p.taskId! } : asks && !news.length ? { kind: 'chat', id: asks } : shown.thing,
           marks: [...new Set(news.flatMap((x) => x.marks))],
           // The side of a task shows the one result of the task, not that of each of its chats.
-          opens: (p.ready ? [p.out] : [shown]).flatMap((x) => (x.isNew ? x.marks : [])),
-          more: [asks ? ended.get(asks)! : p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`],
+          opens: (toTask(p) ? [p.out] : [shown]).flatMap((x) => (x.isNew ? x.marks : [])),
+          more: [...(last ? [] : [p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`]), ...(asks ? [ended.get(asks)!] : [])],
           says: [bad ? bad.toLowerCase() : 'finished', news.length ? 'new' : '', left.toLowerCase(), left ? '' : when],
         }),
       });
@@ -180,6 +183,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     reads: counts.reads ? STILL_READING : '',
     needs: needsHim(counts),
     asks: !offline && counts.asks.length + counts.tasks.length > 0,
+    ended: counts.ended[0] ? { says: endedWords(counts.ended.length), opens: counts.ended[0].id } : null,
     rows,
     held: work.filter((x) => x.p.is === 'limit').length,
     silent: work.filter((x) => x.p.is === 'silent').length,

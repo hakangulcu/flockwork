@@ -320,7 +320,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const repo = t.repoPath;
   const { remote, base, baseRef } = await baseOf(t);
   const state: MergeState = { way: remote ? 'push' : 'merge', branch: t.branch, base, at: { head: '', base: '' }, step: 'ready', commits: 0, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
-  const blocked = (text: string, items: string[], fix: string, ask: CoderJob | null = null): MergeState => ({ ...state, step: 'blocked', blocker: { text, items: some(items), fix, ask } });
+  const blocked = (text: string, items: string[], fix: string, ask: CoderJob | null = null, is?: 'uncommitted' | 'in the way'): MergeState => ({ ...state, step: 'blocked', blocker: { text, items: some(items), fix, ask, ...(is && { is, files: items.length }) } });
   const all = await listWorktrees(repo);
   const own = all.find((w) => w.path === real(t.worktreePath));
   if (!own || !existsSync(own.path)) return blocked(`git does not know the worktree at ${t.worktreePath}`, [], `If the repository was moved, run \`git worktree repair ${t.worktreePath}\` in it.`);
@@ -357,13 +357,13 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const files = await unsavedFiles(own.path, nested, readCopies(own.path), GIT_LIMITS.write);
   if (typeof files === 'string') return blocked(`git could not read the worktree: ${files}`, [], `Run \`git status\` in ${own.path} to see why.`);
   const unsaved = [...files.changed, ...files.hidden];
-  if (unsaved.length) return blocked('the worktree has uncommitted changes', unsaved, 'They have to be committed first.', 'commit');
+  if (unsaved.length) return blocked('the worktree has uncommitted changes', unsaved, 'They have to be committed first.', 'commit', 'uncommitted');
   if (code && code !== own && nested.includes(code.path) && existsSync(code.path)) {
     // The newest work is there, and is no part of the branch yet.
     const newest = await unsavedFiles(code.path, nested.filter((p) => p !== code.path), {}, GIT_LIMITS.write);
     if (typeof newest === 'string') return blocked(`git could not read the worktree at ${code.path}: ${newest}`, [], `Run \`git status\` in ${code.path} to see why.`);
     const open = [...newest.changed, ...newest.hidden];
-    if (open.length) return blocked(`the worktree at ${code.path} has uncommitted changes`, open, `They have to be committed on ${t.branch} first.`, 'commit');
+    if (open.length) return blocked(`the worktree at ${code.path} has uncommitted changes`, open, `They have to be committed on ${t.branch} first.`, 'commit', 'uncommitted');
   }
   const stuck = files.submodules ? (await stuckSubmodules(repo, [own.path, ...nested], at, remote ? null : all[0]!.path)).filter((s) => s.sure) : [];
   if (stuck.length) {
@@ -388,7 +388,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   if (checkout) {
     const list = await changes(repo, ['diff-tree', '-r', at.base, merged?.tree ?? head], GIT_LIMITS.write);
     const { way } = await compare(checkout.path, at.base, list, GIT_LIMITS.write);
-    if (way.length) return blocked(`files in your checkout of ${base} are in the way`, way, `Commit or move them in ${checkout.path}. Nothing was changed.`);
+    if (way.length) return blocked(`files in your checkout of ${base} are in the way`, way, `Commit or move them in ${checkout.path}. Nothing was changed.`, null, 'in the way');
   }
   return state;
 }

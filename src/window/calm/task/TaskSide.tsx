@@ -1,9 +1,9 @@
-// One task, near, for the one who has to judge it in a minute: what he asked for, what came out, what was checked and how it
-// ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
-// back with a sentence (End.tsx). In the whole window the same in two columns.
+// One task, near, for the one who has to judge it in a minute: whether it is ready, with the one button that is next (Verdict.tsx), what weighs
+// (Points.tsx), what came out, what he asked for and what changed. How it came about stands in shut lines. In its foot the field that sends it back
+// (End.tsx). In the whole window the same in two columns.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { hisOwn } from '../../../shared/app-requests';
-import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
+import type { Chat, Id, MergeChanges, Task, Trail, TrailStep } from '../../../shared/protocol';
 import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
 import { KeepFoot, pairHead, takeHeard } from '../../both/PairSide';
@@ -14,7 +14,8 @@ import { useTrail } from '../../components/Trail';
 import { useOpenTrail } from '../../components/TrailButton';
 import { Lines } from '../../components/TrailSummary';
 import { Long } from '../../components/chat';
-import { Markdown } from '../../components/Markdown';
+import { Icon } from '../../components/icons';
+import { Markdown, useCopy } from '../../components/Markdown';
 import { Button, IconButton, MenuButton, Sign, type MenuItem } from '../../components/parts';
 import { limitWords } from '../../accountWords';
 import { isSilent, waitsForHim } from '../../counts';
@@ -32,25 +33,36 @@ import { chatUrgency } from '../../taskFold';
 import { progressText, useText } from '../../taskUse';
 import { checkRows, inFolder, noTest, took } from '../../trail';
 import { Said, Card } from '../parts';
+import { SeeTogether } from '../../switches/ways';
 import { taskAsk } from '../../trust';
-import { End } from './End';
+import { verdictIn } from '../../verdict';
+import { SendBack, Steps } from './End';
+import { Lookers } from './Lookers';
 import { Mark } from './Mark';
-import { Meanwhile, useMeanwhile, type Going } from './Meanwhile';
+import { headOf } from './head';
+import { useMeanwhile, type Going } from './Meanwhile';
 import { lookedLine } from './meanwhileLines';
-import { Unheard } from './Unheard';
-import { foldChange, foldLine } from './unheardLines';
+import { Points } from './Points';
+import { pointsOf } from './weighs';
+import { foldChange, foldLine, uncheckedLine } from './unheardLines';
+import { Anyway, Verdict, type VerdictProps } from './Verdict';
 import { More, Proof, useDetail, type Read } from './Proof';
-import { Way, Wrong } from './Way';
+import { linesOf, Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
 import { Loose } from './Note';
 import { useComments } from './useComments';
 import { hasMerge, useMerge, useMergeAgain, type Merging } from './useMerge';
 import { usePull } from './usePull';
-import { cameOf, lastWork, leadOf, takerOf, wantedOf, type Is } from './words';
+import { cameOf, claimOf, lastWork, leadOf, takerOf, testsOf, wantedOf, type Is } from './words';
 import './task.css';
 
 type Of = Extract<Thing, { kind: 'task' }>;
 const FEW = 5;
+// "19 steps, 1 question to you"
+const wayLine = (trail: Trail): string => {
+  const [steps, asked] = [linesOf(trail).length, trail.summary.decisions.filter((d) => d.kind !== 'allowed' && d.kind !== 'refused').length];
+  return [steps && `${steps} ${steps === 1 ? 'step' : 'steps'}`, asked && `${asked} ${asked === 1 ? 'question' : 'questions'} to you`].filter(Boolean).join(', ');
+};
 
 export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
   const { model, run, conn } = s;
@@ -72,6 +84,7 @@ export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) 
       : []),
     ...(started ? [{ label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) }] : []),
   ];
+  if (t.status === 'done' && t.worktreePath) own.unshift({ label: 'Reopen task', title: 'Its worktree is still there', disabled: finishing.busy, onPick: finishing.reopen }, 'line');
   const items = withOpen(own, opens);
   const kind = { open: 'Task', done: 'Finished task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status];
   const head = two ? pairHead(s, two, t.pair!.made ? 'two' : 'one') : { name: t.name, who: <span className="t-kind">{`${kind} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}</span> };
@@ -159,33 +172,56 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   useEffect(() => {
     if (isOpened(t.id)) void run({ type: 'unheard_open', taskId: t.id }, false).catch(() => {});
   }, [thing, run, t.id]);
-  const [going, setGoing] = useState<Going | null>(null);
-  const [heard, setHeard] = useState<Going | null>(null);
-  const [facts, setFacts] = useState<object | null>(null); // another one with each press that leads to the fold
+  const [going, setGoing] = useState<Going | null>(null); // another one with each press
+  const [way, setWay] = useState<object | null>(null);
   // He comes from the line above Keep of the other one.
   useEffect(() => {
     const to = takeHeard(t.id);
-    if (to) setHeard(to);
+    if (to) setGoing(to);
   }, [t.id]);
-  const [above, setAbove] = useState('');
+  const [changes, setChanges] = useState<MergeChanges | null>(null);
+  const [giving, setGiving] = useState(false);
   const [writing, setWriting] = useState(false);
   const written = useCallback(() => setWriting(false), []);
-  const [atEnd, setAtEnd] = useState(false);
   const pulling = usePull(t, merging.m, run);
   const openTrail = useOpenTrail();
   const onStep = (step?: string) => openTrail(of, step || undefined);
   const r: Read | null = trail && { conn, run, of, trail, onStep };
   const lead = leadOf(chats);
-  const taker = coder ?? lead; // as in the field of the end
+  const taker = coder ?? lead; // as in the field at the foot
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
   const busy = chats.filter((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state) && !isSilent(c));
   const asks = chats.filter((c) => model.live(c) && waitsForHim(model, c));
   const stopped = chats.filter((c) => model.live(c) && listWords(model, c).still); // silent or used up: he sees why nothing moves
   const work = r && lastWork(r.trail.steps, t.coderChatId, (id) => model.named(id)?.taskId === t.id);
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
+  const summary = empty ? null : (trail?.summary ?? null);
+  const back = t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null;
+  const m = t.pair || t.status !== 'open' ? null : merging.m; // nothing here merges one of two that build both answers, nor what is finished
+  const { error: gone, doing } = merging;
+  const { pull } = pulling;
+  const running = doing === 'merge' || doing === 'push' ? doing : (merging.m?.running ?? null);
+  const known = t.pull || !pull ? t : { ...t, pull };
+  const verdict = verdictIn(model, known, merging.m ? { ...merging.m, running } : gone ? 'error' : null);
+  const { adds } = verdict;
+  const may = !!m && ['conflict', 'ready', 'pushed'].includes(m.step) && !pull?.merged; // then what was not read stands there too
+  const { unheard: setting } = model.app;
+  const points = pointsOf({ model, t: known, coder, m, summary, said: pulling.said, late: pulling.late, why: pulling.why, unchecked: may ? uncheckedLine(t.unheard, !lead && !!setting && (setting.on || !!setting.fixed)) : null, adds: t.pair ? [] : adds });
+  const trust = t.status === 'open' && !merging.m ? taskAsk(model, model.project(t.projectId)) : null;
+  const ended = work && !live ? `Finished ${clock(new Date(Date.parse(work.last.at) + (work.last.ms ?? 0)).toISOString(), model.now)}` : '';
+  const head = headOf({ model, t, chats, coder, verdict, merging, pulling, asking: t.status !== 'done' && finishing.asking && !finishing.kept, ended, two });
+  const onBack = () => {
+    finishing.setAsking(false); // while that asks, the field is not there
+    setWriting(true);
+  };
+  const says: VerdictProps = { model, run, t, coder, back, head, points, merging, pulling, finishing, changes, claim: claimOf(summary && testsOf(summary)), giving, onGiving: setGiving, onOpen: (id) => s.onGo({ kind: 'chat', id }), onBack };
   return (
     <>
+      <Verdict {...says} />
       <Body thing={thing}>
+        <div className="t-ends">
+          <Steps {...{ t, finishing, trust, run }} />
+        </div>
         {asks.length + stopped.length > 0 && (
           <section className="t-asks">
             {needCards(model, asks).map((n) => (
@@ -206,52 +242,113 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         {!trail && !error && <p className="s-none">Reading what happened…</p>}
         <div className="t-two">
           <div>
-            {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
-            {r && <Asked s={s} r={r} t={t} />}
-            {live && busy.length > 0 && <Now s={s} chats={busy} />}
-            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} onWhole={setAbove} />}
-            <Unheard
-              {...{ model, t, coder, run, r, above }}
-              back={t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null}
+            {m && (m.step === 'waits' || m.step === 'ready') && <Lookers model={model} m={m} coderId={t.coderChatId} onChat={(id) => s.onGo({ kind: 'chat', id })} />}
+            <Points
+              {...{ points, model, t, coder, back, run, r, merging, going, onBack }}
+              said={pulling.said}
               shown={showsChange(t, merging.m)}
-              going={heard}
-              onBack={() => {
-                finishing.setAsking(false); // while that asks, the field is not there
-                setWriting(true);
-              }}
+              looks={t.status === 'open' && !t.merged && !!lead}
+              together={m?.step === 'ready' && <SeeTogether task={t.id} />}
+              after={<Anyway {...says} />}
+              onGive={coder && back === coder && !t.pair ? () => setGiving(true) : null}
+              onWay={() => setWay({})}
+              onPoint={(key) => setGoing({ key })}
               onGo={s.onGo}
             />
-            {r && !empty && <Checked r={r} s={s} />}
-            {r && !empty && <Wrong r={r} s={s} />}
-            <Meanwhile {...{ model, t, coder, run, going }} m={merging.m} onGo={s.onGo} />
-            {!empty && <Changed s={s} t={t} r={r} merging={merging} />}
+            {!t.pair && <Notes {...{ t, m, pulling }} />}
+            {live && busy.length > 0 && <Now s={s} chats={busy} />}
+            {r && work && <Came key={work.last.id} {...{ s, r, live, t }} {...work} />}
           </div>
           <div>
-            {r && !empty && <Way s={s} r={r} />}
+            {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
+            {r && <Asked s={s} r={r} t={t} />}
             {empty && !!chats.length && <p className="s-none">The app knows of no order in this task yet.</p>}
-            {!!trail?.notes.length && (
-              <section>
-                <h3>What is not here</h3>
-                {trail.notes.map((n) => (
-                  <p key={n} className="t-quiet">
-                    {n}
-                  </p>
-                ))}
-              </section>
-            )}
-            <Who s={s} t={t} chats={chats} />
-            <Where s={s} t={t} coder={coder} hasLead={!!lead} going={facts} />
+            {!empty && <Changed s={s} t={t} r={r} merging={merging} onRead={setChanges} />}
+            <div className="t-folds">
+              {r && !empty && (
+                <Fold id={`${t.id} way`} title="On the way" end={wayLine(r.trail)} going={way}>
+                  <Way s={s} r={r} />
+                  <Checked r={r} s={s} />
+                  <Wrong r={r} s={s} />
+                  {r.trail.notes.length > 0 && (
+                    <section>
+                      <h3>What is not here</h3>
+                      {r.trail.notes.map((n) => (
+                        <p key={n} className="t-quiet">
+                          {n}
+                        </p>
+                      ))}
+                    </section>
+                  )}
+                </Fold>
+              )}
+              <Who s={s} t={t} chats={chats} />
+              <Where s={s} t={t} coder={coder} hasLead={!!lead} />
+            </div>
           </div>
         </div>
       </Body>
-      <div className="t-foot" onPointerEnter={() => setAtEnd(true)} onPointerLeave={() => setAtEnd(false)}>
-        {two && (
-          <div className="t-ends">
-            <KeepFoot s={s} two={two} t={t} onHeard={setHeard} />
-          </div>
-        )}
-        <End {...{ model, run, t, coder, lead, merging, pulling, finishing, onStep }} held={atEnd} onOthers={(key) => setGoing({ key })} onHeard={(key) => setHeard({ key })} onWhy={() => setFacts({})} writing={writing} onWriting={written} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
-      </div>
+      {(two || (t.status !== 'done' && !(finishing.asking && !finishing.kept))) && (
+        <div className="t-foot">
+          {two && (
+            <div className="t-ends">
+              <KeepFoot s={s} two={two} t={t} onHeard={setGoing} />
+            </div>
+          )}
+          {t.status !== 'done' && <SendBack {...{ model, run, t, coder, lead, merging, summary, writing }} onWriting={written} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+// What the app says of the branch and of its pull request, beside what weighs.
+function Notes({ t, m, pulling: { pull, mine, why } }: { t: Task; m: Merging['m']; pulling: ReturnType<typeof usePull> }) {
+  if (m?.step === 'ready' && m.way === 'push')
+    return <p className="t-by">{`${m.commits ? '' : 'Its branch is not on the remote yet. '}Only this branch is pushed, never by force.${pull && !pull.merged ? ` It adds to pull request ${pull.number}.` : ''}`}</p>;
+  if (m?.step !== 'pushed') return null;
+  const sent = mine ? '' : mine === false ? 'The pull request was open already, so yours was not sent. ' : 'The pull request may not have the last title and text that you wrote here. ';
+  return (
+    <div className="t-by">
+      <p>{pull?.merged ? `When it is found in ${t.baseBranch} there, you can finish the task.` : `All of it is on the remote. ${sent}Its chats stay for changes; push again after them.`}</p>
+      {!m.link && !pull && <CopyBranch name={m.branch} />}
+      {!pull && why && <p>{why}</p>}
+    </div>
+  );
+}
+
+function CopyBranch({ name }: { name: string }) {
+  const { said, click } = useCopy(name);
+  return (
+    <p>
+      Start the pull request from <code>{name}</code>{' '}
+      <button className="s-link" onClick={click}>
+        {said || 'Copy'}
+      </button>
+    </p>
+  );
+}
+
+const unfolded = new Map<string, boolean>(); // what he opened of a task stays open, also when he comes back to it
+// A shut line. going: he is led to it.
+function Fold({ id, title, end, going, open: first = false, children }: { id: string; title: string; end?: string; going?: object | null; open?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(unfolded.get(id) ?? first);
+  const head = useRef<HTMLButtonElement>(null);
+  const show = (on: boolean) => (unfolded.set(id, on), setOpen(on));
+  useLayoutEffect(() => {
+    if (!going) return;
+    show(true);
+    head.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    head.current?.focus({ preventScroll: true });
+  }, [going]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      <button ref={head} className="t-fold" aria-expanded={open} onClick={() => show(!open)}>
+        <Icon name="chevron" />
+        <span>{title}</span>
+        {end && <span className="literal">{end}</span>}
+      </button>
+      {open && <div className="t-in">{children}</div>}
     </>
   );
 }
@@ -343,9 +440,8 @@ function Orders({ s, t, of, trail, coder, onStep }: { s: SideProps; t: Task; of:
 
 const SHORT = 160;
 // What came back for the work that ended last, in the words of who gave it. When the lead says little, what it had from
-// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone. onWhole: his words, once they
-// stand here to their end.
-function Came({ s, r, t, live, last, newer, onWhole }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean; onWhole(text: string): void }) {
+// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone.
+function Came({ s, r, t, live, last, newer }: { s: SideProps; r: Read; t: Task; live: boolean; last: TrailStep; newer: boolean }) {
   const { got, error } = useDetail(s.conn, r.of, r.trail, last.id);
   const text = got?.answer ?? '';
   const from = got && text.length < SHORT && last.chatId !== t.coderChatId ? r.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0) : undefined;
@@ -354,12 +450,6 @@ function Came({ s, r, t, live, last, newer, onWhole }: { s: SideProps; r: Read; 
   const coder = alone ?? (his?.answer ? s.model.named(t.coderChatId) : undefined);
   const came = alone ? { lead: '', coder: text } : cameOf(text, coder ? his!.answer! : '');
   const comes = !!from && !his && !none && onlyReady(text); // the words of the coder are on their way: "ready" does not stand there before them
-  const [cut, setCut] = useState(true);
-  const whole = coder && !cut ? came.coder : '';
-  useEffect(() => {
-    onWhole(whole);
-    return () => onWhole('');
-  }, [whole, onWhole]);
   return (
     <Part title={['What came out', newer && clock(new Date(Date.parse(last.at) + (last.ms ?? 0)).toISOString()), took(last.ms) && `after ${took(last.ms)}`].filter(Boolean).join(', ')}>
       {last.state !== 'done' && (
@@ -378,7 +468,7 @@ function Came({ s, r, t, live, last, newer, onWhole }: { s: SideProps; r: Read; 
       {coder && came.coder && (
         <div className="t-from">
           <Named model={s.model} c={coder} onGo={s.onGo} />
-          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220} onCut={setCut}>
+          <Long id={`${(from ?? last).id}/came`} height={live ? 88 : 220}>
             <Markdown text={came.coder} />
           </Long>
         </div>
@@ -439,7 +529,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
   const name = (id: string) => (id === 'user' ? 'You' : (s.model.named(id)?.name ?? 'A closed chat'));
   const signs: Record<string, Is> = { done: 'good', crashed: 'bad', working: 'open', paused: 'unknown' };
   return (
-    <Part title="Checked">
+    <Part title="All checks">
       {!summary.checks.some((c) => c.kind === 'test') && (
         <p className="t-line t-none">
           <Mark is="open" />
@@ -458,7 +548,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
               <code>{c.text}</code> · {name(c.by)}
             </>
           }
-          warn={[c.after && `${c.after}.`, c.covered && 'All tests of its folder passed later.'].filter(Boolean).join(' ')}
+          warn={[c.after && `${c.after}.`, c.covered && `A later “${c.covered}” passed.`].filter(Boolean).join(' ')}
         >
           {c.words}
         </Proof>
@@ -472,12 +562,12 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
 const showsChange = (t: Task, m: Merging['m']): m is NonNullable<Merging['m']> => t.status === 'open' && !!m && ['ready', 'waits', 'pushed'].includes(m.step) && !!m.at.base;
 // What git says the merge brings, with his comments on its lines, once there is something to merge and after the push; before that
 // and after the merge, what was edited.
-function Changed({ s, t, r, merging: { m, error, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
+function Changed({ s, t, r, merging: { m, error, look }, onRead }: { s: SideProps; t: Task; r: Read | null; merging: Merging; onRead(c: MergeChanges): void }) {
   const comments = useComments(t.id);
   if (showsChange(t, m))
     return (
       <Part title="Changed">
-        <Changes t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} comments={comments} />
+        <Changes t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} comments={comments} onRead={onRead} />
       </Part>
     );
   const known = !!m || !!error || !hasMerge(t); // a moment later they can stand at their lines
@@ -524,17 +614,9 @@ function Edited({ s, t, r }: { s: SideProps; t: Task; r: Read }) {
 
 function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] }) {
   const { model } = s;
+  const names = chats.slice(0, 3).map(nameOf).join(', ');
   return (
-    <Part
-      title={!chats.length ? 'No chats yet' : t.status === 'done' ? 'Who worked on it' : 'Who works on it'}
-      end={
-        t.status === 'open' && (
-          <Button small onClick={() => s.tasks.onNewChat(t.id)}>
-            New chat
-          </Button>
-        )
-      }
-    >
+    <Fold id={`${t.id} who`} title={t.status === 'done' ? 'Who worked on it' : 'Who works on it'} end={chats.length ? `${names}${chats.length > 3 ? ` and ${chats.length - 3} more` : ''}` : 'No chats yet'} open={!chats.length}>
       {chats.map((c) => (
         <button key={c.id} className="t-who" title={`Open ${nameOf(c)}`} onClick={() => s.onGo({ kind: 'chat', id: c.id })}>
           <Named model={model} c={c} />
@@ -544,25 +626,22 @@ function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] })
           </span>
         </button>
       ))}
-    </Part>
+      {t.status === 'open' && (
+        <Button small onClick={() => s.tasks.onNewChat(t.id)}>
+          New chat
+        </Button>
+      )}
+    </Fold>
   );
 }
 
-function Where({ s, t, coder, hasLead, going }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean; going: object | null }) {
+function Where({ s, t, coder, hasLead }: { s: SideProps; t: Task; coder: Chat | undefined; hasLead: boolean }) {
   const { model } = s;
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const other = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
   const looks = t.status === 'open' && !t.merged && hasLead;
   const [compared, read] = [foldLine(t.unheard, model, looks), foldChange(t.unheard, model, looks)];
-  const fold = useRef<HTMLDetailsElement>(null);
-  useLayoutEffect(() => {
-    const at = fold.current;
-    if (!going || !at) return;
-    at.open = true;
-    at.scrollIntoView({ block: 'start', behavior: 'instant' });
-    at.querySelector('summary')!.focus({ preventScroll: true });
-  }, [going]);
   const [use, progress] = [useText(model, t.id), t.status === 'open' ? progressText(model, t.id) : null];
   return (
     <>
@@ -581,9 +660,8 @@ function Where({ s, t, coder, hasLead, going }: { s: SideProps; t: Task; coder: 
           <span>{progress.text}.</span>
         </p>
       )}
-      <details ref={fold} className="t-facts">
-        <summary>Where its code is, and what it used</summary>
-        <dl>
+      <Fold id={`${t.id} where`} title="Where its code is, and what it used" end={t.branch ?? undefined}>
+        <dl className="t-dl">
           <dt>Branch</dt>
           <dd>{t.branch ? `${t.branch}, from ${t.baseBranch}` : 'none'}</dd>
           <dt>Worktree</dt>
@@ -621,20 +699,20 @@ function Where({ s, t, coder, hasLead, going }: { s: SideProps; t: Task; coder: 
             </>
           )}
         </dl>
-      </details>
-      {t.log.length > 0 && (
-        <details className="t-facts">
-          <summary>What the app did for it</summary>
-          <ul>
-            {t.log.slice(-12).map((l, i) => (
-              <li key={i}>
-                <time className="c-time">{clock(l.at)}</time>
-                <span>{l.text}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+        {t.log.length > 0 && (
+          <section>
+            <h3>What the app did for it</h3>
+            <ul className="t-log">
+              {t.log.slice(-12).map((l, i) => (
+                <li key={i}>
+                  <time className="c-time">{clock(l.at)}</time>
+                  <span>{l.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </Fold>
     </>
   );
 }

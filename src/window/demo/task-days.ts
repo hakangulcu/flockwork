@@ -3,7 +3,7 @@
 import type { Chat, EngineEvent, Id, MergeState, Message, Project, SameWork, Task, TranscriptItem } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
-import { answersPull, passedPull } from './pull-day';
+import { answersPull, passedNews, passedPull } from './pull-day';
 import { alone, clashed, early, MEANWHILE, noGh, silent, together } from './meanwhile-day';
 import { finishedStory, type Finished } from './trail';
 import { UNHEARD, unheardDay } from './unheard-day';
@@ -55,7 +55,7 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
   const answers = answersPull(ago(6));
   const pulls = { 'td-answers': answers.said, 'td-passed': passedPull(ago(3)) };
   make('answers', 'Refunds in two parts', { of: SPLIT, ended: 45, task: { pull: { repo: 'demo/app', number: 212 }, pullNews: answers.news, meanwhile: together(ago, 'td-answers-backend-engineer') }, merge: pushed('answers') });
-  make('passed', 'Limits for each shop', { of: LIMIT, ended: 50, task: { pull: { repo: 'demo/app', number: 208 }, meanwhile: silent(ago) }, merge: pushed('passed') });
+  make('passed', 'Limits for each shop', { of: LIMIT, ended: 50, task: { pull: { repo: 'demo/app', number: 208 }, pullNews: passedNews(ago(3)), meanwhile: silent(ago) }, merge: pushed('passed') });
   make('finished', 'Price rounding', { of: { ...LIMIT, order: 'Round prices only once, at the end.', question: 'Half up, or half to even?', said: 'Half up', last: 'Prices are rounded once, half up, when the bill is written.' }, ended: 190, task: { status: 'done', worktreePath: null, codeWorktreePath: null, log: [{ at: ago(180), level: 'info', text: 'Removed the worktree; nothing in it was unsaved. The branch task/finished stays.' }] }, merge: { step: 'landed' } });
   make('many', 'Upgrade the payment library to version 5 and move every shop that still uses the old way to pay', { of: { ...SPLIT, order: `${SPLIT.order} `.repeat(9) }, ended: 20, more: [{ type: 'user_text', text: 'Now run the tests of every shop on its own.', from: 'user' } as TranscriptItem, ...Array.from({ length: 40 }, (_, i): TranscriptItem[] => [{ type: 'tool_call', callId: `m${i}`, name: 'Bash', input: { command: `npm test -- src/shops/shop-${i + 1}-with-a-rather-long-name.test.ts` }, subagentOf: null }, { type: 'tool_result', callId: `m${i}`, ok: i % 9 !== 4, text: i % 9 === 4 ? 'FAIL  expected 501 to equal 500' : '      Tests  9 passed (9)' }]).flat()], merge: { step: 'ready' } });
   make('bare', 'Gift cards', { merge: { step: 'empty' } });

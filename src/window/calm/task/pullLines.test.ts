@@ -1,10 +1,7 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import type { PullChecks, PullReview, PullSaid, Task } from '../../../shared/protocol';
+import type { PullChecks, PullReview } from '../../../shared/protocol';
 import { clock } from '../../model';
-import { OnGitHub } from './OnGitHub';
-import { checksLine, commentsLine, gistOf, reviewLines, whenLine } from './pullLines';
+import { checksLine, commentsLine, failedLine, gistOf, reviewLines, whenLine } from './pullLines';
 
 const none: PullChecks = { key: 'k', count: 0, passed: 0, skipped: 0, running: 0, cancelled: 0, asks: 0, unclear: 0, unread: 0, failed: [] };
 const failed = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `${i}`, name: `c${i}`, page: 'p', how: 'failed' as const }));
@@ -23,6 +20,9 @@ it('says that the checks passed only when all of them ran for what is pushed, an
   expect(says({ count: 12, passed: 7, running: 5 })).toEqual(['open', 'Checks run on GitHub: 7 of 12 are done']);
   expect(says({ count: 12, passed: 7, running: 4, failed: failed(1) })).toEqual(['bad', '1 check failed on GitHub, 4 still run']);
   expect(says({ count: 12, passed: 10, failed: failed(2) })).toEqual(['bad', '2 of 12 checks failed on GitHub']);
+  // Among what weighs it names them.
+  expect(failedLine({ checks: { ...none, count: 12, passed: 7, failed: failed(5) }, is: 'before' })).toBe('c0, c1, c2 and 2 more failed on GitHub, before the last push');
+  expect(failedLine({ checks: { ...none, count: 12, passed: 7, running: 4, failed: failed(1) }, is: 'last' })).toBe('c0 failed on GitHub, 4 still run');
   expect(says({})).toEqual([undefined, 'GitHub has no checks for this commit']);
   expect(says({ unread: 3 })).toEqual([undefined, 'GitHub did not show the checks for this commit']);
 });
@@ -31,7 +31,7 @@ it('names who approved and who asked for changes, and claims nothing where nobod
   const by = (name: string, is: PullReview['is'], before = false): PullReview => ({ by: name, is, before });
   const says = (reviews: PullReview[], x: Partial<Parameters<typeof reviewLines>[0]> = {}) => reviewLines({ reviews, needsReview: false, is: 'last', hidden: [], ...x });
   expect(says([by('mira-k', 'changes'), by('jonas-w', 'approved'), by('ada', 'approved', true)], { needsReview: true })).toEqual([
-    { text: 'mira-k asked for changes' },
+    { text: 'mira-k asked for changes', is: 'open', asks: true },
     { text: 'Approved by jonas-w', is: 'good' },
     { text: 'Approved by ada, before the last push', is: 'open' },
   ]);
@@ -49,16 +49,4 @@ it('shows the first words of a comment that say something, and from when an answ
   expect(gist('<!-- all of it')).toBe('…');
   const [at, then] = ['2026-12-24T10:00:00Z', '2026-12-24T10:20:00Z'];
   expect(whenLine(at, { at: then })).toBe(`GitHub did not answer at ${clock(then)}. This is from ${clock(at)}.`);
-});
-
-it('says in one line which checks failed, and folds the comments, also a single one: the end stays low', () => {
-  const checks = { ...none, count: 12, passed: 7, failed: failed(5).map((c, i) => (i ? c : { ...c, how: 'late' as const })) };
-  const comments = [{ key: 'c:1', page: 'p', file: 'a.ts', line: 4, outdated: false, more: 0, said: [{ by: 'mira-k', text: 'One cent gets lost.' }] }];
-  const said: PullSaid = { at: '2026-12-24T10:00:00Z', draft: false, commit: 'h', is: 'before', checks, reviews: [{ by: 'mira-k', is: 'changes', before: false }], needsReview: false, comments, more: true, hidden: [] };
-  const html = renderToStaticMarkup(createElement(OnGitHub, { t: { id: 't' } as Task, said, late: null, why: null, run: async () => {} }));
-  const text = html.replace(/<\/div>/g, '\n').replace(/<[^>]+>/g, '');
-  expect(text).toContain('5 of 12 checks failed on GitHub, before the last push: c0, c1, c2 and 2 more\n');
-  expect(html).toContain('title="Ran out of time. Open it on GitHub"'); // that it ran out of time is no longer in the line
-  expect(text).toContain('mira-k asked for changes, before the last push\nAt least 1 open comment');
-  expect(text).not.toContain('One cent gets lost.');
 });

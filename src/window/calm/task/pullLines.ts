@@ -8,6 +8,7 @@ import type { Is } from './words';
 export interface Line {
   text: string;
   is?: Is;
+  asks?: true; // somebody asked for changes
 }
 
 const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `${n} ${more}`);
@@ -34,14 +35,17 @@ export function checksLine({ checks: c, is }: Pick<PullSaid, 'checks' | 'is'>): 
   return line([`${c.passed ? many(c.passed, 'check', 'checks') : 'No check'} passed on GitHub`, ...rest].join(', '), c.passed && c.passed + c.skipped === c.count ? 'good' : 'open');
 }
 
+// The same with the names, where some failed: how many of how many stands behind it (checksLine).
+export const failedLine = ({ checks: c, is }: Pick<PullSaid, 'checks' | 'is'>): string => `${named(c.failed.map((x) => literal(x.name)))} failed on GitHub${c.running ? `, ${c.running} still ${c.running === 1 ? 'runs' : 'run'}` : ''}${WHEN[is]}`;
+
 export function reviewLines({ reviews, needsReview, is: at, hidden }: Pick<PullSaid, 'reviews' | 'needsReview' | 'is' | 'hidden'>): Line[] {
   const of = (is: PullReview['is'], before: boolean) => reviews.filter((r) => r.is === is && (r.before || at === 'before') === before).map((r) => r.by);
   const lines = [false, true].flatMap((before): Line[] => {
     const [asks, approved] = [of('changes', before), of('approved', before)];
     const when = WHEN[before ? 'before' : at];
-    return [...(asks.length ? [{ text: `${who(asks)} asked for changes${when}` }] : []), ...(approved.length ? [{ text: `Approved by ${who(approved)}${when}`, is: when ? ('open' as const) : ('good' as const) }] : [])];
+    return [...(asks.length ? [{ text: `${who(asks)} asked for changes${when}`, is: 'open' as const, ...(when ? {} : { asks: true as const }) }] : []), ...(approved.length ? [{ text: `Approved by ${who(approved)}${when}`, is: when ? ('open' as const) : ('good' as const) }] : [])];
   });
-  if (!lines.length && needsReview) lines.push({ text: 'It still needs a review' });
+  if (!lines.length && needsReview) lines.push({ text: 'It still needs a review', is: 'open' });
   return hidden.includes('reviews') ? [...lines, { text: `GitHub did not show ${reviews.length ? 'all' : 'the'} reviews` }] : lines;
 }
 

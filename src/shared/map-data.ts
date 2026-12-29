@@ -1,6 +1,6 @@
 // What is true about the chats of a project, for the page that shows them together. No look. Pure: no React, no I/O.
 // A page gives it the state it has (AppState) and the time, and keeps what it got for the next time:
-//   const work = steady(works(app, projectId), was.work); // his chats, each with those it started
+//   const work = steady(works(app, projectId), was.work); // his chats, each with those it leads
 //   const talk = steady(talks(app, projectId, now), was.talk); // one connection for each two chats, however old
 //   const body = teams(chat, now, was.teams[chat.id]); // the agents of one chat as a few bodies
 //   for (const e of events(was.app, app, now, transcripts)) move(e); // was.app null: the window just opened
@@ -11,7 +11,7 @@ import { WAITS_FOR_USER } from './describe.js';
 import type { AppState, Chat, ChatAgent, Id, IsoTime, Message, PairCount, TranscriptEvent } from './protocol.js';
 import { ownWordsOf } from './about.js';
 import { resultLine } from './result.js';
-import { isPresent } from './says.js';
+import { isPresent, nameOf } from './says.js';
 
 /* ---------- what it reads ---------- */
 
@@ -68,6 +68,8 @@ export interface Starter {
   how: 'user' | 'app' | 'command' | 'claude_app'; // he did, or a chat: through the app, with a command, in the Claude app
 }
 
+// by: who leads it in this work, or a chat of another project that does. One that a chat started in the Claude app has a job of
+// its own (Chat.startedBy), so it leads a work of its own: by is null, and byName says who started it.
 export interface Member extends Starter {
   id: Id;
   depth: number; // 0: the chat that leads the work
@@ -75,7 +77,7 @@ export interface Member extends Starter {
 
 export interface Work {
   key: Id; // the chat that leads it
-  by: Starter['by']; // 'user', else a chat of another project, or one that is gone
+  by: Starter['by']; // who started that one: 'user', a chat that does not lead it or is of another project; null: one that is gone
   taskId: Id | null;
   chats: Member[]; // the one that leads first, then each behind the one that started it
   atWork: number; // of the chats
@@ -118,8 +120,8 @@ export function works(s: MapState, project: Id): Work[] {
   const under = new Map<Id, MapChat[]>();
   const leads: MapChat[] = [];
   for (const c of own) {
-    const { by } = starters.get(c.id)!;
-    if (!by || !starters.has(by)) leads.push(c);
+    const { by, how } = starters.get(c.id)!;
+    if (!by || !starters.has(by) || how === 'claude_app') leads.push(c);
     else if (under.has(by)) under.get(by)!.push(c);
     else under.set(by, [c]);
   }
@@ -129,7 +131,9 @@ export function works(s: MapState, project: Id): Work[] {
     const add = (c: MapChat, depth: number) => {
       if (placed.has(c.id)) return;
       placed.add(c.id);
-      w.chats.push({ id: c.id, depth, ...starters.get(c.id)! });
+      const from = starters.get(c.id)!;
+      const starter = from.how === 'claude_app' ? known.get(from.by ?? '') : undefined;
+      w.chats.push({ id: c.id, depth, ...from, ...(starter ? { by: null, byName: nameOf(starter) } : {}) });
       w.atWork += Number(atWork(c));
       w.agents += agentsAtWork(c);
       if (asksHim(c)) w.asks.push(c.id);

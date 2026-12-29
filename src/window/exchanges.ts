@@ -4,7 +4,8 @@
 import { ownWordsOf } from '../shared/about';
 import { outsideSaid } from '../shared/describe';
 import { behindNotes, NOTE_BEGINS } from '../shared/own-words';
-import { USER_LINE, type Id, type Message } from '../shared/protocol';
+import { TOGETHER } from '../shared/says';
+import { USER_LINE, type Id, type Message, type Provider } from '../shared/protocol';
 import { firstSentence, preview } from './markdown';
 
 export type ExchangeState = 'waiting' | 'answered' | 'failed' | 'queued' | 'sent';
@@ -43,6 +44,44 @@ export function exchanges(messages: Message[]): Exchange[] {
     })
     .sort((a, b) => b.at.localeCompare(a.at) || b.i - a.i)
     .map(({ i: _, ...e }) => e);
+}
+
+const NEAR_MS = 30 * 60_000;
+
+// Many short questions stand as one: at least two that one chat asked chats that a command started, all of one provider, each no
+// more than 30 minutes after the one before. runs: the provider of such a chat, null for any other. Both in the order of the list,
+// a group at the place of its newest one; what belongs to no group is alone.
+export function together(list: readonly Exchange[], runs: (id: Id) => Provider | null): Exchange[][] {
+  const asked = new Map<string, Exchange[]>();
+  for (const e of list) {
+    const by = e.ask?.kind === 'ask' ? senderOf(e.ask) : 'user';
+    const provider = by === 'user' || by === 'app' ? null : runs(e.ask!.to);
+    if (!provider) continue;
+    const key = `${provider} ${by}`;
+    const all = asked.get(key);
+    if (all) all.push(e);
+    else asked.set(key, [e]);
+  }
+  const groupOf = new Map<Exchange, Set<Exchange>>();
+  for (const all of asked.values()) {
+    let group: Set<Exchange> | undefined;
+    let last = -Infinity;
+    for (const e of all.sort((a, b) => a.ask!.at.localeCompare(b.ask!.at))) {
+      const at = Date.parse(e.ask!.at);
+      if (!group || at - last > NEAR_MS) group = new Set();
+      groupOf.set(e, group.add(e));
+      last = at;
+    }
+  }
+  const out = new Map<unknown, Exchange[]>();
+  for (const e of list) {
+    const group = groupOf.get(e);
+    const key = group && group.size >= TOGETHER ? group : e;
+    const row = out.get(key);
+    if (row) row.push(e);
+    else out.set(key, [e]);
+  }
+  return [...out.values()];
 }
 
 // One line for a message: what its sender wrote for the user, else the start of its text. all: the messages of the window, to

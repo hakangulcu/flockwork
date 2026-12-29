@@ -1,10 +1,11 @@
 // Where a task's branch stands on its way into its base, read from git again whenever the task or its coder changes, or the window
-// gets the focus; and what moves it. For the task (End.tsx) and for the earlier box (MergeBox.tsx).
+// gets the focus; and what moves it. For the task (Verdict.tsx) and for the earlier box (MergeBox.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, MergeState, Task, WindowCommandBody } from '../../../shared/protocol';
 import { mergeAsk } from '../../home';
 import type { Model } from '../../model';
 import { useMerges } from '../../state/merges';
+import { useWork } from '../../verdict';
 
 type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 export type Merging = ReturnType<typeof useMerge>;
@@ -48,12 +49,13 @@ export function useMerge(t: Task, coder: Chat | undefined, run: Run, may = true)
   const look = useCallback(() => void ask().catch(() => {}), [ask]);
   const again = useCallback(() => ask(false), [ask]); // by itself: what went wrong stands on the page, not in a message each minute
   const has = may && hasMerge(t);
+  const work = useWork(t);
   useEffect(() => {
     if (!has) return;
     look();
     window.addEventListener('focus', look);
     return () => window.removeEventListener('focus', look);
-  }, [look, has, t, coder?.state, coder?.stopping]);
+  }, [look, has, work, coder?.state, coder?.stopping]);
 
   const act = (what: 'merge' | 'push' | 'look' | 'ask', cmd: WindowCommandBody, ok?: string) => {
     setDoing(what);

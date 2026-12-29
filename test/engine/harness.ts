@@ -524,6 +524,7 @@ export async function startHarness(
     programs?: EngineOptions['programs']; // without it nothing can be opened
     gh?: EngineOptions['gh']; // a fake one: without it GitHub is never asked
     sameWorkMs?: number;
+    watchTickMs?: number;
     unheardMs?: number;
     log?: (line: string) => void;
     now?: () => number;
@@ -595,6 +596,8 @@ export async function startHarness(
     programs: opts.programs,
     gh: opts.gh,
     sameWorkMs: opts.sameWorkMs,
+    watchMs: 5,
+    watchTickMs: opts.watchTickMs,
     unheardMs: opts.unheardMs,
     bothQuietMs: 20, // these CLIs say nothing before their first message
     log: opts.log,

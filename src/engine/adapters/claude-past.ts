@@ -24,7 +24,7 @@ const HEAD = 400; // bytes of a line that tell its kind
 const TEXT_MAX = 16_000;
 
 // Kinds that say nothing of the chat are left out. One that the app does not know stays: it wants to see those.
-const USED = new Set(['user', 'assistant', 'system', 'attachment', 'cost-state', 'queue-operation']);
+const USED = new Set(['user', 'assistant', 'system', 'attachment', 'cost-state', 'queue-operation', 'pr-link']);
 const KIND = /^\{"type":"([\w-]+)"/;
 const ATTACHED = /"attachment":\{"type":"(?!queued_command")/;
 const PICTURE = /"(data|base64)":"[A-Za-z0-9+/=]{2000,}"/g; // the app keeps none of an outside chat
@@ -62,6 +62,7 @@ export async function readPast(handle: fs.FileHandle, from: number, to: number):
     lines.push(line);
     starts.push(start);
     kept += line.length;
+    if (line.startsWith('{"type":"pr-link"')) return false; // the CLI repeats it: its time says nothing
     last ||= Date.parse(/"timestamp":"([^"]{1,40})"/.exec(line)?.[1] ?? '') || 0;
     if (!line.includes('"type":"user"') || line.includes('"type":"tool_result"')) return false;
     const [order] = parseClaudeLines([line], BLANK, 'replace').entries;
@@ -212,8 +213,16 @@ export function notified(content: unknown): { id: string; callId: string; status
   if (typeof content !== 'string' || !content.startsWith('<task-notification>')) return null;
   const word = (tag: string) => new RegExp(`<${tag}>([^<]+)</${tag}>`).exec(content)?.[1] ?? '';
   const status = word('status');
-  return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : /^(killed|stopped)$/.test(status) ? 'stopped' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] ?? '', TEXT_MAX) } : null;
+  const why = /<summary>[^<]*?" failed: ([^]*?)<\/summary>/.exec(content)?.[1] ?? ''; // of an agent that an error ended, which has no result
+  return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : /^(killed|stopped)$/.test(status) ? 'stopped' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] || why, TEXT_MAX) } : null;
 }
+
+// The commands and agents that these lines say ended behind a turn, by the id of the CLI.
+export const commandsOver = (lines: readonly string[]): string[] =>
+  lines.flatMap((line) => {
+    const l = line.includes('<task-notification>') && line.includes('"type":"queue-operation"') ? json(line) : null;
+    return (l?.operation === 'enqueue' && notified(l.content)?.id) || [];
+  });
 
 // How the agent of a call ended, as its line in the transcript.
 export const endLine = (callId: string, { status, text }: { status: 'done' | 'failed' | 'stopped'; text: string }): TranscriptItem => ({

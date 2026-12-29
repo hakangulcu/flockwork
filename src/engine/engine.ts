@@ -76,6 +76,8 @@ import {
   type SharingPlanTarget,
   type Task,
   type TaskLogEntry,
+  type Trail,
+  type TrailOf,
   type UserNeed,
   type UserQuestion,
   type TranscriptEvent,
@@ -201,11 +203,13 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
+import { TaskChecksWatch } from './task-checks.js';
 import { firstRest, inside as liesIn, readTrail, timesIn } from './trail.js';
 import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
 import { ClosedChats } from './closed.js';
+import { readDay } from './day.js';
 import { Links } from './links.js';
 import { ChatSearcher } from './search.js';
 import { processTable, type ProcessTable } from './process-table.js';
@@ -225,6 +229,7 @@ import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { Watching } from './watching.js';
 import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
@@ -234,6 +239,7 @@ import { readChange } from './unheard-change.js';
 import { wholeCalls } from './adapters/claude-whole.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
+import { workGiven } from './given.js';
 import { Words } from './words.js';
 import {
   baseBranchProblem,
@@ -552,6 +558,8 @@ export interface EngineOptions {
   programs?: Programs; // starts the user's programs; without it nothing can be opened
   gh?: GhOptions; // GitHub's command line tool; without it the app asks GitHub nothing
   unheardMs?: number; // after the last chat of a task came to rest, before the app looks whether it is to be asked about
+  watchMs?: number; // how long events are gathered before what they show of a chat goes to the window, and how often the time alone is asked
+  watchTickMs?: number;
   sameWorkMs?: number; // how long changes are gathered before git is asked whether two chats do the same work
   limitsPoll?: Partial<typeof LIMITS_POLL>;
   policyFile?: string; // tests: the company's rules; never from the environment, which a user can set
@@ -699,9 +707,11 @@ export class Engine {
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
+  private readonly watching: Watching;
   private readonly mixes: Mixes;
   private readonly both: Both;
   private readonly meanwhile: MeanwhileWatch | null;
+  private readonly taskChecks: TaskChecksWatch;
   private readonly unheard: UnheardLook;
   private readonly branches: BranchLooks;
   private readonly search: ChatSearcher;
@@ -877,6 +887,7 @@ export class Engine {
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
     this.goesOnMs = options.goesOnMs ?? GOES_ON_MS;
     this.started = new StartedChats({
+      home: this.home,
       store: this.store,
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
@@ -906,7 +917,7 @@ export class Engine {
       options.openElsewhereCheckMs,
     );
     // Its records, and the files that LostEnds looks into, are of all folders: a real test goes without both.
-    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store);
+    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store, options.openElsewhereCheckMs && options.openElsewhereCheckMs * 2);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
     const holds = (sessionId: string) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId);
     const closed = new ClosedChats({
@@ -999,6 +1010,7 @@ export class Engine {
         const replies = [...r.toldBy].some(([id, state]) => state === 'owed' && this.chats.get(this.store.getMessage(id)?.from ?? '')?.parentId !== chat.id);
         return !replies && this.isForUser(chat, r);
       },
+      given: (chat, by) => workGiven(chat, by, this.chats.values(), this.store),
       save: (chat) => this.saveChat(chat),
       iso: () => this.iso(),
       closing: () => this.closing,
@@ -1033,6 +1045,8 @@ export class Engine {
         skipped: (chat, since) => void this.pastMessages(chat, since),
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         used: (chat, by) => this.tally.used(chat, by),
+        commandOver: (chat, task) => this.watching.over(chat.id, task),
+        agentsDid: (chat, steps) => this.called.leftBehind(chat, steps),
         wrote: (chat, entries, model, leftOut) => {
           this.tally.read(chat, entries, leftOut);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
@@ -1256,6 +1270,20 @@ export class Engine {
         this.mergeLook.waitingMs,
       );
     if (this.meanwhile) this.onEvent((event) => this.meanwhile!.saw(event));
+    this.taskChecks = new TaskChecksWatch({
+      task: (id) => this.tasks.get(id),
+      tasks: () => this.tasks.values(),
+      chat: (id) => this.chats.get(id),
+      chats: () => this.chats.values(),
+      read: async (id) => ((await this.trailOf({ taskId: id }, { brief: true })) as Trail).summary,
+      put: (task, checks) => {
+        if (checks) task.checks = checks;
+        else delete task.checks;
+        this.emit({ type: 'task', task: { ...task } });
+      },
+      log: (line) => this.log(line),
+    });
+    this.onEvent((event) => this.taskChecks.saw(event));
     this.unheard = new UnheardLook(
       {
         store: this.store,
@@ -1294,7 +1322,7 @@ export class Engine {
       },
       options.unheardMs,
     );
-    this.onEvent((event) => this.unheard.saw(event));
+    this.onEvent((event) => this.taskChecks.telling || this.unheard.saw(event));
     this.branches = new BranchLooks(
       {
         store: this.store,
@@ -1323,6 +1351,8 @@ export class Engine {
       options.unheardMs,
     );
     this.onEvent((event) => this.branches.saw(event));
+    this.watching = new Watching({ store: this.store, now: () => this.now(), chat: (id) => this.chats.get(id), emit: (event) => this.emit(event), log: (line) => this.log(line) }, options.watchMs, options.watchTickMs);
+    this.onEvent((event) => this.watching.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -1632,8 +1662,10 @@ export class Engine {
     this.outside.start();
     this.called.start();
     this.sameWork.start();
+    this.watching.start();
     void seen.then(() => this.called.cut());
     this.links.start();
+    this.taskChecks.start();
     this.peers.resume();
     void this.pastOfEarlierImports();
     void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
@@ -2648,6 +2680,7 @@ export class Engine {
       policy: this.policy.state(),
       unheard: this.unheard.setting,
       branchLooks: this.branches.list,
+      watches: this.watching.on,
     };
   }
 
@@ -2670,8 +2703,9 @@ export class Engine {
     this.called.shutdown();
     this.finder.shutdown();
     this.links.shutdown();
-    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown(), this.branches.shutdown()]);
+    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.taskChecks.shutdown(), this.unheard.shutdown(), this.branches.shutdown()]);
     this.lostEnds.shutdown();
+    this.watching.shutdown();
     const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
@@ -2835,7 +2869,7 @@ export class Engine {
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
     const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
-    const { waitsFor: _now, pullNews: _said, meanwhile: _others, pair, ...kept } = task;
+    const { waitsFor: _now, pullNews: _said, meanwhile: _others, checks: _checks, pair, ...kept } = task;
     this.store.putTask({ ...kept, ...(pair ? { pair: { ...pair, changed: undefined } } : {}) });
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
     if (left) this.saveMap(project);
@@ -2859,6 +2893,7 @@ export class Engine {
     this.store.putMessage(message);
     if (!was) this.links.wrote(message);
     else if (was.from !== message.from || was.to !== message.to) this.links.moved(was, message);
+    this.words.wrote(message);
     if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
     if (message.status === 'failed') this.logFailed(message);
     return message;
@@ -3698,6 +3733,7 @@ export class Engine {
   // One that was started again goes back to what it was.
   private showStarted(chat: Chat, r: Runtime): void {
     if (chat.state === 'starting' && this.begun(r)) {
+      if (chat.words?.failed) chat.words = { ...chat.words, failed: undefined }; // it runs again: only a new failure counts
       chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : this.atLimit.stands(chat.id) ? 'account_limit' : chat.unread ? 'finished_unread' : 'idle';
       if (r.inTurn) chat.step = this.stepNow(chat, r);
     }
@@ -3884,6 +3920,9 @@ export class Engine {
           r.edited = [];
           void this.checkCode(chat.taskId, this.tasks.get(chat.taskId)?.coderChatId === chat.id ? edited : null);
         }
+        return;
+      case 'command_over':
+        this.watching.over(chatId, event.task);
         return;
       case 'commands': {
         r.refusedCommands = refusals(event.commands);
@@ -8402,13 +8441,34 @@ export class Engine {
     }
   }
 
+  private trailOf(of: TrailOf, how: Parameters<typeof readTrail>[3]): ReturnType<typeof readTrail> {
+    return readTrail(
+      this.store,
+      {
+        chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+        task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
+        chats: () => [...this.chats.values(), ...this.removed.values()],
+        worktreesOf: (task) => this.worktreesOf(task),
+        leftOf: (task) => task.log.filter((l) => l.text.startsWith(LEFT_TASK)).length,
+      },
+      of,
+      how,
+    );
+  }
+
   // now: the task has no newer commit than the one that GitHub speaks of.
-  private newsOf({ at, checks, failedAt, commit, reviews }: Answer, now: boolean): PullNews {
+  private newsOf({ at, checks, failedAt, commit, reviews, needsReview, comments, more, hidden, draft }: Answer, now: boolean): PullNews {
     const asks = now ? reviews.filter((r) => r.is === 'changes' && !r.before) : [];
     return {
       at,
       failed: now && checks.failed.length ? { of: `${commit} ${checks.key}`, count: checks.failed.length, at: failedAt || at } : null,
       asks: asks.length ? { of: asks.map((r) => r.id).join(' '), by: asks.map((r) => r.by), at: asks.map((r) => r.at).sort().at(-1) || at } : null,
+      now,
+      checks: { count: checks.count, running: checks.running, asks: checks.asks, passed: checks.passed, unclear: checks.cancelled + checks.unclear, unread: checks.unread > 0 || hidden.length > 0 },
+      comments: comments.length,
+      ...(more ? { moreComments: true as const } : {}),
+      needsReview,
+      draft,
     };
   }
 
@@ -8525,7 +8585,7 @@ export class Engine {
     if (state.step === 'empty' && task.merged) state.step = 'landed';
     const busy = this.coderBusy(task) ?? (this.setups.has(task.id) ? 'the setup command still runs' : null);
     if (busy && ['ready', 'conflict', 'blocked'].includes(state.step)) {
-      return { ...state, step: 'blocked', blocker: { text: busy, items: [], fix: 'This goes on once it is done.', ask: null } };
+      return { ...state, step: 'blocked', blocker: { text: busy, items: [], fix: 'This goes on once it is done.', ask: null, is: 'busy' } };
     }
     if (state.step !== 'ready') return state;
     const src = this.lookSource();
@@ -9267,8 +9327,8 @@ export class Engine {
   }
 
   // For the chat behind `flockwork unheard`.
-  unheardOf(chatId: Id | null, branches: readonly string[], gone: () => boolean): Promise<Asked> {
-    return this.branches.asks(chatId, branches, gone);
+  unheardOf(chatId: Id | null, branches: readonly string[], all: boolean, gone: () => boolean): Promise<Asked> {
+    return this.branches.asks(chatId, branches, all, gone);
   }
 
   private chatWith(accountId: Id, sessionId: string): Chat | undefined {
@@ -9666,6 +9726,7 @@ export class Engine {
     this.tally.read(chat, transcript?.entries ?? [], !!transcript?.truncated, runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.words.catchUp(chat);
+    if (transcript?.pulls) chat.pulls = transcript.pulls;
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
     if (chat.sessionId === sessionId && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
@@ -10276,6 +10337,14 @@ export class Engine {
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.branches.know(String(cmd.look), String(cmd.finding), cmd.on === true);
         return null;
+      case 'set_watches':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.watching.set(cmd.on === true, this.chats.values());
+        return null;
+      case 'watched_known':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.watching.knows(this.chat(cmd.chatId).id, String(cmd.finding));
+        return null;
       case 'set_open_with':
         this.opener?.choose(cmd.kind, String(cmd.program));
         if (this.opener) this.emit({ type: 'open_with', openWith: this.opener.offered() });
@@ -10702,10 +10771,12 @@ export class Engine {
       }
       case 'close_need': {
         const chat = this.chat(cmd.chatId);
-        // He has seen what the chat wants: a question at the end of the same message does not come up behind it.
-        const seen = chat.words?.ends && [chat.words.ends.id, ...(chat.needs ?? []).map((n) => n.id)].includes(cmd.needId);
+        const { ends } = chat.words ?? {};
+        // He has seen what the chat wants: a question at the end of the same message does not come up behind it. One from before does.
+        const seen = !!ends && (ends.id === cmd.needId || !!chat.needs?.some((n) => n.id === cmd.needId && n.at <= ends.at));
         chat.needs = chat.needs?.filter((n) => n.id !== cmd.needId);
-        if (seen && chat.words) chat.words = { ...chat.words, ends: undefined };
+        if (seen) chat.words = { ...chat.words!, ends: undefined };
+        else if (ends?.before?.id === cmd.needId) chat.words = { ...chat.words!, ends: { ...ends, before: undefined } };
         this.saveChat(chat);
         return null;
       }
@@ -10818,18 +10889,9 @@ export class Engine {
         return part;
       }
       case 'get_trail':
-        return readTrail(
-          this.store,
-          {
-            chat: (id) => this.chats.get(id) ?? this.removed.get(id),
-            task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
-            chats: () => [...this.chats.values(), ...this.removed.values()],
-            worktreesOf: (task) => this.worktreesOf(task),
-            leftOf: (task) => task.log.filter((l) => l.text.startsWith(LEFT_TASK)).length,
-          },
-          cmd.of,
-          cmd,
-        );
+        return this.trailOf(cmd.of, cmd);
+      case 'get_day':
+        return readDay(this.store, [...this.chats.values(), ...this.removed.values()], cmd, this.now());
       case 'write_record':
         return writeRecord(
           {

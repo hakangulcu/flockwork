@@ -1,5 +1,5 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
-import { NAMES, WINGS, calm, clamp, lerp, mix, one, talkOf, wide, type Agent, type Chat, type Half, type Model, type Talk, type Trip } from './model';
+import { WINGS, calm, clamp, lerp, one, talkOf, wide, type Agent, type Chat, type Half, type Model, type Talk, type Trip } from './model';
 import { width } from './text';
 import { doing, talkRoom } from './world';
 
@@ -19,7 +19,7 @@ export function part(s: Curve, u: number): Curve {
 }
 
 // A card grows with its letters.
-export const half = (m: Model): number => (m.byName ? mix(m, 176, 212) / NAMES / 2 : (wide(m, 'card-w') / 2) * m.Z);
+export const half = (m: Model): number => (wide(m, 'card-w') / 2) * m.Z;
 export const hisX = (m: Model): number => m.hisX ?? m.him.x; // where he is drawn, and his lines start
 export const hisY = (m: Model): number => m.hisY ?? m.him.y;
 // Where his lines go to several chats: to more than three along a trunk.
@@ -351,7 +351,6 @@ const untouched = (m: Model): boolean => !m.places.size && !m.bunches.length;
 // The way of a lead's line as the app draws it, unless names or a card stand on it. Where he moved something it only gives way to that
 // card, and to any other when it goes to a chat that came along with one that he moved.
 function past(m: Model, way: Curve[], c: Chat, from: Chat | null): Curve[] {
-  if (m.byName) return way;
   const now = known.get(m);
   if (now?.glides && !now.aside.has(c.id)) return way;
   now?.aside.delete(c.id);
@@ -376,7 +375,7 @@ const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]>; glide
 export function moved(m: Model): void {
   const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...m.chats].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
   const at = [
-    glides, !!m.byName, m.him.x, m.him.y, m.hisY, m.near < 0.5,
+    glides, m.him.x, m.him.y, m.hisY, m.near < 0.5,
     ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.opens, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
     ...m.chats.flatMap((c) => (c.open > 0.5 && !calm(m, c) ? c.agents.flatMap((a) => [a.name, !!doing(a), a.rx, a.ry, a.hp, a.app > 0.5, a.w! > 0.5, a.listed]) : [])),
     ...m.chats.flatMap((c) => (c.open > 0.5 && calm(m, c) ? c.parts.flatMap((p) => [p.head, p.len, p.list.some((a) => a.app > 0.5 && !a.listed)]) : [])),
@@ -451,7 +450,7 @@ export const leadCurves = (m: Model, c: Chat): Curve[] => (m.hisX !== null && !c
 function lead(m: Model, c: Chat): Curve[] {
   const x = hisX(m) + m.v['him-r'][0]!;
   const [p, y] = [c.parent, c.parent ? lineY(c.parent) : hisY(m)];
-  if (c.away && !m.byName) return around(m, y, c, p);
+  if (c.away) return around(m, y, c, p);
   return past(m, p ? fork(m, p.x + half(m), y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, y, c, true), c, p);
 }
 
@@ -460,7 +459,6 @@ export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   if (b.parent === a) return leadCurves(m, b);
   // Who wrote last changes nothing about the way.
   if (a.id > b.id) return reversed(talkCurves(m, b, a));
-  if (m.byName) return kept(m, `${a.id}|${b.id}`, () => direct(m, a, b, [0, 0]));
   const now = known.get(m);
   if (now && !now.talks) for (const [key, way] of talkWays(m)) now.ways.set(key, way);
   if (now) now.talks = true;
@@ -499,7 +497,7 @@ function talk(m: Model, a: Chat, b: Chat, runs: Runs): Curve[] {
   const [way, cost] = aside(m, a, b, runs);
   return cost >= LIES && clear ? clear : way;
 }
-export function direct(m: Model, a: Chat, b: Chat, off: readonly [number, number]): Curve[] {
+function direct(m: Model, a: Chat, b: Chat, off: readonly [number, number]): Curve[] {
   if (inLine(m, a, b)) {
     const x = a.x - half(m) + 34;
     return [b.y > a.y ? straight(x, a.y + a.h! / 2, x, upperOf(b)) : straight(x, upperOf(a), x, b.y + b.h! / 2)];
@@ -512,7 +510,7 @@ export function inLine(m: Model, a: Chat, b: Chat): boolean {
   const H = half(m);
   const t = talkOf(m, a, b);
   if (Math.abs(a.x - b.x) > 1) return false;
-  if (!m.byName && (a.away || b.away) && Math.abs(a.y - b.y) - (a.h! + b.h!) / 2 < (t ? talkRoom(m, t) * 0.9 : 0)) return false;
+  if ((a.away || b.away) && Math.abs(a.y - b.y) - (a.h! + b.h!) / 2 < (t ? talkRoom(m, t) * 0.9 : 0)) return false;
   return !m.chats.some((q) => q !== a && q !== b && q.vis > 0.3 && Math.abs(q.x - a.x) < 2 * H && (q.y - a.y) * (q.y - b.y) < 0);
 }
 // apart: how many steps in their row; 0: they are not in one.

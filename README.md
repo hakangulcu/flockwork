@@ -59,7 +59,7 @@ It collects what needs you from all projects: questions, permissions, suggested 
 
 ### All projects
 
-They stand side by side, each as a column with who works on what.
+They stand side by side, each with how it goes, a strip of the day that shows when its chats were at work, and what came of it.
 
 ![All projects: Mosstrail, Suppershelf, Starporch and Joglark side by side, 15 chats and 66 agents at work; in Joglark a chat waits for an answer](docs/flock-projects.png)
 
@@ -73,9 +73,9 @@ A task has its own branch and worktree, and one chat that writes its code. The o
 
 Agents do things and do not say so. One leaves a case out, takes a test away or makes up a value, and its report says only "done". Another does warn "never tried with a real card", but only the chat that leads it reads that, and tells you "it is ready".
 
-So when a task is ready, the app lets Sonnet compare the reports and the change with what you were told. What you seem not to have heard stands beside **Merge**: a warning in the agent's own words, or what an agent did without a word, with the line that shows it. You send it back, ask the chat that leads, or press **I know**.
+So when a task is ready, the app lets Sonnet compare the reports and the change with what you were told. What you seem not to have heard stands at the top of the task, below **Merge**: a warning in the agent's own words, or what an agent did without a word, with the line that shows it. You send it back, ask the chat that leads, or press **I know**.
 
-![The task Refunds over two cards: under "You may not have heard", part of a refund is dropped without an error and a test was taken out, each with the line that shows it; below, beside Merge into main, both stand again, as Sonnet read them, with a third, "Never tried for real"](docs/look-unheard.png)
+![The task Refunds over two cards: below its first line with Merge into main, part of a refund is dropped without an error, a test was taken out, and it was "never tried for real", each with where it stands and what you can do about it](docs/look-unheard.png)
 
 It is on by default and uses some of your limits: about $0.30 at list price for a usual task, at most 20 times a day. It works where a Claude chat leads the task. It also looks at each branch that a Claude chat pushes without a task, also one outside the app, and says what it found on the card of that chat and on Home. **It misses some**: on 58 finished tasks of this project it found 7 or 8 of the 11 clear warnings that nobody had passed on. That number is for warnings in reports; for what was done without a word the trials are still small, and the docs have the numbers. When no line stands here, there may still be something ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-or-did-and-you-may-not-have-heard)).
 
@@ -87,7 +87,7 @@ Once the pull request is open, its checks, reviews and open comments show in the
 
 Who else changes the same files: a pull request on GitHub, another task, or a commit that came into the base. Git says whether that would conflict, for what is committed. You see it while the work still goes on ([more](docs/chats-and-tasks.md#tasks-and-git)).
 
-![The task Refunds in two parts, open over Home: pull request #212 has 2 of 12 failed checks, asked-for changes and 4 open comments; above it, under "Meanwhile, in the same files", mira-k's pull request #214 changes 3 of the same files, and 1 would conflict](docs/look-github.png)
+![The task Refunds in two parts, open over Home: 2 checks of pull request 212 failed on GitHub, mira-k asked for changes, and 4 comments are open; below that, pull request 214 of mira-k would conflict, because both change split.ts](docs/look-github.png)
 
 ### Switches
 

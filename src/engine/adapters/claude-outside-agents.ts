@@ -22,7 +22,7 @@ import type { ImportedTranscriptEntry } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
-type Entry = Pick<ImportedTranscriptEntry, 'at' | 'item'>;
+type Entry = Pick<ImportedTranscriptEntry, 'at' | 'item' | 'ran'>;
 
 const AGREE_MS = 1_000; // the files say within this that an agent ended
 const FIRST_STEPS = 100; // so many of an agent that ran before the app found the chat
@@ -329,10 +329,10 @@ export class ClaudeOutsideAgents {
       if (line.includes('<task-notification>') && line.includes('<status>')) for (const [, id] of line.matchAll(/<task-id>([\w-]+)</g)) a.over.add(id!);
     }
     const steps: Entry[] = [];
-    for (const { at, item } of entries) {
+    for (const { at, item, ran } of entries) {
       if (item.type === 'assistant_text') a.words = item.text;
       else if (item.type === 'note' && item.text === INTERRUPTED_THERE) this.ends.set(a.id, { at: Date.parse(at), status: 'stopped', text: '' });
-      else if (item.type === 'tool_call' || item.type === 'tool_result') steps.push({ at, item });
+      else if (item.type === 'tool_call' || item.type === 'tool_result') steps.push({ at, item, ...(ran ? { ran } : {}) });
       if (item.type === 'tool_result') {
         const [, id] = /^Command .{0,80}?\bID: ([\w-]+)/.exec(item.text) ?? [];
         if (id) a.behind.add(id);
@@ -452,7 +452,7 @@ export class ClaudeOutsideAgents {
 
   // all: what it did as far as this app has not seen it. fresh: what the transcript does not have.
   private did(a: Agent, all: readonly Entry[], fresh: readonly Entry[]): void {
-    for (const { at, item } of fresh) this.tell(Date.parse(at), item);
+    for (const { at, item, ran } of fresh) this.tell(Date.parse(at), item, ran);
     if (!a.works) return;
     for (const { at, item } of all) {
       this.at = Date.parse(at);
@@ -487,10 +487,10 @@ export class ClaudeOutsideAgents {
     }
   }
 
-  private tell(at: number, item: TranscriptItem): void {
+  private tell(at: number, item: TranscriptItem, ran?: Entry['ran']): void {
     if (item.type === 'tool_call' && STARTS.includes(item.name)) this.told.calls.add(item.callId);
     if (item.type === 'subagent') this.told.agents.set(item.callId, item.status);
-    this.news.entries.push({ at: iso(at), item });
+    this.news.entries.push({ at: iso(at), item, ...(ran ? { ran } : {}) });
   }
 }
 

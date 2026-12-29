@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { WAITS_FOR_USER } from '../../shared/describe';
-import type { AppState, BranchFinding, BranchLook, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
+import type { AppState, BranchFinding, BranchLook, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem, Watched } from '../../shared/protocol';
 import { ChatView, type ChatViewProps } from '../components/ChatView';
 import type { Screen } from '../components/Screen';
 import { Model } from '../model';
@@ -10,15 +10,17 @@ import { composerOf, setDraft } from '../state/drafts';
 import { makeDemo } from '../demo/data';
 import { withHomeDay } from '../demo/home-days';
 import { openedByHim } from '../state/opened';
-import { aroundOf, isSilent, standsOf } from './around';
+import { aroundOf, isSilent, standsOf, watchedAt } from './around';
 import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
+import { TalkSide } from './TalkSide';
 import { questionOf, ToldLine, ToldSide } from './ToldSide';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
 import { isThere, nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
+import { WatchedLines } from './WatchedLines';
 
 // What an open chat hands to its terminal, which is not drawn here.
 let given: Parameters<typeof Screen>[0];
@@ -85,6 +87,25 @@ test('a talk holds the letters of the two, the newest first, and counts also tho
   const model = modelOf({ chats: [chat('a'), chat('b'), chat('c')], messages, pairs: [{ a: 'a', b: 'b', roundTrips: 0, sent: 30, got: 9 }] });
   expect(lettersOf(model, 'b', 'a').map((m) => m.id)).toEqual(['6', '2', '1']);
   expect(countOf(model, 'b', 'a', 3)).toBe(39);
+});
+
+test('a letter has over it what it is about, not the rules that its sender puts before each of them, and below it how it begins', () => {
+  const rules = 'Read files only. Do not run commands.\n\n';
+  const messages = [letter('1', 'a', 'b', 9, { kind: 'ask', text: `${rules}What does the column mean?` }), letter('2', 'a', 'b', 8, { kind: 'ask', text: `${rules}Which table is newer?` })];
+  const s = { model: modelOf({ accounts: makeDemo(NOW).events.flatMap((e) => (e.type === 'snapshot' ? e.state.accounts : [])), chats: ['a', 'b'].map((id) => chat(id, { accountId: 'acc-work' })), messages }), room: { min: 300, max: 900 }, width: 460 } as SideProps;
+  const said = [...renderToStaticMarkup(createElement(TalkSide, { s, thing: { kind: 'talk', a: 'a', b: 'b' } })).matchAll(/data-said="true"[^>]*>(.*?)</g)].map((x) => x[1]);
+  expect(said).toEqual(['Which table is newer?', 'Read files only. Do not run commands.', 'What does the column mean?', 'Read files only. Do not run commands.']);
+});
+
+test('a letter says which agent asked, as What happened says it, and nothing where the chat itself did or only claims it', () => {
+  const by = 'Its agent "Read the tables" ran the command.';
+  const doubt = 'Probably started by "a": a command of that chat names this one.';
+  const letters = [letter('run-b-1', 'a', 'b', 9, { reason: by }), letter('run-b-2', 'a', 'b', 8, { reason: `${doubt} ${by}` }), letter('run-b-3', 'a', 'b', 7, { reason: doubt }), letter('m1', 'a', 'b', 6, { reason: by })];
+  const accounts = makeDemo(NOW).events.flatMap((e) => (e.type === 'snapshot' ? e.state.accounts : []));
+  const s = { model: modelOf({ accounts, chats: ['a', 'b'].map((id) => chat(id, { accountId: 'acc-work' })), messages: letters }), room: { min: 300, max: 900 }, width: 460 } as SideProps;
+  const html = renderToStaticMarkup(createElement(TalkSide, { s, thing: { kind: 'talk', a: 'a', b: 'b' } })).replaceAll('&quot;', '"');
+  const said = html.split('<article').slice(1).map((x) => [/data-key="(.*?)"/.exec(x)![1], /<\/b><span class="s-line">(.*?)<\/span>/.exec(x)?.[1]]);
+  expect(said).toEqual([['m1', undefined], ['run-b-3', undefined], ['run-b-2', `${doubt} ${by}`], ['run-b-1', by]]);
 });
 
 test('a letter leads to its line in a chat of 19,000 lines without reading all of them', async () => {
@@ -318,4 +339,14 @@ test('what the model read in a pushed branch and the warning of an agent about i
   expect(drawn({ ...l, findings: [f, third] })[0]).toContain('Decided alone');
   expect(questionOf(modelOf(app), l, f)).toMatch(/^Sonnet read the change and says: “Nobody said how long .*“const WAIT_SECONDS = 90;” Your agent “Implementer” wrote: “Decided alone: .* goes in\.” I did not read that from you\. Is it so, and what does it mean for me\?$/);
   vi.unstubAllGlobals();
+});
+
+test('an open chat says what went wrong in it, each with its place, and only the last three', () => {
+  const w = (id: string, x: Partial<Watched> = {}): Watched => ({ id, kind: 'again', what: 'npm test', times: 4, since: ago(10), seq: 7, ...x });
+  const by = { callId: 'a1', name: 'Fix the cart' };
+  const c = chat('one', { agents: [agent('a1')], watched: [w('1'), w('2'), w('3', { kind: 'taken', how: 'forced', what: 'git push -f', agent: by }), w('4', { kind: 'lost', times: undefined, what: 'Gone', agent: { callId: 'x', name: 'Gone' } })] });
+  const s = { model: modelOf({ chats: [c] }) } as unknown as SideProps;
+  const text = renderToStaticMarkup(createElement(WatchedLines, { s, c })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  expect(text).toBe(' “npm test” failed 4 times in a row I know 1 more before it Agent Fix the cart: A push with force: git push -f I know Agent “Gone” ended without a report I know ');
+  expect(c.watched!.slice(1).map((x) => watchedAt(c, x))).toEqual([{ kind: 'chat', id: 'one', seq: 7 }, { kind: 'agent', chatId: 'one', agentId: 'a1' }, { kind: 'chat', id: 'one', seq: 7 }]);
 });

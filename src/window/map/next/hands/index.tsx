@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type { BranchLook, Id, Task } from '../../../../shared/protocol';
-import { endedAsking } from '../../../../shared/says';
+import { chatSays } from '../../../../shared/says';
 import type { Run } from '../../../components/chat';
-import { countOf } from '../../../counts';
+import { countOf, seenFailures } from '../../../counts';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
-import { mergeAsks, readyTasks, type Merges } from '../../../home';
+import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
 import type { Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
@@ -67,7 +67,7 @@ export function onCard(x: OnCard, id: Id, folded: boolean): ReactNode {
   return (
     <>
       {over}
-      <Ready key={t.id} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
+      <Ready key={t.id} model={model} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
     </>
   );
 }
@@ -77,7 +77,7 @@ export function onCard(x: OnCard, id: Id, folded: boolean): ReactNode {
 export function toldOn(x: OnCard, looks: readonly BranchLook[], id: Id): Told | null {
   const look = looks.find((l) => l.chatId === id);
   const c = look && x.acts.model.chat(id);
-  if (!c || c.asksTrust || endedAsking(c) || onCard(x, id, false)) return null;
+  if (!c || c.asksTrust || chatSays(c)?.asks || onCard(x, id, false)) return null;
   return { look: look.id, text: wordsIn(loudIn(look)[0]!) };
 }
 
@@ -103,6 +103,10 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   });
   const ready = useMemo(() => new Map(now), [JSON.stringify(now)]); // eslint-disable-line react-hooks/exhaustive-deps
   const { arranged } = hands.props;
+  const weighed = [...verdictsOf(model, merges)];
+  const verdicts = useMemo(() => new Map(weighed), [JSON.stringify(weighed)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const known = [...seenFailures(model)];
+  const saw = useMemo(() => new Set(known), [known.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const offered = offersBy(countOf(model, map.project).tasks);
   const suggest = [...offered.keys()].join();
   const keeps = useMemo(() => new Set([...ready.keys(), ...suggest.split(','), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, suggest, arranged]);
@@ -135,7 +139,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} under={under} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} verdicts={verdicts} saw={saw} more={more} under={under} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

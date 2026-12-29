@@ -5,6 +5,7 @@ import type { Process } from './common.js';
 import type {
   Account,
   Chat,
+  ChatPull,
   Effort,
   ExistingChat,
   Id,
@@ -188,6 +189,7 @@ export type ChatProcessEvent =
   | { type: 'answered'; waits: string[] }
   // The CLI put a summary in place of what the chat had read; Gemini's does not say so. contextTokens: what is left of it, once known.
   | { type: 'compacted'; contextTokens?: number | null }
+  | { type: 'command_over'; task: string } // a command of the chat in the background ended, by the id that its result named
   | { type: 'agents_rest' } // the CLI says that none of the chat's agents runs
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
@@ -270,6 +272,7 @@ export interface ImportedTranscriptEntry {
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
   use?: Used; // of the reply that it is a part of
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
+  ran?: { command: string; cwd: string | null }; // Claude: the command of this call, whole, and the folder of the shell then
   starts?: string; // Claude: this chat started another one in the Claude app: the id that one has there
 }
 
@@ -350,6 +353,7 @@ export interface ImportedTranscript {
   model?: string | null; // latest model seen in what was read, when the shorter list scan missed it
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
   contextTokens?: number | null; // Claude: what its last turn read
+  pulls?: ChatPull[]; // Claude: that the file names
   cursor?: FollowCursor | null; // offset and parser state at end of read, for live following
 }
 

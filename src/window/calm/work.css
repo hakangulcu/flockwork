@@ -1,0 +1,44 @@
+/* One row for each piece of work, and the lane of one that he has to act on (work.tsx). Colours and type: values.css. */
+.cw-row{position:relative;scroll-margin:20px;display:grid;grid-template-columns:13px minmax(0,1fr);align-content:start;gap:0 13px;margin:0 -12px;padding:9px 12px 10px;border-radius:var(--c-r-tip);list-style:none}
+.cw-row:not([data-lane]):has(.cw-name:hover),.cw-row:not([data-lane])[data-lit]{background:var(--c-hover)}
+.cw-row p{margin:0}
+
+/* its sign */
+.cw-sign{display:block;margin-top:5px;color:var(--c-ink);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.cw-sign[data-is=asks]{margin-top:4px;color:var(--c-waits);fill:currentColor;stroke-width:1}
+.cw-sign[data-is=failed]{color:var(--c-failed)}
+.cw-sign[data-is=works]{width:9px;height:9px;margin:7px 2px 0;border-radius:50%;background:currentColor}
+.cw-sign[data-is=ended]{margin-top:0;color:var(--c-ink2);font:600 15px/22px var(--c-font);font-style:normal;text-align:center}
+.cw-sign[data-is=stopped]{color:var(--c-ink2)}
+.cw-sign[data-is=unknown]{color:var(--c-ink3);stroke-dasharray:2 2.6}
+:is([data-still],[data-dim],[data-before])>.cw-sign:not([data-is=failed],[data-is=asks]){color:var(--c-ink3)}
+
+/* its name, its project and its state */
+.cw-top{display:flex;align-items:baseline;gap:10px}
+.cw-name{min-width:0;text-align:left;color:var(--c-ink);font:600 15px/22px var(--c-font);overflow-wrap:anywhere;outline:0}
+.cw-name::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.cw-row:has(>.cw-in>.cw-top>.cw-name:focus-visible){outline:2px solid var(--c-ink2);outline-offset:-2px}.cw-row[data-lane]:has(>.cw-in>.cw-top>.cw-name:focus-visible){outline-offset:2px}
+.cw-row[data-dim] .cw-name{color:var(--c-ink1)}.cw-row[data-before] .cw-name{font-weight:500;color:var(--c-ink1)}
+.cw-project{position:relative;z-index:1;flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--c-small);color:var(--c-ink3)}.cw-project:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
+.cw-state{flex:none;margin-left:auto;padding-left:10px;font:var(--c-small);color:var(--c-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.cw-row[data-is=failed] .cw-state{color:var(--c-failed)}
+
+/* below them */
+.cw-text{margin-top:1px!important;font:var(--c-words);color:var(--c-ink1);display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.cw-far{margin-top:2px!important;font:var(--c-small);color:var(--c-ink3);overflow-wrap:anywhere}
+.cw-far .c-link{position:relative;z-index:1;text-align:left;color:var(--c-ink1)}.cw-far .c-link:hover{color:var(--c-ink)}
+.cw-far .c-link[data-is=failed]{color:var(--c-failed)}.cw-far em{font-style:normal;color:var(--c-failed)}
+.cw-by .c-sign{margin-right:6px;vertical-align:-1px}
+
+/* a line of its own that opens something else: what he may not have heard, a question from before */
+.cw-more{position:relative;z-index:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:3px;padding-bottom:1px;text-align:left;font:var(--c-words);color:var(--c-ink1);overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+.cw-more b{font-weight:500;color:var(--c-ink)}.cw-more:hover{color:var(--c-ink);text-decoration-color:var(--c-ink3)}
+
+/* a lane */
+.cw-row[data-lane]{margin:0;padding:15px 18px 17px;border:1.4px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card)}
+.cw-row[data-lane][data-is=asks]:not([data-over]){border-color:var(--c-waits-edge);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}
+.cw-row[data-lane][data-is=failed]:not([data-over]){border-color:color-mix(in srgb,var(--c-failed) 60%,transparent)}
+.cw-row[data-lane] .cw-name{font:var(--c-name)}.cw-row[data-lane] :is(.cw-project,.cw-state){line-height:24px}
+.cw-row[data-lane]>.cw-sign{margin-top:6px}.cw-row[data-lane]>.cw-sign[data-is=asks]{margin-top:5px}.cw-row[data-lane]>.cw-sign[data-is=works]{margin-top:8px}
+.cw-row[data-lane]:not([data-over]):is([data-is=asks],[data-is=failed]) .cw-state{font:600 14px/20px var(--c-font);color:var(--c-waits)}.cw-row[data-lane][data-is=failed]:not([data-over]) .cw-state{color:var(--c-failed)}
+.cw-row[data-lane] .cw-text{margin-top:3px!important}

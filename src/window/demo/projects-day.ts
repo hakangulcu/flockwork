@@ -1,10 +1,11 @@
-// Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle, talk): every name and word here is made up.
-// 'full' is the size of a real one, and it runs (full-day.ts).
+// Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle, talk, work, busy): every name and word here is made up.
+// 'full' is the size of a real one, and it runs (full-day.ts). 'work' has the pieces of a whole day in two projects, 'busy' in five (work-day.ts).
 import type { AppState, Chat, ChatAgent, EngineEvent, Id, Message, Project, TranscriptEvent } from '../../shared/protocol';
 import type { DemoData } from './data';
 import { FULL, MANY, runs } from './full-day';
+import { workDay } from './work-day';
 
-export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle', 'talk', 'full'] as const;
+export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle', 'talk', 'full', 'work', 'busy'] as const;
 export type ProjectsDay = (typeof DAYS)[number];
 
 const MIN = 60_000;
@@ -79,9 +80,10 @@ const SWARM: Who[] = [
 export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now()): DemoData {
   const snap = data.events[0];
   if (snap?.type !== 'snapshot') return data;
+  if (day === 'work' || day === 'busy') return workDay(data, snap.state, day === 'busy' ? 5 : 2, now);
   const { state } = snap;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, talk: 5, full: 6 }[day]);
+  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, talk: 5, full: 6 }[day as Exclude<ProjectsDay, 'work' | 'busy'>]);
   const projects: Project[] = names.map((name) => ({ id: name, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
   const accounts = { w: 'acc-work', p: 'acc-personal', g: 'acc-gemini' };
   const like = state.chats[0]!;
@@ -116,7 +118,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   }
   for (const p of projects) for (const [from, to, text, min] of busy(p.name).length ? ((day === 'talk' ? TALKS[p.name] : BUSY[p.name]?.talks) ?? []) : [])
     if (chats.some((c) => c.name === from) && chats.some((c) => c.name === to)) messages.push({ id: `m${messages.length}`, from: idOf(from), to: idOf(to), kind: 'tell', text, summary: text, replyTo: null, status: 'delivered', reason: null, at: ago(min) } as Message);
-  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], talk: [96, 71, 58, 41, 24], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day];
+  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], talk: [96, 71, 58, 41, 24], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day as Exclude<ProjectsDay, 'work' | 'busy'>];
   projects.forEach((p, k) => {
     for (let i = 0; i < many[k]!; i++) {
       const min = k * 700 + 60 + i * i * 47 + i * 300;

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_PLACE_OF_AGENT } from '../shared/request';
-import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
+import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TaskChecks, type TranscriptItem } from '../shared/protocol';
 import { leftWords, limitWords, paceWords } from './accountWords';
 import { warningOf } from './calm/dialogs/limits';
 import { allOf } from './calm/find/found';
@@ -15,7 +15,6 @@ import { withDay, type Day } from './demo/days';
 import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
-import { homeNow, piecesOf } from './home-new/brought';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, readyTasks, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf, saysOf } from './map/scene';
 import { Model, clock, resetTime, stepText, tellTimesAs, troubleOf } from './model';
@@ -28,8 +27,11 @@ const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 const day = (d: Day) => {
   const data = withDay(withSwarm(makeDemo(NOW), NOW), d, NOW);
-  return { state: data.events.reduce(reduce, initialState), since: data.lookedAt! };
+  const s = data.events.reduce(reduce, initialState);
+  const projects = s.app!.projects.map((p) => ({ ...p, trusted: { at: ago(9), folder: '/' } }));
+  return { state: { ...s, app: { ...s.app!, projects, tasks: s.app!.tasks.map((t) => ({ ...t, checks: tested })) } }, since: data.lookedAt! };
 };
+const tested: TaskChecks = { failed: 0, kinds: [{ kind: 'test', is: 'passed', at: '', files: 0 }] };
 const modelOf = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered);
 const quietDay = () => {
   const data = withQuietDay(makeDemo(NOW), NOW);
@@ -166,11 +168,12 @@ describe('work that ended with a problem', () => {
   it('says what failed: agents of the turn, and its last command; and it is not called done', () => {
     expect(row(ended({}))).toEqual([['done', 'Finished', 'Open']]);
     expect(row(ended({ agents: [agent(1, 'failed'), agent(2, 'failed', 200), agent(3, 'done')] }))).toEqual([['problem', 'Done, 2 agents failed', 'Look']]);
-    const test = ended({ failedCommand: 'npm test' });
-    expect(row(test)).toEqual([['problem', 'Done, npm test failed', 'Look']]);
-    expect(row(test, new Map([[mergeAsks(test).find((a) => a.taskId === cost.id)!.key, { step: 'ready', way: 'merge' }]]))).toEqual([['problem', 'Ready to merge, but npm test failed', 'Review']]);
-    expect(row(ended({ failedCommand: 'npm test', agents: [agent(1, 'failed')] }))).toEqual([['problem', 'Done, 1 agent and npm test failed', 'Look']]);
-    expect(test.outcome(test.chat(cost.coderChatId)!)).toEqual({ is: 'problem', word: 'Problem', label: 'Done, npm test failed' });
+    expect(row(ended({ failedCommand: 'npm run docs' }))).toEqual([['done', 'Finished', 'Open']]); // in a task its checks count
+    const broken = { ...state, app: { ...state.app!, tasks: state.app!.tasks.map((t) => (t.id === cost.id ? { ...t, checks: { failed: 2, kinds: [] } } : t)) } };
+    const test = modelOf(change(broken, cost.coderChatId!, { state: 'idle' }));
+    expect(row(test)).toEqual([['problem', 'Done, 2 checks failed', 'Look']]);
+    expect(row(test, new Map([[mergeAsks(test).find((a) => a.taskId === cost.id)!.key, { step: 'ready', way: 'merge' }]]))).toEqual([['problem', 'Not ready: 2 checks failed', 'Review']]);
+    expect(test.outcome(test.chat(cost.coderChatId)!)).toEqual({ is: 'problem', word: 'Problem', label: 'Done, 2 checks failed' });
   });
 
   it('is told of what is over only, and not of what the user does now', () => {
@@ -178,8 +181,8 @@ describe('work that ended with a problem', () => {
       const m = ended(x);
       return m.outcome(m.chat(cost.coderChatId)!).is;
     };
-    expect(is({ failedCommand: 'npm test', state: 'finished_unread' })).toBe('problem');
-    for (const x of [{ state: 'working' }, { state: 'crashed' }, { state: 'stopped' }] as const) expect(is({ failedCommand: 'npm test', ...x })).toBe({ working: 'working', crashed: 'crashed', stopped: 'paused' }[x.state]);
+    expect(is({ agents: [agent(1, 'failed')], state: 'finished_unread' })).toBe('problem');
+    for (const x of [{ state: 'working' }, { state: 'crashed' }, { state: 'stopped' }] as const) expect(is({ agents: [agent(1, 'failed')], ...x })).toBe({ working: 'working', crashed: 'crashed', stopped: 'paused' }[x.state]);
   });
 
   it('shows in the line of a task at work, and in the line of the quiet chats', () => {
@@ -443,6 +446,18 @@ it('names the day of what is not today: until when an account is used up, and wh
   tellTimesAs('en-BE-u-hc-h23');
   const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
   expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
+  // A time that was written before is not remembered over midnight, in another time zone or in the other way to write hours.
+  const zone = process.env.TZ;
+  const said = (now: string) => clock('2026-12-22T13:05:00Z', Date.parse(now));
+  process.env.TZ = 'Europe/Brussels';
+  const says = [said('2026-12-22T22:59:00Z'), said('2026-12-22T23:01:00Z')];
+  process.env.TZ = 'Asia/Tokyo';
+  says.push(said('2026-12-22T14:00:00Z'));
+  tellTimesAs('en-US-u-hc-h12');
+  says.push(said('2026-12-22T14:00:00Z'));
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+  expect(says).toEqual(['14:05', 'Tue 14:05', '22:05', '10:05 PM']);
   tellTimesAs();
 });
 
@@ -459,7 +474,7 @@ it('no page names the next try of the app as the end of a limit, and each says w
     const m = new Model(app, {}, new Set(), NOW);
     const [a, home] = [m.account('acc-work'), homeOf(m, none, ago(0))];
     const model = key && a.models.find((x) => x.label.toLowerCase().includes(key))?.id;
-    return { search: searched(m, c), card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, brought: homeNow(m, piecesOf(m, none, new Set()), ago(0)).lines.join(' '), settings: useWords(m, a).join('. ') }) };
+    return { search: searched(m, c), card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, settings: useWords(m, a).join('. ') }) };
   };
   const tries = `The app tries again ${resetTime(soon, NOW)}`;
   for (const key of [undefined, 'sonnet']) {
@@ -470,7 +485,7 @@ it('no page names the next try of the app as the end of a limit, and each says w
     for (const text of Object.values(night)) expect(text).not.toMatch(/another account|write to/i);
     for (const text of Object.values(not)) expect(text).not.toContain('tries again');
     // Without a rule the app still tries what he wrote; at its own next try (limitGuess) a chat that never ran there starts nothing.
-    for (const text of [not.warns, not.brought, not.settings]) if (text) expect(text).toMatch(/tried .*every 5 minutes/);
+    for (const text of [not.warns, not.settings]) if (text) expect(text).toMatch(/tried .*every 5 minutes/);
     expect(not.card).toContain('It does not start by itself.');
     const c = { ...state.app!.chats[0]!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: null };
     expect(limitWords(new Model({ ...state.app!, limits: [], chats: [c] }, {}, new Set(), NOW), c).next).toMatch(/tried every 5 minutes; a turn that was cut off waits/);

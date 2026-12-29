@@ -1,6 +1,6 @@
 // What happened on the way, oldest first: one line for each thing that he would have wanted to know, each a way to its step.
 import { useState, type ReactNode } from 'react';
-import type { Id, TrailSummary } from '../../../shared/protocol';
+import type { Id, Trail, TrailSummary } from '../../../shared/protocol';
 import { Named, type SideProps } from '../../side/parts';
 import { shortPath } from '../../model';
 import { decisionText, inFolder, took, verbOf, when } from '../../trail';
@@ -12,21 +12,20 @@ import { wayOf, type Is, type WayLine } from './words';
 const FEW = 12;
 type Problem = TrailSummary['problems'][number];
 
+// Without what he asked for first: it stands above, whole.
+export function linesOf(trail: Trail) {
+  const lines = wayOf(trail);
+  return lines[0]?.step.kind === 'order' && lines[0].step.by === 'user' ? lines.slice(1) : lines;
+}
+
 export function Way({ s, r }: { s: SideProps; r: Read }) {
   const { decisions } = r.trail.summary;
   const [all, setAll] = useState(false);
-  const lines = wayOf(r.trail);
-  if (lines[0]?.step.kind === 'order' && lines[0].step.by === 'user') lines.shift(); // it stands above, whole
+  const lines = linesOf(r.trail);
   const shown = all ? lines : lines.slice(-FEW); // the newest
   const allowed = decisions.filter((d) => d.kind === 'allowed').length;
   return (
     <section>
-      <div className="t-h">
-        <h3>On the way</h3>
-        <button className="s-link" title="Every chat and agent that worked on it, and each step in full" onClick={() => r.onStep('')}>
-          Every step
-        </button>
-      </div>
       {!lines.length && <p className="t-quiet">Nobody else was asked, and nothing was committed.</p>}
       {lines.length > FEW && (
         <button className="s-link t-more t-before" aria-expanded={all} onClick={() => setAll(!all)}>
@@ -39,6 +38,9 @@ export function Way({ s, r }: { s: SideProps; r: Read }) {
         ))}
       </ol>
       {allowed > 0 && <p className="t-quiet">You allowed {allowed} {allowed === 1 ? 'command' : 'commands'} on the way.</p>}
+      <button className="s-link t-more" title="Every chat and agent that worked on it, and each step in full" onClick={() => r.onStep('')}>
+        Every step
+      </button>
     </section>
   );
 }
@@ -51,14 +53,15 @@ export function Wrong({ s, r }: { s: SideProps; r: Read }) {
   const [settled, setSettled] = useState(false);
   const above = new Set(checks.filter((c) => c.end === 'failed').map((c) => c.step));
   const unsettled = problems.filter((p) => !p.settled);
-  const open = unsettled.filter((p) => !above.has(p.step)); // a failed check stands under Checked already
+  const open = unsettled.filter((p) => !above.has(p.step)); // a failed check stands among all checks already
   const same = unsettled.length - open.length;
   const total = counts.open + counts.maybe - same;
+  if (!total && !same && !counts.settled && !partial) return null;
   return (
     <section>
-      <h3>{total + same ? 'Went wrong, not settled' : 'Went wrong'}</h3>
+      <h3>{total + same ? 'What went wrong, not settled' : 'What went wrong'}</h3>
       {same > 0 && <p className="t-quiet">{same === 1 ? 'The failed check above.' : `The ${same} failed checks above.`}</p>}
-      {!total && !same && <p className="t-quiet">{counts.settled ? 'Nothing is open.' : partial ? 'Nothing failed in what was read.' : 'Nothing failed.'}</p>}
+      {!total && !same && <p className="t-quiet">{counts.settled ? 'Nothing is open.' : 'Nothing failed in what was read.'}</p>}
       {(all ? open : open.slice(0, LISTED)).map((p) => (
         <Trouble key={p.step + p.text} s={s} r={r} p={p} is={p.maybe ? 'open' : 'bad'} />
       ))}
