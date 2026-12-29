@@ -15,7 +15,7 @@ interface Agent {
   model?: string;
   run?: AgentRun; // a workflow started it: no call did, and no turn waits for it
   worktree?: AgentWorktree;
-  look?: () => void; // for its file, which was not there when it started: what it says of a worktree comes after the start
+  look?: () => void; // for its file, which was not there when it started: what it says of its worktree and model comes after the start
   returned: boolean; // its call has its result, so no turn waits for it: it started in the background, or was woken later
   working: boolean;
   cut: number; // when the turn that waited for it ended without it; 0: it did not
@@ -105,8 +105,8 @@ export class ClaudeAgents {
       const about = a.working && aboutAgent(session, id); // nothing comes after its end
       if (!about) return;
       a.look = undefined;
-      a.worktree = about.worktree;
-      if (a.worktree) this.item({ type: 'subagent', callId: a.callId, status: 'progress', description: '', agentId: id, worktree: a.worktree });
+      const { worktree, model } = Object.assign(a, { worktree: about.worktree, model: about.model });
+      if (worktree || model) this.item({ type: 'subagent', callId: a.callId, status: 'progress', description: '', agentId: id, ...(model ? { model } : {}), ...(worktree ? { worktree } : {}) });
     };
     const again = () => {
       a.look?.();
