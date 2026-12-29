@@ -143,7 +143,7 @@ export interface Ladder extends Record<Detail, number> {
   state: number; // how it stands in a word, beside its sign
   account: number;
   name: number; // all of its name, as near
-  row: number; // its first row as near: its state in all words, and no sign beside them
+  row: number; // its first row as near: its state in all words
   foot: number; // whom it leads, and who failed
   all: number; // the rest: all that it says, or its command with the buttons
   gaps: Partial<Record<Detail, number>>; // how much farther out it goes, where that is not as usual

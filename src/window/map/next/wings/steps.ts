@@ -23,8 +23,10 @@ export interface Named {
   lines: string[];
   y: number; // px of the window from the upper edge of the card to the foot of its first line
   step: number; // and from one line to the next
-  sign: number; // to the middle of the sign at its corner
+  sign: number; // signAt
 }
+// px of the window from the upper edge of a card to the middle of the sign at its corner: as high as the words of its first row stand near.
+export const signAt = (h: number, k: number): number => Math.max(Math.min(9.5, (h * k) / 2), 33 * k - 4.5);
 // Its name when the map is drawn k large: where it stands near, or a little higher where the second line needs that.
 export function nameAt(m: Model, h: number, k: number, name: string, weight: number): Named {
   const [H, pad, high] = [half(m), one(m, 'card-pad'), h * k];
@@ -36,7 +38,7 @@ export function nameAt(m: Model, h: number, k: number, name: string, weight: num
   const near = (39 + 24 * m.Z) * k;
   const mid = Math.min(near, (high - step) / 2 + size * 0.36, foot - step);
   const y = Math.max(Math.min(top, high / 2 + size * 0.36), Math.min(isLong ? lerp(mid, near, smooth(...MIDDLE, k / farAt(m))) : near, foot));
-  const sign = Math.max(Math.min(9.5, high / 2), 33 * k - 4.5);
+  const sign = signAt(h, k);
   const whole = 2 * (H - pad) * k;
   // Below its sign a line has all of the width.
   const room = (at: number) => whole - (at - size * 0.75 > sign + 7 ? 0 : SIGN);

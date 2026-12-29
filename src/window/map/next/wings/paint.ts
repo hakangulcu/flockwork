@@ -17,7 +17,7 @@ import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
-import { CLOSE, GAP, LINE, BESIDE, DETAILS, apart as pitchAt, below as gapAt, hasName, ladderOf, lettersAt, nameAt, type Named } from './steps';
+import { CLOSE, GAP, LINE, BESIDE, DETAILS, apart as pitchAt, below as gapAt, hasName, ladderOf, lettersAt, nameAt, signAt, type Named } from './steps';
 import { clean, cut as cutAt, farAt, font, grown, linesAt, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords, RING } from './layout';
 import { atWorkIn, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
@@ -178,12 +178,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillText(s, px(x), px(y));
   }
   // Who works: a dot in the colour of its model, in a soft ring. It is the sign of every page (calm/work.css), but on the map it does not breathe.
-  function light(x: number, y: number, colour: string, alpha: number): void {
+  function light(x: number, y: number, colour: string, alpha: number, q = 1): void {
     g.fillStyle = colour;
     for (const [r, a] of [[7.5, 0.28], [4, 1]] as const) {
       g.globalAlpha = alpha * a;
       g.beginPath();
-      g.arc(x, y, r, 0, 7);
+      g.arc(x, y, r * q, 0, 7);
       g.fill();
     }
   }
@@ -799,10 +799,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const a = allA * strong;
     const lined = isNear ? [] : ladder.says.map((at, i) => comes(c.steps, `says${i}`, at));
     const afar: Named | null = rowA < 1 || nameA < 1 || allA < 1 ? nameAt(m, h, k, name, strength) : null; // null: all of it stands as near
-    const [left, right, top, mark] = [X(L), X(R), Y(y) + (afar?.y ?? 0), Y(y) + (afar?.sign ?? 0)];
+    // The sign of how it stands is at its corner at every size, and grows with the words beside it once the map draws those larger.
+    const loud = t.st.k === 'limit' || t.st.k === 'silent'; // it stands still, but nothing failed
+    const [glows, Q] = [works && !needs && !open && !loud, Math.max(1, drawn(small) / 12)];
+    const [left, right, top, mark] = [X(L), X(R), Y(y) + (afar?.y ?? 0), Y(y) + signAt(h, k) - 4.5 * (Q - 1)];
     if (!hasName(m, h)) {
       // So small that no word has room: only who needs him or works says so.
-      if (works || needs || open) stateSign(right - 5, mark, c, works && !needs && !open, strong);
+      if (works || needs || open) stateSign(right - 5, mark, c, glows, strong, Q);
       return;
     }
 
@@ -820,10 +823,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     box(cx, cy, cx1 - cx, cy1 - cy, r);
     g.clip();
     /* ---------- its first row: whose it is, and how it stands ---------- */
-    const loud = t.st.k === 'limit' || t.st.k === 'silent'; // it stands still, but nothing failed
     const stateColour = asks ? C.waits : t.st.k === 'failed' ? C.failed : loud ? C.ink : works ? C.ink : C.ink3;
-    if (rowA < 0.99 && (!loose || stands(m, mark - 5, mark + 5, c))) stateSign(right - 5, mark, c, works && !needs && !open, strong * (1 - rowA));
-    put(brief, right - 16, mark + 4.5, lettersAt(m, k, small), works || needs || loud ? 600 : 400, stateColour, strong * stateA * (1 - rowA), 'right');
+    if (!loose || stands(m, mark - 5 * Q, mark + 5 * Q, c)) stateSign(right - 5 * Q, mark, c, glows, strong, Q);
+    const W = R - (16 * Q) / k; // the words beside it end here
+    put(brief, right - 16 * Q, mark + 4.5 * Q, lettersAt(m, k, small), works || needs || loud ? 600 : 400, stateColour, strong * stateA * (1 - rowA), 'right');
     const isTight = drawn(small) > grown(m, small) * k; // its letters are larger than the map draws them
     unit(yy - 11, yy);
     const begins = L + Math.max(20, 15 / k);
@@ -834,29 +837,27 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const long = (s: string, w: number) => widthAt(m, s, drawn(small), w) / k;
     const most = (s: string, w: number) => Math.max(width(m, s, small, w), long(s, w));
     const cut = (s: string, w: number, room: number) => (long(s, w) <= room ? s : room > 0 ? wrapAt(m, s, drawn(small), w, Math.floor(room * k), 1)[0]! : '');
-    const room = R - begins;
+    const room = W - begins;
     const full = room - 8 - long(c.account, 500); // beside its account
-    const free = full - (open && isTight ? 14 : 0);
     const wl = word ? long(word.short, 600) + 16 : 0;
-    const st = word ? (long(t.st.text, 600) + wl <= full - 4 ? t.st.text : asks || t.st.k === 'failed' || t.st.k === 'limit' || t.st.k === 'silent' ? (t.st.short ?? t.st.text) : '') : most(t.st.text, 600) <= free ? t.st.text : isTight && most(t.st.short ?? t.st.text, 600) > free ? brief : wrap(m, t.st.short ?? t.st.text, small, 600, full, 1)[0]!;
+    const st = word ? (long(t.st.text, 600) + wl <= full - 4 ? t.st.text : asks || t.st.k === 'failed' || t.st.k === 'limit' || t.st.k === 'silent' ? (t.st.short ?? t.st.text) : '') : most(t.st.text, 600) <= full ? t.st.text : isTight && most(t.st.short ?? t.st.text, 600) > full ? brief : wrap(m, t.st.short ?? t.st.text, small, 600, full, 1)[0]!;
     // What it heard and that it needs him stand whole as long as they can; its account gives way, its sign says whose model it is.
     const heardOf = word && cut(word.short, 600, room - (st ? long(st, 600) + 16 : 0));
     const isRow = c.steps.row!.on;
-    const beyond = !isRow ? long(brief, 600) + (BESIDE - 14) / k : heardOf === undefined ? 0 : long(heardOf, 600) + (st ? long(st, 600) + 16 : 0) + 12;
+    const beyond = !isRow ? long(brief, 600) + 6 / k : heardOf === undefined ? 0 : long(heardOf, 600) + (st ? long(st, 600) + 16 : 0) + 12;
     const account = !beyond ? c.account : ([c.account, ...(isRow ? [shortName({ id: '', name: c.account })] : [])].find((s) => long(s, 500) <= room - beyond) ?? '');
     text(account, begins, yy, small, 500, vendor(c), 'left', strong * accountA);
     const x1 = begins + 8 + long(account, 500);
     const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now)}` : '';
-    const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && most(s, 400) <= R - wl - most(st, 600) - 16 - x1);
+    const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && most(s, 400) <= W - wl - most(st, 600) - 16 - x1);
     const rowed = strong * rowA;
     text(beside, x1, yy, small, 400, C.ink2, 'left', rowed);
-    if (open) text('?', R, yy, small, 600, C.waits, 'right', rowed);
-    text(st, R - (open ? 14 : 0), yy, small, asks || t.st.k === 'failed' || loud ? 600 : 400, asks ? C.waits : t.st.k === 'failed' ? C.failed : loud ? C.ink : C.ink3, 'right', rowed);
+    text(st, W, yy, small, asks || t.st.k === 'failed' || loud ? 600 : 400, asks ? C.waits : t.st.k === 'failed' ? C.failed : loud ? C.ink : C.ink3, 'right', rowed);
     if (word) {
       const weight = asks || t.st.k === 'failed' || loud ? 600 : 400;
-      const x2 = st ? R - long(st, weight) - 8 : R;
+      const x2 = st ? W - long(st, weight) - 8 : W;
       if (st) text('·', x2, yy, small, 400, C.ink3, 'center', rowed);
-      text(heardOf, st ? x2 - 8 : R, yy, small, word.strong ? 600 : 400, word.strong ? C.ink : C.ink2, 'right', rowed);
+      text(heardOf, st ? x2 - 8 : W, yy, small, word.strong ? 600 : 400, word.strong ? C.ink : C.ink2, 'right', rowed);
     }
     /* ---------- its name: at every size in the same place ---------- */
     afar?.lines.forEach((s, i) => put(s, left, top + i * afar.step, afar.size, strength, works || needs || open ? C.ink : C.ink2, strong * (1 - nameA)));
@@ -929,24 +930,24 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function briefly(c: Chat, works: boolean, loud: boolean): string {
     const { st } = c.t;
     if (loud) return st.short ?? st.text;
-    return works ? 'At work' : st.text.startsWith('Waits') ? 'Waits' : (st.short ?? st.text).replace('Finished ', '');
+    return works && st.k !== 'silent' && st.k !== 'limit' ? 'At work' : st.text.startsWith('Waits') ? 'Waits' : (st.short ?? st.text).replace('Finished ', '');
   }
 
   /* ---------- the signs from afar ---------- */
 
-  // How a chat stands, as on every page. at: it works, and nothing of it needs him.
-  function stateSign(x: number, y: number, c: Chat, at: boolean, alpha: number): void {
+  // How a chat stands, as on every page. at: it works, and nothing of it needs him. q: so many times as large as the smallest one.
+  function stateSign(x: number, y: number, c: Chat, at: boolean, alpha: number, q: number): void {
     const { st } = c.t;
-    if (c.asks !== null || st.k === 'failed') return shape(c.asks !== null ? 'asks' : 'failed', x, y, 5.6, alpha);
-    if (question(m, c)) return put('?', x, y + 5, 14, 600, C.waits, alpha, 'center');
-    if (at) return light(x, y, vendor(c), alpha);
-    if (st.k === 'limit' || st.k === 'silent') return shape('still', x, y, 6, alpha);
+    if (c.asks !== null || st.k === 'failed') return shape(c.asks !== null ? 'asks' : 'failed', x, y, 5.6 * q, alpha);
+    if (question(m, c)) return put('?', x, y + 5 * q, 14 * q, 600, C.waits, alpha, 'center');
+    if (at) return light(x, y, vendor(c), alpha, q);
+    if (st.k === 'limit' || st.k === 'silent') return shape('still', x, y, 6 * q, alpha);
     if (st.k !== 'rests' || m.offline) return;
-    if (st.text.startsWith('Finished')) return shape(HELD[held.get(c) ?? 'done'], x, y, held.get(c) === 'open' ? 6 : 5, alpha, true); // the circle is drawn smaller than it is told
-    if (!st.text.startsWith('Waits')) return shape('rests', x, y, 5, alpha);
+    if (st.text.startsWith('Finished')) return shape(HELD[held.get(c) ?? 'done'], x, y, (held.get(c) === 'open' ? 6 : 5) * q, alpha, true); // the circle is drawn smaller than it is told
+    if (!st.text.startsWith('Waits')) return shape('rests', x, y, 5 * q, alpha);
     g.globalAlpha = alpha;
     g.fillStyle = C.ink3;
-    for (const d of [-1, 1]) g.fillRect(x + d * 2.4 - 1, y - 3.5, 2, 7);
+    for (const d of [-1, 1]) g.fillRect(x + (d * 2.4 - 1) * q, y - 3.5 * q, 2 * q, 7 * q);
   }
   // x, y, r: px of the window. quiet: in the grey of the tick, whichever it is. bar: at the end of the line of a job that ended without a report, never the tick.
   function shape(is: Exclude<Stands, 'works' | 'ended'> | 'bar', x: number, y: number, r: number, alpha: number, quiet = false): void {

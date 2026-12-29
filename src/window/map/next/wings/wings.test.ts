@@ -80,6 +80,7 @@ function drawnAs(m: Model) {
   let shape: [number, number, number, number] | null = null;
   const dots: [x: number, y: number, r: number, colour: string][] = [];
   const signs: { x: number; y: number; high: number; colour: string }[] = []; // how a chat stands, from far
+  const small: { x: number; y: number; what: string }[] = []; // all that is drawn as small as a sign, with its form and its colour
   let path: [number, number][] = [];
   const mid = (all: number[]) => (Math.min(...all) + Math.max(...all)) / 2;
   const g = {
@@ -100,19 +101,23 @@ function drawnAs(m: Model) {
     },
     arc(x: number, y: number, r: number) {
       dots.push([x, y, r, g.fillStyle]);
+      if (r < 14 && g.globalAlpha > 0.5) small.push({ x, y, what: `ring ${g.fillStyle}` });
       if (g.fillStyle === 'ink') signs.push({ x, y, high: 2 * r, colour: 'ink' });
     },
     roundRect: (x: number, y: number, w: number, h: number) => (card = shape = [x, y, x + w, y + h]),
     fill() {
+      if (!shape && path.length === 3 && g.fillStyle === 'waits') small.push({ x: mid(path.map((p) => p[0])), y: mid(path.map((p) => p[1])), what: `whole ${g.fillStyle}` });
       if (!card && path.length > 2) signs.push({ x: mid(path.map((p) => p[0])), y: mid(path.map((p) => p[1])), high: Math.max(...path.map((p) => p[1])) - Math.min(...path.map((p) => p[1])), colour: g.fillStyle });
       if (card && g.fillStyle === 'card') for (const a of words) if (a.x0 < card[2] && a.x1 > card[0] && a.y0 < card[3] && a.y1 > card[1]) covered.push(a.s);
       card = null;
     },
     // Ground over a line: it stops there.
     fillRect(x: number, y: number, w: number, h: number) {
+      if (w < 4 && h > w) small.push({ x: x + w / 2, y: y + h / 2, what: `bar ${g.fillStyle}` });
       if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
     },
     stroke(sign?: Path2D) {
+      if (!shape && !sign && path.length > 1 && path.length < 5 && Math.max(...path.map((p) => p[0])) - Math.min(...path.map((p) => p[0])) < 20) small.push({ x: mid(path.map((p) => p[0])), y: mid(path.map((p) => p[1])), what: `line ${path.length} ${g.strokeStyle}` });
       if (shape && !sign) edges.push({ colour: g.strokeStyle, a: g.globalAlpha, box: shape });
       if (path.length > 20 && g.globalAlpha > 0.2) lines.push({ colour: g.strokeStyle, points: path });
     },
@@ -125,7 +130,7 @@ function drawnAs(m: Model) {
   };
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
-  return { words, lines, covered, dots, edges, signs };
+  return { words, lines, covered, dots, edges, signs, small };
 }
 
 const DAYS: Case[] = ['swarm', 'alone', 'four', 'many', 'led', 'rest', 'three', 'stress'];
@@ -688,6 +693,13 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(silent.text).toBe('Silent for 7 min');
   expect(silent.words).toEqual(expect.arrayContaining(['Silent for 7 min', 'Running npm test']));
   expect(silent.top.hush).toEqual({ id: 'a', text: 'Text for the winter sale silent for 7 min' });
+  // Nor is its sign the lit one of who is at work.
+  const lit = ({ m }: { m: Model }) => {
+    const c = m.byId.get('a') as Chat;
+    const [x, y] = onScreen(m, c.x + half(m) - one(m, 'card-pad'), c.y - c.h! / 2);
+    return drawn(m).dots.some(([dx, dy, r]) => r >= 7.5 && Math.abs(dx - x) < 12 && dy > y && dy < y + 60);
+  };
+  expect([lit(silent), lit(of({ state: 'working' }))]).toEqual([false, true]);
   // A long step is no silence: the engine hears of it.
   expect(of({ state: 'working', lastTurnAt: at(30), step: { text: 'Running npm test', since: at(20) } }).text).toBe('At work');
   const behind = of({ state: 'working', asksTrust: { since: at(1), first: false } });
@@ -740,7 +752,7 @@ it('names on the card the account whose limits a chat in the Claude app uses, no
   const day = dayOf('three', NOW);
   const accounts = [...day.app.accounts!, { ...day.app.accounts![0]!, id: 'p', name: 'Claude Personal' }];
   const as = (runsOn?: string | null) => ({ app: { ...day.app, accounts, chats: day.app.chats.flatMap((c) => (c.id === 'a' ? [{ ...c, accountId: 'c', found: 'claude_app' as const, runsOn, state: 'working' as const }] : [])) }, transcripts: {} });
-  const m = open(as(), 1720, 980);
+  const m = open(as(), 2560, 1300);
   const names = (runsOn?: string | null) => {
     sync(m, { ...as(runsOn), project: 'shop' }, NOW);
     return [said(m).filter((s) => /^Claude |the Claude app/.test(s)), (m.byId.get('a') as Chat).vendor];
@@ -2994,6 +3006,28 @@ it('what a card says comes one after the other: at no size do two kinds of it ch
   }
 });
 
+it('how a chat stands has its sign at the upper right corner of its card at every size, with the word left of it, and the sign says the same as the word', () => {
+  const m = afarDay('full');
+  byHand(m);
+  [m.alive, m.VW, m.VH] = [false, 9000, 9000];
+  const at = (k: number) => {
+    [m.k, m.tx, m.ty] = [k, 2000 - m.him.x * k, 4000 - m.him.y * k];
+    const { small, words } = drawn(m);
+    return m.chats.map((c) => {
+      const [x, y] = onScreen(m, c.x + half(m) - one(m, 'card-pad'), c.y - c.h! / 2);
+      const s = Math.max(1, k);
+      const isIn = (p: { x: number; y: number }) => p.x > x - 16 * s && p.x < x + 6 * s && p.y > y && p.y < y + 40 * s;
+      const its = [...small.filter(isIn).map((p) => p.what), ...words.filter((w) => w.s === '?' && isIn({ x: (w.x0 + w.x1) / 2, y: w.y1 })).map(() => '?')];
+      const word = words.find((w) => w.s.split(' ')[0] === c.t.st.text.split(' ')[0] && w.x1 <= x + 1 && w.x1 > x - 40 * s && w.y1 > y && w.y1 < y + 40 * s);
+      return { name: c.name, its: [...new Set(its.map((w) => w.replace(/ink\d?$/, 'ink')))], left: k < farAt(m) ? null : word ? word.x1 <= x - 12 : false };
+    });
+  };
+  const far = at(0.5);
+  expect(far.filter((c) => c.its.length !== 1)).toEqual([]);
+  expect(new Set(far.flatMap((c) => c.its)).size).toBeGreaterThan(5);
+  for (const k of [0.94, 1, 1.3]) expect([k, at(k).filter((c, i) => !c.left || c.its.join() !== far[i]!.its.join())]).toEqual([k, []]);
+});
+
 it('to and fro at the size where a detail comes it changes once at most: nothing flickers there', () => {
   const m = afarDay('full');
   byHand(m);
@@ -3587,7 +3621,7 @@ const spoken = (his: string, led: string, said: readonly Said[]): Day => {
   const messages = said.map(([from, to, min, text, asks], i): Message => ({ id: `m${i}`, from, to, kind: from === 'user' ? 'user' : asks ? 'ask' : 'tell', text, replyTo: null, status: 'delivered', reason: null, at: at(min) })).sort((x, y) => (x.at < y.at ? -1 : 1));
   return { ...day, app: { ...day.app, tasks: [], chats, messages }, transcripts: {} };
 };
-const faults = (d: Omit<ReturnType<typeof drawnAs>, 'dots' | 'edges' | 'signs'>): string[] => [
+const faults = (d: Omit<ReturnType<typeof drawnAs>, 'dots' | 'edges' | 'signs' | 'small'>): string[] => [
   ...d.covered.map((s) => `${s} under a card`),
   ...twice(d.words),
   ...d.lines.flatMap((l) => d.words.filter((w) => w.s !== 'You' && l.points.some(([x, y]) => x > w.x0 && x < w.x1 && y > w.y0 + 1 && y < w.y1 - 1)).map((w) => `${w.s} on a line`)),
