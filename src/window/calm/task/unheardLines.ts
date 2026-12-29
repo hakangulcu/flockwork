@@ -6,16 +6,11 @@ import { literal } from '../../../shared/literal';
 import { chatsWords } from '../../../shared/others';
 import type { BranchFinding, BranchLook, DoneAnswer, DoneFinding, IsoTime, TrailStep, Unheard, UnheardDone, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
+import { isDone, same, type Finding } from '../../../shared/unheard';
 import { clock, resetTime, type Model } from '../../model';
 import { isCommand } from '../../state/drafts';
 
-export type Finding = UnheardFinding | DoneFinding;
-export const isDone = (f: object): f is DoneFinding => 'what' in f;
-
-export const KIND: Record<Finding['kind'], string> = {
-  ...{ 'never real': 'Never tried for real', open: 'Can still go wrong', decision: 'For you to decide' },
-  ...{ 'left out': 'Left out', test: 'A test was changed', invented: 'Made-up value', hidden: 'An error is hidden', lost: 'Deleted or overwritten' },
-};
+export { isDone, KIND, onceOf, type Finding } from '../../../shared/unheard';
 
 // What was done comes first: it goes in with the press. The answers have the most important one first.
 const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.findings.filter((f) => !toldIn(u, f)) ?? []), ...(u.answer?.findings ?? [])] : []);
@@ -31,19 +26,6 @@ export const knownOf = (u: Unheard | undefined): Finding[] => [...all(u), ...(u?
 // Of an answer before this one.
 export const isOld = (u: Unheard, f: Finding): boolean => ![...(u.answer?.findings ?? []), ...(u.done?.answer?.findings ?? [])].some((x) => x.id === f.id);
 
-/* ---------- the same matter in both answers ---------- */
-
-// Only when each word that counts of the one stands in what the agent wrote, and no "not" stands there beside it: in doubt both show.
-// The agent's own words stay then, with the line of the other one (proofOf).
-const SMALL = new Set(['were', 'been', 'have', 'that', 'this', 'with', 'from', 'they', 'them', 'there', 'which', 'when']);
-const NOT_SO = new Set(['not', 'no', 'never', 'none', 'nor', 'nothing', 'without', 'cannot', 't', 'değil', 'yok', 'hiç']);
-const tokens = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-function within(part: string, whole: string): boolean {
-  const [small, large] = [tokens(part), new Set(tokens(whole))];
-  const count = new Set(small.filter((w) => /\p{N}/u.test(w) || (w.length > 3 && !SMALL.has(w))));
-  return count.size > 3 && [...count].every((w) => large.has(w)) && [...NOT_SO].every((w) => large.has(w) === small.includes(w));
-}
-const same = (f: DoneFinding, r: UnheardFinding): boolean => within(f.what, r.text) || within(f.line, r.text);
 // Also when he did something with that report: this one does not come in its place.
 const toldIn = (u: Unheard, f: DoneFinding): boolean => !f.did && [...(u.answer?.findings ?? []), ...(u.earlier ?? [])].some((r) => same(f, r));
 export const proofOf = (u: Unheard, r: UnheardFinding): DoneFinding | undefined => u.done?.answer?.findings.find((f) => !f.did && same(f, r));
@@ -308,7 +290,7 @@ export const askDone = (f: DoneFinding, model: string, to: string, ran: string, 
 };
 
 // Why a quiet one is quiet, by the model: words that told him, as they stand there, or that he would not mind. And what he wrote of it.
-export const whyQuiet = ({ quiet: q }: DoneFinding, model: string): string =>
+export const whyQuiet = ({ quiet: q }: Pick<DoneFinding, 'quiet'>, model: string): string =>
   literal(`${model} thinks that ${q!.told ? `these words told you: “${q!.told}”` : `you would not mind${q!.why ? `: ${sentence(q!.why)}` : '.'}`}${q!.asked ? ` You wrote: “${q!.asked}”` : ''}`);
 // Of a file that went as a whole, or that is no text, the engine has no line: only its own head for the model.
 export const lineOf = ({ place, line }: DoneFinding): string | null => ('file' in place && place.line === null && line.startsWith('--- FILE ') ? null : line.trim());
@@ -328,10 +310,6 @@ export function reportStep(steps: readonly TrailStep[], { place, by }: UnheardFi
 
 /* ---------- a branch that belongs to no task ---------- */
 
-// What was found about it (told.ts), without what an agent reported of the same matter: his words stay then, with the line of the other
-// one (proofFor). But one that shows by itself never goes for one that does not, and none that has an agent's warning with it: his words
-// stand nowhere else.
-export const onceOf = (l: BranchLook): BranchFinding[] => l.findings.filter((f) => !isDone(f) || !!f.did || !!f.warned || !l.findings.some((r) => !isDone(r) && r.loud >= f.loud && same(f, r)));
 export const proofFor = (l: BranchLook, r: UnheardFinding): DoneFinding | undefined => l.findings.find((f): f is DoneFinding & BranchFinding => isDone(f) && !f.did && !f.warned && same(f, r));
 
 // The last line of its page: what the model compared, and what it did not get. chat: who told him.

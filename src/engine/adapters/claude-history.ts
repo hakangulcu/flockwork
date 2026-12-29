@@ -998,7 +998,9 @@ function sentPeer(tool: string, input: Json | undefined, result: unknown, words:
   return { msgId: r.msg_id, side: 'sent', to: name, summary, text: text.trim() };
 }
 
-export const peerNote = ({ fromName, text }: PeerLine): TranscriptItem => ({ type: 'note', text: capText(`Message from ${fromName ? `"${plainName(fromName)}"` : 'another Claude chat'}: ${text}`, TEXT_MAX) });
+const PEER_NOTE = 'Message from ';
+export const isPeerNote = (item: TranscriptItem): boolean => item.type === 'note' && item.text.startsWith(PEER_NOTE);
+export const peerNote = ({ fromName, text }: PeerLine): TranscriptItem => ({ type: 'note', text: capText(`${PEER_NOTE}${fromName ? `"${plainName(fromName)}"` : 'another Claude chat'}: ${text}`, TEXT_MAX) });
 
 // The messages from another Claude chat on this Mac that a line of a session file brought: a meta user line, or first a queued
 // command when the chat was busy.

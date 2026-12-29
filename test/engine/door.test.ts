@@ -15,6 +15,7 @@ let door: Door | null;
 let terminals: net.Socket[];
 const logs: string[] = [];
 let refusal: string | null;
+let caller: string | null; // in which chat's shell `flockwork unheard` runs
 afterEach(async () => {
   for (const t of terminals) t.destroy();
   await door?.close();
@@ -23,7 +24,7 @@ afterEach(async () => {
 
 // Every chat's fake CLI has a screen; what is typed on it is echoed.
 async function begin(dataDir?: string): Promise<void> {
-  [terminals, refusal] = [[], null];
+  [terminals, refusal, caller] = [[], null, null];
   logs.length = 0;
   h = await startHarness({ dataDir });
   for (const adapter of [h.claude, h.gemini]) {
@@ -43,7 +44,7 @@ async function begin(dataDir?: string): Promise<void> {
       return Object.assign(proc, { screen, setPermissionMode: async () => 'restart' as const });
     };
   }
-  door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home: h.dataDir, log: (l) => logs.push(l), refusal: async () => refusal });
+  door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home: h.dataDir, log: (l) => logs.push(l), refusal: async () => refusal, caller: async () => caller });
 }
 
 async function terminal(start: Partial<OrchStart> | null = {}) {
@@ -283,4 +284,50 @@ it('refuses a chat that calls, also before it reads what it wants, and everythin
   await t.closed();
   expect(Date.now() - sent).toBeLessThan(5_000); // at once, not when the time to start is over
   expect(chats()).toEqual([]);
+});
+
+it('answers a chat that asks what the user was not told with one text about itself, and lets nothing else through by that', async () => {
+  await begin();
+  await h.setup({ Lead: 'Claude Work' });
+  refusal = 'not from a chat';
+  const asks = async (m: object = {}) => {
+    const t = await terminal(null);
+    t.raw(JSON.stringify({ type: 'unheard', version: ORCH_VERSION, branches: [], ...m }));
+    return t;
+  };
+  const seen: unknown[] = [];
+  let got = 0;
+  h.engine.unheardOf = async (chatId, branches) => (seen.push([chatId, branches]), chatId ? { ok: true, text: 'one\ntwo', got: () => got++ } : { ok: false, text: 'nobody', got: () => {} });
+  // What it says of itself counts for nothing.
+  const none = await asks({ chatId: h.chat('Lead').id });
+  expect(await none.until('end')).toEqual({ type: 'end', ok: false, text: 'nobody' });
+  caller = h.chat('Lead').id;
+  const t = await asks({ branches: ['fix'] });
+  expect(await t.until('unheard')).toEqual({ type: 'unheard', text: 'one\ntwo' });
+  await t.closed();
+  expect(t.got).toHaveLength(1);
+  expect([seen, got]).toEqual([[[null, []], [caller, ['fix']]], 1]);
+
+  for (const m of [{ branches: 'fix' }, { branches: [7] }, { branches: Array(51).fill('x') }]) expect((await (await asks(m)).until('end')).text).toContain('did not understand');
+  expect((await (await asks({ version: 2 })).until('end')).text).toContain('not of the same version');
+  // In a chat the rest is refused as ever, also on a connection that asked.
+  expect(await ended({})).toBe('not from a chat');
+  h.engine.unheardOf = () => new Promise(() => {});
+  const both = await asks();
+  both.raw(JSON.stringify({ type: 'keys', data: 'x' }));
+  expect((await both.until('end')).text).toContain('did not understand');
+  expect(chats()).toHaveLength(1);
+});
+
+it('knows the chat of a process by what the CLI there has open, also when it is open outside the app', async () => {
+  await begin();
+  h.claude.pid = process.pid;
+  await h.setup({ Own: 'Claude Work', Out: 'Claude Work' });
+  const [own, out] = ['Own', 'Out'].map((n) => h.engine['chats'].get(h.chat(n).id)!) as [ReturnType<Harness['chat']>, ReturnType<Harness['chat']>];
+  h.engine['runtimes'].get(out.id)!.proc = null;
+  Object.assign(out, { sessionId: 'session-1' });
+  const open = (pid: number, sessionId: string | null, accountId: string | null) => ({ pid, sessionId, accountId, cwd: h.repo, name: null, where: 'claude_app' as const, headless: false });
+  const openSessions = async () => [open(7, 'session-1', out.accountId), open(8, 'session-2', out.accountId), open(9, 'session-1', h.account('Claude Personal').id), open(10, null, null)];
+  Object.assign(h.claude, { openSessions });
+  expect([...(await h.engine.chatsIn([]))].map(([pid, ids]) => [pid, [...ids]])).toEqual([[7, [out.id]], [8, [null]], [9, [null]], [10, [null]], [process.pid, [own.id]]]);
 });

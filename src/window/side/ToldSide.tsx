@@ -136,7 +136,7 @@ export function ToldSide({ s, thing, l }: { s: SideProps; thing: Extract<Thing, 
 // The question for the chat that led the work. It marks what it quotes, as in a task.
 export function questionOf(model: Model, l: BranchLook, f: BranchFinding): string {
   const by = (id: Id) => nameOf(model.named(id) ?? ({ name: id === l.chatId ? l.chatName : 'a closed chat' } as Chat));
-  const words = isDone(f) ? askDone(f, l.model, l.chatId, 'chatId' in f.place ? by(f.place.chatId) : '', !!f.quiet?.told, f.warned && by(f.warned.by.chatId)) : askWords(f, l.chatId, by(f.by.chatId), !!f.told);
+  const words = isDone(f) ? askDone(f, l.model, l.chatId, 'chatId' in f.place ? by(f.place.chatId) : '', !!f.quiet?.told, f.warned && by(f.warned.by.chatId)) : askWords(f, l.chatId, by(f.by.chatId), !!f.told || !!f.quiet?.told);
   if (!l.merged) return words;
   const asks = words.lastIndexOf('Is it '); // the last sentence of it
   return `${words.slice(0, asks)}The branch is merged already. ${words.slice(asks)}`;
@@ -283,7 +283,7 @@ const WasTold = ({ model, told }: { model: Model; told: NonNullable<UnheardFindi
   </>
 );
 
-function Reported({ model, f, l }: { model: Model; f: UnheardFinding; l: BranchLook }) {
+function Reported({ model, f, l }: { model: Model; f: Exclude<BranchFinding, DoneFinding>; l: BranchLook }) {
   const proof = proofFor(l, f);
   return (
     <>
@@ -291,10 +291,13 @@ function Reported({ model, f, l }: { model: Model; f: UnheardFinding; l: BranchL
       {f.told ? (
         <WasTold model={model} told={f.told} />
       ) : (
-        <p className="t-quiet">
-          <span>Nobody told you, as far as the app can see</span>
-        </p>
+        !f.quiet && (
+          <p className="t-quiet">
+            <span>Nobody told you, as far as the app can see</span>
+          </p>
+        )
       )}
+      {f.quiet && <p className="t-quiet t-un-why literal">{whyQuiet(f, l.model)}</p>}
       {proof && <Proves model={model} f={proof} />}
     </>
   );

@@ -1,11 +1,14 @@
 // What the user typed after `flockwork`.
-import type { OrchCli, OrchStart } from '../shared/orch.js';
+import { BRANCH_MAX, BRANCHES_MAX, type OrchCli, type OrchStart } from '../shared/orch.js';
 
 export const USAGE = `Runs Claude Code or Antigravity here and in the Flockwork app at the same time.
 
   flockwork         opens the app, or brings it to the front
   flockwork claude [--account <name>] [--model <name>] [--effort <level>] [first message]
   flockwork agy    [--account <name>] [--model <name>] [--effort <level>] [first message]
+  flockwork unheard [--branch <name>]...
+                    for a Claude chat, in its own shell: what its agents left out, made up
+                    or decided on the branches that it pushed, and the user was not told
 
 Start a chat in the folder of a project, while the app is open.
 Ctrl+\\ or closing the window leaves the chat running in the app.`;
@@ -44,4 +47,19 @@ export function readArgs(argv: string[]): Args | null {
   const [message] = words;
   if (message && COMMANDS.has(message)) throw new Error(`flockwork only opens chats. For this run \`${cli} ${message}\` itself.`);
   return { ...args, message: message ?? null };
+}
+
+// What stands behind `flockwork unheard`: the branches. Null: help. Throws what is wrong.
+export function readBranches(words: readonly string[]): string[] | null {
+  const branches: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (word === '--help' || word === '-h') return null;
+    const name = word === '--branch' ? words[++i] : word.startsWith('--branch=') ? word.slice('--branch='.length) : undefined;
+    if (name === undefined && word !== '--branch') throw new Error('flockwork unheard takes only --branch <name>, once for each branch.');
+    if (!name || name.startsWith('-')) throw new Error('--branch needs the name of a branch.');
+    branches.push(name);
+  }
+  if (branches.length > BRANCHES_MAX || branches.some((b) => b.length > BRANCH_MAX)) throw new Error(`flockwork unheard takes at most ${BRANCHES_MAX} branches.`);
+  return branches;
 }

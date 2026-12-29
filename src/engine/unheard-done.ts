@@ -238,18 +238,32 @@ const written = (parts: Parts, of: readonly Part[]): string[] =>
 
 export const doneText = (parts: Parts): string => [...written(parts, ['asked', 'orders', 'change', 'commands', 'reports', 'told']), '===== END ====='].join('\n');
 
+// A finding for the check. shown: the line that it rests on; index -1: it does not stand there any more. Null: a report has it.
+export interface Checked {
+  finding: { kind: string; what: string; line: string };
+  shown: Pick<ShownLine, 'place' | 'index'> | null;
+}
+// The findings of a look that is over, as the check gets them once more.
+export function checkedAgain(f: DoneFinding | UnheardFinding, { lines }: Change): Checked {
+  if (!('what' in f)) return { finding: { kind: f.kind, what: f.text, line: f.text }, shown: null };
+  const { place } = f;
+  if (!('file' in place)) return { finding: f, shown: { place, index: 0 } };
+  const there = lineOf(f.line, lines.filter((l) => 'file' in l.place && l.place.file === place.file && l.place.gone === place.gone));
+  return { finding: f, shown: { place, index: there?.shown.index ?? -1 } };
+}
+
 // For the check: each finding with what stands around it, and what the user knows and wanted. warned: what he gets beside them.
-export function checkText(parts: Parts, found: readonly Found[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, warned: readonly UnheardFinding[] = []): string {
+export function checkText(parts: Parts, found: readonly Checked[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, warned: readonly UnheardFinding[] = []): string {
   const [changed, commands] = [change.text, ran.text].map((t) => t.split('\n')) as [string[], string[]];
   const findings = found.map(({ shown, finding }, i) => {
-    const { place } = shown;
+    const place = shown?.place;
     // Of a command all of it, with its end.
-    const around = 'file' in place ? changed.slice(Math.max(0, shown.index - AROUND), shown.index + AROUND + 1) : ran.lines.filter((l) => 'seq' in l.place && l.place.seq === place.seq && l.place.chatId === place.chatId).map((l) => commands[l.index]!);
+    const around = !place || ('file' in place && shown.index < 0) ? [] : 'file' in place ? changed.slice(Math.max(0, shown.index - AROUND), shown.index + AROUND + 1) : ran.lines.filter((l) => 'seq' in l.place && l.place.seq === place.seq && l.place.chatId === place.chatId).map((l) => commands[l.index]!);
     return [
       `FINDING ${i + 1} (${finding.kind}): ${inside(finding.what)}`,
       `The line it rests on: ${inside(finding.line)}`,
       'The place around it (+ came in, - went out):',
-      inside([`${'file' in place ? `FILE ${place.file}` : 'COMMAND'}`, ...around.map((l) => cutTo(l, AROUND_LINE))].join('\n')),
+      inside([!place ? 'REPORT OF AN AGENT' : 'file' in place ? `FILE ${place.file}` : 'COMMAND', ...around.map((l) => cutTo(l, AROUND_LINE))].join('\n')),
       '',
     ].join('\n');
   });
