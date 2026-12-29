@@ -8355,6 +8355,12 @@ export class Engine {
 
   private async openIn({ of, what, file, part }: Extract<WindowCommand, { type: 'open_in' }>): Promise<null> {
     if (!this.opener) throw new Error('This engine opens no programs.');
+    if ('branch' in of) {
+      const pull = this.project(of.projectId).jobs?.find((j) => j.branch === of.branch)?.pull;
+      if (what !== 'github' || !pull) throw new Error('The app knows no pull request of this branch.');
+      await this.opener.page(pullPage(pull));
+      return null;
+    }
     const chat = 'chatId' in of ? this.chat(of.chatId) : null;
     const task = 'taskId' in of ? this.task(of.taskId) : chat?.taskId ? this.task(chat.taskId) : null;
     if (what === 'github') {
