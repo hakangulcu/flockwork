@@ -19,7 +19,7 @@ const until = async (is: () => unknown, what: string) => {
 };
 
 // Projects with a repository each, and chats whose agents do what the test says.
-function world({ trusted = true, readMs = 1 } = {}) {
+function world({ trusted = true, readMs = 1, most = 200 } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-jobs-')));
   ends.push(() => rmSync(root, { recursive: true, force: true }));
   const [projects, chats, tasks] = [new Map<string, Project>(), new Map<string, Chat>(), [] as Task[]];
@@ -47,6 +47,7 @@ function world({ trusted = true, readMs = 1 } = {}) {
         log: (line) => expect.unreachable(line),
       },
       readMs,
+      most,
     );
     jobs.start();
   };
@@ -94,6 +95,11 @@ function world({ trusted = true, readMs = 1 } = {}) {
     ...{ root, projects, chats, tasks, project, chat, agent, follow, shows, hub },
     jobs: () => jobs,
     later: (ms: number) => ((now += ms), jobs.turn()),
+    // Until git and GitHub have answered all that was asked by now.
+    rest: async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      await (jobs as unknown as { work: Promise<void> }).work;
+    },
     restart: async () => {
       await jobs.shutdown();
       for (const p of projects.values()) delete p.jobs;
@@ -113,6 +119,10 @@ it('shows agents with a worktree and changes of their own as jobs, with the agen
   reader.edits(undefined, false); // refused
   reader.does('Bash', { command: 'git merge --ff-only origin/main' });
   reader.does('Bash', { command: 'cd /elsewhere && git commit -m x; git -C /elsewhere push' });
+  reader.does('Bash', { command: 'git -C /elsewhere commit -m "What git commit does"' });
+  const before = performance.now();
+  reader.does('Bash', { command: `git ${'--no-pager '.repeat(24)}status` });
+  expect(performance.now() - before).toBeLessThan(500);
   w.agent('lead', 'dot', { own: false }).edits('/x/a.ts');
   login.edits();
   tax.does('Bash', { command: `cd ${tax.folder} && git commit -m tax; cd "$S" && ls` });
@@ -185,6 +195,11 @@ it('says that a branch is pushed only while the remote has all of it, and takes 
   const { went, since, unnamed } = w.projects.get('shop')!.jobs![0]!;
   const [doer] = w.chats.get('lead')!.agents!;
   expect([went, since, unnamed]).toEqual([{ started: doer!.startedAt, changed: doer!.worktree!.changedAt, pushed: expect.any(String) }, doer!.endedAt, undefined]);
+  git(a.folder, 'commit', '--quiet', '--allow-empty', '-m', 'by hand'); // the app hears nothing of it
+  w.later(60_000);
+  await w.shows(['fix-login "Job of a" of lead [a] finished']);
+  push();
+  await w.shows(['fix-login "Job of a" of lead [a] pushed']);
 
   // Without an answer of GitHub the app knows only the number, from the command that opened it.
   git(repo, 'config', 'remote.origin.pushurl', 'https://github.com/mira-k/shop.git');
@@ -195,7 +210,7 @@ it('says that a branch is pushed only while the remote has all of it, and takes 
   await w.shows(['fix-login "Job of a" of lead [a] pushed #7']);
   const pull = { number: 7, repo: 'mira-k/shop', from: 'mira-k/shop', head: 'fix-login', base: 'main', title: 'Fix the login' };
   w.hub({ pulls: [{ ...pull, number: 9, from: 'someone/shop', title: 'Of a fork' }, pull] });
-  w.later(5 * 60_000);
+  w.later(30 * 60_000);
   await w.shows(['fix-login "Fix the login" of lead [a] pull_open #7']);
   expect(w.projects.get('shop')!.jobs![0]!.pull).toEqual({ repo: 'mira-k/shop', number: 7, url: 'https://github.com/mira-k/shop/pull/7', title: 'Fix the login', state: 'open' });
   w.hub({ pulls: [{ ...pull, state: 'MERGED', mergedAt: new Date(Date.now() + 3_600_000).toISOString() }] });
@@ -215,6 +230,151 @@ it('says that a branch is pushed only while the remote has all of it, and takes 
   await w.shows(['fix-login "Job of a" of lead [a next] finished']);
   expect(w.hub().calls).toHaveLength(asked); // nobody asks about a branch that is merged, nor about one whose newest work is only here
   expect(existsSync(origin)).toBe(true);
+});
+
+// The repository of a project on GitHub, as the app sees it, with a job on a branch that is pushed.
+const pushed = (w: ReturnType<typeof world>, id: string, branch: string, committed = Date.now()) => {
+  const { repoPath } = w.projects.get('shop')!;
+  git(repoPath, 'config', 'remote.origin.pushurl', 'https://github.com/mira-k/shop.git');
+  const a = w.agent('lead', id);
+  a.git('switch', '--quiet', '-c', branch);
+  const commits = (at: number) => {
+    process.env.GIT_COMMITTER_DATE = new Date(at).toISOString();
+    try {
+      a.git('commit', '--quiet', '--allow-empty', '-m', `at ${at}`);
+    } finally {
+      delete process.env.GIT_COMMITTER_DATE;
+    }
+  };
+  const push = (remote = git(repoPath, 'config', 'remote.origin.url').trim()) => {
+    git(a.folder, 'push', '--quiet', remote, branch);
+    git(a.folder, 'update-ref', `refs/remotes/origin/${branch}`, branch); // as git does when it knows the remote by its name
+    w.follow('lead', { type: 'tool_call', callId: `push-${id}`, name: 'Bash', input: { command: 'git push' }, subagentOf: null });
+    w.follow('lead', { type: 'tool_result', callId: `push-${id}`, ok: true, text: '' });
+  };
+  commits(committed);
+  push();
+  return { ...a, commits, push, head: git(a.folder, 'rev-parse', 'HEAD').trim() };
+};
+const MIN = 60_000;
+
+it('calls a job merged only when all of its work is in the pull request', async () => {
+  const w = world();
+  w.project('shop');
+  w.chat('lead', 'shop');
+  const start = Date.now();
+  const at = (min: number) => new Date(start + min * MIN).toISOString();
+  const login = pushed(w, 'login', 'fix-login');
+  const tax = pushed(w, 'tax', 'fix-tax');
+  tax.ends();
+  const merged = (number: number, head: string, oid: string) => ({ number, repo: 'mira-k/shop', from: 'mira-k/shop', head, base: 'main', oid, title: `Fix ${number}`, state: 'MERGED', mergedAt: at(30) });
+  w.hub({ pulls: [merged(7, 'fix-login', login.head), merged(6, 'fix-tax', tax.head)] });
+  w.later(31 * MIN);
+  await w.shows(['fix-login "Fix 7" of lead [login] working #7', 'fix-tax "Fix 6" of lead [tax] merged #6']);
+  // The agent goes on after the merge: that is not in it.
+  login.commits(start + 40 * MIN);
+  login.ends();
+  await w.shows(['fix-login "Job of login" of lead [login] finished', 'fix-tax "Fix 6" of lead [tax] merged #6']);
+  login.push();
+  w.hub({ pulls: [{ ...merged(8, 'fix-login', ''), state: undefined, oid: undefined }, ...w.hub().pulls] });
+  w.later(5 * MIN);
+  await w.shows(['fix-login "Fix 8" of lead [login] pull_open #8', 'fix-tax "Fix 6" of lead [tax] merged #6']);
+  // A second agent begins on the merged commit and brings nothing.
+  git(w.projects.get('shop')!.repoPath, 'worktree', 'remove', '--force', tax.folder);
+  const again = w.agent('lead', 'again', { on: 'fix-tax' });
+  again.edits();
+  again.ends('failed');
+  await w.shows(['fix-login "Fix 8" of lead [login] pull_open #8', 'fix-tax "Job of tax" of lead [tax again] failed']);
+});
+
+it('gives a pull request that a command opened only to the job whose branch or worktree it is from', async () => {
+  const w = world();
+  const repo = w.project('shop');
+  w.chat('lead', 'shop');
+  const a = w.agent('lead', 'a');
+  a.git('switch', '--quiet', '-c', 'fix-login');
+  a.edits();
+  const opens = (number: number, command: string, by = a) => by.does('Bash', { command }, `https://github.com/mira-k/shop/pull/${number}\n`);
+  const lead = (number: number, command: string) => {
+    w.follow('lead', { type: 'tool_call', callId: `l${number}`, name: 'Bash', input: { command }, subagentOf: null });
+    w.follow('lead', { type: 'tool_result', callId: `l${number}`, ok: true, text: `https://github.com/mira-k/shop/pull/${number}\n` });
+  };
+  lead(1, 'gh pr create --title "Behind fix-login" --body "It needs --head fix-login first"');
+  lead(2, 'gh pr create --head other --title "Behind fix-login"');
+  opens(3, 'cd /elsewhere && gh pr create --fill');
+  opens(4, 'cd /elsewhere && gh pr create --head fix-login --fill');
+  opens(5, 'gh pr create --fill && cd /elsewhere && gh pr create --fill');
+  await w.rest();
+  await w.shows(['fix-login "Job of a" of lead [a] working']);
+  opens(6, 'gh pr create --title x --body "$(cat <<\'EOF\'\nLike --head other\nEOF\n)"');
+  await w.shows(['fix-login "Job of a" of lead [a] working #6']);
+  lead(7, 'gh pr create -H fix-login --fill');
+  await w.shows(['fix-login "Job of a" of lead [a] working #7']);
+  // GitHub knows no such pull request of the branch.
+  git(repo, 'config', 'remote.origin.pushurl', 'https://github.com/mira-k/shop.git');
+  w.later(5 * MIN);
+  await w.shows(['fix-login "Job of a" of lead [a] working']);
+});
+
+it('asks GitHub soon after news and when he comes, seldom without news, and never again about what is over', async () => {
+  const w = world();
+  const repo = w.project('shop');
+  w.chat('lead', 'shop');
+  const asked = async (min = 0, came = false) => {
+    const before = w.hub().calls.length;
+    if (min) w.later(min * MIN);
+    if (came) w.jobs().came();
+    await w.rest();
+    await w.rest();
+    return w.hub().calls.length - before;
+  };
+  const a = pushed(w, 'a', 'fix-login');
+  expect(await asked()).toBe(1);
+  // While a chat is at work: every five minutes. That an agent starts or ends is no news.
+  w.agent('lead', 'b').ends();
+  expect([await asked(1), await asked(1), await asked(3), await asked(4)]).toEqual([0, 0, 1, 0]);
+  a.ends();
+  Object.assign(w.chats.get('lead')!, { state: 'idle' });
+  expect([await asked(10), await asked(16), await asked(1, true), await asked(0, true), await asked(2)]).toEqual([0, 1, 1, 0, 0]);
+  a.commits(Date.now() + 40 * MIN);
+  expect(await asked(1)).toBe(0); // it is only here
+  a.push();
+  expect(await asked()).toBe(1);
+  // Without news for a day.
+  expect([await asked(25 * 60), await asked(2, true), await asked(30), await asked(30)]).toEqual([1, 0, 0, 1]);
+  // Closed: that is over, until something is pushed.
+  w.hub({ pulls: [{ number: 7, repo: 'mira-k/shop', from: 'mira-k/shop', head: 'fix-login', base: 'main', state: 'CLOSED' }] });
+  expect([await asked(60), await asked(60), await asked(24 * 60, true)]).toEqual([1, 0, 0]);
+  a.commits(Date.now() + 60 * 60 * MIN);
+  a.push();
+  w.hub({ ways: ['signed out'] });
+  expect([await asked(1), await asked(1, true), await asked(27), await asked(2)]).toEqual([1, 0, 0, 1]);
+  // On another remote only.
+  git(repo, 'update-ref', '-d', 'refs/remotes/origin/fix-login');
+  const c = w.agent('lead', 'c');
+  c.git('switch', '--quiet', '-c', 'elsewhere');
+  c.edits();
+  await asked();
+  git(c.folder, 'update-ref', 'refs/remotes/mirror/elsewhere', 'elsewhere');
+  await asked(1);
+  const { input } = w.hub().calls.at(-1);
+  expect([await asked(40), Object.values(input.variables)]).toEqual([0, expect.not.arrayContaining(['elsewhere'])]);
+});
+
+it('asks no more than so many questions in an hour', async () => {
+  const w = world({ most: 2 });
+  w.project('shop');
+  w.chat('lead', 'shop');
+  pushed(w, 'a', 'fix-login');
+  for (let i = 0; i < 4; i++) {
+    await w.rest();
+    w.later(5 * MIN);
+  }
+  await w.rest();
+  expect(w.hub().calls).toHaveLength(2);
+  w.later(60 * MIN);
+  await w.rest();
+  expect(w.hub().calls).toHaveLength(3);
 });
 
 it('only reads in a project that the user does not trust, and asks nobody about it', async () => {

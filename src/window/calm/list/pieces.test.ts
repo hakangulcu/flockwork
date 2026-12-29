@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppState, Chat, ChatAgent, Task } from '../../../shared/protocol';
 import { makeDemo } from '../../demo/data';
 import { withMapDay } from '../../demo/map-day';
+import { mergeAsks } from '../../home';
 import { Model, tellTimesAs, troubleOf } from '../../model';
 import { initialState, reduce } from '../../state/reducer';
 import { finds, hold, listOf, needsFound, type WorkList } from './pieces';
@@ -50,8 +51,8 @@ describe('the order', () => {
   it('is that of Home: who asks, failed, at work, silent and used up, new results, seen ones of today and yesterday; what is older is counted', () => {
     const { groups: [g] } = listOf(modelOf(chats));
     expect(g!.pieces.map((p) => [p.name.slice(5), p.is, p.end, p.strong])).toEqual([
-      ['asks last', 'asks', '4 min', true],
       ['asks first', 'asks', '11 min', true],
+      ['asks last', 'asks', '4 min', true],
       ['failed', 'failed', '11:27', true],
       ['works', 'works', '', true],
       ['silent', 'open', '14 min', false],
@@ -71,7 +72,7 @@ describe('the order', () => {
   it('waits while he points at the list: nothing goes, comes or changes its place, but each row says what is so now', () => {
     const was = listOf(modelOf(chats));
     const now = listOf(modelOf([chat('just opened', 0, works), ...chats.filter((c) => c.id !== 'new').map((c) => (c.id === 'seen' ? { ...c, state: 'asked_you' as const, step: { text: 'x', since: ago(2) } } : c))]));
-    expect(names(now).slice(0, 2)).toEqual(['Chat seen', 'Chat asks last']);
+    expect(names(now).slice(0, 3)).toEqual(['Chat asks first', 'Chat asks last', 'Chat seen']); // who asks later comes in below
     const held = hold(now, was);
     expect(names(held)).toEqual(names(was));
     expect(held.groups[0]!.pieces.filter((p) => p.gone).map((p) => p.name)).toEqual(['Chat new']);
@@ -146,6 +147,9 @@ describe('a piece', () => {
     const unheard = { answer: { findings: [finding] } } as unknown as Task['unheard'];
     const l = listOf(modelOf([chat('a', 9, { taskId: 't' }), chat('q', 8, { words: { seq: 1, answeredAt: ago(8), orderBy: 'user', ends: { id: 'e', text: 'Shall I?', at: ago(8), over: true } } }), chat('cmd', 7, { failedCommand: 'npm test' }), chat('d', 5, { taskId: 'green', isCoder: true, failedCommand: 'npm test' })], [task('t', { unheard }), task('green', { checks: { failed: 0, kinds: [] } })]));
     // The last command counts only of a chat without a task: of a task its verdict does (home-new/brought.test.ts has all pages).
+    // One that its verdict holds back is a new result all the same.
+    const model = modelOf([chat('c', 9, { taskId: 'red', isCoder: true, lookedAt: undefined })], [task('red', { coderChatId: 'c', branch: 'b', worktreePath: '/w' })], [{ ...shop, trusted: { at: ago(99), folder: '/' } }]);
+    expect(listOf(model, undefined, 'all', new Map(mergeAsks(model).map((a) => [a.key, { step: 'conflict', way: 'merge' }] as const))).groups[0]!.pieces.map((p) => [p.is, p.strong])).toEqual([['failed', true]]);
     expect(l.groups[0]!.pieces.map((p) => [p.name, p.is]).sort()).toEqual([['Chat cmd', 'failed'], ['Chat q', 'ended'], ['Task green', 'done'], ['Task t', 'open']]);
   });
 });

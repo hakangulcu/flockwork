@@ -86,7 +86,7 @@ export interface WorkList {
   calm: boolean; // nobody of these asks: they only failed
 }
 
-const RANK = { asks: 0, failed: 1, works: 2, still: 3, new: 4, seen: 5 } as const;
+const RANK = { asks: 0, offers: 0.5, failed: 1, works: 2, still: 3, new: 4, seen: 5 } as const;
 const FEW = 2; // so many short questions stand together, as on Home and on the map
 const time = (at: IsoTime | null | undefined): number => (at ? Date.parse(at) : 0);
 const upper = (s: string): string => s.replace(/^./, (x) => x.toLocaleUpperCase('en'));
@@ -233,7 +233,7 @@ function standsAt(model: Model, all: readonly Chat[], tasks: readonly Task[], w:
   if (is === 'asks') {
     const since = all.flatMap((c) => (asksHim(c) || model.cutOff(c) ? [waitsSince(c, !asksHim(c), model.linesOf(c.id))] : []));
     const known = since.filter((x) => x !== null);
-    return { rank: RANK.asks, last: known.length ? Math.min(...known) : newest, end: known.length ? lasted(Math.max(60_000, model.now - Math.min(...known))) : w.short };
+    return { rank: RANK.asks, last: known.length ? Math.min(...known) : model.now, end: known.length ? lasted(Math.max(60_000, model.now - Math.min(...known))) : w.short };
   }
   if (is === 'failed') {
     const at = Math.max(...all.filter((c) => c.state === 'crashed').map((c) => time(c.words?.failed?.at) || lastOf(c)));
@@ -261,7 +261,7 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
   const pair = pairOf(model, task);
   const base = { key, name, taskId: task?.id ?? null, tasks: tasks.map((t) => t.id), chats: chats.map((c) => c.id) };
   if (task?.status === 'suggested' && !chats.length)
-    return { ...base, kids: [], jobs: false, is: model.offline ? 'unknown' : 'asks', end: 'Suggested', strong: true, still: false, title: () => `${name}: a suggested task, it waits for you to start it`, opens: { kind: 'task', id: task.id }, rank: RANK.asks, last: time(task.createdAt) };
+    return { ...base, kids: [], jobs: false, is: model.offline ? 'unknown' : 'asks', end: 'Suggested', strong: true, still: false, title: () => `${name}: a suggested task, it waits for you to start it`, opens: { kind: 'task', id: task.id }, rank: RANK.offers, last: time(task.createdAt) };
 
   const done = !!task && tasks.every((t) => t.status === 'done');
   // While agents go on with a job of it, it is at work, also when it rests itself: one of another chat can do it.
@@ -278,7 +278,7 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
   const verdict = is === 'done' && !done && !pair && task ? (verdicts.get(task.id) ?? null) : null;
   if (is === 'done') is = ended ? 'ended' : verdict?.sign === 'cross' || (!task && chats.some((c) => c.failedCommand)) ? 'failed' : found ? 'open' : verdict ? signOf(verdict) : 'done';
   // Nothing was said yet in a new chat: it is no result that he has seen.
-  const fresh = at.rank === RANK.seen && is !== 'failed' && !model.offline && (ended || isNew(chats, { now: model.now, merged: !!task?.merged }) || (w.sign === 'new' && at.last >= sinceYesterday(model.now)));
+  const fresh = at.rank === RANK.seen && (is !== 'failed' || !!verdict) && !model.offline && (ended || isNew(chats, { now: model.now, merged: !!task?.merged }) || (w.sign === 'new' && at.last >= sinceYesterday(model.now)));
   if (fresh) at.rank = RANK.new;
   // How many jobs there are gives way to who asks, to what failed, and to why one stands still.
   const end = jobs.length && !w.still && ((is === 'works' && !at.end) || (is !== 'asks' && is !== 'failed' && is !== 'works')) ? `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}` : at.end;
@@ -324,11 +324,12 @@ export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all',
       return has ? [pieceOf(model, { ...x, chats }, verdicts)] : [];
     });
     if (shows && !pieces.length) return [];
-    pieces.sort((a, b) => a.rank - b.rank || b.last - a.last || (a.key < b.key ? -1 : 1));
+    // Who waits longest for him stands first, as on Home; of all else the newest.
+    pieces.sort((a, b) => a.rank - b.rank || (a.rank < RANK.failed ? a.last - b.last : b.last - a.last) || (a.key < b.key ? -1 : 1));
     const isOlder = (x: Piece) => x.rank === RANK.seen && x.last < yesterday;
     const [now, older] = [pieces.filter((x) => !isOlder(x)), pieces.filter(isOlder)];
     const [first] = now;
-    const last = Math.max(0, ...pieces.map((x) => (x.rank === RANK.asks || x.rank === RANK.works ? Math.max(x.last, model.now) : x.last)));
+    const last = Math.max(0, ...pieces.map((x) => (x.rank < RANK.failed || x.rank === RANK.works ? Math.max(x.last, model.now) : x.last)));
     const busy = now.some((x) => x.rank <= RANK.still || x.last >= yesterday);
     const here = new Set(pieces.flatMap((x) => x.chats)); // one that ended outside is in History already while it still stands here
     const live = [...here].flatMap((id) => model.chat(id) ?? []);

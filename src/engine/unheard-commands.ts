@@ -5,6 +5,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { callKind, isReading } from '../shared/trail.js';
+import { readShell } from './shell-read.js';
 import { ownGitDir, realParent } from './worktrees.js';
 
 const NAMES = /\bgit\b[^\n;|&]{0,300}?\s(push|checkout|switch)(?=\s|$)([^\n;|&<>]{0,1000})/g;
@@ -35,6 +36,33 @@ export function wayOf(command: string, cwd: string | null): (string | null)[] {
   };
   for (const [, back, word] of command.matchAll(CDS)) back ? way.push(null) : go(word);
   return way;
+}
+
+export interface GitStep {
+  tool: 'git' | 'gh';
+  words: (string | null)[]; // behind its name, without git's own options in front. Null: a word that only the shell knows
+  at: string | null; // the folder in which it does it. Null: that cannot be told
+}
+// What git and gh do in a command, one after the other. Null: the app cannot read it. Never what only stands in a text.
+export function gitSteps(command: string, cwd: string | null): GitStep[] | null {
+  const read = readShell(command, { cwd, home: os.homedir(), isFolder: () => true });
+  return read && read.commands.flatMap(({ words: all, sets, cwd }): GitStep[] => {
+    const words = all.map((w) => w.text);
+    while (['sudo', 'env', 'nohup', 'timeout'].includes(words[0] ?? '')) {
+      words.shift();
+      while (/^(?:\w+=|\d+[smh]?$)/.test(words[0] ?? '')) words.shift();
+    }
+    const tool = words.shift();
+    if (tool === 'gh') return [{ tool, words, at: cwd }];
+    if (tool !== 'git') return [];
+    let at = sets.some((s) => s.startsWith('GIT_')) ? null : cwd;
+    for (; words[0]?.startsWith('-'); words.shift()) {
+      if (words[0] === '-C') at = words[1] && (at || path.isAbsolute(words[1])) ? path.resolve(at ?? '/', words[1]) : null;
+      else if (/^--(?:git-dir|work-tree)/.test(words[0])) at = null;
+      if (['-C', '-c', '--git-dir', '--work-tree'].includes(words[0])) words.shift();
+    }
+    return [{ tool, words, at }];
+  });
 }
 
 const MAKES = new RegExp(String.raw`\bgit\b[^\n;|&]{0,300}?\s(?:(?:checkout|switch)\s+-[bBcC]|worktree\s+add\b[^\n;|&]{0,300}?\s-[bB]|branch(?:\s+(?:-f|--force))?)\s+["']?([^\s"';|&<>-][^\s"';|&<>]*)`, 'g');
