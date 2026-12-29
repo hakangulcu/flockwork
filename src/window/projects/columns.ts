@@ -106,7 +106,7 @@ function restOf(model: Model, p: Piece, told: ReadonlyMap<Id, { id: Id }>): Row 
       : look
         ? { says: heardOf(1), thing: { kind: 'told', chatId: p.chats.find((id) => told.get(id) === look)!, look: look.id } }
         : null;
-  const text = onlyReady(out.text) ? '' : out.by && out.text ? `${out.by}: ${out.text}` : out.text;
+  const text = out.by && out.text ? `${out.by}: ${out.text}` : out.text;
   const is = model.offline ? 'unknown' : out.asks ? 'ended' : out.is !== 'came' ? SIGNS[out.is] : verdict && !beside ? signOf(verdict) : link ? (verdict?.sign === 'cross' ? 'failed' : 'open') : 'done';
   return { key: p.key, name: p.name, is, word: merged ? 'Merged' : model.offline ? '' : WORDS[out.is], at: out.at, text: merged ? saidOf(model, p.chats.flatMap((id) => model.chat(id) ?? [])) : text, link, isNew: out.isNew || is === 'open', thing: p.pair ?? out.thing, chats: p.chats, finished: !model.offline && out.is === 'came' && !out.asks, merged, ready: p.ready && isReady(p.ready) ? (p.ready.push ? 'push' : 'merge') : null };
 }

@@ -52,9 +52,9 @@ export const SILENT = 'Silent';
 export const silentFor = (time: string): string => `${SILENT} for ${time}`;
 
 type Ends = NonNullable<ChatWords['ends']>;
-const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
 const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_unread';
-const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
+type Working = { state: Chat['state']; agents?: readonly { state: ChatAgent['state'] }[] };
+const works = (c: Working): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || !!c.agents?.some((a) => a.state === 'working');
 export const isBusy = works; // it or an agent of it: also one that waits for a chat, or for the user in the middle of its turn
 const asksOutside = (c: Chat): boolean => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 
@@ -79,13 +79,19 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
   return need ? { kind: 'asks', text: short(plain(need.what)), at: need.at, quoted: true } : null;
 }
 
+// The last command of its work failed, and nobody wrote to it since. Of a task its verdict says it: a check that failed there, and that
+// nothing settled (verdict.ts).
+export const commandFailed = (c: Pick<Chat, 'failedCommand' | 'taskId'> & Working): boolean => !!c.failedCommand && !c.taskId && !works(c);
+// Until when it is used up; null where nobody said so, and once that time is over.
+export const limitUntil = (c: Pick<Chat, 'limitResetsAt' | 'limitGuess'>, now: number): IsoTime | null => (c.limitResetsAt && !c.limitGuess && Date.parse(c.limitResetsAt) > now ? c.limitResetsAt : null);
+
 function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<Says, 'chatId'> | null {
   const why = c.words?.failed;
   if (c.quietSince) return { kind: 'failed', text: `${silentFor(span(now - Date.parse(c.quietSince)))}.`, at: c.quietSince, quoted: false };
-  if (c.state === 'account_limit') return { kind: 'failed', text: `${modelOn(c.limitModel, account?.(c.accountId) ?? 'its account').replace(/^i/, 'I')} is ${usedUp(c.limitResetsAt && !c.limitGuess && until ? until(c.limitResetsAt) : '')}.`, at: c.lastTurnAt, quoted: false };
+  const ends = limitUntil(c, now);
+  if (c.state === 'account_limit') return { kind: 'failed', text: `${modelOn(c.limitModel, account?.(c.accountId) ?? 'its account').replace(/^i/, 'I')} is ${usedUp(ends && until ? until(ends) : '')}.`, at: c.lastTurnAt, quoted: false };
   if (c.state === 'crashed' || (why && !works(c))) return { kind: 'failed', text: failedFor(why?.text), at: why?.at ?? c.lastTurnAt, quoted: false };
-  // Of a task its verdict says it: a check that failed there, and that nothing settled (verdict.ts).
-  if (c.failedCommand && !c.taskId && !works(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
+  if (commandFailed(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand!.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
   return null;
 }
 
@@ -140,6 +146,10 @@ export function chatSays(c: Chat, around: Around = {}): Says | null {
   };
 }
 
+// It rests, and nobody has said anything there: it is new, on every page, also when a turn has ended. One whose words the app does not
+// know has only that turn to tell.
+export const saidNothing = (c: Chat): boolean => rests(c) && !chatSays(c) && !(c.words ? c.words.answeredAt : c.lastTurnAt);
+
 const AGED = 10 * 60_000; // what it said while it works is news for so long
 
 // All of it as the line under a name, with the age where the sentence alone would mislead.
@@ -189,6 +199,9 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
   }
   return best.kind === 'said' && goesOn ? { ...best, goesOn: true } : best;
 }
+
+// So many short questions of one chat to models of one provider stand together, on every page.
+export const TOGETHER = 2;
 
 /* ---------- how far it is ---------- */
 

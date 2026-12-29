@@ -24,8 +24,8 @@ import { MostReady } from '../switches/ways';
 import { homeNow, piecesOf, restarts, type Answer, type HomeNow } from './brought';
 import { LaneRow } from './Lane';
 import { looksOnHome } from './looks';
-import { NOTICED, openedAs, type Noticed } from './noticed';
-import { holds, lanesOf, nextSpot, placesOf, rowsOf, type Lanes, type Places, type ResultRow } from './places';
+import { NOTICED, besideRows, openedAs, type Noticed } from './noticed';
+import { holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type Lanes, type Places, type ResultRow } from './places';
 import { awayFromHome, useAway, useVisit, type Visit } from './visit';
 import { EndedLine, NoticedLine, PieceLine, ResultLine, opensAt, type Does } from './rows';
 import './home-new.css';
@@ -129,7 +129,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     [model, home, looks, heard, visit, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
   );
   const { rows } = rowsOf(before?.rows ?? null, places.results, onList.current);
-  const notes = onNoticed.current && before ? rowsOf(before.noticed, home.noticed, true).rows : home.noticed;
+  const toNotice = besideRows(home.noticed, saysOfChecks(places));
+  const notes = onNoticed.current && before ? rowsOf(before.noticed, toNotice, true).rows : toNotice;
   const at = (key: string) => before?.work.indexOf(key) ?? -1;
   const work = [...places.work].sort((a, b) => (at(a.key) + 1 || Infinity) - (at(b.key) + 1 || Infinity) || 0); // who begins comes in below the others
   useLayoutEffect(() => {
@@ -234,7 +235,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const news = places.results.filter((r) => r.isNew).length;
   const shown = allNew ? rows : rows.slice(0, MOST);
   const noticed = allNoticed ? notes : notes.slice(0, NOTICED);
-  const isBefore = places.ended.length + home.noticed.length + places.earlier.length + places.older > 0;
+  const isBefore = places.ended.length + toNotice.length + places.earlier.length + places.older > 0;
 
   return (
     <div className="hn-box">
@@ -326,14 +327,14 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                     ))}
                   </List>
                   <div onMouseMove={() => void (onNoticed.current = true)} onMouseLeave={() => ((onNoticed.current = false), look())}>
-                    <List head="Noticed" n={home.noticed.length}>
+                    <List head="Noticed" n={toNotice.length}>
                       {noticed.map((x) => (
                         <NoticedLine key={x.key} x={x} lit={lit(x.thing)} does={does} />
                       ))}
                     </List>
                     {notes.length > noticed.length && (
                       <button type="button" className="hn-older" onClick={() => setAllNoticed(true)}>
-                        {home.noticed.length - noticed.length} more
+                        {toNotice.length - noticed.length} more
                       </button>
                     )}
                   </div>

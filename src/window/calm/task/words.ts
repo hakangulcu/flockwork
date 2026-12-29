@@ -3,7 +3,7 @@ import { hisOwn } from '../../../shared/app-requests';
 import { cutByHim } from '../../../shared/cuts';
 import { span } from '../../../shared/describe';
 import type { Chat, Id, MergeLook, MergeState, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
-import { chatSays, nameOf, onlyReady, silentFor } from '../../../shared/says';
+import { chatSays, limitUntil, nameOf, onlyReady, silentFor } from '../../../shared/says';
 import { orderOf } from '../../../shared/sentence';
 import { failedOf, speaksFor } from '../../../shared/verdict';
 import { usedUpUntil } from '../../accountWords';
@@ -131,7 +131,7 @@ function lookRow(model: Model, l: MergeLook, coderId: Id | null): LookRow {
     case 'failed':
       return row(`${l.is} before it answered`, '');
     case 'limit':
-      return row(`is ${usedUpUntil(c?.limitResetsAt && !c.limitGuess ? c.limitResetsAt : null, model.now)} and has not answered`);
+      return row(`is ${usedUpUntil(c ? limitUntil(c, model.now) : null, model.now)} and has not answered`);
     case 'elsewhere':
       return row('is open outside the app and has not answered');
   }

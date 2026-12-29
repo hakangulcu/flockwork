@@ -25,6 +25,7 @@ export interface Noticed {
   project: string; // its name
   since: IsoTime;
   thing: Thing; // that a press opens
+  inRow?: { taskId: Id; more: Noticed | null }; // the row of this task on Home says it already: then only `more` stands here
   watched?: { chatId: Id; ids: Id[] }; // of Chat.watched: those that the row shows. "I know" puts them away, and the engine says how long they stand
 }
 
@@ -68,10 +69,12 @@ function onGitHub(model: Model): Noticed[] {
   if (model.offline) return [];
   return model.tasks.flatMap((t) => {
     const { failed, asks } = t.pullNews ?? {};
-    const news = failed ?? asks;
-    if (!news || !t.pull || t.status !== 'open' || t.merged) return [];
-    const says = failed ? `${failed.count === 1 ? '1 check' : `${failed.count} checks`} of pull request ${t.pull.number} failed.` : `${named(asks!.by)} asked for changes in pull request ${t.pull.number}.`;
-    return [{ key: `pull ${t.id}`, of: [failed?.of, asks?.of].flatMap((x) => x ?? []), matter: [failed && FAILED, asks && 'asks'].flatMap((x) => x || []), name: t.name, says, ...projectOf(model, t.projectId), since: news.at, thing: { kind: 'task', id: t.id } }];
+    if (!(failed ?? asks) || !t.pull || t.status !== 'open' || t.merged) return [];
+    const { number } = t.pull;
+    const line = (says: string, since: IsoTime, of: string[], matter: string[]): Noticed => ({ key: `pull ${t.id}`, of, matter, name: t.name, says, ...projectOf(model, t.projectId), since, thing: { kind: 'task', id: t.id } });
+    const changes = asks ? line(`${named(asks.by)} asked for changes in pull request ${number}.`, asks.at, [asks.of], ['asks']) : null;
+    if (!failed) return changes ?? [];
+    return [{ ...line(`${failed.count === 1 ? '1 check' : `${failed.count} checks`} of pull request ${number} failed.`, failed.at, [failed.of, ...(changes?.of ?? [])], [FAILED, ...(changes?.matter ?? [])]), inRow: { taskId: t.id, more: changes } }];
   });
 }
 
@@ -181,5 +184,8 @@ export function noticedOf(model: Model, opened: ReadonlySet<string>, away: Away 
   const isNew = (x: Noticed) =>
     (!!x.watched || model.now - Date.parse(x.since) < NEWS_FOR) && !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y))) && !(!x.watched && put.has(x.key) && x.matter.every((y) => put.get(x.key)!.has(y)));
   const all = [byNight, letGo, onGitHub, busy, meanwhile, same, silent, watched].flatMap((of) => of(model));
-  return all.filter(isNew).sort((a, b) => b.since.localeCompare(a.since) || a.key.localeCompare(b.key));
+  return inTurn(all.filter(isNew).map((x) => (x.inRow?.more && !isNew(x.inRow.more) ? { ...x, inRow: { ...x.inRow, more: null } } : x)));
 }
+const inTurn = (all: Noticed[]): Noticed[] => all.sort((a, b) => b.since.localeCompare(a.since) || a.key.localeCompare(b.key));
+// Without what a row on the page says already. rows: the tasks of these.
+export const besideRows = (all: readonly Noticed[], rows: ReadonlySet<Id>): Noticed[] => inTurn(all.flatMap((x) => (x.inRow && rows.has(x.inRow.taskId) ? (x.inRow.more ?? []) : x)));

@@ -1,7 +1,7 @@
 // What the list of chats says of each: the words, the order and the colours of the map (stateOf in map/next/wings/world.ts).
 import { asksHim, startsNow } from '../shared/map-data';
 import type { Chat } from '../shared/protocol';
-import { SILENT, silentFor, usedUp } from '../shared/says';
+import { SILENT, limitUntil, silentFor, usedUp } from '../shared/says';
 import { usedUpUntil } from './accountWords';
 import { isCalm, isShort, isSilent, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
@@ -26,10 +26,7 @@ export function listWords(model: Model, c: Chat): ListWords {
   if (!model.offline) {
     if (asksHim(c)) return says('waiting', 'Asks you');
     if (model.cutOff(c)) return says('waiting', 'Cut off', CUT_OFF);
-    if (c.state === 'account_limit') {
-      const until = c.limitResetsAt && !c.limitGuess && Date.parse(c.limitResetsAt) > model.now ? c.limitResetsAt : null;
-      return says(RING, cap(usedUp('')), cap(usedUpUntil(until, model.now)), true);
-    }
+    if (c.state === 'account_limit') return says(RING, cap(usedUp('')), cap(usedUpUntil(limitUntil(c, model.now), model.now)), true);
     if (c.quietSince) return says(RING, SILENT, silentFor(lasted(model.now - Date.parse(c.quietSince))), true);
   }
   const is = model.sign(c);

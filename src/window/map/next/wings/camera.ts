@@ -12,7 +12,7 @@ import { half, winged } from './paths';
 import { GAP, NEEDS, WIDEST, cardsRead, farSize, isAfar, piecesOf, rowsAt, willBeAfar } from './pieces';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
-import { askers, failedAt, failedOnes, opens, silentOnes } from './world';
+import { askers, broke, brokenOnes, failedAt, failedOnes, opens, silentOnes } from './world';
 
 const [LEAST, MOST] = [0.1, 2.6];
 const WITH_ALL = 0.04; // Fit goes farther than he does by hand, when all of it has no room else
@@ -83,7 +83,7 @@ export function toPiece(m: Model, id: string): Chat | null {
   const top = m.top.bottom + ROOF;
   const [w, h] = [rightOf(m) - 2 * BESIDE, m.VH - top - FOOT];
   const k = clamp(Math.min(w / (p.x1 - p.x0), h / (p.y1 - p.y0)), m.cut ? cutSize(m) : SMALL, 1.12);
-  const c = p.chats.find((q) => q.asks !== null) ?? p.chats.find((q) => q.t.st.k === 'failed') ?? p.first;
+  const c = p.chats.find((q) => q.asks !== null) ?? p.chats.find((q) => broke(m, q)) ?? p.first;
   const put = (a: number, b: number, at: number, from: number, long: number) => ((b - a) * k <= long ? from + (long - (a + b) * k) / 2 : clamp(from + long / 2 - at * k, from + long - b * k, from - a * k));
   const aim: Look = [k, put(p.x0, p.x1, c.x, BESIDE, w), put(p.y0, p.y1, c.y, top, h)];
   forHim(m);
@@ -99,7 +99,7 @@ function chatOf(m: Model, id: Id): Chat | undefined {
 // While he looks it is another one only when somebody else asks or failed, or when who wrote the newest word does not stand there
 // whole: the map does not move with each word.
 function focus(m: Model): Focus | null {
-  const c = askers(m)[0] ?? m.chats.filter((q) => q.now.state === 'crashed').sort((a, b) => failedAt(b) - failedAt(a))[0];
+  const c = askers(m)[0] ?? m.chats.filter((q) => broke(m, q)).sort((a, b) => failedAt(b) - failedAt(a))[0];
   const last = [...m.newest.values()].reduce<Msg | null>((a, b) => (a && a.at >= b.at ? a : b), null);
   const was = m.focus?.ids.every((id) => chatOf(m, id)) ? m.focus : null;
   const talk: Focus['talk'] = last && [last.from.id, last.to.id];
@@ -606,7 +606,7 @@ export function show(m: Model, id: string, covered: number): void {
 // Of a list of agents: the chat of the one that stands first in it (ListSide.tsx).
 function firstIn(m: Model, id: string): Chat | undefined {
   if (id === 'silent') return silentOnes(m)[0]?.chat;
-  return m.chats.find((c) => c.now.state === 'crashed') ?? failedOnes(m).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0]?.chat;
+  return brokenOnes(m)[0] ?? failedOnes(m).sort((a, b) => (b.end ?? 0) - (a.end ?? 0))[0]?.chat;
 }
 // An agent, with the card of its chat: while that lies outside neither of them is drawn. ITS_NAME: px of the screen beside its dot. With no
 // room for both beside each other only the card comes; above each other as much of the way to the agent as has room.

@@ -157,6 +157,7 @@ export interface Chat {
   asks: string | null; // what it asks him, or that it was cut off: it waits for him
   cut: boolean; // it asks nothing: the quit of the app cut off its turn
   since: number; // when it began to wait, as far as the window knows
+  timed: boolean; // that is known. Else it is when the window first saw it: only for its place among the others
   told: Told | null; // only while nothing else waits on its card
   inShort: string; // the same, or why it failed, in few words: for its card at the edge, where the buttons have no room
   folded: boolean; // its question stands there in few words and without buttons: another one waits longer, and there is no room for both
@@ -373,6 +374,7 @@ export interface Model {
   lists: Set<string>; // of such cards whose list he opened
   tasks: ReadonlyMap<Id, Task>;
   verdicts: ReadonlyMap<Id, Verdict>;
+  saw: ReadonlySet<Id>; // chats and agents that failed, and he has seen it (counts.ts, seenFailures)
   /* the window */
   VW: number;
   side: number; // px of it at the right that the open side covers
@@ -453,7 +455,7 @@ export const viewOf = (m: Model): { lettering: Known | null } => m.all ?? m.befo
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null, stands: null, fills: true,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), verdicts: new Map(), steps: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, brings: new Map(), aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), verdicts: new Map(), saw: new Set(), steps: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, brings: new Map(), aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, foot: 0, footAt: '', rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
   };
 }

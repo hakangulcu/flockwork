@@ -6,7 +6,7 @@ import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
 import { startsNow, works } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
-import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, planNow, planSays, taskSays, type Says } from '../../shared/says';
+import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, onlyReady, saidNothing, planNow, planSays, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, stepText } from '../model';
 import type { Verdict } from '../../shared/verdict';
 import { foundFolders, fullUntil, needCards, openAt, readyTasks, verdictsOf, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
@@ -103,7 +103,7 @@ export interface Piece {
 export interface Far {
   vendor: Provider | null;
   at: string; // its account, or "In your terminal"
-  more: { says: string; failed?: true }[]; // the step of its plan, its pull request, its chats, its agents, its short questions and who helps whom
+  more: { says: string; failed?: true; checks?: true }[]; // checks: that they failed on GitHub; the step of its plan, its pull request, its chats, its agents, its short questions and who helps whom
   agents: { says: string; thing: Thing } | null; // those that failed since he looked at their chat
 }
 
@@ -189,7 +189,7 @@ function goesOn(model: Model, chats: readonly Chat[], lead: Chat): { text: strin
     if (isSilent(c) || ['crashed', 'account_limit', 'stopped'].includes(c.state)) return []; // that is said elsewhere
     const says = chatSays(c, { now: model.now });
     const asked = endedAsking(c, model.now)?.at ?? ''; // as its question to him is: only what it said after that stands here
-    return says?.kind === 'said' && !says.old && says.at! > asked ? [{ text: lineOf({ ...says, before: undefined, goesOn: undefined }), at: says.at, by: by(c) }] : [];
+    return says?.kind === 'said' && !says.old && says.at! > asked && !onlyReady(says.text) ? [{ text: lineOf({ ...says, before: undefined, goesOn: undefined }), at: says.at, by: by(c) }] : [];
   });
   const last = newestOf(said);
   if (last) return last;
@@ -220,7 +220,7 @@ function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | und
     at: upper(openAt(its)) || model.accountOf(its).name,
     more: [
       ...says(planOf(chats[0]!, model.now)),
-      ...bad(checks && `${count(checks, 'check')} failed`),
+      ...bad(checks && `${count(checks, 'check')} failed`).map((x) => ({ ...x, checks: true as const })),
       ...says(open && task.pull && !task.pull.merged && `Pull request ${task.pull.number} open`),
       ...says(farWords(chats)),
       ...says(agents && `${count(agents, 'agent')} at work`),
@@ -470,11 +470,12 @@ function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId
   const at = (stopped && halted) || says?.over?.at || says?.at || shown.lastTurnAt || shown.createdAt;
   const key = `${p.key}:${at}`;
   const merged = !!model.task(p.taskId)?.merged;
+  const line = !says ? '' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined });
   return {
     key,
-    is: failed ? 'failed' : stopped ? 'stopped' : says ? 'came' : 'made',
+    is: failed ? 'failed' : stopped ? 'stopped' : saidNothing(shown) ? 'made' : 'came',
     isNew: !model.offline && !opened.has(key) && isNew([told], { now: model.now, merged }),
-    text: stopped ? (staysCutOff(shown) ? `${CUT_OFF}.` : canceledThere(shown) ? 'You stopped it in its terminal.' : halted ? 'You stopped it.' : 'It was stopped.') : !says ? '' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined }),
+    text: stopped ? (staysCutOff(shown) ? `${CUT_OFF}.` : canceledThere(shown) ? 'You stopped it in its terminal.' : halted ? 'You stopped it.' : 'It was stopped.') : onlyReady(line) ? '' : line, // that it is ready is no result: its sign says that it ended
     name: p.name,
     by: p.by ?? '',
     project: p.project.name,

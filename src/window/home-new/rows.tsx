@@ -55,7 +55,9 @@ const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   </button>
 );
 
-export const howFar = ({ far }: Piece): ReactNode[] => far.more.map((x) => (x.failed ? <em key={x.says}>{x.says}</em> : x.says));
+// The verdict on a task can say of the checks already that they failed on GitHub.
+const saysChecks = ({ verdict }: Piece): boolean => verdict?.kind === 'hubFailed';
+export const howFar = (p: Piece, what: 'all' | 'checks' | 'rest' = 'all'): ReactNode[] => p.far.more.filter((x) => (x.checks ? what !== 'rest' && !saysChecks(p) : what !== 'checks')).map((x) => (x.failed ? <em key={x.says}>{x.says}</em> : x.says));
 export const joined = (parts: readonly ReactNode[]): ReactNode =>
   parts.map((x, i) => (
     <Fragment key={i}>
@@ -64,7 +66,7 @@ export const joined = (parts: readonly ReactNode[]): ReactNode =>
     </Fragment>
   ));
 
-// The third line. short: only what he can open. null: nothing to say.
+// The third line. short: only what he can open, and what failed on GitHub. null: nothing to say.
 export function Far({ p, found, does, short }: { p: Piece; found: number; does: Does; short?: boolean }) {
   const { far, verdict, way, out } = p;
   const task = (says: string, failed?: boolean) =>
@@ -80,7 +82,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
         {far.at}
       </span>
     ),
-    ...(short ? [] : howFar(p)),
+    ...howFar(p, short ? 'checks' : 'all'),
     far.agents && (
       <button type="button" className="c-link" data-is="failed" onClick={() => does.open(far.agents!.thing)}>
         {far.agents.says}
@@ -101,7 +103,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
   ].filter(Boolean);
   return joined(parts);
 }
-const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || !!p.way || !!p.verdict || found > 0 || (p.is === 'rests' && !!p.out?.both);
+export const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || howFar(p, 'checks').length > 0 || !!p.way || !!p.verdict || found > 0 || (p.is === 'rests' && !!p.out?.both);
 
 // What a press on such a row opens: of a task at work its page, where all of its chats stand.
 export const opensAt = (p: Piece): Thing => p.pair ?? (p.is === 'works' && p.taskId ? { kind: 'task', id: p.taskId } : { kind: 'chat', id: p.chatId });

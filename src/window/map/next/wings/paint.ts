@@ -712,17 +712,20 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.lineWidth = r * (is === 'failed' ? 0.44 : is === 'over' ? 0.36 : 0.3);
     if (is === 'failed') for (const d of [1, -1]) way([[-0.72, -0.72 * d], [0.72, 0.72 * d]]);
     else if (is === 'over') way([[-0.85, 0.08], [-0.22, 0.7], [0.95, -0.72]]);
+    else if (is === 'rests') way([[-0.65, 0], [0.65, 0]]);
     else g.arc(x, y, r * 0.66, 0, 7);
     g.stroke();
   }
-  // How a chat stands, on its small card: at work the sign of its model, finished a tick, one that waits for another two bars.
+  // How a chat stands, on its small card: at work the sign of its model, finished a tick, one that waits for another two bars, new or
+  // stopped a dash.
   function signOn(c: Chat, x: number, y: number, r: number, alpha: number): void {
     if (alpha < 0.02) return;
     const { k: is, text: says } = c.t.st;
     if (is === 'works') return sign(c, (x - m.tx) / k, (y - m.ty) / k, r / k, alpha);
     if (is !== 'rests') return shape(is === 'asks' || is === 'failed' ? is : 'still', x, y, r, alpha);
     if (says.startsWith('Finished')) return shape('over', x, y, r * 0.86, alpha * 0.6);
-    if (!says.startsWith('Waits')) return;
+    if (m.offline) return;
+    if (!says.startsWith('Waits')) return shape('rests', x, y, r, alpha * 0.6);
     g.globalAlpha = alpha * 0.6;
     g.fillStyle = C.ink2;
     for (const d of [-1, 1]) g.fillRect(x + d * r * 0.42 - r * 0.17, y - r * 0.62, r * 0.34, r * 1.24);

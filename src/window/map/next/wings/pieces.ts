@@ -2,7 +2,7 @@
 // letters that keep their size, and where these words stand. A piece is a task with its branch, or else a chat that he gave an order to,
 // each with all that it leads, down to the next task. Nothing changes its place for it, and nothing is drawn here (paint.ts).
 import type { Id } from '../../../../shared/protocol';
-import { endedAsking, planNow, planSays } from '../../../../shared/says';
+import { chatSays, commandFailed, endedAsking, onlyReady, planNow, planSays } from '../../../../shared/says';
 import { isShort } from '../../../counts';
 import { stepText } from '../../../model';
 import { startsNow } from '../../../../shared/map-data';
@@ -13,9 +13,9 @@ import { MIN, clamp, ease, isLive, one, type Chat, type Look, type Model } from 
 import { half } from './paths';
 import { countsOf } from './questions';
 import { clean, grown, widthAt, wrapAt } from './text';
-import { askers, failedOnes, lasted, plural, wantHim, when } from './world';
+import { askers, broke, failedOnes, lasted, plural, wantHim, when } from './world';
 
-export type Stands = 'asks' | 'failed' | 'works' | 'still' | 'ended' | 'over' | 'rests'; // still: silent, or its limit is used up; ended: with a question to him; over: finished or merged
+export type Stands = 'asks' | 'failed' | 'works' | 'still' | 'ended' | 'over' | 'rests'; // still: silent, or its limit is used up; ended: with a question to him; over: finished or merged; rests: new, stopped or waiting
 interface Bit { s: string; bad?: boolean } // bad: something failed
 export interface Piece {
   id: string; // piece:<task>, or piece:<chat>
@@ -99,17 +99,18 @@ const stepOfPlan = (c: Chat): string => planSays(c.now as Parameters<typeof plan
 const stepNow = (c: Chat): string => (c.works && !startsNow(c.now) && !c.now.quietSince && stepText(c.now as Parameters<typeof stepText>[0])) || '';
 const question = (m: Model, c: Chat): string => endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.text ?? '';
 const askedSince = (m: Model, c: Chat): number => time(endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.at);
-const whyOf = (c: Chat): string => c.inShort || c.now.words?.failed?.text || '';
-// The newest sentences of a chat that tell something, the newest first. Not its answer to another chat, unless it works for that one.
+const ofCommand = (c: Chat): string => (commandFailed(c.now) ? (chatSays(c.now as Parameters<typeof chatSays>[0])?.text ?? '') : '');
+const whyOf = (c: Chat): string => c.inShort || c.now.words?.failed?.text || ofCommand(c);
+// The newest sentences of a chat that tell something, the newest first. That it is ready is no result. Not its answer to another chat, unless it works for that one.
 function cameOf(m: Model, c: Chat, forChats: boolean): { at: number; text: string }[] {
   const { orderAt, orderBy } = c.now.words ?? {};
   const answers = !forChats && orderBy === 'chat' ? time(orderAt) : Infinity;
   const asked = question(m, c);
-  const step = stepNow(c);
+  const [step, why] = [stepNow(c), ofCommand(c)];
   // Its card may say something else now, as what it asks: the last sentence that the engine kept counts too.
   const { said } = c.now.words ?? {};
   const last = said && !said.weak && !c.says.some((s) => s.at >= time(said.at)) ? [{ at: time(said.at), text: clean(said.text) }] : [];
-  return [...c.says, ...last].filter((s) => s.at < answers && s.text !== step && !(asked && s.text.endsWith(asked))).map((s) => ({ at: s.at, text: telling(s.text) })).filter((s) => s.text).reverse();
+  return [...c.says, ...last].filter((s) => s.at < answers && s.text !== step && s.text !== why && !(asked && s.text.endsWith(asked))).map((s) => ({ at: s.at, text: telling(s.text) })).filter((s) => s.text && !onlyReady(s.text)).reverse();
 }
 
 // The second line of its small card, and how it is meant.
@@ -133,20 +134,23 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const chats = whole.filter((c) => c === first || !isShort(c.now)); // short questions are counted for themselves
   const task = m.tasks.get(taskOf(m, first) ?? '') ?? null;
   const its = (...k: Chat['t']['st']['k'][]) => chats.filter((c) => k.includes(c.t.st.k));
-  const [failed, works, still, over, ended] = [its('failed'), its('works'), its('limit', 'silent'), chats.filter(isOver), chats.filter((c) => question(m, c))];
+  // What he has seen fail says how the piece stands only once nothing else goes on there, and a command that failed only that of who leads.
+  const [failed, works, still, over, ended] = [chats.filter((c) => broke(m, c)), its('works'), its('limit', 'silent'), chats.filter(isOver), chats.filter((c) => question(m, c))];
   const isWork = !!works[0] || whole.some((c) => isShort(c.now) && c.works);
-  const is: Stands = asks[0] ? 'asks' : failed[0] ? 'failed' : isWork ? 'works' : still[0] ? 'still' : task?.merged ? 'over' : ended[0] ? 'ended' : isOver(first) ? 'over' : 'rests';
+  const waits = chats.find((c) => c.now.state === 'waiting_for_chat');
+  const seen = failed[0] || isWork || still[0] || waits ? undefined : (chats.find((c) => c.now.state === 'crashed') ?? (commandFailed(first.now) && first.t.st.k === 'failed' ? first : undefined));
+  const is: Stands = asks[0] ? 'asks' : failed[0] || seen ? 'failed' : isWork ? 'works' : still[0] ? 'still' : waits ? 'rests' : ended[0] ? 'ended' : task?.merged ? 'over' : isOver(first) ? 'over' : 'rests';
   const by = (c: Chat, s: string) => (s ? `${c !== first ? `${c.role}: ` : ''}${clean(s.slice(0, MOST_SAID))}` : '');
-  const one1 = asks[0] ?? failed[0] ?? still[0] ?? first;
+  const one1 = asks[0] ?? failed[0] ?? seen ?? still[0] ?? waits ?? first;
   const since = first.order && first.now.words?.orderBy !== 'chat' ? ` since ${when(m, first.order.at)}` : '';
-  const state = is === 'asks' ? `${asks.length > 1 ? `${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : one1.t.st.text}${m.now - one1.since < MIN ? '' : `, ${lasted(m.now - one1.since)}`}`
+  const state = is === 'asks' ? `${asks.length > 1 ? `${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : one1.t.st.text}${!one1.timed || m.now - one1.since < MIN ? '' : `, ${lasted(m.now - one1.since)}`}`
     : is === 'works' ? `At work${since}`
     : is === 'ended' ? 'Ended with a question'
     : is === 'over' ? (task?.merged ? 'Merged' : `Finished ${when(m, Math.max(...over.map((c) => c.last)))}`)
     : one1.t.st.text;
 
   // What the head counts as failed and nothing else here names: chats, also one that answered a short question, and agents.
-  const [broken, lost] = [whole.filter((c) => !c.asked && c.t.st.k === 'failed').length, whole.reduce((a, c) => a + failedOnes(m, c.id).length, 0)];
+  const [broken, lost] = [whole.filter((c) => !c.asked && broke(m, c)).length, whole.reduce((a, c) => a + failedOnes(m, c.id).length, 0)];
   const n = chats.length;
   const agents = chats.reduce((a, c) => a + c.t.n.work, 0);
   const v = is === 'ended' || is === 'over' || is === 'rests' ? (m.verdicts.get(task?.id ?? '') ?? null) : null;
@@ -166,14 +170,14 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const forChats = !!helps(m, first);
   const marks = whole.flatMap((c) => c.agents.filter((a) => a.app > 0.5 && (isLive(a) || c.open > 0.5)).map((a) => a.gx));
   return {
-    id, first, chats: whole, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is, state, failed: broken + lost > 0 || whole.some((c) => c.asked?.some((q) => q.is === 'failed')),
+    id, first, chats: whole, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is === 'rests' && (waits || m.offline) ? 'still' : is, state, failed: broken + lost > 0 || whole.some((c) => c.asked?.some((q) => q.is === 'failed' && !m.saw.has(q.id))),
     x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8)),
     y0: Math.min(...whole.map((c) => c.y - c.U)), y1: Math.max(...whole.map((c) => c.y + c.D)),
     name: task?.name ?? first.name,
     goes: says ? [{ s: says }] : rests ? far : [],
     then: next ? `Then: ${next}` : '',
     who: [
-      ...(broken > Number(is === 'failed') ? [{ s: `${broken} failed`, bad: true }] : []),
+      ...(broken > Number(!!failed[0] && is === 'failed') ? [{ s: `${broken} failed`, bad: true }] : []),
       ...(lost ? [{ s: `${plural(lost, 'agent')} failed`, bad: true }] : []),
       ...open,
       ...(rests && !says ? [] : far),
