@@ -14,6 +14,7 @@ import { focusBack } from '../focus';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
 import { useColumns } from '../projects/useColumns';
+import { useDays } from '../projects/useDays';
 import { ChatSide } from '../side/ChatSide';
 import type { SideProps } from '../side/parts';
 import { keyOf, type Thing } from '../side/thing';
@@ -252,6 +253,26 @@ it('on All projects each keeps its place while he looks, and gets it anew after 
   await at(35, null);
   await at(62); // it was covered, and comes back
   expect(whole.slice(0, 3)).toEqual(['harbor', 'atlas', 'little-shop']);
+});
+
+it('the strip of a project comes when its own answer is there, and stands at once when he comes back', async () => {
+  const [first] = makeDemo(Date.now()).events;
+  const model = new Model((first as { state: AppState }).state, {}, new Set(), Date.now());
+  const answers = new Map<string, () => void>();
+  const conn = { send: ({ projectId }: { projectId: string }) => new Promise((ok) => answers.set(projectId, () => ok({ projectId, from: '', to: '', chats: [] }))) } as never;
+  let seen: string[] = [];
+  const Page = () => ((seen = [...useDays(conn, model, ['slow', 'quick', 'last'], []).keys()]), null);
+  const show = async (key: string) => {
+    await act(async () => root.render(createElement(InFront, { value: 'all', key }, createElement(Page))));
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 5))));
+  };
+  await show('first');
+  await act(async () => answers.get('quick')!());
+  expect(seen).toEqual(['quick']);
+  await act(async () => answers.get('last')!());
+  expect(seen).toEqual(['quick', 'last']); // the slow one holds nobody back
+  await show('again');
+  expect(seen).toEqual(['quick', 'last']);
 });
 
 // The side as the App has it, with one field in it. key: another window, as after a restart.

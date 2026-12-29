@@ -144,7 +144,7 @@ function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
         const key = task ? `t:${task.id}` : ((m.by && at.get(m.by)) ?? c.id);
         at.set(c.id, key);
         // What a command ran for nobody that the app knows is no chat of his: it is here only while it works.
-        if (key === c.id && c.found === 'command' && !isWorking(c) && !waiting.has(c.id)) continue;
+        if (key === c.id && ranForAnother(c) && !isWorking(c) && !waiting.has(c.id)) continue;
         out.set(key, [...(out.get(key) ?? []), c]);
       }
     }
@@ -152,6 +152,8 @@ function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
 }
 
 const atWork = (c: Chat): boolean => !isSilent(c) && (isWorking(c) || (c.state === 'starting' && !c.asksTrust));
+// A command of another chat started it, in a terminal too, and he never wrote to it since: its first order was no word of his.
+export const ranForAnother = (c: Chat): boolean => c.found === 'command' || (!!c.found && !!c.parentId && !c.words?.hisAt);
 export const isHis = (c: Chat | undefined): boolean => c?.words?.orderBy === 'user'; // he gave its last order himself
 const atLimit = (c: Chat): boolean => c.state === 'account_limit';
 const standsAt = (chats: readonly Chat[]): Exclude<Piece['is'], 'waits'> =>

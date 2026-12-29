@@ -1,16 +1,15 @@
-// The strip of the day (day.ts), drawn. It is hidden from screen readers: the words above it say the same.
+// The strip of the day (day.ts), drawn. room: how many lines on top of each other it is high (roomOf), also before there are any. It is hidden from screen readers: the words above it say the same.
 import { memo } from 'react';
 import { clock } from '../model';
 import type { Axis, Bar } from './day';
 
-export const Strip = memo(function Strip({ bars, axis, over, onOver, onOpen }: { bars: readonly Bar[]; axis: Axis; over: string | null; onOver(key: string | null): void; onOpen(bar: Bar): void }) {
+export const Strip = memo(function Strip({ bars, room, axis, over, onOver, onOpen }: { bars: readonly Bar[]; room: number; axis: Axis; over: string | null; onOver(key: string | null): void; onOpen(bar: Bar): void }) {
   const x = (t: number) => `${(100 * (t - axis.from)) / (axis.to - axis.from)}%`;
   const at = (t: number) => clock(new Date(t).toISOString(), axis.to);
-  const lanes = Math.max(0, ...bars.map((b) => b.lane + 1));
   const some = over !== null && bars.some((b) => b.key === over);
   return (
     <div className="pj-day" aria-hidden="true">
-      <div className="pj-bars" style={{ height: lanes * 8 + 9 }} data-over={some || undefined} onPointerLeave={() => onOver(null)}>
+      <div className="pj-bars" style={{ height: room * 8 + 9 }} data-over={some || undefined} onPointerLeave={() => onOver(null)}>
         {axis.hours.map((h) => (
           <i key={h.at} style={{ left: x(h.at) }} />
         ))}

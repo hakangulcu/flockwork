@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectDay } from '../../shared/protocol';
-import { askedSince, axisOf, barsOf, type Worker } from './day';
+import { askedSince, axisOf, barsOf, roomOf, type Worker } from './day';
 
 const DAY = new Date(2026, 4, 6).getTime();
 const at = (hour: string) => DAY + (Number(hour.slice(0, 2)) * 60 + Number(hour.slice(3))) * 60_000;
@@ -72,12 +72,24 @@ describe('the strip of the day', () => {
 
   it('begins for all projects with the first work of the day, and has the day before until an hour has passed', () => {
     const days = [day('a 08:20-09:00'), day('b 07:40-08:00 13:00-now')];
-    expect([askedSince(null, NOW), askedSince(days, NOW)]).toEqual([DAY, DAY]);
+    expect(askedSince(days, NOW)).toBe(DAY);
     expect([askedSince(days, at('08:10')), askedSince([], NOW)]).toEqual([new Date(2026, 4, 5).getTime(), new Date(2026, 4, 5).getTime()]);
     const axis = axisOf(days, DAY, NOW)!;
     expect([hm(axis.from), ...axis.hours.map((h) => hm(h.at))]).toEqual(['07:40', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00']);
     expect(axisOf(days, DAY, new Date(2026, 4, 7, 9).getTime())!.hours.length).toBeLessThan(10); // a long one names fewer hours
     expect(axisOf([day()], DAY, NOW)).toBeNull();
+  });
+
+  it('has its room before the engine answers, and never needs more of it then', () => {
+    const axis = { from: at('08:00'), to: NOW, hours: [] };
+    const workers = [piece('a'), piece('b'), piece('c', 'works'), piece('old')];
+    const room = (read: ProjectDay | null, known: ProjectDay) => roomOf(read, known, workers, axis, () => undefined);
+    const known = day('a 09:00-09:30', 'b 11:00-11:20', 'c 13:00-now');
+    expect([room(null, known), roomOf(null, day(), [piece('old')], axis, () => undefined)]).toEqual([3, 0]);
+    // What was read before says it better, with what the window knows of since then.
+    expect([room(day('a 09:00-09:30', 'b 09:10-11:20', 'c 13:00-now'), known), room(day('a 09:00-09:30'), day('a 13:10-13:20', 'c 13:00-now'))]).toEqual([2, 2]);
+    const lines = barsOf(day('a 09:00-13:10', 'b 11:00-11:20', 'c 13:00-now', 'old 09:00-10:00'), workers, axis, () => undefined, 1);
+    expect(lines.map((b) => [b.lane, b.name])).toEqual([[0, 'OLD'], [0, 'B'], [0, 'C']]);
   });
 
   it('has a line for each job, by the times of its agents, and the one who leads it goes on while a job works', () => {

@@ -2,18 +2,18 @@
 // when. A piece of work is what it is on Home (brought.ts), so both pages count the same. No look, no sizes. Pure. ProjectsPage.tsx
 // draws it.
 import type { JobNow } from '../../shared/jobs';
-import type { Chat, Id, IsoTime, Task } from '../../shared/protocol';
+import type { Chat, Id, IsoTime, ProjectDay, Task } from '../../shared/protocol';
 import { lineOf, nameOf, onlyReady, taskSays } from '../../shared/says';
 import { goesOn as jobGoesOn, jobsIn } from '../calm/jobs';
 import type { WorkIs } from '../calm/work';
 import { countOf, isSilent, needsHim } from '../counts';
 import type { Merges } from '../home';
-import { besideOf, heardOf, piecesOf, signOf, type Piece, type Waiting } from '../home-new/brought';
+import { besideOf, heardOf, piecesOf, ranForAnother, signOf, type Piece, type Waiting } from '../home-new/brought';
 import { isWorking, type Model } from '../model';
 import type { Thing } from '../side/thing';
 import { newLooks } from '../told';
 import { isReady } from '../verdict';
-import type { Worker } from './day';
+import { startOfDay, type Worker } from './day';
 
 const DAY = 24 * 3_600_000;
 
@@ -53,6 +53,8 @@ export interface Column {
   limit: Piece[];
   silent: Piece[];
   rests: Row[]; // the newest first
+  started: Row[]; // chats that a command of another one started, which is on the map no more, and to which he never wrote. In no number either
+  known: ProjectDay['chats']; // the last turn of each chat since yesterday, as the window itself knows it
   jobs: JobNow[]; // of all its chats, for the strip of the day also those that stand in no row. No pieces of work: they are in none of these numbers
 }
 
@@ -60,11 +62,28 @@ export interface Column {
 export function columnsOf(model: Model, merges: Merges = new Map(), opened: ReadonlySet<string> = new Set(), looks: ReadonlySet<Id> = new Set()): Column[] {
   const by = new Map<Id, Piece[]>();
   for (const p of piecesOf(model, merges, opened)) by.set(p.project.id, [...(by.get(p.project.id) ?? []), p]);
-  const closed = new Map(model.history('').map((g) => [g.key, g.chats]));
+  const closed = new Map(model.history('').map((g) => [g.key, [...g.chats, ...g.started.flatMap((s) => s.chats)]]));
+  const removed = new Map(model.app.removedChats.map((c) => [c.id, c]));
+  const since = startOfDay(model.now, 1);
   const told = new Map(newLooks(model, looks, null).map((l) => [l.chatId, l]));
   const jobs = [...jobsIn(model)].map(([lead, { stand, more }]) => ({ in: model.chat(lead)?.projectId, of: [...stand, ...more] }));
   return model.projects.map((project): Column => {
-    const pieces = by.get(project.id) ?? [];
+    const own = by.get(project.id) ?? [];
+    const placed = new Set(own.flatMap((p) => p.chats));
+    // Those that no piece has, as Home leaves them out: they belong to the piece of the one that started them.
+    const more = new Map<string, Id[]>();
+    const alone: Chat[] = [];
+    const live = model.chats.filter((c) => c.projectId === project.id);
+    for (const c of new Map([...live, ...(closed.get(project.id) ?? [])].map((c) => [c.id, c])).values()) {
+      if (placed.has(c.id) || !ranForAnother(c) || model.task(c.taskId)) continue;
+      const path = new Set<Id>([c.id]);
+      let up = c.parentId;
+      while (up && !placed.has(up) && !path.has(up)) up = (path.add(up), (model.chat(up) ?? removed.get(up))?.parentId ?? null);
+      const p = up && own.find((x) => x.chats.includes(up));
+      if (p) more.set(p.key, [...(more.get(p.key) ?? []), c.id]);
+      else alone.push(c);
+    }
+    const pieces = own.map((p) => (more.has(p.key) ? { ...p, chats: [...p.chats, ...more.get(p.key)!] } : p));
     const at = countOf(model, project.id);
     const is = (x: Piece['is']) => pieces.filter((p) => p.is === x).sort((a, b) => b.lastAt - a.lastAt);
     const lanes = pieces.flatMap((p) => p.waits.map((w) => ({ p, w, works: p.chats.some((id) => goesOn(model, id)) }))).sort((a, b) => Number(a.w.is !== 'waits') - Number(b.w.is !== 'waits') || a.w.turn - b.w.turn);
@@ -72,10 +91,20 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
     const rests = [
       ...is('rests').map((p) => restOf(model, p, told)),
       ...model.tasks.filter((t) => t.projectId === project.id && t.status === 'done').map((t) => doneOf(model, t)),
-      ...(closed.get(project.id) ?? []).filter((c) => !there.has(c.id) && !model.task(c.taskId)).map((c) => closedOf(model, c)),
-    ].sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
-    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests, jobs: jobs.flatMap((x) => (x.in === project.id ? x.of : [])) };
+      ...(closed.get(project.id) ?? []).filter((c) => !there.has(c.id) && !model.task(c.taskId) && !ranForAnother(c)).map((c) => closedOf(model, c)),
+    ].sort(newest);
+    const known = [...live, ...model.app.removedChats.filter((c) => c.projectId === project.id)].flatMap((c) => lastTurnOf(c, since)).sort((a, b) => a.chatId.localeCompare(b.chatId));
+    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests, started: alone.map((c) => closedOf(model, c)).sort(newest), known, jobs: jobs.flatMap((x) => (x.in === project.id ? x.of : [])) };
   });
+}
+
+const newest = (a: Row, b: Row): number => b.at.localeCompare(a.at) || a.key.localeCompare(b.key);
+export const startedSays = (n: number): string => (n === 1 ? '1 chat that another chat started' : `${n} chats that other chats started`);
+
+// What a chat keeps of itself says when its last turn began and what it did last, not what was before.
+function lastTurnOf(c: Chat, since: number): ProjectDay['chats'] {
+  const at = [c.words?.orderAt, c.words?.answeredAt, c.lastTurnAt].flatMap((x) => (x && Date.parse(x) >= since ? [x] : [])).sort();
+  return at.length ? [{ chatId: c.id, spans: [{ from: at[0]!, to: at.at(-1)!, ...(isWorking(c) && { open: true as const }) }] }] : [];
 }
 
 const goesOn = (model: Model, id: Id): boolean => {
@@ -86,7 +115,7 @@ const goesOn = (model: Model, id: Id): boolean => {
 function orderOf(model: Model, project: Id): Column['order'] {
   let last: Column['order'] = null;
   for (const c of model.chats) {
-    const asked = c.projectId === project ? c.words?.asked : undefined;
+    const asked = c.projectId === project && !ranForAnother(c) ? c.words?.asked : undefined;
     if (asked && !asked.byChat && asked.at > (last?.at ?? '')) last = { text: asked.text, at: asked.at, chatId: c.id };
   }
   return last;
@@ -211,6 +240,7 @@ export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => n
   return { of, quiet: ids.length && ids.length < places ? places - 1 : shortest() };
 }
 
+export const STARTED = 'started'; // their one line in the strip
 // The pieces for the strip of the day, then the jobs of their agents. A suggested task has no line: nobody has worked on it.
 export function workersOf(c: Column): Worker[] {
   const now = ({ key, name, chats }: Pick<Worker, 'key' | 'name' | 'chats'>, is: Worker['is'], at: number | null = null, failed: number | null = null): Worker => {
@@ -226,7 +256,8 @@ export function workersOf(c: Column): Worker[] {
   });
   const at = (j: JobNow, is: JobNow['is']) => (j.is === is && j.at ? Date.parse(j.at) : null);
   const jobs = c.jobs.map((j): Worker => ({ key: j.key, name: j.name, chats: [], is: j.is === 'asks' || j.is === 'works' ? j.is : 'over', at: at(j, 'asks'), failed: at(j, 'failed'), job: true, agents: j.agents }));
-  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null)), ...jobs];
+  const started = c.started.length ? [now({ key: STARTED, name: startedSays(c.started.length), chats: c.started.flatMap((r) => r.chats) }, 'over')] : [];
+  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null)), ...started, ...jobs];
 }
 
 /* ---------- in words ---------- */

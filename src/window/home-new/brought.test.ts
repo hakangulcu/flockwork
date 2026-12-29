@@ -169,6 +169,9 @@ describe('what came out', () => {
     expect(with_({}, {}, runs)).toEqual(['3 questions to Gemini: 1 at work, 2 answered']);
     expect(with_({}, {})).toEqual(['2 questions to Gemini, all answered']);
     expect(with_({})).toEqual([]);
+    // One that a command opened in a terminal is no chat of his either, until he writes to it.
+    const run = (words: Partial<ChatWords>) => piece(pieces(reduce(s, { type: 'chat', chat: question(7, { found: 'terminal', parentId: 'gone', words: { seq: 2, orderAt: ago(9), orderBy: 'user', answeredAt: ago(5), ...words } }) })), 'q7');
+    expect([run({}), run({ hisAt: ago(9) })?.key]).toEqual([undefined, 'q7']);
     expect(questionWords([question(0, {}), question(1, runs), question(2, { state: 'crashed' })], () => 'gemini')).toMatchObject([{ says: '3 questions to Gemini: 1 at work, 1 answered', failed: '1 failed' }]);
   });
 
