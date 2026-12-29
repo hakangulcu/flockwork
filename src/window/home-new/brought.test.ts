@@ -684,6 +684,15 @@ describe('what the app noticed', () => {
     expect(lines({ failed: { ...failed, of: 'c2 a' } }, opened)).toHaveLength(1); // of a newer commit
   });
 
+  it('says what went wrong in a chat once: not again after he opened it, but the next one', () => {
+    const one = { id: 'again c1', kind: 'again' as const, what: 'npm test', times: 3, since: ago(9), seq: 12 };
+    const two = { ...one, id: 'taken c2 0', kind: 'taken' as const, how: 'forced' as const, what: 'git push -f' };
+    const with_ = (...watched: Chat['watched'] & object) => app({ progress: [], sameWork: [], tasks: alone, chats: s.app!.chats.filter((c) => c.id === 'n-vat').map((c) => ({ ...c, watched })) });
+    const [line] = noticed(with_(one));
+    expect([line!.text, line!.small, line!.thing]).toEqual(['“npm test” failed 3 times in a row', 'Prices with VAT · web-shop', { kind: 'chat', id: 'n-vat', seq: 12 }]);
+    expect(noticed(with_({ ...one, times: 4 }, two), [openedAs(line!)]).map((x) => x.text)).toEqual(['A push with force: git push -f']);
+  });
+
   it('goes by itself once it is not true any more, and says nothing of what is not known', () => {
     const kinds = (x: ClientState, offline = false) => noticed(x, [], offline).map((n) => n.key.split(' ')[0]);
     expect(kinds(s)).toEqual(['busy', 'meanwhile', 'same', 'same', 'silent']);

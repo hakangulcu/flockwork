@@ -13,7 +13,7 @@ import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, withPulls } from './adapters/claude-history.js';
-import { parseClaudePast, readPast } from './adapters/claude-past.js';
+import { commandsOver, parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { parseCodexLines } from './adapters/codex-log.js';
 import { CodexOutsideAgents } from './adapters/codex-outside-agents.js';
@@ -274,6 +274,7 @@ export interface OutsideDeps {
   skipped(chat: Chat, since: IsoTime | null): void; // so much was new that only the end of it was read. since: what was read before ends here
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   used(chat: Chat, by: readonly Used[]): void; // by its agents (Gemini)
+  commandOver(chat: Chat, task: string): void; // one that ran in the background, by the id of its CLI
   log(line: string): void;
 }
 
@@ -961,6 +962,9 @@ export class OutsideFollower {
     }
     if (fresh.length) this.deps.wrote(chat, fresh, parsed.model, leftOut);
     if (read.truncated && !prev?.own) this.deps.skipped(chat, prev?.file ? prev.lastAt : null);
+    // Behind the lines above: what began and ended among them is over.
+    if (provider === 'claude') for (const task of commandsOver(read.lines)) this.deps.commandOver(chat, task);
+    if (provider === 'gemini') for (const { id } of prev?.tasks ?? []) if (!next.tasks?.some((t) => t.id === id)) this.deps.commandOver(chat, id);
     if (followed) entry.claude?.heard(read.lines, parsed.entries);
     if (followed && provider === 'gemini') {
       if (fresh.length) this.agyStarts(chat, entry, fresh);

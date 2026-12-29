@@ -1112,6 +1112,7 @@ export interface Chat {
   // asks the user (first, with screenWaits): the others wait for the same answer.
   asksTrust?: { since: IsoTime; first: boolean };
   needs?: UserNeed[]; // oldest first. Missing: none
+  watched?: Watched[]; // what the app saw go wrong in its events, the oldest first, without what the user knows. No chat can read it. Missing: nothing
   called?: CalledChat[]; // chats outside the app that this outside chat called: the user can add them. Missing: none
   card: ChatCard;
   contextTokens: number | null;
@@ -1185,6 +1186,19 @@ export interface ChatAgent {
   model?: string; // the CLI's id of it. Missing: the CLI does not say
   result?: string; // what came out, in one line, once it ended
   run?: AgentRun; // the workflow that started it
+}
+
+// What went wrong in a chat or in one of its agents, as its own events say it (watch.ts): facts only, and no model was asked. It goes
+// once it is not true any more; 'taken' stays until the user knows it.
+export interface Watched {
+  id: Id; // for watched_known
+  kind: 'again' | 'long' | 'taken' | 'lost'; // a command that fails again and again, or runs for hours; a check that was taken away; an agent that ended without a report
+  what: string; // the command, or the line that was added, without secrets. lost: the agent's name
+  how?: 'skip' | 'unchecked' | 'forced'; // of 'taken': a test is skipped now, --no-verify, a push with force
+  times?: number; // of 'again': in a row. Of 'lost': so many agents that ended together, and then `what` is empty
+  since: IsoTime;
+  agent?: { callId: string; name: string }; // the agent that did it. Missing: the chat itself
+  seq: number; // the line of the transcript that shows it
 }
 
 // One run of a workflow: a script in a chat's CLI that starts many agents, phase by phase.
@@ -1790,6 +1804,7 @@ export interface AppState {
   mixes?: MixState[]; // of the projects that have one, or were asked about. Missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
   unheard?: UnheardSetting; // the switch for Task.unheard and branchLooks. Missing: an older engine
+  watches?: boolean; // the app watches the events of every chat (Chat.watched). Missing: an older engine
   branchLooks?: BranchLook[]; // newest first. Missing: an older engine. No chat can read them
 }
 
@@ -1840,6 +1855,7 @@ export type EngineEvent =
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
+  | { type: 'watches'; on: boolean }
   | { type: 'night_mode'; night: NightMode }
   | { type: 'show_open_chats'; on: boolean }
   | { type: 'open_chats_read' } // AppState.readsOpenChats is over
@@ -1934,6 +1950,7 @@ export type WindowCommandBody =
   // opens again by itself. It ends the reason 'before', and what a lead outside the task told him since the last
   // answer is compared then (Unheard.toldSince). It does nothing else, and asks nothing twice.
   | { type: 'unheard_open'; taskId: Id }
+  | { type: 'watched_known'; chatId: Id; finding: Id } // the same for one of Chat.watched, which goes with it
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
@@ -1994,6 +2011,7 @@ export type WindowCommandBody =
   // they said no. off: all counts of the brakes begin at zero.
   | { type: 'set_night_mode'; on: boolean }
   // Only the user gives it, in the window. on, most: what is missing stays as it is.
+  | { type: 'set_watches'; on: boolean }
   | { type: 'set_unheard'; on?: boolean; most?: UnheardSetting['most'] }
   | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith
   | { type: 'set_show_open_chats'; on: boolean } // off: the found chats leave, and none is looked for

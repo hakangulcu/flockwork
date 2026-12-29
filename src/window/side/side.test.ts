@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { WAITS_FOR_USER } from '../../shared/describe';
-import type { AppState, BranchFinding, BranchLook, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
+import type { AppState, BranchFinding, BranchLook, Chat, ChatAgent, Message, PartOf, Task, TranscriptEvent, TranscriptItem, Watched } from '../../shared/protocol';
 import { ChatView, type ChatViewProps } from '../components/ChatView';
 import type { Screen } from '../components/Screen';
 import { Model } from '../model';
@@ -10,7 +10,7 @@ import { composerOf, setDraft } from '../state/drafts';
 import { makeDemo } from '../demo/data';
 import { withHomeDay } from '../demo/home-days';
 import { openedByHim } from '../state/opened';
-import { aroundOf, isSilent, standsOf } from './around';
+import { aroundOf, isSilent, standsOf, watchedAt } from './around';
 import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
@@ -19,6 +19,7 @@ import { questionOf, ToldLine, ToldSide } from './ToldSide';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
 import { isThere, nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
+import { WatchedLines } from './WatchedLines';
 
 // What an open chat hands to its terminal, which is not drawn here.
 let given: Parameters<typeof Screen>[0];
@@ -318,4 +319,14 @@ test('what the model read in a pushed branch and the warning of an agent about i
   expect(drawn({ ...l, findings: [f, third] })[0]).toContain('Decided alone');
   expect(questionOf(modelOf(app), l, f)).toMatch(/^Sonnet read the change and says: “Nobody said how long .*“const WAIT_SECONDS = 90;” Your agent “Implementer” wrote: “Decided alone: .* goes in\.” I did not read that from you\. Is it so, and what does it mean for me\?$/);
   vi.unstubAllGlobals();
+});
+
+test('an open chat says what went wrong in it, each with its place, and only the last three', () => {
+  const w = (id: string, x: Partial<Watched> = {}): Watched => ({ id, kind: 'again', what: 'npm test', times: 4, since: ago(10), seq: 7, ...x });
+  const by = { callId: 'a1', name: 'Fix the cart' };
+  const c = chat('one', { agents: [agent('a1')], watched: [w('1'), w('2'), w('3', { kind: 'taken', how: 'forced', what: 'git push -f', agent: by }), w('4', { kind: 'lost', times: undefined, what: 'Gone', agent: { callId: 'x', name: 'Gone' } })] });
+  const s = { model: modelOf({ chats: [c] }) } as unknown as SideProps;
+  const text = renderToStaticMarkup(createElement(WatchedLines, { s, c })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  expect(text).toBe(' “npm test” failed 4 times in a row I know 1 more before it Agent Fix the cart: A push with force: git push -f I know Agent “Gone” ended without a report I know ');
+  expect(c.watched!.slice(1).map((x) => watchedAt(c, x))).toEqual([{ kind: 'chat', id: 'one', seq: 7 }, { kind: 'agent', chatId: 'one', agentId: 'a1' }, { kind: 'chat', id: 'one', seq: 7 }]);
 });

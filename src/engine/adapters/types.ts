@@ -189,6 +189,7 @@ export type ChatProcessEvent =
   | { type: 'answered'; waits: string[] }
   // The CLI put a summary in place of what the chat had read; Gemini's does not say so. contextTokens: what is left of it, once known.
   | { type: 'compacted'; contextTokens?: number | null }
+  | { type: 'command_over'; task: string } // a command of the chat in the background ended, by the id that its result named
   | { type: 'agents_rest' } // the CLI says that none of the chat's agents runs
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }

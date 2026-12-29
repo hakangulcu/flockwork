@@ -225,6 +225,7 @@ import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { Watching } from './watching.js';
 import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
 import { MeanwhileWatch } from './meanwhile.js';
@@ -553,6 +554,8 @@ export interface EngineOptions {
   programs?: Programs; // starts the user's programs; without it nothing can be opened
   gh?: GhOptions; // GitHub's command line tool; without it the app asks GitHub nothing
   unheardMs?: number; // after the last chat of a task came to rest, before the app looks whether it is to be asked about
+  watchMs?: number; // how long events are gathered before what they show of a chat goes to the window, and how often the time alone is asked
+  watchTickMs?: number;
   sameWorkMs?: number; // how long changes are gathered before git is asked whether two chats do the same work
   limitsPoll?: Partial<typeof LIMITS_POLL>;
   policyFile?: string; // tests: the company's rules; never from the environment, which a user can set
@@ -700,6 +703,7 @@ export class Engine {
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
+  private readonly watching: Watching;
   private readonly mixes: Mixes;
   private readonly both: Both;
   private readonly meanwhile: MeanwhileWatch | null;
@@ -1035,6 +1039,7 @@ export class Engine {
         skipped: (chat, since) => void this.pastMessages(chat, since),
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         used: (chat, by) => this.tally.used(chat, by),
+        commandOver: (chat, task) => this.watching.over(chat.id, task),
         wrote: (chat, entries, model, leftOut) => {
           this.tally.read(chat, entries, leftOut);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
@@ -1325,6 +1330,8 @@ export class Engine {
       options.unheardMs,
     );
     this.onEvent((event) => this.branches.saw(event));
+    this.watching = new Watching({ store: this.store, now: () => this.now(), chat: (id) => this.chats.get(id), emit: (event) => this.emit(event), log: (line) => this.log(line) }, options.watchMs, options.watchTickMs);
+    this.onEvent((event) => this.watching.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -1634,6 +1641,7 @@ export class Engine {
     this.outside.start();
     this.called.start();
     this.sameWork.start();
+    this.watching.start();
     void seen.then(() => this.called.cut());
     this.links.start();
     this.peers.resume();
@@ -2650,6 +2658,7 @@ export class Engine {
       policy: this.policy.state(),
       unheard: this.unheard.setting,
       branchLooks: this.branches.list,
+      watches: this.watching.on,
     };
   }
 
@@ -2674,6 +2683,7 @@ export class Engine {
     this.links.shutdown();
     const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.unheard.shutdown(), this.branches.shutdown()]);
     this.lostEnds.shutdown();
+    this.watching.shutdown();
     const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
     clearInterval(this.quietTimer);
     clearTimeout(this.looksSoon ?? undefined);
@@ -3887,6 +3897,9 @@ export class Engine {
           r.edited = [];
           void this.checkCode(chat.taskId, this.tasks.get(chat.taskId)?.coderChatId === chat.id ? edited : null);
         }
+        return;
+      case 'command_over':
+        this.watching.over(chatId, event.task);
         return;
       case 'commands': {
         r.refusedCommands = refusals(event.commands);
@@ -10279,6 +10292,14 @@ export class Engine {
       case 'branch_look_known':
         if (!from) throw new Error('Only the user can do that, in the window.');
         this.branches.know(String(cmd.look), String(cmd.finding), cmd.on === true);
+        return null;
+      case 'set_watches':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.watching.set(cmd.on === true, this.chats.values());
+        return null;
+      case 'watched_known':
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.watching.knows(this.chat(cmd.chatId).id, String(cmd.finding));
         return null;
       case 'set_open_with':
         this.opener?.choose(cmd.kind, String(cmd.program));

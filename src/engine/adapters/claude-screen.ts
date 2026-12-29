@@ -43,6 +43,7 @@ import { EDIT_TOOLS, epochToIso, findTranscript, type Json, num, ownPids, QUESTI
 import { CLI_TAG, peerNote, peersIn } from './claude-history.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
+import { notified } from './claude-past.js';
 import { isClaudeThrottle, parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { capText, parseLine, realPath, slashName } from './common.js';
@@ -1060,6 +1061,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private onLine(m: Json): void {
     if (m.isSidechain) return; // a subagent's: its calls come with the hooks
     if (this.skipCopied(m)) return;
+    const over = m.type === 'queue-operation' && m.operation === 'enqueue' && notified(m.content);
+    if (over) this.emit({ type: 'command_over', task: over.id });
     this.turnLines.got(m);
     if (m.type === 'assistant') return this.onAssistant(m.message ?? {});
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });

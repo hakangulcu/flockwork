@@ -23,7 +23,7 @@ function isAnswer(part: string): boolean {
 
 // Whether the 1 with which this ended may be such an answer. Without a doubt it is told only of what cannot be one: better no
 // sign than a wrong one. So of `a && b` each counts, and all of it when the last part alone does not decide.
-function mayAnswer(command: string): boolean {
+export function mayAnswer(command: string): boolean {
   const inner = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+(['"])([\s\S]*)\1$/.exec(command)?.[2];
   if (inner) return mayAnswer(inner);
   let text = command

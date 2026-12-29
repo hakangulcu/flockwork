@@ -415,6 +415,15 @@ function Main(props: SettingsProps) {
         <Switch on={app.showOpenChats} onSwitch={(on) => void run({ type: 'set_show_open_chats', on }).catch(() => {})} />
       </Line>
       {app.unheard && <LooksForUnheard u={app.unheard} run={run} />}
+      {app.watches !== undefined && (
+        <Line
+          setting="set_watches"
+          words="While chats work, say what goes wrong in them"
+          about="A command that fails again and again or runs for hours, a check that was taken away, an agent without a report. It asks no model, runs nothing and writes to no chat."
+        >
+          <Switch on={app.watches} onSwitch={(on) => void run({ type: 'set_watches', on }).catch(() => {})} />
+        </Line>
+      )}
       <OrchLines />
       <OpenWithLines model={model} run={run} />
       <InstructionsOf {...p} />

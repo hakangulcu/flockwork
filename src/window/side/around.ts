@@ -1,6 +1,6 @@
 // The words under the name of what is open: who is around it, and since when. Each that names somebody is a way to go there. Pure.
 import { isPresent, nameOf } from '../../shared/says';
-import type { Chat, ChatAgent, Id, IsoTime } from '../../shared/protocol';
+import type { Chat, ChatAgent, Id, IsoTime, Watched } from '../../shared/protocol';
 import { buildsOf, pairOf, pairThing, whoBuilds } from '../both/words';
 import { clockOf, lasted } from '../calm/parts';
 import { foundPlace, type Model } from '../model';
@@ -72,6 +72,12 @@ function some(words: Word[], before = ''): Word[] {
   const shown = words.slice(0, words.length === NAMED + 1 ? NAMED + 1 : NAMED);
   const left = words.length - shown.length;
   return [...shown.map((w, i) => (i ? w : { ...w, text: before + w.text })), ...(left ? [{ key: `${before}more`, text: `${left} more` }] : [])];
+}
+
+// Where one of Chat.watched shows: the agent whose it is, as long as it is listed, or the line in the chat.
+export function watchedAt(c: Chat, w: Watched): Thing {
+  const a = w.agent && c.agents?.find((x) => x.callId === w.agent!.callId);
+  return a ? { kind: 'agent', chatId: c.id, agentId: a.id } : { kind: 'chat', id: c.id, seq: w.seq };
 }
 
 // With whom a chat wrote letters, and how many.
