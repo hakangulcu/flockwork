@@ -112,6 +112,12 @@ describe('who stands where', () => {
     const asks = ['waits', 'ended', 'Left a question', true];
     expect(rows({ failed: { text: 'It broke.', at: at(5) } })).toEqual([asks, ['done', 'failed', 'Failed', false]]);
     expect(rows({ answeredAt: at(20) })).toEqual([asks]);
+    // A task that is ready to merge is told as well, though nothing came after the question.
+    const ready = s.app!.tasks.find((t) => t.name === 'Weight limits per country')!;
+    const coder = s.app!.chats.find((c) => c.id === ready.coderChatId)!;
+    const asked = reduce(s, { type: 'chat', chat: { ...coder, state: 'idle', unread: false, words: { ...words, said: undefined, answeredAt: at(20) } as Chat['words'] } });
+    const { waits, done } = shows(asked, [ready.id]).rows;
+    expect([waits, done].map((all) => all.filter((r) => r.name === ready.name).map((r) => r.word))).toEqual([['Left a question'], [expect.stringMatching(/^Ready to merge/)]]);
   });
 
   it('a row for the news of several chats of a task: a press marks only the one that opens, Seen marks all', () => {

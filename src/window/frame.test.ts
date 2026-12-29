@@ -8,9 +8,9 @@ import { APP_QUIT } from '../shared/cuts';
 import { boxOf, foldOf } from './allProjects';
 import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
-import { ChatList, onlyThose } from './calm/list/ChatList';
+import { ChatList, accountOfNew, onlyThose } from './calm/list/ChatList';
 import { runningCount } from './components/chrome';
-import { MessagesLine, MessagesPanel } from './calm/messages/Messages';
+import { MessagesLine, MessagesPanel, Row } from './calm/messages/Messages';
 import { shownIn } from './calm/messages/room';
 import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
@@ -27,10 +27,10 @@ type App = ConstructorParameters<typeof Model>[0];
 const modelOf = (app: App, transcripts = {}) => new Model(app, transcripts, new Set(), NOW);
 
 // open: what he opened or shut himself, by its key in the list; the projects stand shut without it.
-const drawnList = (model: Model, view: string, only: string | null = null, open: Record<string, boolean> = Object.fromEntries(model.projects.map((p) => [`all:${p.id}`, false]))) => {
+const drawnList = (model: Model, view: string, only: string | null = null, open: Record<string, boolean> = Object.fromEntries(model.projects.map((p) => [`all:${p.id}`, false])), folded = false) => {
   const nothing = () => {};
   vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'list:open' ? JSON.stringify(open) : null) });
-  const html = renderToStaticMarkup(createElement(ChatList, { model, view, shown: null, only, needsOnly: false, history: null, onOpen: nothing, onFull: nothing, onGo: nothing, onAsked: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing }));
+  const html = renderToStaticMarkup(createElement(ChatList, { model, view, shown: null, only, needsOnly: false, history: null, onOpen: nothing, onFull: nothing, onGo: nothing, onAsked: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing, width: 280, folded, onUnfold: nothing }));
   vi.unstubAllGlobals();
   return html;
 };
@@ -113,9 +113,9 @@ describe('the tabs', () => {
   });
 
   it('have the button of the list at the left before them: it says what a press does, or why it does nothing now', () => {
-    const button = (is?: ListIs) => /<button[^>]*aria-label="((?:Show|Hide) the list of chats)" title="([^"]*)"[^>]*?( disabled="")?>.*role="tab"/.exec(bar('all', is))?.slice(1);
+    const button = (is?: ListIs) => /<button[^>]*aria-label="((?:Show|Fold) the list of chats)" title="([^"]*)"[^>]*?( disabled="")?>.*role="tab"/.exec(bar('all', is))?.slice(1);
     expect(button('hidden')).toEqual(['Show the list of chats', 'Show the list of chats (⌘F)', undefined]);
-    expect(button('shown')).toEqual(['Hide the list of chats', 'Hide the list of chats', undefined]);
+    expect(button('shown')).toEqual(['Fold the list of chats', 'Fold the list of chats to its signs', undefined]);
     expect(button('narrow')).toEqual(['Show the list of chats', expect.stringContaining('too narrow'), ' disabled=""']);
     expect(button()).toBeUndefined();
   });
@@ -181,6 +181,33 @@ describe('the chats list', () => {
     expect(list('all', null, model, { [`all:${project.id}`]: false })).toEqual(['far', 'Accounts']);
   });
 
+  it('has heads with their counts, only those that have rows, and folded one named sign for each row in the same order, with a line between two heads', () => {
+    const at = '2026-12-17T11:00:00Z';
+    const rests = { state: 'idle' as const, waitingFor: null, quietSince: null, step: null, needs: undefined, openRequests: undefined, agents: [], lookedAt: at, words: { seq: 1, answeredAt: at } };
+    const of = modelOf({ ...app, tasks: [], chats: [chat('done', rests), chat('asks', { ...rests, state: 'asked_you' }), chat('works', { ...rests, state: 'working' }), chat('done too', rests)] });
+    const html = drawnList(of, project.id);
+    const heads = [...html.matchAll(/<h4[^>]*>([^<]+)<b>(\d+)/g)].map((m) => [m[1]!.trim(), m[2]]);
+    expect(heads).toEqual([['Needs you', '1'], ['At work', '1'], ['Idle', '2']]);
+    expect(html).not.toContain('Show only chats that need you'); // the first head says it
+    const strip = drawnList(of, project.id, null, undefined, true);
+    expect([...strip.matchAll(/<hr\/>|data-tree-id="c:[^>]*aria-label="(\w+(?: too)?), /g)].map((m) => m[1] ?? '-')).toEqual(['asks', '-', 'works', '-', ...list(project.id, null, of).slice(2, 4)]);
+  });
+
+  it('folded has as many signs when somebody begins or asks in a project that is shut: none moves under his pointer', () => {
+    const at = '2026-12-17T11:00:00Z';
+    const signs = (state: Chat['state'] | null) => {
+      const rests = { state: 'idle' as const, waitingFor: null, quietSince: null, step: null, needs: undefined, openRequests: undefined, agents: [], lookedAt: at, words: { seq: 1, answeredAt: at } };
+      const html = drawnList(modelOf({ ...app, tasks: [], chats: state ? [chat('one', { ...rests, state })] : [] }), 'all', null, undefined, true);
+      return [...html.matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
+    };
+    for (const state of ['working', 'asked_you', 'idle', null] as const) expect(signs(state), `${state}`).toEqual(app.projects.map((p) => p.id));
+  });
+
+  it('a new chat takes the account whose chats alone the list shows, also while it is folded to its signs, but not one that he cannot see chosen', () => {
+    expect((['shown', 'hidden', 'narrow', 'covered', 'settings', undefined] as const).map((is) => accountOfNew('a', is))).toEqual(['a', 'a', null, null, null, null]);
+    expect(accountOfNew(null, 'shown')).toBe(null);
+  });
+
   it('on Home holds the chats of all projects, whichever project he looked at last', async () => {
     const kept: Record<string, string> = { page: '"home"', view: JSON.stringify(project.id), 'tree:next': 'true' };
     const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
@@ -222,7 +249,7 @@ describe('the chats list', () => {
         on('far', one, { projectId: app.projects[1]!.id }),
       ],
     });
-    expect(list(project.id, two, of, { 't:t1': true })).toEqual([`${app.accounts[1]!.name} · ${project.name}`, 'alone', 't1', 'code', 'over', 'Accounts']);
+    expect(list(project.id, two, of, { 't:t1': true })).toEqual([`${app.accounts[1]!.name} · ${project.name}`, 'over', 'alone', 't1', 'code', 'Accounts']);
     expect(list(project.id, null, of).sort()).toEqual(['Accounts', 'alone', 'asks', 'offer', 'over', 'over2', 't1', 't2']);
     const projects = (only: string | null) => [...drawnList(of, 'all', only).matchAll(/data-tree-id="p:([^"]+)"/g)].map((m) => m[1]);
     expect([projects(two), projects(null)]).toEqual([[], of.projects.map((p) => p.id)]); // the only one left says the account in its head
@@ -363,6 +390,13 @@ describe('Messages', () => {
     const html = panel(onlyThose(m, ['run1', 'run2']));
     expect(rows(html)).toEqual(['Refund flow · Payments engineer asked Gemini | 2 questions, 1 answered  |  | 1 waits']);
     expect(html).toContain('>1 waits for an answer</button>');
+  });
+
+  it('one that waits says what the chat that was asked does now, not that it once ended with a question to him', async () => {
+    const ends = { id: 'e', text: 'Shall I?', at: new Date(NOW - 9 * 60_000).toISOString(), over: true as const };
+    const asked = { ...chats[1]!, state: 'working' as const, waitingFor: null, quietSince: null, needs: undefined, openRequests: undefined, words: { seq: 1, orderBy: 'user' as const, ends } };
+    const m = modelOf({ ...app, tasks: [task], chats: [chats[0]!, asked], messages: [msg('q1', 'a', 'b', 5)], messagesHidden: 0 });
+    expect(plain(renderToStaticMarkup(createElement(Row, { model: m, e: waiting(m)[0]!, view: p, does: true, onPick() {} })))).toMatch(/Waits, 5 min · At work$/);
   });
 
   it('questions that he pressed in the list stand open at once, also where they are one row', () => {

@@ -45,7 +45,6 @@
 .c-side>header:has(+.t-verdict):not(:has(.b-faces)){padding-bottom:0;border-bottom:0}
 .t-verdict{flex:none;display:grid;grid-template-columns:13px minmax(0,1fr) auto;gap:0 11px;align-items:start;min-height:72px;padding:10px var(--c-side-pad) 16px;border-bottom:1px solid var(--c-line)}
 .t-verdict>.t-mark{margin-top:5px;color:var(--c-ink)}.t-verdict[data-colour=failed]>.t-mark{color:var(--c-failed)}.t-verdict>.ui-sign{margin-top:5px}
-.t-works{width:9px;height:9px;margin:7px 2px 0;border-radius:50%;background:var(--c-ink)}
 .t-says{font:600 16px/23px var(--c-font);overflow-wrap:anywhere}.t-verdict[data-colour=failed] .t-says{color:var(--c-failed)}.t-verdict[data-colour=waits] .t-says{color:var(--c-waits)}
 .t-under,.t-now-is{min-height:20px;margin-top:1px;font:var(--c-small);overflow-wrap:anywhere}.t-under{color:var(--c-ink3)}.t-under[data-line]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-now-is{color:var(--c-ink)}
 .t-next{margin:3px 0 0 5px}.t-next .ui-button{white-space:nowrap}

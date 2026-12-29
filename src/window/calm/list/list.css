@@ -1,5 +1,5 @@
 /* The list at the left of the new pages (ChatList.tsx). Colours and type: values.css. The signs: work.css. */
-.tree.wl{width:280px;padding:10px 8px 20px;color:var(--c-ink1);font:var(--c-small);background:var(--c-bar)}
+.tree.wl{padding:10px 8px 20px;color:var(--c-ink1);font:var(--c-small);background:var(--c-bar)}
 .tree.wl .filter{height:30px;margin:0 2px 6px;width:calc(100% - 4px);font:var(--c-small)}
 .tree.wl .tree-bar{height:28px;margin:0}.tree.wl .tree-bar .ui-button{height:28px;font:var(--c-small)}.tree.wl .tree-bar .ui-chip{padding:0;background:none;font-size:var(--small);font-weight:600}
 .tree.wl h3{padding:20px 8px 4px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}
@@ -16,13 +16,19 @@
 .wl-row[data-is=asks] .wl-end,.wl-kid[data-tone=asks] .wl-end{color:var(--c-waits);font-weight:600}
 .wl-row[data-is=failed] .wl-end,.wl-kid[data-tone=failed] .wl-end{color:var(--c-failed);font-weight:600}
 
-/* its sign, set in the middle of the line. Seen, silent and used up: paler */
+/* a question to him, before what its chat does now */
+.wl-kid .wl-end:has(.cw-sign){display:flex;align-items:center;gap:6px}
+/* its sign, set in the middle of the line. Silent and used up: white */
 .wl-sign{display:grid;place-items:center}.wl .cw-sign{margin:0;width:12px;height:12px;justify-self:center}.wl .cw-sign[data-is=works]{width:8px;height:8px}.wl .cw-sign[data-is=ended]{height:auto;font:600 13px/20px var(--c-font)}
-.wl-row:not([data-strong],.wl-project) .cw-sign:not([data-is=failed],[data-is=asks]){color:var(--c-ink3)}
+:is(.wl-row,.wl-mark):is([data-head=still],.wl-project,:not([data-head])) .cw-sign[data-is=open]{color:var(--c-ink)}
 
 .wl-project .n{font-weight:600;color:var(--c-ink)}[data-quiet]>.wl-project .n{font-weight:500;color:var(--c-ink2)}[data-quiet]>.wl-project:is([data-is],[data-fresh]) .n{font-weight:600;color:var(--c-ink)}
 .wl-project .wl-name:not(:has(>.cw-sign)){grid-template-columns:minmax(0,1fr) auto}
 .tree.wl .wl-project h3{padding:0 8px 0 0;color:var(--c-ink)}
+/* who needs him, who works, who is idle: the words above the rows, and four things in each row: ring, colour, strength of the name */
+.wl-head{display:flex;gap:7px;height:26px;margin:9px 0 0;padding:4px 8px 0 25px;font:600 12px/20px var(--c-font);color:var(--c-ink2)}.wl-head b{font-weight:400;color:var(--c-ink3)}
+.wl-project+.wl-head{margin-top:2px}.wl-head[data-head=needs]{color:var(--c-waits)}
+.wl-row[data-is=works] .n{font-weight:600}.wl-row[data-head=idle]:not([data-is=works],[data-is=asks]) .n{font-weight:400;color:var(--c-ink3)}.wl-row[data-head=idle][data-strong]:not([data-is=works],[data-is=asks]) .n{color:var(--c-ink2)}
 .wl-older .wl-name{grid-template-columns:minmax(0,1fr)}.wl-older .n{color:var(--c-ink2)}
 
 /* what is in a piece */
@@ -30,10 +36,19 @@
 .wl-v{display:grid;place-items:center}
 /* the jobs of its agents: signs of a state, in the place of those of the models */
 .wl-kid[data-job]{padding-left:38px}.wl-kid[data-job] .wl-end{font-weight:400}.wl-kid:is([data-job=works],[data-job=asks],[data-job=failed]) .n{color:var(--c-ink1)}
-.wl .wl-kid .cw-sign{width:11px;height:11px}.wl .wl-kid[data-job=works] .cw-sign{width:7px;height:7px;color:var(--c-ink)}
+.wl .wl-kid .cw-sign{width:11px;height:11px}.wl .wl-kid .wl-end .cw-sign{height:18px;font:600 12px/18px var(--c-font)}.wl .wl-kid[data-job=works] .cw-sign{width:6px;height:6px}.wl .wl-kid[data-job=works] .cw-sign::after{inset:-3px}
 .wl-v .icon,.wl-kid[data-job=more] svg{width:11px;height:11px;color:var(--c-ink3)}.wl-kid [aria-expanded=true] svg{transform:rotate(90deg)}
+.wl-kid:not([data-job],[data-on],[data-hit],[data-tone]) .n{color:var(--c-ink3)}.wl-kid[data-on] .n{color:var(--c-ink1)}
 .wl-row[data-gone]{opacity:.45}.wl-row[data-gone]:hover{background:none}
 .wl-note{padding:4px 8px 4px 25px;color:var(--c-ink3)}
+
+/* folded: the sign of each row, and the name beside the one that he points at */
+.tree.wl[data-folded]{width:48px;padding:0 6px 20px;scrollbar-width:none}
+.wl-pull{position:sticky;top:0;z-index:1;padding:10px 0 8px;background:inherit}.wl-pull button{display:grid;place-items:center;width:100%;height:30px;border-radius:var(--c-r-control);color:var(--c-ink3)}.wl-pull button:hover{color:var(--c-ink);background:var(--c-hover)}.wl-pull svg{width:13px}
+.wl-mark{display:grid;place-items:center;width:100%;height:30px;border-radius:var(--c-r-control)}.wl-mark:hover{background:var(--c-hover)}.wl-mark[data-lit]{background:var(--c-pick)}.wl-mark[data-gone]{opacity:.45}
+.tree.wl[data-folded] hr{height:1px;margin:7px 8px;border:0;background:var(--c-edge)}.wl-each{display:block}
+.wl-tip{position:fixed;z-index:20;display:grid;max-width:320px;padding:7px 12px 8px;transform:translateY(-50%);pointer-events:none;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);background:var(--c-float);box-shadow:var(--c-float-lift);font:var(--c-small);color:var(--c-ink2)}
+.wl-tip>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wl-tip b{font-weight:600;color:var(--c-ink)}
 
 /* above the messages: only those of some short questions */
 .wl-only{display:flex;gap:12px;flex:none;padding:8px 24px;border-top:1px solid var(--c-line);font:var(--c-small);color:var(--c-ink2)}

@@ -150,7 +150,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     else if (p.out && p.out.is !== 'made') {
       const news = [p.out, ...p.inside].filter((x) => x.isNew && !x.asks); // a question to him stands among those that need him
       const shown = news[0] ?? p.out;
-      if (p.out.asks && !news.length) continue;
+      if (p.out.asks && !news.length && !p.verdict) continue;
       const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
       const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
       const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';
