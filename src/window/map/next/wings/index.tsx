@@ -22,7 +22,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, endOf, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
@@ -163,6 +163,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
   const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
+  const [end, setEnd] = useState<-1 | 0 | 1>(0); // of the zoom
   const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
   const [edges, setEdges] = useState<Outside[]>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
@@ -246,6 +247,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     m.alive = true;
     setFree(isLoose(m));
     setNames(canName(m));
+    setEnd(endOf(m));
     root.current?.toggleAttribute('data-cut', isCut(m));
     setFolds(m.chats.flatMap((c) => (c.folded ? [c.id] : [])).join());
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
@@ -807,11 +809,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         ))}
         {moreTools}
         <span className="wings-zoom">
-          <button onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
+          <button disabled={end < 0} onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
             −
           </button>
           <button onClick={tools.fit}>Fit</button>
-          <button onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
+          <button disabled={end > 0} onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
             +
           </button>
         </span>

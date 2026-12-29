@@ -51,7 +51,7 @@ import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, with
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { shutMenus } from './escape';
-import { focusBack as keysBack, keepFocus, keysInto } from './focus';
+import { focusBack as keysBack, keepFocus, keysInto, leavesField } from './focus';
 import { heldAgain, matchShortcut, turnsSide, turnsWindow, type Shortcut } from './shortcuts';
 import { SmallWait, SmallWindow } from './small/SmallWindow';
 import { Behind, isSmall } from './small/now';
@@ -738,6 +738,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         setTrail(null);
         setFull(false);
         if (to === (page === 'home' ? 'home' : page === 'switches' ? '' : view)) return;
+        leavesField(); // a name that he writes on the map is kept as he leaves it, and it goes with the page
         setCameFrom(null);
         setPage(to === 'home' ? 'home' : 'map');
         if (to !== 'home') setView(to);
@@ -890,8 +891,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const nextNeeding = () => {
     const at = NEXT ? side.shown : sel ? { kind: 'chat' as const, id: sel } : null;
     const next = needing[(needing.findIndex((t) => sameThing(t, at)) + 1) % needing.length];
-    if (next?.kind === 'chat') open(next.id);
-    else if (next) openThing(next);
+    if (!next) return;
+    if (next.kind === 'chat') open(next.id);
+    else openThing(next);
+    if (!sameThing(next, at)) leavesField();
   };
   // "/new" and "/resume" in a chat: the dialogs, for the place and the account of that chat.
   const onApp = (what: 'new' | 'resume', c: Chat) => {
@@ -1113,13 +1116,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     return () => removeEventListener('keydown', k);
   });
 
-  const openSettings = (place = '', section?: Section) => {
+  const openSettings = (place = '', section?: Section, line?: string) => {
     const go = () => {
       if (!settings) {
         const el = document.activeElement as HTMLElement | null;
         focusBack.current = el?.closest('.ui-drop')?.querySelector('button') ?? el; // a menu goes away: its button has the keys afterwards
       }
-      setSettings((s) => ({ at: { place, section }, path: s && place && s.at.place !== place ? [...s.path, s.at.place] : place && s ? s.path : [] }));
+      setSettings((s) => ({ at: { place, section, line }, path: s && place && s.at.place !== place ? [...s.path, s.at.place] : place && s ? s.path : [] }));
     };
     const same = settings?.at.place === place;
     if (same || !settings || !model || !settingsGuard.current?.(go, `open ${placeName(model, place) ?? 'that'}`)) go();
@@ -1541,7 +1544,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         setSearch(a.text);
         return;
       case 'settings':
-        openSettings('', a.section);
+        openSettings(a.place, a.section, a.line);
         return;
       case 'project_settings':
         openSettings('p:' + shown);
@@ -2126,9 +2129,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           needingCount={needing.length}
           canSmall={!!bridge}
           onDo={runPalette}
-          onOpen={openThing}
+          onOpen={(t) => (openThing(t), leavesField())}
           onMap={toItsMap}
-          onPlace={(id, seq, typed) => (seq === undefined ? openTrail({ chatId: id }) : openFound(id, seq, typed))}
+          onPlace={(id, seq, typed) => (seq === undefined ? openTrail({ chatId: id }) : openFound(id, seq, typed), leavesField())}
           onClose={() => {
             setPaletteOpen(false);
             setSearch(null);

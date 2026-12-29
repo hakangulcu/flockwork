@@ -29,6 +29,7 @@ export interface Found {
   action?: PaletteAction;
   left?: Id; // a closed chat that is off the map: only what happened in it can be shown
   keys?: string;
+  typed?: true; // PaletteItem
   own: string; // folded: its name
   rest: string; // folded: all else it goes by
 }
@@ -121,9 +122,9 @@ export function allOf(ctx: PaletteContext): Found[] {
     if (x.kind === 'chat') continue;
     const kind: Kind = x.kind === 'action' ? 'do' : x.kind;
     all.push({
-      id: x.id, kind, name: x.label, where: x.sub, vendor: null, at: null, action: x.action, keys: x.shortcut,
+      id: x.id, kind, name: x.label, where: x.sub, vendor: null, at: null, action: x.action, keys: x.shortcut, typed: x.typed,
       is: x.dot === 'crashed' ? 'failed' : x.needs ? 'waits' : x.dot === 'working' ? 'works' : null,
-      weight: x.needs ? 0 : x.inView ? 1 : 2,
+      weight: (x.needs ? 0 : x.inView ? 1 : 2) + (x.typed ? 2 : 0), // Settings itself before a line of it
       says: () => x.sub,
       own: fold(x.label), rest: fold(`${x.sub} ${x.keywords}`),
     });
@@ -166,7 +167,7 @@ export function find(all: readonly Found[], typed: string, whole: ReadonlySet<Gr
     const chats = all.filter((x) => x.kind === 'chat');
     const light = (of: Found[]) => of.sort((a, b) => a.weight - b.weight);
     const lately = chats.filter((x) => !x.needs && (x.is === null || x.is === 'failed' || x.is === 'silent')).sort((a, b) => b.at!.localeCompare(a.at!));
-    return [group('waits', light(chats.filter((x) => x.needs)), 6), group('work', light(chats.filter((x) => !x.needs && x.is === 'works')), 6), group('lately', lately, 5), group('project', all.filter((x) => x.kind === 'project'), 9), group('do', all.filter((x) => x.kind === 'do'), Infinity)].filter((g) => g.rows.length);
+    return [group('waits', light(chats.filter((x) => x.needs)), 6), group('work', light(chats.filter((x) => !x.needs && x.is === 'works')), 6), group('lately', lately, 5), group('project', all.filter((x) => x.kind === 'project'), 9), group('do', all.filter((x) => x.kind === 'do' && !x.typed), Infinity)].filter((g) => g.rows.length);
   }
   const fits = all.flatMap((x) => {
     const n = fit(x, words);
