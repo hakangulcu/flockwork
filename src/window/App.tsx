@@ -2044,11 +2044,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         </Mended>
       </div>
       <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onNight={() => setDialog('night')} onSetup={openSetup}>
-        {NEXT ? <MessagesLine model={model} view={shown} on={logShows} onLog={showLog} /> : <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />}
-        {NEXT && demo !== null && (
-          <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
-            Demo data
-          </Button>
+        {NEXT ? (
+          <MessagesLine model={model} view={shown} on={logShows} onLog={showLog}>
+            {demo !== null && (
+              <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
+                Demo data
+              </Button>
+            )}
+          </MessagesLine>
+        ) : (
+          <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
         )}
       </StatusBar>
       {demo === null && lastRun && (

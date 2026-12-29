@@ -2,18 +2,18 @@
 @import '../values.css';
 
 /* ---------- the line ---------- */
-/* it gives way before the limits at the right do: first the words of the message, then the names. Its head always stands */
-.status .mg-line{flex:0 9999 auto;min-width:102px;display:flex;align-items:center;gap:12px;height:28px;margin:0 -10px;padding:0 10px;overflow:hidden;border-radius:7px;color:var(--c-ink2);font:var(--c-small);text-align:left;white-space:nowrap}
+/* it gives way before the limits at the right do (room.ts says how). Its head always stands. The box takes the room that is free */
+.status>.mg-foot{flex:1 1 0;min-width:82px;display:flex;align-items:center;gap:var(--s20)}.mg-foot>*{flex:none}
+.mg-foot>.ui-button{margin:0 calc(-1*var(--s8));color:inherit;font-size:var(--frame);font-weight:400}
+.status .mg-line{flex:0 1 auto;min-width:102px;display:flex;align-items:center;gap:12px;height:28px;margin:0 -10px;padding:0 10px;overflow:hidden;border-radius:7px;color:var(--c-ink2);font:var(--c-small);text-align:left;white-space:nowrap}
 .status .mg-line:hover{background:var(--c-hover);color:var(--c-ink2)}.status .mg-line[aria-expanded=true]{background:var(--c-pick)}
 .mg-head{flex:none;display:flex;align-items:center;gap:6px;color:var(--c-ink1);font-weight:500}.mg-line[aria-expanded=true] .mg-head{color:var(--c-ink)}
 .mg svg.ic,.mg-line svg.ic{width:12px;height:12px;color:var(--c-ink3)}
-.mg-new{flex:0 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;height:20px;overflow:hidden} /* what has no room at all goes on below, where nobody sees it */
-.mg-new::before{content:'';align-self:flex-start;width:0;height:20px;margin-right:-6px} /* so the names go too where they have no room */
-.mg-new time{margin-right:4px;color:var(--c-ink3)}
-.mg-names{flex:9999 1 130px;min-width:0;max-width:max-content;display:flex;align-items:baseline;gap:6px;overflow:hidden}.mg-names>i{flex:none}
-.mg-names .mg-whom{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mg-new{position:relative;flex:0 1 auto;min-width:0;display:flex;align-items:baseline;overflow:hidden}
+.mg-new>*{flex:none}.mg-new>[data-off]{position:absolute;visibility:hidden}
+.mg-new time{padding-right:10px;color:var(--c-ink3)}.mg-names{display:flex;align-items:baseline;gap:6px;width:max-content;padding-right:12px}
 .mg-names .mg-whom>.c-sign{top:4px}
-.mg-what{flex:1 1 40px;min-width:0;max-width:max-content;margin-left:6px;overflow:hidden;color:var(--c-ink1);text-overflow:ellipsis}
+.mg-new>.mg-what{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--c-ink1);text-overflow:ellipsis}
 .mg-wait{flex:none;color:var(--c-ink3)}
 .mg-whom{position:relative;color:var(--c-ink1);font-weight:500}.mg-whom:has(>.c-sign){padding-left:17px}.mg-whom>.c-sign{position:absolute;left:0;top:3px} /* no line ends between a sign and its name */
 :is(.mg,.mg-line) i{color:var(--c-ink3);font-style:normal;font-weight:400}
@@ -37,10 +37,9 @@
 .mg-row[data-in-group]{padding-block:0}.mg-row[data-in-group]>*{padding-block:3px}
 .mg-row[data-in-group] .mg-ask{padding-left:16px;border-left:1px solid var(--c-line);color:var(--c-ink1)}
 
-/* less room: the answer below its question, and at the foot the chat without its task */
+/* less room: the answer below its question, and at the foot a chat without its task */
 @media (max-width:1699px){
   .mg-line .mg-task{display:none}
   .mg-row,.mg-rows[data-only-waits] .mg-row{grid-template-columns:72px minmax(260px,1fr) minmax(0,2fr) minmax(96px,auto)}
   .mg-answer{grid-area:2/3}.mg-answer:empty{display:none}.mg-state{grid-area:1/4}
   .mg-row[data-in-group] .mg-answer{padding-left:16px;border-left:1px solid var(--c-line)}}
-@media (max-width:1399px){.mg-new time{display:none}}

@@ -15,6 +15,7 @@ import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
+import { TalkSide } from './TalkSide';
 import { questionOf, ToldLine, ToldSide } from './ToldSide';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
 import { isThere, nowOf, projectOf, type Thing } from './thing';
@@ -85,6 +86,14 @@ test('a talk holds the letters of the two, the newest first, and counts also tho
   const model = modelOf({ chats: [chat('a'), chat('b'), chat('c')], messages, pairs: [{ a: 'a', b: 'b', roundTrips: 0, sent: 30, got: 9 }] });
   expect(lettersOf(model, 'b', 'a').map((m) => m.id)).toEqual(['6', '2', '1']);
   expect(countOf(model, 'b', 'a', 3)).toBe(39);
+});
+
+test('a letter has over it what it is about, not the rules that its sender puts before each of them, and below it how it begins', () => {
+  const rules = 'Read files only. Do not run commands.\n\n';
+  const messages = [letter('1', 'a', 'b', 9, { kind: 'ask', text: `${rules}What does the column mean?` }), letter('2', 'a', 'b', 8, { kind: 'ask', text: `${rules}Which table is newer?` })];
+  const s = { model: modelOf({ accounts: makeDemo(NOW).events.flatMap((e) => (e.type === 'snapshot' ? e.state.accounts : [])), chats: ['a', 'b'].map((id) => chat(id, { accountId: 'acc-work' })), messages }), room: { min: 300, max: 900 }, width: 460 } as SideProps;
+  const said = [...renderToStaticMarkup(createElement(TalkSide, { s, thing: { kind: 'talk', a: 'a', b: 'b' } })).matchAll(/data-said="true"[^>]*>(.*?)</g)].map((x) => x[1]);
+  expect(said).toEqual(['Which table is newer?', 'Read files only. Do not run commands.', 'What does the column mean?', 'Read files only. Do not run commands.']);
 });
 
 test('a letter leads to its line in a chat of 19,000 lines without reading all of them', async () => {

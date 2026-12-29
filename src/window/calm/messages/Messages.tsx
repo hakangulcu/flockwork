@@ -1,6 +1,6 @@
 // What the chats write to each other: one line at the foot with the newest message, and the panel that a press on it opens above
 // it. The same place closes it. Many short questions of one chat to chats that a command started are one row that opens.
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, Id, Message } from '../../../shared/protocol';
 import { nameIn } from '../../../shared/says';
 import { VERB, saidIn, waiting } from '../../components/messages';
@@ -15,29 +15,43 @@ import { PROVIDERS } from '../../ruleDraft';
 import { vendorOf } from '../../side/parts';
 import type { Limits } from '../../state/sizes';
 import { Sign, whenOf } from '../parts';
+import { shownIn, type Shown } from './room';
 import './messages.css';
 
 const ROWS = 40; // drawn at once; "Show older" adds as many
 
 const waitWords = (n: number) => `${n} ${n === 1 ? 'waits' : 'wait'} for an answer`;
 
-// "web-shop / Delivery page · Lead". view: the project of the page, whose name is not said; null: none is. after: the chat that was
-// named just before, whose project and task are not said again.
-function Whom({ model, id, view, after }: { model: Model; id: Id | 'user' | 'app'; view: string | null; after?: Chat }) {
-  if (id === 'user' || id === 'app') return <b className="mg-whom">{id === 'user' ? 'You' : 'App'}</b>;
-  const c = model.named(id);
-  if (!c) return <b className="mg-whom">A closed chat</b>;
+type Side = Id | 'user' | 'app';
+
+// How a chat is called. view: the project of the page, whose name is not said; null: none is. after: the chat that was named just
+// before, whose project and task are not said again.
+function called(model: Model, id: Side, view: string | null, after?: Chat) {
+  const c = id === 'user' || id === 'app' ? undefined : model.named(id);
+  if (!c) return { place: '', task: '', name: id === 'user' ? 'You' : id === 'app' ? 'App' : 'A closed chat' };
   const task = model.task(c.taskId);
-  const name = nameIn(c, task);
-  const own = task && name.startsWith(`${task.name} · `) ? name.slice(task.name.length + 3) : '';
+  const whole = nameIn(c, task);
+  const own = task && whole.startsWith(`${task.name} · `) ? whole.slice(task.name.length + 3) : '';
   const place = model.project(c.projectId)?.name ?? '';
   const known = after ? after.projectId : view;
+  return {
+    c,
+    place: known !== null && known !== c.projectId ? place : '',
+    task: own && !(after && after.taskId === c.taskId) ? task!.name : '',
+    name: own || whole,
+    title: `${whole}, ${model.accountOf(c).name}${place && `, in ${place}`}`,
+  };
+}
+
+// "web-shop / Delivery page · Lead".
+function Whom({ model, id, view, after }: { model: Model; id: Side; view: string | null; after?: Chat }) {
+  const { c, place, task, name, title } = called(model, id, view, after);
   return (
-    <b className="mg-whom" title={`${name}, ${model.accountOf(c).name}${place && `, in ${place}`}`}>
-      <Sign vendor={vendorOf(model, c)} size={11} />
-      {place && known !== null && known !== c.projectId && <i>{place} / </i>}
-      {own && !(after && after.taskId === c.taskId) && <span className="mg-task">{task!.name} · </span>}
-      {own || name}
+    <b className="mg-whom" title={title}>
+      {c && <Sign vendor={vendorOf(model, c)} size={11} />}
+      {place && <i>{place} / </i>}
+      {task && <span className="mg-task">{task} · </span>}
+      {name}
     </b>
   );
 }
@@ -54,27 +68,70 @@ function Names({ model, m, view, to }: { model: Model; m: Message; view: string 
 
 /* ---------- the line ---------- */
 
-// In the bottom line. view: whose messages the page has, a project or 'all'.
-export function MessagesLine({ model, view, on, onLog }: { model: Model; view: string; on: boolean; onLog(on: boolean): void }) {
+// In the bottom line. view: whose messages the page has, a project or 'all'. children: what stands behind it. The box around them
+// takes the room that the limits at the right leave free, so it says how much there is.
+export function MessagesLine({ model, view, on, onLog, children }: { model: Model; view: string; on: boolean; onLog(on: boolean): void; children?: ReactNode }) {
   const newest = on ? undefined : saidIn(model, view)[0];
   const waits = on ? 0 : waiting(model, view).length;
   const m = newest && (newest.answer?.at === newest.at ? newest.answer : (newest.ask ?? newest.answer))!;
+  const of = view === 'all' ? null : view;
+  const words = m && (m.kind === 'answer' ? firstSentence(m.text) : gist(m, model.app.messages));
+  const text = (id: Side, after?: Chat) => (({ place, task, name }) => `${place && `${place} / `}${task && `${task} · `}${name}`)(called(model, id, of, after));
+  const whole =
+    m && `${clock(m.at, model.now)}, ${text(senderOf(m))} ${VERB[m.kind]}${m.kind === 'new_task' ? '' : ` ${text(m.to, model.named(senderOf(m)))}`}: ${words}${waits ? ` · ${waitWords(waits)}` : ''}`;
+
+  const box = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState<Shown>('time');
+  // All its parts are in the page, also those that do not show, so each can be measured.
+  const fit = () => {
+    if (!box.current || !line.current) return;
+    const { left, width } = box.current.getBoundingClientRect();
+    const others = box.current.lastElementChild!.getBoundingClientRect().right - left - line.current.getBoundingClientRect().width;
+    const wide = (part: string) => Math.ceil(line.current!.querySelector(`[data-part=${part}]`)?.getBoundingClientRect().width ?? 0);
+    setShown(shownIn(Math.floor(width - others), { time: wide('time'), both: wide('both'), one: wide('one'), words: line.current.querySelector('.mg-what')!.scrollWidth }));
+  };
+  useLayoutEffect(fit, [whole, on]);
+  useLayoutEffect(() => {
+    const ro = new ResizeObserver(fit);
+    ro.observe(box.current!);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <button type="button" className="mg-line" aria-expanded={on} title={m ? undefined : 'What the chats wrote to each other'} onClick={() => onLog(!on)}>
-      <span className="mg-head">
-        Messages <Icon name={on ? 'down' : 'up'} />
-      </span>
-      {m && (
-        <span className="mg-new">
-          <time dateTime={m.at}>{whenOf(m.at)}</time>
-          <span className="mg-names">
-            <Names model={model} m={m} view={view === 'all' ? null : view} />
-          </span>
-          <span className="mg-what">{m.kind === 'answer' ? firstSentence(m.text) : gist(m, model.app.messages)}</span>
+    <div className="mg-foot" ref={box}>
+      <button type="button" className="mg-line" aria-expanded={on} aria-label={whole && `Messages, ${whole}`} title={whole || (on ? undefined : 'What the chats wrote to each other')} onClick={() => onLog(!on)}>
+        <span className="mg-head">
+          Messages <Icon name={on ? 'down' : 'up'} />
         </span>
-      )}
-      {waits > 0 && <span className="mg-wait">{waitWords(waits)}</span>}
-    </button>
+        {m && (
+          <span className="mg-new" ref={line}>
+            <time data-part="time" data-off={shown !== 'time' || undefined} dateTime={m.at}>
+              {whenOf(m.at)}
+            </time>
+            <span className="mg-names" data-part="both" data-off={(shown !== 'time' && shown !== 'both') || undefined}>
+              <Names model={model} m={m} view={of} />
+            </span>
+            {/* without who asked: "to UI engineer", and at an answer "UI engineer answered" */}
+            {m.kind !== 'new_task' && (
+              <span className="mg-names" data-part="one" data-off={shown !== 'one' || undefined}>
+                {m.kind === 'answer' ? (
+                  <>
+                    <Whom model={model} id={senderOf(m)} view={of} /> <i>{VERB.answer}</i>
+                  </>
+                ) : (
+                  <>
+                    <i>to</i> <Whom model={model} id={m.to} view={of} />
+                  </>
+                )}
+              </span>
+            )}
+            <span className="mg-what">{words}</span>
+          </span>
+        )}
+        {waits > 0 && <span className="mg-wait">{waitWords(waits)}</span>}
+      </button>
+      {children}
+    </div>
   );
 }
 

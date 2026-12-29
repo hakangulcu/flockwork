@@ -10,6 +10,7 @@ import { keepInSight } from './components/openTab';
 import { TopBar, tabsOf, type ListIs, type ProjectTab } from './components/TopBar';
 import { Tree, runningCount } from './components/chrome';
 import { MessagesLine, MessagesPanel } from './calm/messages/Messages';
+import { shownIn } from './calm/messages/room';
 import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
@@ -308,7 +309,10 @@ describe('Messages', () => {
   const msg = (id: string, from: string, to: string, min: number, x: Partial<Message> = {}): Message => ({ id, from, to, kind: 'ask', text: `Is ${id} right?`, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - min * 60_000).toISOString(), ...x });
   const model = (messages: Message[]) => modelOf({ ...app, tasks: [task], chats, messages, messagesHidden: 0 });
   const plain = (html: string) => html.replace(/<time.*?<\/time>/g, '').replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'").trim();
-  const line = (m: Model, view: string) => plain(renderToStaticMarkup(createElement(MessagesLine, { model: m, view, on: false, onLog() {} })));
+  const line = (m: Model, view: string) => {
+    const html = renderToStaticMarkup(createElement(MessagesLine, { model: m, view, on: false, onLog() {} }));
+    return plain(/aria-label="Messages, [\d:]+[^,]*, (.*?)"/.exec(html)?.[1] ?? html);
+  };
   const panel = (m: Model, view = p) => renderToStaticMarkup(createElement(MessagesPanel, { model: m, view, height: 300, limits: { min: 100, max: 400 }, loadingOlder: false, onHeight() {}, onPick() {}, onOlder() {} }));
   const rows = (html: string) => [...html.matchAll(/<button type="button" class="mg-row".*?<\/button>/g)].map(([x]) => plain(x.replaceAll('</span><span', '</span> | <span')));
 
@@ -319,9 +323,16 @@ describe('Messages', () => {
 
   it('the line at the foot has the newest message of all projects on Home, and that of its own on the page of a project', () => {
     const m = model([msg('q1', 'a', 'b', 9), msg('q2', 'd', 'e', 5), msg('r1', 'b', 'a', 3, { kind: 'answer', replyTo: 'q1', text: 'It rounds each part only once now. The test has both cards.' }), msg('q3', 'd', 'e', 1)]);
-    expect(line(m, 'all')).toBe('Messages Translator asked EditorIs q3 right?2 wait for an answer');
-    expect(line(m, p)).toBe('Messages Refund flow · Implementer answered Payments engineerIt rounds each part only once now.');
+    expect(line(m, 'all')).toBe('Translator asked Editor: Is q3 right? · 2 wait for an answer');
+    expect(line(m, p)).toBe('Refund flow · Implementer answered Payments engineer: It rounds each part only once now.');
     expect(line(model([]), 'all')).toBe('Messages');
+  });
+
+  it('the line names both chats only beside 160 px of the words, then the one that was asked, then nobody, and cuts no name', () => {
+    const w = { time: 60, both: 200, one: 120, words: 400 };
+    expect([420, 419, 360, 359, 280, 279, 90].map((room) => shownIn(room, w))).toEqual(['time', 'both', 'both', 'one', 'one', 'words', 'words']);
+    expect([280, 279].map((room) => shownIn(room, { ...w, words: 80 }))).toEqual(['both', 'one']); // few words need no more than they have
+    expect(shownIn(300, { ...w, one: 0 })).toBe('words'); // a task that was suggested: nobody was asked
   });
 
   it('a row says of which task a chat is, once for two of the same, and a group how many of its questions were answered', () => {

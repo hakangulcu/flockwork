@@ -113,7 +113,7 @@ function Letter({ model, m, newest, right, asks, onGo }: { model: Model; m: Mess
   const [way, setWay] = useState<'' | 'looks' | 'none'>('');
   const from = model.named(m.from as Id);
   const to = model.chat(m.to);
-  const head = gist(m);
+  const head = gist(m, model.app.messages);
   const body = m.text.trim();
   const rest = preview(body);
   const all = rest === head ? '' : rest; // the subject says it all
