@@ -503,6 +503,19 @@ export function around<T>(list: readonly T[]): T[] {
   return out;
 }
 
+// Where the first card has to stand (top), and how far the page goes up for it (up), so that a card stands still in the window while
+// those above it change. want: where the first card would stand for that. least: the highest place, below the head: only what
+// has no room there moves the page. scrolled: how far down the page is; it goes back first when there is less above.
+export function holds(at: { top: number; up?: number }, want: number, least: number, scrolled: number): { top: number; up: number } {
+  const up = at.up ?? 0;
+  if (want > at.top) {
+    const back = Math.min(up, scrolled, want - at.top);
+    return { top: want - back, up: up - back };
+  }
+  const top = Math.max(want, Math.min(least, at.top));
+  return { top, up: up + top - want };
+}
+
 const SEEN = 8; // results that he knows, from the last seven days
 export const SEEN_FOR = 7 * DAY;
 

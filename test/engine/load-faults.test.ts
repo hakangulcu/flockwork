@@ -482,7 +482,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
   });
 
   // agy writes whole seconds, and the app sees the line some of a second later.
-  it.each([['a No', 'ERROR'], ['an Esc', 'CANCELED']])('the order after %s in its terminal is one of its own', async (_, status) => {
+  it.each([['a No', 'ERROR'], ['an Esc', 'CANCELED'], ['an answer', 'DONE']])('the order after %s in its terminal is one of its own', async (_, status) => {
     const created_at = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
     log(MAIN, { type: 'USER_INPUT', content: '<USER_REQUEST>\ngo\n</USER_REQUEST>', created_at });
     log(MAIN, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'make' } }], created_at });
@@ -490,7 +490,12 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     await card('Running make');
     const at = `Created At: ${created_at}\nCompleted At: ${created_at}\n`;
     const no = 'permission check failed for command "make": user denied permission to run command:\nmake';
-    log(MAIN, { type: 'GENERIC', status, created_at, ...(status === 'ERROR' ? { content: `${at}Encountered error in step execution: ${no}`, error: no } : { content: `${at}Step was canceled` }) });
+    const said = status === 'DONE' ? 'Command exited with code 0.' : status === 'ERROR' ? `Encountered error in step execution: ${no}` : 'Step was canceled';
+    log(MAIN, { type: 'GENERIC', status, created_at, content: at + said, ...(status === 'ERROR' ? { error: no } : {}) });
+    if (status === 'DONE') {
+      await card('Thinking');
+      log(MAIN, { type: 'PLANNER_RESPONSE', status, content: 'It is made.', created_at });
+    }
     await card(null);
     user('Say hello');
     log(MAIN, { type: 'PLANNER_RESPONSE', content: 'Hello.' });

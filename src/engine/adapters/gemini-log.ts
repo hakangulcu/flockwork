@@ -276,7 +276,7 @@ export function parseGeminiLines(
         const res = resultOf({ callId: call.callId, name: call.name, args }, l);
         const over = l.status === 'CANCELED' || (!!res.refused && (!inTurn || !pending.length));
         if (emit) {
-          // One time for both, and none before that of the call: a line that is older than the one before it ends no turn.
+          // One time for both, and none before that of the call: agy writes whole seconds.
           const said = over && completedAt(l, at);
           const then = !said ? ended : said > call.since ? said : call.since;
           entries.push({ at: then, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX) } });
