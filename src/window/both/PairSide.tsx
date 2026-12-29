@@ -18,7 +18,7 @@ import { useOpenTrail } from '../components/TrailButton';
 import { Long } from '../components/chat';
 import { Button, IconButton } from '../components/parts';
 import { mergeAsk, needCards } from '../home';
-import { endedAsking } from '../../shared/says';
+import { endsAsking } from '../../shared/says';
 import { literal } from '../literal';
 import { saysOf } from '../map/scene';
 import type { Model } from '../model';
@@ -320,7 +320,7 @@ function Head({ s, t }: { s: SideProps; t: Half }) {
   const end = Math.max(from, Date.parse((is === 'failed' && c?.words?.failed?.at) || c?.lastTurnAt || t.pair.since));
   const long = end - from;
   const after = long < 1000 ? '' : `, after ${long < 60_000 ? took(long) : lasted(long)}`;
-  const says = model.offline || !c ? 'Not known' : { asks: 'Asks you', failed: `Failed ${clockOf(end)}`, works: `At work${model.now - from < 60_000 ? '' : ` for ${lasted(model.now - from)}`}`, rests: endedAsking(c) ? `Ended with a question, ${clockOf(end)}` : `Finished ${clockOf(end)}${after}`, limit: c ? limitSays(model, c) : '', stopped: '' }[is] || saysOf(model, c);
+  const says = model.offline || !c ? 'Not known' : { asks: 'Asks you', failed: `Failed ${clockOf(end)}`, works: `At work${model.now - from < 60_000 ? '' : ` for ${lasted(model.now - from)}`}`, rests: endsAsking(c) ? `Ended with a question, ${clockOf(end)}` : `Finished ${clockOf(end)}${after}`, limit: c ? limitSays(model, c) : '', stopped: '' }[is] || saysOf(model, c);
   const name = called(t.pair.here);
   return (
     <>

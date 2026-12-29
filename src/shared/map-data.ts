@@ -9,6 +9,7 @@
 // as they stand in `chat.agents`. While the window is offline the state is old: draw it as not known, and keep `was`.
 import { WAITS_FOR_USER } from './describe.js';
 import type { AppState, Chat, ChatAgent, Id, IsoTime, Message, PairCount, TranscriptEvent } from './protocol.js';
+import { ownWordsOf } from './about.js';
 import { resultLine } from './result.js';
 import { isPresent, nameOf } from './says.js';
 
@@ -175,13 +176,17 @@ export interface Talk {
 // Written by one chat to another, and not taken back or lost.
 const between = (m: Message): boolean => m.from !== 'user' && m.from !== 'app' && m.to !== 'user' && m.from !== m.to && m.kind !== 'note' && m.kind !== 'shell' && m.status !== 'dropped' && m.status !== 'failed';
 
-const sentences = new WeakMap<Message, string>(); // a message that changes is another object
-export function wordsOf(m: Message): string {
-  let text = sentences.get(m);
-  if (text === undefined) sentences.set(m, (text = m.summary?.replace(/\s+/g, ' ').trim() || resultLine(m.text)));
-  return text;
+const sentences = new WeakMap<Message, { of: string; line: string }>(); // a message that changes is another object
+// all: the messages of the window, to leave away what the sender puts before each of them.
+export function wordsOf(m: Message, all?: readonly Message[]): string {
+  const summary = m.summary?.replace(/\s+/g, ' ').trim();
+  if (summary) return summary;
+  const of = all ? ownWordsOf(m, all) : m.text;
+  let said = sentences.get(m);
+  if (said?.of !== of) sentences.set(m, (said = { of, line: resultLine(of) }));
+  return said.line;
 }
-const saidOf = (m: Message): Said => ({ messageId: m.id, from: m.from, to: m.to, text: wordsOf(m), at: m.at });
+const saidOf = (m: Message, all: readonly Message[]): Said => ({ messageId: m.id, from: m.from, to: m.to, text: wordsOf(m, all), at: m.at });
 
 // project: of one of the two at least. null: of all.
 export function talks(s: MapState, project: Id | null, now: number): Talk[] {
@@ -228,12 +233,12 @@ export function talks(s: MapState, project: Id | null, now: number): Talk[] {
     if (c.firstAt && c.lastAt) saw(p.talk, c.firstAt, c.lastAt);
   }
   const age = (at: IsoTime) => Math.max(0, now - Date.parse(at));
-  for (const m of asks) if (!answered.has(m.id)) pairOf(m.from, m.to)!.talk.owed.push({ ...saidOf(m), by: m.to, ageMs: age(m.at) });
+  for (const m of asks) if (!answered.has(m.id)) pairOf(m.from, m.to)!.talk.owed.push({ ...saidOf(m, s.messages), by: m.to, ageMs: age(m.at) });
   const out: Talk[] = [];
   for (const to of pairs.values())
     for (const { talk, last } of to.values()) {
       if (!talk.lastAt) continue;
-      talk.last = last && saidOf(last);
+      talk.last = last && saidOf(last, s.messages);
       talk.ageMs = age(talk.lastAt);
       if (talk.owed.length > 1) talk.owed.sort((x, y) => inOrder(x.at, y.at));
       out.push(talk);
@@ -446,7 +451,7 @@ export function events(before: MapState | null, after: MapState, now = Date.now(
     for (const m of after.messages) {
       if (m.at < since || old.has(m.id) || m.byApp || !known.has(m.to) || !(between(m) ? known.has(m.from) : m.from === 'user' && m.kind === 'user')) continue;
       const is = m.kind === 'answer' ? 'gave' : 'said';
-      out.push({ key: `${is}:${m.id}`, is, at: m.at, who: m.from as Id | 'user', chat: m.from === 'user' ? m.to : m.from, agent: false, other: m.to, text: wordsOf(m) });
+      out.push({ key: `${is}:${m.id}`, is, at: m.at, who: m.from as Id | 'user', chat: m.from === 'user' ? m.to : m.from, agent: false, other: m.to, text: wordsOf(m, after.messages) });
     }
   }
   // Nothing can be said of what has not come yet: those first, a chat before its agents.

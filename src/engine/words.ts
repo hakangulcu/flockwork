@@ -6,7 +6,7 @@ import { appError } from '../shared/clean.js';
 import type { Chat, ChatPlan, ChatWords, Id, TranscriptEvent } from '../shared/protocol.js';
 import { hasTags, ownWords } from '../shared/own-words.js';
 import { cutByQuit } from '../shared/cuts.js';
-import { heard, skipped } from '../shared/says.js';
+import { heard, rested, skipped } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
 import { onlyBegins, plainName, wordsOf } from './letters.js';
 import { PLAN_TOOLS, planAfter } from './plan.js';
@@ -30,6 +30,8 @@ export interface WordsDeps {
 }
 
 const runsOutside = (c: Chat): boolean => !!c.found || c.openElsewhere;
+// Of this line or the one before it: an order in the app can follow a turn whose end nobody saw.
+const ranOutside = (c: Chat, seq: number): boolean => runsOutside(c) || !!c.outside?.some(([from, to]) => seq >= from && seq - 1 <= (to ?? Infinity));
 
 export class Words {
   private readonly behind = new Set<Id>(); // their lines are read from the store at the next chance
@@ -108,7 +110,10 @@ export class Words {
     const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined, runsOutside(chat));
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
-    if (this.planned(chat, planAfter(chat.plan, item, at))) this.changed.add(chatId);
+    const plan = planAfter(chat.plan, item, at, ranOutside(chat, seq));
+    // An agent that works now may be called again later, and then nobody knows any more that it worked in this pause.
+    if (plan?.pauses && plan !== chat.plan && !rested(plan.pauses.at(-1)!, chat.agents)) plan.pauses = plan.pauses.slice(0, -1);
+    if (this.planned(chat, plan)) this.changed.add(chatId);
     if (item.type === 'user_text') this.nameOf(chat);
     this.soon();
   }
@@ -156,7 +161,7 @@ export class Words {
     try {
       const from = this.unplanned.has(chat.id) ? 0 : (chat.words?.seq ?? 0);
       const known = from ? chat.plan : undefined;
-      this.planned(chat, this.deps.store.planLines(chat.id, from, PLAN_TOOLS, known?.callId).reduce((plan, e) => planAfter(plan, e.item, e.at), known));
+      this.planned(chat, this.deps.store.planLines(chat.id, from, PLAN_TOOLS, known?.callId).reduce((plan, e) => planAfter(plan, e.item, e.at, ranOutside(chat, e.seq)), known));
       for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) {
         if (seq !== (chat.words?.seq ?? 0) + 1) skipped((chat.words ??= { seq }));
         chat.words = heard(chat.words, item, at, seq, chat.found === 'command', undefined, runsOutside(chat));

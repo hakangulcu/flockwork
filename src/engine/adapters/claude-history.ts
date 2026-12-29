@@ -635,7 +635,7 @@ export function* parsingClaude(
           } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
             hadContent = true;
             turn.said();
-            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX), ...(msg.stop_reason === 'tool_use' || calls.length ? { goesOn: true as const } : {}) } });
+            if (emit) entries.push({ at, key, item: { type: 'assistant_text', text: capText(block.text, TEXT_MAX), ...(!msg.stop_reason || msg.stop_reason === 'tool_use' || calls.length ? { goesOn: true as const } : {}) } });
           } else if (block?.type === 'tool_use' && block.id && block.name) {
             hadToolUse = true;
             turn.said();

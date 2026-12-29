@@ -28,6 +28,13 @@ export function screenKeys(el: HTMLElement): () => void {
 
 export const canHave = (el: HTMLElement) => el.isConnected && !el.closest('[inert]') && el.checkVisibility({ visibilityProperty: true });
 
+// A key led him from a text field to another chat, which takes the keys only when he writes nowhere: what he types next is meant for that
+// one, and Return would send it where he was. Called after the other one was opened, so that the way back leads to the field.
+export function leavesField(): void {
+  const at = document.activeElement;
+  if (at instanceof HTMLElement && at.matches('input, textarea, select, [contenteditable]')) at.blur();
+}
+
 export const onNothing = (): boolean => !document.activeElement || document.activeElement === document.body;
 
 // Gives the keys back to what had them. The one place that decides it: never into a terminal whose chat waits for him, since it may show

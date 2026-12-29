@@ -187,13 +187,17 @@ import { OutsideReading, forCli, inFront, inHeader, known, mayGiveWork, ofComman
 import { onlyAnswers } from '../shared/ranks.js';
 import { fileIn } from '../shared/request.js';
 import { leadOf } from '../shared/lead.js';
+import { Beginnings } from '../shared/about.js';
+import { NEWEST_MESSAGES } from '../shared/messages.js';
+import { resultLine } from '../shared/result.js';
+import { nameInShell, nameOfRun } from './run-name.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { aboutRequest, EVENTS_READ } from './request-about.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
+import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel, withAbout } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
@@ -887,7 +891,7 @@ export class Engine {
     this.called = new CalledChats(
       {
         started: this.started,
-        show: (by, account, sessionId, listed, doubt) => this.showCalled(by, account, sessionId, listed, doubt),
+        show: (by, account, sessionId, listed, doubt, command) => this.showCalled(by, account, sessionId, listed, doubt, command),
         found: () => [...this.chats.values(), ...this.leftChats()].filter((c) => c.found),
         now: () => this.now(),
         closing: () => this.closing,
@@ -9323,8 +9327,8 @@ export class Engine {
   /* ---------- chats that are open outside the app, shown by themselves (finder.ts) ---------- */
 
   // Whatever the rules allow: it is only a view. place: the chat that started it, or the folder of its project. closedAt: it
-  // is not open now, and was last used then.
-  private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat, closedAt: IsoTime | null = null): Promise<Chat | null> {
+  // is not open now, and was last used then. command: what started it, where the app saw no process.
+  private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat, closedAt: IsoTime | null = null, command?: string): Promise<Chat | null> {
     const account = this.accounts.get(listed.accountId)!;
     const [by, folder] = typeof place === 'string' ? [null, place] : [place, ''];
     const e = await this.placed(listed);
@@ -9343,7 +9347,8 @@ export class Engine {
     const project = this.projects.get((caller ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? (gone ? { id: foundId(folder) } : this.foundProject(folder, branch));
     const inTask = caller ? caller.taskId : e.matchingTaskId;
     const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
-    const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
+    const run = by && !before && account.provider === 'gemini' ? { by, prompt: transcript?.userPrompts[0] ?? '' } : undefined;
+    const name = this.freeName(project.id, before?.name ?? ((run && plainName((command ? nameInShell(command) : nameOfRun(this.started.commandsAbove(s.pid))) ?? '')) || (e.name ?? e.title)), before, run);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
     // One that a chat called belongs to its task as long as that chat does.
@@ -9446,14 +9451,14 @@ export class Engine {
   }
 
   // One that a command of an outside chat names, whose process the app did not see.
-  private async showCalled(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false> {
+  private async showCalled(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean, command?: string): Promise<Chat | null | false> {
     if (!this.showOpenChats) return false;
     // What it runs may use its sign-in, not that of the folder.
     const runsOn = account.provider === 'claude' && usedAccount(by) !== by.accountId ? null : undefined;
     const s = { pid: 0, sessionId, accountId: account.id, cwd: listed?.cwd ?? by.cwd, name: null, where: 'other_app', runsOn, headless: true } as const;
     // The list leaves out what Claude ran in a temporary folder. What agy's leaves out is a subagent.
     const e = listed ?? (account.provider === 'claude' ? await this.adapters.claude?.describeSession?.(account, s) : null);
-    const chat = e ? await this.showFound(s, e, by) : null;
+    const chat = e ? await this.showFound(s, e, by, null, command) : null;
     if (chat && doubt) this.transcript(chat.id, { type: 'note', text: probably(by.name) });
     return chat;
   }
@@ -9486,10 +9491,12 @@ export class Engine {
     const listed = account && (await this.adapters[account.provider]?.describeSession?.(account, s));
     if (!listed || listed.untitled || !chat.found || !this.chats.has(chat.id)) return;
     if (listed.byWords) this.titleLook.set(chat.id, this.now() + TITLE_LOOK_MS);
-    const name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
+    const by = account.provider === 'gemini' && this.chats.get(chat.parentId ?? '');
+    const called = by && plainName(nameOfRun(this.started.commandsAbove(s.pid)) ?? '');
+    const name = this.freeName(chat.projectId, called || defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat, by ? { by, prompt: this.store.firstOrder(chat.id) ?? listed.title } : undefined);
     this.store.putSetting(key, listed.byWords && chat.name === given ? name : '');
     if (listed.titled && (chat.name === given || chat.name === name)) this.store.putSetting(TITLED + chat.id, name);
-    if (chat.name !== given || name === given) return;
+    if (chat.name !== given || (name === given && !called)) return;
     chat.name = name;
     chat.card = defaultImportedCard(listed, null);
     this.saveChat(chat);
@@ -9640,8 +9647,14 @@ export class Engine {
   }
 
   // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
-  private freeName(projectId: Id, wanted: string, self?: Chat): string {
+  // run: a chat that a command of another one started. Before a number, its question tells it apart.
+  private freeName(projectId: Id, wanted: string, self?: Chat, run?: { by: Chat; prompt: string }): string {
     const taken = (n: string) => [...this.chats.values()].some((c) => c !== self && c.projectId === projectId && nameKey(c.name) === nameKey(n));
+    if (run?.prompt && taken(wanted)) {
+      const asked = this.store.recentMessagesOf(run.by.id, NEWEST_MESSAGES).flatMap((m) => (m.from === run.by.id && m.kind !== 'answer' ? [m.text] : []));
+      const about = withAbout(wanted, resultLine(new Beginnings([...asked, run.prompt]).ownWords(run.prompt)));
+      if (about && !taken(about)) return about;
+    }
     let name = wanted;
     for (let n = 2; taken(name); n++) name = `${wanted} (${n})`;
     return name;

@@ -455,7 +455,7 @@ async function play() {
   wrong.push(...allIsRight(played, app, await app.page('far()')));
   await look('home');
   const home = await app.page('home()');
-  if (!home?.includes('Nobody is at work')) wrong.push({ what: `on Home: it says "${home}" while nobody is at work`, chat: 'Home', message: null, at: Date.now() });
+  if (!home || home.length) wrong.push({ what: `on Home: ${home ? `"${home.join('", "')}" stand as at work` : 'the page did not come'} while nobody is at work`, chat: 'Home', message: null, at: Date.now() });
   await look(0);
   await app.order('picture', { file: at('map.png') });
 

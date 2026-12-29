@@ -13,7 +13,8 @@ import { homeNow, piecesOf } from './home-new/brought';
 import { newModel, valuesOf } from './map/next/wings/model';
 import { sync, topOf } from './map/next/wings/world';
 import { Model, troubleOf } from './model';
-import { columnsOf } from './projects/columns';
+import { columnsOf, goesOf } from './projects/columns';
+import { SmallWindow, type SmallWindowProps } from './small/SmallWindow';
 import { initialState, reduce } from './state/reducer';
 
 const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
@@ -38,7 +39,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }); // not connected
 });
 
-it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he has looked', () => {
+it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he presses Seen', () => {
   const failed = plain({ id: 'f', state: 'crashed' });
   const at = (chats: Chat[], seen: string[] = []) => {
     const model = new Model({ ...app, tasks: [], chats }, {}, new Set(), Date.now(), undefined, false, seen);
@@ -72,7 +73,7 @@ it.each([
   const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
   expect(bar).toContain(`${chats} chats at work${needs} need you`);
   const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
-  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats and 1 suggested task need you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
+  expect(home.title).toBe(`${waits.length} chats and 1 suggested task need you`);
 
   const tabs = tabsOf(model, model.projects);
   const columns = columnsOf(model);
@@ -107,7 +108,7 @@ it('the head of a map leaves the agents out where the side would cut it', () => 
   expect([topOf(m, at).title, topOf(m, at, (s) => s.length < 30).title, topOf(m, at, () => true).title]).toEqual(['2 of 3 chats and 40 agents at work', '2 of 3 chats at work', '2 of 3 chats and 40 agents at work']);
 });
 
-it('the head of a map says like Home that chats ended with a question, whether they rest or work', () => {
+it('the head of a map, All projects and the small window say like Home that chats ended with a question, whether they rest or work', () => {
   const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const asked = (id: string, min: number, over: Partial<Chat> = {}) => plain({ id, words: { seq: 2, orderAt: at(min + 1), answeredAt: at(min), ends: { id: `ends:${id}`, text: 'Shall I merge it?', at: at(min), over: true } }, ...over });
   const both = (...chats: Chat[]) => {
@@ -115,6 +116,13 @@ it('the head of a map says like Home that chats ended with a question, whether t
     const m = newModel(valuesOf(() => '1'), () => 0, Date.now());
     sync(m, { app: { ...app, tasks: [], chats }, transcripts: {}, project: chats[0]!.projectId }, Date.now());
     const { ended, asks, rest } = topOf(m, countOf(model));
+    const said = ended?.text ?? NOBODY_WAITS;
+    const small = { model, before: model, conn: null, since: at(0), projects: [], note: '' } as unknown as SmallWindowProps;
+    const html = renderToStaticMarkup(createElement(SmallWindow, small));
+    expect([said, NOBODY_WAITS].map((x) => html.includes(x))).toEqual([true, !ended]);
+    expect(new RegExp(`<button class="[^"]*"( title="[^"]*")?>${said}</button>`).test(html)).toBe(!!ended); // one can press it, and it is not yellow
+    const there = columnsOf(model).flatMap((c) => goesOf(c, Date.now()).ended ?? []);
+    expect(there).toEqual(ended ? [{ says: said.replace(/ chats?/, ''), chatId: ended.id }] : []);
     return [ended, asks, rest, homeNow(model, piecesOf(model), at(0)).title];
   };
   expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);

@@ -971,18 +971,19 @@ export interface ChatWords {
   // verdict: its whole answer was "No." or "Done.". word: it was one other word.
   said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
   // The question that its last message to the user ended with, whole: endedAsking in says.ts says whether it still stands. It
-  // goes when the user writes to the chat, with close_need and this id, or for a newer one. over: that turn has ended, so
+  // goes when the user writes to the chat or answers it another question, with close_need and this id, or for a newer one. over: that turn has ended, so
   // nothing that the chat does later takes it away. before: the open one from before it, until that is known.
   ends?: { id: Id; text: string; at: IsoTime; over?: true; before?: { id: Id; text: string; at: IsoTime; over?: true } };
   shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  hisAt?: IsoTime; // when he last wrote to it after its opening prompt, which can be of the chat that started it (Chat.startedBy)
   canceledAt?: IsoTime; // when he last cancelled a turn of it in its terminal: canceledThere in says.ts says whether it still rests so
   // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
   asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
   // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
-  // a call of one. An empty id: lines were left out, so there may be more.
-  calls?: { id: Id; text?: string }[];
+  // a call of one. An empty id: lines were left out, so there may be more. asks: it asks the user, and its result is his answer.
+  calls?: { id: Id; text?: string; asks?: true }[];
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
   cutAt?: IsoTime; // the quit of the app cut its last turn, as the next start wrote down then; it got no order and ended no turn since
 }
@@ -993,6 +994,9 @@ export interface ChatPlan {
   steps: PlanStep[]; // in their order
   at: IsoTime; // when the chat last touched it: show its age when it matters
   callId: string; // the call that did
+  // Since then. planNow reads them, with the times of the agents: the plan is not of the present work once all of them rested.
+  ended?: IsoTime; // its last turn is over since this time
+  pauses?: [IsoTime, IsoTime][]; // from the end of a turn to the order that began the next one
 }
 
 export interface PlanStep {

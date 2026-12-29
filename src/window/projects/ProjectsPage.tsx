@@ -8,15 +8,17 @@ import { Icon } from '../components/icons';
 import { RequestButton } from '../components/AllowButton';
 import { Menu } from '../components/parts';
 import { useCut } from '../components/useCut';
-import { lasted } from '../calm/parts';
+import { Sign, lasted } from '../calm/parts';
 import { WorkRow } from '../calm/work';
 import { EDGE, widthsOf } from '../calm/widths';
 import type { Merges } from '../home';
 import type { Piece } from '../home-new/brought';
+import { howFar, joined, opensAt } from '../home-new/rows';
 import { overOf, type OverActs, type Press } from '../map/next/over/state';
 import { clock, fileOf, inputText, STILL_READING, wantsTo, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
+import { sawFailed } from '../state/seen';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
 import { WaysTo } from '../switches/ways';
@@ -224,7 +226,6 @@ export function ProjectsPage(props: ProjectsPageProps) {
 }
 
 const thingOf = ({ w }: Lane): Thing => (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id });
-const pieceThing = (p: Piece): Thing => p.pair ?? { kind: 'chat', id: p.chatId };
 const lit = (opened: Thing | null, t: Thing) => sameThing(opened, t);
 
 function Acts({ c, folded, act }: { c: Column; folded?: boolean; act: Doing }) {
@@ -259,7 +260,7 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
   const { now: ended, head, yesterday, before } = useMemo(() => daysOf(c.rests, now), [c.rests, now]);
   const model = acts.model;
   const bars = useMemo(() => (day && axis ? barsOf(day, workersOf(c), axis, (id) => model.named(id)?.name) : []), [c, day, axis]); // eslint-disable-line react-hooks/exhaustive-deps
-  const things = new Map<string, Thing>([...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, pieceThing(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
+  const things = new Map<string, Thing>([...c.rests.map((r) => [r.key, r.thing] as const), ...[...c.works, ...c.limit, ...c.silent].map((p) => [p.key, opensAt(p)] as const), ...c.lanes.toReversed().map((l) => [l.p.key, thingOf(l)] as const)]);
   const row = (r: Row) => <Ended key={r.key} r={r} now={now} over={over === r.key} opened={opened} act={act} />;
   const list = (name: string, all: readonly Piece[]) =>
     all.length > 0 && (
@@ -335,11 +336,18 @@ const Area = memo(function Area({ c, now, opened, axis, day, held, offline, acts
 function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ways = useContext(WaysTo);
   if (offline) return <p className="pj-goes">Not known</p>;
-  const { parts, done, ready } = goesOf(c, now);
+  const { parts, ended, done, ready } = goesOf(c, now);
   const see = () => (ways && switchesOn(ways.model, c.id) ? ways.open(c.id) : act.open(ready!.rows[0]!.link!.thing));
   return (
     <p className="pj-goes">
       {parts.map((p) => (p.is === 'quiet' ? <span key={p.says}>{p.says}</span> : <b key={p.says} data-is={p.is}>{p.says}</b>))}
+      {ended && (
+        <span>
+          <button type="button" className="c-link" onClick={() => act.open({ kind: 'chat', id: ended.chatId })}>
+            {ended.says}
+          </button>
+        </span>
+      )}
       {done && (
         <span>
           {done}
@@ -354,13 +362,25 @@ function HowItGoes({ c, now, offline, act }: { c: Column; now: number; offline: 
           )}
         </span>
       )}
-      {!parts.length && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
+      {!parts.length && !ended && !done && <span>{c.rests[0] ? `Quiet since ${dayOf(c.rests[0].at, now, clock).replace('Yesterday', 'yesterday')}` : c.found ? 'Found on this Mac' : 'Quiet'}</span>}
     </p>
   );
 }
 
 function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: boolean; opened: Thing | null; act: Doing }) {
   const works = p.is === 'works';
+  const { agents: failed } = p.far;
+  const agents = failed && (
+    <button type="button" className="c-link" data-is="failed" onClick={() => act.open(failed.thing)}>
+      {failed.says}
+    </button>
+  );
+  const { way } = p;
+  const move = way && (
+    <RequestButton requestKey={`${way.chatId}:move:${way.to.id}`} className="c-link" onPress={() => act.acts().onMove(way.chatId, way.to.id)}>
+      Move to {way.to.name}
+    </RequestButton>
+  );
   return (
     <WorkRow
       item={p.key}
@@ -369,10 +389,11 @@ function Goes({ p, now, over, opened, act }: { p: Piece; now: number; over: bool
       name={p.name}
       state={p.saysAt && dayOf(p.saysAt, now, clock)}
       at={p.saysAt}
-      text={p.says}
-      far={[p.account, p.agents].filter(Boolean).join(' · ')}
-      lit={over || lit(opened, pieceThing(p))}
-      onOpen={() => act.open(pieceThing(p))}
+      text={[p.by, p.says].filter(Boolean).join(': ')}
+      title={p.says}
+      far={joined([p.far.at && <span className="cw-by">{p.far.vendor && <Sign vendor={p.far.vendor} size={11} />}{p.far.at}</span>, ...howFar(p), agents, move].filter(Boolean))}
+      lit={over || lit(opened, opensAt(p)) || (opened?.kind === 'chat' && p.chats.includes(opened.id))}
+      onOpen={() => act.open(opensAt(p))}
     />
   );
 }
@@ -431,6 +452,10 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
   const { p, w } = l;
   const open = () => act.open(thingOf(l));
   const failed = w.is === 'failed';
+  const seen = (id: Id) => {
+    const c = acts.model.chat(id);
+    if (c) sawFailed(c);
+  };
   const age = w.at ? now - Date.parse(w.at) : 0;
   const cut = w.card?.kind === 'cut';
   const word = failed ? 'Failed' : cut ? 'Cut off' : '';
@@ -473,6 +498,9 @@ function LaneRow({ l, now, lit, acts, act }: { l: Lane; now: number; lit: boolea
               Open the chat
             </button>
           )}
+          <RequestButton className="c-link" requestKey={`${card.id}:seen`} title="It stands with what ended then, and counts nowhere any more" onPress={() => seen(card.id)}>
+            Seen
+          </RequestButton>
         </span>
       </WorkRow>
     );
@@ -531,7 +559,7 @@ function Quiet({ all, hidden, opened, held, now, offline, act, onNew }: { all: r
         {all.map((c) => {
           const last = c.rests[0];
           const [goes] = offline ? [] : goesOf(c, now).parts;
-          const first = c.lanes[0] ? thingOf(c.lanes[0]) : [...c.works, ...c.limit, ...c.silent].map(pieceThing)[0];
+          const first = c.lanes[0] ? thingOf(c.lanes[0]) : [...c.works, ...c.limit, ...c.silent].map(opensAt)[0];
           const thing = goes ? first : last?.thing;
           return (
             <li key={c.id} data-col={c.id} data-is={held === c.id ? 'held' : undefined} data-new={(!offline && last?.isNew) || !!goes || undefined} data-lit={(thing && lit(opened, thing)) || undefined} onContextMenu={menuAt(c.id, act)}>

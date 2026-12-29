@@ -638,11 +638,37 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (is === 'limit') return [says[0]!.toLowerCase() + says.slice(1), C.ink1];
     return c.t.n.work ? [`${c.t.n.work} at work`, vendor(c)] : ['', ''];
   };
+  // How it stands, with the signs of the tabs and the list of chats: a triangle asks him, an octagon with a cross failed, a dot is at work.
+  // As large on the screen however far away he is, at the upper right corner of its card.
+  const [SIGN, INTO] = [5, 11]; // px of the screen: half of it, and how far inside the card its middle stands
+  const hasSign = (c: Chat): boolean => ['asks', 'failed', 'works'].includes(c.t.st.k);
+  function standing(c: Chat, alpha: number): void {
+    if (!hasSign(c)) return;
+    const { k: is } = c.t.st;
+    const high = c.h! * k;
+    const r = clamp(high / 2 - 1.5, 3, SIGN);
+    const [x, y] = [X(c.x + H) - INTO, Y(c.y) - high / 2 + Math.min(INTO, high / 2)];
+    if (is === 'works') return dot((x - m.tx) / k, (y - m.ty) / k, r * 0.8, C.ink, alpha);
+    const to = (all: readonly (readonly [number, number])[]) => all.forEach(([dx, dy], i) => (i ? g.lineTo(x + dx * r, y + dy * r) : g.moveTo(x + dx * r, y + dy * r)));
+    g.globalAlpha = alpha;
+    g.fillStyle = is === 'asks' ? C.waits : C.failed;
+    g.beginPath();
+    to(is === 'asks' ? [[0, -0.9], [1, 0.85], [-1, 0.85]] : [[-0.4, -1], [0.4, -1], [1, -0.4], [1, 0.4], [0.4, 1], [-0.4, 1], [-1, 0.4], [-1, -0.4]]);
+    g.closePath();
+    g.fill();
+    if (is === 'asks') return;
+    g.strokeStyle = C.card;
+    g.lineWidth = r * 0.3;
+    g.beginPath();
+    for (const d of [1, -1]) to([[-0.4, -0.4 * d], [0.4, 0.4 * d]]);
+    g.stroke();
+  }
+  const farRoom = (c: Chat): number => (2 * H - 24) * k - (hasSign(c) ? INTO + 6 : 0); // px of the screen for a name
   const farName = (c: Chat, p: number, n: boolean) => {
     const [f, f2, h] = [p / k, 12.5 / k, c.h!];
     const top = n ? f2 * 1.35 : 0;
     // In px of the screen, because the letters are as large as they are whatever the map is.
-    const room = Math.floor((2 * H - 24) * k);
+    const room = Math.floor(farRoom(c));
     const name = c.builds || (c.twin ? c.name : c.name.split(': ')[0]!);
     const most = Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22)));
     let lines = name.split(' ').every((w) => widthAt(m, w, p, 600) <= room) ? wrapAt(m, name, p, 600, room, most) : [];
@@ -655,8 +681,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const high = lines.length * f * 1.22 + top;
     return { f, f2, lines, high, fits: whole && high <= h - (lines.length > 2 ? 3 : 6) / k };
   };
+  const NAMED = 44; // px: with less room than this only the beginning of a word would stand there
   let farSize = 0; // one size for all of them, so that no name is louder than another
   function far(c: Chat, alpha: number): void {
+    standing(c, alpha);
+    if (farRoom(c) < NAMED) return;
     farSize ||= [16, 14.5, 13].find((p) => m.chats.every((q) => q.h === undefined || farName(q, p, !!farWord(q)[0]).fits)) ?? 12;
     const [word, colour] = farWord(c);
     const n = !!word && farName(c, farSize, true).high <= c.h!;

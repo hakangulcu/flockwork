@@ -122,7 +122,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number, at: number | nu
     where: [model.project(c.projectId)?.name, usedAccount(c) && name, openAt(c)].filter(Boolean).join(', '),
     account: { name, look },
     text: '',
-    waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
+    waits: [others > 0 && `And ${lower(inWords(others))} more.`, held > (NEXT ? 1 : 0) && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
     pending: null,
     ask: null,
     trust: null,

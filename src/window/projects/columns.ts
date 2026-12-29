@@ -3,11 +3,10 @@
 // draws it.
 import type { Chat, Id, IsoTime, Task } from '../../shared/protocol';
 import { lineOf, nameOf, onlyReady, taskSays } from '../../shared/says';
-import { openOf } from '../calm/task/unheardLines';
 import type { WorkIs } from '../calm/work';
 import { countOf, needsHim } from '../counts';
 import type { Merges } from '../home';
-import { piecesOf, type Piece, type Waiting } from '../home-new/brought';
+import { foundIn, piecesOf, type Piece, type Waiting } from '../home-new/brought';
 import type { Model } from '../model';
 import type { Thing } from '../side/thing';
 import { newLooks } from '../told';
@@ -43,6 +42,7 @@ export interface Column {
   chats: number; // at work
   agents: number;
   order: { text: string; at: IsoTime; chatId: Id } | null; // his last one there
+  ended: Id[]; // the chats that ended with a question to him, as Home and the map count them: the newest first
   lanes: Lane[]; // who asks, then what failed
   works: Piece[]; // the last sign first, as the two below
   limit: Piece[];
@@ -67,7 +67,7 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
       ...model.tasks.filter((t) => t.projectId === project.id && t.status === 'done').map((t) => doneOf(model, t)),
       ...(closed.get(project.id) ?? []).filter((c) => !there.has(c.id) && !model.task(c.taskId)).map((c) => closedOf(model, c)),
     ].sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
-    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests };
+    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests };
   });
 }
 
@@ -86,7 +86,7 @@ const heardOf = (n: number): string => (n ? `${n} ${n === 1 ? 'thing' : 'things'
 
 // The verdict of a task that rests: only what the app knows, and as at the foot of the task.
 function verdictOf(t: Task | undefined, ready: Piece['ready']): Row['link'] {
-  const says = [ready && `Ready to ${ready.push ? 'push' : 'merge'}`, heardOf(t?.status === 'open' && !t.merged ? openOf(t.unheard).length : 0)].filter(Boolean).join(', ');
+  const says = [ready && `Ready to ${ready.push ? 'push' : 'merge'}`, heardOf(foundIn(t))].filter(Boolean).join(', ');
   return t && says ? { says, thing: { kind: 'task', id: t.id } } : null;
 }
 
@@ -149,6 +149,7 @@ export interface HowItGoes {
   parts: Goes[];
   done: string; // "6 finished today: 2 merged"
   ready: { says: string; rows: Row[] } | null; // "2 ready to merge", behind it
+  ended: { says: string; chatId: Id } | null; // "1 ended with a question", and the newest of them
 }
 // Pieces of work, not chats: each stands below it once.
 export function goesOf(c: Column, now: number): HowItGoes {
@@ -160,7 +161,9 @@ export function goesOf(c: Column, now: number): HowItGoes {
   const today = days.head === 'today' ? days.now.filter((r) => r.finished) : [];
   const merged = today.filter((r) => r.merged).length;
   const rows = today.filter((r) => r.ready);
+  const ended = new Set(c.ended.map((id) => [...c.lanes.map((l) => l.p), ...c.works, ...c.limit, ...c.silent, ...c.rests].find((x) => x.chats.includes(id))?.key ?? id)).size;
   return {
+    ended: ended ? { says: `${ended} ended with a question`, chatId: c.ended[0]! } : null,
     parts: [...part('asks', asks.size, asks.size === 1 ? 'asks you' : 'ask you'), ...part('failed', failed, 'failed'), ...part('works', c.works.length, 'at work'), ...part('quiet', c.limit.length, 'used up'), ...part('quiet', c.silent.length, 'silent')],
     done: today.length ? `${today.length} finished today${merged ? `: ${merged} merged` : ''}` : '',
     ready: rows.length ? { says: `${rows.length} ready to ${rows.every((r) => r.ready === 'push') ? 'push' : 'merge'}`, rows } : null,
