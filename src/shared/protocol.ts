@@ -1266,8 +1266,8 @@ export type TranscriptItem =
   // messageId: the message it brought. Missing: it brought none, or it was typed on a screen, outside, or before 35.
   // within: typed in the terminal of a followed chat while it worked: the turn goes on, and none begins with it.
   | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id; within?: true }
-  // goesOn: the CLI's session file says that the turn does not end with it. Only for what ran outside.
-  | { type: 'assistant_text'; text: string; goesOn?: true }
+  // goesOn: the CLI's session file says that the turn does not end with it. unsure: it does not say whether it does. Only for what ran outside.
+  | { type: 'assistant_text'; text: string; goesOn?: true; unsure?: true }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
   // images: images the tool returned; diffs: the files an edit tool changed
