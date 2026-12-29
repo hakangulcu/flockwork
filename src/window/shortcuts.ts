@@ -1,5 +1,5 @@
-// Global keyboard shortcuts for the window. Never takes keys from text fields,
-// real CLI screens (xterm), or open dialogs.
+// Global keyboard shortcuts for the window. None of them takes a key from a CLI's own screen or an open dialog. In a text field of the
+// app only those work that lead to another place (LEADS): the others mean something else there.
 
 export type Shortcut =
   | { kind: 'tab'; index: number } // Cmd+1..9 (0-based): home, the map, then the projects
@@ -24,12 +24,12 @@ export interface KeyLike {
   target: EventTarget | null;
 }
 
-const BLOCKED_TARGET = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .screen, .xterm, dialog';
+const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const NOT_OURS = '.screen, .xterm, dialog';
+const LEADS: readonly Shortcut['kind'][] = ['tab', 'palette', 'needs', 'new_chat', 'settings'];
 
-export function isTypingTarget(target: EventTarget | null): boolean {
-  if (!target || typeof (target as Element).closest !== 'function') return false;
-  return !!(target as Element).closest(BLOCKED_TARGET);
-}
+const isIn = (target: EventTarget | null, what: string): boolean => typeof (target as Element | null)?.closest === 'function' && !!(target as Element).closest(what);
+export const isTypingTarget = (target: EventTarget | null): boolean => isIn(target, `${FIELD}, ${NOT_OURS}`);
 
 // ⌘B: the small window and the whole one, in turn. From everywhere: a text field, a CLI's own screen (⌘ keys do not go to a CLI) and
 // an open dialog too, since he comes back right after an answer.
@@ -46,7 +46,12 @@ export function heldAgain(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'target'>): 
 }
 
 export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null {
-  if (dialogOpen || e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return null;
+  if (dialogOpen || e.defaultPrevented || e.isComposing || isIn(e.target, NOT_OURS)) return null;
+  const hit = shortcutOf(e);
+  return hit && (LEADS.includes(hit.kind) || !isIn(e.target, FIELD)) ? hit : null;
+}
+
+function shortcutOf(e: KeyLike): Shortcut | null {
   if (!e.metaKey || e.ctrlKey) return null;
 
   // Cmd+Option+[ / Cmd+Option+] fold or unfold all open tasks in the project.

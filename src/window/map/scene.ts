@@ -217,7 +217,7 @@ export function talksOf(model: Model, project: Id, chosen: Id | null = null): Ta
     if (!waits) count[own ? 'own' : 'lately']++;
     const other = a.projectId !== b.projectId ? ` in ${model.project(b.projectId)?.name ?? 'another project'}` : '';
     const who = (a.taskId !== b.taskId && model.task(b.taskId)?.name) || b.name;
-    const ask = preview(gist(m));
+    const ask = preview(gist(m, model.app.messages));
     out.set(key, { key, from: a.id, to: b.id, message: m, text: `${a.name} ${verb} ${who}${other}: ${ask}`, ask, answer: e.ask && e.answer ? preview(gist(e.answer)) : '' });
   }
   return [...out.values()];

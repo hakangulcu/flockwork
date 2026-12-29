@@ -12,7 +12,7 @@ import type { TrustAsk } from '../trust';
 import { AccountLines, AccountLook, AccountNotes, AccountSignInRow, AccountStatus, AddAccountDialog, LocalModel, RemoveAccountDialog, SignOutDialog, useAccountDraft, type Add } from './accounts';
 import type { Run } from './chat';
 import { Choose, Switch } from './choose';
-import { Line, Seldom } from './line';
+import { AskedFor, Line, Seldom } from './line';
 import { LookLines } from './LookLines';
 import { NoAccounts } from './NoAccounts';
 import { OpenWithLines } from './OpenWithLines';
@@ -31,6 +31,7 @@ export type Section = 'accounts' | 'limits' | 'permissions' | 'chats' | 'project
 export interface SettingsAt {
   place: string;
   section?: Section;
+  line?: string; // the one line that was asked for: its data-setting, or the card that is all about it
 }
 export type Guard = RefObject<((proceed: () => void, what: string) => boolean) | null>;
 
@@ -80,20 +81,22 @@ export function Settings(props: SettingsProps) {
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   const id = place.slice(2);
   return (
-    <div className="set-box" ref={box}>
-      {place === 'share' ? (
-        <Page {...props} place={place} cards={[{ id: 'share', name: 'Set up accounts', body: <SetupGuide model={model} run={props.run} onClose={() => props.onBack()} />, bare: true }]} />
-      ) : place.startsWith('a:') ? (
-        <AccountPlace key={place} {...props} id={id} />
-      ) : place.startsWith('p:') ? (
-        <ProjectPlace key={place} {...props} id={id} />
-      ) : place.startsWith('t:') ? (
-        <TaskPlace key={place} {...props} id={id} />
-      ) : (
-        <Main key="main" {...props} />
-      )}
-      {props.children}
-    </div>
+    <AskedFor value={at.line ?? null}>
+      <div className="set-box" ref={box}>
+        {place === 'share' ? (
+          <Page {...props} place={place} cards={[{ id: 'share', name: 'Set up accounts', body: <SetupGuide model={model} run={props.run} onClose={() => props.onBack()} />, bare: true }]} />
+        ) : place.startsWith('a:') ? (
+          <AccountPlace key={place} {...props} id={id} />
+        ) : place.startsWith('p:') ? (
+          <ProjectPlace key={place} {...props} id={id} />
+        ) : place.startsWith('t:') ? (
+          <TaskPlace key={place} {...props} id={id} />
+        ) : (
+          <Main key="main" {...props} />
+        )}
+        {props.children}
+      </div>
+    </AskedFor>
   );
 }
 
@@ -175,8 +178,26 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
     if (at.section && at.section !== cards[0]!.id) jump(at.section, 'instant');
     (nav.current?.querySelector<HTMLElement>(`[data-to="${at.section}"]`) ?? nav.current?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The line that was asked for has the keys, so that it is marked, and the next Tab goes to what can be set in it. One that is not
+  // there yet, as the app still asks for what it shows, is waited for in sight of its card.
+  const toLine = (line: string): boolean => {
+    const found = scroll.current?.querySelector<HTMLElement>(`[data-setting="${line}"],[data-card="${line}"]`);
+    if (!found) return false;
+    jump(found.closest<HTMLElement>('[data-card]')!.dataset.card!, 'instant');
+    const el = found.matches('.st') ? found : (found.querySelector<HTMLElement>('.st') ?? found.querySelector<HTMLElement>('h2,h3') ?? found);
+    el.scrollIntoView({ block: 'center' });
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    return true;
+  };
   useEffect(() => {
+    if (at.line && toLine(at.line)) return;
     if (at.section) jump(at.section, 'instant');
+    if (!at.line) return;
+    const waits = new MutationObserver(() => toLine(at.line!) && waits.disconnect());
+    waits.observe(scroll.current!, { childList: true, subtree: true });
+    const enough = setTimeout(() => waits.disconnect(), 2000);
+    return () => (clearTimeout(enough), waits.disconnect());
   }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   const passed = () => {
     const el = scroll.current!;
@@ -379,7 +400,7 @@ function Main(props: SettingsProps) {
       >
         <Switch on={app.loopBrake} onSwitch={(on) => void run({ type: 'set_loop_brake', on }).catch(() => {})} />
       </Line>
-      <Seldom name="permissions" what="Which providers chats may run on" lines={[{ key: 'providers', set: rules.d.allowedProviders !== null, line: <AllowedProviders {...p} /> }]} />
+      <Seldom name="permissions" what="Which providers chats may run on" lines={[{ key: 'providers', setting: 'allowedProviders', set: rules.d.allowedProviders !== null, line: <AllowedProviders {...p} /> }]} />
     </>
   );
   const chats = (
@@ -402,6 +423,7 @@ function Main(props: SettingsProps) {
         what="How the chats run"
         lines={providers.map(([id, name, cli]) => ({
           key: id,
+          setting: 'set_own_screen',
           set: !app.ownScreen[id],
           line: (
             <Line

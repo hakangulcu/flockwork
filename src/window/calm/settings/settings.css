@@ -22,6 +22,7 @@
   /* a setting: its sentence, below it what the choice means, at the right what holds */
   .sets .ui-area>.st,.sets .ui-area>.st-part .st{border-top:1px solid var(--c-line)}
   .sets .ui-area>header+.st{border-top:0}.sets h3+.st{border-top:0!important}
+  .sets .st:focus-visible{outline:2px solid var(--c-ink2);outline-offset:2px;border-radius:var(--c-r-control)}
   .sets .st{padding:11px 0}.sets .st-line{min-height:32px;padding:0}
   .st-hint{max-width:620px;margin:-3px 0 0;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}
   .st-line:has(.ui-input)+.st-hint{margin-top:4px}.sets .st-hint~.ui-input{margin-top:10px}
