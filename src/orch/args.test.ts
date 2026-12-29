@@ -20,8 +20,8 @@ it.each([
 ])('refuses %j and says why', (argv, why) => expect(() => readArgs(argv)).toThrow(why));
 
 it('reads the branches of `flockwork unheard`, and takes nothing else', () => {
-  expect(readBranches([])).toEqual([]);
-  expect(readBranches(['--branch', 'fix-a', '--branch=origin/fix-b'])).toEqual(['fix-a', 'origin/fix-b']);
+  expect(readBranches([])).toEqual({ branches: [], all: false });
+  expect(readBranches(['--branch', 'fix-a', '--all', '--branch=origin/fix-b'])).toEqual({ branches: ['fix-a', 'origin/fix-b'], all: true });
   expect(readBranches(['--help'])).toBeNull();
-  for (const words of [['fix-a'], ['--chat', 'x'], ['--branch=a', '--branch']]) expect(() => readBranches(words)).toThrow(/--branch/);
+  for (const words of [['fix-a'], ['--chat', 'x'], ['--branch=a', '--branch'], ['--all=no']]) expect(() => readBranches(words)).toThrow(/--branch/);
 });

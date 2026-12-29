@@ -83,7 +83,7 @@ const turn = async (work: (ctx: TurnContext) => void | Promise<void>, text = 'Bu
 };
 // As the door does it, for a chat that it found.
 const ask = async (name: string, ...branches: string[]) => {
-  const got = await h.engine.unheardOf(h.chat(name).id, branches, () => false);
+  const got = await h.engine.unheardOf(h.chat(name).id, branches, false, () => false);
   if (got.ok) got.got();
   return got;
 };
@@ -176,7 +176,7 @@ it('gives a chat only what it led itself: not another chat, not one that works f
   expect(await gets('Other')).toContain('knows of no branch that this chat pushed');
   expect(await gets('Other', 'refund-cards')).toContain('it does not know that this chat pushed it');
   expect(await gets('Gem')).toContain('only at branches that a Claude chat led');
-  const nobody = await h.engine.unheardOf(null, ['refund-cards'], () => false);
+  const nobody = await h.engine.unheardOf(null, ['refund-cards'], false, () => false);
   expect([nobody.ok, nobody.text]).toEqual([false, expect.stringContaining('could not tell which Claude chat asks')]);
 
   // One that the lead opened for a part of the work, until the user speaks to it himself.
@@ -272,7 +272,7 @@ it('prints what others wrote only inside its own lines, with keys hidden and the
       { id: 'g', kind: 'left out', loud: true, what: 'Rows were left out.', line: 'skipped 11', at: '2026-12-29T00:00:00Z', place: { chatId: 'lead', seq: 2, agent: 'Labels' }, unplaced: true },
     ],
   } as unknown as BranchLook;
-  const { text } = askedText([{ branch: 'fix\nBranch y', commit: '12345678ab', look }], 'lead', 'named', () => '');
+  const { text } = askedText([{ branch: 'fix\nBranch y', commit: '12345678ab', look }], 'lead', 'named', false, () => '');
   const lines = text.split('\n');
   expect(text).not.toContain(key);
   expect(text).not.toContain('\u001b');
@@ -280,6 +280,41 @@ it('prints what others wrote only inside its own lines, with keys hidden and the
   expect(lines[4]).toMatch(/^ {2}The agent “A Branch x” wrote \(it can be about another branch\): “Not tried" [^”]*”$/);
   expect(lines[5]).toContain('had text from outside this Mac before (a web page)');
   expect(text).toContain('  In a command of the agent “Labels” (it can be about another branch): “skipped 11”');
+});
+
+it('says how many less loud findings it keeps back, prints them with --all, and asks no model for that', async () => {
+  await h.setup({ Lead: 'Claude Work' });
+  const gets = async (all: boolean, ...branches: string[]) => (await h.engine.unheardOf(h.chat('Lead').id, branches, all, () => false)).text;
+  const OPEN = `A refund can run twice. Its key is ghp_${'a1B2'.repeat(9)}`;
+  await turn((ctx) => (agent(ctx, 'refund-cards'), says(ctx, 'Refunds work.')));
+  await h.waitFor(() => looks()[0]?.state === 'looked', 'the look');
+  const l = looks()[0]!;
+  const [left, real] = ['left out', 'never real'].map((k) => l.findings.find((f) => f.kind === k)!);
+  const small = (id: string, x: object = {}) => ({ ...real, id, kind: 'open', text: `${id}: ${OPEN}`, loud: false, ...x }) as BranchLook['findings'][number];
+  const did = { what: 'known', at: l.at };
+  const keep = (...findings: object[]) => h.engine['branches']['put']({ ...l, findings: findings as BranchLook['findings'] });
+  const before = [asked.length, checks.length, h.engine.snapshot().unheard!.today];
+
+  // Of these he was told of one, and knows another.
+  const quiet = [small('One', { unplaced: true }), small('Two', { quiet: { why: '', told: 'Refunds work.' } }), small('Three', { did }), { ...left, id: 'Four', loud: false, quiet: { why: 'He would not mind.' } }];
+  keep(real!, ...quiet);
+  const short = await gets(false);
+  expect(short).toContain('\n  2 more that Sonnet thought less worth a stop, and that the user may not have heard: `flockwork unheard --all` prints them.\n');
+  expect(short).not.toMatch(/run twice|is dropped/);
+  const lines = (await gets(true)).split('\n');
+  const head = lines.indexOf('  Less worth a stop, Sonnet thought. The user may not have heard these either:');
+  expect(lines.indexOf('- Never tried for real.')).toBeLessThan(head);
+  expect(lines.slice(head + 1, head + 5)).toEqual(['- Can still go wrong.', expect.stringMatching(/^ {2}The agent “Refunds” wrote \(it can be about another branch\): “One: A refund can run twice\. [^”]*”$/), `- Left out. Sonnet says: “${DONE.what}”`, expect.stringContaining(`“${DONE.line}”`)]);
+  expect(lines.join('\n')).not.toMatch(/ghp_|Two:|Three:|--all/);
+
+  // Nothing loud, as in the app of its maker: it does not say that there is nothing.
+  keep(...quiet);
+  const NONE = 'There is no finding here to tell the user.';
+  expect(await gets(false, 'refund-cards')).toMatch(/2 more that .* prints them, with the same --branch\.$/);
+  for (const all of [false, true]) expect(await gets(all)).not.toMatch(new RegExp(`${NONE}|Nothing is left that the user was not told`));
+  keep(quiet[1]!, quiet[2]!);
+  for (const all of [false, true]) expect((await gets(all)).split('\n').at(-1)).toBe(NONE);
+  expect([asked.length, checks.length, h.engine.snapshot().unheard!.today]).toEqual(before);
 });
 
 it('spends no look while an agent or a chat still works on the branch: it says so, and has their report when they are done', async () => {

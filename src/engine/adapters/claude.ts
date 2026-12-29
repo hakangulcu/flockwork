@@ -936,6 +936,7 @@ export class ClaudeChat implements ChatProcess {
     const task = this.subagentTasks.get(m.task_id);
     if (!isSubagent && !task && (m.subtype === 'task_started' ? m.is_backgrounded !== false : m.subtype === 'task_updated' && m.patch?.is_backgrounded)) this.tasks.add(String(m.task_id));
     if (m.subtype === 'task_notification') this.tasks.delete(String(m.task_id));
+    if (m.subtype === 'task_notification' && !task) this.emit({ type: 'command_over', task: String(m.task_id) });
     if (m.subtype === 'task_started' && isSubagent) {
       if (task && task.callId !== callId) this.wokenBy.set(callId, task.callId);
       const now = { callId: task?.callId ?? callId, foreground: m.is_backgrounded === false, parent: m.parent_task_id == null ? null : String(m.parent_task_id), working: true };

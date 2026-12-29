@@ -1,15 +1,17 @@
 // What the app noticed and nobody asked him about: a task that is busy without progress, others or two tasks at the
-// same files, agents that went silent, what Night mode did, and what GitHub says of a pull request. All of it goes on by itself, so it is
-// never yellow and counts in no number: he decides whether it matters. Each has the name of its work first. It goes once it is not true
-// any more, after he opened it, with Seen, and after three days. Pure.
+// same files, agents that went silent, what went wrong in a chat while it works, what Night mode did, and what GitHub says of a pull
+// request. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each has the name
+// of its work first. It goes once it is not true any more, after he opened it, with Seen, and after three days. Pure.
+import { literal } from '../../shared/literal';
 import { nameOf } from '../../shared/says';
-import { named } from '../../shared/text';
-import type { Id, IsoTime } from '../../shared/protocol';
+import { cutTo, named } from '../../shared/text';
+import { watchedWords } from '../../shared/watched';
+import type { Id, IsoTime, Watched } from '../../shared/protocol';
 import { newsOf } from '../calm/task/meanwhileLines';
-import type { Model } from '../model';
+import { clock, type Model } from '../model';
 import { whoOf } from '../night';
 import { pairOf } from '../sameWork';
-import { isSilent, lastSign } from '../side/around';
+import { isSilent, lastSign, watchedAt } from '../side/around';
 import type { Thing } from '../side/thing';
 import { stalledOf } from '../taskUse';
 
@@ -23,6 +25,7 @@ export interface Noticed {
   project: string; // its name
   since: IsoTime;
   thing: Thing; // that a press opens
+  watched?: { chatId: Id; ids: Id[] }; // of Chat.watched: those that the row shows. "I know" puts them away, and the engine says how long they stand
 }
 
 export const NOTICED = 3; // rows that show; the rest is behind "2 more"
@@ -110,6 +113,36 @@ function silent(model: Model): Noticed[] {
   });
 }
 
+// What the app saw go wrong in the events of a chat: one row for each kind, with the newest first.
+const MOST_WATCHED = 3;
+const MOST_SAID = 60; // letters of a command where several stand in the row
+function watched(model: Model): Noticed[] {
+  return model.chats.flatMap((c) =>
+    [...new Set(c.watched?.map((w) => w.kind))].map((kind): Noticed => {
+      const all = c.watched!.filter((w) => w.kind === kind);
+      const shown = all.slice(-MOST_WATCHED).reverse();
+      const words = (w: Watched) => {
+        const what = literal(w.what.replace(/\s+/g, ' ').trim());
+        const short = all.length > 1 && what.length > MOST_SAID ? `${cutTo(what, MOST_SAID).trimEnd()}…` : what;
+        return `${w.agent && w.kind !== 'lost' ? `Agent ${w.agent.name}: ` : ''}${watchedWords({ ...w, what: short }, (at) => clock(at, model.now))}`;
+      };
+      const task = model.task(c.taskId);
+      const more = all.length - shown.length;
+      return {
+        key: `watched ${c.id} ${kind}`,
+        of: all.map((w) => w.id),
+        matter: [],
+        name: task?.name ?? nameOf(c),
+        says: `${task ? `${nameOf(c)}: ` : ''}${[...shown.map(words), ...(more ? [`${more} more`] : [])].join(' · ')}`,
+        ...projectOf(model, c.projectId),
+        since: shown[0]!.since,
+        thing: watchedAt(c, shown[0]!),
+        watched: { chatId: c.id, ids: shown.map((w) => w.id) },
+      };
+    }),
+  );
+}
+
 // What is kept of a line that he opened.
 export const openedAs = (x: Pick<Noticed, 'key' | 'of'>): string => ['noticed', x.key, ...x.of].join('\n');
 
@@ -150,9 +183,9 @@ export function noticedOf(model: Model, opened: ReadonlySet<string>, away: Away 
   }
   const put = read(away);
   const isNew = (x: Noticed) =>
-    model.now - Date.parse(x.since) < NEWS_FOR && !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y))) && !(put.has(x.key) && x.matter.every((y) => put.get(x.key)!.has(y)));
+    (!!x.watched || model.now - Date.parse(x.since) < NEWS_FOR) && !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y))) && !(!x.watched && put.has(x.key) && x.matter.every((y) => put.get(x.key)!.has(y)));
   const oldest = (of: Noticed[]) => of.sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
-  const kinds = [byNight(model), letGo(model), oldest(onGitHub(model)), oldest(busy(model)), oldest(meanwhile(model)), oldest(same(model)), oldest(silent(model))].map((of) => of.filter(isNew));
+  const kinds = [byNight(model), letGo(model), oldest(onGitHub(model)), oldest(busy(model)), oldest(meanwhile(model)), oldest(same(model)), oldest(silent(model)), oldest(watched(model))].map((of) => of.filter(isNew));
   const shown = new Set([...kinds.flatMap((of) => of.slice(0, 1)), ...kinds.flatMap((of) => of.slice(1))].slice(0, NOTICED));
   const all = kinds.flat();
   return [...all.filter((x) => shown.has(x)), ...all.filter((x) => !shown.has(x))];

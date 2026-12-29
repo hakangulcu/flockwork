@@ -657,6 +657,7 @@ describe('whose command started a run that stands alone after a kill', () => {
     const line = (c: [string, number] | null) => (c ? [{ seq: 1, at: new Date(T - c[1] * 1_000).toISOString(), item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: c[0] }, subagentOf: null } }] : []);
     const lines: Record<string, unknown[]> = { A: line(a), B: line(b) };
     const started = new StartedChats({
+      home: '/',
       store: { setting: () => undefined, putSetting() {}, lastTranscriptEvents: (id: string) => lines[id] } as never,
       chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
     });
@@ -683,6 +684,7 @@ describe('whose command started a run that stands alone after a kill', () => {
     const call = (seq: number, command: string) => ({ seq, at: new Date(T).toISOString(), item: { type: 'tool_call', callId: `c${seq}`, name: 'Bash', input: { command }, subagentOf: null } });
     const lines: Record<string, ReturnType<typeof call>[]> = { A: [call(1, 'make a')], B: [call(1, 'make b')] };
     const started = new StartedChats({
+      home: '/',
       store: { setting: () => undefined, putSetting() {}, lastSeq: (id: string) => lines[id]!.length, lastTranscriptEvents: (id: string) => lines[id] } as never,
       chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
     });
@@ -695,6 +697,7 @@ describe('whose command started a run that stands alone after a kill', () => {
   it('a process of the user that got the number of an old CLI is not that CLI', () => {
     const lines: Record<string, unknown[]> = { A: [] };
     const started = new StartedChats({
+      home: '/',
       store: { setting: () => undefined, putSetting() {}, lastTranscriptEvents: (id: string) => lines[id] } as never,
       chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
     });

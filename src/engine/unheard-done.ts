@@ -10,7 +10,7 @@ import { hide, secretsIn } from './hide.js';
 import { isMap, isText } from './saved.js';
 import { pauses, SayingsIn } from './sayings.js';
 import type { Store } from './store.js';
-import type { Change, ShownLine } from './unheard-change.js';
+import { type Change, CHANGE_LETTERS, type ShownLine } from './unheard-change.js';
 import type { HeardReport, ToldWords } from './unheard.js';
 
 // Letters, as they were measured in the trial.
@@ -24,7 +24,7 @@ const WHAT = 300;
 
 const clock = (at: IsoTime): string => new Date(at).toTimeString().slice(0, 5);
 // No text can end its part and begin another one.
-export const inside = (text: string): string => text.trim().replace(/^([^\S\n]*)={5}/gm, '$1= ===');
+export const inside = (text: string): string => text.trim().replace(/^([^\S\n\r\u2028\u2029]*)={5}/gm, '$1= ===');
 
 /* ---------- the commands ---------- */
 
@@ -167,7 +167,7 @@ export interface DoneMaterial {
   asked: readonly { at: IsoTime; text: string }[]; // his own words, oldest first
   orders: readonly Order[]; // oldest first
   reports: readonly HeardReport[];
-  told: readonly ToldWords[]; // as they are to stand there
+  told: readonly ToldWords[]; // as they are to stand there, from toldIn
   change: Change;
   ran: Ran;
   beside?: Beside | null;
@@ -182,11 +182,12 @@ export interface Parts {
   commands: string;
   reports: string;
   told: string;
+  heard?: string; // `told` for the check, where a long block of it was cut: with these whole
   // What the app itself says behind two of them: never to be taken for his words or for a line that ran.
   beside?: { asked: string; commands: string };
   not?: Partial<Record<Part, string>>; // and of what is not shown
 }
-type Part = Exclude<keyof Parts, 'beside' | 'not'>;
+type Part = Exclude<keyof Parts, 'beside' | 'not' | 'heard'>;
 const NAMES = 20;
 const some = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 function besideText({ branch, others, theirs, unnamed }: Beside, clean: (text: string) => string): Parts['beside'] {
@@ -216,6 +217,17 @@ function notShown(what: string, away: number, room: number): string {
     ...(room ? [`${some(room, what)} ${are(room)} not shown, as there was no room.`] : []),
   ];
   return why.length ? `(The app says: ${why.join(' ')})` : '';
+}
+
+// The check gets no change, so that room is there for the blocks that were cut, the newest first: what stands in one he was told.
+function blocksWhole(told: readonly ToldWords[]): ToldWords[] {
+  let left = ROOM.told + CHANGE_LETTERS - told.reduce((n, w) => n + w.text.length, 0);
+  return told.toReversed().map((w) => {
+    const more = w.whole === undefined ? 0 : w.whole.length - w.text.length;
+    if (!more || more > left) return w;
+    left -= more;
+    return { ...w, text: w.whole! };
+  }).reverse();
 }
 
 export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
@@ -254,6 +266,7 @@ export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
       reports: notShown('report', m.away?.reports ?? 0, mixed ? m.reports.length - reports.length : 0),
     }).filter(([, text]) => text),
   );
+  const saidIn = (told: readonly ToldWords[]) => told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name).slice(0, 80)}: `}${clean(w.text)}`).join('\n\n') || '(nothing)';
   const none = (part: Part): string => (part in not ? '' : '(none)');
   return {
     asked: [`TITLE OF THE TASK: ${cutTo(clean(m.title.replace(/\s+/g, ' ')), 200)}`, ...m.asked.flatMap((a, i) => (kept.has(i) ? [`[${clock(a.at)}] ${asked[i]}`] : []))].join('\n\n'),
@@ -261,7 +274,8 @@ export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
     change: inside(m.change.text) || '(nothing)',
     commands: inside(m.ran.text) || none('commands'),
     reports: reports.join('\n\n') || none('reports'),
-    told: m.told.map((w) => `[${clock(w.at)}] ${w.name === null ? '' : `${clean(w.name).slice(0, 80)}: `}${clean(w.text)}`).join('\n\n') || '(nothing)',
+    told: saidIn(m.told),
+    ...(m.told.some((w) => w.whole !== undefined) ? { heard: saidIn(blocksWhole(m.told)) } : {}),
     ...(m.beside ? { beside: besideText(m.beside, clean) } : {}),
     ...(Object.keys(not).length ? { not } : {}),
   };
@@ -312,7 +326,7 @@ export function checkText(parts: Parts, found: readonly Checked[], { change, ran
     ].join('\n');
   });
   const warnings = warned.map((w, i) => `WARNING ${i + 1} (${w.kind}): ${inside(w.text)}\n`);
-  return [...['===== THE FINDINGS =====', ...findings, ...(warnings.length ? ['===== THE WARNINGS =====', ...warnings] : [])].map((t) => quotedIn(parts, t)), ...written(parts, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
+  return [...['===== THE FINDINGS =====', ...findings, ...(warnings.length ? ['===== THE WARNINGS =====', ...warnings] : [])].map((t) => quotedIn(parts, t)), ...written({ ...parts, told: parts.heard ?? parts.told }, ['asked', 'orders', 'told']), '===== END ====='].join('\n');
 }
 
 /* ---------- the answers ---------- */
@@ -407,11 +421,11 @@ function standing(text: string, quote: unknown, shown = text): string | null {
 // Which findings are quiet, by the check: he would not mind it, or words that tell him do stand in what he was told. That he had asked for
 // it alone makes none quiet: the model takes words for that which only sound like it. None is dropped, and in doubt each is loud: also when
 // this cannot be read (null).
-export function quietIn(answer: string, count: number, { asked, told }: Pick<Parts, 'asked' | 'told'>): DoneFinding['quiet'][] | null {
+export function quietIn(answer: string, count: number, { asked, told, heard = told }: Pick<Parts, 'asked' | 'told' | 'heard'>): DoneFinding['quiet'][] | null {
   const list = listIn(answer, 'checks');
   if (list?.length !== count || !list.every((x) => isMap(x) && ['yes', 'no'].includes(x.act as string))) return null;
   return (list as Record<string, unknown>[]).map((x) => {
-    const [was, wish] = [toldBy(told, x.told), standing(asked, x.asked)];
+    const [was, wish] = [toldBy(heard, x.told), standing(asked, x.asked)];
     if (x.act === 'yes' && !was) return undefined;
     return { why: isText(x.why) ? cutTo(x.why.replace(/\s+/g, ' ').trim(), WHAT) : '', ...(was ? { told: was } : {}), ...(wish ? { asked: wish } : {}) };
   });

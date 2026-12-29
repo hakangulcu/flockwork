@@ -127,6 +127,8 @@ export class ChatFinder {
     if (!processes.length) return;
     const { started } = this.deps;
     await started.cutKnown;
+    await started.findLeft(processes);
+    if (!this.goesOn()) return;
     const byPid = new Map(processes.map((p) => [p.pid, p]));
     const all: { adapter: Adapter; s: OpenSession }[] = [];
     for (const [adapter, accounts] of byProvider) {
@@ -152,10 +154,10 @@ export class ChatFinder {
     for (const { adapter, s } of all) {
       const p = byPid.get(s.pid);
       const caller = p ? started.callerOf(p, s.accountId) : null;
-      if (!s.sessionId || (s.headless && !caller)) continue;
+      if (!s.sessionId || (s.headless && !caller && !(p && started.mayBeLeft(p)))) continue;
       const known = { ...s, sessionId: s.sessionId };
       if (s.headless) this.late.set(`${p!.pid} ${p!.startedAt}`, { s: known, process: p!, adapter, until: Date.now() + LATE_MS });
-      if (s.accountId) await this.take(adapter, { ...known, accountId: s.accountId }, p, caller);
+      if (s.accountId && (caller || !s.headless)) await this.take(adapter, { ...known, accountId: s.accountId }, p, caller);
       if (!this.goesOn()) return;
     }
     await this.takeLate(byPid);

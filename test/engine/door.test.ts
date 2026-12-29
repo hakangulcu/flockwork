@@ -292,23 +292,23 @@ it('answers a chat that asks what the user was not told with one text about itse
   refusal = 'not from a chat';
   const asks = async (m: object = {}) => {
     const t = await terminal(null);
-    t.raw(JSON.stringify({ type: 'unheard', version: ORCH_VERSION, branches: [], ...m }));
+    t.raw(JSON.stringify({ type: 'unheard', version: ORCH_VERSION, branches: [], all: false, ...m }));
     return t;
   };
   const seen: unknown[] = [];
   let got = 0;
-  h.engine.unheardOf = async (chatId, branches) => (seen.push([chatId, branches]), chatId ? { ok: true, text: 'one\ntwo', got: () => got++ } : { ok: false, text: 'nobody', got: () => {} });
+  h.engine.unheardOf = async (chatId, branches, all) => (seen.push([chatId, branches, all]), chatId ? { ok: true, text: 'one\ntwo', got: () => got++ } : { ok: false, text: 'nobody', got: () => {} });
   // What it says of itself counts for nothing.
   const none = await asks({ chatId: h.chat('Lead').id });
   expect(await none.until('end')).toEqual({ type: 'end', ok: false, text: 'nobody' });
   caller = h.chat('Lead').id;
-  const t = await asks({ branches: ['fix'] });
+  const t = await asks({ branches: ['fix'], all: true });
   expect(await t.until('unheard')).toEqual({ type: 'unheard', text: 'one\ntwo' });
   await t.closed();
   expect(t.got).toHaveLength(1);
-  expect([seen, got]).toEqual([[[null, []], [caller, ['fix']]], 1]);
+  expect([seen, got]).toEqual([[[null, [], false], [caller, ['fix'], true]], 1]);
 
-  for (const m of [{ branches: 'fix' }, { branches: [7] }, { branches: Array(51).fill('x') }]) expect((await (await asks(m)).until('end')).text).toContain('did not understand');
+  for (const m of [{ branches: 'fix' }, { branches: [7] }, { branches: Array(51).fill('x') }, { all: 'yes' }]) expect((await (await asks(m)).until('end')).text).toContain('did not understand');
   expect((await (await asks({ version: 2 })).until('end')).text).toContain('not of the same version');
   // In a chat the rest is refused as ever, also on a connection that asked.
   expect(await ended({})).toBe('not from a chat');

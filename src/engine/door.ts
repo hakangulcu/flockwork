@@ -90,10 +90,10 @@ function checkedStart(m: OrchStart): OrchStart {
   return { ...m, cwd, configDir: text(m.configDir), account: text(m.account), model: text(m.model), effort: text(m.effort), message: text(m.message, MESSAGE_MAX) };
 }
 
-function checkedBranches({ version, branches }: OrchUnheard): string[] {
+function checkedUnheard({ version, branches, all }: OrchUnheard): Pick<OrchUnheard, 'branches' | 'all'> {
   if (version !== ORCH_VERSION) throw new Error(OTHER_VERSION);
-  if (!Array.isArray(branches) || branches.length > BRANCHES_MAX || !branches.every((b) => typeof b === 'string' && b && b.length <= BRANCH_MAX)) throw new Error(NOT_UNDERSTOOD);
-  return branches;
+  if (typeof all !== 'boolean' || !Array.isArray(branches) || branches.length > BRANCHES_MAX || !branches.every((b) => typeof b === 'string' && b && b.length <= BRANCH_MAX)) throw new Error(NOT_UNDERSTOOD);
+  return { branches, all };
 }
 
 // The project and task a folder is in. `add`: the repository that would first have to become a project.
@@ -364,11 +364,11 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
       let next: () => Promise<void>;
       if (state === 'new' && m?.type === 'unheard') {
         next = async () => {
-          const branches = checkedBranches(m);
+          const { branches, all } = checkedUnheard(m);
           const chat = await caller(socket).catch(() => null);
           if (!chat) log('the door of the flockwork command did not know which chat asked what the user was not told');
           const gone = () => (state as string) === 'over';
-          const answer = await engine.unheardOf(chat, branches, gone);
+          const answer = await engine.unheardOf(chat, branches, all, gone);
           if (gone()) return;
           if (!answer.ok) return refuse(answer.text);
           finish({ type: 'unheard', text: answer.text });
