@@ -3168,28 +3168,32 @@ it('from afar the last words of a talk stand at its line, or he who points at th
   expect([stand > 2, tips > 0]).toEqual([true, true]);
 });
 
-it('from afar no line runs through the last words of a talk, also of two chats of one column that write to each other', () => {
-  let beside = 0;
-  for (const which of ['full', 'four', 'lead', 'many', 'shape', 'busy'])
+it('from afar no line runs through words, also with agents beside each card, two chats of one column that write to each other, and one that writes to the end of the next column', () => {
+  const since = new Date(NOW - 60_000).toISOString();
+  const busy = (c: MapChat): Partial<MapChat> => ({ state: 'working', agents: Array.from({ length: 6 }, (_, i) => ({ id: `${c.id} a${i}`, name: `Reads part ${i}`, state: 'working' as const, parentId: null, startedAt: since })) as unknown as MapChat['agents'] });
+  const count = { talks: 0, agents: 0 };
+  for (const which of ['full', 'four', 'lead', 'shape', 'jobsmany', 'busy'])
     for (const [w, h] of [[1440, 900], [2102, 1053]] as const) {
       const columns = new Map<number, Chat[]>();
       for (const c of afarDay(which, w, h).chats) columns.set(Math.round(c.X), [...(columns.get(Math.round(c.X)) ?? []), c]);
-      const pairs = [...columns.values()].filter((l) => l.length > 1).map((l) => l.sort((a, b) => a.Y - b.Y)).flatMap((l) => [[l[0]!.id, l[1]!.id], ...(l.length > 2 ? [[l[1]!.id, l.at(-1)!.id]] : [])] as [string, string][]);
-      for (const talks of [[], pairs]) {
-        const m = afarDay(which, w, h, undefined, talks);
+      const [first, next, ...others] = [...columns].sort((a, b) => a[0] - b[0]).map(([, l]) => l.sort((a, b) => a.Y - b.Y).map((c) => c.id));
+      const pairs = [first!, next ?? [], ...others].filter((l) => l.length > 1).flatMap((l) => [[l[0]!, l[1]!], ...(l.length > 2 ? [[l[1]!, l.at(-1)!]] : [])] as [string, string][]);
+      if (next) pairs.push([first![0]!, next.at(-1)!]);
+      for (const [change, talks] of [[undefined, []], [undefined, pairs], [busy, pairs]] as const) {
+        const m = afarDay(which, w, h, change, talks);
         for (const k of sizes(m)) {
           if (k > 1 || k < 0.2) continue;
           const { words, lines } = drawn(m);
           m.alive = true;
-          const its = [...m.talks.values()].flatMap((t) => latest(t)?.text ?? []);
-          const said = words.filter((a) => its.some((s) => s.startsWith(a.s.replace(/ …$/, ''))));
-          if (!m.near) beside += said.filter((a) => a.s.startsWith('There are')).length;
-          const crossed = said.filter((a) => lines.some((l) => l.points.some(([x, y]) => x > a.x0 && x < a.x1 && y > a.y0 && y < a.y1)));
-          expect([which, w, talks.length, k, crossed.map((a) => a.s)]).toEqual([which, w, talks.length, k, []]);
+          if (!m.near) count.talks += words.filter((a) => a.s.startsWith('There are four')).length;
+          if (!m.near) count.agents += words.filter((a) => /^6 agents/.test(a.s)).length;
+          // The lines end under him.
+          const crossed = words.filter((a) => a.s !== 'You' && lines.some((l) => l.points.some(([x, y]) => x > a.x0 && x < a.x1 && y > a.y0 && y < a.y1)));
+          expect([which, w, !!change, talks.length, k, crossed.map((a) => a.s)]).toEqual([which, w, !!change, talks.length, k, []]);
         }
       }
     }
-  expect(beside).toBeGreaterThan(300);
+  expect([count.talks > 200, count.agents > 2000]).toEqual([true, true]);
 });
 
 /* ---------- as far out as he likes ---------- */
