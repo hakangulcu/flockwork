@@ -705,17 +705,19 @@ export class Model {
     return SIGNS[sign].label;
   }
   // What went wrong in the work of these chats (a task's, a project's, or one alone), as far as the app knows it for sure:
-  // agents that failed, and a last command that did. '' when nothing did, and as long as one of them works or needs the user:
+  // agents that failed, in a task the checks that did and that nothing settled, and elsewhere a last command. '' when nothing did, and as long as one of them works or needs the user:
   // then that is what counts. What a chat writes about its work is never read. It stays until the chat gets its next message,
   // also once the user has seen it; what was merged is settled.
   problem(chats: readonly Chat[]): string {
     if (chats.some((c) => isWorking(c) || this.needsYou(c))) return '';
     const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
     const agents = failedAgents(over);
-    const commands = [...new Set(over.flatMap((c) => c.failedCommand ?? []))];
+    const commands = [...new Set(over.flatMap((c) => (c.taskId ? null : c.failedCommand) ?? []))];
+    const checks = [...new Set(over.flatMap((c) => (c.isCoder && c.taskId) || []))].reduce((n, id) => n + (this.task(id)?.checks?.failed ?? 0), 0);
     const [first] = commands;
     const ran = commands.length > 1 ? `${commands.length} commands` : first && (first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first).replace(/\s+/g, ' ');
-    return agents || ran ? `${[agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, ran].filter(Boolean).join(' and ')} failed` : '';
+    const all = [agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, checks && `${checks} ${checks === 1 ? 'check' : 'checks'}`, ran].filter(Boolean);
+    return all.length ? `${all.join(' and ')} failed` : '';
   }
   // How it shows with that told apart from work that ended well: the sign, its word and its words in full.
   outcome(c: Chat): { is: Shape; word: string; label: string } {

@@ -13,9 +13,9 @@ let state: AppState;
 let makeTask: Task;
 beforeEach(() => {
   const demo = makeDemo(NOW).events[0]!;
-  if (demo.type === 'snapshot') makeTask = demo.state.tasks[0]!;
+  if (demo.type === 'snapshot') makeTask = { ...demo.state.tasks[0]!, checks: { failed: 0, kinds: [{ kind: 'test', is: 'passed', at: ago(1), files: 0 }] } };
   const first = withProjects(makeDemo(NOW), 'five', NOW).events[0]!;
-  if (first.type === 'snapshot') state = first.state;
+  if (first.type === 'snapshot') state = { ...first.state, projects: first.state.projects.map((p) => ({ ...p, trusted: { at: ago(9_000), folder: p.repoPath } })) };
 });
 const modelOf = (offline = false) => new Model(state, {}, new Set(), NOW, undefined, offline);
 const ready = (...ids: string[]): Merges => new Map(mergeAsks(modelOf()).flatMap((a) => (ids.includes(a.taskId) ? [[a.key, { step: 'ready' as const, way: 'merge' as const }] as const] : [])));
@@ -27,6 +27,7 @@ const only = (id: string, ...chats: Partial<Chat>[]) => {
 };
 const tasks = (...all: Partial<Task>[]) => (state = { ...state, tasks: all.map((t): Task => ({ ...makeTask, projectId: 'harbor', status: 'open', merged: null, unheard: undefined, ...t })) });
 const said = (min: number, text = 'Two prices were rounded twice.', x: Partial<Chat['words']> = {}): Chat['words'] => ({ seq: 1, orderAt: ago(min + 20), answeredAt: ago(min), said: { text, at: ago(min) }, ...x });
+const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 const goes = (c: Column) => {
   const g = goesOf(c, NOW);
   return [...g.parts.map((p) => p.says), g.done, g.ready?.says].filter(Boolean).join(' · ');
@@ -83,8 +84,27 @@ describe('how a project goes', () => {
 
   it('tells the strip of the day who asks since when, who failed, and who is at work', () => {
     change('Search filters', { words: { seq: 1, asks: { id: 'q', text: 'Keep the old table?', at: ago(6) } } });
-    expect(workersOf(col('atlas')).filter((w) => w.is !== 'over')).toMatchObject([{ name: 'Search filters', is: 'asks', at: Date.parse(ago(6)) }, { name: 'Nightly import', is: 'works', at: null }, { name: 'Filter tests', is: 'works' }]);
-    expect(workersOf(col('little-shop')).find((w) => w.is === 'failed')!.name).toBe('Price rounding');
+    expect(workersOf(col('atlas')).filter((w) => w.is !== 'over')).toMatchObject([{ name: 'Search filters', is: 'asks', at: Date.parse(ago(6)) }, { name: 'Nightly import', is: 'works', at: null }]);
+    expect(workersOf(col('little-shop')).filter((w) => w.failed).map((w) => w.name)).toEqual(['Price rounding']);
+  });
+
+  it('says of one piece all that is true of it: a chat asks, another one failed, a third is at work', () => {
+    const [failed, works, asks] = [{ state: 'crashed' as const, words: said(20, '', { failed: { text: 'Lost.', at: ago(20) } }) }, { state: 'working' as const, words: said(30) }, { state: 'asked_you' as const, words: said(5, '', { asks: { id: 'q', text: 'Which?', at: ago(5) } }) }];
+    const of = (...chats: Partial<Chat>[]) => {
+      tasks({ id: 'a', name: 'Refunds', coderChatId: 'harbor-x0' });
+      only('harbor', ...chats.map((c) => ({ taskId: 'a', ...c })));
+      const c = col('harbor');
+      return [goes(c), ...workersOf(c).map((w) => [w.is, w.failed && hm(w.failed)])];
+    };
+    expect(of(failed, works)).toEqual(['1 failed · 1 at work', ['works', '13:40']]);
+    expect(of(failed, asks)).toEqual(['1 asks you · 1 failed', ['asks', '13:40']]);
+  });
+
+  it('has no line in the strip for a task that is only suggested', () => {
+    only('harbor');
+    tasks({ id: 's', name: 'Tidy up', status: 'suggested', suggestedBy: null, createdAt: ago(50) });
+    expect(goes(col('harbor'))).toBe('1 asks you');
+    expect(workersOf(col('harbor')).filter((w) => w.at !== null || w.is !== 'over')).toEqual([]);
   });
 });
 

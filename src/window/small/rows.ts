@@ -8,7 +8,7 @@ import { cutTo } from '../../shared/text';
 import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
 import { countOf, endedWords, needsHim } from '../counts';
-import { openAt, type Merges } from '../home';
+import { openAt, readyWords, type Merges } from '../home';
 import { endedOf } from '../home-new/ended';
 import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
 import { modelLimitLabel, STILL_READING, type Model } from '../model';
@@ -79,7 +79,7 @@ function whoseOf(model: Model, p: Piece, who: Chat | undefined): string[] {
   return [`${who.isCoder ? 'Implementer' : nameOf(who)}: ${saysWho(model, who)}`, `Also here: ${[...shown, ...(others.length > 3 ? [`${others.length - 3} more`] : [])].join('; ')}`];
 }
 
-const readyWord = ({ ready }: Piece): string => (ready ? `Ready to ${ready.push ? 'push' : 'merge'}` : '');
+const readyWord = ({ ready }: Piece): string => readyWords(ready);
 
 // When he gave it. One that no word of his began: when its first chat came. What a chat says moves nothing.
 function beganAt(model: Model, p: Piece): number {

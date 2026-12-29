@@ -13,20 +13,23 @@ const LEAST = 5; // px of a stretch
 const LABEL = 70; // px between the words of two hours
 const END = 45; // px of the word at the right end
 
-// A piece of work as the page knows it now. at: since when it asks him, or when it failed.
+// A piece of work as the page knows it now. at: since when it asks him. failed: when a chat of it did.
 export interface Worker {
   key: string;
   name: string;
   chats: readonly Id[];
-  is: 'works' | 'asks' | 'failed' | 'over';
+  is: 'works' | 'asks' | 'over';
   at: number | null;
+  failed: number | null;
 }
 export interface Bar {
   key: string; // of the piece; of a chat that is on the page no more, its id
   name: string;
-  from: number;
+  from: number; // as drawn: a short one is drawn longer than it was
   to: number;
-  is: Worker['is'];
+  since: number; // as it was
+  until: number;
+  is: Worker['is'] | 'failed';
   lane: number; // from above
 }
 export interface Axis {
@@ -73,13 +76,13 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
   const spans = new Map<string, { w: Worker; all: { from: number; to: number; open?: true }[] }>();
   for (const c of day.chats) {
     const name = of.has(c.chatId) ? '' : nameOf(c.chatId);
-    const w = of.get(c.chatId) ?? (name && { key: c.chatId, name, chats: [c.chatId], is: 'over' as const, at: null });
+    const w = of.get(c.chatId) ?? (name && { key: c.chatId, name, chats: [c.chatId], is: 'over' as const, at: null, failed: null });
     if (!w) continue;
     const mine = spans.get(w.key) ?? { w, all: [] };
     spans.set(w.key, mine);
     mine.all.push(...c.spans.map((s) => ({ ...s, from: Date.parse(s.from), to: Date.parse(s.to) })));
   }
-  for (const w of workers) if (!spans.has(w.key) && w.at !== null) spans.set(w.key, { w, all: [] });
+  for (const w of workers) if (!spans.has(w.key) && (w.at !== null || w.failed !== null)) spans.set(w.key, { w, all: [] });
   const least = (LEAST / ROOM) * (to - from);
   const bars = [...spans.values()].flatMap(({ w, all }): Omit<Bar, 'lane'>[] => {
     const its = { key: w.key, name: w.name };
@@ -96,19 +99,22 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
     const last = joined.at(-1);
     const works = w.is === 'works' && !!last?.open;
     if (works) last.to = to;
-    const asks = (w.is === 'asks' || w.is === 'failed') && w.at !== null ? w.at : null;
-    const past = joined.flatMap((s) => (asks !== null && s.from >= asks ? [] : [{ ...its, from: s.from, to: asks === null ? s.to : Math.min(s.to, asks), is: works && s === last ? ('works' as const) : ('over' as const) }]));
-    return [...past, ...(asks === null ? [] : [{ ...its, from: asks, to: w.is === 'asks' ? to : asks, is: w.is }])];
+    const asks = w.is === 'asks' ? w.at : null;
+    const bar = (from: number, to: number, is: Bar['is']) => ({ ...its, from, to, since: from, until: to, is });
+    const past = joined.flatMap((s) => (asks !== null && s.from >= asks ? [] : [bar(s.from, asks === null ? s.to : Math.min(s.to, asks), works && s === last ? 'works' : 'over')]));
+    // A failure is a mark: another chat of the piece can have gone on.
+    return [...past, ...(w.failed === null ? [] : [bar(w.failed, w.failed, 'failed')]), ...(asks === null ? [] : [bar(asks, to, 'asks')])];
   });
   const drawn = bars.flatMap((b) => {
     if (b.to < from || b.from > to) return [];
     const end = Math.min(to, Math.max(b.to, Math.max(from, b.from) + least));
     return [{ ...b, from: Math.max(from, Math.min(b.from, end - least)), to: end }];
   });
-  // More than fit at once: those that say how it stands now stay, then the longest.
+  // More than fit at once: who works, who asks and what failed come first, then the longest.
+  const rank = { works: 0, asks: 1, failed: 2, over: 3 };
   const kept: typeof drawn = [];
   const crowd = (b: (typeof drawn)[number]) => Math.max(...[b, ...kept].map((x) => (x.from >= b.from && x.from < b.to + FREE ? kept.filter((k) => k.from <= x.from && k.to + FREE > x.from).length : 0)));
-  for (const b of drawn.toSorted((a, c) => Number(a.is === 'over') - Number(c.is === 'over') || c.to - c.from - (a.to - a.from))) if (crowd(b) < LANES) kept.push(b);
+  for (const b of drawn.toSorted((a, c) => rank[a.is] - rank[c.is] || c.to - c.from - (a.to - a.from))) if (crowd(b) < LANES) kept.push(b);
   const free: number[] = [];
   return kept
     .sort((a, b) => a.from - b.from || b.to - a.to || a.key.localeCompare(b.key))

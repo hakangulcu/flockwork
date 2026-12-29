@@ -40,7 +40,7 @@ export function LaneRow({ p, w, row, over, said, height, restarting, starting, l
   const state = w.is === 'failed' ? atClock('Failed', w.at, does.now) : w.is === 'silent' ? 'Silent' : cut ? atClock('Cut off', w.at, does.now) : [w.offer ? 'Suggested' : 'Asks you', age].filter(Boolean).join(', ');
   const open = () => does.open(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id });
   const more = row && <Heard looks={row.looks} does={does} />;
-  const far = row && (row.found > 0 || p.ready) ? <Far p={p} found={row.found} does={does} short /> : null;
+  const far = row && (row.found > 0 || p.verdict) ? <Far p={p} found={row.found} does={does} short /> : null;
   const base = { height, item: `lane:${w.key}`, name: p.name, project: p.project.name, onProject: () => does.map(p.project.id), lane: true, lit, onOpen: open };
   if (over) {
     const now = !row ? '' : p.is === 'works' ? [p.by, p.says].filter(Boolean).join(': ') : said?.is === 'restart' && p.is === 'rests' ? 'It is open again. Write to it to go on.' : p.is === 'rests' && p.out && !p.failed ? p.out.text : '';

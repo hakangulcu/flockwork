@@ -4,19 +4,20 @@ import { createContext, useContext } from 'react';
 import type { Id } from '../../shared/protocol';
 import { readyTasks, type Merges, type ReadyTask } from '../home';
 import type { Model } from '../model';
+import { isReady } from '../verdict';
 import { switchesOn } from './on';
 import './switches.css';
 
 export interface Ways {
   model: Model;
-  ready: ReadonlyMap<Id, readonly ReadyTask[]>; // of each project, those that would stand on its page as ready
+  ready: ReadonlyMap<Id, readonly ReadyTask[]>; // of each project, those whose verdict is that they are ready
   at: Id | null; // the page of this one shows
   open(projectId: Id): void;
 }
-// Counted once, for all of them: by what git said for "Ready to merge" on Home.
+// Counted once, for all of them: by the same verdict as the rows of Home.
 export function readyIn(model: Model, merges: Merges): Ways['ready'] {
   const ready = new Map<Id, ReadyTask[]>();
-  for (const r of merges.size ? readyTasks(model, merges) : [])
+  for (const r of merges.size ? readyTasks(model, merges).filter(isReady) : [])
     if (switchesOn(model, r.projectId) && model.task(r.taskId)?.baseBranch === model.project(r.projectId)?.baseBranch) ready.set(r.projectId, [...(ready.get(r.projectId) ?? []), r]);
   return ready;
 }

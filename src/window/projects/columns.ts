@@ -4,12 +4,13 @@
 import type { Chat, Id, IsoTime, Task } from '../../shared/protocol';
 import { lineOf, nameOf, onlyReady, taskSays } from '../../shared/says';
 import type { WorkIs } from '../calm/work';
-import { countOf, needsHim } from '../counts';
+import { countOf, isSilent, needsHim } from '../counts';
 import type { Merges } from '../home';
-import { foundIn, piecesOf, type Piece, type Waiting } from '../home-new/brought';
-import type { Model } from '../model';
+import { besideOf, heardOf, piecesOf, signOf, type Piece, type Waiting } from '../home-new/brought';
+import { isWorking, type Model } from '../model';
 import type { Thing } from '../side/thing';
 import { newLooks } from '../told';
+import { isReady } from '../verdict';
 import type { Worker } from './day';
 
 const DAY = 24 * 3_600_000;
@@ -22,7 +23,7 @@ export interface Row {
   word: string; // what its time is of, where the head of the list does not say it: "Merged"
   at: IsoTime;
   text: string;
-  link: { says: string; thing: Thing } | null; // the verdict, in place of the text
+  link: { says: string; failed?: boolean; beside?: string; thing: Thing } | null; // the verdict on its task, in place of the text. beside: what he may not have heard
   isNew: boolean;
   thing: Thing;
   chats: Id[];
@@ -33,6 +34,7 @@ export interface Row {
 export interface Lane {
   p: Piece;
   w: Waiting;
+  works: boolean; // another chat of the piece is at work meanwhile
 }
 export interface Column {
   id: Id;
@@ -60,7 +62,7 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
     const pieces = by.get(project.id) ?? [];
     const at = countOf(model, project.id);
     const is = (x: Piece['is']) => pieces.filter((p) => p.is === x).sort((a, b) => b.lastAt - a.lastAt);
-    const lanes = pieces.flatMap((p) => p.waits.map((w) => ({ p, w }))).sort((a, b) => Number(a.w.is !== 'waits') - Number(b.w.is !== 'waits') || a.w.turn - b.w.turn);
+    const lanes = pieces.flatMap((p) => p.waits.map((w) => ({ p, w, works: p.chats.some((id) => goesOn(model, id)) }))).sort((a, b) => Number(a.w.is !== 'waits') - Number(b.w.is !== 'waits') || a.w.turn - b.w.turn);
     const there = new Set(pieces.flatMap((p) => p.chats));
     const rests = [
       ...is('rests').map((p) => restOf(model, p, told)),
@@ -70,6 +72,11 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
     return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests };
   });
 }
+
+const goesOn = (model: Model, id: Id): boolean => {
+  const c = model.chat(id);
+  return !!c && isWorking(c) && !isSilent(c);
+};
 
 function orderOf(model: Model, project: Id): Column['order'] {
   let last: Column['order'] = null;
@@ -82,14 +89,6 @@ function orderOf(model: Model, project: Id): Column['order'] {
 
 /* ---------- what came of it ---------- */
 
-const heardOf = (n: number): string => (n ? `${n} ${n === 1 ? 'thing' : 'things'} you may not have heard` : '');
-
-// The verdict of a task that rests: only what the app knows, and as at the foot of the task. The one place on this page that words it.
-function verdictOf(t: Task | undefined, ready: Piece['ready']): Row['link'] {
-  const says = [ready && `Ready to ${ready.push ? 'push' : 'merge'}`, heardOf(foundIn(t))].filter(Boolean).join(', ');
-  return t && says ? { says, thing: { kind: 'task', id: t.id } } : null;
-}
-
 const SIGNS: Record<NonNullable<Piece['out']>['is'], WorkIs> = { came: 'done', failed: 'failed', stopped: 'stopped', made: 'stopped', unknown: 'unknown' };
 const WORDS = { came: '', failed: 'Failed', stopped: 'Stopped', made: 'New', unknown: '' };
 
@@ -98,10 +97,18 @@ function restOf(model: Model, p: Piece, told: ReadonlyMap<Id, { id: Id }>): Row 
   const task = model.task(p.taskId);
   const merged = !!task?.merged && out.at === task.merged.at;
   const look = p.chats.map((id) => told.get(id)).find(Boolean);
-  const link = model.offline ? null : (verdictOf(task, p.ready) ?? (look ? { says: heardOf(1), thing: { kind: 'told' as const, chatId: p.chats.find((id) => told.get(id) === look)!, look: look.id } } : null));
+  const { verdict } = p;
+  const beside = besideOf(verdict, p.found);
+  const link: Row['link'] = model.offline
+    ? null
+    : task && (verdict || beside)
+      ? { says: verdict?.words ?? beside, ...(verdict?.colour === 'failed' && { failed: true }), ...(verdict && beside && { beside }), thing: { kind: 'task', id: task.id } }
+      : look
+        ? { says: heardOf(1), thing: { kind: 'told', chatId: p.chats.find((id) => told.get(id) === look)!, look: look.id } }
+        : null;
   const text = onlyReady(out.text) ? '' : out.by && out.text ? `${out.by}: ${out.text}` : out.text;
-  const is = model.offline ? 'unknown' : out.asks ? 'ended' : out.is === 'came' && link && !/^Ready to \w+$/.test(link.says) ? 'open' : SIGNS[out.is];
-  return { key: p.key, name: p.name, is, word: merged ? 'Merged' : model.offline ? '' : WORDS[out.is], at: out.at, text: merged ? saidOf(model, p.chats.flatMap((id) => model.chat(id) ?? [])) : text, link, isNew: out.isNew || is === 'open', thing: p.pair ?? out.thing, chats: p.chats, finished: !model.offline && out.is === 'came' && !out.asks, merged, ready: p.ready ? (p.ready.push ? 'push' : 'merge') : null };
+  const is = model.offline ? 'unknown' : out.asks ? 'ended' : out.is !== 'came' ? SIGNS[out.is] : verdict && !beside ? signOf(verdict) : link ? (verdict?.sign === 'cross' ? 'failed' : 'open') : 'done';
+  return { key: p.key, name: p.name, is, word: merged ? 'Merged' : model.offline ? '' : WORDS[out.is], at: out.at, text: merged ? saidOf(model, p.chats.flatMap((id) => model.chat(id) ?? [])) : text, link, isNew: out.isNew || is === 'open', thing: p.pair ?? out.thing, chats: p.chats, finished: !model.offline && out.is === 'came' && !out.asks, merged, ready: p.ready && isReady(p.ready) ? (p.ready.push ? 'push' : 'merge') : null };
 }
 
 // What these chats said last, when it says more than that it is ready.
@@ -151,11 +158,12 @@ export interface HowItGoes {
   ready: { says: string; rows: Row[] } | null; // "2 ready to merge", behind it
   ended: { says: string; chatId: Id } | null; // "1 ended with a question", and the newest of them
 }
-// Pieces of work, not chats: each stands below it once.
+// Pieces of work, not chats. Of one piece several can be true: a chat of it asks, another one failed, a third is at work.
 export function goesOf(c: Column, now: number): HowItGoes {
   const pieces = (is: 'waits' | 'failed') => new Set(c.lanes.filter((l) => (l.w.is === 'waits') === (is === 'waits')).map((l) => l.p.key));
   const asks = pieces('waits');
-  const failed = [...pieces('failed')].filter((k) => !asks.has(k)).length;
+  const failed = pieces('failed').size;
+  const works = c.works.length + new Set(c.lanes.filter((l) => l.works).map((l) => l.p.key)).size;
   const part = (is: Goes['is'], n: number, word: string): Goes[] => (n ? [{ is, says: `${n} ${word}` }] : []);
   const days = daysOf(c.rests, now);
   const today = days.head === 'today' ? days.now.filter((r) => r.finished) : [];
@@ -164,7 +172,7 @@ export function goesOf(c: Column, now: number): HowItGoes {
   const ended = new Set(c.ended.map((id) => [...c.lanes.map((l) => l.p), ...c.works, ...c.limit, ...c.silent, ...c.rests].find((x) => x.chats.includes(id))?.key ?? id)).size;
   return {
     ended: ended ? { says: `${ended} ended with a question`, chatId: c.ended[0]! } : null,
-    parts: [...part('asks', asks.size, asks.size === 1 ? 'asks you' : 'ask you'), ...part('failed', failed, 'failed'), ...part('works', c.works.length, 'at work'), ...part('quiet', c.limit.length, 'used up'), ...part('quiet', c.silent.length, 'silent')],
+    parts: [...part('asks', asks.size, asks.size === 1 ? 'asks you' : 'ask you'), ...part('failed', failed, 'failed'), ...part('works', works, 'at work'), ...part('quiet', c.limit.length, 'used up'), ...part('quiet', c.silent.length, 'silent')],
     done: today.length ? `${today.length} finished today${merged ? `: ${merged} merged` : ''}` : '',
     ready: rows.length ? { says: `${rows.length} ready to ${rows.every((r) => r.ready === 'push') ? 'push' : 'merge'}`, rows } : null,
   };
@@ -195,12 +203,17 @@ export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => n
   return { of, quiet: ids.length && ids.length < places ? places - 1 : shortest() };
 }
 
-// A piece for the strip of the day.
+// The pieces for the strip of the day. A suggested task has no line: nobody has worked on it.
 export function workersOf(c: Column): Worker[] {
-  const now = (p: Piece, is: Worker['is'], at: IsoTime | null = null): Worker => ({ key: p.key, name: p.name, chats: p.chats, is, at: at ? Date.parse(at) : null });
-  const waits = new Map<string, Worker>();
-  for (const { p, w } of c.lanes) if (!waits.has(p.key)) waits.set(p.key, now(p, w.is === 'failed' ? 'failed' : 'asks', w.at));
-  return [...waits.values(), ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => (r.is === 'failed' ? { ...r, at: Date.parse(r.at) } : { ...r, is: 'over' as const, at: null })).map(({ key, name, chats, is, at }) => ({ key, name, chats, is: is as Worker['is'], at }))];
+  const now = ({ key, name, chats }: Pick<Worker, 'key' | 'name' | 'chats'>, is: Worker['is'], at: number | null = null, failed: number | null = null): Worker => ({ key, name, chats, is, at, failed });
+  const since = (l: Lane | undefined) => (l?.w.at ? Date.parse(l.w.at) : null);
+  const asked = c.lanes.filter((l) => !l.w.offer);
+  const lanes = [...new Set(asked.map((l) => l.p.key))].map((key) => {
+    const of = asked.filter((l) => l.p.key === key);
+    const asks = of.find((l) => l.w.is === 'waits');
+    return now(of[0]!.p, asks ? 'asks' : of[0]!.works ? 'works' : 'over', since(asks), since(of.find((l) => l.w.is === 'failed')));
+  });
+  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null))];
 }
 
 /* ---------- in words ---------- */

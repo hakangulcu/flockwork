@@ -8,7 +8,7 @@ import { RequestButton } from '../components/AllowButton';
 import type { HomeAct } from '../components/Home';
 import { CUT_OFF, clock } from '../model';
 import type { Thing } from '../side/thing';
-import { whenOf, type Out, type Piece, type Waiting } from './brought';
+import { besideOf, heardOf, signOf, whenOf, type Out, type Piece, type Waiting } from './brought';
 import type { Ended } from './ended';
 import type { LookRow } from './looks';
 import type { Noticed } from './noticed';
@@ -39,8 +39,6 @@ export function ageOf(at: string, now: number): string {
   return ms < 3_600_000 || ms >= 48 * 3_600_000 ? lasted(ms) : `${Math.floor((ms + 60_000) / 3_600_000)} h`;
 }
 
-const things = (n: number) => `${n} ${n === 1 ? 'thing' : 'things'} you may not have heard`;
-
 // What nobody told him of the branches of this work. Each opens the page of what it speaks of.
 export const Heard = ({ looks, does }: { looks: readonly LookRow[]; does: Does }) =>
   looks.map((l) => (
@@ -67,7 +65,13 @@ export const joined = (parts: readonly ReactNode[]): ReactNode =>
 
 // The third line. short: only what he can open. null: nothing to say.
 export function Far({ p, found, does, short }: { p: Piece; found: number; does: Does; short?: boolean }) {
-  const { far, ready, way, out } = p;
+  const { far, verdict, way, out } = p;
+  const task = (says: string, failed?: boolean) =>
+    says && p.taskId && (
+      <button type="button" className="c-link" data-is={failed ? 'failed' : undefined} onClick={() => does.act({ do: 'task', taskId: p.taskId!, projectId: p.project.id })}>
+        {says}
+      </button>
+    );
   const parts: ReactNode[] = [
     !short && far.at && (
       <span className="cw-by">
@@ -91,15 +95,12 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
         Move to {way.to.name}
       </RequestButton>
     ),
-    (ready || found > 0) && p.taskId && (
-      <button type="button" className="c-link" onClick={() => does.act({ do: 'task', taskId: p.taskId!, projectId: p.project.id })}>
-        {[ready && `Ready to ${ready.push ? 'push' : 'merge'}`, found > 0 && things(found)].filter(Boolean).join(', ')}
-      </button>
-    ),
+    verdict && task(verdict.words, verdict.colour === 'failed'),
+    task(besideOf(verdict, found)),
   ].filter(Boolean);
   return joined(parts);
 }
-const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || !!p.way || !!p.ready || found > 0 || (p.is === 'rests' && !!p.out?.both);
+const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.agents || !!p.way || !!p.verdict || found > 0 || (p.is === 'rests' && !!p.out?.both);
 
 // What a press on such a row opens: of a task at work its page, where all of its chats stand.
 export const opensAt = (p: Piece): Thing => p.pair ?? (p.is === 'works' && p.taskId ? { kind: 'task', id: p.taskId } : { kind: 'chat', id: p.chatId });
@@ -138,11 +139,11 @@ export const ResultLine = memo(function ResultLine({ row, before, dim, lit, does
   const cut = out?.is === 'stopped' && out.text === `${CUT_OFF}.`;
   const word = merged ? 'Merged' : cut ? 'Cut off' : out && WORD[out.is];
   const at = merged ?? row.at;
-  const is: WorkIs = out && out.is !== 'came' ? SIGN[out.is] : found || looks.length ? 'open' : 'done';
+  const is: WorkIs = out && out.is !== 'came' ? SIGN[out.is] : p?.verdict?.sign === 'cross' ? 'failed' : found || looks.length ? 'open' : p?.verdict ? signOf(p.verdict) : 'done';
   const words = !out ? '' : cut ? '' : out.merged ? out.text.replace(/^Merged into /, 'Into ') : out.text;
   const far = row.inside ? null : p ? hasFar({ p, found }) && <Far p={p} found={found} does={does} short /> : row.taskId && (
     <button type="button" className="c-link" onClick={() => does.act({ do: 'task', taskId: row.taskId!, projectId: project.id })}>
-      {things(found)}
+      {heardOf(found)}
     </button>
   );
   return (

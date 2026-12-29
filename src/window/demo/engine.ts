@@ -1,6 +1,6 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
-import type { Account, AccountSharingState, ApplySharingResult, BranchFinding, BranchList, Chat, EngineEvent, ExistingChat, FinishResult, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import type { Account, AccountSharingState, ApplySharingResult, BranchFinding, BranchList, Chat, EngineEvent, ExistingChat, FinishResult, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, Trail, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { wordsKey } from '../../shared/pull-words';
@@ -8,6 +8,7 @@ import { CANCELLED } from '../../shared/mix-words';
 import { heard } from '../../shared/says';
 import { startsOnScreen } from '../../shared/screen';
 import { Findings, lineOf, wordsOf } from '../../shared/search';
+import { checksNow } from '../../shared/verdict';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
@@ -62,6 +63,9 @@ export class DemoEngine implements Connection {
       // He has trusted its projects, but for those that ask it in the day.
       const projects = this.state.app.projects.map((p) => (p.found || p.trusted || chats.some((c) => c.projectId === p.id && c.asksTrust) ? p : { ...p, trusted: { at: '2026-12-01T09:00:00.000Z', folder: p.repoPath } }));
       this.state = { ...this.state, app: { ...this.state.app, projects, chats } };
+      // How the checks of each task stand, as the engine reads it once its chats rest.
+      const tasks = this.state.app!.tasks.map((t) => (t.status === 'open' && !t.checks ? { ...t, checks: checksNow((demoTrail(this.state, { taskId: t.id }, { brief: true }) as Trail).summary) } : t));
+      this.state = { ...this.state, app: { ...this.state.app!, tasks } };
     }
     if (empty) {
       const app = this.state.app!;

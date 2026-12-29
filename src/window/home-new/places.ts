@@ -98,7 +98,7 @@ export function placesOf(model: Model, x: { pieces: readonly Piece[]; ended: rea
   rest.sort(newest);
   const results = rest.filter((r) => r.isNew || r.looks.length > 0 || r.inside || stood.has(r.key));
   const others = rest.filter((r) => !results.includes(r));
-  const merge = others.filter((r) => r.found > 0 || !!r.p?.ready);
+  const merge = others.filter((r) => r.found > 0 || !!r.p?.verdict);
   const known = others.filter((r) => !merge.includes(r));
   const earlier = known.filter((r) => model.now - Date.parse(r.at) < SEEN_FOR).slice(0, EARLIER);
   const lately = (list: PieceRow[]) => list.sort((a, b) => b.p.lastAt - a.p.lastAt);

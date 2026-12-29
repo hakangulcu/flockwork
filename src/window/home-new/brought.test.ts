@@ -3,10 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { APP_QUIT } from '../../shared/cuts';
 import { WAITS_FOR_USER } from '../../shared/describe';
-import type { AppState, BranchLook, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
+import { columnsOf } from '../projects/columns';
+import { checksNow } from '../../shared/verdict';
+import type { AppState, BranchLook, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, MergeState, Task, Trail, TranscriptItem } from '../../shared/protocol';
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
+import { demoTrail } from '../demo/trail';
+import { End, type EndProps } from '../calm/task/End';
 import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
@@ -307,18 +311,14 @@ it('a chat that failed has a lane until he presses Seen, and then stands with th
   expect([at.lanes['h-slow'], keysOf(at.results).includes('h-slow'), at.earlier.find((r) => r.p?.key === 'h-slow')?.out?.is]).toEqual([undefined, false, 'failed']);
 });
 
-it('a task that is ready to merge says so, also while another chat of it is at its limit, with what he may not have heard', () => {
+it('a task that git calls ready is not called so while another chat of it is at its limit', () => {
   const { s: held, since } = day('held');
   const s = change(change(held, 'h-code', { state: 'idle', lastTurnAt: ago(21) }), 'h-reader', { state: 'account_limit', limitResetsAt: null });
   git.says = new Map(mergeAsks(modelOf(s)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
   const row = rowOf(drawn(s, since), 'piece:t:t-voucher');
-  const { s: full, since: then } = day('rows');
-  git.says = new Map(mergeAsks(modelOf(full)).filter((a) => a.taskId === 't-limits').map((a) => [a.key, { step: 'ready', way: 'merge' }]));
-  const limits = rowOf(drawn(full, then), 'row:t:t-limits');
   git.says = new Map();
-  expect(row).toMatch(/used up[^]*>Ready to merge</);
-  expect(row).not.toContain('<time'); // beside who is at a limit a time reads as how long it is there
-  expect([wordsOf(limits).at(-1), /data-is="(\w+)"/.exec(limits)![1]]).toEqual(['Ready to merge, 2 things you may not have heard', 'open']);
+  expect(row).toContain('used up');
+  expect(row).not.toMatch(/<time|Ready to merge/); // beside who is at a limit a time reads as how long it is there
 });
 
 it('the accounts are set up at the first start and in Settings, not beside work', () => {
@@ -529,7 +529,7 @@ describe('what the app noticed', () => {
     const failed = { of: 'c1 a', count: 2, at: ago(9) };
     const asks = { of: 'R1', by: ['mira-k'], at: ago(8) };
     const lines = (pullNews: object | undefined, opened: string[] = []) =>
-      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, ...pullNews } } : {}) }, ...rest] } }), opened);
+      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
     const [line, ...more] = lines({ failed, asks });
     expect(more).toEqual([]);
     expect([line!.name, line!.says, line!.thing, line!.since]).toEqual(['Short answers', '2 checks of pull request 212 failed.', { kind: 'task', id: t!.id }, failed.at]);
@@ -594,7 +594,7 @@ describe('Seen at what the app noticed', () => {
     expect(kinds(model({ progress: s.app!.progress!.map((x) => ({ ...x, stalled: { ...x.stalled!, since: ago(9) } })) }), all)).toEqual(['busy']);
     expect(kinds(model({ chats: s.app!.chats.map((c) => (c.id === 'n-dead' ? { ...c, agents: c.agents!.map((a) => ({ ...a, id: `${a.id}x` })) } : c)) }), all)).toEqual(['silent']);
 
-    const pull = (failed: boolean, of = 'c1 a') => with_({ meanwhile: undefined, pull: { repo: 'demo/app', number: 212 }, pullNews: { at: ago(1), failed: failed ? { of, count: 1, at: ago(1) } : null, asks: null } });
+    const pull = (failed: boolean, of = 'c1 a') => with_({ meanwhile: undefined, pull: { repo: 'demo/app', number: 212 }, pullNews: { at: ago(1), failed: failed ? { of, count: 1, at: ago(1) } : null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false } });
     const put = homeNow(pull(true), [], since).noticed.filter((x) => x.key.startsWith('pull')).reduce<Away>(putAway, all);
     expect(kinds(pull(true, 'c2 b'), forgets(put, pull(true)))).toEqual([]);
     const passed = forgets(put, pull(false));
@@ -744,5 +744,56 @@ describe('what nobody told him about a pushed branch', () => {
     expect(on(change(s, 'o-autumn', { state: 'crashed' }))).toBeNull();
     const { answeredAt } = s.app!.chats.find((c) => c.id === 'o-autumn')!.words!;
     expect(on(change(s, 'o-autumn', {}, { ends: { id: 'e', text: 'Shall I merge it?', at: answeredAt! } }))).toBeNull();
+  });
+});
+
+describe('Home, All projects and the page of a task say the same words of it', () => {
+  const { s: held, since } = day('held');
+  const task = held.app!.tasks.find((t) => t.id === 't-voucher')!;
+  const cwd = task.worktreePath!;
+  const trusted = { ...held, app: { ...held.app!, projects: held.app!.projects.map((p) => ({ ...p, trusted: { at: ago(99), folder: '/' } })) } };
+  const limit = { state: 'account_limit' as const, limitResetsAt: ago(-60), limitModel: null };
+  const rests = (reader: Partial<Chat> = { state: 'idle', limitResetsAt: null, limitModel: null, failedCommand: 'npm run lint' }) => change(change(trusted, 'h-code', { state: 'idle', lastTurnAt: ago(5), cwd }), 'h-reader', { cwd, ...reader });
+  const ran = (chatId: string, min: number, command: string, ok: boolean, text: string) =>
+    [
+      { type: 'user_text' as const, text: 'Look at it', from: 'user' },
+      { type: 'tool_call' as const, callId: command, name: 'Bash', input: { command }, subagentOf: null },
+      { type: 'tool_result' as const, callId: command, ok, text },
+      { type: 'turn_end' as const, costUsd: null, inputTokens: 1, outputTokens: 1 },
+    ].map((item, i) => ({ chatId, seq: i + 1, at: ago(min - i / 100), item }));
+  const passed = { 'h-code': ran('h-code', 20, 'npm test', true, ' Test Files  2 passed (2)\n      Tests  9 passed (9)') };
+  const lint = { ...passed, 'h-reader': ran('h-reader', 30, 'npm run lint', false, 'a.ts: error') }; // whatever passed later, and whoever ran it
+  const finding = (id: string) => ({ id, kind: 'open' as const, by: { chatId: 'h-code' }, at: ago(6), text: `Case ${id} is missing.`, place: { chatId: 'h-code', seq: 1 }, told: null });
+  const unheard: Task['unheard'] = { state: 'answered', at: ago(4), leadId: null, asked: ago(4), newer: null, toldSince: null, answer: { at: ago(4), model: 'Sonnet', reports: 1, leftOut: 0, findings: [finding('a'), finding('b')] }, earlier: [] };
+  const two = '2 things you may not have heard';
+  const git_ = (x: Partial<MergeState>) => ({ step: 'ready', way: 'merge', branch: 'b', base: 'main', at: { head: 'h', base: 'b' }, commits: 2, conflicts: [], waitsFor: [], looked: [], blocker: null, running: null, link: null, ...x }) as MergeState;
+
+  // the words, the sign of both rows, what stands beside the words
+  it.each<[string, string, string, string, ClientState, Record<string, ReturnType<typeof ran>>, MergeState, Task['unheard']]>([
+    ['ready', 'Ready to merge', 'done', '', rests(), passed, git_({}), undefined],
+    ['ready, with what he may not have heard', `Ready to merge, ${two}`, 'open', '', rests(), passed, git_({}), unheard],
+    ['a failed check that nothing settled', 'Not ready: 1 check failed', 'failed', two, rests(), lint, git_({}), unheard],
+    ['conflicts', 'Not ready: conflicts with main', 'failed', '', rests(), passed, git_({ step: 'conflict', conflicts: ['a.ts'] }), undefined],
+    ['work that is not committed', 'Not ready: 2 files are not committed', 'open', '', rests(), passed, git_({ step: 'blocked', blocker: { is: 'uncommitted', files: 2, text: '', items: [], more: 0, fix: '', ask: 'commit' } as unknown as MergeState['blocker'] }), undefined],
+    ['used up', 'Used up until 4:00 PM', 'open', '', rests(limit), passed, git_({}), undefined],
+  ])('%s', (_, words, sign, beside, s, transcripts, m, heard) => {
+    const { summary } = demoTrail({ ...s, transcripts }, { taskId: task.id }, {}) as Trail;
+    const now = { ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: checksNow(summary), unheard: heard } : t)) } };
+    const model = modelOf(now);
+    const merges = new Map(mergeAsks(model).map((a) => [a.key, m]));
+    const page = renderToStaticMarkup(createElement(End, { model, run: async () => {}, t: model.task(task.id), coder: model.chat('h-code'), merging: { m }, pulling: { mine: true }, finishing: {}, summary } as unknown as EndProps));
+    expect(/class="t-name">([^<]*)/.exec(page)![1]).toBe(words);
+
+    git.says = merges;
+    const home = /<li[^>]*data-item="(?:row|piece):t:t-voucher[^]*?<\/li>/.exec(drawn(now, since))![0];
+    git.says = new Map();
+    const c = columnsOf(model, merges).find((x) => x.id === task.projectId)!;
+    const [rest, held] = [c.rests.find((r) => r.key === 't:t-voucher'), c.limit.find((p) => p.key === 't:t-voucher')];
+    const says = (html: string) => html.replace(/<[^>]+>/g, ' ').toLowerCase();
+    expect(says(home)).toContain(words.toLowerCase());
+    expect((held?.says ?? rest!.link!.says).toLowerCase()).toContain(words.toLowerCase());
+    expect([/class="cw-sign" data-is="(\w+)"/.exec(home)![1], held ? 'open' : rest!.is]).toEqual([sign, sign]);
+    expect([says(home).includes(two), rest?.link?.beside ?? '']).toEqual([!!beside || words.includes(two), beside]);
+    expect(home).not.toContain('The command');
   });
 });

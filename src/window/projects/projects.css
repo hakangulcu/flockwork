@@ -5,6 +5,7 @@
 .pj :is(h1,h2,p,ul){margin:0;padding:0;list-style:none}
 .pj .cw-row{transition:background-color .1s}
 .pj .cw-text .c-link{position:relative;z-index:1;color:var(--c-ink1)}.pj .cw-text .c-link:hover{color:var(--c-ink)}
+.pj .cw-text .c-link[data-is=failed]{color:var(--c-failed)}
 .pj .cw-row[data-before] .cw-text{color:var(--c-ink2)}
 
 /* what does not belong to one place: not connected, and a hidden project that needs him */

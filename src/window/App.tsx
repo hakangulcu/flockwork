@@ -39,7 +39,7 @@ import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
 import { countOf } from './counts';
-import { readyTasks } from './home';
+import { readyTasks, readyWords } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { useAllMerges } from './state/merges';
@@ -1605,7 +1605,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }
   };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
-  const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
+  const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, readyWords(t)]) : []);
   const hasFolded = !NEXT && viewTasks.some((t) => folded.has(t.id));
   const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
   // Home and All projects, before there is anything to show on them.

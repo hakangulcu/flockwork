@@ -20,7 +20,7 @@ export const Strip = memo(function Strip({ bars, axis, over, onOver, onOpen }: {
             data-is={b.is}
             data-lit={b.key === over || undefined}
             style={{ left: x(b.from), right: `calc(100% - ${x(b.to)})`, top: 6 + b.lane * 8 }}
-            title={`${b.name}\n${b.is === 'failed' ? `Failed ${at(b.from)}` : b.is === 'asks' ? `Asks you since ${at(b.from)}` : b.is === 'works' ? `At work since ${at(b.from)}` : `${at(b.from)} to ${at(b.to)}`}`}
+            title={`${b.name}\n${b.is === 'failed' ? `Failed ${at(b.since)}` : b.is === 'asks' ? `Asks you since ${at(b.since)}` : b.is === 'works' ? `At work since ${at(b.since)}` : `${at(b.since)} to ${at(b.until)}`}`}
             onPointerEnter={() => onOver(b.key)}
             onClick={() => onOpen(b)}
           />

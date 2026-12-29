@@ -8,7 +8,8 @@ import { startsNow, works } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
 import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, planNow, planSays, presentAgents, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, stepText } from '../model';
-import { foundFolders, fullUntil, needCards, openAt, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
+import type { Verdict } from '../../shared/verdict';
+import { foundFolders, fullUntil, needCards, openAt, readyTasks, verdictsOf, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
 import { morning, notStarted } from '../night';
 import { limitEnds, limitSays, limitWords, nextThere, triesAgain, USED_UP, usedUpNow } from '../accountWords';
@@ -92,6 +93,7 @@ export interface Piece {
   inside: Out[]; // its agents that failed, and what other chats of the task answered him
   lastAt: number;
   ready: ReadyTask | null;
+  verdict: Verdict | null; // on its task once it rests, when that says more than the row: ready, or what holds it back
   found: number; // things in its task that he may not have heard and did nothing with. 0 while somebody works on it again
   way?: { chatId: Id; name: string; to: NonNullable<NeedCard['move']> }; // at its limit: another account has room for that chat
   pair?: Thing; // two tasks that build two answers to one question are one piece: the two side by side
@@ -170,6 +172,10 @@ function heldOf(model: Model, chats: readonly Chat[]): { c: Chat; says: string; 
 const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0))) || Date.parse(c.createdAt);
 
 // As at the foot of the task.
+export const heardOf = (n: number): string => (n ? `${n} ${n === 1 ? 'thing' : 'things'} you may not have heard` : '');
+// Behind the verdict of a task: what he may not have heard, unless the words name it already.
+export const besideOf = (v: Verdict | null, found: number): string => (v?.words.endsWith(heardOf(found)) ? '' : heardOf(found));
+export const signOf = (v: Verdict): 'done' | 'failed' | 'open' => (v.sign === 'tick' ? 'done' : v.sign === 'cross' ? 'failed' : 'open');
 export const foundIn = (t: Task | undefined): number => (t?.status === 'open' && !t.merged ? openOf(t.unheard).length : 0);
 
 const newestOf = <T extends { at: IsoTime | null }>(list: T[]): T | undefined => list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))[0];
@@ -250,6 +256,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const cards = needCards(model, his);
   const cardOf = new Map(cards.map((c) => [c.id, c]));
   const ready = new Map(readyTasks(model, merges).map((r) => [r.taskId, r]));
+  const verdicts = verdictsOf(model, merges);
   const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (iso: string) => resetTime(iso, model.now).replace(/^at /, '') };
   const all = groups(model, new Set(cardOf.keys()));
   const keyOf = new Map([...all].flatMap(([key, chats]) => chats.map((c) => [c.id, key])));
@@ -293,6 +300,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       inside: model.offline ? [] : chats.flatMap((c) => failedOf(model, c, name, project.name, opened)),
       lastAt: Math.max(...chats.map(lastOf)),
       ready: (task && ready.get(task.id)) ?? null,
+      verdict: (task && verdicts.get(task.id)) ?? null,
       found: is === 'works' ? 0 : foundIn(task),
       ...(held?.way ? { way: held.way } : {}),
     };
@@ -350,7 +358,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     return [
       {
         ...p,
-        ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
+        ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, verdict: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
         ...{ says, by: speaks ? name(speaks) : '', saysAt: (at ?? speaks ?? newest!).saysAt, way: at?.way },
         ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
         far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined),
@@ -396,6 +404,7 @@ function offerOf(model: Model, t: Task, turn: number, from: string | null): Piec
     inside: [],
     lastAt: Date.parse(t.createdAt),
     ready: null,
+    verdict: null,
     found: 0,
   };
 }

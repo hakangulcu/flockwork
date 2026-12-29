@@ -408,12 +408,15 @@ function Ended({ r, now, over, opened, act }: { r: Row; now: number; over: boole
       state={[r.word, dayOf(r.at, now, clock)].filter(Boolean).join(' ')}
       at={r.at}
       most={1}
-      title={r.text || undefined}
+      title={(r.link ? [r.link.says, r.link.beside].filter(Boolean).join(' · ') : r.text) || undefined}
       text={
         r.link ? (
-          <button type="button" className="c-link" onClick={() => act.open(r.link!.thing)}>
-            {r.link.says}
-          </button>
+          <>
+            <button type="button" className="c-link" data-is={r.link.failed ? 'failed' : undefined} onClick={() => act.open(r.link!.thing)}>
+              {r.link.says}
+            </button>
+            {r.link.beside && ` · ${r.link.beside}`}
+          </>
         ) : (
           r.text
         )

@@ -35,6 +35,14 @@ describe('from when to when a chat was at work', () => {
     expect(spans('09:00 order, 09:01 said, 09:01 end, 09:09 order, 09:10 end', { own: true, worked: () => true })).toEqual(['09:00-09:01', '09:09-09:10']);
   });
 
+  it('ends with its last line where the app quit: what is written at the next start is no work', () => {
+    const own = { own: true, worked: () => true };
+    expect(spans('08:00 order, 08:02 asks q, 08:09 cut, 08:09 closed q', own)).toEqual(['08:00-08:02']);
+    expect(spans('08:00 order, 08:01 call, 08:02 cut, 08:02 closed q, 08:04 order, 08:05 said, 08:05 end', own)).toEqual(['08:00-08:01', '08:04-08:05']);
+    expect(spans('08:00 order, 08:02 asks q, 08:20 closed q, 08:24 back, 08:25 end', own)).toEqual(['08:00-08:02', '08:20-08:25']); // he allowed it
+    expect(spans('08:00 order, 08:02 asks q, 08:20 closed q', own)).toEqual(['08:00-08:02']);
+  });
+
   it('goes on until now only for one that is at work and gave a sign, and an order alone is no work', () => {
     const busy = { works: true };
     expect(spans('14:40 order, 14:52 call', busy)).toEqual(['14:52-15:00 now']);
@@ -78,12 +86,25 @@ describe('the day of a project', () => {
     put('closed', '08:00', order);
     put('closed', '08:01', { type: 'assistant_text', text: 'Done.' });
     put('elsewhere', '08:00', order);
+    put('quit', '08:10', order);
+    put('quit', '08:12', call('3'));
+    put('quit', '08:16', { ...end, cut: 'quit' });
+    put('quit', '08:16', { type: 'permission_closed', requestId: 'r' });
+    for (const id of ['slept', 'woke']) {
+      put(id, '08:30', { type: 'note', text: 'New.' });
+      put(id, '08:35', order);
+      put(id, '08:36', call('4'));
+      put(id, '08:48', back('4'));
+      put(id, '08:49', end);
+    }
     const work = store.db.prepare('INSERT INTO worked (chat_id, task_id, account_id, slot, ms) VALUES (?, ?, ?, ?, ?)');
     for (let t = at('09:00'); t < at('09:33'); t += SLOT_MS) work.run('lead', '', 'a', t / SLOT_MS, SLOT_MS);
+    // Neither has a whole slot in its silence of twelve minutes. The Mac of the first one slept in the middle of it.
+    for (const [id, a, b] of [['slept', 2, 3], ['woke', 5, 9]] as const) for (const [t, min] of [[at('08:30'), a], [at('08:40'), b]] as const) work.run(id, '', 'a', t / SLOT_MS, min * 60_000);
     const chat = (id: string, x: Partial<Chat> = {}) => ({ id, projectId: 'p', state: 'idle', ...x }) as Chat;
-    const chats = [chat('lead'), chat('found', { found: 'terminal' }), chat('closed', { removedAt: new Date(at('08:05')).toISOString() }), chat('elsewhere', { projectId: 'q' }), chat('quiet')];
+    const chats = [chat('lead'), chat('found', { found: 'terminal' }), chat('closed', { removedAt: new Date(at('08:05')).toISOString() }), chat('elsewhere', { projectId: 'q' }), chat('quiet'), chat('quit'), ...['slept', 'woke'].map((id) => chat(id, { createdAt: new Date(at('08:35')).toISOString() }))];
     const day = await readDay(store, chats, { projectId: 'p', since: new Date(at('08:01')).toISOString() }, at('12:00'));
     const said = day.chats.map((c) => `${c.chatId} ${c.spans.map((s) => `${s.from.slice(11, 16)}-${s.to.slice(11, 16)}`).join(' ')}`);
-    expect(said).toEqual(['lead 09:00-09:33', 'found 10:30-10:31 11:00-11:09', 'closed 08:01-08:01']);
+    expect(said).toEqual(['lead 09:00-09:33', 'found 10:30-10:31 11:00-11:09', 'closed 08:01-08:01', 'quit 08:10-08:12', 'slept 08:35-08:36 08:48-08:49', 'woke 08:35-08:49']);
   });
 });
