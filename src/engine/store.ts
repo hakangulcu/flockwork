@@ -944,17 +944,18 @@ export class Store {
   }
 
   // What says how far its plan is, of the lines after this one, oldest first: the calls of these tools with their answers, also
-  // to a call from before, and the notes.
+  // to a call from before (callId), the notes, and behind the last of these calls what tells when its turns ended and began.
   planLines(chatId: Id, after: number, tools: readonly string[], callId?: string): TranscriptEvent[] {
     const rows = this.db
       .prepare(
         `WITH lines AS MATERIALIZED (
-           SELECT seq, at, item, json_extract(item, '$.type') AS type, json_extract(item, '$.callId') AS call FROM transcript
-           WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('tool_call', 'tool_result', 'note')
-         ), calls AS (SELECT call FROM lines WHERE type = 'tool_call' AND json_extract(item, '$.name') IN (${tools.map(() => '?').join(', ')}))
-         SELECT seq, at, item FROM lines WHERE type = 'note' OR call = ? OR call IN calls ORDER BY seq`,
+           SELECT seq, at, item, json_extract(item, '$.type') AS type, json_extract(item, '$.callId') AS call, json_extract(item, '$.subagentOf') AS agent FROM transcript
+           WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('tool_call', 'tool_result', 'note', 'user_text', 'assistant_text', 'turn_end', 'error')
+         ), calls AS (SELECT seq, call FROM lines WHERE type = 'tool_call' AND agent IS NULL AND json_extract(item, '$.name') IN (${tools.map(() => '?').join(', ')}))
+         SELECT seq, at, item FROM lines WHERE type = 'note' OR call = ? OR call IN (SELECT call FROM calls)
+           OR (type <> 'tool_result' AND agent IS NULL AND seq > (SELECT COALESCE(MAX(seq), ?) FROM calls)) ORDER BY seq`,
       )
-      .all(chatId, after, ...tools, callId ?? '') as Row[];
+      .all(chatId, after, ...tools, callId ?? '', callId ? after : Number.MAX_SAFE_INTEGER) as Row[];
     return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }));
   }
 

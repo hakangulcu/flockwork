@@ -952,6 +952,14 @@ it('knows how far the plan of a chat outside is, and which pull requests its fil
   expect(one().pulls).toEqual([pull(7), pull(10)]);
   expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
 
+  // It rests, and a chat gives it a new job: that plan was for the one before.
+  const later = (min: number) => ({ timestamp: new Date(Date.now() + min * MINUTE).toISOString() });
+  write(fileOf('s-1', dir), { ...answered('e1', 'I stop here.'), ...later(1) }, fromApp('5', 'lead', 'Now the import', later(30)), { ...calls('5b', 'Bash', { command: 'make import' }), ...later(30) });
+  await h.waitFor(() => one().step?.text.includes('make import'), 'its work on that');
+  expect(planNow(one())).toBeNull();
+  write(fileOf('s-1', dir), { ...plans('6', { start: 2 }), ...later(31) });
+  await h.waitFor(() => planSays(one()), 'the plan that it goes on with');
+
   // An earlier version kept no plan: it is read once from the transcript.
   await h.close(true);
   const store = new Store(path.join(home, 'data'));

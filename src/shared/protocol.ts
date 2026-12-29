@@ -993,6 +993,9 @@ export interface ChatPlan {
   steps: PlanStep[]; // in their order
   at: IsoTime; // when the chat last touched it: show its age when it matters
   callId: string; // the call that did
+  // Since then. planNow reads them, with the times of the agents: the plan is not of the present work once all of them rested.
+  ended?: IsoTime; // its last turn is over since this time
+  pauses?: [IsoTime, IsoTime][]; // from the end of a turn to the order that began the next one
 }
 
 export interface PlanStep {
