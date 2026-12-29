@@ -1,5 +1,5 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
-import { countOf, leftOut, modelAtWork, needsHim, type Counts } from '../counts';
+import { countOf, leftOut, needsHim, type Counts } from '../counts';
 import { taskWords } from '../listWords';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Id, Project } from '../../shared/protocol';
@@ -9,8 +9,6 @@ import { moved } from '../state/tabs';
 import { keepInSight } from './openTab';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
-import type { Vendor } from '../calm/parts';
-import { WorkSign } from '../calm/work';
 import { projectItems } from '../calm/find/ThingMenus';
 import { nightLine } from '../night';
 import { NEXT } from '../state/pages';
@@ -23,7 +21,6 @@ export interface ProjectTab {
   found?: boolean; // only there while a chat is open in its folder
   is: Shape; // the sign that the project has in the list of chats too (taskWords)
   says?: string; // that sign in words
-  vendor?: Vendor; // whose colour that has while somebody is at work there
   still?: boolean; // silent or used up: white
   needs: number; // needsHim
   calm?: boolean; // of these nobody asks, they only failed: the number is white
@@ -34,9 +31,9 @@ export const tabsOf = (model: Model, projects: readonly Project[], verdicts?: Re
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
     const at = countOf(model, p.id);
     if (!NEXT) return { id: p.id, name: p.name, found: p.found, ...earlier(model, chats, at), needs: needsHim(at) };
-    const shown = chats.filter((c) => !leftOut(model).has(c.id));
-    const { sign, short, still, calm } = taskWords(model, shown, at.tasks.length, verdicts);
-    return { id: p.id, name: p.name, found: p.found, is: sign, says: short, vendor: modelAtWork(model, shown), still, needs: needsHim(at), calm: calm && !at.tasks.length };
+    const { sign, short, still, calm } = taskWords(model, chats.filter((c) => !leftOut(model).has(c.id)), at.tasks.length, verdicts);
+    // One that ended with a question to him has the sign of those that ask, as in All projects; its words say which it is.
+    return { id: p.id, name: p.name, found: p.found, is: sign === 'ended' ? 'waiting' : sign, says: short, still, needs: needsHim(at), calm: calm && !at.tasks.length };
   });
 
 // The earlier look: green as long as one works there, else who needs him.
@@ -69,8 +66,8 @@ const SIDE_SAYS: Record<SideIs, string> = {
 // The list at the left. The last four: it cannot be seen now, and why.
 export type ListIs = 'shown' | 'hidden' | 'narrow' | 'settings' | 'trail' | 'covered';
 const LIST_SAYS: Record<ListIs, string> = {
-  shown: NEXT ? 'Fold the list of chats to its signs' : 'Hide the list of chats',
-  hidden: 'Show the list of chats (⌘F)', // in the new pages its signs stay (calm/list/Strip.tsx)
+  shown: 'Hide the list of chats',
+  hidden: 'Show the list of chats (⌘F)',
   narrow: 'The window is too narrow for the list of chats',
   settings: 'Go back from Settings to see the list of chats',
   trail: 'Go back from What happened to see the list of chats',
@@ -93,6 +90,7 @@ export function TopBar(props: {
   onRemoveProject?(id: Id): void;
   list?: boolean; // the list of all chats is open
   listIs?: ListIs; // what the button for it says; without it the page has no such list
+  strip?: boolean; // folded, it leaves its signs there (calm/list/Strip.tsx)
   onList?(): void;
   onImport(): void;
   onHistory(): void;
@@ -233,7 +231,7 @@ export function TopBar(props: {
         })
       }
     >
-      {p && signed(p) && (NEXT && (p.is === 'working' || p.is === 'ended') ? <WorkSign is={p.is === 'ended' ? 'ended' : 'works'} vendor={p.vendor} /> : <Sign is={p.is} title={p.says} />)}
+      {p && signed(p) && <Sign is={p.is} title={p.says} />}
       <span>{name}</span>
       {p && p.needs > 0 && <Count n={p.needs} calm={p.calm} />}
     </button>
@@ -250,7 +248,7 @@ export function TopBar(props: {
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
-    ...(NEXT && props.onList ? [{ label: props.list ? 'Fold the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
+    ...(NEXT && props.onList ? [{ label: props.list ? `${props.strip ? 'Fold' : 'Hide'} the list of chats` : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     { label: nightLine(props.night), onPick: props.onNight },
@@ -262,7 +260,7 @@ export function TopBar(props: {
       <Lights />
       {props.listIs && (
         // As at the other end: the press leaves the keys where they are.
-        <IconButton icon="list" className="tb-list" label={props.listIs === 'shown' ? `${NEXT ? 'Fold' : 'Hide'} the list of chats` : 'Show the list of chats'} title={LIST_SAYS[props.listIs]} aria-keyshortcuts={props.listIs === 'hidden' ? 'Meta+F' : undefined} disabled={props.listIs !== 'shown' && props.listIs !== 'hidden'} onMouseDown={(e) => e.preventDefault()} onClick={props.onList} />
+        <IconButton icon="list" className="tb-list" label={props.listIs === 'shown' ? `${props.strip ? 'Fold' : 'Hide'} the list of chats` : 'Show the list of chats'} title={props.strip && props.listIs === 'shown' ? 'Fold the list of chats to its signs' : LIST_SAYS[props.listIs]} aria-keyshortcuts={props.listIs === 'hidden' ? 'Meta+F' : undefined} disabled={props.listIs !== 'shown' && props.listIs !== 'hidden'} onMouseDown={(e) => e.preventDefault()} onClick={props.onList} />
       )}
       <div className="tb-tabs" role="tablist" aria-label="Home and projects" ref={list} onKeyDown={onKeyDown}>
         {tab('home', 'Home', 'Home (⌘1)')}

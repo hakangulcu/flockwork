@@ -205,10 +205,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
+  const strip = NEXT && page === 'map' && !!view && view !== 'all'; // only on the map of a project the list leaves its signs when it is folded
   const beside = NEXT && isBeside(width, treeOpen); // the page begins at the right of the list
   const [listSize, setListSize] = usePanelSize('list');
   const listWidth = listWidthOf(listSize, width);
-  const room = NEXT ? pageWidth(width, treeOpen, listWidth) : width;
+  const room = NEXT ? pageWidth(width, treeOpen, strip, listWidth) : width;
   const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), room, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)), width);
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
@@ -898,7 +899,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // run a chat it goes to what helps: the first steps on Home, or the accounts.
   const openNew = (known: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
     // On the account whose chats alone the list shows, or the new one would not be in it.
-    const account = NEXT ? accountOfNew(only, listIs) : null;
+    const account = NEXT ? accountOfNew(only, listIs, strip) : null;
     const fields = { ...(account && { account }), ...known };
     const step = model ? beforeNewChat(model) : 'chat';
     if (step === 'install' || step === 'signin') {
@@ -1829,6 +1830,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onList={() => setTreeOpen(!treeOpen)}
         list={treeOpen}
         listIs={listIs}
+        strip={strip}
         onImport={() => setDialog('existing')}
         onHistory={() => openHistory()}
         onPalette={() => setPaletteOpen(true)}
@@ -1839,9 +1841,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         side={sideIs}
         onSide={turnSide}
       />
-      <div className="body" ref={bodyRef} data-beside={beside || undefined} data-over={(NEXT && treeOpen && !beside) || undefined}>
+      <div className="body" ref={bodyRef} data-beside={beside || undefined} data-over={(strip && treeOpen && !beside) || undefined}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
-          {NEXT && (
+          {NEXT && (treeOpen || strip) && (
             <ChatList
               key={treeOpen ? 'list' : 'strip'}
               folded={!treeOpen}

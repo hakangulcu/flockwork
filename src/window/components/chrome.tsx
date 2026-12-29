@@ -1,7 +1,6 @@
 // The parts around the map: the chat tree and the status bar.
-import { WorkSign } from '../calm/work';
 import { NEXT } from '../state/pages';
-import { countOf, modelAtWork, onlyFailed, waitsForHim } from '../counts';
+import { countOf, onlyFailed, waitsForHim } from '../counts';
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id, type Task } from '../../shared/protocol';
@@ -409,7 +408,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
         </span>
       ) : (
         <span>
-          {works && NEXT ? <WorkSign is="works" vendor={modelAtWork(model, model.chats.filter((c) => model.live(c)))} /> : <Sign is={works || model.app.readsOpenChats ? 'working' : 'done'} />}
+          <Sign is={works || model.app.readsOpenChats ? 'working' : 'done'} />
           {model.app.readsOpenChats ? STILL_READING : `${works ? `${works} ${works === 1 ? 'chat' : 'chats'}` : 'Nobody'} at work`}
         </span>
       )}

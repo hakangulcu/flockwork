@@ -116,12 +116,6 @@ export function atWorkWords({ chats, agents }: Pick<Counts, 'chats' | 'agents'>)
 // Whose colour the lit sign has, null: white, as for a local model.
 const colourOf = (model: Model, c: Chat): Provider | null => [model.accountOf(c).provider].find((p) => p && p !== 'local') ?? null; // in the Claude app nobody may know the account
 const isLit = (c: Chat): boolean => isWorking(c) && !isSilent(c);
-// Of a project, a tab or the bottom line: that of the one model at work there, white where several are.
-export function modelAtWork(model: Model, chats: readonly Chat[]): Provider | null {
-  const at = chats.filter(isLit);
-  const [one, ...more] = new Set((at.length ? at : chats).map((c) => colourOf(model, c)));
-  return more.length ? null : (one ?? null);
-}
 // Of a piece of work: that of its lead, who is the first of these, while he or his agents work; else of who has worked longest. While
 // only a job of it goes on, of the lead.
 export function pieceAtWork(model: Model, [lead, ...others]: readonly Chat[]): Provider | null {

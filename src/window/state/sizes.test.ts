@@ -38,10 +38,11 @@ describe('panel sizes', () => {
     expect(clampSize(10, 0, sideLimits(1440))).toBe(350);
   });
 
-  it('the page begins beside the open list where the side fits there too; below that the list lies over it, and it begins beside the strip', () => {
-    expect([860, 861, 1299, 1300].map((w) => [pageWidth(w, false), pageWidth(w, true)])).toEqual([[860, 860], [813, 813], [1251, 1251], [1252, 1020]]);
+  it('the page begins beside the open list where the side fits there too; below that the list lies over it, and it begins beside the strip, or at the edge where there is none', () => {
+    expect([860, 861, 1299, 1300].map((w) => [pageWidth(w, false, true), pageWidth(w, true, true)])).toEqual([[860, 860], [813, 813], [1251, 1251], [1252, 1020]]);
+    expect([861, 1299, 1300].map((w) => [pageWidth(w, false, false), pageWidth(w, true, false)])).toEqual([[861, 861], [1299, 1299], [1300, 1020]]);
     // However wide he made the list, the side keeps its usual width beside it.
-    for (const w of [1300, 1380, 1440, 2102]) expect(sideRoom(pageWidth(w, true, listWidthOf(5000, w))).max, `beside the list in ${w}`).toBeGreaterThanOrEqual(700);
+    for (const w of [1300, 1380, 1440, 2102]) expect(sideRoom(pageWidth(w, true, true, listWidthOf(5000, w))).max, `beside the list in ${w}`).toBeGreaterThanOrEqual(700);
   });
 
   it('the side gets as narrow as he likes, but never too narrow for the 80 columns of a terminal, and in a small window stays as it was', () => {

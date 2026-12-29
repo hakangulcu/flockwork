@@ -16,10 +16,7 @@
 [data-pages=new] .tb-count{background:none;padding:0;min-width:0;font-size:var(--frame)}
 /* nobody asks: a number of those that only failed is white, as is the sign of a tab where all are silent or used up */
 [data-pages=new] :is(.tb-count,.need)[data-calm],[data-pages=new] .tb-tabs [data-still] .ui-sign{color:var(--c-ink)}
-[data-pages=new] .status :is(.out,.lim .low,.night){color:var(--c-ink);font-weight:500}
-/* their signs are those of the rows (work.css): who works is lit, a question at the end is a yellow "?", who is idle is quiet */
-:is(.tb-tabs,.status) .cw-sign{flex:none}:is(.tb-tabs,.status) .cw-sign[data-is=works]{margin:0 2px}.tb-tabs .cw-sign[data-is=ended]{width:12px;margin:0;font-size:14px;line-height:20px}
-[data-pages=new] :is(.tb-tabs,.status) .ui-sign:is(.done,.unread,.paused){color:var(--c-off)}
+[data-pages=new] .status :is(.out,.lim .low,.night){color:var(--c-ink);font-weight:500}[data-pages=new] .status .ui-sign.working{color:var(--c-ink2)}
 [data-pages=new] .status{height:32px;border-color:var(--c-line);color:var(--c-ink3)}
 /* the list of all chats comes from the left, as the side does from the right: over the page, which stays */
 [data-pages=new] .body{overflow:clip}
@@ -32,7 +29,7 @@
 /* what still opens in the earlier side (a task, History) lies over the page as the new one does */
 [data-pages=new] .body>.side{position:absolute;inset:0 0 0 auto;z-index:6;border:0;border-left:1px solid var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}
 
-/* where the page has the room it begins beside the list of all chats, and always beside its strip (state/sizes.ts) */
+/* where the page has the room it begins beside the list of all chats, and on the map of a project beside its strip (state/sizes.ts) */
 [data-pages=new] :is(.body[data-beside]>.tree,.body>.tree[data-folded]){position:relative;box-shadow:none}
 @media (min-width:861px){[data-pages=new] .body[data-over]{padding-left:48px}}
 /* an edge that he can drag has a mark in its middle */

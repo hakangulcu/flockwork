@@ -7,6 +7,11 @@
 .pj .cw-text .c-link{position:relative;z-index:1;color:var(--c-ink1)}.pj .cw-text .c-link:hover{color:var(--c-ink)}
 .pj .cw-text .c-link[data-is=failed]{color:var(--c-failed)}
 .pj .cw-row[data-before] .cw-text{color:var(--c-ink2)}
+/* who works and who asks is strong; a result is less so, and one that he has seen the least */
+.pj .cw-row:not([data-lane])>.cw-sign:is([data-is=done],[data-is=open],[data-is=stopped]){color:var(--c-ink3)}
+.pj .cw-row:not([data-lane])[data-still] .cw-name{color:var(--c-ink1)}
+.pj .cw-row:not([data-lane],[data-still]):is([data-is=done],[data-is=open],[data-is=stopped]) .cw-name{font-weight:500;color:var(--c-ink1)}
+.pj .cw-row:not([data-lane])[data-dim] .cw-name{color:var(--c-ink2)}.pj .cw-row:not([data-lane])[data-before] .cw-name{font-weight:400;color:var(--c-ink2)}
 
 /* what does not belong to one place: not connected, and a hidden project that needs him */
 .pj-top{padding:26px 32px 18px;color:var(--c-ink2);font:var(--c-words)}
@@ -24,6 +29,8 @@
 .pj-place{--from:calc(var(--gap)/-2);--to:calc(var(--gap)/-2)}.pj-place:first-child{--from:-32px}.pj-place:last-child,[data-under]>.pj-place{--to:-100vw}[data-under]>.pj-place{--from:-32px}
 .pj-place>*+*::before,[data-under]>.pj-place+.pj-place::before{content:"";position:absolute;top:0;left:var(--from);right:var(--to);height:2px;background:var(--c-rule)}
 .pj-places:not([data-under])>.pj-place+.pj-place:not(:empty)::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--gap)/-2 - 1px);width:2px;background:var(--c-rule)}
+/* none above "New project" where no quiet project stands over it */
+.pj-place>.pj-quiet[data-none]::before,[data-under]>.pj-place+.pj-place:has(>.pj-quiet[data-none]:first-child)::before{content:none}
 .pj[data-held]{cursor:grabbing;user-select:none}[data-col]>*{transition:opacity .15s}[data-col][data-is=held]>*{opacity:.5}
 
 /* the head of a project */
@@ -68,9 +75,6 @@
 .pj .cw-row[data-lane] .cw-name{font:600 15px/22px var(--c-font)}.pj .cw-row[data-lane] .cw-state{line-height:22px}
 .pj .cw-row[data-lane]>.cw-sign{margin-top:5px}.pj .cw-row[data-lane]>.cw-sign[data-is=asks]{margin-top:4px}
 .pj .cw-row[data-lane] .cw-text{margin-top:1px!important}.pj .cw-row[data-lane] code{font:13px/20px var(--mono);color:var(--c-ink)}
-/* one whose turn ended with a question has the frame of those that ask */
-.pj .cw-row[data-lane][data-is=ended]{border-color:var(--c-waits-edge);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}.pj .cw-row[data-lane][data-is=ended]>.cw-sign{margin-top:0}
-.pj .cw-row[data-lane][data-is=ended] .cw-state{font:600 14px/22px var(--c-font);color:var(--c-waits)}
 .pj-lanes .cw-in:has(>.pj-act){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 16px}.pj-lanes .cw-in:has(>.pj-act)>.cw-top{grid-column:1/-1}
 .pj-act{position:relative;z-index:1;grid-column:2;display:flex;gap:14px;align-items:baseline;margin-top:1px;font:var(--c-words)}.pj-act .c-link{color:var(--c-ink1)}.pj :is(.pj-act,.cw-far) .ui-button{height:auto;padding:0;border:solid var(--c-edge);border-width:0 0 1px;border-radius:0;background:none;font:inherit}
 .pj-question{font-weight:500;color:var(--c-ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}

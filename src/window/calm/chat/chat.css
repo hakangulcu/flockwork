@@ -41,7 +41,7 @@
 .k-line .k-one{display:inline-block;max-width:100%;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover b{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
 .k-line>i svg.ic,.k-fold svg.ic{width:10px;height:10px;color:var(--c-ink3);transition:transform .12s ease-out}[aria-expanded=true]>i svg.ic,.k-fold[aria-expanded=true] svg.ic{transform:rotate(90deg)}
-.k-line u{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px;animation:k-on 2.4s ease-in-out infinite}@keyframes k-on{50%{opacity:.35}}
+.k-line u,.k-now>i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px;animation:k-on 2.4s ease-in-out infinite}@keyframes k-on{50%{opacity:.35}}
 .k-in{margin:2px 0 4px 7px;padding-left:18px;border-left:1px solid var(--c-line)}.k-in.last{margin-bottom:14px}.s-chat .k-in>.md{padding:4px 0 6px;font:var(--c-words);color:var(--c-ink1)}
 .s-chat .k-in .detail .lbl{font:var(--c-small)}.s-chat pre.out,.s-chat .diff{border:1px solid var(--c-line);background:var(--k-code)}.s-chat .tl .ui-sign.done{color:var(--c-ink3)}
 /* an order that is over */
@@ -50,7 +50,7 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 /* ---------- the foot ---------- */
 .s-chat .cp-know{width:100%;max-width:calc(var(--line-w) + 2*var(--in));max-height:32vh;margin:0 auto}
 .k-foot{display:flex;flex-direction:column;min-height:0;width:100%;max-width:calc(var(--line-w) + 2*var(--in));margin:0 auto;padding:0 var(--in) 20px}
-.s-chat .k-now{flex:none;order:0;height:38px;padding:0;border:0;gap:10px;font:var(--c-small);color:var(--c-ink2)}.k-now>.cw-sign{flex:none;margin:0 2.5px}.k-now>small{color:var(--c-ink3)}.k-now>.k-there{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:19px;white-space:normal;overflow-wrap:anywhere}.k-there b{margin-right:6px;color:var(--c-waits);font-weight:600}
+.s-chat .k-now{flex:none;order:0;height:38px;padding:0;border:0;gap:10px;font:var(--c-small);color:var(--c-ink2)}.k-now>i{flex:none}.k-now>small{color:var(--c-ink3)}.k-now>.k-there{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:19px;white-space:normal;overflow-wrap:anywhere}.k-there b{margin-right:6px;color:var(--c-waits);font-weight:600}
 .s-chat .k-now .ui-button{height:26px;margin:0;padding:0 8px;border:0;box-shadow:none;color:var(--c-ink2);font:var(--c-small);font-weight:500}.s-chat .k-now .ui-button:first-of-type{margin-left:auto}.s-chat .k-now .ui-button:hover{color:var(--c-ink);background:var(--hover)}.s-chat .k-now .ui-button:last-child{margin-right:-8px}
 .s-chat .k-now .ui-button.danger{background:none;color:var(--c-failed)}
 .s-chat .say{padding:0}.s-chat .say:not(.term)>*{max-width:none}.s-chat .cmds{left:0;right:0}
@@ -96,6 +96,6 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 }
 /* a low window with large text: the card keeps the height that its buttons need, and what does not fit scrolls */
 @media (max-height:560px){.c-side:has(.k-foot)>header{padding-top:8px}.c-side:has(.k-foot)>header:not(:has(.s-faces)){padding-bottom:8px}.k-foot:has(>:is(.k-ask,.k-asks)){overflow-y:auto;padding-bottom:6px}.k-foot>:is(.k-ask,.k-asks){min-height:148px}.k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 14px 10px}.s-chat .permit .ask-top{display:none}.c-side .k-asks h3{margin-top:0}.s-chat .permit .req{margin-top:6px}.s-chat .permit .ui-actions{margin-top:8px}.s-chat .k-now:not([data-own]){height:28px}}
-@media (prefers-reduced-motion:reduce){.k-line u{animation:none}}
+@media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}
 /* words of a line that he came for, as the browser marks (components/AskWho.tsx) */
 ::highlight(heard){background-color:Highlight;color:HighlightText}

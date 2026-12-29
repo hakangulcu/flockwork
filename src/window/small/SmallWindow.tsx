@@ -247,7 +247,7 @@ const Line = memo(function Line({ r, group, single, offline, onRow, onSeen }: { 
   );
   return (
     <div className="sw-row" data-row={r.key} data-group={group} data-is={r.is} data-new={r.isNew || undefined} data-over={r.over}>
-      <WorkSign is={r.is === 'works' && (offline || r.over) ? 'unknown' : SIGN[r.is]} vendor={r.lit} />
+      <WorkSign is={r.is === 'works' && (offline || r.over) ? 'unknown' : SIGN[r.is]} />
       <Sign vendor={r.vendor} size={12} />
       <div className="sw-first">
         <button className="sw-open" title={r.title} aria-label={r.label} onClick={(e) => onRow(r, byOf(e))}>

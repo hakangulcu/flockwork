@@ -1,6 +1,6 @@
 // The list at the left of the new pages: each project with its pieces of work, one row for each, under who needs him, who works, who is
 // idle and who stands still. A row opens to its chats, the jobs of its agents, its other agents at work and its short questions to other
-// models. What it says: pieces.ts. Folded, it is a strip with the sign of each row (Strip.tsx).
+// models. What it says: pieces.ts. Folded, it is on the map of a project a strip with the sign of each row (Strip.tsx).
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { usedAccount, type Chat, type Id, type Provider } from '../../../shared/protocol';
 import { Icon, Own, accColor } from '../../components/icons';
@@ -27,7 +27,7 @@ export interface ChatListProps {
   needsOnly: boolean;
   history: string | null; // the project whose History is open, or 'all'
   width: number;
-  folded: boolean; // to its signs
+  folded: boolean; // to its signs: only on the map of a project
   onUnfold(byKeys: boolean): void;
   filterRef?: React.RefObject<HTMLInputElement | null>;
   onOpen(t: Thing): void;
@@ -57,7 +57,7 @@ const treeId = (p: Piece): string => (p.taskId ? p.key : `c:${p.key}`);
 
 export function ChatList(props: ChatListProps) {
   const { model, view, merges, shown, only, folded } = props;
-  const needsOnly = props.needsOnly && view === 'all' && !folded; // the list of one project says it with its first head
+  const needsOnly = props.needsOnly && view === 'all'; // the list of one project says it with its first head
   const nav = useRef<HTMLElement>(null);
   const [typed, setTyped] = useState('');
   // What he opened (true) or shut (false) himself: projects on Home and All projects, on their map, older work, and pieces.
@@ -200,7 +200,7 @@ export function ChatList(props: ChatListProps) {
             <h3>{headOf(g.name)}</h3>
           ) : (
             <button type="button" className="wl-name" data-tree-row="" data-tree-id={id} title={g.title()} onClick={() => props.onGo(g.id)}>
-              {is && <StateSign is={is} says={g.says} by={g.by} />}
+              {is && <StateSign is={is === 'ended' ? 'asks' : is} says={g.says ?? (is === 'ended' ? 'Ended with a question' : undefined)} />}
               <span className="n">{g.name}</span>
               {!open && <span className="wl-end">{g.end}</span>}
             </button>
@@ -253,17 +253,14 @@ export function ChatList(props: ChatListProps) {
     );
   };
 
-  // One sign for each row that the list shows with a sign, in its order; a project that he shut has one always, so that
-  // none of them moves under his pointer when somebody begins or asks there.
+  // One sign for each piece of the project, in the order of the list.
   const signs = (): StripItem[] =>
-    all.groups.flatMap((g): StripItem[] => {
-      const project = all.groups.length > 1 ? g.name : undefined;
-      if (!isUnfolded(g)) return [{ key: `p:${g.id}`, part: g.id, ...(g.is ? { is: g.is, sign: g.says, by: g.by } : { is: g.rests.is, sign: g.rests.says, head: 'idle' as const }), name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }];
-      return g.pieces.map((p) => ({
-        key: treeId(p), part: `${g.id} ${p.head}`, head: p.head, is: p.is, sign: p.says, by: p.by, name: p.name, project, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
+    all.groups.flatMap((g) =>
+      g.pieces.map((p) => ({
+        key: treeId(p), head: p.head, is: p.is, sign: p.says, by: p.by, name: p.name, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
         lit: !!shown && (sameThing(shown, p.opens) || (shown.kind === 'chat' && p.chats.includes(shown.id))), onPress: () => props.onOpen(p.opens), onFull: () => props.onFull(p.opens),
-      }));
-    });
+      })),
+    );
 
   const looksFor = !!typed.trim();
   const found = looksFor && !needsOnly ? finds(model, all, typed) : [];
@@ -395,5 +392,6 @@ export function onlyThose(model: Model, ids: readonly Id[]): Model {
   return Object.create(model, { exchanges: { value: model.exchanges.filter((e) => [e.ask, e.answer].some((m) => m && (those.has(m.from) || those.has(m.to)))) } }) as Model;
 }
 
-// A new chat goes to the account whose chats alone the list shows, or it would not be in it. Folded, the strip shows the account too.
-export const accountOfNew = (only: Id | null, list: ListIs | undefined): Id | null => (list === 'shown' || list === 'hidden' ? only : null);
+// A new chat goes to the account whose chats alone the list shows, or it would not be in it. The strip shows the
+// account too; where it does not stand he cannot see that one is chosen.
+export const accountOfNew = (only: Id | null, list: ListIs | undefined, strip: boolean): Id | null => (list === 'shown' || (list === 'hidden' && strip) ? only : null);

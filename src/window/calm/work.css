@@ -3,28 +3,26 @@
 .cw-row:not([data-lane]):has(.cw-name:hover),.cw-row:not([data-lane])[data-lit]{background:var(--c-hover)}
 .cw-row p{margin:0}
 
-/* its sign, the same on every page. Idle: quiet, without a colour. At work: lit, a dot in the colour of the model that works (white: a
-   local one, or several of a project) in a ring that breathes. The ring changes nothing but its opacity, and stands under "Reduce motion" (look.css) */
-.cw-sign{display:block;margin-top:5px;color:var(--c-off);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+/* its sign. At work: a white dot; in a row (work.tsx) in the colour of the model that works, in a ring that breathes. The ring changes nothing
+   but its opacity, and stands under "Reduce motion" (look.css) */
+.cw-sign{display:block;margin-top:5px;color:var(--c-ink);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .cw-sign[data-is=asks]{margin-top:4px;color:var(--c-waits);fill:currentColor;stroke-width:1}
 .cw-sign[data-is=failed]{color:var(--c-failed)}
 .cw-sign[data-is=works]{position:relative;width:8px;height:8px;margin:7px 2.5px 0;border-radius:50%;background:currentColor;color:var(--c-ink)}
 .cw-sign[data-by=claude]{color:var(--c-claude)}.cw-sign[data-by=gemini]{color:var(--c-gemini)}.cw-sign[data-by=codex]{color:var(--c-codex)}
-.cw-sign[data-is=works]::after{content:"";position:absolute;inset:-3.5px;border-radius:50%;background:currentColor;opacity:.28;animation:cw-breathes 2.4s ease-in-out infinite}
+.cw-sign[data-by]::after{content:"";position:absolute;inset:-3.5px;border-radius:50%;background:currentColor;opacity:.28;animation:cw-breathes 2.4s ease-in-out infinite}
 @keyframes cw-breathes{50%{opacity:.1}}
 .cw-sign[data-is=ended]{margin-top:0;color:var(--c-waits);font:600 15px/22px var(--c-font);font-style:normal;text-align:center}
-[data-still]>.cw-sign[data-is=open]{color:var(--c-ink)}
+.cw-sign[data-is=stopped]{color:var(--c-ink2)}
 .cw-sign[data-is=unknown]{color:var(--c-ink3);stroke-dasharray:2 2.6}
+:is([data-still],[data-dim],[data-before])>.cw-sign:is([data-is=done],[data-is=open],[data-is=stopped]){color:var(--c-ink3)}
 
 /* its name, its project and its state */
 .cw-top{display:flex;align-items:baseline;gap:10px}
 .cw-name{min-width:0;text-align:left;color:var(--c-ink);font:600 15px/22px var(--c-font);overflow-wrap:anywhere;outline:0}
 .cw-name::after{content:"";position:absolute;inset:0;border-radius:inherit}
 .cw-row:has(>.cw-in>.cw-top>.cw-name:focus-visible){outline:2px solid var(--c-ink2);outline-offset:-2px}.cw-row[data-lane]:has(>.cw-in>.cw-top>.cw-name:focus-visible){outline-offset:2px}
-/* who works and who asks is strong; a result is less so, and one that he has seen the least */
-.cw-row:not([data-lane])[data-is=ended] .cw-name{font-weight:500}.cw-row:not([data-lane])[data-still] .cw-name{color:var(--c-ink1)}
-.cw-row:not([data-lane]):not([data-still]):is([data-is=done],[data-is=open],[data-is=stopped]) .cw-name{font-weight:500;color:var(--c-ink1)}
-.cw-row:not([data-lane])[data-dim] .cw-name{color:var(--c-ink2)}.cw-row:not([data-lane])[data-before] .cw-name{font-weight:400;color:var(--c-ink2)}
+.cw-row[data-dim] .cw-name{color:var(--c-ink1)}.cw-row[data-before] .cw-name{font-weight:500;color:var(--c-ink1)}
 .cw-project{position:relative;z-index:1;flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--c-small);color:var(--c-ink3)}.cw-project:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
 .cw-state{flex:none;margin-left:auto;padding-left:10px;font:var(--c-small);color:var(--c-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cw-row[data-is=failed] .cw-state{color:var(--c-failed)}
