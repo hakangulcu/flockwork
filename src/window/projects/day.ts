@@ -43,18 +43,17 @@ export interface Axis {
   hours: { at: number; says: string }[];
 }
 
-const startOfDay = (now: number, back = 0): number => {
+export const startOfDay = (now: number, back = 0): number => {
   const d = new Date(now);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime();
 };
 
 const firstOf = (days: readonly ProjectDay[], from = 0): number => Math.min(...days.flatMap((d) => d.chats.flatMap((c) => c.spans.flatMap((s) => (Date.parse(s.to) >= from ? [Math.max(from, Date.parse(s.from))] : [])))));
 
-// Since when the engine is asked: midnight, and the one before until an hour has passed since the first work of today. days: what it
-// said since midnight; null: nothing yet.
-export function askedSince(days: readonly ProjectDay[] | null, now: number): number {
+// Since when the strip goes: midnight, and the one before until an hour has passed since the first work of today. days: what is known.
+export function askedSince(days: readonly ProjectDay[], now: number): number {
   const today = startOfDay(now);
-  return !days || now - firstOf(days, today) >= HOUR ? today : startOfDay(now, 1);
+  return now - firstOf(days, today) >= HOUR ? today : startOfDay(now, 1);
 }
 
 // One for all projects of the page. null: nobody worked in this time, as far as the app knows.
@@ -76,7 +75,16 @@ export function axisOf(days: readonly ProjectDay[], since: number, now: number):
   return { from, to: now, hours };
 }
 
-export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }: Axis, nameOf: (chat: Id) => string | undefined): Bar[] {
+// How many lines on top of each other a strip has room for. It is settled before the engine answers and holds then, so that no row below
+// moves by that. read: what it answered before; else each piece that worked has a line of its own. known: the last turns that the window
+// knows of (Column.known).
+export function roomOf(read: ProjectDay | null, known: ProjectDay, workers: readonly Worker[], axis: Axis, nameOf: (chat: Id) => string | undefined): number {
+  if (read) return Math.max(0, ...barsOf({ ...known, chats: [...read.chats, ...known.chats] }, workers, axis, nameOf).map((b) => b.lane + 1));
+  const bars = barsOf(known, workers, axis, nameOf, Infinity);
+  return Math.min(LANES, new Set(bars.map((b) => `${b.key} ${b.is === 'failed'}`)).size);
+}
+
+export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }: Axis, nameOf: (chat: Id) => string | undefined, most = LANES): Bar[] {
   const of = new Map(workers.flatMap((w) => w.chats.map((id) => [id, w] as const)));
   const spans = new Map<string, { w: Worker; all: { from: number; to: number; open?: true }[] }>();
   for (const c of day.chats) {
@@ -129,11 +137,11 @@ export function barsOf(day: ProjectDay, workers: readonly Worker[], { from, to }
     const end = Math.min(to, Math.max(b.to, Math.max(from, b.from) + least));
     return [{ ...b, from: Math.max(from, Math.min(b.from, end - least)), to: end }];
   });
-  // More than fit at once: pieces come before jobs, then who works, who asks and what failed, then the longest.
+  // More than have room at once: pieces come before jobs, then who works, who asks and what failed, then the longest.
   const rank = { works: 0, asks: 1, failed: 2, over: 3 };
   const kept: typeof drawn = [];
   const crowd = (b: (typeof drawn)[number]) => Math.max(...[b, ...kept].map((x) => (x.from >= b.from && x.from < b.to + FREE ? kept.filter((k) => k.from <= x.from && k.to + FREE > x.from).length : 0)));
-  for (const b of drawn.toSorted((a, c) => Number(!!a.job) - Number(!!c.job) || rank[a.is] - rank[c.is] || c.to - c.from - (a.to - a.from))) if (crowd(b) < LANES) kept.push(b);
+  for (const b of drawn.toSorted((a, c) => Number(!!a.job) - Number(!!c.job) || rank[a.is] - rank[c.is] || c.to - c.from - (a.to - a.from))) if (crowd(b) < most) kept.push(b);
   const free: number[] = [];
   return kept
     .sort((a, b) => a.from - b.from || b.to - a.to || a.key.localeCompare(b.key))
