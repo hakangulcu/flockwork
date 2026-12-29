@@ -232,3 +232,21 @@ it('knows a name that is only the start of the first order', () => {
   expect(wholeName('Sort the price list', () => order)).toBeNull(); // the user's own words: there was room for more
   expect(wholeName('Another name…', () => order)).toBeNull();
 });
+
+it('forgets why a chat failed once it was started again, and not when that start failed too', async () => {
+  h = open = await startHarness();
+  await h.setup({ Coder: 'Claude Work' });
+  const coder = () => h.chat('Coder');
+  await h.cmd({ type: 'send', chatId: coder().id, text: 'Go' });
+  await h.waitFor(() => coder().state === 'finished_unread', 'the turn');
+  const fails = async (error: string) => {
+    h.proc('Coder').emit({ type: 'exit', code: 1, error });
+    await h.waitFor(() => coder().state === 'crashed' && coder().words?.failed, error);
+    return chatSays(coder());
+  };
+  expect(await fails('The first one.')).toMatchObject({ kind: 'failed', text: expect.stringContaining('The first one') });
+  await h.cmd({ type: 'restart_chat', chatId: coder().id });
+  await h.waitFor(() => !['crashed', 'starting'].includes(coder().state), 'it runs again');
+  expect([coder().words?.failed, chatSays(coder())?.kind === 'failed']).toEqual([undefined, false]);
+  expect(await fails('The second one.')).toMatchObject({ kind: 'failed', text: expect.stringContaining('The second one') });
+});

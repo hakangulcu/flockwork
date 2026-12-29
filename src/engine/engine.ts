@@ -3750,6 +3750,7 @@ export class Engine {
   // One that was started again goes back to what it was.
   private showStarted(chat: Chat, r: Runtime): void {
     if (chat.state === 'starting' && this.begun(r)) {
+      if (chat.words?.failed) chat.words = { ...chat.words, failed: undefined }; // it runs again: only a new failure counts
       chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : this.atLimit.stands(chat.id) ? 'account_limit' : chat.unread ? 'finished_unread' : 'idle';
       if (r.inTurn) chat.step = this.stepNow(chat, r);
     }
@@ -8474,14 +8475,16 @@ export class Engine {
   }
 
   // now: the task has no newer commit than the one that GitHub speaks of.
-  private newsOf({ at, checks, failedAt, commit, reviews, needsReview, hidden, draft }: Answer, now: boolean): PullNews {
+  private newsOf({ at, checks, failedAt, commit, reviews, needsReview, comments, more, hidden, draft }: Answer, now: boolean): PullNews {
     const asks = now ? reviews.filter((r) => r.is === 'changes' && !r.before) : [];
     return {
       at,
       failed: now && checks.failed.length ? { of: `${commit} ${checks.key}`, count: checks.failed.length, at: failedAt || at } : null,
       asks: asks.length ? { of: asks.map((r) => r.id).join(' '), by: asks.map((r) => r.by), at: asks.map((r) => r.at).sort().at(-1) || at } : null,
       now,
-      checks: { count: checks.count, running: checks.running + checks.asks, passed: checks.passed, unread: checks.unread + checks.unclear > 0 || hidden.includes('reviews') },
+      checks: { count: checks.count, running: checks.running, asks: checks.asks, passed: checks.passed, unclear: checks.cancelled + checks.unclear, unread: checks.unread > 0 || hidden.length > 0 },
+      comments: comments.length,
+      ...(more ? { moreComments: true as const } : {}),
       needsReview,
       draft,
     };
@@ -10540,6 +10543,8 @@ export class Engine {
         return this.openIn(cmd);
       case 'get_link':
         return this.linkOf(this.task(cmd.taskId));
+      case 'look_at_jobs':
+        return this.agentJobs.came();
       case 'get_pull':
         return this.lookAtPull(this.task(cmd.taskId));
       case 'open_pull':

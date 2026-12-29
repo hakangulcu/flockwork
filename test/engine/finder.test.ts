@@ -486,7 +486,9 @@ it('shows what an agent of a chat in a terminal does on a branch of its own as a
   const jobs = () => h.engine.snapshot().projects.flatMap((p) => p.jobs ?? []);
   await h.waitFor(() => jobs().length, 'the job');
   const job = { branch: 'fix-login', name: 'job of a', leadId: h.chat('Fix the login').id, agents: [{ chatId: h.chat('Fix the login').id, id: 'a' }], state: 'working', pull: null };
-  expect(jobs()).toEqual([job]);
+  expect(jobs()).toEqual([expect.objectContaining(job)]);
+  const { went } = jobs()[0]!;
+  expect(went.changed).toBeTruthy();
   a.does(answered('a-2', 'It is fixed.'));
   a.is({ finished: true });
   write(fileOf('s-1', dir), over('a', 'completed', 'It is fixed.'));
@@ -495,7 +497,7 @@ it('shows what an agent of a chat in a terminal does on a branch of its own as a
   git(dir, 'worktree', 'remove', '--force', a.tree);
   await start();
   await looks();
-  expect(jobs()).toEqual([{ ...job, state: 'finished' }]);
+  expect(jobs()).toEqual([expect.objectContaining({ ...job, state: 'finished', went })]); // and when it all happened
 });
 
 it('shows the agents of a chat in a terminal, those that ran before it was found too, and what each does now', async () => {

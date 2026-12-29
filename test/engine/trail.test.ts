@@ -766,7 +766,14 @@ it.each<[string, TranscriptItem[], number, string]>([
   ['another folder settles nothing', [...bash('cd web && npm test', FAILS, false), ...bash('cd api && npm test')], 1, 'test failed'],
   ['a check of an agent counts, and one there that passed settles it', [...agent('general-purpose', ...bash('npm test', FAILS, false)), ...bash('npm run build', 'error', false), ...bash('npm test')], 1, 'test passed, build failed'],
   ['files that changed after the tests', [...bash('npm test'), ...edit('/r/a.ts'), ...edit('/r/b.ts')], 0, 'test passed +2'],
-  ['what changed counts from the last run of all, whatever it was called', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npx vitest run'), ...edit('/r/b.ts')], 0, 'test passed +1'],
+  ['what changed counts from the last run of all', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npm run test'), ...edit('/r/b.ts')], 0, 'test passed +1'],
+  ['a runner is not the script that may run more: of two the one that proves less speaks', [...bash('npm test'), ...edit('/r/a.ts'), ...bash('npx vitest run')], 0, 'test passed +1'],
+  ['but the whole script speaks for a runner that passed before', [...bash('node --test'), ...edit('/r/a.ts'), ...bash('git commit -am x', ''), ...bash('npm test')], 0, 'test passed'],
+  ['nor does it settle a failure of the script, nor one script that of another, nor a linter that of a formatter', [
+    ...bash('npm run typecheck', 'a.ts(1,2): error TS2322: no', false), ...bash('npx tsc --noEmit', ''), ...bash('make test', FAILS, false), ...bash('npm test'), ...bash('npm run build', 'error', false), ...bash('npx vite build', ''), ...bash('npx biome check .', 'error', false), ...bash('npx biome lint .', ''),
+  ], 4, 'test failed, types failed, lint failed, build failed'],
+  ['nor does a script that runs only a part lift the failure of another file, nor one of another folder', [...bash('npx vitest run a.test.ts', FAILS, false), ...bash('npm test -- b.test.ts'), ...bash('npm run test:unit'), ...bash('cd web && npm test')], 1, 'test failed'],
+  ['the same script is the same check, however it is called', [...bash('npm run test', FAILS, false), ...bash('npm t'), ...bash('pnpm lint', 'error', false), ...bash('pnpm run lint', '')], 0, 'test passed, lint passed'],
   ['one folder whole, and another only in part', [...bash('cd api && npm test'), ...bash('cd web && npx vitest run a.test.ts')], 0, 'test some'],
   ['only a part', bash('npx vitest run a.test.ts'), 0, 'test some'],
   ['no check at all', bash('ls'), 0, ''],
@@ -775,6 +782,60 @@ it.each<[string, TranscriptItem[], number, string]>([
   lines('L', user('go'), ...items, says('x'), end);
   const stands = checksNow((await read({ taskId: 'T' })).summary);
   expect([stands.failed, stands.kinds.map((k) => `${k.kind} ${k.is}${k.files ? ` +${k.files}` : ''}`).join(', ')]).toEqual([failed, kinds]);
+});
+
+it.each<[string, TranscriptItem[], [failed: number, notAgain: number | undefined, kinds: string, wentWrong: string]]>([
+  ['a file and all tests by a runner, then the script', [...bash('npx vitest run a.test.ts', FAILS, false), ...bash('npx vitest run', FAILS, false), ...bash('npm test')], [0, 2, 'test passed', '0 open, 2 maybe']],
+  ['the same, and then the runner in vain', [...bash('npx vitest run', FAILS, false), ...bash('npm test'), ...bash('npx vitest run', 'Command timed out after 2m 0s', false)], [0, 1, 'test passed', '1 open, 0 maybe']],
+  ['the same, and then the runner fails again', [...bash('npx vitest run', FAILS, false), ...bash('npm test'), ...bash('npx vitest run', FAILS, false)], [1, undefined, 'test failed', '1 open, 0 maybe']],
+  ['the same, and then the runner passes', [...bash('npx vitest run', FAILS, false), ...bash('npm test'), ...bash('npx vitest run')], [0, undefined, 'test passed', '0 open, 0 maybe']],
+  ['a linter for one file, then the script', [...bash('npx eslint src/a.ts', 'error', false), ...bash('npm run lint', '')], [0, 1, 'lint passed', '0 open, 1 maybe']],
+  ['the script, then its runner', [...bash('npm test', FAILS, false), ...bash('npx vitest run')], [1, undefined, 'test failed', '1 open, 0 maybe']],
+])('counts a check that failed by its runner as not run again, once the script of its kind passes: %s', async (_name, items, stands) => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  lines('L', user('go'), ...items, says('x'), end);
+  const { summary } = await read({ taskId: 'T' });
+  const { failed, notAgain, kinds } = checksNow(summary);
+  expect([failed, notAgain, kinds.map((k) => `${k.kind} ${k.is}`).join(', '), `${summary.counts.open} open, ${summary.counts.maybe} maybe`]).toEqual(stands);
+});
+
+// A pipe swallows how the tests ended: that they failed stands only in their text.
+it.each<[string, TranscriptItem[], [failed: number, noResult: number | undefined]]>([
+  ['shows no failure any more', bash('npm test 2>&1 | tail -20'), [0, 1]],
+  ['shows none, and then runs into its timeout', [...bash('npm test 2>&1 | tail -20'), ...bash('npm test 2>&1 | tail -20', 'Command timed out after 2m 0s', false)], [0, 1]],
+  ['shows none, and then its script passes', [...bash('npm test 2>&1 | tail -20'), ...bash('npm test')], [0, undefined]],
+  ['runs into its timeout', bash('npm test 2>&1 | tail -20', 'Command timed out after 2m 0s', false), [1, undefined]],
+  ['prints nothing', bash('npm test 2>&1 | tail -20', ''), [1, undefined]],
+  ['shows none in another folder', bash('cd web && npm test 2>&1 | tail -20'), [1, undefined]],
+  ['fails for certain, and then shows none', [...bash('npm test', FAILS, false), ...bash('npm test 2>&1 | tail -20')], [1, undefined]],
+])('knows no result of a check that failed behind a pipe, once the same command %s', async (_name, items, stands) => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  lines('L', user('go'), ...bash('npm test 2>&1 | tail -20', FAILS), ...edit('/r/a.ts'), ...items, says('x'), end);
+  const { failed, noResult } = checksNow((await read({ taskId: 'T' })).summary);
+  expect([failed, noResult]).toEqual(stands);
+});
+
+it('counts what the user ran himself in a chat at rest, and draws it, but not as time that the order took', async () => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  const shell = (id: string, command: string, text: string): TranscriptItem[] => [{ type: 'shell', id, command }, { type: 'shell_end', id, exitCode: 0, ended: null, text }];
+  const stands = async () => {
+    const { steps, summary } = await read({ taskId: 'T' });
+    const { failed, kinds } = checksNow(summary);
+    return [failed, kinds.map((k) => `${k.kind} ${k.is}${k.mayChange ? ', may have changed' : ''}`), steps.find((s) => s.kind === 'order')!.ms, steps.filter((s) => s.by === 'user' && s.kind === 'command').map((s) => `${s.text} [${s.state}]`)];
+  };
+  lines('L', user('go'), ...bash('npm test', FAILS, false), says('x'), end);
+  const { 2: took } = await stands();
+  lines('L', ...shell('s1', 'npm test', PASS));
+  expect(await stands()).toEqual([0, ['test passed'], took, ['npm test [done]']]);
+  lines('L', ...shell('s2', 'npm run generate', ''));
+  expect(await stands()).toEqual([0, ['test passed, may have changed'], took, ['npm test [done]', 'npm run generate [done]']]);
+  // One that he ended himself failed at nothing.
+  lines('L', { type: 'shell', id: 's0', command: 'npm run lint' }, { type: 'shell_end', id: 's0', exitCode: null, ended: 'You ended it', text: '' });
+  expect((await stands()).slice(0, 2)).toEqual([0, ['test passed, may have changed', 'lint unknown']]);
+  // One that still runs.
+  lines('L', { type: 'shell', id: 's3', command: 'npm test' });
+  chat('L', { taskId: 'T', cwd: '/r', shell: { id: 's3', command: 'npm test', since: '' } });
+  expect((await stands()).slice(0, 2)).toEqual([0, ['test running', 'lint unknown']]);
 });
 
 it('counts neither the checks nor the files of a chat that works elsewhere, but what others changed in the same folder', async () => {
@@ -1057,6 +1118,11 @@ it('sends with a task how its checks stand: once its chats rest, not while they 
     await h.waitFor(() => h.turns.some((t) => t.result === 'Nothing was run') && h.chat('Coder').state !== 'working', 'a turn without a command');
     await new Promise((r) => setTimeout(r, 500));
     expect(told().slice(before)).toEqual(told().slice(before).map(() => 1)); // it was not read anew, nor taken away
+    // His own command between two turns says as much as one of a chat.
+    await h.cmd({ type: 'run_shell', chatId: h.chat('Coder').id, command: 'touch made.ts' });
+    await h.waitFor(() => !task().checks, 'the start of his command');
+    await h.waitFor(() => task().checks, 'the end of his command');
+    expect(task().checks).toMatchObject({ failed: 1, kinds: [{ kind: 'test', is: 'failed', mayChange: true }] });
     const turns = h.turns.length;
     // Read again from the lines, as nothing of it is on the disk.
     await h.close(true);

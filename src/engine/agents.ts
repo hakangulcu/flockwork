@@ -9,7 +9,7 @@ import { cutByUser } from '../shared/cuts.js';
 import { changedIn, changesFile, isShell, ranIn } from '../shared/request.js';
 import { isAnswer, resultLine } from '../shared/result.js';
 import { gitDoes } from './record.js';
-import { wayOf, WORD } from './unheard-commands.js';
+import { gitSteps } from './unheard-commands.js';
 import { inside } from './worktrees.js';
 
 // The calls that start an agent: Claude's, then agy's.
@@ -20,7 +20,6 @@ export const KEPT = 300; // so many that ended stay
 export const DAY_MS = 24 * 60 * 60_000; // so long after their end
 const SIGN_MS = 10_000; // a sign without a new step shows no more often than this
 const WORKS = ['commit', 'cherry-pick', 'revert', 'am', 'push']; // not a merge: also one that only reads brings its worktree up to date
-const WORK = new RegExp(String.raw`\bgit(?:\s+-C\s+${WORD}|\s+-c\s+\S+|\s+-(?![cC]\s)-?[\w-]+(?:=\S*)?)*\s+(?:${WORKS.join('|')})(?![-\w])`, 'g');
 const PATHS = /(?<![\w.~}-])\/[^\s"'`;|&<>()]+/g;
 const MOST_LETTERS = 4_000; // of a call that are looked at for a worktree
 
@@ -337,11 +336,7 @@ export class AgentTree {
 const works = (command: string, folder: string): boolean =>
   command.includes('git') &&
   gitDoes(command).some((d) => WORKS.includes(d)) &&
-  [...command.matchAll(WORK)].some((m) => {
-    const at = wayOf(command.slice(0, m.index), folder).at(-1);
-    const to = m[1]?.replace(/["']/g, '');
-    return !!at && !/[$`*?~]/.test(to ?? '') && inside(path.resolve(at, to ?? ''), folder);
-  });
+  !!gitSteps(command, folder)?.some(({ tool, words: [does], at }) => tool === 'git' && !!at && WORKS.includes(does ?? '') && inside(at, folder));
 
 // Words for people. Whatever is wrong with them, the state of an agent does not hang on it.
 function sure(words: () => string): string {
