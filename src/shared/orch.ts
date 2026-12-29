@@ -4,7 +4,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export const ORCH_VERSION = 3; // raise it with every change here: the app may still run an older build than the command
+export const ORCH_VERSION = 4; // raise it with every change here: the app may still run an older build than the command
 // Characters of one line. A start holds at most a first message of MESSAGE_MAX; keys at most a paste of PASTE_MAX, which
 // JSON may make six times as long. What the engine keeps for each of its terminals stays small.
 export const MESSAGE_MAX = 200_000;
@@ -40,6 +40,7 @@ export interface OrchUnheard {
   type: 'unheard';
   version: number;
   branches: string[]; // none: all of its last work
+  all: boolean; // also what the model thought less worth a stop, which is only counted else
 }
 export const BRANCHES_MAX = 50;
 export const BRANCH_MAX = 300; // letters

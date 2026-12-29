@@ -9263,8 +9263,8 @@ export class Engine {
   }
 
   // For the chat behind `flockwork unheard`.
-  unheardOf(chatId: Id | null, branches: readonly string[], gone: () => boolean): Promise<Asked> {
-    return this.branches.asks(chatId, branches, gone);
+  unheardOf(chatId: Id | null, branches: readonly string[], all: boolean, gone: () => boolean): Promise<Asked> {
+    return this.branches.asks(chatId, branches, all, gone);
   }
 
   private chatWith(accountId: Id, sessionId: string): Chat | undefined {

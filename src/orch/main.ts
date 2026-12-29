@@ -211,7 +211,7 @@ function run(args: Args, instead: boolean): void {
 }
 
 // A chat runs this in its own shell, so it needs no terminal and shows nothing of the app's screens. The code says whether there was an answer.
-function unheard(branches: string[]): void {
+function unheard(what: NonNullable<ReturnType<typeof readBranches>>): void {
   let over = false;
   let connected = false;
   let shut = false; // by a sandbox around this shell
@@ -226,7 +226,7 @@ function unheard(branches: string[]): void {
   const socket = net.connect(pathFits(socketPath) ? socketPath : '/nonexistent');
   socket.on('connect', () => {
     connected = true;
-    socket.write(`${JSON.stringify({ type: 'unheard', version: ORCH_VERSION, branches } satisfies ToDoor)}\n`);
+    socket.write(`${JSON.stringify({ type: 'unheard', version: ORCH_VERSION, ...what } satisfies ToDoor)}\n`);
   });
   socket.on('error', (err: NodeJS.ErrnoException) => (shut = ['EPERM', 'EACCES'].includes(err.code ?? ''))); // 'close' follows
   socket.on('close', () =>
@@ -252,10 +252,10 @@ try {
   const words = process.argv.slice(2);
   const asks = words[0] === UNHEARD;
   if (asks) process.exitCode = NO_ANSWER; // when what follows throws
-  const branches = asks ? readBranches(words.slice(1)) : null;
+  const what = asks ? readBranches(words.slice(1)) : null;
   const instead = words[0] === CHECKED;
   const args = words.length && !asks ? readArgs(instead ? words.slice(1) : words) : null;
-  if (branches) unheard(branches);
+  if (what) unheard(what);
   else if (words.length && !args) {
     say(USAGE, !instead);
     process.exitCode = 0;

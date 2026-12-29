@@ -667,9 +667,10 @@ export class BranchLooks {
 
   /* ---------- the chat that led it asks ---------- */
 
-  // For a chat that the app found at the other end (caller.ts). names: branches; none: all that it pushed for its last work. gone: nobody waits any
-  // more. It says only what is of this very chat, opens and answers nothing, and what he knows stays as it is.
-  async asks(chatId: Id | null, names: readonly string[], gone: () => boolean): Promise<Asked> {
+  // For a chat that the app found at the other end (caller.ts). names: branches; none: all that it pushed for its last work. all: with the
+  // quiet findings that are there; no look and no question comes of them. gone: nobody waits any more. It says only what is of this very chat,
+  // opens and answers nothing, and what he knows stays as it is.
+  async asks(chatId: Id | null, names: readonly string[], all: boolean, gone: () => boolean): Promise<Asked> {
     const nothing = (text: string): Asked => ({ ok: false, text, got: () => {} });
     if (!chatId) return nothing(NO_CHAT);
     const call: Call = { chatId, names, at: this.iso(), rows: [], open: true };
@@ -690,7 +691,7 @@ export class BranchLooks {
     const now = rows().map((r) => (r.look && !this.maySee(who.lead.accountId, r.look) ? { branch: r.branch, says: NOTHING } : r));
     if (!now.length) return nothing(call.open ? 'Flockwork does not know yet what this chat pushed. Ask again in a minute.' : 'Flockwork knows of no branch that this chat pushed for its last work. Push it first, or name an older one with --branch.');
     return {
-      ...askedText(now, chatId, names.length ? 'named' : call.before ? 'before' : 'last', (id) => this.deps.chat(id)?.name ?? 'a chat'),
+      ...askedText(now, chatId, names.length ? 'named' : call.before ? 'before' : 'last', all, (id) => this.deps.chat(id)?.name ?? 'a chat'),
       got: () => {
         for (const { look } of now.filter(isAnswer)) {
           const l = this.looks.find((x) => x.id === look!.id);
