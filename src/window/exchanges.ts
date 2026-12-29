@@ -1,6 +1,7 @@
 // What chats say to each other, as the Messages panel and the map show it: an ask and its answer are one exchange, and so
 // are a tell and the reply of the turn that read it.
 // Pure: no React, no I/O.
+import { ownWordsOf } from '../shared/about';
 import { outsideSaid } from '../shared/describe';
 import { behindNotes, NOTE_BEGINS } from '../shared/own-words';
 import { USER_LINE, type Id, type Message } from '../shared/protocol';
@@ -44,8 +45,9 @@ export function exchanges(messages: Message[]): Exchange[] {
     .map(({ i: _, ...e }) => e);
 }
 
-// One line for a message: what its sender wrote for the user, else the start of its text.
-export const gist = (m: Message): string => preview(m.summary ?? '') || (m.kind === 'answer' ? firstSentence(m.text) : preview(m.text));
+// One line for a message: what its sender wrote for the user, else the start of its text. all: the messages of the window, to
+// leave away what the sender puts before each of them.
+export const gist = (m: Message, all?: readonly Message[]): string => preview(m.summary ?? '') || (m.kind === 'answer' ? firstSentence(m.text) : preview(all ? ownWordsOf(m, all) : m.text));
 
 // A message as the engine hands it to a chat: "[From chat …]", the line for the user, then the text. The notes the
 // app puts before it stay apart. Today every message and note is an item of its own; older transcripts hold them joined.

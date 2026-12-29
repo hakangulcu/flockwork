@@ -141,7 +141,7 @@ export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: 
                   >
                     <AccountIcon account={model.accountOf(from)} tile />
                     <span>
-                      <b>{gist(m)}</b>
+                      <b>{gist(m, model.app.messages)}</b>
                       <small>
                         {inTask(model, m.from)} asks {inTask(model, m.to)}
                         {there !== here ? ` in ${there}` : ''}{' '}
@@ -234,7 +234,7 @@ function Entry({ model, e, view, on, onPick }: { model: Model; e: Exchange; view
         <Title model={model} m={m} view={view === 'all' ? '' : view} />
       </span>
       <span className="gist">
-        {e.ask && <span>{gist(e.ask)}</span>}
+        {e.ask && <span>{gist(e.ask, model.app.messages)}</span>}
         {e.answer && (
           <span className={e.ask ? 'ans' : ''}>
             {e.ask && <b aria-label="Answer">↳</b>}
