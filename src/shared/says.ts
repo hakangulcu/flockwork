@@ -290,6 +290,13 @@ const STATES = [
 export const isPresent = ({ agentsFrom = '' }: { agentsFrom?: IsoTime }, a: { endedAt: IsoTime | null }): boolean => !a.endedAt || a.endedAt > agentsFrom;
 export const presentAgents = <A extends { endedAt: IsoTime | null }>(c: { agents?: readonly A[]; agentsFrom?: IsoTime }): A[] => (c.agents ?? []).filter((a) => isPresent(c, a));
 
+// Those that failed since he last looked at their chat or wrote to it, whatever order they were for. The engine keeps when that was, so
+// it holds over a restart, after which none is of the present work.
+export function failedSince<A extends { state: string; endedAt: IsoTime | null }>(c: { agents?: readonly A[]; lookedAt?: IsoTime; words?: Pick<ChatWords, 'userAt'> }): A[] {
+  const seen = Math.max(...[c.lookedAt, c.words?.userAt].map((at) => (at ? Date.parse(at) : 0)));
+  return (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > seen);
+}
+
 // "41 agents: 1 failed, 38 at work, 2 done". '' for none, and when all of them ended before the chat's newest order.
 export function agentsSay(c: { agents?: readonly { state: string; endedAt: IsoTime | null }[]; agentsFrom?: IsoTime; words?: Pick<ChatWords, 'orderAt'> }): string {
   const { words } = c;

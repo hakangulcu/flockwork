@@ -13,7 +13,8 @@ import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { demoTrail } from '../demo/trail';
 import type { SideProps } from '../side/parts';
 import { TaskSide } from '../calm/task/TaskSide';
-import { Model, clock, troubleOf } from '../model';
+import { taskWords } from '../listWords';
+import { Model, clock, readNow, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
 import { homeNow, inOneLine, piecesOf, type Piece, type Waiting } from './brought';
@@ -211,6 +212,14 @@ describe('what came out', () => {
     const read = change(rests, 'h-rules', { state: 'idle', unread: false, lookedAt: ago(0) });
     expect([result(rests), result(read, places(rests).results)].map((r) => [r?.isNew, r?.p?.far.agents?.says])).toEqual([[true, '3 agents failed'], [false, '3 agents failed']]);
     expect(wordsOf(rowOf(drawn(change(wrote, 'h-lead', { screenWaits: 'Do you trust this folder?' }), ago(0)), 'lane:h-lead'))).toContain('3 agents failed');
+    // Its tab goes by the same, also after a restart: all that ended before it are of an earlier order then.
+    const restarted = (x: ClientState) => change(x, 'h-rules', { agentsFrom: ago(3) });
+    const tab = (x: ClientState) => taskWords(modelOf(x), [modelOf(x).chat('h-rules')!]);
+    const both = (x: ClientState) => [tab(x).sign, tab(x).short, piece(pieces(x), 'h-rules').far.agents?.says];
+    const [red, calm] = [['problem', 'Finished, 3 agents failed', '3 agents failed'], ['done', 'Finished', undefined]];
+    expect([rests, restarted(rests), read, restarted(read)].map(both)).toEqual([red, red, calm, calm]);
+    // The engine keeps that he looked, also when nothing else there is unread.
+    expect([rests, read].map((x) => readNow([{ ...x.app!.chats.find((c) => c.id === 'h-rules')!, state: 'idle', unread: false }], 'h-rules', true))).toEqual([['h-rules'], []]);
   });
 });
 
@@ -833,6 +842,7 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     ['a failed check that nothing settled', 'Not ready: 1 check failed', 'failed', two, rests(), lint, git_({}), unheard],
     ['conflicts', 'Not ready: conflicts with main', 'failed', '', rests(), passed, git_({ step: 'conflict', conflicts: ['a.ts'] }), undefined],
     ['work that is not committed', 'Not ready: 2 files are not committed', 'open', '', rests(), passed, git_({ step: 'blocked', blocker: { is: 'uncommitted', files: 2, text: 'Not committed', items: [], more: 0, fix: 'Commit them.', ask: 'commit' } as unknown as MergeState['blocker'] }), undefined],
+    ['a failed check, and work that is not committed', 'Not ready: 1 check failed, 2 files are not committed', 'failed', '', rests(), lint, git_({ step: 'blocked', blocker: { is: 'uncommitted', files: 2, text: 'Not committed', items: [], more: 0, fix: 'Commit them.', ask: 'commit' } as unknown as MergeState['blocker'] }), undefined],
     ['used up', 'Used up until 4:00 PM', 'open', '', rests(limit), passed, git_({}), undefined],
   ])('%s', (_, words, sign, beside, s, transcripts, m, heard) => {
     const { summary } = demoTrail({ ...s, transcripts }, { taskId: task.id }, {}) as Trail;
@@ -859,8 +869,21 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     // The list has the sign, and the words in its tip.
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect([inList!.is, inList!.title().toLowerCase()]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+    // The tab of a project is red only for what is red there, and says the same.
+    const tab = taskWords(model, model.chats.filter((x) => x.taskId === task.id), 0, verdictsOf(model, merges));
+    expect([tab.sign === 'problem', tab.sign === 'problem' ? tab.short.toLowerCase() : '']).toEqual([sign === 'failed', sign === 'failed' ? `finished, ${words.toLowerCase()}` : '']);
     const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
     expect([{ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over'], [far.state, ...far.goes.map((b) => b.s)].join(', ').toLowerCase().replace('dec 17, ', '')]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+  });
+
+  it('the red cross of a failed check stands on the row that names it, not on that of another chat of the task that finished well', () => {
+    const his = (min: number, text: string): [Partial<Chat>, Partial<ChatWords>] => [{ state: 'finished_unread', unread: true, lookedAt: undefined, failedCommand: undefined }, { userAt: ago(min + 5), orderAt: ago(min + 5), orderBy: 'user', said: { text, at: ago(min) }, answeredAt: ago(min) }];
+    const s = change(change(rests(), 'h-reader', ...his(2, 'The names are all there.')), 'h-code', ...his(1, 'The vouchers work.'));
+    const now = { ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: { failed: 1, kinds: [] } } : t)) } };
+    git.says = new Map(mergeAsks(modelOf(now)).map((a) => [a.key, git_({})]));
+    const rows = drawn(now, since).split(/(?=<li class="cw-row"|<h[12])/).filter((x) => /vouchers work|names are all there/.test(x));
+    git.says = new Map();
+    expect(rows.map((x) => [/class="cw-sign" data-is="(\w+)"/.exec(x)![1], x.includes('1 check failed')])).toEqual([['failed', true], ['done', false]]);
   });
 
   // sign: of its row on Home, in All projects, in the list and on the map. words: behind it, or that no page has them.

@@ -2,7 +2,7 @@
 // Home, All projects and the map all say these numbers.
 import { asksHim } from '../shared/map-data';
 import type { Chat, Id, Provider, Task } from '../shared/protocol';
-import { TOGETHER, endedAsking, presentAgents } from '../shared/says';
+import { TOGETHER, endedAsking, failedSince, presentAgents } from '../shared/says';
 import { awaitsAnswer, isQuiet, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
@@ -25,7 +25,7 @@ export const waitsForHim = (model: Model, c: Chat): boolean => (NEXT ? asks(mode
 // else of the piece works they do not say how it stands.
 export function seenFailures(model: Model): Set<Id> {
   if (model.offline) return new Set();
-  return new Set(model.chats.flatMap((c) => [...(c.state === 'crashed' && !waitsForHim(model, c) ? [c.id] : []), ...(model.failed(c) ? [] : presentAgents(c).flatMap((a) => (a.state === 'failed' ? [a.id] : [])))]));
+  return new Set(model.chats.flatMap((c) => [...(c.state === 'crashed' && !waitsForHim(model, c) ? [c.id] : []), ...presentAgents(c).flatMap((a) => (a.state === 'failed' && !failedSince(c).includes(a) ? [a.id] : []))]));
 }
 // So many are counted, and nobody of them asks: the number is white.
 export const isCalm = (model: Model, chats: readonly Chat[]): boolean => NEXT && chats.length > 0 && !chats.some((c) => asks(model, c));

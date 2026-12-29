@@ -6,7 +6,7 @@ import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
 import { startsNow, works } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
-import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, onlyReady, saidNothing, planNow, planSays, taskSays, type Says } from '../../shared/says';
+import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, failedSince, isNew, lineOf, nameOf, onlyReady, saidNothing, planNow, planSays, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, stepText } from '../model';
 import type { Verdict } from '../../shared/verdict';
 import { foundFolders, fullUntil, needCards, openAt, readyTasks, verdictsOf, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
@@ -20,7 +20,7 @@ import type { Thing } from '../side/thing';
 import { haltedAt } from '../waitsSince';
 import { askedOf, called, pairOf, pairThing, saysBoth, standing, standsOf, whoBuilds, type Asked } from '../both/words';
 import { endedOf, isFresh, type Ended } from './ended';
-import { NEWS_FOR, noticedOf, type Away, type Noticed } from './noticed';
+import { noticedOf, type Away, type Noticed } from './noticed';
 
 /* ---------- the parts ---------- */
 
@@ -490,8 +490,7 @@ function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId
 // The agents of a chat that failed since he last looked at it or wrote to it, in one line. What the others brought is no result of
 // the piece: it is in the chat's panel and on the map.
 function failedOf(model: Model, c: Chat, name: string, project: string, opened: ReadonlySet<string>): Out[] {
-  const seen = Math.max(...[c.lookedAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0)), model.now - NEWS_FOR);
-  const failed = (c.agents ?? []).flatMap((a) => (a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > seen ? [{ ...a, at: a.endedAt, key: a.id }] : [])).sort(newest);
+  const failed = failedSince(c).map((a) => ({ ...a, at: a.endedAt!, key: a.id })).sort(newest);
   const [last] = failed;
   if (!last) return [];
   const n = failed.length;

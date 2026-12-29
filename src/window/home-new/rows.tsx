@@ -143,7 +143,8 @@ export const ResultLine = memo(function ResultLine({ row, before, dim, lit, does
   const cut = out?.is === 'stopped' && out.text === `${CUT_OFF}.`;
   const word = merged ? 'Merged' : cut ? 'Cut off' : out && WORD[out.is];
   const at = merged ?? row.at;
-  const is: WorkIs = out && out.is !== 'came' ? SIGN[out.is] : p?.verdict?.sign === 'cross' ? 'failed' : found || looks.length ? 'open' : p?.verdict ? signOf(p.verdict) : 'done';
+  // Another chat of the piece has its own state: how the task stands is on the row that says it.
+  const is: WorkIs = out && (row.inside || out.is !== 'came') ? SIGN[out.is] : p?.verdict?.sign === 'cross' ? 'failed' : found || looks.length ? 'open' : p?.verdict ? signOf(p.verdict) : 'done';
   const words = !out ? '' : cut ? '' : out.merged ? out.text.replace(/^Merged into /, 'Into ') : out.text;
   const far = row.inside ? null : p ? hasFar({ p, found }) && <Far p={p} found={found} does={does} short /> : row.taskId && (
     <button type="button" className="c-link" onClick={() => does.act({ do: 'task', taskId: row.taskId!, projectId: project.id })}>

@@ -41,7 +41,7 @@ import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
 import { countOf } from './counts';
-import { readyTasks, readyWords } from './home';
+import { readyTasks, readyWords, verdictsOf } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { useAllMerges } from './state/merges';
@@ -1618,6 +1618,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, readyWords(t)]) : []);
+  const verdicts = verdictsOf(model, merges);
   const hasFolded = !NEXT && viewTasks.some((t) => folded.has(t.id));
   const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
   // Home and All projects, before there is anything to show on them.
@@ -1789,7 +1790,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     <LoadLines value={lines}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
-        projects={tabsOf(model, projects)}
+        projects={tabsOf(model, projects, verdicts)}
         onGo={go}
         onOrder={orderTabs}
         onNew={openNewChat}
@@ -2163,7 +2164,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {stoppingCover}
       {NEXT && (paletteOpen || search !== null) && (
         <Find
-          {...{ model, projects, hasFolded, hasUnfolded, conn }}
+          {...{ model, projects, verdicts, hasFolded, hasUnfolded, conn }}
           first={search}
           view={shown}
           shut={!logShows}

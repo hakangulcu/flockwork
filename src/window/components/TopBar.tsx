@@ -3,6 +3,7 @@ import { countOf, needsHim, type Counts } from '../counts';
 import { taskWords } from '../listWords';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Id, Project } from '../../shared/protocol';
+import type { Verdict } from '../../shared/verdict';
 import { SIGNS, type Model, type Shape } from '../model';
 import { moved } from '../state/tabs';
 import { keepInSight } from './openTab';
@@ -25,12 +26,12 @@ export interface ProjectTab {
   calm?: boolean; // of these nobody asks, they only failed: the number is white
 }
 
-export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
+export const tabsOf = (model: Model, projects: readonly Project[], verdicts?: ReadonlyMap<Id, Verdict>): ProjectTab[] =>
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
     const at = countOf(model, p.id);
     if (!NEXT) return { id: p.id, name: p.name, found: p.found, ...earlier(model, chats, at), needs: needsHim(at) };
-    const { sign, short, still, calm } = taskWords(model, chats, at.tasks.length);
+    const { sign, short, still, calm } = taskWords(model, chats, at.tasks.length, verdicts);
     return { id: p.id, name: p.name, found: p.found, is: sign, says: short, still, needs: needsHim(at), calm: calm && !at.tasks.length };
   });
 

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
-import { Model, seenNow } from '../model';
+import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { AreaView } from './AreaView';
 import { Asks } from './Asks';
@@ -68,14 +68,14 @@ describe('the words on a card', () => {
   });
 
   it('say how many agents failed, also after the turn and on a folded area, until the user has looked', () => {
-    const agents = [agent('x', 'failed'), agent('y', 'failed'), agent('z')];
-    const over = { state: 'idle', agents: agents.map((a) => ({ ...a, state: a.state === 'failed' ? 'failed' : 'done' })) } as Partial<Chat>;
+    const agents = [agent('x', 'failed'), agent('y', 'failed'), agent('z')].map((a) => (a.state === 'failed' ? { ...a, endedAt: ago(1) } : a));
+    const over = { state: 'idle', agents: agents.map((a) => ({ ...a, endedAt: ago(1), state: a.state === 'failed' ? 'failed' : 'done' })) } as Partial<Chat>;
     const chats = [chat('busy', { state: 'working', agents }), chat('over', { taskId: 't1', ...over })];
     const model = modelOf(chats);
     expect(model.chats.map((c) => saysOf(model, c))).toEqual(['1 agent at work, 2 failed', '2 agents failed']);
     const [folded] = areasOf(model, project);
     expect(areaText(model, folded!, stateOf(model, folded!))).toBe('2 agents failed');
-    const looked = new Model(model.app, {}, new Set(), NOW, {}, false, seenNow([], chats, 'over'));
+    const looked = modelOf(chats.map((c) => ({ ...c, lookedAt: ago(0) })));
     expect(saysOf(looked, looked.chat('over')!)).toBe('Done');
   });
 });

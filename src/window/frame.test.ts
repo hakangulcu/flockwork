@@ -276,7 +276,7 @@ describe('all projects', () => {
       const { is, says } = boxOf(model, model.project(task.projectId)!, new Map([[task.id, ready]])).cards.find((c) => c.taskId === task.id)!;
       return [is, says];
     };
-    const agents: Chat['agents'] = [{ id: 'a', parentId: null, callId: 'a', name: 'Read', kind: '', state: 'failed', step: null, startedAt: '', endedAt: '' }];
+    const agents: Chat['agents'] = [{ id: 'a', parentId: null, callId: 'a', name: 'Read', kind: '', state: 'failed', step: null, startedAt: '', endedAt: new Date(NOW).toISOString() }];
     expect(card({}, {})).toEqual(['done', 'Ready to merge']);
     expect(card({}, { failedCommand: 'npm run docs' })).toEqual(['done', 'Ready to merge']); // no check: the task says nothing of it
     expect(card({}, {}, 1, 'Not ready: 1 check failed')).toEqual(['problem', 'Not ready: 1 check failed']);

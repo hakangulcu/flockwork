@@ -2,6 +2,7 @@
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id, Project } from '../shared/protocol';
 import { fold } from '../shared/text';
+import type { Verdict } from '../shared/verdict';
 import { called, pairOf } from './both/words';
 import type { Section } from './components/Settings';
 import { countOf, isSilent, needsHim, waitsForHim } from './counts';
@@ -54,6 +55,7 @@ export interface PaletteItem {
 export interface PaletteContext {
   model: Model;
   projects: readonly Project[]; // in the order of the tabs
+  verdicts?: ReadonlyMap<Id, Verdict>; // on the tasks, for the sign that their tab has
   view: string; // the project that shows, or 'all'
   shut: boolean;
   hasFolded: boolean;
@@ -118,7 +120,7 @@ export function settingLines({ model, projects, canSmall }: Pick<PaletteContext,
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
-  const { model, projects, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
+  const { model, projects, verdicts, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
   const items: PaletteItem[] = [];
   const live = model.chats.filter((c) => model.live(c));
 
@@ -150,7 +152,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     if (t.status === 'dismissed') continue;
     const p = model.project(t.projectId);
     const cs = live.filter((c) => c.taskId === t.id);
-    const { working, ...sum } = NEXT ? { ...taskWords(model, cs), working: cs.filter((c) => model.atWork(c) && !isSilent(c)).length } : taskSummary(model, cs);
+    const { working, ...sum } = NEXT ? { ...taskWords(model, cs, 0, verdicts), working: cs.filter((c) => model.atWork(c) && !isSilent(c)).length } : taskSummary(model, cs);
     const dot = 'sign' in sum ? sum.sign : sum.dot;
     const meta =
       t.status === 'suggested'
@@ -205,7 +207,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
       shortcut: i < 7 ? `⌘${i + 3}` : undefined,
-      dot: NEXT ? taskWords(model, cs, at.tasks.length).sign : q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
+      dot: NEXT ? taskWords(model, cs, at.tasks.length, verdicts).sign : q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
       needs: q > 0,
       inView: view === p.id,
       action: { type: 'project', view: p.id },

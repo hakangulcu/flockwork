@@ -1,7 +1,8 @@
 // What the list of chats says of each: the words, the order and the colours of the map (stateOf in map/next/wings/world.ts).
 import { asksHim, startsNow } from '../shared/map-data';
-import type { Chat } from '../shared/protocol';
+import type { Chat, Id } from '../shared/protocol';
 import { SILENT, limitUntil, silentFor, usedUp } from '../shared/says';
+import type { Verdict } from '../shared/verdict';
 import { usedUpUntil } from './accountWords';
 import { isCalm, isShort, isSilent, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
@@ -51,14 +52,14 @@ export function listWords(model: Model, c: Chat): ListWords {
 }
 
 // The same of a folded task, or of a project here and in its tab: the sign of the chat that matters most. offers: suggested tasks
-// that wait for him there. calm: nobody of those counted asks.
-export function taskWords(model: Model, chats: readonly Chat[], offers = 0): Pick<ListWords, 'sign' | 'short' | 'still'> & { needCount: number; calm: boolean; failed: boolean } {
+// that wait for him there. verdicts: on its tasks, as far as git answered. calm: nobody of those counted asks.
+export function taskWords(model: Model, chats: readonly Chat[], offers = 0, verdicts?: ReadonlyMap<Id, Verdict>): Pick<ListWords, 'sign' | 'short' | 'still'> & { needCount: number; calm: boolean; failed: boolean } {
   const all = chats.map((c) => listWords(model, c));
   const failed = all.find((x) => x.sign === 'crashed');
   const rest = signTogether(model, chats);
   const one = chats.find((c) => model.dot(c) === rest);
   const waits = all.filter((x) => x.sign === 'waiting');
-  const problem = model.problem(chats.filter((c) => !isWorking(c) && !model.needsYou(c))); // also beside one that is silent
+  const problem = model.problem(chats.filter((c) => !isWorking(c) && !model.needsYou(c)), verdicts); // also beside one that is silent
   const says = (sign: Shape, short: string) => ({ sign, short, still: false });
   const { sign, short, still } = model.offline
     ? says('offline', shortOf('offline'))
