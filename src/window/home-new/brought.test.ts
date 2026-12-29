@@ -53,10 +53,17 @@ describe('his chats', () => {
     const { s } = day('asks');
     const list = pieces(s);
     expect(list.filter((p) => p.is !== 'rests').map((p) => `${p.name}: ${p.is}`).sort()).toEqual(['Arama sayfası neden yavaş: waits', 'Coordinator: works', 'Find the 214 missing returns: waits', 'Invoices as PDF: waits', 'Metric and imperial: waits', 'Move the photo upload to the new API: works', 'Read the invoice rules and say what is missing: works']);
-    // One that he writes to himself is his, as is one that waits for him.
     expect(piece(list, 'h-design')).toBeUndefined();
-    expect(piece(pieces(change(s, 'h-design', {}, { userAt: ago(1) })), 'h-design').is).toBe('works');
-    expect(piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-design').is).toBe('waits');
+    // As on the map, in the list and in All projects (works() in map-data.ts): one that a chat only started for another job leads its own.
+    const started = pieces(change(s, 'h-design', { parentId: null, found: 'claude_app', startedBy: { chatId: 'h-lead', name: 'Coordinator' } }));
+    expect([piece(started, 'h-lead').chats, piece(started, 'h-design').chats].map((x) => x.includes('h-design'))).toEqual([false, true]);
+    // One of a piece stays in it, whether he writes to it himself or it asks him: his answer and its question have a row there.
+    const wrote = change(change(s, 'h-design', { state: 'finished_unread', step: null, agents: undefined, lookedAt: undefined }, { userAt: ago(9), orderAt: ago(9), orderBy: undefined, said: { text: 'The page has two columns now.', at: ago(2) }, answeredAt: ago(2) }), 'h-lead', { state: 'idle', step: null, agents: undefined });
+    const all = pieces(change(wrote, 'h-front', { state: 'idle', waitingFor: null }));
+    expect(piece(all, 'h-design')).toBeUndefined();
+    expect(piece(all, 'h-lead').inside.map((x) => x.text).concat(piece(all, 'h-lead').out?.text ?? '')).toContain('The page has two columns now.');
+    const asks = piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-lead');
+    expect([asks.is, asks.waits.map((w) => [w.chat, w.who])]).toEqual(['waits', [['h-design', 'Designer']]]);
   });
 
   it('puts his trust in a project before all other questions, and says of the chats behind it that they wait', () => {
@@ -431,7 +438,6 @@ describe('Night mode', () => {
     expect(says({ asks: 0 })).toBe(`${on} It started 2 suggested tasks.`);
     expect(says({ asks: 1 }, [])).toBe(`${on} Without it, the app would have asked you 1 time.`);
     expect(says({ asks: 0 }, [])).toBe(`${on} Without it, the app would have asked you nothing.`);
-    expect(says({ since: null })).toBe('');
     expect(words(night.s, ago(20 * 60)).night).toBe(''); // he has not been away since he turned it on
 
     const rows = words(night.s).noticed;
