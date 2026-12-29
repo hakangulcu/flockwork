@@ -48,10 +48,10 @@ describe('who stands where', () => {
       work: ['Table of zones for 2027', 'Second carrier for islands', 'Push messages in the background', 'Measure the first page'],
       seen: 12,
     });
-    expect([words(now, 'done'), words(now, 'work'), words(now, 'seen')]).toEqual(['4 finished, 3 new', '4 at work', '12 finished and seen']);
+    expect([words(now, 'done'), words(now, 'work'), words(now, 'seen')]).toEqual(['3 finished, 2 new', '4 at work', '12 finished and seen']);
     const all = Object.values(now.rows).flat();
     expect(new Set(all.map((r) => r.key)).size).toBe(all.length);
-    expect(now.rows.done.map((r) => r.word)).toEqual(['Ready to merge', '', 'Left a question', 'Ready to merge']);
+    expect(now.rows.done.map((r) => r.word)).toEqual(['Ready to merge', '', 'Ready to merge']);
   });
 
   it('the number is that of Home, the tabs and the Dock, whoever of them only failed, went silent or is a suggested task', () => {

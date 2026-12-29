@@ -1,6 +1,6 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and the first line of the page. places.ts says where each stands. Pure.
-import { countOf, endedWords, farWords, isSilent, leftOut, modelAtWork, needsHim, NOBODY_WAITS, onlyFailed, questionWords, suggestedWait } from '../counts';
+import { countOf, endedWords, farWords, isSilent, leftOut, needsHim, NOBODY_WAITS, onlyFailed, pieceAtWork, questionWords, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
@@ -84,7 +84,7 @@ export interface Piece {
   project: { id: Id; name: string };
   vendor: Provider | null; // of the one that leads, or that is at its limit or silent
   account: string;
-  lit: Provider | null; // whose colour its sign has while it is at work (modelAtWork)
+  lit: Provider | null; // whose colour its sign has while it is at work (pieceAtWork)
   far: Far;
   chatId: Id; // that is opened with it: whose words these are, or its first one. '': of a suggested task
   taskId: Id | null;
@@ -298,7 +298,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       project,
       vendor: provider,
       account: model.accountOf(its).name,
-      lit: modelAtWork(model, chats),
+      lit: pieceAtWork(model, [lead, ...chats.filter((c) => c !== lead)]),
       chatId: shown.id,
       taskId: task?.id ?? null,
       chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
@@ -374,7 +374,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
         ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, verdict: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
         ...{ says, by: speaks ? name(speaks) : '', saysAt: (at ?? speaks ?? newest!).saysAt, way: at?.way },
         ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
-        lit: modelAtWork(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!)),
+        lit: pieceAtWork(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!)),
         far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed)), jobs),
         jobs: jobs.length ? jobs : undefined,
         // Its row opens the two side by side, and is new as long as one of them is.

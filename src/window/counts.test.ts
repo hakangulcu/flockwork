@@ -5,7 +5,7 @@ import type { Chat, ChatAgent } from '../shared/protocol';
 import { StatusBar } from './components/chrome';
 import { tabsOf } from './components/TopBar';
 import { listOf } from './calm/list/pieces';
-import { NOBODY_WAITS, asksOnScreen, atWorkWords, countOf, mayAsk, needsHim, needsUser, seenFailures, waitsForHim } from './counts';
+import { NOBODY_WAITS, asksOnScreen, atWorkWords, countOf, mayAsk, needsHim, modelAtWork, needsUser, pieceAtWork, seenFailures, waitsForHim } from './counts';
 import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
 import { withHomeDay } from './demo/home-days';
@@ -69,6 +69,21 @@ it('a chat that ended with a question needs him, once, and nothing waits for it:
   expect(seen({ state: 'working' })).toEqual([true, 1, 1, false]);
   expect(seen({ state: 'crashed' })).toEqual([true, 1, 0, true]); // it failed since, and that stands still
   expect(seen({ words: { ...words, ends: undefined } })).toEqual([false, 0, 0, false]); // Seen
+});
+
+it('a piece of work is lit in the colour of its lead while he or his agents work, else of who has worked longest; a project is white where several models work', () => {
+  const accounts = [...app.accounts, { ...app.accounts[0]!, id: 'local', provider: 'local' as const }];
+  const on = (provider: string) => accounts.find((a) => a.provider === provider)!.id;
+  const of = (id: string, provider: string, min: number | null, over: Partial<Chat> = {}) => plain({ id, accountId: on(provider), state: min === null ? 'idle' : 'working', words: { seq: 1, orderAt: new Date(Date.now() - (min ?? 90) * 60_000).toISOString() }, ...over });
+  const lit = (...chats: Chat[]) => {
+    const model = new Model({ ...app, accounts, chats }, {});
+    return [pieceAtWork(model, chats), modelAtWork(model, chats)];
+  };
+  expect(lit(of('lead', 'claude', 1), of('b', 'gemini', 60))).toEqual(['claude', null]);
+  expect(lit(of('lead', 'claude', null, { agents: agents('working') }), of('b', 'gemini', 60))).toEqual(['claude', null]);
+  expect(lit(of('lead', 'claude', null), of('b', 'claude', 5), of('c', 'gemini', 60))).toEqual(['gemini', null]);
+  expect(lit(of('lead', 'claude', null), of('b', 'gemini', 5))).toEqual(['gemini', 'gemini']);
+  expect(lit(of('lead', 'local', 5))).toEqual([null, null]);
 });
 
 it('says them in one way', () => {

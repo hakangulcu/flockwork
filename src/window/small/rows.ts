@@ -22,7 +22,7 @@ export interface Row {
   isNew: boolean;
   over?: true; // it is not so any more, and stays only while he points into the window
   vendor: Provider | null;
-  lit?: Provider | null; // whose colour the sign of one at work has (modelAtWork)
+  lit?: Provider | null; // whose colour the sign of one at work has (pieceAtWork)
   project: string;
   name: string;
   word: string; // why it waits, or what is left to do

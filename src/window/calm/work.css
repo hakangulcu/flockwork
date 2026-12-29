@@ -4,7 +4,7 @@
 .cw-row p{margin:0}
 
 /* its sign, the same on every page. Idle: quiet, without a colour. At work: lit, a dot in the colour of the model that works (white: a
-   local one, or several) in a ring that breathes. The ring changes nothing but its opacity, and stands under "Reduce motion" (look.css) */
+   local one, or several of a project) in a ring that breathes. The ring changes nothing but its opacity, and stands under "Reduce motion" (look.css) */
 .cw-sign{display:block;margin-top:5px;color:var(--c-off);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .cw-sign[data-is=asks]{margin-top:4px;color:var(--c-waits);fill:currentColor;stroke-width:1}
 .cw-sign[data-is=failed]{color:var(--c-failed)}
