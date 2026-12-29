@@ -8,7 +8,7 @@ import type { Model } from '../model';
 import { isLate, useInFront, useLooks, type Looked } from '../state/looks';
 import { onLookOpened, openedLooks, openedOnHome } from '../state/opened';
 import { kept as same } from '../state/same';
-import { columnsOf, inTurn, isBusy, needsNow, type Column } from './columns';
+import { columnsOf, inTurn, isBusy, type Column } from './columns';
 import { isWhole, type Kept } from './kept';
 
 // whole: those that have an area, in turn. key: another one when that was made anew.
@@ -16,7 +16,8 @@ export function useColumns(model: Model, merges: Merges, kept: Kept, ids: readon
   const was = useRef<Column[]>([]);
   const [turn, setTurn] = useState(0);
   const beat = Math.floor(model.now / 30_000);
-  const need = countOf(model).waits.map((c) => c.id).join();
+  const { waits, ended } = countOf(model);
+  const need = [...waits, ...ended].map((c) => c.id).join();
   const looks = useSyncExternalStore(onLookOpened, openedLooks);
   const shows = useInFront('all');
   const results = useMemo(() => new Set(openedOnHome()), [shows, turn]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -35,7 +36,7 @@ export function useColumns(model: Model, merges: Merges, kept: Kept, ids: readon
   };
   useLooks(looked, shows, anew);
   useEffect(() => {
-    if (!shows || document.visibilityState === 'hidden' || !isLate(looked, holds || all.some(needsNow))) return;
+    if (!shows || document.visibilityState === 'hidden' || !isLate(looked, holds || all.some((c) => c.lanes.some((l) => l.w)))) return;
     looked.at = Date.now();
     anew();
   }, [beat]); // eslint-disable-line react-hooks/exhaustive-deps

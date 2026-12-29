@@ -127,7 +127,7 @@ it.each([
   expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
-  const askers = columns.map((c) => c.lanes.filter((l) => l.w.is === 'waits' && l.w.card).length);
+  const askers = columns.map((c) => c.lanes.filter((l) => l.w?.is === 'waits' && l.w.card).length);
   heads.forEach((h, i) => askers[i]! > 1 && expect(h.asks!.text).toBe(`${askers[i]} chats wait for you`));
 });
 
@@ -160,8 +160,8 @@ it('chats that ended with a question need him on Home and in the small window, w
     const html = renderToStaticMarkup(createElement(SmallWindow, small));
     expect(/<h2 class="sw-head sw-need" data-asks="true" aria-label="(\d+)/.exec(html)?.[1]).toBe(ended ? `${chats.length}` : undefined); // yellow
     expect([html.includes(NOBODY_WAITS), html.match(/data-group="waits" data-is="ended"/g)?.length ?? 0]).toEqual([!ended, ended ? chats.length : 0]);
-    const there = columnsOf(model).flatMap((c) => goesOf(c, Date.now()).ended ?? []);
-    expect(there).toEqual(ended ? [{ says: ended.text.replace(/ chats?/, ''), chatId: ended.id }] : []);
+    const there = columnsOf(model).flatMap((c) => goesOf(c, Date.now()).parts.filter((p) => p.is === 'asks').map((p) => p.says));
+    expect(there).toEqual(!ended ? [] : [chats.length === 1 ? '1 asks you' : `${chats.length} ask you`]);
     return [ended, asks, rest, homeNow(model, piecesOf(model), at(0)).title];
   };
   expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);

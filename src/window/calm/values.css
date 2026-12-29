@@ -28,6 +28,8 @@
   --c-soft:light-dark(#f5f5f3,#25292d);--c-well:light-dark(#f7f7f5,#121416);--c-float:light-dark(#ffffff,#24282c);--c-screen:light-dark(#ffffff,#0d0f11);
   /* lines: between rows, around cards and controls */
   --c-line:light-dark(rgb(25 26 28/.12),rgb(255 255 255/.085));--c-edge:light-dark(rgb(25 26 28/.24),rgb(255 255 255/.16));
+  /* All projects: between two projects, between two pieces of work, and where jobs hang on the one who leads them */
+  --c-rule:light-dark(#7d8389,#6e767e);--c-rule-work:light-dark(rgb(25 26 28/.26),rgb(255 255 255/.2));--c-rule-jobs:light-dark(#a3a8ad,#59616a);
   /* on any surface: under the pointer, chosen */
   --c-hover:light-dark(rgb(25 26 28/.05),rgb(255 255 255/.06));--c-pick:light-dark(rgb(25 26 28/.09),rgb(255 255 255/.11));
   /* words: what matters, names, sentences, times and what is over; and what cannot be pressed now */

@@ -6,7 +6,7 @@ import type { Chat, Id, IsoTime, ProjectDay, Task } from '../../shared/protocol'
 import { lineOf, nameOf, onlyReady, taskSays } from '../../shared/says';
 import { goesOn as jobGoesOn, jobsIn } from '../calm/jobs';
 import type { WorkIs } from '../calm/work';
-import { countOf, isSilent, needsHim, ranForAnother } from '../counts';
+import { countOf, isSilent, needsHim, questionOf, ranForAnother } from '../counts';
 import type { Merges } from '../home';
 import { besideOf, heardOf, piecesOf, signOf, type Piece, type Waiting } from '../home-new/brought';
 import { isWorking, type Model } from '../model';
@@ -34,11 +34,18 @@ export interface Row {
   ready: 'merge' | 'push' | null;
   jobs?: JobNow[]; // as of a piece
 }
-export interface Lane {
-  p: Piece;
-  w: Waiting;
-  works: boolean; // another chat of the piece is at work meanwhile
+// The question that a turn of a chat ended with, while it is open. Nothing stands still for it.
+export interface Open {
+  id: Id; // for close_need
+  chatId: Id;
+  text: string;
+  at: IsoTime;
+  who: string; // the chat, where the piece has another name; ''
+  row: Row | null; // nothing came of the piece but this question: what its row would say. Else it has that row, or goes on, below
 }
+export type Lane =
+  | { p: Piece; w: Waiting; q?: undefined; works: boolean } // works: another chat of the piece is at work meanwhile
+  | { p: Piece; w?: undefined; q: Open; works: false };
 export interface Column {
   id: Id;
   name: string;
@@ -47,8 +54,7 @@ export interface Column {
   chats: number; // at work
   agents: number;
   order: { text: string; at: IsoTime; chatId: Id } | null; // his last one there
-  ended: Id[]; // the chats that ended with a question to him, as Home and the map count them: the newest first
-  lanes: Lane[]; // who asks, then what failed
+  lanes: Lane[]; // who asks, whose turn ended with a question, then what failed
   works: Piece[]; // the last sign first, as the two below
   limit: Piece[];
   silent: Piece[];
@@ -86,15 +92,25 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
     const pieces = own.map((p) => (more.has(p.key) ? { ...p, chats: [...p.chats, ...more.get(p.key)!] } : p));
     const at = countOf(model, project.id);
     const is = (x: Piece['is']) => pieces.filter((p) => p.is === x).sort((a, b) => b.lastAt - a.lastAt);
-    const lanes = pieces.flatMap((p) => p.waits.map((w) => ({ p, w, works: p.chats.some((id) => goesOn(model, id)) }))).sort((a, b) => Number(a.w.is !== 'waits') - Number(b.w.is !== 'waits') || a.w.turn - b.w.turn);
+    const waits = pieces.flatMap((p) => p.waits.map((w) => ({ p, w, works: p.chats.some((id) => goesOn(model, id)) }))).sort((a, b) => a.w.turn - b.w.turn);
+    const only = new Set<string>(); // the pieces whose row is their question
+    const open = at.ended.flatMap((c): Lane[] => {
+      const p = pieces.find((x) => x.chats.includes(c.id));
+      const ends = questionOf(model, c);
+      if (!p || !ends) return [];
+      const row = p.is === 'rests' && p.out?.asks && !only.has(p.key) ? restOf(model, p, told) : null;
+      if (row) only.add(p.key);
+      return [{ p, q: { id: ends.id, chatId: c.id, text: ends.text, at: ends.at, who: p.chats.length > 1 && nameOf(c) !== p.name ? nameOf(c) : '', row }, works: false }];
+    });
+    const lanes = [...waits.filter((l) => l.w.is === 'waits'), ...open, ...waits.filter((l) => l.w.is !== 'waits')];
     const there = new Set(pieces.flatMap((p) => p.chats));
     const rests = [
-      ...is('rests').map((p) => restOf(model, p, told)),
+      ...is('rests').filter((p) => !only.has(p.key)).map((p) => restOf(model, p, told)),
       ...model.tasks.filter((t) => t.projectId === project.id && t.status === 'done').map((t) => doneOf(model, t)),
       ...(closed.get(project.id) ?? []).filter((c) => !there.has(c.id) && !model.task(c.taskId) && !ranForAnother(c)).map((c) => closedOf(model, c)),
     ].sort(newest);
     const known = [...live, ...model.app.removedChats.filter((c) => c.projectId === project.id)].flatMap((c) => lastTurnOf(c, since)).sort((a, b) => a.chatId.localeCompare(b.chatId));
-    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, ended: at.ended.map((c) => c.id), order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests, started: alone.map((c) => closedOf(model, c)).sort(newest), known, jobs: jobs.flatMap((x) => (x.in === project.id ? x.of : [])) };
+    return { id: project.id, name: project.name, found: !!project.found, waits: needsHim(at), chats: at.chats, agents: at.agents, order: orderOf(model, project.id), lanes, works: is('works'), limit: is('limit'), silent: is('silent'), rests, started: alone.map((c) => closedOf(model, c)).sort(newest), known, jobs: jobs.flatMap((x) => (x.in === project.id ? x.of : [])) };
   });
 }
 
@@ -172,12 +188,13 @@ export interface Days {
   yesterday: Row[];
   before: Row[];
 }
+export const askedOf = (c: Column): Row[] => c.lanes.flatMap((l) => l.q?.row ?? []);
 const daysAgo = (at: IsoTime, now: number): number => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
-// Did nothing end today, the day before stands in its place.
-export function daysOf(rests: readonly Row[], now: number): Days {
+// Did nothing end today, the day before stands in its place. asked: what ended with a question, and stands with those that ask.
+export function daysOf(rests: readonly Row[], now: number, asked: readonly Row[] = []): Days {
   const [today, yesterday, before]: [Row[], Row[], Row[]] = [[], [], []];
   for (const r of rests) (daysAgo(r.at, now) <= 0 ? today : daysAgo(r.at, now) === 1 ? yesterday : before).push(r);
-  return today.length ? { now: today, head: 'today', yesterday, before } : { now: yesterday, head: 'yesterday', yesterday: [], before };
+  return today.length || asked.some((r) => daysAgo(r.at, now) <= 0) ? { now: today, head: 'today', yesterday, before } : { now: yesterday, head: 'yesterday', yesterday: [], before };
 }
 
 /* ---------- how it goes, in numbers ---------- */
@@ -190,25 +207,22 @@ export interface HowItGoes {
   parts: Goes[];
   done: string; // "6 finished today: 2 merged"
   ready: { says: string; rows: Row[] } | null; // "2 ready to merge", behind it
-  ended: { says: string; chatId: Id } | null; // "1 ended with a question", and the newest of them
   jobs: string; // "3 jobs at work": beside the pieces, and in none of their numbers
 }
 // Pieces of work, not chats. Of one piece several can be true: a chat of it asks, another one failed, a third is at work.
 export function goesOf(c: Column, now: number): HowItGoes {
-  const pieces = (is: 'waits' | 'failed') => new Set(c.lanes.filter((l) => (l.w.is === 'waits') === (is === 'waits')).map((l) => l.p.key));
+  const pieces = (is: 'waits' | 'failed') => new Set(c.lanes.filter((l) => (!l.w || l.w.is === 'waits') === (is === 'waits')).map((l) => l.p.key));
   const asks = pieces('waits');
   const failed = pieces('failed').size;
   const works = c.works.length + new Set(c.lanes.filter((l) => l.works).map((l) => l.p.key)).size;
   const part = (is: Goes['is'], n: number, word: string): Goes[] => (n ? [{ is, says: `${n} ${word}` }] : []);
-  const days = daysOf(c.rests, now);
+  const days = daysOf(c.rests, now, askedOf(c));
   const today = days.head === 'today' ? days.now.filter((r) => r.finished) : [];
   const merged = today.filter((r) => r.merged).length;
   const rows = today.filter((r) => r.ready);
-  const ended = new Set(c.ended.map((id) => [...c.lanes.map((l) => l.p), ...c.works, ...c.limit, ...c.silent, ...c.rests].find((x) => x.chats.includes(id))?.key ?? id)).size;
   const jobs = c.jobs.filter((j) => j.is === 'works').length;
   return {
     jobs: jobs ? `${jobs} ${jobs === 1 ? 'job' : 'jobs'} at work` : '',
-    ended: ended ? { says: `${ended} ended with a question`, chatId: c.ended[0]! } : null,
     parts: [...part('asks', asks.size, asks.size === 1 ? 'asks you' : 'ask you'), ...part('failed', failed, 'failed'), ...part('works', works, 'at work'), ...part('quiet', c.limit.length, 'used up'), ...part('quiet', c.silent.length, 'silent')],
     done: today.length ? `${today.length} finished today${merged ? `: ${merged} merged` : ''}` : '',
     ready: rows.length ? { says: `${rows.length} ready to ${rows.every((r) => r.ready === 'push') ? 'push' : 'merge'}`, rows } : null,
@@ -226,16 +240,16 @@ export function inTurn(busy: readonly Column[], places: number): Column[] {
   return busy.length > places ? busy.toSorted((a, b) => Number(needsNow(b)) - Number(needsNow(a))) : [...busy];
 }
 
-// The ids of each place, from the left, and where the quiet ones stand. tall: how high one is. Each finds its place below what is
+// The ids of each place, from the left, and where the quiet ones stand. tall: how high one is, with the room around it. Each finds its place below what is
 // shortest, once the first ones stand beside each other.
-export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => number, gap: number): { of: Id[][]; quiet: number } {
+export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => number): { of: Id[][]; quiet: number } {
   const of: Id[][] = Array.from({ length: places }, () => []);
   const ends = of.map(() => 0);
   const shortest = () => ends.indexOf(Math.min(...ends));
   ids.forEach((id, i) => {
     const at = i < places ? i : shortest();
     of[at]!.push(id);
-    ends[at]! += tall(id) + gap;
+    ends[at]! += tall(id);
   });
   return { of, quiet: ids.length && ids.length < places ? places - 1 : shortest() };
 }
@@ -247,17 +261,18 @@ export function workersOf(c: Column): Worker[] {
     const its = c.jobs.filter((j) => chats.includes(j.leadId)); // while one of them goes on, its lead does
     return { key, name, chats, is: is === 'over' && its.some(jobGoesOn) ? 'works' : is, at, failed, ...(its.length && { agents: its.flatMap((j) => j.agents) }) };
   };
-  const since = (l: Lane | undefined) => (l?.w.at ? Date.parse(l.w.at) : null);
-  const asked = c.lanes.filter((l) => !l.w.offer);
+  const since = (l: Lane | undefined) => (l?.w?.at ? Date.parse(l.w.at) : null);
+  const asked = c.lanes.filter((l) => l.w && !l.w.offer);
+  const rests = [...askedOf(c), ...c.rests];
   const lanes = [...new Set(asked.map((l) => l.p.key))].map((key) => {
     const of = asked.filter((l) => l.p.key === key);
-    const asks = of.find((l) => l.w.is === 'waits');
-    return now(of[0]!.p, asks ? 'asks' : of[0]!.works ? 'works' : 'over', since(asks), since(of.find((l) => l.w.is === 'failed')));
+    const asks = of.find((l) => l.w?.is === 'waits');
+    return now(of[0]!.p, asks ? 'asks' : of[0]!.works ? 'works' : 'over', since(asks), since(of.find((l) => l.w?.is === 'failed')));
   });
   const at = (j: JobNow, is: JobNow['is']) => (j.is === is && j.at ? Date.parse(j.at) : null);
   const jobs = c.jobs.map((j): Worker => ({ key: j.key, name: j.name, chats: [], is: j.is === 'asks' || j.is === 'works' ? j.is : 'over', at: at(j, 'asks'), failed: at(j, 'failed'), job: true, agents: j.agents }));
   const started = c.started.length ? [now({ key: STARTED, name: startedSays(c.started.length), chats: c.started.flatMap((r) => r.chats) }, 'over')] : [];
-  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...c.rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null)), ...started, ...jobs];
+  return [...lanes, ...c.works.map((p) => now(p, 'works')), ...[...c.limit, ...c.silent].map((p) => now(p, 'over')), ...rests.map((r) => now(r, 'over', null, r.is === 'failed' ? Date.parse(r.at) : null)), ...started, ...jobs];
 }
 
 /* ---------- in words ---------- */
