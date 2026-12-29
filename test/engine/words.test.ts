@@ -84,7 +84,8 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   const { userAt } = found().words!;
   write(peer(1, 'Send it when you can.'), wrote('12', [{ type: 'text', text: 'It is ready. May I send it to the shop?' }]));
   await h.waitFor(() => endedAsking(found()), 'its question');
-  write(peer(2, 'Look at the names too.'), wrote('13', [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'a' } }], 'tool_use'));
+  // A line of the middle of a turn can lack its stop_reason.
+  write(peer(2, 'Look at the names too.'), { ...wrote('12b', [{ type: 'text', text: 'Which name comes first?' }]), message: { model: 'claude-opus-5-5', stop_reason: null, content: [{ type: 'text', text: 'Which name comes first?' }] } }, wrote('13', [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'a' } }], 'tool_use'));
   await h.waitFor(() => found().words!.calls?.length, 'its work on that');
   expect([endedAsking(found())?.text, found().words!.orderBy, found().words!.userAt]).toEqual(['May I send it to the shop?', 'chat', userAt]);
   write(said('14', [{ type: 'tool_result', tool_use_id: 'r', content: 'ok' }]), wrote('15', [{ type: 'text', text: 'The names are right.' }]));

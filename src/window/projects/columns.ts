@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { BEHIND, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
+import { BEHIND, NO_ANSWER, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
@@ -277,8 +277,6 @@ const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietS
 // The app quit in the middle of its turn: what it said then is no question to him.
 const wasCut = (model: Model, c: Chat): boolean => !model.offline && !asksHim(c) && model.cutOff(c);
 
-// The engine closes a question in these words when nobody answered it here.
-const NO_ANSWER = ['Skipped.', 'Closed on its screen.', 'Closed: the chat waits for no answer any more.'];
 // What he answered to its last question, as long as nothing newer was said.
 function answerOf(model: Model, c: Chat): { text: string; at: IsoTime } | null {
   const e = model.linesOf(c.id).findLast((e) => e.item.type === 'question_answered');

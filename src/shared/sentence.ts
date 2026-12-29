@@ -283,8 +283,13 @@ function waitsForWord(sentence: string): boolean {
 }
 // Words before a colon that say which questions somebody looks into, or what a text asks: what comes behind it is not asked of the
 // user. Not his own or the chat's ("I", "you"), and in doubt it is a question: also when what comes speaks to him.
-const OTHERS = /\b(?:asks|(?:looks? (?:at|into)|checks?|answers?|examines?|investigates?|is about|are about)\b.*\bquestions?|questions? .*\b(?:looks? (?:at|into)|checks?|answers?|examines?|investigates?))\b[^,;]*$|(?:bak|araştır|incel|sor|yanıtl|cevapl|kontrol ed)[ıiuü]yor(?:lar)?$/u;
-const NOT_OTHERS = /\b(?:i|we|my|our|me|us|you|your)\b|(?<!\p{L})(?:sana|size|senden|sizden|bir sorum)(?!\p{L})/u;
+const SOME = String.raw`(?: (?:the|these|those|some|both|several|one|two|three|four|five|six|\d+|open|other|following|main|remaining|last))* questions?\b`;
+// "checks" and "answers" are also things, so only behind who does it.
+const OTHERS = new RegExp(
+  String.raw`(?:(?<!\bthe )\basks(?:${SOME})?|(?:\blooks (?:at|into)|\bexamines|\binvestigates|\b(?:is|are) about|\b(?:it|he|she|who|that|this|agent|chat|review|reviewer|brief|report|text|page|document) (?:checks|answers))${SOME})(?:(?<=questions?)[^,;]*)?$|(?:bak|araştır|incel|sor|yanıtl|cevapl|kontrol ed)[ıiuü]yor(?:lar)?$`,
+  'u',
+);
+const NOT_OTHERS = /^(?:(?:the|a|an|one|two|another|last|next|open|only|final) )*questions?\b|\b(?:i|we|my|our|me|us|you|your)\b|(?<!\p{L})(?:sana|size|senden|sizden|bir sorum)(?!\p{L})/u;
 const TO_HIM = /\b(?:shall|should|may|can) (?:i|we)\b|\byou\b|(?<!\p{L})(?:m[ıiuü]s[ıiuü]n(?:[ıiuü]z)?|\p{L}+[ae]y[ıi]m m[ıi]|\p{L}+[ae]l[ıi]m m[ıi]|sence|sizce)(?!\p{L})/u;
 const asksOthers = (before: string): boolean => OTHERS.test(before) && !NOT_OTHERS.test(before);
 const FILE_LINK = /^[*_\s]*\[[^[\]]+\]\((?!https?:)[^()\s]+\)/;

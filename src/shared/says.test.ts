@@ -191,6 +191,37 @@ describe('a question at the end of its last message', () => {
     expect(endedAsking(chat({ words: newer }), NOW)?.text).toBe('May I send it to the shop?');
   });
 
+  it('does not hide what the chat said after it: both stand', () => {
+    const later = [[19, END], [10, answer('Three tests fail on main, so the release is blocked.')], [10, END]] as [number, TranscriptItem][];
+    const c = chat({}, [30, ORDER], [20, ASKS], ...later);
+    expect([endedAsking(c, NOW)?.text, line(c), taskSays([c], [], around)?.asks]).toEqual(['Shall I merge it?', 'Three tests fail on main, so the release is blocked.', undefined]);
+  });
+
+  it('counts in a chat that another one started as before, until the user surely wrote to it: its opening prompt only looks like his', () => {
+    const at = (...lines: [number, TranscriptItem][]) => {
+      const words = [[30, ORDER], ...lines].reduce<ChatWords | undefined>((w, [min, item], i) => heard(w, item as TranscriptItem, ago(min as number), i + 1, false, undefined, true), undefined);
+      return endedAsking(chat({ found: 'claude_app', startedBy: { chatId: 'lead', name: null }, words }), NOW)?.text ?? null;
+    };
+    const lead = [[20, ASKS], [19, peer('Yes, merge it.')], [18, DONE]] as [number, TranscriptItem][];
+    expect(at([20, ASKS])).toBe('Shall I merge it?');
+    expect(at(...lead)).toBeNull();
+    expect(at(...lead, [10, ASKS])).toBeNull();
+    expect(at([25, order('Take the prices along.')], ...lead)).toBe('Shall I merge it?');
+  });
+
+  it.each<[string, boolean, [number, TranscriptItem][]]>([
+    ['answers one in its terminal', true, [[15, call('q', 'AskUserQuestion', ASK)], [14, result('q')]]],
+    ['presses Esc at one there', false, [[15, call('q', 'AskUserQuestion', ASK)], [14, { type: 'tool_result', callId: 'q', ok: false, text: '' }]]],
+    ['answers one in the app', true, [[15, { type: 'question', requestId: 'q', ...ASK }], [14, { type: 'question_answered', requestId: 'q', text: 'Calm' }]]],
+    ['skips one there', false, [[15, { type: 'question', requestId: 'q', ...ASK }], [14, { type: 'question_answered', requestId: 'q', text: 'Skipped.' }]]],
+  ])('a newer question: when the user %s, the one from before is over: %s', (_what, over, lines) => {
+    expect(asked({}, [19, peer('Look at the menu too.')], ...lines, [10, DONE])).toBe(over ? null : 'Shall I merge it?');
+  });
+
+  it('does not come back with the next turn of a chat that he stopped', () => {
+    expect(asked({ stoppedAt: ago(15) }, [19, END], [10, order('Look at the menu.', 'lead')], [9, DONE])).toBeNull();
+  });
+
   it('is not lost to one in the middle of a later turn, and goes after three days in which the chat went on', () => {
     const later = [[19, END], [18, answer('Shall I look at the menu too?')], [17, call('1')]] as [number, TranscriptItem][];
     expect(asked({}, ...later)).toBe('Shall I merge it?');

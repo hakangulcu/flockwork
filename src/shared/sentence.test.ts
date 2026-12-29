@@ -187,6 +187,9 @@ const ASKED: [string, string, string | null][] = [
   ['one that a text asks him', 'The page asks you: keep the old names?', 'The page asks you: keep the old names?'],
   ['one to him behind what an agent looks into', 'An agent looks into the open questions: shall I wait for it?', 'An agent looks into the open questions: shall I wait for it?'],
   ['the same in Turkish', 'Ajan menüye bakıyor: beklememi ister misin?', 'Ajan menüye bakıyor: beklememi ister misin?'],
+  ['a question about the checks', 'One question about the checks: run them on staging or here?', 'One question about the checks: run them on staging or here?'],
+  ['a question about a check', 'Question about the login check: keep it or drop it?', 'Question about the login check: keep it or drop it?'],
+  ['what the checks leave', 'The login checks leave one question: keep the old names or drop them?', 'The login checks leave one question: keep the old names or drop them?'],
   ['his own words before a colon', 'I looked at both questions: which one comes first?', 'I looked at both questions: which one comes first?'],
 ];
 

@@ -3,7 +3,7 @@
 import { staysCutOff } from '../../shared/cuts';
 import type { Chat, Id, Provider } from '../../shared/protocol';
 import { usedAccount } from '../../shared/protocol';
-import { FAILED, nameOf, SILENT } from '../../shared/says';
+import { endsAsking, FAILED, nameOf, SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
@@ -142,22 +142,23 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const news = [p.out, ...p.inside].filter((x) => x.isNew);
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
+      const last = !!asks && !!endsAsking(before.chat(asks)!, now); // nothing came after its question
       const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
       const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
       const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';
-      const left = p.ready ? readyWord(p) : asks ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
+      const left = p.ready ? readyWord(p) : asks && !bad ? 'Left a question' : p.pair && p.out.is === 'came' ? (p.out.text.startsWith(BOTH) ? BOTH : LOOK) : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({
         at: Date.parse(shown.at),
-        todo: news.length > 0 || !!left,
+        todo: news.length > 0 || !!left || !!asks,
         r: row(p, {
           key: p.key, is, isNew: news.length > 0, word, time: word && !single ? '' : when,
           thing: p.ready ? { kind: 'task', id: p.ready.taskId } : asks && !news.length ? { kind: 'chat', id: asks } : shown.thing,
           marks: [...new Set(news.flatMap((x) => x.marks))],
           // The side of a task shows the one result of the task, not that of each of its chats.
           opens: (p.ready ? [p.out] : [shown]).flatMap((x) => (x.isNew ? x.marks : [])),
-          more: [asks ? ended.get(asks)! : p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`],
+          more: [...(last ? [] : [p.pair ? p.out.text : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`]), ...(asks ? [ended.get(asks)!] : [])],
           says: [bad ? bad.toLowerCase() : 'finished', news.length ? 'new' : '', left.toLowerCase(), left ? '' : when],
         }),
       });
