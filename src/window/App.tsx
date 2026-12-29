@@ -19,6 +19,7 @@ import { Palette } from './components/Palette';
 import { RecordDialog } from './components/Record';
 import { SearchChats } from './components/SearchChats';
 import { SidePanel, type Panel } from './components/SidePanel';
+import { Splitter } from './components/Splitter';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
@@ -85,7 +86,7 @@ import { switchOf } from './switches/parts';
 import { switchesOn } from './switches/on';
 import { WaysTo, readyIn, type Ways } from './switches/ways';
 import { tabOf, type Tab } from './state/tab';
-import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, logLimits, logUsual, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
+import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, isBeside, listLimits, listWidthOf, logLimits, logUsual, mapWidth, pageWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
 import { RequestButton } from './components/AllowButton';
 import { Actions, Button, Empty, MessageBar, bringDialogsBack, putDialogsAway } from './components/parts';
@@ -205,7 +206,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const beside = NEXT && isBeside(width, treeOpen); // the page begins at the right of the list
-  const room = pageWidth(width, beside);
+  const [listSize, setListSize] = usePanelSize('list');
+  const listWidth = listWidthOf(listSize, width);
+  const room = NEXT ? pageWidth(width, treeOpen, listWidth) : width;
   const side = useSide(client.app, hidden, page === 'home' ? 'home' : page === 'switches' ? `switches ${view}` : (view ?? 'all'), room, (t) => (page === 'switches' ? t.kind === 'task' && switchOf(t.id)?.focus() : page === 'map' && view !== 'all' && nextMap.current?.focus(t.kind === 'heard' ? { kind: 'chat', id: t.of.chatId } : t)), width);
   const openChat = NEXT ? (side.thing?.kind === 'chat' ? side.thing.id : null) : panel === 'chat' ? sel : null;
   // Who heard this? The answer lights the map of its project as long as it is on the way of the side there.
@@ -1505,7 +1508,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logRoom = logLimits(bodyHeight);
   const logModel = logOnly ? onlyThose(model, logOnly.ids) : model;
   const logHeight = clampSize(logSize, NEXT ? logUsual(innerHeight) : LOG_HEIGHT, logRoom);
-  const sideRoom = sideLimits(width, treeOpen);
+  const sideRoom = NEXT ? sideLimits(room) : sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
   const onMap = NEXT && side.thing && projectOf(model, side.thing);
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
@@ -1830,10 +1833,17 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         side={sideIs}
         onSide={turnSide}
       />
-      <div className="body" ref={bodyRef} data-beside={beside || undefined}>
+      <div className="body" ref={bodyRef} data-beside={beside || undefined} data-over={(NEXT && treeOpen && !beside) || undefined}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)} onAgain={() => lit && (side.onUnlit(), setAskedOn(null))}>
-          {NEXT && treeOpen && (
+          {NEXT && (
             <ChatList
+              key={treeOpen ? 'list' : 'strip'}
+              folded={!treeOpen}
+              width={listWidth}
+              onUnfold={(byKeys) => {
+                setTreeOpen(true);
+                if (byKeys) setFinds((n) => n + 1); // the button that he pressed is gone: the keys go to the first field
+              }}
               model={model}
               view={shown}
               merges={merges}
@@ -1851,6 +1861,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               onHistory={(id) => (panel === 'history' && historyOf === id ? shutAll() : openHistory(id))}
             />
           )}
+          {NEXT && treeOpen && width > NO_TREE && <Splitter edge="right" at={listWidth - 3} label="Width of the list of chats" size={listWidth} limits={listLimits(width)} onSize={setListSize} />}
           {!NEXT && page === 'map' && treeOpen && <Tree
             model={model}
             view={shown}
@@ -1911,7 +1922,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   noAccount={noAccount}
                   opened={side.shown}
                   covered={side.covers}
-                  side={side.width}
+                  side={side.most}
                   onOpen={openThing}
                   onMap={goMap}
                   onAll={() => go('all')}
@@ -1942,7 +1953,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onKeep={keepProject}
                   opened={side.shown}
                   covered={side.covers}
-                  side={side.width}
+                  side={side.most}
                   onOpen={openThing}
                   onMap={(id) => {
                     go(id);

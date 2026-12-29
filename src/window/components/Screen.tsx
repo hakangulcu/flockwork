@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { BEHIND } from '../../shared/says';
-import { startsOnScreen } from '../../shared/screen';
+import { hasOwnScreen, startsOnScreen } from '../../shared/screen';
 import { setWidths } from '../../shared/widths';
 import { asksOnScreen } from '../counts';
 import { forReader, keysInto, screenKeys } from '../focus';
@@ -20,9 +20,7 @@ import { PermissionCard, type Run } from './chat';
 import { Button, MessageBar } from './parts';
 import { AsksTrust } from './Trust';
 
-// Does this chat show on a screen of its own? A chat that does not run would get one when it starts.
-export const hasScreen = (model: Model, c: Chat): boolean =>
-  !c.openElsewhere && !c.found && (c.runs ? c.runs === 'screen' : startsOnScreen(model.app.ownScreen, model.account(c.accountId).provider, c, model.project(c.projectId)));
+export const hasScreen = (model: Model, c: Chat): boolean => hasOwnScreen(model.app, c);
 
 // Why the app draws a chat that has none. What a chat that is open elsewhere shows says it already.
 export function whyNoScreen(model: Model, c: Chat): string | null {

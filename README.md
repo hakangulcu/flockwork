@@ -152,7 +152,7 @@ To update: `git pull && npm install && npm run open`. If the app was open, press
 - **Chats from your terminals** and from the Claude app show by themselves, read only: you answer them where they are open. **Continue here** goes on with one in the app. It then runs in **Auto**: it does not ask you before each command.
 - **`flockwork claude`** or **`flockwork agy`** opens a chat in your terminal and in the app at once ([more](docs/interface.md#the-flockwork-command-a-chat-in-your-own-terminal)).
 - **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
-- **Search** (`⌘K`) finds chats, agents, tasks and any word in them. The button at the left of the top bar (`⌘F`) shows the list of all chats.
+- **Search** (`⌘K`) finds chats, agents, tasks and any word in them. The button at the left of the top bar (`⌘F`) shows the list of all chats, and folds it to a strip of their signs.
 
 ## What it does not do
 

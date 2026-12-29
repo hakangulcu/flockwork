@@ -2,8 +2,10 @@
 // (Home, All projects, each project's map), also over a restart. Hidden, all of it stays as it is, only out of sight.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
+import { hasOwnScreen } from '../../shared/screen';
+import { eightyColumns, useLook } from '../state/look';
 import { always, useSession } from '../state/session';
-import { PAGE, SIDE, clampSize, usePanelSize, type Limits } from '../state/sizes';
+import { PAGE, SIDE, SIDE_MIN, clampSize, usePanelSize, type Limits } from '../state/sizes';
 import { canHave, focusBack, keysInto } from '../focus';
 import { shutMenus } from '../escape';
 import { NEXT } from '../state/pages';
@@ -13,9 +15,10 @@ import { isThere, keyOf, nowOf, type Thing } from './thing';
 
 export const HEARD = 420; // who heard a sentence: a list and a field, so that the map keeps its room
 
-export const sideRoom = (window: number): Limits => {
-  const min = Math.min(SIDE, window);
-  return { min, max: Math.max(min, window - PAGE) };
+// terminal: what the 80 columns of the terminal in it need; 0: it has none. In a small window the usual width stays, and the page gives way.
+export const sideRoom = (window: number, terminal = 0): Limits => {
+  const most = Math.max(Math.min(SIDE, window), window - PAGE);
+  return { min: Math.min(Math.max(SIDE_MIN, terminal), most), max: most };
 };
 
 // What he comes to by a press, not what stands there again after a restart.
@@ -191,8 +194,13 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
 
   const [heardSize, onHeardWidth] = usePanelSize('side:heard');
   const slim = thing?.kind === 'heard';
-  const room = slim ? { min: Math.min(380, wide), max: Math.max(Math.min(380, wide), wide - PAGE) } : sideRoom(all ? window : wide);
+  const look = useLook();
+  const chat = thing?.kind === 'chat' ? app?.chats.find((c) => c.id === thing.id) : undefined;
+  const terminal = chat && app && hasOwnScreen(app, chat) ? eightyColumns(look) : 0;
+  const room = slim ? { min: Math.min(380, wide), max: Math.max(Math.min(380, wide), wide - PAGE) } : sideRoom(all ? window : wide, terminal);
   const width = slim ? clampSize(heardSize, HEARD, room) : clampSize(size, SIDE, room);
+  // What a page leaves for it, whatever is open: with a terminal it may be wider than with a task, and nothing of the page moves for that.
+  const most = slim ? width : clampSize(size, SIDE, sideRoom(wide, eightyColumns(look)));
   // thing: also while it is hidden. shown: only what he sees. lost: it was hidden, and is gone.
-  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, covers: !shown ? 0 : all ? wide : width, room, open, carry, pin, clear, onGo, onTurn, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
+  return { thing, shown, drawn, off, lost: off && !thing && (kept.length > 0 || lost === page), onHide, onShow, gone, far: (off && heard ? shownOf(unlit(path)) : path.at(-2)) ?? null, whole: all, width, most, covers: !shown ? 0 : all ? wide : width, room, open, carry, pin, clear, onGo, onTurn, onBack, onUnlit, onShut, onWhole: setWhole, onWidth: slim ? onHeardWidth : onWidth, lit: heard };
 }

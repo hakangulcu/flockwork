@@ -5,3 +5,11 @@ import type { AppState, Chat, Project, Provider } from './protocol.js';
 // time, would wait for the user there: only one in the project's own folder gets a screen.
 export const startsOnScreen = (own: AppState['ownScreen'], provider: Provider, chat: Pick<Chat, 'cwd'>, project: Pick<Project, 'repoPath'> | undefined): boolean =>
   provider !== 'local' && own[provider] && (provider !== 'gemini' || chat.cwd === project?.repoPath);
+
+// Does this chat show on a screen of its own? One that does not run would get one when it starts.
+export function hasOwnScreen(app: Pick<AppState, 'ownScreen' | 'accounts' | 'removedAccounts' | 'projects'>, c: Chat): boolean {
+  if (c.openElsewhere || c.found) return false;
+  if (c.runs) return c.runs === 'screen';
+  const its = (a: { id: string }) => a.id === c.accountId;
+  return startsOnScreen(app.ownScreen, (app.accounts.find(its) ?? app.removedAccounts?.find(its))?.provider ?? 'claude', c, app.projects.find((p) => p.id === c.projectId));
+}
