@@ -1,11 +1,12 @@
-// Several pieces of work at once in one project, to look at them from afar (?afar=four, lead, many, shape): every name and word here is made up.
-import type { Chat, ChatAgent, EngineEvent, Id, ChatWords, MergeState, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
+// Several pieces of work at once in one project, to look at them from afar (?afar=four, lead, many, shape, and those of jobs-day.ts): every name and word here is made up.
+import type { AgentJob, Chat, ChatAgent, EngineEvent, Id, ChatWords, MergeState, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
+import { faults, JOB_DAYS, jobsOn, WORDS, type JobSpec } from './jobs-day';
 
 const MIN = 60_000;
 type Acc = 'acc-work' | 'acc-personal' | 'acc-gemini';
-interface Who { n: string; a: Acc; by?: string; says?: [number, string][]; order?: [number, string]; x?: Partial<Chat>; items?: TranscriptItem[]; agents?: string[]; done?: string[]; coder?: boolean; words?: Partial<ChatWords> }
+interface Who { n: string; a: Acc; by?: string; says?: [number, string][]; order?: [number, string]; x?: Partial<Chat>; items?: TranscriptItem[]; agents?: string[]; done?: string[]; coder?: boolean; words?: Partial<ChatWords>; jobs?: JobSpec[] }
 interface Work { id: string; name: string | null; who: Who[]; task?: Partial<Task>; merge?: Partial<MergeState>; under?: string }
 
 // One chat with a plan, agents and short questions to Gemini, one that helps it, and two that are done.
@@ -63,6 +64,23 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
       ],
     },
   ];
+  const withJobs = JOB_DAYS.includes(which);
+  if (withJobs) {
+    const pages = works.find((w) => w.id === 'delivery')!;
+    Object.assign(pages.who[0]!, { agents: ['Test with large letters', 'Compare both headers'], done: undefined });
+    pages.who[1]!.agents = undefined;
+    const lead: Who = {
+      ...{ n: 'Faults before the sale', a: 'acc-work', order: [58, 'Mend the five faults of the checkout before the sale. Each one on a branch of its own.'], jobs: faults(which) },
+      says: [[52, 'Each fault has an agent and a branch of its own now. I read what they bring.'], [7, 'The tax is right now. I look at why the mails failed.']],
+      agents: ['Read the orders of last year', 'Read the rules of the bank', 'Read the mails of last week'],
+      ...(which === 'jobsask'
+        ? { x: { state: 'needs_permission' }, items: [{ type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm run try-bank -- --slow' } }] }
+        : { x: { state: 'working', step: { text: 'Reading the log of the mails', since: ago(1) }, found: 'claude_app' } }),
+    };
+    const words: Who = { n: 'Words on the pages', a: 'acc-work', order: [180, 'Clean up the words on four pages.'], says: [[33, 'All four pages have the new words. Three wait on GitHub.']], jobs: WORDS };
+    const others: Work[] = which === 'jobsday' ? [...works.filter((w) => w !== pages), { id: 'words', name: null, who: [words] }] : [];
+    works.splice(0, works.length, ...others, { id: 'faults', name: null, who: [lead] }, ...(which === 'jobsmany' ? [] : [pages]));
+  }
   if (which === 'many') {
     const names = ['Colours of the invoice', 'Slow search', 'Address book', 'Text of the mails', 'Old coupons', 'Print on two sides', 'Names with accents', 'Stock on the page', 'Sort by date', 'Basket on the phone', 'Unused styles', 'Dead links', 'Price with tax', 'Login on two devices', 'Photos too large', 'Export as a table', 'Help texts', 'Time zones', 'Empty results', 'Order by phone', 'Free delivery', 'Gift cards', 'Late parcels', 'Footer', 'Icons', 'Return label'];
     names.forEach((n, i) => works.push({ id: `one${i}`, name: null, who: [{ n, a: i % 3 ? 'acc-work' : 'acc-gemini', order: [300 + i * 9, `Look at this: ${n.toLowerCase()}.`], says: [[4 + i, 'It is done, and the tests pass.']], x: i % 7 === 3 ? { state: 'working', step: { text: 'Reading', since: ago(1) } } : {} }] }));
@@ -71,6 +89,7 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
     works.unshift({ id: 'main', name: null, who: [{ n: 'Shop release', a: 'acc-work', order: [200, 'Bring all four parts of the release home this week.'], says: [[5, 'Three parts go on. The limits are done and wait on GitHub.']], x: { state: 'working', step: { text: 'Reading the open tasks', since: ago(1) } } }] });
     for (const w of works.slice(1)) w.under = 'main-shop-release';
   }
+  const jobs: AgentJob[] = [];
   const project = (id: Id, name: string): Project => ({ id, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] });
   const base = snap.state.chats[0]!;
   const [events, messages, chats, tasks]: [EngineEvent[], Message[], Chat[], Task[]] = [[], [], [], []];
@@ -86,8 +105,14 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
         ...base, id, name: q.n, accountId: q.a, projectId: 'p-shop', taskId: w.name ? w.id : null, parentId: q.by ? idOf(w, q.by) : (w.under ?? null), isCoder: !!q.coder, cwd, sessionId: `demo-${id}`, model: snap.state.accounts.find((a) => a.id === q.a)!.models[0]!.id,
         state: 'idle', waitingFor: null, step: null, agents: q.agents ? [...q.agents.map((n, k) => agent(n, k, false)), ...(q.done ?? []).map((n, k) => agent(n, k, true))] : undefined, unread: false, openRequests: undefined, needs: undefined, limitResetsAt: null, quietSince: null, words: undefined, plan: undefined, found: null, closedAt: null, openElsewhere: false, createdAt: ago((w.who[0]!.order?.[0] ?? 90) - i), lastTurnAt: ago(last), ...q.x,
       };
+      const own = q.jobs && jobsOn(id, q.jobs, ago);
+      if (own) {
+        chat.agents = [...own.agents, ...(chat.agents ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+        jobs.push(...own.jobs);
+      }
       if (chat.state === 'waiting_for_chat') chat.waitingFor = idOf(w, w.who[1]!.n);
-      const lines: [number, TranscriptItem][] = [...(q.order ? [[q.order[0], { type: 'user_text', text: q.order[1], from: 'user' } as TranscriptItem] as [number, TranscriptItem]] : []), ...(q.says ?? []).map(([m, text]): [number, TranscriptItem] => [m, { type: 'assistant_text', text } as TranscriptItem]), ...(q.items ?? []).map((it): [number, TranscriptItem] => [4, it])];
+      const lines: [number, TranscriptItem][] = [...(q.order ? [[q.order[0], { type: 'user_text', text: q.order[1], from: 'user' } as TranscriptItem] as [number, TranscriptItem]] : []), ...(q.says ?? []).map(([m, text]): [number, TranscriptItem] => [m, { type: 'assistant_text', text } as TranscriptItem]), ...(q.items ?? []).map((it): [number, TranscriptItem] => [4, it]), ...(own?.lines ?? [])];
+      if (own) lines.sort(([a], [b]) => b - a);
       if (chat.state === 'crashed') lines.push([31, { type: 'error', text: 'The connection to the copy of the shop was lost.' }]);
       lines.forEach(([m, item], n) => {
         chat.words = heard(chat.words, item, ago(m), n + 1);
@@ -105,7 +130,8 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
   }
   const say = (id: string, from: string, to: string, min: number, text: string): Message => ({ id, from, to, kind: 'tell', text, replyTo: null, status: 'delivered', reason: null, at: ago(min) });
   if (which === 'shape') messages.push(...say4.map((x) => say(...x)));
+  else if (withJobs) messages.push(say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
   else messages.push(say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.'), say('m2', 'refunds-reviewer', 'refunds-lead', 21, 'One case is missing: a card that was refunded in part before.'), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
-  const state = { ...snap.state, projects: [project('p-shop', 'web-shop'), project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const state = { ...snap.state, projects: [{ ...project('p-shop', 'web-shop'), ...(jobs.length ? { jobs } : {}) }, project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges };
 }

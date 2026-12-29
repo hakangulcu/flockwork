@@ -5,7 +5,7 @@ import type { MapState } from './map-data.js';
 import type { AgentJob, AgentJobState, Chat, ChatAgent, Id, IsoTime } from './protocol.js';
 
 export interface JobNow {
-  key: string; // project and branch
+  key: string; // project and first agent: the branch can get another name while he looks
   job: AgentJob;
   leadId: Id;
   name: string;
@@ -23,7 +23,7 @@ const IS: Record<AgentJobState, JobNow['is']> = { asks: 'asks', working: 'works'
 const WORD = { asks: 'Asks you', works: 'At work', failed: 'Failed', silent: 'Ended', finished: 'Finished', merged: 'Merged' } as const;
 const NO_REPORT = 'It ended without a report.';
 
-export const jobKey = (projectId: Id, branch: string): string => `${projectId}/${branch}`;
+export const jobKey = (projectId: Id, { agents, doer }: AgentJob): string => `${projectId}/${agents[0]?.id ?? doer}`;
 
 /* ---------- one job ---------- */
 
@@ -48,7 +48,7 @@ function nowOf({ projectId, job }: Placed, agentIn: Index['agentIn']): JobNow {
   const doer = all.find((a) => a.id === job.doer);
   const agents = doer ? [doer, ...all.filter((a) => a !== doer)] : all;
   return {
-    ...{ key: jobKey(projectId, job.branch), job, leadId: job.leadId, name: job.name, is },
+    ...{ key: jobKey(projectId, job), job, leadId: job.leadId, name: job.name, is },
     word: is === 'asks' || is === 'works' ? WORD[is] : `${WORD[is]} ${clock(job.since)}`,
     at: job.since,
     does: doesNow(is, job, agents, doer),
@@ -120,7 +120,7 @@ export function jobsOf(s: MapState, leadId: Id, now = Date.now()): { stand: JobN
 
 export function jobAt(s: MapState, key: string): JobNow | null {
   const { byLead, agentIn } = indexOf(s);
-  for (const jobs of byLead.values()) for (const placed of jobs) if (jobKey(placed.projectId, placed.job.branch) === key) return nowOf(placed, agentIn);
+  for (const jobs of byLead.values()) for (const placed of jobs) if (jobKey(placed.projectId, placed.job) === key) return nowOf(placed, agentIn);
   return null;
 }
 
@@ -144,13 +144,13 @@ export function jobsParts(jobs: readonly JobNow[]): { text: string; failed: stri
     [count('asks'), count('asks') === 1 ? 'asks you' : 'ask you'],
     [count('works'), 'at work'],
     [count('finished', 'merged'), 'finished'],
-    [count('silent'), 'ended without a report'],
+    [count('silent'), 'without a report'],
   ];
   const [parts, bad, all] = [kinds.filter(([n]) => n), count('failed'), many(jobs.length, 'job')];
   if (bad === jobs.length) return { text: '', failed: `${all} failed`, pulls: '' };
   if (bad || parts.length > 1) return { text: `${all}: ${parts.map(([n, word]) => `${n} ${word}`).join(', ')}`, failed: bad ? `${bad} failed` : '', pulls: '' };
   const open = count('finished', 'merged') ? openPulls(jobs) : 0;
-  return { text: `${all} ${parts[0]![1]}`, failed: '', pulls: open ? `${many(open, 'pull request')} open` : '' };
+  return { text: `${all} ${count('silent') ? 'ended ' : ''}${parts[0]![1]}`, failed: '', pulls: open ? `${many(open, 'pull request')} open` : '' };
 }
 
 // "5 jobs: 3 at work, 1 finished, 1 failed". "4 jobs finished · 3 pull requests open". '' for none.
@@ -159,11 +159,17 @@ export function jobsLine(jobs: readonly JobNow[]): string {
   return [[text, failed].filter(Boolean).join(', '), pulls].filter(Boolean).join(' · ');
 }
 
-// Of those that have no line of their own: "9 more jobs ended", "4 pull requests open · 5 merged".
+// Of those that have no line of their own on the map: "9 more jobs ended", "4 pull requests open · 5 merged".
 export function moreLine(jobs: readonly JobNow[]): { text: string; pulls: string } {
   const [open, merged] = [openPulls(jobs), jobs.filter((j) => j.is === 'merged').length];
   return {
     text: jobs.length ? `${jobs.length} more ${jobs.length === 1 ? 'job' : 'jobs'} ended` : '',
     pulls: [open && `${many(open, 'pull request')} open`, merged && (open ? `${merged} merged` : `${many(merged, 'pull request')} merged`)].filter(Boolean).join(' · '),
   };
+}
+
+// Of those that are folded on a page: "6 more jobs finished · 2 pull requests open". '' for none.
+export function moreFinished(jobs: readonly JobNow[]): string {
+  const { text, pulls } = moreLine(jobs.map((j) => (j.is === 'merged' ? { ...j, is: 'finished' as const } : j)));
+  return [jobs.every((j) => j.is === 'finished' || j.is === 'merged') ? text.replace(/ended$/, 'finished') : text, pulls].filter(Boolean).join(' · ');
 }
