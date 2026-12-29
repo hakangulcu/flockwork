@@ -7,7 +7,7 @@ import { FAILED, nameOf, SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { limitSays } from '../accountWords';
 import { BOTH, LOOK } from '../both/words';
-import { countOf, needsHim } from '../counts';
+import { countOf, endedWords, needsHim } from '../counts';
 import { openAt, type Merges } from '../home';
 import { endedOf } from '../home-new/Ended';
 import { inOneLine, lowAccounts, ofWhom, piecesOf, SEEN_FOR, whenOf, type Out, type Piece, type Waiting } from '../home-new/brought';
@@ -45,6 +45,7 @@ export interface Small {
   reads: string; // the first look at the open chats goes on: nobody knows yet that there is nothing
   needs: number;
   asks: boolean; // somebody asks him, so the number is yellow. Not for one that only failed or went silent
+  ended: { says: string; opens: Id } | null; // chats that ended with a question to him, in the words of Home, and the one that asked last
   rows: Record<Group, Row[]>;
   held: number; // of those at work, at their limit
   silent: number; // and without a sign for long
@@ -180,6 +181,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     reads: counts.reads ? STILL_READING : '',
     needs: needsHim(counts),
     asks: !offline && counts.asks.length + counts.tasks.length > 0,
+    ended: counts.ended[0] ? { says: endedWords(counts.ended.length), opens: counts.ended[0].id } : null,
     rows,
     held: work.filter((x) => x.p.is === 'limit').length,
     silent: work.filter((x) => x.p.is === 'silent').length,

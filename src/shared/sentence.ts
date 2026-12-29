@@ -269,11 +269,15 @@ export function orderOf(order: string): Found | null {
 // The same as a question in words. In what it quotes they ask nothing.
 const WAITS_FOR_WORD =
   /(?<!\b(?:not|no longer|never|was|were|without) |n't )\bwaiting for your (?:yes|word|answer|decision|choice|approval|go-ahead)\b|\bi(?:'ll| will)? wait for your (?:yes|word|answer|decision|choice|approval|go-ahead)\b|söylersen(?:iz)? başlarım(?![\p{L}])/u;
+// The chat itself waits for him, or for what he does: "I am waiting for you", "kontrol etmeni bekliyorum". Of the Turkish words for
+// what he does some are also somebody: "uzmanı".
+const WAITS_FOR_HIM =
+  /(?:(?<!\b(?:while|when|if|until|as|where) )\bi(?: am|'m)(?: still| now)? |^(?:still |now )?)waiting for (?:you|your (?:next )?(?:instructions?|orders?))(?![\p{L}'])|(?<!\b(?:while|when|if|until|as|where) )\bi(?:'ll| will)? wait for (?:you|your (?:next )?(?:instructions?|orders?))(?![\p{L}'])|(?<!\p{L})(?:seni|sizi|(?!(?:uzman|zaman|eleman|yönetmen|öğretmen|danışman|çevirmen|liman|roman)[ıi] )\p{L}{2,}m[ae]n[ıi](?:z[ıi])?) bekliyorum(?!\p{L})/u;
 // "Kararını" is "your decision" and "his decision": in front of the second stands whose it is ("tasarımcının son kararını").
 const BEKLIYORUM = /(?:([\p{L}']+) )?(?:(?:son|ilk|nihai|kesin) )?(?:(?:onay|karar)(?:lar)?ını|cevabını|yanıtını|seçim(?:ler)?ini)(z[ıi])? bekliyorum(?![\p{L}])/u;
 const OF_ANOTHER = /^(?!(?:senin|sizin|için|yarın|bugün|dün|bütün|yayın|ürün)$)(?:ci|.*[ıiuü]n)$/u;
 function waitsForWord(sentence: string): boolean {
-  if (WAITS_FOR_WORD.test(sentence)) return true;
+  if (WAITS_FOR_WORD.test(sentence) || WAITS_FOR_HIM.test(sentence)) return true;
   const m = BEKLIYORUM.exec(sentence);
   return !!m && (!!m[2] || !OF_ANOTHER.test(m[1] ?? ''));
 }
