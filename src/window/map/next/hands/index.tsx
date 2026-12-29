@@ -9,7 +9,7 @@ import { countOf, seenFailures } from '../../../counts';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
-import type { Thing } from '../../../side/thing';
+import { looksIn, type Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
 import { onLookOpened, openedLooks } from '../../../state/opened';
@@ -113,7 +113,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
 
   const cards: OnCard = { acts, offers, ready, offered, run, conn };
   const opened = useSyncExternalStore(onLookOpened, openedLooks, openedLooks);
-  const looks = newLooks(model, opened, map.opened?.kind === 'told' ? map.opened.look : null);
+  const looks = newLooks(model, opened, looksIn(map.opened));
   const short = (id: Id) => {
     const [t] = offeredOn(cards, id) ?? [];
     return t ? `Suggests a task: ${t.name}` : inShort(acts, id);

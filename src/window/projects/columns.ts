@@ -65,7 +65,7 @@ export function columnsOf(model: Model, merges: Merges = new Map(), opened: Read
   const closed = new Map(model.history('').map((g) => [g.key, [...g.chats, ...g.started.flatMap((s) => s.chats)]]));
   const removed = new Map(model.app.removedChats.map((c) => [c.id, c]));
   const since = startOfDay(model.now, 1);
-  const told = new Map(newLooks(model, looks, null).map((l) => [l.chatId, l]));
+  const told = new Map(newLooks(model, looks).map((l) => [l.chatId, l]));
   const jobs = [...jobsIn(model)].map(([lead, { stand, more }]) => ({ in: model.chat(lead)?.projectId, of: [...stand, ...more] }));
   return model.projects.map((project): Column => {
     const own = by.get(project.id) ?? [];

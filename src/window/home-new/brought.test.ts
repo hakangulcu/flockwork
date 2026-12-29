@@ -20,7 +20,7 @@ import { passedOn } from '../trust';
 import { homeNow, inOneLine, piecesOf, type Piece, type Waiting } from './brought';
 import { HomeNew } from './HomeNew';
 import { forgets, openedAs, putAway, type Away } from './noticed';
-import { looksOnHome } from './looks';
+import { looksOnHome, pageOf } from './looks';
 import { placesOf, type EndedRow, type Places } from './places';
 import { listOf } from '../calm/list/pieces';
 import { toldOn, type OnCard } from '../map/next/hands';
@@ -28,6 +28,7 @@ import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
 import { piecesOf as rowsOfMap } from '../map/next/wings/pieces';
 import { stateOf, sync, topOf } from '../map/next/wings/world';
+import { looksIn } from '../side/thing';
 import { newLooks } from '../told';
 import { mergeAsks, verdictsOf } from '../home';
 import { countOf, questionWords, seenFailures } from '../counts';
@@ -56,7 +57,7 @@ const places = (s: ClientState, x: { been?: number; model?: Model; opened?: stri
   const model = x.model ?? modelOf(s);
   const list = piecesOf(model, new Map(), new Set(x.opened ?? []));
   const visit = { came: NOW, been: x.been ?? NOW };
-  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), null), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
+  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), []), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
 };
 const keysOf = (list: { p?: Piece | null; key: string }[]) => list.map((x) => x.p?.key ?? x.key);
 const asked = (list: EndedRow[]) => list.map((x) => x.x.text);
@@ -727,7 +728,7 @@ describe('what nobody told him about a pushed branch', () => {
   const { s } = day('told');
   const looks = s.app!.branchLooks!.slice(0, 2);
   const withLooks = (list: BranchLook[]) => modelOf(reduce(s, { type: 'branch_looks', list }));
-  const rows = (list = looks, opened: string[] = [], open: string | null = null) => looksOnHome(withLooks(list), new Set(opened), open);
+  const rows = (list = looks, opened: string[] = [], open: string | null = null) => looksOnHome(withLooks(list), new Set(opened), open ? [open] : []);
   const [autumn, greet] = looks as [BranchLook, BranchLook];
 
   it('has a row until he opened its page, and as long as that page is open', () => {
@@ -779,7 +780,7 @@ describe('what nobody told him about a pushed branch', () => {
       'read by him': chats(() => ({ lookedAt: ago(0) })),
     };
     for (const [name, x] of Object.entries(states)) {
-      const open = newLooks(modelOf(x), new Set(), null).map((l) => l.id).sort();
+      const open = newLooks(modelOf(x), new Set()).map((l) => l.id).sort();
       const at = places(x);
       const shown = [...Object.values(at.lanes), ...at.fresh, ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
       expect([name, shown]).toEqual([name, open]);
@@ -794,11 +795,26 @@ describe('what nobody told him about a pushed branch', () => {
     expect(drawn(nobody, ago(60)).match(/You may not have heard:/g)).toHaveLength(3);
   });
 
+  it('has at most two lines in a row, the newest first, and one that opens the page with all of them', () => {
+    const six = Array.from({ length: 6 }, (_, i): BranchLook => ({ ...greet, id: `l${i}`, branch: `b${i}`, remote: `origin/b${i}`, at: ago(10 + i), findings: Array.from({ length: i === 0 || i === 5 ? 2 : 1 }, (_, j) => ({ ...greet.findings[0]!, id: `f${i}${j}`, text: `Open ${i}${j}.` }) as BranchLook['findings'][number]) }));
+    for (const chat of [{ state: 'working', step: { text: 'Reading', since: ago(1) } }, { state: 'crashed' }, {}] as Partial<Chat>[]) {
+      const row = (list: BranchLook[]) => wordsOf(rowOf(drawn(reduce(change(s, 'o-greet', chat), { type: 'branch_looks', list }), ago(600)), chat.state === 'crashed' ? 'lane:o-greet' : chat.state ? 'piece:o-greet' : 'row:')).join(' ').match(/“Open \d\d|· \d more|\d+ more things? you may/g);
+      expect(row([...six].reverse())).toEqual(['“Open 00', '· 1 more', '“Open 10', '5 more things you may']);
+      expect(row(six.slice(0, 2))).toEqual(['“Open 00', '· 1 more', '“Open 10']);
+      expect(row(six.slice(0, 3))?.at(-1)).toBe('1 more thing you may');
+    }
+    const model = withLooks(six);
+    const page = pageOf(looksOnHome(model, new Set(), []));
+    expect(page).toEqual({ kind: 'told', chatId: 'o-greet', look: 'l0', with: ['l1', 'l2', 'l3', 'l4', 'l5'] });
+    // All stand there as long as it is open, also when he comes back to Home.
+    expect(looksOnHome(model, new Set(six.map((l) => l.id)), looksIn(page))).toHaveLength(6);
+  });
+
   it('leaves the card of a chat to a question, an end with a question and what stands still', () => {
     const on = (state: ClientState, id = 'o-autumn') => {
       const model = modelOf(state);
       const x = { acts: { model }, ready: new Map(), offered: new Map() } as unknown as OnCard;
-      return toldOn(x, newLooks(model, new Set(), null), id)?.text ?? null;
+      return toldOn(x, newLooks(model, new Set()), id)?.text ?? null;
     };
     expect(on(s)).toBe('Only the first 20 of the 214 prices were compared with the new list.');
     expect(on(change(s, 'o-autumn', { state: 'working', step: { text: WAITS_FOR_USER, since: ago(3) } }))).toBeNull();
