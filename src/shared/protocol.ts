@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 85;
+export const PROTOCOL_VERSION = 87;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -1399,6 +1399,16 @@ export interface LiveText {
   from?: number;
 }
 
+/* ---------- the day of a project ---------- */
+
+// From when to when its chats were at work. What the app does not know is left out.
+export interface ProjectDay {
+  projectId: Id;
+  from: IsoTime;
+  to: IsoTime; // when this was read
+  chats: { chatId: Id; spans: { from: IsoTime; to: IsoTime; open?: true }[] }[]; // in order. open: it was at work then
+}
+
 /* ---------- the search in all chats ---------- */
 
 export interface FoundPlace {
@@ -2038,6 +2048,9 @@ export type WindowCommandBody =
   // Trail; with rows: the TrailDetail of that step.
   // whole: long texts of the step in full, up to a limit. brief: only who worked on it, with the summary of all.
   | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean; brief?: boolean }
+  // When the chats of a project were at work since then, three days at most, also those that are gone. Only the window can ask. It reads
+  // what the app keeps and nothing else. Reply data: ProjectDay.
+  | { type: 'get_day'; projectId: Id; since: IsoTime }
   // Writes a record as two new files into a folder that the user chose, and nowhere else. Only the window can ask for it, no
   // chat can. from, to: the orders that were given then; null: without a limit. texts: also what was said, the commands and
   // the file paths. also: the ids of what it leaves out otherwise. look, or folder null: writes nothing, only says what is
