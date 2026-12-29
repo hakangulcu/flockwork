@@ -1,6 +1,6 @@
 /* All projects. Colours, type and corners: ../calm/values.css, the rows: ../calm/work.css. The numbers here are places. */
 .pj-box{position:relative;flex:1;display:flex;min-height:0;min-width:0}
-.pj{flex:1;overflow:hidden auto;padding:26px 32px 40px}
+.pj{flex:1;display:flex;flex-direction:column;overflow:hidden auto}
 .pj button{text-align:left}
 .pj :is(h1,h2,p,ul){margin:0;padding:0;list-style:none}
 .pj .cw-row{transition:background-color .1s}
@@ -9,16 +9,22 @@
 .pj .cw-row[data-before] .cw-text{color:var(--c-ink2)}
 
 /* what does not belong to one place: not connected, and a hidden project that needs him */
-.pj-top{margin-bottom:18px;color:var(--c-ink2);font:var(--c-words)}
+.pj-top{padding:26px 32px 18px;color:var(--c-ink2);font:var(--c-words)}
 .pj-top p{display:flex;gap:16px}.pj-top .c-link[data-is=failed]{color:var(--c-failed)}.pj-top .c-link[data-is=asks]{color:var(--c-waits)}
 .pj-through{min-width:0;max-width:720px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* the places beside each other. With the side open and no room for two, the second one goes below the first */
-.pj-places{display:flex;align-items:flex-start}.pj-places[data-under]{flex-direction:column}
-.pj-place{flex:none;display:flex;flex-direction:column;gap:40px;min-width:0}
+.pj-places{flex:1 0 auto;display:flex;gap:var(--gap);margin-top:-8px;padding:0 32px;overflow-x:clip}.pj-places[data-under]{flex-direction:column;gap:0}
+.pj-place{position:relative;flex:none;min-width:0}
+.pj-place>*{position:relative;padding:34px 0 44px}
 .pj-places[data-under] .pj-place:empty{display:none}
-.pj-col{transition:opacity .15s}
-.pj[data-held]{cursor:grabbing;user-select:none}[data-col][data-is=held]{opacity:.5}
+
+/* The lines between them: across above each one that stands below another, upright in the middle of the gap over the whole height. They
+   meet, and go on to the edges of the page. */
+.pj-place{--from:calc(var(--gap)/-2);--to:calc(var(--gap)/-2)}.pj-place:first-child{--from:-32px}.pj-place:last-child,[data-under]>.pj-place{--to:-100vw}[data-under]>.pj-place{--from:-32px}
+.pj-place>*+*::before,[data-under]>.pj-place+.pj-place::before{content:"";position:absolute;top:0;left:var(--from);right:var(--to);height:2px;background:var(--c-rule)}
+.pj-places:not([data-under])>.pj-place+.pj-place:not(:empty)::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--gap)/-2 - 1px);width:2px;background:var(--c-rule)}
+.pj[data-held]{cursor:grabbing;user-select:none}[data-col]>*{transition:opacity .15s}[data-col][data-is=held]>*{opacity:.5}
 
 /* the head of a project */
 .pj-head{position:relative}
@@ -44,9 +50,16 @@
 
 /* its lists */
 .pj-col h2{margin:26px 0 4px;font:600 14px/20px var(--c-font);color:var(--c-ink)}
-.pj-done .cw-row{padding-block:6px 7px}
+/* a line between two pieces of work, as wide as the words: none below a head, none between a piece and its jobs */
+:is(.pj-col,.pj-done)>ul:not(.pj-lanes)>*+.cw-row{margin-top:1px}
+:is(.pj-col,.pj-done)>ul:not(.pj-lanes)>*+.cw-row::before{content:"";position:absolute;top:-1px;left:12px;right:12px;height:1px;background:var(--c-rule-work)}
+:is(.pj-done>ul,ul.pj-done)>.cw-row{padding-block:7px 9px}
+/* its jobs hang on a line from its sign down */
+.pj .cw-row:not([data-lane]):has(+.cw-jobs)::after{content:"";position:absolute;top:32px;bottom:0;left:18px;width:1px;background:var(--c-rule-jobs)}
+.pj .cw-jobs{position:relative;padding-bottom:10px}
+.pj .cw-jobs::before{content:"";position:absolute;top:0;bottom:22px;left:-14px;width:1px;background:var(--c-rule-jobs)}.pj-lanes>.cw-jobs::before{top:-4px}
 .pj-older{display:flex;align-items:center;gap:13px;width:100%;height:32px;font:var(--c-words);color:var(--c-ink2)}.pj-older:hover{color:var(--c-ink)}
-.pj-older :is(svg,i){flex:none;width:13px;height:13px;color:var(--c-ink3)}.pj-older[aria-expanded=true] svg{transform:rotate(90deg)}.pj-older span{color:var(--c-ink3)}.pj-lanes+.pj-older{margin-top:8px}
+.pj-older :is(svg,i){flex:none;width:13px;height:13px;color:var(--c-ink3)}.pj-older[aria-expanded=true] svg{transform:rotate(90deg)}.pj-older span{color:var(--c-ink3)}:is(.pj-lanes,ul,.pj-done)+.pj-older{margin-top:8px}
 .pj-none{margin-top:18px!important;font:var(--c-words);color:var(--c-ink2)}
 
 /* who needs him: the lanes of Home, small */

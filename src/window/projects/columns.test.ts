@@ -139,7 +139,7 @@ describe('where each project stands', () => {
 
   it('puts the fourth below the shortest, and the quiet ones at the right or below the shortest', () => {
     const tall = (id: string) => ({ a: 900, b: 300, c: 500, d: 400, e: 100 })[id]!;
-    const at = (ids: string, places: number) => placesOf([...ids], places, tall, 40);
+    const at = (ids: string, places: number) => placesOf([...ids], places, tall);
     expect(at('ab', 3)).toEqual({ of: [['a'], ['b'], []], quiet: 2 });
     expect(at('abc', 3)).toEqual({ of: [['a'], ['b'], ['c']], quiet: 1 });
     expect(at('abcde', 3)).toEqual({ of: [['a'], ['b', 'd'], ['c', 'e']], quiet: 2 });

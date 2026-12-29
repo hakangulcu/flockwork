@@ -1,7 +1,7 @@
 // All projects: how each one goes as a whole. Where something goes on a project has an area: how much of it asks, failed, works and
 // ended, his last order, the strip of the day, and a row for each piece of work, as on Home. Of a quiet one there is one line.
 // columns.ts says what there is, useColumns.ts which have an area, kept.ts what he did by hand.
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Id, Project, ProjectDay } from '../../shared/protocol';
 import type { JobNow } from '../../shared/jobs';
 import { howItRuns, isShell } from '../../shared/request';
@@ -13,7 +13,7 @@ import { JobRows, JobsFold } from '../calm/jobRows';
 import { goesOn, opensJob } from '../calm/jobs';
 import { Sign, lasted } from '../calm/parts';
 import { WorkRow } from '../calm/work';
-import { EDGE, widthsOf } from '../calm/widths';
+import { widthsOf } from '../calm/widths';
 import type { Merges } from '../home';
 import type { Piece } from '../home-new/brought';
 import { howFar, inOneRow, joined, opensAt } from '../home-new/rows';
@@ -34,7 +34,6 @@ import { useColumns } from './useColumns';
 import { useDays } from './useDays';
 import './projects.css';
 
-const UNDER = 40; // px between two that stand below each other
 const SOME = 20; // rows of an older day at a time
 
 export interface ProjectsPageProps {
@@ -91,11 +90,11 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const { all, whole, key } = useColumns(model, merges, kept, shown, room.columns, !!held);
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all]);
   const [stand, setStand] = useState<{ key: string; of: Id[][]; quiet: number } | null>(null);
-  const places = stand?.key === key ? stand : { ...placesOf(whole, room.columns, () => 1, UNDER), key };
+  const places = stand?.key === key ? stand : { ...placesOf(whole, room.columns, () => 1), key };
   useLayoutEffect(() => {
     if (!size || stand?.key === key) return;
     const tall = (id: Id) => page.current!.querySelector<HTMLElement>(`.pj-col[data-col="${CSS.escape(id)}"]`)?.offsetHeight ?? 0;
-    setStand({ key, ...placesOf(whole, room.columns, tall, UNDER) });
+    setStand({ key, ...placesOf(whole, room.columns, tall) });
   }, [key, size]); // eslint-disable-line react-hooks/exhaustive-deps
   // What he folds or moves with a key stands elsewhere then, and the keyboard stays with it.
   const follow = useRef<Id | null>(null);
@@ -184,7 +183,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
         {(note || through.length > 0) && (
-          <header className="pj-top" style={{ maxWidth: size ? size - covered - 2 * EDGE : undefined }}>
+          <header className="pj-top" style={{ maxWidth: size ? size - covered : undefined }}>
             {note && <p>{note}</p>}
             {through.map(({ c, first, more }) => (
               <p key={c.id}>
@@ -197,7 +196,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
           </header>
         )}
         {size > 0 && (
-          <div className="pj-places" data-under={room.under || undefined} style={{ gap: room.under ? UNDER : room.gap }}>
+          <div className="pj-places" data-under={room.under || undefined} style={{ '--gap': `${room.gap}px` } as CSSProperties}>
             {places.of.map((ids, i) => (
               <div key={i} className="pj-place" style={{ width: i === 2 ? room.last : room.first }}>
                 {ids.map((id) => {

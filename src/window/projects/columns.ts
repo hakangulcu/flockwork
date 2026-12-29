@@ -226,16 +226,16 @@ export function inTurn(busy: readonly Column[], places: number): Column[] {
   return busy.length > places ? busy.toSorted((a, b) => Number(needsNow(b)) - Number(needsNow(a))) : [...busy];
 }
 
-// The ids of each place, from the left, and where the quiet ones stand. tall: how high one is. Each finds its place below what is
+// The ids of each place, from the left, and where the quiet ones stand. tall: how high one is, with the room around it. Each finds its place below what is
 // shortest, once the first ones stand beside each other.
-export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => number, gap: number): { of: Id[][]; quiet: number } {
+export function placesOf(ids: readonly Id[], places: number, tall: (id: Id) => number): { of: Id[][]; quiet: number } {
   const of: Id[][] = Array.from({ length: places }, () => []);
   const ends = of.map(() => 0);
   const shortest = () => ends.indexOf(Math.min(...ends));
   ids.forEach((id, i) => {
     const at = i < places ? i : shortest();
     of[at]!.push(id);
-    ends[at]! += tall(id) + gap;
+    ends[at]! += tall(id);
   });
   return { of, quiet: ids.length && ids.length < places ? places - 1 : shortest() };
 }
