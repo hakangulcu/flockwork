@@ -113,7 +113,7 @@ export function Summary({ model, trail: { summary: s, steps }, onStep }: { model
       <Part
         title="Checks"
         none={s.checks.some((c) => c.kind === 'test') ? left : `${noTest(s)}.`}
-        rows={checks.map((c, i) => ({ key: `${i} ${c.words}`, step: c.step, is: c.is, text: c.words, title: `${c.words}\n${c.text}`, under: `${c.covered ? 'All tests passed later · ' : ''}${c.by === 'user' ? 'You' : name(c.chatId)}, ${when(c.at)} · ${c.text}`, warn: c.after }))}
+        rows={checks.map((c, i) => ({ key: `${i} ${c.words}`, step: c.step, is: c.is, text: c.words, title: `${c.words}\n${c.text}`, under: `${c.covered ? 'A later run of it passed · ' : ''}${c.by === 'user' ? 'You' : name(c.chatId)}, ${when(c.at)} · ${c.text}`, warn: c.after }))}
         onStep={onStep}
       />
       <Part

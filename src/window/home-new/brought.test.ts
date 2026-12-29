@@ -3,10 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { APP_QUIT } from '../../shared/cuts';
 import { WAITS_FOR_USER } from '../../shared/describe';
-import type { AppState, BranchLook, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
+import { checksNow } from '../../shared/verdict';
+import type { AppState, BranchLook, Chat, ChatAgent, ChatWords, NightMode, PermissionMode, MergeState, Task, Trail, TranscriptItem } from '../../shared/protocol';
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
+import { demoTrail } from '../demo/trail';
+import type { SideProps } from '../side/parts';
+import { TaskSide } from '../calm/task/TaskSide';
 import { Model, clock, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
@@ -20,8 +24,9 @@ import { mergeAsks } from '../home';
 import { countOf } from '../counts';
 import { notInAuto, notStarted, stillWaits, waitsForReset } from '../night';
 
-const git = vi.hoisted(() => ({ says: new Map() })); // where the branches of tasks stand
+const git = vi.hoisted(() => ({ says: new Map(), page: null as unknown })); // where the branches of tasks stand
 vi.mock('../state/merges', () => ({ useMerges: () => git.says }));
+vi.mock('../calm/task/useMerge', async (real) => ({ ...(await real<typeof import('../calm/task/useMerge')>()), useMerge: () => ({ m: git.page, error: '', doing: null }) }));
 
 const NOW = new Date(2026, 11, 17, 15, 0).getTime();
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -147,6 +152,15 @@ it('after the merge the chat that led the task does not say what it said before 
   expect(says(merge({}, change(s, 'h-parcel', { state: 'idle' }, { cutAt: ago(3) })))).toMatchObject({ ...line, is: 'came' }); // the quit cut it off before the merge
   const later = change(s, 'h-parcel', {}, { said: { text: 'The next one is the zone table.', at: ago(0) }, answeredAt: ago(0) });
   expect(says(merge({}, later)).text).toBe('The next one is the zone table.');
+});
+
+it('an old question to him hides no newer result: the question stands in its own list, the result among the news', () => {
+  const ends = { id: 'ends:1', text: 'May I clean the old logs?', at: ago(20), over: true as const };
+  const s = change(day('back').s, 'h-hello', {}, { ends, answeredAt: ago(5), said: { text: 'Three tests fail on main.', at: ago(5) } });
+  const model = modelOf(s);
+  const list = piecesOf(model);
+  expect(homeNow(model, list, ago(60)).ended.map((x) => x.text)).toContain('May I clean the old logs?');
+  expect(besides(list, [], null, NOW).out).toContainEqual(expect.objectContaining({ text: 'Three tests fail on main.', isNew: true }));
 });
 
 describe('several chats in one', () => {
@@ -411,13 +425,15 @@ it('marks the card of a chat that failed, also once he has seen it, and has none
   expect(piece(piecesOf(seen), 'h-slow')).toMatchObject({ is: 'rests', failed: true });
 });
 
-it('a task that is ready to merge says so, also while another chat of it is at its limit', () => {
+it('a task that git calls ready is not called so while another chat of it is at its limit', () => {
   const { s: held, since } = day('held');
-  const s = change(change(held, 'h-code', { state: 'idle', lastTurnAt: ago(21) }), 'h-reader', { state: 'account_limit', limitResetsAt: null });
+  const trusted = { ...held, app: { ...held.app!, projects: held.app!.projects.map((p) => ({ ...p, trusted: { at: ago(99), folder: '/' } })) } };
+  const s = change(change(trusted, 'h-code', { state: 'idle', lastTurnAt: ago(21) }), 'h-reader', { state: 'account_limit', limitResetsAt: null });
   git.says = new Map(mergeAsks(modelOf(s)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
   const html = drawn(s, since);
   git.says = new Map();
-  expect(/<li[^>]*data-item="work:t:t-voucher"[^]*?<\/li>/.exec(html)![0]).toMatch(/used up[^]*Ready to merge: review it/);
+  const [row] = /<li[^>]*data-item="work:t:t-voucher"[^]*?<\/li>/.exec(html)!;
+  expect([/used up/.test(row), /Ready to merge/.test(row)]).toEqual([true, false]);
 });
 
 it('beside who is at a limit stands no time: that of its last words reads as how long it is there', () => {
@@ -664,7 +680,7 @@ describe('what the app noticed', () => {
     const failed = { of: 'c1 a', count: 2, at: ago(9) };
     const asks = { of: 'R1', by: ['mira-k'], at: ago(8) };
     const lines = (pullNews: object | undefined, opened: string[] = []) =>
-      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, ...pullNews } } : {}) }, ...rest] } }), opened);
+      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
     const [line, ...more] = lines({ failed, asks });
     expect(more).toEqual([]);
     expect([line!.text, line!.small.split(' · ')[0], line!.thing, line!.since]).toEqual(['2 checks failed: Short answers', 'Pull request #212', { kind: 'task', id: t!.id }, failed.at]);
@@ -823,4 +839,35 @@ describe('what nobody told him about a pushed branch', () => {
     const { answeredAt } = s.app!.chats.find((c) => c.id === 'o-autumn')!.words!;
     expect(on(change(s, 'o-autumn', {}, { ends: { id: 'e', text: 'Shall I merge it?', at: answeredAt! } }))).toBeNull();
   });
+});
+
+it('says of a task how its checks stand in the same words as its page: a failure that nothing settled counts, whoever ran it and whatever passed later', () => {
+  const { s: held, since } = day('held');
+  const cwd = held.app!.tasks.find((t) => t.id === 't-voucher')!.worktreePath!;
+  const trusted = { ...held, app: { ...held.app!, projects: held.app!.projects.map((p) => ({ ...p, trusted: { at: ago(99), folder: '/' } })) } };
+  const s = change(change(trusted, 'h-code', { state: 'idle', lastTurnAt: ago(5), cwd }), 'h-reader', { state: 'idle', cwd, limitResetsAt: null, limitModel: null, failedCommand: 'npm run lint' });
+  const task = s.app!.tasks.find((t) => t.id === 't-voucher')!;
+  const ran = (chatId: string, min: number, command: string, ok: boolean, text: string) =>
+    [
+      { type: 'user_text' as const, text: 'Look at it', from: 'user' },
+      { type: 'tool_call' as const, callId: command, name: 'Bash', input: { command }, subagentOf: null },
+      { type: 'tool_result' as const, callId: command, ok, text },
+      { type: 'turn_end' as const, costUsd: null, inputTokens: 1, outputTokens: 1 },
+    ].map((item, i) => ({ chatId, seq: i + 1, at: ago(min - i / 100), item }));
+  const lines = { 'h-reader': ran('h-reader', 30, 'npm run lint', false, 'a.ts: error'), 'h-code': ran('h-code', 20, 'npm test', true, ' Test Files  2 passed (2)\n      Tests  9 passed (9)') };
+  const { summary } = demoTrail({ ...s, transcripts: lines }, { taskId: task.id }, {}) as Trail;
+  const now = { ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: checksNow(summary) } : t)) } };
+  const m = { step: 'ready', way: 'merge', branch: 'b', base: 'main', at: { head: 'h', base: 'b' }, commits: 2, conflicts: [], waitsFor: [], looked: [] } as unknown as MergeState;
+  git.says = new Map(mergeAsks(modelOf(now)).map((a) => [a.key, m]));
+  const home = /<li[^>]*data-item="(?:row|work):t:t-voucher[^]*?<\/li>/.exec(drawn(now, since))![0].replace(/<[^>]+>/g, ' ');
+  git.says = new Map();
+  const model = modelOf(now);
+  git.page = m;
+  const side = { model, run: async () => {}, conn: {}, whole: false, width: 700, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
+  const html = renderToStaticMarkup(createElement(TaskSide, { s: side, thing: { kind: 'task', id: task.id }, t: model.task(task.id)! }));
+  git.page = null;
+  const says = /class="t-says">([^<]*)/.exec(html)![1]!;
+  expect(says).toBe('Not ready: 1 check failed');
+  expect(home).toContain(says);
+  expect(home).not.toContain('The command');
 });

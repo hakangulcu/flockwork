@@ -53,7 +53,7 @@ function taskCard(model: Model, a: AreaData, ready: string | undefined): MiniCar
             ? `${failed ? `${agentsText(failed)} failed, ` : ''}${works} of ${a.chats.length} at work`
             : problem
               ? ready
-                ? `${problem}, ${ready.replace(/^R/, 'r')}`
+                ? ready
                 : `Done, ${problem}`
               : areaText(model, a, state, ready);
   return { key: a.key, taskId: a.task!.id, name: a.name, is: problem ? 'problem' : state.is, says, needs: needs > 0, who: whoOf(model, a.chats) };

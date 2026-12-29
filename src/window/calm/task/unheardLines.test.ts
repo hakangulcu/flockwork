@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { AppState, Chat, DoneFinding, MergeState, Task, TrailStep, Unheard as Found, UnheardDone, UnheardFinding, UnheardSetting } from '../../../shared/protocol';
 import { holdsQuote, sentQuote } from '../../../shared/quote';
+import { checksNow } from '../../../shared/verdict';
 import { makeDemo } from '../../demo/data';
 import { Ready } from '../../map/next/hands/Ready';
 import { clock, Model, resetTime } from '../../model';
@@ -13,12 +14,15 @@ import { commentOn, picked, rowsOf } from './comments';
 import { TaskSide } from './TaskSide';
 import { Behind, Heard } from './Unheard';
 import type { Merging } from './useMerge';
+import type { Finishing } from './useFinish';
 import type { Pulling } from './usePull';
 import { isCommand } from '../../state/drafts';
 import { askDone, askWords, backDone, backWords, foldChange, foldLine, footLine, footLines, openOf, reportStep, underIt } from './unheardLines';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
 const pulling = vi.hoisted(() => ({ mine: true, pull: null, said: null, late: null, why: null, asking: null }) as unknown as Pulling);
+const finishing = vi.hoisted(() => ({ asking: false, kept: null, busy: false, setAsking: () => {}, finish: () => {}, reopen: () => {} }) as unknown as Finishing);
+vi.mock('./useFinish', async (real) => ({ ...(await real<typeof import('./useFinish')>()), useFinish: () => finishing }));
 const read = vi.hoisted(() => ({ trail: null as unknown }));
 vi.mock('./usePull', async (real) => ({ ...(await real<typeof import('./usePull')>()), usePull: () => pulling }));
 vi.mock('../../components/Trail', async (real) => ({ ...(await real<typeof import('../../components/Trail')>()), useTrail: () => read }));
@@ -31,7 +35,7 @@ const demo = makeDemo(now).events.reduce(reduce, initialState).app!;
 const chat = (id: string, name: string): Chat => ({ ...demo.chats.find((c) => !c.found && !c.openElsewhere && c.accountId === 'acc-work')!, id, name, state: 'idle', taskId: 't', closedAt: null, openRequests: undefined, needs: undefined, words: undefined, screenWaits: null, asksTrust: undefined });
 const [lead, coder] = [chat('lead', 'Lead'), chat('coder', 'Backend engineer')];
 const setting: UnheardSetting = { on: true, most: 20, today: 6, ways: [{ provider: 'claude', model: 'Sonnet', effort: 'low' }], fixed: null };
-const modelOf = (x: Partial<AppState> = {}) => new Model({ ...demo, chats: [lead, coder], limits: [], unheard: setting, ...x }, {}, new Set(), now);
+const modelOf = (x: Partial<AppState> = {}) => new Model({ ...demo, projects: demo.projects.map((p) => ({ ...p, trusted: { at: at(99), folder: '/' } })), chats: [lead, coder], limits: [], unheard: setting, ...x }, {}, new Set(), now);
 const model = modelOf();
 
 const REAL = '**Not tried for real:** see `split.ts` and [this](https://example.com).\nNo card was charged.';
@@ -47,7 +51,8 @@ const unseen = (why: UnheardDone['why'], x: Partial<UnheardDone> = {}): UnheardD
 const words = (html: string) => html.replaceAll('&#x27;', "'").replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 // The whole page of a task, with what the app read of its work. Its parts: the first line with its button, what weighs, and all.
 const nothing = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
-const page = (t: Task, x: { m?: Partial<MergeState>; pull?: object; checks?: object[]; model?: Model; read?: boolean } = {}) => {
+const page = (of: Task, x: { m?: Partial<MergeState>; pull?: object; checks?: object[]; model?: Model; read?: boolean; known?: Task['checks'] } = {}) => {
+  const t = { ...of, checks: x.read === false ? x.known : checksNow({ ...nothing, checks: x.checks ?? [] } as never) };
   merging.m = { ...base, ...x.m };
   Object.assign(pulling, { mine: true, pull: null, said: null, late: null, why: null, asking: null, ...x.pull });
   read.trail = x.read === false ? null : { steps: [{ id: 's', parentId: null, kind: 'order', chatId: 'coder', by: 'user', text: 'Go', state: 'done', at: at(40), ms: 1000 }], notes: [], summary: { ...nothing, checks: x.checks ?? [] } };
@@ -167,7 +172,7 @@ it('says in one line, without the reason, that the reports or the change were no
   // On the page of the task and on the card on the map: the same words, once.
   const line = (u: Found | undefined, by: Chat | null = lead) => {
     const { body } = page(task(u, by ? {} : { coderChatId: null }), { model: modelOf(by ? {} : { chats: [] }) });
-    const card = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    const card = renderToStaticMarkup(createElement(Ready, { model, t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
     const linesOf = (html: string): string[] => words(html).match(/The reports were not checked|Not everything was checked/g) ?? [];
     const [a, b] = [linesOf(body), linesOf(card)];
     if (by) expect(b).toEqual(a);
@@ -231,8 +236,68 @@ it('sends back first when a check failed, and keeps the merge as a quiet line be
   expect(words(body)).toMatch(/Tests failed at .* Can still go wrong\. .* Merge anyway/);
 });
 
+it('takes its first line from the one verdict: who asks or failed comes before the merge, which stays below the list', () => {
+  const at_ = (x: Partial<Chat>, u: Found = { ...found([]), done: done([]) }) => {
+    const t = task(u);
+    const { head, body } = page(t, { checks: [passed], model: modelOf({ tasks: [t], chats: [lead, { ...coder, ...x }] }) });
+    return [words(head).replace(/^.*?role="status"> /, ''), /Merge anyway/.test(words(body))];
+  };
+  expect(at_({}, found([open]))).toEqual([expect.stringMatching(/^Ready to merge, 1 thing you may not have heard .*Merge into main/), false]);
+  expect(at_({ state: 'asked_you', words: { seq: 1, asks: { text: 'Which price?', at: at(4), id: 'a' } } })).toEqual([expect.stringMatching(/^Backend engineer asks you, 4 min .* Answer it/), true]);
+  expect(at_({ state: 'crashed', lastTurnAt: at(4), error: 'Out of memory' } as Partial<Chat>)).toEqual([expect.stringMatching(/^Backend engineer failed .* Restart/), true]);
+  // What the verdict adds and nothing else tells has a line of its own.
+  const t = task({ ...found([]), done: done([]) });
+  const { body } = page(t, { checks: [passed], model: modelOf({ tasks: [t], chats: [lead, { ...coder, state: 'stopped', stoppedAt: at(5) }] }) });
+  expect(words(body)).toMatch(/Backend engineer was stopped .*Tests passed/);
+});
+
+const calm = { ...found([]), done: done([]) };
+const alone = modelOf({ chats: [lead] });
+it('leaves the merge and the way to commit where Finish was refused, and takes them away only while it asks', () => {
+  const kinds = (x: object, m: Partial<MergeState> = {}, checks = [passed]) => {
+    Object.assign(finishing, { asking: false, kept: null }, x);
+    const { head, body } = page(task(calm), { checks, m });
+    Object.assign(finishing, { asking: false, kept: null });
+    return [goes(head).map(([b]) => b), /Merge anyway/.test(body)];
+  };
+  const kept = { kept: { state: 'kept', blockers: [{ text: 'task/b is not merged into main', items: [], fix: 'Merge it.' }], ignored: [], checkedAt: at(1) } };
+  expect(kinds({ asking: true })).toEqual([[], false]);
+  expect(kinds(kept)).toEqual([['Merge into main'], false]);
+  expect(kinds(kept, {}, [failed('test')])).toEqual([['Send back…'], true]);
+  expect(kinds(kept, { step: 'blocked', blocker: { is: 'uncommitted', text: 'the worktree has uncommitted changes (1)', items: ['a.ts'], files: 1, fix: 'Commit them.', ask: 'commit' } })).toEqual([['Let Backend engineer commit'], false]);
+});
+
+it('says a conflict and a failed check also of a branch that is pushed, and keeps the way to a pull request', () => {
+  const drawn = (m: Partial<MergeState>, checks: object[] = [passed], x: Partial<Task> = {}, model?: Model) => {
+    const { head, body } = page(task(calm, x), { checks, model, m: { way: 'push', step: 'pushed', ...m } });
+    return [words(head).match(/(Not ready|Pushed)[^.]*?(?= Finished| Both|$)/)?.[0], goes(head).map(([b]) => b), goes(body.split('t-anyway')[1] ?? '').map(([b]) => b)];
+  };
+  // A remote that is not GitHub: there is no page to open.
+  expect(drawn({ link: null, conflicts: ['a.ts'] })).toEqual(['Not ready: conflicts with main', ['Let Backend engineer resolve it'], []]);
+  expect(drawn({ link: null }, [failed('test')])).toEqual(['Not ready: 1 check failed', ['Send back…'], []]);
+  expect(drawn({ link: 'x', conflicts: ['a.ts'] })).toEqual(['Not ready: conflicts with main', ['Let Backend engineer resolve it'], ['Compare on GitHub']]);
+  expect(drawn({ link: 'x' }, [failed('test')])).toEqual(['Not ready: 1 check failed', ['Send back…'], ['Compare on GitHub']]);
+  expect(drawn({ link: 'x', conflicts: ['a.ts'] }, [passed], { coderChatId: null }, alone)[2]).toEqual(['Compare on GitHub']); // nobody is there to resolve it
+});
+
+it('is not ready before the checks are read, and names in the list what the first line says of them', () => {
+  const drawn = (checks: Task['checks']) => {
+    const { head, body } = page(task(calm), { read: false, known: checks });
+    return [goes(head), words(body)];
+  };
+  expect(drawn(undefined)).toEqual([[['Merge into main', false]], expect.stringContaining('Its checks are not read yet')]);
+  expect(drawn({ failed: 0, kinds: [] })).toEqual([[['Merge into main', false]], expect.stringContaining('No test run was seen')]);
+});
+
+it('has nothing of the merge any more once the task is finished on the open page', () => {
+  for (const m of [{}, { step: 'conflict', conflicts: ['a.ts'], unfinished: true }, { step: 'pushed', way: 'push', link: 'x' }] as Partial<MergeState>[]) {
+    const { html } = page(task(calm, { status: 'done' }), { checks: [passed], m });
+    expect(html).toContain('Finished');
+    expect(words(html)).not.toMatch(/onflict|Cancel the merge|Merge|on the remote|Pushed/);
+  }
+});
+
 it('makes the sending of his comments the first thing to do, and leaves the button of the first line there', () => {
-  const calm = { ...found([]), done: done([]) };
   const kinds = (m: Partial<MergeState> = {}) => {
     const { head, foot } = page(task(calm), { checks: [passed], m });
     return [goes(head), goes(foot)];
@@ -249,12 +314,18 @@ it('makes the sending of his comments the first thing to do, and leaves the butt
 it('gives the implementer what GitHub said with the one button in the first line, and leads to the pull request beside it', () => {
   const checks = { failed: [{ key: 'c1', name: 'Lint', how: 'failed', page: '' }], count: 2, running: 0, passed: 1, skipped: 0, key: 'k' };
   const said = { at: at(1), is: 'last', draft: false, checks, reviews: [], comments: [], hidden: [] };
-  const drawn = (said: object | null) => page(task(undefined), { m: { way: 'push', step: 'pushed', link: 'x' }, checks: [passed], pull: { pull: { repo: 'a/b', number: 1 }, sure: true, said } });
+  const news = { at: at(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 1, unread: false }, needsReview: false, draft: false };
+  const drawn = (said: object | null) => page(task(undefined, { pullNews: said ? { ...news, failed: { of: 'c1', count: 1, at: at(1) } } : undefined }), { m: { way: 'push', step: 'pushed', link: 'x' }, checks: [passed], pull: { pull: { repo: 'a/b', number: 1 }, sure: true, said } });
   expect(goes(drawn(null).head)).toEqual([['Open on GitHub', false]]);
   const after = drawn(said);
   expect(goes(after.head)).toEqual([['Give to Backend engineer…', true]]);
   expect(after.head).toMatch(/<button[^>]*>Pull request (<!-- -->)?1<\/button>/);
   expect(words(after.body)).toContain('Lint failed on GitHub');
+  // Somebody asked for changes without a comment: there is nothing to give, so the way leads to GitHub.
+  const asks = { of: 'r', by: ['mira-k'], at: at(1) };
+  const bare = { ...said, checks: { ...checks, failed: [], passed: 2 }, reviews: [{ by: 'mira-k', is: 'changes', before: false }] };
+  const { head } = page(task(undefined, { pullNews: { ...news, asks } }), { m: { way: 'push', step: 'pushed', link: 'x' }, checks: [passed], pull: { pull: { repo: 'a/b', number: 1 }, sure: true, said: bare } });
+  expect([words(head), goes(head)]).toEqual([expect.stringContaining('Not ready: mira-k asked for changes'), [['Open on GitHub', false]]]);
 });
 
 // One finding, with what opens below it.
@@ -443,11 +514,11 @@ it('finds the step with the whole report: the agent of that name, else the order
 it('on the map the card counts them after the tests, and to look at it comes before the merge', () => {
   merging.m = base;
   const card = (u: Found) => {
-    const html = renderToStaticMarkup(createElement(Ready, { t: task(u), coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
-    return [words(html).match(/\d things? that you may not have heard/)?.[0], /class="[^"]*filled[^"]*"[^>]*>Look at it/.test(html)];
+    const html = renderToStaticMarkup(createElement(Ready, { model, t: { ...task(u), checks: { failed: 0, kinds: [{ kind: 'test', is: 'passed', at: at(9), files: 0 }] } }, coder, said: '', run: async () => {}, may: true, conn: {} as never, onTask: () => {} }));
+    return [words(html).match(/\d things? you may not have heard/)?.[0], /class="[^"]*filled[^"]*"[^>]*>Look at it/.test(html)];
   };
-  expect(card(found([real, open]))).toEqual(['2 things that you may not have heard', true]);
-  expect(card(found([did(real, 'known'), open]))).toEqual(['1 thing that you may not have heard', true]);
-  expect(card({ ...found([open]), done: done([left]) })).toEqual(['2 things that you may not have heard', true]);
+  expect(card(found([real, open]))).toEqual(['2 things you may not have heard', true]);
+  expect(card(found([did(real, 'known'), open]))).toEqual(['1 thing you may not have heard', true]);
+  expect(card({ ...found([open]), done: done([left]) })).toEqual(['2 things you may not have heard', true]);
   expect(card(found([]))).toEqual([undefined, false]);
 });

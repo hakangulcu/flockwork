@@ -1,6 +1,7 @@
 // What weighs in a task, for the one who judges it: one list under the verdict, the heaviest first, each thing once. What each line rests
 // on opens in its place (Points.tsx). Pure.
 import type { Chat, MergeState, PullLate, PullSaid, Task, TrailSummary } from '../../../shared/protocol';
+import { failedOf, speaksFor } from '../../../shared/verdict';
 import { clock, type Model } from '../../model';
 import { checkRows, noTest, type CheckRow } from '../../trail';
 import { isBoxed, itemLine, itemsOf, hereOf, type Item } from './meanwhileLines';
@@ -32,10 +33,11 @@ export interface Facts {
   late: PullLate | null;
   why: string | null;
   unchecked: string | null; // that the reports or the change were not read, or not all of it (uncheckedLine)
+  adds: readonly string[]; // what the verdict adds to "Ready" (shared/verdict.ts)
 }
 
 export function pointsOf(f: Facts): Point[] {
-  const all = [...gitPoints(f), ...(f.summary ? checkPoints(f.summary) : []), ...hubPoints(f), ...heardPoints(f), ...otherPoints(f), ...(f.summary ? wayPoints(f.summary) : [])];
+  const all = [...gitPoints(f), ...addPoints(f), ...(f.summary ? checkPoints(f.summary) : []), ...hubPoints(f), ...heardPoints(f), ...otherPoints(f), ...(f.summary ? wayPoints(f.summary) : [])];
   return ORDER.flatMap((w) => all.filter((p) => p.weight === w));
 }
 
@@ -55,24 +57,30 @@ function gitPoints({ t, m, coder }: Facts): Point[] {
   ];
 }
 
+// Of these nothing else in the list tells; of its checks nothing does while the page has not read, or cannot read, what happened.
+const ALONE = /^\d+ agents? failed$| was stopped$|^its checks are not read yet$/;
+const LISTED = / you may not have heard$|reports were (not )?checked$/;
+const addPoints = ({ adds, summary }: Facts): Point[] => adds.filter((a) => ALONE.test(a) || (!summary && !LISTED.test(a))).map((a) => words(a, 'open', up(a), 'open'));
+
 // A tick only for what passed with nothing changed after it. Of the tests everything else is open; of types and build it is only said.
 function checkPoints(s: TrailSummary): Point[] {
   const rows = checkRows(s);
   const wide = rows.some((r) => r.test && !r.name);
-  const partly = wide ? undefined : rows.find((r) => r.test && r.is === 'done');
+  const speaks = speaksFor(s.checks, 'test'); // the run that the verdict goes by
+  const partly = speaks?.is === 'some' ? rows.find((r) => r.test && r.step === speaks.run.step && r.name === speaks.run.name) : undefined;
   const unread = ', but not all of the work was read';
   let said = false; // that not all was read: once
   const once = (text: string) => (s.partial && !said ? ((said = true), text + unread) : text);
   // What is settled, and a run of one file that went stale beside a run of all, stand only in the list of all checks.
-  const points = rows.filter((r) => !r.covered && !(wide && r.test && r.name && r.is === 'done' && r.after)).map((row, i): Point => {
+  const points = rows.filter((r) => !r.covered && !(wide && r.test && r.name && r.is === 'done' && r.after && r !== partly)).map((row, i): Point => {
     const timed = row.is === 'working' ? row.words : `${row.words} at ${clock(row.at)}`;
     const after = row.after && `${row.after[0]!.toLowerCase()}${row.after.slice(1)}`;
     const point = (weight: Weight, text: string, is?: Is): Point => ({ key: `check ${i} ${row.step}`, weight, text, of: 'check', row, ...(is ? { is } : {}) });
     if (row.is === 'crashed') return point('stops', after ? `${timed}, and ${after}` : timed, 'bad');
-    const open = (text: string, is: Is) => (row.test ? point('open', text, is) : point('quiet', text));
+    const open = (text: string, is: Is) => (row.test && (!row.name || row === partly || row.is === 'working') ? point('open', text, is) : point('quiet', text));
+    if (row === partly) return open(`${timed}, but no run of all tests ${speaks!.run.folder ? 'there ' : ''}was seen`, 'open');
     if (row.is === 'working') return open(timed, 'open');
     if (row.is === 'paused') return open(timed, 'unknown');
-    if (row === partly) return open(`${timed}, but no run of all tests was seen`, 'open');
     if (after) return row.name ? point('quiet', `${timed}, but ${after}`) : open(`${timed}, but ${after}`, 'open');
     if (s.partial) return row.name || !row.test ? point('quiet', timed) : open(once(timed), 'open');
     return point('passed', timed, 'good');
@@ -106,9 +114,10 @@ function hubPoints({ m, said, late, why }: Facts): Point[] {
   ];
 }
 
-const heardPoints = ({ t, unchecked }: Facts): Point[] => [
+// Where a rule forbids to look, or nobody wrote a report, it is no reason to wait, and still said.
+const heardPoints = ({ t, unchecked, adds }: Facts): Point[] => [
   ...rowsOf(t.unheard).map((finding): Point => ({ key: finding.id, weight: 'heard', is: 'open', text: '', of: 'heard', finding })),
-  ...(unchecked ? [{ key: 'unchecked', weight: 'open', is: 'open', text: unchecked, of: 'unchecked' } as const] : []),
+  ...(!unchecked ? [] : adds.some((a) => /reports were (not )?checked$/.test(a)) ? [{ key: 'unchecked', weight: 'open', is: 'open', text: unchecked, of: 'unchecked' } as const] : [{ key: 'unchecked', weight: 'quiet', text: unchecked, of: 'unchecked' } as const]),
 ];
 
 const otherPoints = ({ model, t, m }: Facts): Point[] =>
@@ -119,7 +128,7 @@ const otherPoints = ({ model, t, m }: Facts): Point[] =>
 
 // What failed on the way and is no check: the list of it stands under "On the way".
 function wayPoints({ checks, problems, counts }: TrailSummary): Point[] {
-  const above = new Set(checks.filter((c) => c.end === 'failed').map((c) => c.step));
+  const above = new Set(failedOf(checks).map((c) => c.step));
   const n = counts.open + counts.maybe - problems.filter((p) => !p.settled && above.has(p.step)).length;
   return n > 0 ? [{ key: 'wrong', weight: 'quiet', text: `${n} ${n === 1 ? 'thing' : 'things'} went wrong on the way, not settled`, of: 'wrong' }] : [];
 }

@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 85;
+export const PROTOCOL_VERSION = 86;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -313,6 +313,23 @@ export interface Task {
   // One of the two tasks that go_both made of one question: each builds one of its answers. Until one of them is finished, merged or
   // gone, or the user keeps one (keep_one). Missing: it is a task like any other.
   pair?: TaskPair;
+  // How its checks stand, read from what its chats ran. Not kept on disk. Missing: not read since the app began, or since somebody worked on it.
+  checks?: TaskChecks;
+}
+
+export interface TaskChecks {
+  failed: number; // so many failed, and nothing settled them: one for each command and folder
+  kinds: TaskCheck[]; // one for each kind that ran
+  partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
+}
+// Of all folders of the task the one that proves the least speaks. failed: nothing settled it. some: only a part of it ran, in one folder at
+// least. unknown: it ran, and nothing proves how it went.
+export interface TaskCheck {
+  kind: CheckKind;
+  is: 'failed' | 'running' | 'unknown' | 'some' | 'passed';
+  at: IsoTime; // when that run began
+  files: number; // changed after it
+  mayChange?: true; // a command ran after it that may have changed files, or not all was read of what others did there
 }
 
 export interface TaskPair {
@@ -368,6 +385,10 @@ export interface PullNews {
   // What the user may want to hear of, only while the task's branch is at the commit that GitHub speaks of. of: what it is about.
   failed: { of: string; count: number; at: IsoTime } | null; // checks
   asks: { of: string; by: string[]; at: IsoTime } | null; // who asked for changes
+  now: boolean; // it speaks of the last commit that was pushed: else nothing of it counts for the task as it is
+  checks: { count: number; running: number; passed: number; unread: boolean }; // unread: GitHub did not show all checks or reviews
+  needsReview: boolean;
+  draft: boolean;
 }
 
 export interface PullLate {
@@ -726,7 +747,9 @@ export interface MergeState {
   behind: boolean; // the base went on since
   conflicts: string[]; // the files in conflict: still open when `unfinished`, else foreseen and nothing touched
   unfinished: boolean; // a merge of the base waits in the task worktree
-  blocker: (FinishBlocker & { ask: CoderJob | null }) | null; // for 'blocked'; ask: what the coder can do about it
+  // For 'blocked'. ask: what the coder can do about it. is: which one it is, where the window has words of its own for it. files: of
+  // 'uncommitted', how many.
+  blocker: (FinishBlocker & { ask: CoderJob | null; is?: 'uncommitted' | 'in the way' | 'busy'; files?: number }) | null;
   link: string | null; // GitHub's page to compare the pushed branch with its base
   running: 'merge' | 'push' | null; // the app is at it now
   waitsFor: MergeLook[]; // for 'waits': who is still at it, each with a Stop
@@ -971,18 +994,19 @@ export interface ChatWords {
   // verdict: its whole answer was "No." or "Done.". word: it was one other word.
   said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
   // The question that its last message to the user ended with, whole: endedAsking in says.ts says whether it still stands. It
-  // goes when the user writes to the chat, with close_need and this id, or for a newer one. over: that turn has ended, so
+  // goes when the user writes to the chat or answers it another question, with close_need and this id, or for a newer one. over: that turn has ended, so
   // nothing that the chat does later takes it away. before: the open one from before it, until that is known.
   ends?: { id: Id; text: string; at: IsoTime; over?: true; before?: { id: Id; text: string; at: IsoTime; over?: true } };
   shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  hisAt?: IsoTime; // when he last wrote to it after its opening prompt, which can be of the chat that started it (Chat.startedBy)
   canceledAt?: IsoTime; // when he last cancelled a turn of it in its terminal: canceledThere in says.ts says whether it still rests so
   // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
   asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
   // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
-  // a call of one. An empty id: lines were left out, so there may be more.
-  calls?: { id: Id; text?: string }[];
+  // a call of one. An empty id: lines were left out, so there may be more. asks: it asks the user, and its result is his answer.
+  calls?: { id: Id; text?: string; asks?: true }[];
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
   cutAt?: IsoTime; // the quit of the app cut its last turn, as the next start wrote down then; it got no order and ended no turn since
 }
@@ -993,6 +1017,10 @@ export interface ChatPlan {
   steps: PlanStep[]; // in their order
   at: IsoTime; // when the chat last touched it: show its age when it matters
   callId: string; // the call that did
+  // Since then. planNow reads them, with the times of the agents: the plan is not of the present work once all of them rested.
+  ended?: IsoTime; // its last turn is over since this time
+  // From the end of a turn to the order that began the next one. Not those in which a chat that it gave work to still worked on that.
+  pauses?: [IsoTime, IsoTime][];
 }
 
 export interface PlanStep {
@@ -1289,8 +1317,8 @@ export type TranscriptItem =
   // messageId: the message it brought. Missing: it brought none, or it was typed on a screen, outside, or before 35.
   // within: typed in the terminal of a followed chat while it worked: the turn goes on, and none begins with it.
   | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id; within?: true }
-  // goesOn: the CLI's session file says that the turn does not end with it. Only for what ran outside.
-  | { type: 'assistant_text'; text: string; goesOn?: true }
+  // goesOn: the CLI's session file says that the turn does not end with it. unsure: it does not say whether it does. Only for what ran outside.
+  | { type: 'assistant_text'; text: string; goesOn?: true; unsure?: true }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
   // images: images the tool returned; diffs: the files an edit tool changed
@@ -1590,12 +1618,12 @@ export interface TrailStep {
   more?: true; // something under it is left out here: get_trail of { messageId, only } begins at this step
 }
 
-export type CheckKind = 'test' | 'types' | 'build';
+export type CheckKind = 'test' | 'types' | 'lint' | 'build';
 
 // What one wants to know first of finished work. Each `step` is the id of the step that shows it. "passed" and "settled" are
 // said only where that is certain; what the app does not know, it says. Of a very long list the newest 200 are here.
 export interface TrailSummary {
-  // The last run of each check in each folder of the work, failed ones first. No whole 'test' among them: the app saw none.
+  // The last run of each check in each folder of the work, failed ones first; after one that failed only a run whose end is known. No whole 'test' among them: the app saw none.
   checks: {
     kind: CheckKind;
     name: string; // what it was run for: "src/a.test.ts"; empty: everything
@@ -1605,7 +1633,7 @@ export interface TrailSummary {
     by: Id | 'user';
     at: IsoTime;
     end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
-    covered?: true; // it failed, and all tests of its folder passed later
+    covered?: true; // the same kind of check passed later for all of its folder, so this run says nothing any more
     after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
     step: string;
   }[];

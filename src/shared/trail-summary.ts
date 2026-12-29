@@ -248,6 +248,10 @@ export class Facts {
   private folderOf(r: Ran, s: Step): string | null {
     return s.cds === null ? null : go(r.from ?? null, ...s.cds);
   }
+  // The same as a key. An agent begins each time anew, so where nobody knows that folder it is still one and the same for all it runs.
+  private placeOf(r: Ran, s: Step): string {
+    return this.folderOf(r, s) ?? (r.agent && s.cds ? `? ${r.agent} ${s.cds.join('/')}` : `? ${r.chatId} ${r.seq}`);
+  }
   // Does it stand in the code of this work? Where the folder is not known, that of its chat says it.
   private here(r: Ran, folder: string | null): boolean {
     const known = folder ?? r.from ?? null;
@@ -285,21 +289,33 @@ export class Facts {
     this.ran.sort((a, b) => a.ms - b.ms || a.seq - b.seq);
     const last = new Map<string, Check & { ms: number; run: Ran; nth: number }>();
     const passed = new Map<string, number>();
-    const whole = new Map<string, number>(); // all tests of a kind
+    const checked = new Map<string, Map<string, number>>(); // the same of each kind of check there and what it was run for, by its runner
     const ended = new Map<string, number>(); // the same text, without an error, whatever that means
-    const keyOf = (r: Ran, s: Step, words: readonly string[]) => `${this.folderOf(r, s) ?? `? ${r.chatId} ${r.seq}`}\n${words.join(' ')}`;
+    const keyOf = (r: Ran, s: Step) => `${this.placeOf(r, s)}\n${s.words.join(' ')}`;
+    const kindOf = (r: Ran, s: Step, name: string) => `${this.placeOf(r, s)}\n${s.kind}\n${name}`;
+    // Did this check pass later, or that of everything there? One file settles no failure of all, nor another config or script one of
+    // these. Two runners are two checks, but what a script runs nobody knows. In a folder that is not known only the same command counts.
+    const passedLater = (r: Ran, s: Step, ms: number): 'it' | 'all' | null => {
+      if (this.folderOf(r, s) === null) return null;
+      const did = (name: string) => [...(checked.get(kindOf(r, s, name)) ?? [])].some(([tool, at]) => at > ms && (!tool || !s.tool || tool === s.tool));
+      return !s.kind ? null : (!s.name || s.whole) && did('') ? 'all' : did(s.name) ? 'it' : null;
+    };
     for (const [n, r] of this.ran.entries()) {
       if (n % PAUSE === 0) yield;
       if (r.end?.ok && !r.end.behind && !wentOn(r.end.text)) ended.set(`${r.from}\n${r.text}`, r.ms);
       for (const [i, s] of r.reading.steps.entries()) {
-        const key = keyOf(r, s, s.words);
+        const key = keyOf(r, s);
         if (r.ends[i] === 'passed') {
           passed.set(key, r.ms);
-          if (s.kind === 'test' && !s.name) whole.set(key, r.ms);
+          const kind = kindOf(r, s, s.name);
+          if (s.kind) checked.set(kind, (checked.get(kind) ?? new Map<string, number>()).set(s.tool, r.ms));
         }
         const folder = this.folderOf(r, s);
         if (!s.kind || !this.here(r, folder)) continue;
-        last.set(key, { kind: s.kind, name: s.name, ...this.named(folder), text: r.said, chatId: r.chatId, by: r.by, at: r.at, ms: r.ms, end: !r.end && r.live ? 'running' : r.ends[i]!, after: { files: 0, commands: 0 }, step: r.step, run: r, nth: i });
+        const now = !r.end && r.live ? 'running' : r.ends[i]!;
+        const was = last.get(key);
+        if (now === 'unknown' && was?.end === 'failed' && !passedLater(was.run, was.run.reading.steps[was.nth]!, was.ms)) continue; // only a pass settles a failure
+        last.set(key, { kind: s.kind, name: s.name, ...this.named(folder), text: r.said, chatId: r.chatId, by: r.by, at: r.at, ms: r.ms, end: now, after: { files: 0, commands: 0 }, step: r.step, run: r, nth: i });
       }
     }
     yield;
@@ -317,14 +333,14 @@ export class Facts {
       if (!others.all) c.after.more = true;
     }
     for (const c of checks) {
-      const { whole: all } = c.run.reading.steps[c.nth]!;
-      if (c.end === 'failed' && all && (whole.get(keyOf(c.run, c.run.reading.steps[c.nth]!, all)) ?? 0) > c.ms) c.covered = true;
+      const again = c.end !== 'running' && passedLater(c.run, c.run.reading.steps[c.nth]!, c.ms);
+      if (again && (c.end !== 'passed' || !c.name)) c.covered = true; // one file that passed still did
     }
     const rank = (c: Check) => (c.covered ? 6 : { failed: 0, running: 1, unknown: c.name ? 4 : 2, passed: c.name ? 5 : 3 }[c.end]);
     checks.sort((a, b) => rank(a) - rank(b) || Number(b.kind === 'test') - Number(a.kind === 'test') || b.ms - a.ms);
     yield;
 
-    const problems = yield* this.problems(steps, shown, { passed, whole, ended, keyOf });
+    const problems = yield* this.problems(steps, shown, { passed, passedLater, ended, keyOf });
     const count = (is: (p: Problem) => boolean) => problems.filter(is).length;
     return {
       checks: checks.slice(0, LISTED).map(({ ms: _, run: _r, nth: _n, ...c }) => ({ ...c, step: shown(c.step) })),
@@ -375,7 +391,7 @@ export class Facts {
     return out;
   }
 
-  private *problems(steps: readonly TrailStep[], shown: (step: string) => string, { passed, whole, ended, keyOf }: { passed: Map<string, number>; whole: Map<string, number>; ended: Map<string, number>; keyOf(r: Ran, s: Step, words: readonly string[]): string }): Work<Problem[]> {
+  private *problems(steps: readonly TrailStep[], shown: (step: string) => string, { passed, passedLater, ended, keyOf }: { passed: Map<string, number>; passedLater(r: Ran, s: Step, ms: number): 'it' | 'all' | null; ended: Map<string, number>; keyOf(r: Ran, s: Step): string }): Work<Problem[]> {
     const out: (Problem & { rank: number })[] = [];
     const add = (p: { kind: TrailKind; text: string; chatId: Id; step: string; why?: string; folder?: string | null }, ms: number, rank: number, state: { settled?: boolean; maybe?: string | false }) =>
       out.push({ kind: p.kind, text: p.text, ...(p.folder !== undefined ? { folder: p.folder } : {}), chatId: p.chatId, at: new Date(ms).toISOString(), ...(p.why ? { why: p.why } : {}), ...(state.settled ? { settled: true as const } : state.maybe ? { maybe: state.maybe } : {}), step: p.step, rank });
@@ -384,7 +400,7 @@ export class Facts {
     const failed = new Map<string, { r: Ran; keys: string[]; at: number }>();
     for (const r of this.ran) {
       if (!r.bad || r.own) continue;
-      const keys = r.reading.loose ? [] : r.reading.steps.flatMap((s, i) => (s.cd || r.ends[i] === 'passed' || ['echo', 'set', 'export'].includes(s.words[0] ?? '') || s.part.before === '|' ? [] : [keyOf(r, s, s.words)]));
+      const keys = r.reading.loose ? [] : r.reading.steps.flatMap((s, i) => (s.cd || r.ends[i] === 'passed' || ['echo', 'set', 'export'].includes(s.words[0] ?? '') || s.part.before === '|' ? [] : [keyOf(r, s)]));
       const bad = r.ends.findIndex((e) => e === 'failed');
       failed.set(keys.length ? keys.join('\n') : `${r.from}\n${r.text}`, { r, keys, at: bad });
     }
@@ -394,7 +410,8 @@ export class Facts {
       const end = r.end!.ms;
       const later = (m: Map<string, number>, key: string) => (m.get(key) ?? 0) >= end;
       const s = r.reading.steps[at] ?? r.reading.steps.find((x) => x.kind) ?? r.reading.steps.find((x) => !x.cd);
-      const maybe = (s?.whole && later(whole, keyOf(r, s, s.whole)) && 'All tests passed later') || (later(ended, `${r.from}\n${r.text}`) && 'It ended without an error later');
+      const again = s && passedLater(r, s, r.ms);
+      const maybe = (again && (again === 'all' && s.kind === 'test' ? 'All tests passed later' : 'A later run of the same check passed')) || (later(ended, `${r.from}\n${r.text}`) && 'It ended without an error later');
       const { folder } = this.named(s ? this.folderOf(r, s) : (r.from ?? null));
       if (!this.here(r, s ? this.folderOf(r, s) : null)) continue;
       add({ kind: 'command', text: r.said, chatId: r.chatId, step: shown(r.step), why: failLine(r.end!.text), ...(folder !== undefined ? { folder } : {}) }, end, r.reading.steps.some((x) => x.kind) ? 0 : 3, { settled: keys.length > 0 && keys.every((k) => later(passed, k)), maybe });

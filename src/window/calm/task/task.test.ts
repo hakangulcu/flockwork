@@ -12,6 +12,7 @@ import type { SideProps } from '../../side/parts';
 import { TaskSide } from './TaskSide';
 import type { Merging } from './useMerge';
 import type { Pulling } from './usePull';
+import { onlyChecks } from '../../verdict';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
 vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
@@ -105,7 +106,7 @@ it('shows no button while another chat is at it, says who and what he can do, an
   const now = Date.parse(at) + 20 * 60_000;
   const state = makeDemo(now).events.reduce(reduce, initialState);
   const [a, b, c] = state.app!.chats.filter((x) => !x.found && !x.removedAt && !x.openElsewhere).map((x, i) => ({ ...x, name: ['Reviewer', 'Boss', 'Planner'][i] ?? x.name, state: 'working' as Chat['state'], quietSince: null, screenWaits: null, asksTrust: undefined, agents: [], step: { text: 'Running npm test', since: at } })) as Chat[] as [Chat, Chat, Chat];
-  const t = { id: 't', status: 'open', name: 'Refunds', worktreePath: '/wt', codeWorktreePath: null, branch: 'task/b', baseBranch: 'main', coderChatId: 'coder', log: [] } as unknown as Task;
+  const t = { id: 't', status: 'open', name: 'Refunds', worktreePath: '/wt', codeWorktreePath: null, branch: 'task/b', baseBranch: 'main', coderChatId: 'coder', log: [], checks: { failed: 0, kinds: [{ kind: 'test', is: 'passed', at, files: 0 }] } } as unknown as Task;
   const base: MergeState = { way: 'merge', branch: 'task/b', base: 'main', at: { head: 'h', base: 'b' }, step: 'waits', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   const asked = { chatId: a.id, is: 'asked' as const, at, text: 'Check the fix' };
   const run = async () => {};
@@ -113,7 +114,7 @@ it('shows no button while another chat is at it, says who and what he can do, an
   const words = (html: string) => html.replaceAll('&#x27;', "'").replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const drawn = (m: Partial<MergeState>, reviewer: Partial<Chat> = {}, task: Partial<Task> = {}) => {
     merging.m = { ...base, ...m };
-    const app = { ...state.app!, tasks: [t], chats: [{ ...a, taskId: null, ...reviewer }, { ...b, taskId: 't', isCoder: false }, { ...c, taskId: null }] };
+    const app = { ...state.app!, unheard: undefined, tasks: [t], chats: [{ ...a, taskId: null, ...reviewer }, { ...b, taskId: 't', isCoder: false, state: m.step === 'ready' ? 'idle' : b.state }, { ...c, taskId: null }] };
     read.state = { ...state, app };
     const model = new Model(app, {}, new Set(), now, state.answered);
     Object.assign(pulling, { mine: true, pull: { repo: 'me/app', number: 7 } });
@@ -123,8 +124,8 @@ it('shows no button while another chat is at it, says who and what he can do, an
     return [words(end), words(box), end] as const;
   };
   const one = drawn({ waitsFor: [asked] });
+  expect([one[0], one[1]]).toEqual([expect.stringContaining('At work'), expect.stringContaining('1 chat still works on this')]);
   for (const text of one.slice(0, 2)) {
-    expect(text).toContain('1 chat still works on this');
     expect(text).toContain(`Reviewer was asked at ${clock(at)} Open the chat`);
     expect(text).toContain('The merge button comes back by itself when it is done.');
     expect(text).not.toMatch(/Merge into|Ready to/);
@@ -132,7 +133,6 @@ it('shows no button while another chat is at it, says who and what he can do, an
   expect(one[0]).toContain('Check the fix');
   const push = drawn({ way: 'push', conflicts: ['a.ts'], waitsFor: [asked, { ...asked, chatId: b.id, is: 'reads', of: 'coder' }, { ...asked, chatId: c.id, is: 'works' }] });
   for (const text of push.slice(0, 2)) {
-    expect(text).toContain('3 chats still work on this');
     expect(text).toContain("Boss reads the implementer's answer");
     expect(text).toContain('and 1 more');
     expect(text).toContain('The push button comes back by itself when they are done.');
@@ -250,4 +250,10 @@ describe('what was wanted and what came of it, at the top of a task', () => {
     expect(asked).toBe(`Shop lead asked, ${clock(time(3))} Sell gift cards. At ${clock(time(6))} you let both be built. This one got the answer “Side panel”.`);
     expect(came).toBe('What came out, after 6 min The panel is built.');
   });
+});
+
+it('asks git again for any change of a task, but not when only its checks were read', () => {
+  const t = { id: 't', status: 'open', log: [], checks: undefined } as unknown as Task;
+  const checks = { failed: 1, kinds: [] };
+  expect([{ ...t }, { ...t, checks }, { ...t, checks, codeBranch: 'b' }, undefined].map((x) => onlyChecks(t, x))).toEqual([false, true, false, false]);
 });

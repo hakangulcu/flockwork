@@ -12,7 +12,7 @@ import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeReque
 import { isTold } from '../../shared/request';
 import { SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
-import { mergeAsks, share, type Merges } from '../home';
+import { mergeAsks, readyWords, share, type Merges } from '../home';
 import type { Id, Project } from '../../shared/protocol';
 import { answersTo, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -659,9 +659,9 @@ const ProjectName = ({ p, does }: { p: Piece; does: Does }) =>
   ) : null;
 
 const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
-  ready && (
-    <button className="c-link hn-more" onClick={() => does.act({ do: 'task', taskId: ready.taskId, projectId: ready.projectId })}>
-      Ready to {ready.push ? 'push' : 'merge'}: review it
+  ready && readyWords(ready) && (
+    <button className="c-link hn-more" title="Open the task" onClick={() => does.act({ do: 'task', taskId: ready.taskId, projectId: ready.projectId })}>
+      {readyWords(ready)}
     </button>
   );
 

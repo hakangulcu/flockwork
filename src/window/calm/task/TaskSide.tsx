@@ -35,14 +35,15 @@ import { checkRows, inFolder, noTest, took } from '../../trail';
 import { Said, Card } from '../parts';
 import { SeeTogether } from '../../switches/ways';
 import { taskAsk } from '../../trust';
+import { verdictIn } from '../../verdict';
 import { SendBack, Steps } from './End';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
+import { headOf } from './head';
 import { useMeanwhile, type Going } from './Meanwhile';
 import { lookedLine } from './meanwhileLines';
 import { Points } from './Points';
 import { pointsOf } from './weighs';
-import { standOf } from './stand';
 import { foldChange, foldLine, uncheckedLine } from './unheardLines';
 import { Anyway, Verdict, type VerdictProps } from './Verdict';
 import { More, Proof, useDetail, type Read } from './Proof';
@@ -196,18 +197,23 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
   const summary = empty ? null : (trail?.summary ?? null);
   const back = t.status === 'open' ? takerOf(taker, taker ? model.infoOf(taker) : null).to : null;
-  const { m } = t.pair ? { m: null } : merging; // nothing here merges one of two that build both answers
-  const may = !!m && ['conflict', 'ready', 'pushed'].includes(m.step) && !pulling.pull?.merged; // then what was not read stands there too
+  const m = t.pair || t.status !== 'open' ? null : merging.m; // nothing here merges one of two that build both answers, nor what is finished
+  const { error: gone, doing } = merging;
+  const { pull } = pulling;
+  const running = doing === 'merge' || doing === 'push' ? doing : (merging.m?.running ?? null);
+  const verdict = verdictIn(model, t.pull || !pull ? t : { ...t, pull }, merging.m ? { ...merging.m, running } : gone ? 'error' : null);
+  const { adds } = verdict;
+  const may = !!m && ['conflict', 'ready', 'pushed'].includes(m.step) && !pull?.merged; // then what was not read stands there too
   const { unheard: setting } = model.app;
-  const points = pointsOf({ model, t, coder, m, summary, said: pulling.said, late: pulling.late, why: pulling.why, unchecked: may ? uncheckedLine(t.unheard, !lead && !!setting && (setting.on || !!setting.fixed)) : null });
-  const trust = !merging.m && hasMerge(t) ? taskAsk(model, model.project(t.projectId)) : null;
+  const points = pointsOf({ model, t, coder, m, summary, said: pulling.said, late: pulling.late, why: pulling.why, unchecked: may ? uncheckedLine(t.unheard, !lead && !!setting && (setting.on || !!setting.fixed)) : null, adds: t.pair ? [] : adds });
+  const trust = t.status === 'open' && !merging.m ? taskAsk(model, model.project(t.projectId)) : null;
   const ended = work && !live ? `Finished ${clock(new Date(Date.parse(work.last.at) + (work.last.ms ?? 0)).toISOString(), model.now)}` : '';
-  const stand = standOf({ model, t, coder, points, merging, pulling, trust, back: !!back, asking: t.status !== 'done' && (finishing.asking || !!finishing.kept), ended, two });
+  const head = headOf({ model, t, chats, coder, verdict, merging, pulling, asking: t.status !== 'done' && finishing.asking && !finishing.kept, ended, two });
   const onBack = () => {
     finishing.setAsking(false); // while that asks, the field is not there
     setWriting(true);
   };
-  const says: VerdictProps = { model, run, t, coder, back, stand, points, merging, pulling, finishing, changes, claim: claimOf(summary && testsOf(summary)), giving, onGiving: setGiving, onBack };
+  const says: VerdictProps = { model, run, t, coder, back, head, points, merging, pulling, finishing, changes, claim: claimOf(summary && testsOf(summary)), giving, onGiving: setGiving, onOpen: (id) => s.onGo({ kind: 'chat', id }), onBack };
   return (
     <>
       <Verdict {...says} />
@@ -541,7 +547,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
               <code>{c.text}</code> · {name(c.by)}
             </>
           }
-          warn={[c.after && `${c.after}.`, c.covered && 'All tests of its folder passed later.'].filter(Boolean).join(' ')}
+          warn={[c.after && `${c.after}.`, c.covered && 'A later run of it passed.'].filter(Boolean).join(' ')}
         >
           {c.words}
         </Proof>
