@@ -1,6 +1,6 @@
 // While the small window shows, the whole one is still there behind it, and a page can be behind another one, and the side can be hidden. React runs the effects of both for real, on a page that is
 // only what these need of one.
-import { act, createElement, useEffect, useState, type ReactNode } from 'react';
+import { act, createElement, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { AppState, Chat } from '../../shared/protocol';
@@ -14,10 +14,12 @@ import { focusBack } from '../focus';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
 import { useColumns } from '../projects/useColumns';
+import { useDays } from '../projects/useDays';
 import { ChatSide } from '../side/ChatSide';
 import type { SideProps } from '../side/parts';
 import { keyOf, type Thing } from '../side/thing';
 import { useSide } from '../side/useSide';
+import { loadedAhead } from '../state/ahead';
 import { useLookedAt } from '../state/look-back';
 import { InFront, isLate, useInFront, useLooks } from '../state/looks';
 import { useAllMerges, useMerges } from '../state/merges';
@@ -254,6 +256,26 @@ it('on All projects each keeps its place while he looks, and gets it anew after 
   expect(whole.slice(0, 3)).toEqual(['harbor', 'atlas', 'little-shop']);
 });
 
+it('the strip of a project comes when its own answer is there, and stands at once when he comes back', async () => {
+  const [first] = makeDemo(Date.now()).events;
+  const model = new Model((first as { state: AppState }).state, {}, new Set(), Date.now());
+  const answers = new Map<string, () => void>();
+  const conn = { send: ({ projectId }: { projectId: string }) => new Promise((ok) => answers.set(projectId, () => ok({ projectId, from: '', to: '', chats: [] }))) } as never;
+  let seen: string[] = [];
+  const Page = () => ((seen = [...useDays(conn, model, ['slow', 'quick', 'last'], []).keys()]), null);
+  const show = async (key: string) => {
+    await act(async () => root.render(createElement(InFront, { value: 'all', key }, createElement(Page))));
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 5))));
+  };
+  await show('first');
+  await act(async () => answers.get('quick')!());
+  expect(seen).toEqual(['quick']);
+  await act(async () => answers.get('last')!());
+  expect(seen).toEqual(['quick', 'last']); // the slow one holds nobody back
+  await show('again');
+  expect(seen).toEqual(['quick', 'last']);
+});
+
 // The side as the App has it, with one field in it. key: another window, as after a restart.
 const LEAD: Thing = { kind: 'chat', id: 'lead' };
 const TASK: Thing = { kind: 'task', id: 'task' };
@@ -443,4 +465,30 @@ it('a check that failed again after all had passed is news on Home, also when th
   await show(null, false);
   await show('b', true);
   expect(away).toEqual([]);
+});
+
+it('a page whose file was loaded ahead is there with the first drawing, and one that he came to before that stays the same when its file is there', async () => {
+  const seen: string[] = [];
+  const Said = ({ text }: { text: string }) => (seen.push(text), null);
+  const Home = ({ text }: { text: string }) => (useEffect(() => void seen.push('began'), []), createElement(Said, { text }));
+  let tries = 0;
+  const load = async () => {
+    if (!tries++) throw new Error('no file yet');
+    return Home;
+  };
+  const Page = loadedAhead(load);
+  const show = (page: ReactNode) => act(async () => root.render(createElement(Suspense, { fallback: createElement(Said, { text: 'nothing' }) }, page)));
+  // The first try fails, and nobody hears of it: it is loaded again when it is needed.
+  await act(async () => Page.ahead());
+  await show(null);
+  await act(async () => Page.ahead());
+  await show(createElement(Page, { text: 'the page' }));
+  expect(seen).toEqual(['the page', 'began']);
+
+  await show(null);
+  seen.length = 0;
+  const Late = loadedAhead(async () => Home);
+  await show(createElement(Late, { text: 'one' }));
+  await show(createElement(Late, { text: 'two' }));
+  expect(seen).toEqual(['nothing', 'one', 'began', 'two']);
 });

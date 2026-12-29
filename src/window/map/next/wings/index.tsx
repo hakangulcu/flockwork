@@ -35,6 +35,7 @@ import type { Verdict } from '../../../../shared/verdict';
 import { PIECE, afarReader, isAfar } from './pieces';
 import { toggle } from './questions';
 import { recountRows } from './rows';
+import { JOB, REST, brokenJobs, isTrack, silentIn, trackAt, trackWith } from './tracks';
 import { font, forget } from './text';
 import { asLeft, brokenOnes, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
 import { ToSwitches } from '../../../switches/ways';
@@ -117,6 +118,8 @@ function idOf(t: Thing | null): string | null {
   if (t.kind === 'told') return t.chatId; // it stands on the card of that chat
   if (t.kind === 'heard') return null;
   if (t.kind === 'agent') return t.agentId;
+  if (t.kind === 'job') return JOB + t.key;
+  if (t.kind === 'jobs') return REST + t.chatId;
   if (t.kind === 'talk') return t.a < t.b ? `${t.a}|${t.b}` : `${t.b}|${t.a}`;
   if (t.kind === 'pair') return BUNCH + PAIR + t.id;
   return t.kind === 'team' ? `done:${t.chatId}` : t.kind;
@@ -130,6 +133,8 @@ function thingOf(m: Model, id: string): Thing | null {
   if (t) return { kind: 'talk', a: t.a.id, b: t.b.id };
   const far = m.far.find((f) => farKey(f) === id);
   if (far) return { kind: 'talk', a: far.here.id, b: far.id };
+  if (id.startsWith(JOB)) return { kind: 'job', key: id.slice(JOB.length) };
+  if (id.startsWith(REST)) return { kind: 'jobs', chatId: id.slice(REST.length) };
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id.startsWith('you|')) return { kind: 'chat', id: id.slice(4) }; // the line of his order
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
@@ -271,7 +276,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (comes) awaited.current = null;
     // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
     const at = new Map<string, [number, number, number, number]>();
-    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id) || id.startsWith(PIECE)) at.set(id, [x, y, w, h]); // a piece at its words, which come last
+    for (const [id, x, y, w, h] of [...m.hits, ...m.gone]) if (!at.has(id) || id.startsWith(PIECE) || (isAfar(m) && isTrack(id))) at.set(id, [x, y, w, h]); // a piece, and a job, at its words, which come last
     const next = (isAfar(m) ? afarReader(m) : readerOf(m)).flatMap(({ id, name }): Reached[] => {
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
@@ -498,7 +503,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const stands = (opened?.kind === 'task' && !sel && app.tasks.find((t) => t.id === opened.id)?.suggestedBy) || null;
   useLayoutEffect(() => {
     const m = model.current!;
-    const at = sel && (m.within.get(sel) ?? sel); // of one short question: the card of all of them
+    const at = sel && (m.within.get(sel) ?? (m.byId.has(sel) ? sel : (trackWith(m, sel)?.id ?? sel))); // of one short question: the card of all of them; of an agent that does a job: that job
     [m.sel, m.stands] = [at, stands];
     // Who was pressed unfolds; the one before folds up.
     const o1 = at ? m.byId.get(at) : undefined;
@@ -700,7 +705,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
       if (isSecond(e) || document.elementFromPoint(e.clientX, e.clientY)?.closest('.wings-band')) return;
-      const o = m.byId.get(pick(e) ?? '');
+      const o = m.byId.get(pick(e) ?? '') ?? trackAt(m, pick(e));
       if (o) goTo(m, o.x, o.y);
       wake();
     });
@@ -744,7 +749,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         drawAgain();
       },
       show: (id: Id) => act((m) => {
-        const o = m.byId.get(id);
+        const o = m.byId.get(id) ?? trackAt(m, id);
         if (o) show(m, id, covered.current);
       }),
     };
@@ -795,7 +800,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             )}
             {offers && more}
             {say.failed > 0 && (
-              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...brokenOnes(m)], 'failed')}>
+              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...brokenOnes(m), ...brokenJobs(m)], 'failed')}>
                 {say.failed} failed
               </button>
             )}
@@ -806,7 +811,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               </button>
             )}
             {say.silent && (
-              <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
+              <button className="c-link" onClick={many([...silentOnes(m), ...m.jobs.flatMap((t) => silentIn(m, t).map(() => t))], 'silent')}>
                 {say.silent}
               </button>
             )}

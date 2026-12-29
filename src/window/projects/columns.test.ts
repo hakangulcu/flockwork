@@ -69,6 +69,17 @@ describe('how a project goes', () => {
     expect([d.head, d.now.length, d.yesterday.length, d.before.map((r) => r.name)]).toEqual(['yesterday', 1, 0, ['Chat 1', 'Left']]);
   });
 
+  it('counts a chat that a command of another one started, and to which he never wrote, to the piece of its starter, or shuts it away with its like', () => {
+    const run = (min: number, x: Partial<Chat> = {}): Partial<Chat> => ({ found: 'terminal', closedAt: ago(min - 1), parentId: 'harbor-x0', words: said(min, 'Ready.', { orderBy: 'user', userAt: ago(min + 20), asked: { text: 'Say ready.', at: ago(min + 20) } }), ...x });
+    only('harbor', { words: said(30) }, run(9), run(8, { found: 'command', parentId: 'harbor-x1' }), run(7, { parentId: 'gone' }), run(6, { parentId: 'gone', words: said(6, 'Two of three.', { hisAt: ago(26) }) }));
+    const of = (id: string) => state.chats.find((c) => c.id === id)!;
+    state = { ...state, chats: state.chats.filter((c) => c.id !== 'harbor-x1'), removedChats: [{ ...of('harbor-x1'), leftAt: ago(2) }, { ...of('harbor-x3'), id: 'left', leftAt: ago(1) }] };
+    const c = col('harbor');
+    expect(c.rests.map((r) => [r.key, r.chats])).toEqual([['harbor-x4', ['harbor-x4']], ['harbor-x0', ['harbor-x0', 'harbor-x2', 'harbor-x1']]]); // to the first one he wrote himself
+    expect([c.started.map((r) => r.key).sort(), goes(c), c.order]).toEqual([['harbor-x3', 'left'], '2 finished today', null]);
+    expect(workersOf(c).map((w) => [w.name, w.chats.length])).toEqual([['Chat 4', 1], ['Chat 0', 3], ['2 chats that other chats started', 2]]);
+  });
+
   it('says what he may not have heard of a task, and of a branch that a chat pushed without one', () => {
     tasks({ id: 'a', name: 'Limits', coderChatId: 'harbor-x0' });
     only('harbor', { taskId: 'a', isCoder: true, words: said(9) }, { words: said(20) });

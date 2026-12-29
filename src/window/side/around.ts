@@ -2,6 +2,7 @@
 import { isPresent, nameOf } from '../../shared/says';
 import type { Chat, ChatAgent, Id, IsoTime, Watched } from '../../shared/protocol';
 import { buildsOf, pairOf, pairThing, whoBuilds } from '../both/words';
+import { besideJobs, jobsIn } from '../calm/jobs';
 import { clockOf, lasted } from '../calm/parts';
 import { foundPlace, type Model } from '../model';
 import type { Thing } from './thing';
@@ -45,10 +46,14 @@ function originOf(model: Model, c: Chat): Word[] {
 export function aroundOf(model: Model, c: Chat): Word[] {
   const kids = model.chats.filter((k) => k.id !== c.id && (k.parentId === c.id || (!k.parentId && k.startedBy?.chatId === c.id)));
   const agents = c.agents ?? [];
+  const { stand = [], more = [] } = jobsIn(model).get(c.id) ?? {};
+  const jobs = [...stand, ...more];
+  const beside = besideJobs(model, c); // as on the pages: those of a job stand with it. What failed or is silent is never left out
   // Its name stays true when they go on: how it stands with them says the line below it.
   const team = (key: string, of: ChatAgent[], text: string): Word[] => (of.length ? [{ key, text, to: { kind: 'team', chatId: c.id, name: many(of.length, 'agent'), agentIds: of.map((a) => a.id) } }] : []);
-  const [work, done, stopped, failed] = (['working', 'done', 'stopped', 'failed'] as const).map((s) => agents.filter((a) => a.state === s)) as [ChatAgent[], ChatAgent[], ChatAgent[], ChatAgent[]];
-  const silent = work.filter((a) => isSilent(a, model.now, agents));
+  const [work, done, stopped] = (['working', 'done', 'stopped'] as const).map((s) => beside.filter((a) => a.state === s)) as [ChatAgent[], ChatAgent[], ChatAgent[]];
+  const failed = agents.filter((a) => a.state === 'failed');
+  const silent = agents.filter((a) => isSilent(a, model.now, agents));
   const near = new Set([c.id, ...kids.map((k) => k.id), c.parentId, c.startedBy?.chatId]);
   const talks = lettersWith(model, c.id);
   const pair = pairOf(model, model.task(c.taskId))?.find((t) => whoBuilds(t) === c.id);
@@ -56,6 +61,7 @@ export function aroundOf(model: Model, c: Chat): Word[] {
     ...originOf(model, c),
     ...(pair ? [{ key: 'builds', text: buildsOf(pair.pair), to: { kind: 'task' as const, id: pair.id } }, { key: 'pair', text: 'Side by side', to: pairThing(pair) }] : []),
     ...some(kids.map((k): Word => ({ key: k.id, text: nameOf(k), to: { kind: 'chat', id: k.id } })), 'Leads '),
+    ...(jobs.length ? [{ key: 'jobs', text: jobs.length === 1 ? '1 job' : `All ${jobs.length} jobs`, to: { kind: 'jobs' as const, chatId: c.id } }] : []),
     ...team('work', work, `${many(work.length, 'agent')} at work`),
     ...(silent.length ? [{ key: 'silent', text: `${silent.length} silent`, to: { kind: 'silent' as const, chatId: c.id } }] : []),
     ...(failed.length ? [{ key: 'failed', text: `${failed.length} failed`, ...(failed.some((a) => isPresent(c, a)) ? { is: 'failed' as const } : {}), to: { kind: 'failed' as const, chatId: c.id } }] : []),

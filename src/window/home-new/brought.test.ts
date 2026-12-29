@@ -13,13 +13,14 @@ import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { demoTrail } from '../demo/trail';
 import type { SideProps } from '../side/parts';
 import { TaskSide } from '../calm/task/TaskSide';
-import { Model, clock, troubleOf } from '../model';
+import { taskWords } from '../listWords';
+import { Model, clock, readNow, troubleOf } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
 import { homeNow, inOneLine, piecesOf, type Piece, type Waiting } from './brought';
 import { HomeNew } from './HomeNew';
 import { forgets, openedAs, putAway, type Away } from './noticed';
-import { looksOnHome } from './looks';
+import { looksOnHome, pageOf } from './looks';
 import { placesOf, type EndedRow, type Places } from './places';
 import { listOf } from '../calm/list/pieces';
 import { toldOn, type OnCard } from '../map/next/hands';
@@ -27,6 +28,7 @@ import { layout, sized } from '../map/next/wings/layout';
 import { newModel, valuesOf } from '../map/next/wings/model';
 import { piecesOf as rowsOfMap } from '../map/next/wings/pieces';
 import { stateOf, sync, topOf } from '../map/next/wings/world';
+import { looksIn } from '../side/thing';
 import { newLooks } from '../told';
 import { mergeAsks, verdictsOf } from '../home';
 import { countOf, questionWords, seenFailures } from '../counts';
@@ -55,7 +57,7 @@ const places = (s: ClientState, x: { been?: number; model?: Model; opened?: stri
   const model = x.model ?? modelOf(s);
   const list = piecesOf(model, new Map(), new Set(x.opened ?? []));
   const visit = { came: NOW, been: x.been ?? NOW };
-  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), null), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
+  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), []), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
 };
 const keysOf = (list: { p?: Piece | null; key: string }[]) => list.map((x) => x.p?.key ?? x.key);
 const asked = (list: EndedRow[]) => list.map((x) => x.x.text);
@@ -168,6 +170,9 @@ describe('what came out', () => {
     expect(with_({}, {}, runs)).toEqual(['3 questions to Gemini: 1 at work, 2 answered']);
     expect(with_({}, {})).toEqual(['2 questions to Gemini, all answered']);
     expect(with_({})).toEqual([]);
+    // One that a command opened in a terminal is no chat of his either, until he writes to it.
+    const run = (words: Partial<ChatWords>) => piece(pieces(reduce(s, { type: 'chat', chat: question(7, { found: 'terminal', parentId: 'gone', words: { seq: 2, orderAt: ago(9), orderBy: 'user', answeredAt: ago(5), ...words } }) })), 'q7');
+    expect([run({}), run({ hisAt: ago(9) })?.key]).toEqual([undefined, 'q7']);
     expect(questionWords([question(0, {}), question(1, runs), question(2, { state: 'crashed' })], () => 'gemini')).toMatchObject([{ says: '3 questions to Gemini: 1 at work, 1 answered', failed: '1 failed' }]);
   });
 
@@ -211,6 +216,14 @@ describe('what came out', () => {
     const read = change(rests, 'h-rules', { state: 'idle', unread: false, lookedAt: ago(0) });
     expect([result(rests), result(read, places(rests).results)].map((r) => [r?.isNew, r?.p?.far.agents?.says])).toEqual([[true, '3 agents failed'], [false, '3 agents failed']]);
     expect(wordsOf(rowOf(drawn(change(wrote, 'h-lead', { screenWaits: 'Do you trust this folder?' }), ago(0)), 'lane:h-lead'))).toContain('3 agents failed');
+    // Its tab goes by the same, also after a restart: all that ended before it are of an earlier order then.
+    const restarted = (x: ClientState) => change(x, 'h-rules', { agentsFrom: ago(3) });
+    const tab = (x: ClientState) => taskWords(modelOf(x), [modelOf(x).chat('h-rules')!]);
+    const both = (x: ClientState) => [tab(x).sign, tab(x).short, piece(pieces(x), 'h-rules').far.agents?.says];
+    const [red, calm] = [['problem', 'Finished, 3 agents failed', '3 agents failed'], ['done', 'Finished', undefined]];
+    expect([rests, restarted(rests), read, restarted(read)].map(both)).toEqual([red, red, calm, calm]);
+    // The engine keeps that he looked, also when nothing else there is unread.
+    expect([rests, read].map((x) => readNow([{ ...x.app!.chats.find((c) => c.id === 'h-rules')!, state: 'idle', unread: false }], 'h-rules', true))).toEqual([['h-rules'], []]);
   });
 });
 
@@ -715,7 +728,7 @@ describe('what nobody told him about a pushed branch', () => {
   const { s } = day('told');
   const looks = s.app!.branchLooks!.slice(0, 2);
   const withLooks = (list: BranchLook[]) => modelOf(reduce(s, { type: 'branch_looks', list }));
-  const rows = (list = looks, opened: string[] = [], open: string | null = null) => looksOnHome(withLooks(list), new Set(opened), open);
+  const rows = (list = looks, opened: string[] = [], open: string | null = null) => looksOnHome(withLooks(list), new Set(opened), open ? [open] : []);
   const [autumn, greet] = looks as [BranchLook, BranchLook];
 
   it('has a row until he opened its page, and as long as that page is open', () => {
@@ -767,7 +780,7 @@ describe('what nobody told him about a pushed branch', () => {
       'read by him': chats(() => ({ lookedAt: ago(0) })),
     };
     for (const [name, x] of Object.entries(states)) {
-      const open = newLooks(modelOf(x), new Set(), null).map((l) => l.id).sort();
+      const open = newLooks(modelOf(x), new Set()).map((l) => l.id).sort();
       const at = places(x);
       const shown = [...Object.values(at.lanes), ...at.fresh, ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
       expect([name, shown]).toEqual([name, open]);
@@ -782,11 +795,26 @@ describe('what nobody told him about a pushed branch', () => {
     expect(drawn(nobody, ago(60)).match(/You may not have heard:/g)).toHaveLength(3);
   });
 
+  it('has at most two lines in a row, the newest first, and one that opens the page with all of them', () => {
+    const six = Array.from({ length: 6 }, (_, i): BranchLook => ({ ...greet, id: `l${i}`, branch: `b${i}`, remote: `origin/b${i}`, at: ago(10 + i), findings: Array.from({ length: i === 0 || i === 5 ? 2 : 1 }, (_, j) => ({ ...greet.findings[0]!, id: `f${i}${j}`, text: `Open ${i}${j}.` }) as BranchLook['findings'][number]) }));
+    for (const chat of [{ state: 'working', step: { text: 'Reading', since: ago(1) } }, { state: 'crashed' }, {}] as Partial<Chat>[]) {
+      const row = (list: BranchLook[]) => wordsOf(rowOf(drawn(reduce(change(s, 'o-greet', chat), { type: 'branch_looks', list }), ago(600)), chat.state === 'crashed' ? 'lane:o-greet' : chat.state ? 'piece:o-greet' : 'row:')).join(' ').match(/“Open \d\d|· \d more|\d+ more things? you may/g);
+      expect(row([...six].reverse())).toEqual(['“Open 00', '· 1 more', '“Open 10', '5 more things you may']);
+      expect(row(six.slice(0, 2))).toEqual(['“Open 00', '· 1 more', '“Open 10']);
+      expect(row(six.slice(0, 3))?.at(-1)).toBe('1 more thing you may');
+    }
+    const model = withLooks(six);
+    const page = pageOf(looksOnHome(model, new Set(), []));
+    expect(page).toEqual({ kind: 'told', chatId: 'o-greet', look: 'l0', with: ['l1', 'l2', 'l3', 'l4', 'l5'] });
+    // All stand there as long as it is open, also when he comes back to Home.
+    expect(looksOnHome(model, new Set(six.map((l) => l.id)), looksIn(page))).toHaveLength(6);
+  });
+
   it('leaves the card of a chat to a question, an end with a question and what stands still', () => {
     const on = (state: ClientState, id = 'o-autumn') => {
       const model = modelOf(state);
       const x = { acts: { model }, ready: new Map(), offered: new Map() } as unknown as OnCard;
-      return toldOn(x, newLooks(model, new Set(), null), id)?.text ?? null;
+      return toldOn(x, newLooks(model, new Set()), id)?.text ?? null;
     };
     expect(on(s)).toBe('Only the first 20 of the 214 prices were compared with the new list.');
     expect(on(change(s, 'o-autumn', { state: 'working', step: { text: WAITS_FOR_USER, since: ago(3) } }))).toBeNull();
@@ -833,6 +861,7 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     ['a failed check that nothing settled', 'Not ready: 1 check failed', 'failed', two, rests(), lint, git_({}), unheard],
     ['conflicts', 'Not ready: conflicts with main', 'failed', '', rests(), passed, git_({ step: 'conflict', conflicts: ['a.ts'] }), undefined],
     ['work that is not committed', 'Not ready: 2 files are not committed', 'open', '', rests(), passed, git_({ step: 'blocked', blocker: { is: 'uncommitted', files: 2, text: 'Not committed', items: [], more: 0, fix: 'Commit them.', ask: 'commit' } as unknown as MergeState['blocker'] }), undefined],
+    ['a failed check, and work that is not committed', 'Not ready: 1 check failed, 2 files are not committed', 'failed', '', rests(), lint, git_({ step: 'blocked', blocker: { is: 'uncommitted', files: 2, text: 'Not committed', items: [], more: 0, fix: 'Commit them.', ask: 'commit' } as unknown as MergeState['blocker'] }), undefined],
     ['used up', 'Used up until 4:00 PM', 'open', '', rests(limit), passed, git_({}), undefined],
   ])('%s', (_, words, sign, beside, s, transcripts, m, heard) => {
     const { summary } = demoTrail({ ...s, transcripts }, { taskId: task.id }, {}) as Trail;
@@ -859,8 +888,21 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     // The list has the sign, and the words in its tip.
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect([inList!.is, inList!.title().toLowerCase()]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+    // The tab of a project is red only for what is red there, and says the same.
+    const tab = taskWords(model, model.chats.filter((x) => x.taskId === task.id), 0, verdictsOf(model, merges));
+    expect([tab.sign === 'problem', tab.sign === 'problem' ? tab.short.toLowerCase() : '']).toEqual([sign === 'failed', sign === 'failed' ? `finished, ${words.toLowerCase()}` : '']);
     const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
     expect([{ over: 'done', still: 'open', failed: 'failed' }[far.sign as 'over'], [far.state, ...far.goes.map((b) => b.s)].join(', ').toLowerCase().replace('dec 17, ', '')]).toEqual([sign, expect.stringContaining(words.toLowerCase())]);
+  });
+
+  it('the red cross of a failed check stands on the row that names it, not on that of another chat of the task that finished well', () => {
+    const his = (min: number, text: string): [Partial<Chat>, Partial<ChatWords>] => [{ state: 'finished_unread', unread: true, lookedAt: undefined, failedCommand: undefined }, { userAt: ago(min + 5), orderAt: ago(min + 5), orderBy: 'user', said: { text, at: ago(min) }, answeredAt: ago(min) }];
+    const s = change(change(rests(), 'h-reader', ...his(2, 'The names are all there.')), 'h-code', ...his(1, 'The vouchers work.'));
+    const now = { ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: { failed: 1, kinds: [] } } : t)) } };
+    git.says = new Map(mergeAsks(modelOf(now)).map((a) => [a.key, git_({})]));
+    const rows = drawn(now, since).split(/(?=<li class="cw-row"|<h[12])/).filter((x) => /vouchers work|names are all there/.test(x));
+    git.says = new Map();
+    expect(rows.map((x) => [/class="cw-sign" data-is="(\w+)"/.exec(x)![1], x.includes('1 check failed')])).toEqual([['failed', true], ['done', false]]);
   });
 
   // sign: of its row on Home, in All projects, in the list and on the map. words: behind it, or that no page has them.
@@ -931,6 +973,10 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect(home).toContain('Ready to merge, 1 agent failed');
     expect([wordsOf(home).join(' '), [far.state, ...[...far.goes, ...far.who].map((b) => b.s)].join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1, 1]);
+    // A restart makes no verdict better, nor does another chat that writes to it, or his look: only his next order does.
+    const words = (x: Partial<Chat>, more: Partial<ChatWords> = {}) => verdictsOf(modelOf(change(now, 'h-code', x, more)), merges).get('t-voucher')!.words;
+    expect([words({ agentsFrom: ago(6) }), words({ agentsFrom: ago(3), lookedAt: ago(1) }, { orderAt: ago(3), orderBy: 'chat' }), words({}, { userAt: ago(1) })]).toEqual(Array(3).fill('Ready to merge, 1 agent failed'));
+    expect(words({}, { userAt: ago(3), orderAt: ago(3), orderBy: 'user' })).not.toContain('failed');
     // Without a verdict that names them the row says it itself.
     expect([times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' ')), times(rowsOfMap(mapOf(now, model)).find((p) => p.id === 'piece:t-voucher')!.who.map((b) => b.s).join(' '))]).toEqual([1, 1]);
   });

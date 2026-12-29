@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { Chat, ChatAgent, TranscriptEvent } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { startedBy, workingAgents } from '../agents';
+import type { Model } from '../model';
 import { AgentMenu } from '../calm/find/ThingMenus';
 import { resultLine } from '../../shared/result';
 import { Row, Sign, Time, lasted } from '../calm/parts';
@@ -62,11 +63,40 @@ export const goTo = (c: Chat) => `${c.found || c.openElsewhere || c.closedAt ? '
 const plain = (text: string) => text.replace(/[*`#\s.]+/g, ' ').trim();
 const same = (answer: string, line?: string) => !!line && plain(answer) === plain(line);
 
-function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: ChatAgent; by: string }) {
-  const { model, run } = s;
+// What it was asked, what it did, and its answer.
+export function useDid(model: Model, c: Chat, a: ChatAgent) {
   const { events, before, fill } = useAgentLines(model, c, a.callId);
   const working = workingAgents(c).map((x) => x.callId).join('\n');
   const { job, rows, answer } = useMemo(() => agentRows(events ?? [], a, new Set(working.split('\n'))), [events, a.callId, a.state, working]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { events, before, fill, job, rows, answer };
+}
+
+// What came out: its first sentence, then all of it.
+export const Came = ({ a, answer, says }: { a: ChatAgent; answer: string; says: string }) => (
+  <section className="s-came" aria-label="What came out">
+    <p className="s-big">{says}</p>
+    {answer && !same(answer, says) && (
+      <Long id={`${a.id}/came`} height={360}>
+        <Markdown text={answer} />
+      </Long>
+    )}
+  </section>
+);
+
+export const Asked = ({ a, job, by, now }: { a: ChatAgent; job: string; by: string; now: number }) => (
+  <section className="s-asked" aria-label="What it was asked">
+    <Long id={`${a.id}/job`} height={106}>
+      <Markdown text={job} />
+    </Long>
+    <Time at={a.startedAt}>
+      {by}, {whenAt(a.startedAt, now)}
+    </Time>
+  </section>
+);
+
+function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: ChatAgent; by: string }) {
+  const { model, run } = s;
+  const { events, before, fill, job, rows, answer } = useDid(model, c, a);
   const did = useMemo(() => talkRows(rows).reverse(), [rows]);
   const [shown, setShown] = useState(FIRST);
   const at = useMemo(() => timesOf(events ?? []), [events]);
@@ -77,16 +107,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
   const list = did.filter((r) => !works || r !== said);
   return (
     <Body thing={thing}>
-      {!works && (answer || a.result) && (
-        <section className="s-came" aria-label="What came out">
-          <p className="s-big">{a.result || resultLine(answer)}</p>
-          {answer && !same(answer, a.result) && (
-            <Long id={`${a.id}/came`} height={360}>
-              <Markdown text={answer} />
-            </Long>
-          )}
-        </section>
-      )}
+      {!works && (answer || a.result) && <Came a={a} answer={answer} says={a.result || resultLine(answer)} />}
       {works && (
         <section className="s-now" aria-label="Now">
           <p>{isSilent(a, model.now, c.agents) ? `Silent for ${lasted(model.now - Date.parse(lastSign(a, c.agents)))}${a.step ? `. Last: ${a.step}` : ''}` : (a.step ?? 'It works')}</p>
@@ -99,14 +120,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
         </section>
       )}
       {!works && !answer && !a.result && events && <p className="s-none">{late ? 'Only its last steps were read.' : a.state === 'done' ? 'It finished without a written result.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
-      {job && (
-        <section className="s-asked" aria-label="What it was asked">
-          <Long id={`${a.id}/job`} height={106}>
-            <Markdown text={job} />
-          </Long>
-          <Time at={a.startedAt}>{by}, {whenAt(a.startedAt, model.now)}</Time>
-        </section>
-      )}
+      {job && <Asked a={a} job={job} by={by} now={model.now} />}
       <section>
         {(list.length > 0 || !events) && <h3>{late ? `What it did last, from ${whenAt(began!, model.now)} on` : 'What it did'}</h3>}
         {!events && <p className="s-none">Reading what it did…</p>}

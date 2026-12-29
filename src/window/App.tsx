@@ -41,7 +41,8 @@ import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
 import { countOf } from './counts';
-import { readyTasks, readyWords } from './home';
+import { readyTasks, readyWords, verdictsOf } from './home';
+import { loadedAhead } from './state/ahead';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { useAllMerges } from './state/merges';
@@ -105,8 +106,8 @@ interface Toast {
   resume?: () => void;
 }
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
-const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew })));
-const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
+const NextHome = loadedAhead(() => import('./home-new/HomeNew').then((m) => m.HomeNew));
+const NextProjects = loadedAhead(() => import('./projects/ProjectsPage').then((m) => m.ProjectsPage));
 const NextSwitches = lazy(() => import('./switches/SwitchesPage').then((m) => ({ default: m.SwitchesPage })));
 const NextMap = lazy(() => import('./map/next/hands').then((m) => ({ default: m.MapNext })));
 const LATELY = 12 * 3600_000;
@@ -375,6 +376,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
+  // He is back at the window: what GitHub says of the jobs of agents may be old. The engine asks at most once a minute.
+  const hasJobs = !!app?.projects.some((p) => p.jobs?.length);
+  useEffect(() => {
+    if (!hasJobs) return;
+    const look = () => void conn.send({ type: 'look_at_jobs' }).catch(() => {});
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [conn, hasJobs]);
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
   const model = useMemo(
     () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen, client.past) : null),
@@ -383,6 +392,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     [app, client.transcripts, client.past, client.answered, hidden, tick, offline, seen],
   );
   latest.current = model;
+  const isIn = !!model;
+  useEffect(() => {
+    if (NEXT && isIn) [NextHome, NextProjects].forEach((page) => page.ahead()); // he goes there next, and must not see an empty page
+  }, [isIn]);
   useForgets(model);
   const stateNow = useRef(client.app); // as the engine said it last, with what is on its way out
   stateNow.current = client.app;
@@ -1618,6 +1631,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, readyWords(t)]) : []);
+  const verdicts = verdictsOf(model, merges);
   const hasFolded = !NEXT && viewTasks.some((t) => folded.has(t.id));
   const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
   // Home and All projects, before there is anything to show on them.
@@ -1789,7 +1803,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     <LoadLines value={lines}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
-        projects={tabsOf(model, projects)}
+        projects={tabsOf(model, projects, verdicts)}
         onGo={go}
         onOrder={orderTabs}
         onNew={openNewChat}
@@ -2163,7 +2177,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {stoppingCover}
       {NEXT && (paletteOpen || search !== null) && (
         <Find
-          {...{ model, projects, hasFolded, hasUnfolded, conn }}
+          {...{ model, projects, verdicts, hasFolded, hasUnfolded, conn }}
           first={search}
           view={shown}
           shut={!logShows}

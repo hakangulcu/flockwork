@@ -1,20 +1,23 @@
 // The new Home: at the left who needs him and what is at work, in the middle what is new, at the right what is from before. A press
 // opens a thing at the right (App shows it) and moves nothing here. brought.ts works out what there is, places.ts where each of
 // it stands and how the lists keep still; here it is placed and drawn.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import { SILENT } from '../../shared/says';
 import { cutTo } from '../../shared/text';
 import { USED_UP } from '../accountWords';
 import { BothDoing } from '../both/acts';
+import { JobRows, JobsFold } from '../calm/jobRows';
+import { opensJob } from '../calm/jobs';
 import { widthsOf } from '../calm/widths';
 import type { HomeAct } from '../components/Home';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { LET_GO_ON, letGoOn } from '../night';
-import { sameThing, type Thing } from '../side/thing';
+import { looksIn, sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useDraft } from '../state/drafts';
+import { useSession } from '../state/session';
 import { useMerges } from '../state/merges';
 import { MOST_OPENED, OPENED, onLookOpened, openedLooks, openedOnHome } from '../state/opened';
 import { sawFailed } from '../state/seen';
@@ -23,7 +26,7 @@ import { CARD_LINES, LoadLines } from '../state/transcript';
 import { MostReady } from '../switches/ways';
 import { homeNow, piecesOf, restarts, type Answer, type HomeNow } from './brought';
 import { LaneRow } from './Lane';
-import { looksOnHome } from './looks';
+import { looksOnHome, pageOf } from './looks';
 import { NOTICED, besideRows, openedAs, type Noticed } from './noticed';
 import { holds, lanesOf, nextSpot, placesOf, rowsOf, saysOfChecks, type Lanes, type Places, type ResultRow } from './places';
 import { awayFromHome, useAway, useVisit, type Visit } from './visit';
@@ -92,6 +95,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const [allNew, setAllNew] = useState(false);
   const [allNoticed, setAllNoticed] = useState(false);
 
+  const [jobsOpen, setJobsOpen] = useSession<Record<string, boolean>>('jobs:lanes', {}); // the lanes whose jobs he opened below them
+
   const scroller = useRef<HTMLElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1440);
@@ -121,9 +126,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const laned = lanes.all.map((l) => l.p.key).join(' ');
 
   const openedOnes = useSyncExternalStore(onLookOpened, openedLooks, openedLooks);
-  const openLook = opened?.kind === 'told' ? opened.look : null;
-  const heard = useMemo(() => new Set(openLook ? [...openedOnes, openLook] : openedOnes), [openedOnes, openLook]);
-  const looks = useMemo(() => looksOnHome(model, visit.looks, openLook), [model, visit, openLook]);
+  const openLooks = useMemo(() => looksIn(opened), [opened]);
+  const heard = useMemo(() => new Set([...openedOnes, ...openLooks]), [openedOnes, openLooks]);
+  const looks = useMemo(() => looksOnHome(model, visit.looks, openLooks), [model, visit, openLooks]);
   const places = useMemo(
     () => (was.current.places = share(was.current.places as Places, placesOf(model, { pieces: home.pieces, ended: home.ended, looks, heard, visit, laned: new Set(laned.split(' ').filter(Boolean)), stand: before?.rows ?? [] }))),
     [model, home, looks, heard, visit, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
@@ -167,13 +172,14 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
       leave();
       onOpen(thing);
     },
+    job: (j) => now.open(opensJob(model, j)),
     result: ({ key, out, looks: [first], taskId, project }) => {
-      if (!out) return first ? now.look(first) : now.act({ do: 'task', taskId: taskId!, projectId: project.id });
+      if (!out) return first ? now.looks([first]) : now.act({ do: 'task', taskId: taskId!, projectId: project.id });
       markOpened(key);
       if (out.thing.kind === 'chat' || out.thing.kind === 'pair') for (const chatId of out.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
       now.open(out.thing);
     },
-    look: (l) => now.open({ kind: 'told', chatId: l.chatId, look: l.id }),
+    looks: (all) => now.open(pageOf(all)),
     noticed: (x) => {
       markOpened(openedAs(x));
       now.open(x.thing);
@@ -232,6 +238,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
 
   const chooses = !noAccount && !!model.app.setup && !model.app.setup.completedAt; // he has not said yet what his accounts share
   const lit = (thing: Thing) => sameThing(thing, opened);
+  const job = opened?.kind === 'job' ? opened.key : null;
   const news = places.results.filter((r) => r.isNew).length;
   const shown = allNew ? rows : rows.slice(0, MOST);
   const noticed = allNoticed ? notes : notes.slice(0, NOTICED);
@@ -275,16 +282,23 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               {empty && <First noAccount={noAccount} chooses={chooses} projects={model.ownProjects} does={does} />}
               {lanes.all.length > 0 && (
                 <ul className="hn-lanes" style={{ marginTop: down || undefined }}>
-                  {lanes.all.map(({ key, p, w, over }) => {
+                  {lanes.all.map(({ key, p, w, over }, i) => {
                     const words = answers[key] ?? (over !== null && w.chat && letGoOn(model, w.chat) ? { text: LET_GO_ON.replace(/\.$/, ''), at: over } : null);
                     const row = places.lanes[p.key] ?? null;
-                    return <LaneRow key={key} p={row?.p ?? p} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} does={does} />;
+                    const its = row?.p ?? p;
+                    const first = lanes.all.findIndex((l) => l.p.key === p.key) === i; // two of one piece can ask: its jobs stand there once
+                    return (
+                      <Fragment key={key}>
+                        <LaneRow p={its} w={w} row={row} over={over !== null} said={words} height={heights.get(key)} restarting={restarts(w, answers[key], Date.now())} starting={!!starting?.has(w.offer?.taskId ?? '')} lit={lit(w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.chat })} jobs={first && its.jobs && <JobsFold jobs={its.jobs} open={!!jobsOpen[p.key]} onTurn={(on) => setJobsOpen((was) => ({ ...was, [p.key]: on }))} />} does={does} />
+                        {first && jobsOpen[p.key] && <JobRows of={p.key} jobs={its.jobs} keeps now={does.now} lit={job} onOpen={does.job} />}
+                      </Fragment>
+                    );
                   })}
                 </ul>
               )}
               <List head="Ended with a question" n={places.fresh.length}>
                 {places.fresh.map((r) => (
-                  <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} does={does} />
+                  <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
                 ))}
               </List>
             </section>
@@ -292,7 +306,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               {([['At work', work], [USED_UP, places.limit], [SILENT, places.silent]] as const).map(([head, list]) => (
                 <List key={head} head={head} n={list.length} quiet>
                   {list.map((r) => (
-                    <PieceLine key={r.key} row={r} lit={lit(opensAt(r.p))} does={does} />
+                    <PieceLine key={r.key} row={r} lit={lit(opensAt(r.p))} job={job} does={does} />
                   ))}
                 </List>
               ))}
@@ -304,7 +318,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                 <h1 data-none={!news || undefined}>{news ? `${news} new ${news === 1 ? 'result' : 'results'}` : 'No new results'}</h1>
                 <ul onMouseMove={() => void (onList.current = true)} onMouseLeave={() => ((onList.current = false), look())}>
                   {shown.map((r) => (
-                    <ResultLine key={r.key} row={r} dim={!r.isNew} lit={!!r.out && lit(r.out.thing)} does={does} />
+                    <ResultLine key={r.key} row={r} dim={!r.isNew} lit={!!r.out && lit(r.out.thing)} job={job} does={does} />
                   ))}
                 </ul>
                 {rows.length > shown.length && (
@@ -314,7 +328,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                 )}
                 <List head="Still to merge" n={places.merge.length} beside={<MostReady />}>
                   {places.merge.map((r) => (
-                    <ResultLine key={r.key} row={r} lit={!!r.out && lit(r.out.thing)} does={does} />
+                    <ResultLine key={r.key} row={r} lit={!!r.out && lit(r.out.thing)} job={job} does={does} />
                   ))}
                 </List>
               </section>
@@ -323,7 +337,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                   <h1>From before</h1>
                   <List head="Ended with a question" n={places.ended.length}>
                     {places.ended.map((r) => (
-                      <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} does={does} />
+                      <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} job={job} does={does} />
                     ))}
                   </List>
                   <div onMouseMove={() => void (onNoticed.current = true)} onMouseLeave={() => ((onNoticed.current = false), look())}>
@@ -340,7 +354,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                   </div>
                   <List head="Earlier results" n={places.earlier.length} quiet>
                     {places.earlier.map((r) => (
-                      <ResultLine key={r.key} row={r} before lit={!!r.out && lit(r.out.thing)} does={does} />
+                      <ResultLine key={r.key} row={r} before lit={!!r.out && lit(r.out.thing)} job={job} does={does} />
                     ))}
                   </List>
                   {places.older > 0 && (
@@ -384,7 +398,7 @@ const isSeen = ({ y, h }: Stands, page: HTMLElement): boolean => y + h > page.sc
 // The lanes that ask, first the one that he points at.
 function asking(box: HTMLElement): Stands[] {
   const from = box.getBoundingClientRect().top;
-  return [...box.querySelectorAll<HTMLElement>('.hn-lanes>:not([data-over])')].sort((a, b) => Number(b.matches(':hover')) - Number(a.matches(':hover'))).map((x) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight }));
+  return [...box.querySelectorAll<HTMLElement>('.hn-lanes>[data-item]:not([data-over])')].sort((a, b) => Number(b.matches(':hover')) - Number(a.matches(':hover'))).map((x) => ({ key: x.dataset.item!, y: x.getBoundingClientRect().top - from, h: x.offsetHeight }));
 }
 
 // A lane that asks and is in sight keeps its place in the window, whatever goes on above it: a line below the title that comes or goes.
@@ -443,7 +457,7 @@ function useHeights(box: RefObject<HTMLElement | null>, width: number): Readonly
     all.current = new Map();
   }
   useLayoutEffect(() => {
-    for (const el of box.current?.querySelectorAll<HTMLElement>('.hn-lanes>:not([data-over])') ?? []) {
+    for (const el of box.current?.querySelectorAll<HTMLElement>('.hn-lanes>[data-item]:not([data-over])') ?? []) {
       const key = el.dataset.item!.slice('lane:'.length);
       all.current.set(key, Math.max(all.current.get(key) ?? 0, el.getBoundingClientRect().height));
     }

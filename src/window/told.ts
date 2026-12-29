@@ -28,11 +28,11 @@ export const quietIn = (l: BranchLook): BranchFinding[] => onceOf(l).filter((f) 
 export const knownIn = (l: BranchLook): BranchFinding[] => l.findings.filter((f) => !!f.did);
 
 // New until he opened its page, and as long as that is open: then only the open chat names it. opened: the looks whose page he
-// opened (state/opened.ts). open: the one whose page shows now. Not while the chat that led it may be telling him just now.
-export function newLooks(model: Model, opened: ReadonlySet<Id>, open: Id | null): BranchLook[] {
+// opened (state/opened.ts). open: those whose page shows now. Not while the chat that led it may be telling him just now.
+export function newLooks(model: Model, opened: ReadonlySet<Id>, open: readonly Id[] = []): BranchLook[] {
   if (model.offline) return [];
   return looksOf(model)
-    .filter((l) => (l.id === open || (!opened.has(l.id) && !leadTells(l, model.now))) && loudIn(l).length > 0)
+    .filter((l) => (open.includes(l.id) || (!opened.has(l.id) && !leadTells(l, model.now))) && loudIn(l).length > 0)
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
 }
 

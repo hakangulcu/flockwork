@@ -215,13 +215,17 @@ it('keeps each check that was taken away until he knows it or it is back', () =>
   c.bash('git add . && git commit --no-verify -m "Fix"');
   c.bash('git push --force origin fix');
   expect(c.says()).toEqual([
-    "A test was switched off: it.skip('adds', () => { in cart.test.ts",
-    'A test was switched off: @pytest.mark.skip in test_tax.py',
+    "A test was switched off: cart.test.ts: it.skip('adds', () => {",
+    'A test was switched off: test_tax.py: @pytest.mark.skip',
     '--no-verify was used: git commit --no-verify -m Fix',
     'A push with force: git push --force origin fix',
   ]);
   expect(c.list()[1]!.agent).toEqual({ callId: by, name: 'Fix the cart' });
   c.edit('/repo/src/cart.test.ts', "it.skip('adds', () => {", "it('adds', () => {");
+  const long = `('adds ${'one more line and '.repeat(9)}', () => {`; // its end is cut, never the name of the file
+  c.edit('/repo/src/cart.test.ts', `it${long}`, `it.skip${long}`);
+  expect(c.says().at(-1)).toMatch(/^A test was switched off: cart\.test\.ts: it\.skip\('adds one more line and .*…$/);
+  c.edit('/repo/src/cart.test.ts', `it.skip${long}`, `it${long}`);
   c.watch.knows('c', c.list()[2]!.id);
   c.later(48 * 60 * MIN);
   expect(c.list().map((w) => w.how)).toEqual(['skip', 'unchecked']);

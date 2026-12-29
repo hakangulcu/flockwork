@@ -363,7 +363,7 @@ describe('claude adapter', () => {
     ]);
     chat.answerPermission('req-1', true);
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request' && e.item.requestId === 'req-2');
-    expect(events.at(-1)).toMatchObject({ call: { byAgent: true } });
+    expect(events.at(-1)).toMatchObject({ call: { byAgent: true, agentId: 'a1' } });
     chat.answerPermission('req-2', false);
     await waitFor((e) => e.type === 'turn_end');
 

@@ -1,7 +1,7 @@
 // What nobody told him about a branch that a chat pushed without a task: the rows and words of a task's section "You may not have heard"
 // (calm/task/Unheard.tsx), with the branch in the head and what he was told below. It stands also after the merge, and when the chat is
 // closed. Nothing here sends anything and nothing asks a model: words go into a field, or into the clipboard, and he sends them.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { outsideSaid } from '../../shared/describe';
 import { literal } from '../../shared/literal';
 import type { BranchFinding, BranchLook, Chat, DoneFinding, Id, UnheardFinding } from '../../shared/protocol';
@@ -20,7 +20,7 @@ import { knownIn, looksOf, loudIn, NOT_HEARD, quietIn } from '../told';
 import { when } from '../trail';
 import { placeOf } from './around';
 import { Body, Frame, Named, type SideProps } from './parts';
-import type { Thing } from './thing';
+import { looksIn, type Thing } from './thing';
 import '../calm/task/task.css';
 import './told.css';
 
@@ -51,19 +51,77 @@ export function ToldLine({ s, c }: { s: SideProps; c: Chat }) {
 
 /* ---------- its page ---------- */
 
-export function ToldSide({ s, thing, l }: { s: SideProps; thing: Extract<Thing, { kind: 'told' }>; l: BranchLook }) {
+// Of several branches it shows what was found, one below the other; what he was told of one stands on the page of that one.
+export function ToldSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { kind: 'told' }> }) {
   const { model } = s;
+  const looks = looksIn(thing).flatMap((id) => model.look(id) ?? []);
+  const [l] = looks;
+  if (!l) return null; // isThere (thing.ts) shuts it
   const c = model.named(l.chatId);
-  const name = c ? nameOf(c) : l.chatName;
+  const several = !!thing.with;
+  const one = looks.every((x) => x.chatId === l.chatId); // else each says whose it is
+  return (
+    <Frame
+      s={model.chat(l.chatId) ? s : { ...s, onMap: undefined }} // a closed chat has no place there
+      thing={thing}
+      name={NOT_HEARD}
+      who={
+        one && (
+          <>
+            {c ? <Named model={model} c={c} onGo={s.onGo} /> : <span className="c-who literal">{literal(l.chatName)}</span>}
+            <span>{c ? placeOf(model, c) : [model.project(l.projectId)?.name, 'closed'].filter(Boolean).join(' · ')}</span>
+          </>
+        )
+      }
+      about={several ? <p className="s-words">{looks.length === 1 ? 'In 1 branch' : `In ${looks.length} branches`}</p> : <OfBranch l={l} model={model} named />}
+    >
+      <Body thing={thing}>
+        {looks.map((x) => (
+          <Look key={x.id} s={s} l={x}>
+            {several && (
+              <div className="t-h t-branch">
+                <h3 className="literal">
+                  <button className="s-link" title="Its own page, with what you were told" onClick={() => s.onGo({ kind: 'told', chatId: x.chatId, look: x.id })}>
+                    {literal(one ? `Branch ${x.branch}` : `${nameIn(model, x)}, branch ${x.branch}`)}
+                  </button>
+                </h3>
+                <OfBranch l={x} model={model} />
+              </div>
+            )}
+          </Look>
+        ))}
+      </Body>
+    </Frame>
+  );
+}
+
+const nameIn = (model: Model, l: BranchLook): string => {
+  const c = model.named(l.chatId);
+  return c ? nameOf(c) : l.chatName;
+};
+
+const OfBranch = ({ l, model, named }: { l: BranchLook; model: Model; named?: boolean }) => (
+  <p className="s-words">
+    {named && <span className="literal">Branch {literal(l.branch)}</span>}
+    {l.pull !== null && <span>pull request #{l.pull}</span>}
+    <span>pushed {clock(l.pushedAt, model.now)}</span>
+    {l.merged && <span>merged {clock(l.merged, model.now)}</span>}
+  </p>
+);
+
+// What was found about one branch. children: its head, where it is one of several.
+function Look({ s, l, children }: { s: SideProps; l: BranchLook; children?: ReactNode }) {
+  const { model } = s;
+  const name = nameIn(model, l);
   const [fold, setFold] = useState({ small: false, known: false });
   const box = useRef<HTMLElement>(null);
   useEffect(() => lookOpened(l.id), [l.id]);
   const [loud, quiet, known] = [loudIn(l), quietIn(l), knownIn(l)];
-  const rows = [...loud, ...(fold.small ? quiet : []), ...(fold.known ? known : [])];
   // The row that he pressed in goes: the keys go on with the next one, or with the name of the page.
   const next = (id: Id) => {
-    const after = rows[rows.findIndex((f) => f.id === id) + 1];
-    const to = (after && box.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(after.id)}"]`)) ?? box.current?.closest('.c-side')?.querySelector<HTMLElement>('h2');
+    const page = box.current?.closest('.c-side');
+    const rows = [...(page?.querySelectorAll<HTMLElement>('[data-key]') ?? [])];
+    const to = rows[rows.findIndex((x) => x.dataset.key === id) + 1] ?? page?.querySelector<HTMLElement>('h2');
     if (to) (to.tabIndex = -1), to.focus({ preventScroll: true });
   };
   const row = (f: BranchFinding) => (
@@ -71,7 +129,7 @@ export function ToldSide({ s, thing, l }: { s: SideProps; thing: Extract<Thing, 
       key={f.id}
       {...{ s, f, l, name }}
       onKnow={(on) => {
-        next(f.id);
+        next(`${l.id} ${f.id}`);
         void s.run({ type: 'branch_look_known', look: l.id, finding: f.id, on }).catch(() => {});
       }}
     />
@@ -82,55 +140,34 @@ export function ToldSide({ s, thing, l }: { s: SideProps; thing: Extract<Thing, 
     </button>
   );
   return (
-    <Frame
-      s={model.chat(l.chatId) ? s : { ...s, onMap: undefined }} // a closed chat has no place there
-      thing={thing}
-      name={NOT_HEARD}
-      who={
-        <>
-          {c ? <Named model={model} c={c} onGo={s.onGo} /> : <span className="c-who literal">{literal(name)}</span>}
-          <span>{c ? placeOf(model, c) : [model.project(l.projectId)?.name, 'closed'].filter(Boolean).join(' · ')}</span>
-        </>
-      }
-      about={
-        <p className="s-words">
-          <span className="literal">Branch {literal(l.branch)}</span>
-          {l.pull !== null && <span>pull request #{l.pull}</span>}
-          <span>pushed {clock(l.pushedAt, model.now)}</span>
-          {l.merged && <span>merged {clock(l.merged, model.now)}</span>}
-        </p>
-      }
-    >
-      <Body thing={thing}>
-        <section ref={box} className="t-unheard t-told-page">
-          {loud.map(row)}
-          {quiet.length > 0 && more('small', small(quiet))}
-          {fold.small && quiet.map(row)}
-          {known.length > 0 && more('known', `${known.length} that you know`)}
-          {fold.known && known.map(row)}
-          {l.told.length > 0 && (
-            <div className="t-told-you">
-              <div className="t-h">
-                <h3>What you were told</h3>
-              </div>
-              {l.told.map((x) => (
-                <div key={`${x.place.chatId} ${x.place.seq}`} className="c-row">
-                  <time className="c-time" dateTime={x.at} title={when(x.at)}>
-                    {whenOf(x.at)}
-                  </time>
-                  <Long id={`${l.id}/${x.place.seq}`} height={100}>
-                    <p className="literal">
-                      “<Words text={x.text} />”
-                    </p>
-                  </Long>
-                </div>
-              ))}
+    <section ref={box} className="t-unheard t-told-page">
+      {children}
+      {loud.map(row)}
+      {quiet.length > 0 && more('small', small(quiet))}
+      {fold.small && quiet.map(row)}
+      {known.length > 0 && more('known', `${known.length} that you know`)}
+      {fold.known && known.map(row)}
+      {!children && l.told.length > 0 && (
+        <div className="t-told-you">
+          <div className="t-h">
+            <h3>What you were told</h3>
+          </div>
+          {l.told.map((x) => (
+            <div key={`${x.place.chatId} ${x.place.seq}`} className="c-row">
+              <time className="c-time" dateTime={x.at} title={when(x.at)}>
+                {whenOf(x.at)}
+              </time>
+              <Long id={`${l.id}/${x.place.seq}`} height={100}>
+                <p className="literal">
+                  “<Words text={x.text} />”
+                </p>
+              </Long>
             </div>
-          )}
-          <p className="t-quiet t-when">{underLook(l, literal(name), model)}</p>
-        </section>
-      </Body>
-    </Frame>
+          ))}
+        </div>
+      )}
+      <p className="t-quiet t-when">{underLook(l, literal(name), model)}</p>
+    </section>
   );
 }
 
@@ -163,7 +200,7 @@ function Row({ s, f, l, name, onKnow }: { s: SideProps; f: BranchFinding; l: Bra
       () => setCopied('no'),
     );
   return (
-    <div className="t-claim" data-quiet={!f.loud || undefined} data-key={f.id} tabIndex={-1} role="group" aria-label={kind}>
+    <div className="t-claim" data-quiet={!f.loud || undefined} data-key={`${l.id} ${f.id}`} tabIndex={-1} role="group" aria-label={kind}>
       <div className="c-row">
         <time className="c-time" dateTime={f.at} title={when(f.at)}>
           {whenOf(f.at)}

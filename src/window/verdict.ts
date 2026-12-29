@@ -4,12 +4,12 @@ import { useRef } from 'react';
 import { leadOf } from '../shared/lead';
 import { asksHim } from '../shared/map-data';
 import type { Chat, IsoTime, Task, Unheard } from '../shared/protocol';
-import { nameOf, silentFor } from '../shared/says';
+import { failedSinceOrder, nameOf, silentFor } from '../shared/says';
 import { verdictOf, type Facts, type Verdict } from '../shared/verdict';
 import { limitSays } from './accountWords';
 import { openOf, uncheckedLine } from './calm/task/unheardLines';
 import { isSilent } from './counts';
-import { clock, failedAgents, freeMoveAccount, isWorking, span, type Model } from './model';
+import { clock, freeMoveAccount, isWorking, span, type Model } from './model';
 import { dayOf } from './projects/columns';
 import { taskAsk } from './trust';
 import { haltedAt, waitsSince } from './waitsSince';
@@ -41,7 +41,8 @@ export function verdictIn(model: Model, t: Task, merge: Facts['merge']): Verdict
     untrusted: taskAsk(model, model.project(t.projectId)) ? (model.project(t.projectId)?.name ?? '') : null,
     works: own.some((c) => (isWorking(c) || c.state === 'starting' || c.state === 'waiting_for_chat') && !isSilent(c)),
     held: limit ? { is: 'limit', says: limitSays(model, limit), move: freeMoveAccount(model, limit)?.name ?? null } : silent ? { is: 'silent', says: silentFor(span(now - Date.parse(silent.quietSince!))), move: null } : null,
-    agentsFailed: failedAgents(own),
+    agentsFailed: failedSinceOrder(own).length,
+    unread: !!model.app.readsOpenChats, // one that ended in a terminal while the app was closed is not here yet
     stopped: halted ? { name: nameOf(coder), at: halted } : null,
     unheard: openOf(t.unheard).length,
     unchecked: uncheckedOf(t.unheard, !leadOf(own) && !!looks && (looks.on || !!looks.fixed)),

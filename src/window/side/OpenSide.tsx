@@ -7,6 +7,7 @@ import { pairOf } from '../both/words';
 import { Behind } from '../small/now';
 import { AgentSide } from './AgentSide';
 import { ChatSide } from './ChatSide';
+import { JobSide, JobsSide } from './JobSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
 import { HeardSide } from './HeardSide';
 import { TalkSide } from './TalkSide';
@@ -43,14 +44,16 @@ function Shown({ s, thing, off }: { s: SideProps; thing: Thing; off: boolean }) 
     }
     case 'agent':
       return c && <AgentSide s={s} thing={thing} c={c} />;
+    case 'job':
+      return <JobSide s={s} thing={thing} />;
+    case 'jobs':
+      return c && <JobsSide s={s} thing={thing} c={c} />;
     case 'team':
       return c && <TeamSide s={s} thing={thing} c={c} />;
     case 'talk':
       return <TalkSide s={s} thing={thing} />;
-    case 'told': {
-      const l = s.model.look(thing.look);
-      return l && <ToldSide s={s} thing={thing} l={l} />;
-    }
+    case 'told':
+      return <ToldSide s={s} thing={thing} />;
     case 'heard':
       return <HeardSide s={s} thing={thing} />;
     case 'you':

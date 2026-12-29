@@ -1,4 +1,5 @@
 // Read-only views over the engine state that the window draws from.
+import { clock, resetTime, tellTimesAs } from '../shared/clock';
 import type {
   BranchLook,
   Account,
@@ -25,7 +26,8 @@ import { INTERRUPTED_HERE, INTERRUPTED_THERE, cutByQuit, cutOf, staysCutOff } fr
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { NO_PLACE_OF_AGENT, changesFile, folderIn, goesOn, howItRuns, isShell, isTold, leavesSandbox, readRequest, replacesFile } from '../shared/request';
-import { presentAgents, saidNothing } from '../shared/says';
+import { failedSince, saidNothing } from '../shared/says';
+import type { Verdict } from '../shared/verdict';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -37,6 +39,7 @@ import { asSettings } from './settingsName';
 import { NEXT } from './state/pages';
 import { askedOf, present, type Past } from './state/transcript';
 
+export { clock, resetTime, tellTimesAs };
 const MIN = 60_000;
 
 // The names that the accounts file keeps for an account's colour, and what each shows as (COLOR_WORDS says it).
@@ -115,10 +118,8 @@ export const isRunning = (c: Chat) =>
 const crashOf = (c: Chat) => `${c.id} crashed`;
 export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${crashOf(c)} ${c.words?.failed?.at ?? c.lastTurnAt ?? ''}` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
 
-// The same for the agents of a chat that failed in its present work: another one makes it news again.
-const agentsFailed = (c: Chat) => presentAgents(c).filter((a) => a.state === 'failed');
-export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n, c) => n + agentsFailed(c).length, 0);
-const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
+// How many of their agents failed since the user looked.
+export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n, c) => n + failedSince(c).length, 0);
 
 // The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
 // A chat that failed is not seen by a look: it stays until it runs again, is removed, or they press Seen (state/seen.ts). The
@@ -128,7 +129,7 @@ export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | 
     const trouble = troubleOf(c);
     // Versions before kept a crash without its time: that stands for the one that is there now.
     const old = c.state === 'crashed' && seen.includes(crashOf(c));
-    return [trouble, failedOf(c)].filter((x): x is string => !!x && ((old && x === trouble) || (c.id === lookingAt && (byLook || x !== trouble || c.state !== 'crashed')) || seen.includes(x)));
+    return trouble && (old || (c.id === lookingAt && (byLook || c.state !== 'crashed')) || seen.includes(trouble)) ? [trouble] : [];
   });
   return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
 }
@@ -141,46 +142,6 @@ export const ago = (iso: string, now = Date.now()) => {
   const m = Math.round((now - Date.parse(iso)) / MIN);
   return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d';
 };
-// The locale that times are written in: the Mac's own way, told at the start, else the browser's. 04:00 or 4:00 AM.
-let times: string | undefined;
-let time: Intl.DateTimeFormatOptions;
-const written = new Map<string, string>(); // the pages say the same times again at each event, and writing one is slow
-export function tellTimesAs(locale?: string): void {
-  times = locale;
-  written.clear();
-  const twelve = new Intl.DateTimeFormat(times, { hour: 'numeric' }).resolvedOptions().hour12;
-  time = { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit' };
-}
-tellTimesAs();
-// When something was: the time today, with its weekday within the last 6 days, with its date before that.
-export function clock(iso: string, now = Date.now()): string {
-  const [at, today] = [new Date(iso), new Date(now)];
-  const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  const how = !days ? 'time' : days > 0 && days <= 6 ? 'weekday' : 'date'; // worked out anew each time: at midnight it changes
-  const key = `${how} ${Math.floor(at.getTime() / MIN)} ${at.getTimezoneOffset()}`; // he may take the Mac to another time zone
-  let says = written.get(key);
-  if (says === undefined) {
-    says = how === 'time' ? at.toLocaleTimeString(times, time) : at.toLocaleString(times, { ...(how === 'weekday' ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), ...time });
-    if (written.size >= 5000) written.clear();
-    written.set(key, says);
-  }
-  return says;
-}
-// Formats a future limit reset time: "at 16:00" today, weekday + time within 6 days, month + day + time beyond that.
-export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
-  const tz = timeZone ? { timeZone } : {};
-  const dayOf = (ms: number) => {
-    const parts = new Intl.DateTimeFormat('en-CA', { ...tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
-    const n = (k: string) => Number(parts.find((p) => p.type === k)?.value ?? 0);
-    return Date.UTC(n('year'), n('month') - 1, n('day'));
-  };
-  const targetMs = Date.parse(iso);
-  const diffDays = Math.round((dayOf(targetMs) - dayOf(now)) / 86_400_000);
-  const date = new Date(targetMs);
-  if (diffDays === 0) return `at ${date.toLocaleTimeString(times, { ...tz, ...time })}`;
-  if (diffDays > 0 && diffDays <= 6) return date.toLocaleString(times, { ...tz, weekday: 'short', ...time });
-  return date.toLocaleString(times, { ...tz, month: 'short', day: 'numeric', ...time });
-}
 export const until = (iso: string, now = Date.now()) => {
   const m = Math.max(0, Math.round((Date.parse(iso) - now) / MIN));
   return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
@@ -422,7 +383,7 @@ export function taskRun(chats: Chat[]): 'Stop' | 'Done' | 'Stopped' {
 // full view, while the window shows. A chat that finishes there is read.
 export function readNow(chats: Chat[], openChatId: Id | null, visible: boolean): Id[] {
   if (!visible || !openChatId) return [];
-  return chats.filter((c) => c.id === openChatId && (c.unread || c.state === 'finished_unread')).map((c) => c.id);
+  return chats.filter((c) => c.id === openChatId && (c.unread || c.state === 'finished_unread' || failedSince(c).length > 0)).map((c) => c.id);
 }
 
 export type DiffRow = { k: ' ' | '+' | '-'; t: string };
@@ -717,20 +678,24 @@ export class Model {
     if (sign === 'limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
     return SIGNS[sign].label;
   }
-  // What went wrong in the work of these chats (a task's, a project's, or one alone), as far as the app knows it for sure:
-  // agents that failed, in a task the checks that did and that nothing settled, and elsewhere a last command. '' when nothing did, and as long as one of them works or needs the user:
-  // then that is what counts. What a chat writes about its work is never read. It stays until the chat gets its next message,
-  // also once the user has seen it; what was merged is settled.
-  problem(chats: readonly Chat[]): string {
+  // What went wrong in the work of these chats (a task's, a project's, or one alone), as far as the app knows it for sure: of a task
+  // what its verdict says, where there is one (verdicts); else the checks of it that failed and that nothing settled, elsewhere a last
+  // command, and agents that failed since the user looked. '' when nothing did, and as long as one of them works or needs the user:
+  // then that is what counts. What a chat writes about its work is never read. A check and a command stay also once the user has seen
+  // them, until the chat gets its next message; what was merged is settled.
+  problem(chats: readonly Chat[], verdicts: ReadonlyMap<Id, Verdict> = new Map()): string {
     if (chats.some((c) => isWorking(c) || this.needsYou(c))) return '';
-    const over = chats.filter((c) => ['done', 'unread', 'new'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
+    const held = [...new Set(chats.map((c) => c.taskId))].flatMap((id) => verdicts.get(id ?? '') ?? []).filter((v) => v.sign === 'cross');
+    const over = chats.filter((c) => ['done', 'unread', 'new'].includes(this.sign(c)) && !this.task(c.taskId)?.merged && !verdicts.has(c.taskId ?? ''));
     const agents = failedAgents(over);
     const commands = [...new Set(over.flatMap((c) => (c.taskId ? null : c.failedCommand) ?? []))];
     const checks = [...new Set(over.flatMap((c) => (c.isCoder && c.taskId) || []))].reduce((n, id) => n + (this.task(id)?.checks?.failed ?? 0), 0);
     const [first] = commands;
     const ran = commands.length > 1 ? `${commands.length} commands` : first && (first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first).replace(/\s+/g, ' ');
     const all = [agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, checks && `${checks} ${checks === 1 ? 'check' : 'checks'}`, ran].filter(Boolean);
-    return all.length ? `${all.join(' and ')} failed` : '';
+    const [one, ...more] = held;
+    const tasks = one && (more.length ? `${held.length} tasks are not ready` : one.words.replace(/^./, (x) => x.toLowerCase()));
+    return [tasks, all.length && `${all.join(' and ')} failed`].filter(Boolean).join(', ');
   }
   // How it shows with that told apart from work that ended well: the sign, its word and its words in full.
   outcome(c: Chat): { is: Shape; word: string; label: string } {
@@ -811,8 +776,7 @@ export class Model {
   }
   // How many of its agents failed since the user looked.
   failed(c: Chat): number {
-    const key = this.offline ? null : failedOf(c);
-    return key && !this.seen.includes(key) ? agentsFailed(c).length : 0;
+    return this.offline ? 0 : failedSince(c).length;
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {

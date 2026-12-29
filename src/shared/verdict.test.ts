@@ -40,7 +40,8 @@ it.each<[string, Facts, string, string | null, string | null]>([
   ['used up', facts({ held: { is: 'limit', says: 'Used up until 1:41 PM', move: 'Second' }, merge: git('conflict') }), 'Used up until 1:41 PM', 'ring', 'Move to Second (plain)'],
   ['conflicts', facts({ merge: git('conflict'), task: { checks: { failed: 1, kinds: [] } } }), 'Not ready: conflicts with main', 'cross', 'Let Coder resolve it'],
   ['would conflict there', facts({ merge: git('ready', { way: 'push', conflicts: ['a.ts'] }) }), 'Not ready: conflicts with main', 'cross', 'Let Coder resolve it'],
-  ['not committed', facts({ merge: blocked({ ask: 'commit', is: 'uncommitted', files: 2 }), task: { checks: { failed: 1, kinds: [] } } }), 'Not ready: 2 files are not committed', 'ring', 'Let Coder commit'],
+  ['not committed', facts({ merge: blocked({ ask: 'commit', is: 'uncommitted', files: 2 }) }), 'Not ready: 2 files are not committed', 'ring', 'Let Coder commit'],
+  ['a failed check, and one file is not committed', facts({ merge: blocked({ ask: 'commit', is: 'uncommitted', files: 1 }), task: { checks: { failed: 1, kinds: [] } } }), 'Not ready: 1 check failed, 1 file is not committed', 'cross', 'Send back…'],
   ['on another branch, and nobody writes the code', facts({ coder: null, merge: blocked({ ask: 'commit' }) }), 'Not ready: its code is on another branch', 'ring', 'Check again (plain)'],
   ['commits there', facts({ merge: blocked({ ask: 'pull' }) }), 'Not ready: GitHub has commits that are not here', 'ring', 'Let Coder merge them'],
   ['in the way', facts({ merge: blocked({ is: 'in the way' }) }), 'Not ready: files in your copy of main are in the way', 'ring', 'Check again (plain)'],
@@ -82,6 +83,7 @@ it('says "ready" alone only when nothing is open: else the heaviest thing stands
   expect([tests({ is: 'running' }), tests({ is: 'unknown' }), tests({ is: 'some' }), tests({ mayChange: true }), { failed: 0, kinds: [] }, undefined].map(add)).toEqual(
     ['tests still run', 'the result of the tests is not known', 'only some tests ran', 'files may have changed after the tests', 'no test run was seen', 'its checks are not read yet'].map((x) => [x]),
   );
+  expect(verdictOf(facts({ unread: true })).words).toBe('Ready to merge, its agents are not read yet');
   // Of one that failed before nobody knows how it stands: that weighs, whatever kind it is, and is said once.
   expect(add({ failed: 0, noResult: 1, kinds: tests({ is: 'unknown' }).kinds })).toEqual(['1 check has no result']);
   expect(add({ ...tests(), notAgain: 2 })).toEqual(['2 failed checks were not run again by themselves']);

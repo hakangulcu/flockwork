@@ -136,7 +136,7 @@ import { geminiFilesSign } from './adapters/gemini-presence.js';
 import { EFFORTS, hasAllOf, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { usedUp } from '../shared/says.js';
+import { usedUp, wants } from '../shared/says.js';
 import { FROM_OUTSIDE, buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit, type Refusal } from './limits.js';
@@ -229,6 +229,7 @@ import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
+import { AgentJobs } from './jobs.js';
 import { Watching } from './watching.js';
 import { Both, CLOSED, CLOSED_THERE, OF_BOTH, type Around } from './both.js';
 import { Mixes } from './mix.js';
@@ -708,6 +709,7 @@ export class Engine {
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
   private readonly watching: Watching;
+  private readonly agentJobs: AgentJobs;
   private readonly mixes: Mixes;
   private readonly both: Both;
   private readonly meanwhile: MeanwhileWatch | null;
@@ -1353,6 +1355,20 @@ export class Engine {
     this.onEvent((event) => this.branches.saw(event));
     this.watching = new Watching({ store: this.store, now: () => this.now(), chat: (id) => this.chats.get(id), emit: (event) => this.emit(event), log: (line) => this.log(line) }, options.watchMs, options.watchTickMs);
     this.onEvent((event) => this.watching.saw(event));
+    this.agentJobs = new AgentJobs({
+      store: this.store,
+      now: () => this.now(),
+      project: (id) => this.projects.get(id),
+      chat: (id) => this.chats.get(id),
+      chats: () => [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
+      tasks: () => this.tasks.values(),
+      worktrees: this.worktreesDir,
+      gh: this.gh,
+      trusted: (project) => trusts(project),
+      emit: (event) => this.emit(event),
+      log: (line) => this.log(line),
+    });
+    this.onEvent((event) => this.agentJobs.saw(event));
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
@@ -1663,6 +1679,7 @@ export class Engine {
     this.called.start();
     this.sameWork.start();
     this.watching.start();
+    this.agentJobs.start();
     void seen.then(() => this.called.cut());
     this.links.start();
     this.taskChecks.start();
@@ -2703,7 +2720,7 @@ export class Engine {
     this.called.shutdown();
     this.finder.shutdown();
     this.links.shutdown();
-    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.taskChecks.shutdown(), this.unheard.shutdown(), this.branches.shutdown()]);
+    const looked = Promise.all([this.sameWork.shutdown(), this.meanwhile?.shutdown(), this.taskChecks.shutdown(), this.unheard.shutdown(), this.branches.shutdown(), this.agentJobs.shutdown()]);
     this.lostEnds.shutdown();
     this.watching.shutdown();
     const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
@@ -3855,6 +3872,7 @@ export class Engine {
         }
         if (event.item.type === 'error' && isAuthError(event.item.text)) this.auth.onAuthError(chat);
         if (event.item.type === 'permission_request') {
+          if (event.call?.agentId) this.agentJobs.asks(chat.id, event.item.requestId, event.call.agentId, wants(event.item.tool, event.item.input));
           r.permissionRequests.add(event.item.requestId);
           // The adapters report the state first, which shows it already: one notification, not two.
           if (!r.needsPermission) this.showPermission(chat, r);
@@ -8337,6 +8355,12 @@ export class Engine {
 
   private async openIn({ of, what, file, part }: Extract<WindowCommand, { type: 'open_in' }>): Promise<null> {
     if (!this.opener) throw new Error('This engine opens no programs.');
+    if ('branch' in of) {
+      const pull = this.project(of.projectId).jobs?.find((j) => j.branch === of.branch)?.pull;
+      if (what !== 'github' || !pull) throw new Error('The app knows no pull request of this branch.');
+      await this.opener.page(pullPage(pull));
+      return null;
+    }
     const chat = 'chatId' in of ? this.chat(of.chatId) : null;
     const task = 'taskId' in of ? this.task(of.taskId) : chat?.taskId ? this.task(chat.taskId) : null;
     if (what === 'github') {
@@ -8762,6 +8786,7 @@ export class Engine {
       .finally(() => {
         this.looking = null;
         this.meanwhile?.turn(); // after it, so that both do not fetch the base at once
+        this.agentJobs.turn();
         this.lookAgain();
       });
     this.looking = { stop, done };
@@ -10524,6 +10549,8 @@ export class Engine {
         return this.openIn(cmd);
       case 'get_link':
         return this.linkOf(this.task(cmd.taskId));
+      case 'look_at_jobs':
+        return this.agentJobs.came();
       case 'get_pull':
         return this.lookAtPull(this.task(cmd.taskId));
       case 'open_pull':

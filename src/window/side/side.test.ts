@@ -8,10 +8,14 @@ import type { Screen } from '../components/Screen';
 import { Model } from '../model';
 import { composerOf, setDraft } from '../state/drafts';
 import { makeDemo } from '../demo/data';
+import { withAfarDay } from '../demo/afar-day';
 import { withHomeDay } from '../demo/home-days';
+import { jobsOf } from '../../shared/jobs';
 import { openedByHim } from '../state/opened';
 import { aroundOf, isSilent, standsOf, watchedAt } from './around';
 import { ChatSide } from './ChatSide';
+import { opensJob } from '../calm/jobs';
+import { JobSide, JobsSide } from './JobSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
@@ -246,6 +250,56 @@ test('side by side becomes the page of the one that is left, and going to anothe
   expect(aroundOf(both, both.chat('two')!).map((w) => [w.text, w.to])).toEqual([['Builds “Dialog”', { kind: 'task', id: 't2' }], ['Side by side', pairOf]]);
 });
 
+test('a job of agents says only what the app saw of it, and nothing can be sent, allowed or merged there', () => {
+  vi.stubGlobal('ResizeObserver', class {});
+  const LEAD = 'faults-faults-before-the-sale';
+  const day = (which: string) => {
+    const first = withAfarDay(makeDemo(), which).events[0]!;
+    return new Model(first.type === 'snapshot' ? first.state : null!, {}, new Set(), Date.now());
+  };
+  const text = (html: string) => html.replace(/<title>.*?<\/title>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/\d+:\d\d(?:\s[AP]M)?/g, 'T').trim();
+  const drawn = (model: Model, name: string) => {
+    const j = jobsOf(model.app, LEAD).stand.find((x) => x.name === name)!;
+    const s = { model, room: [300, 900], width: 460 } as unknown as SideProps;
+    const html = renderToStaticMarkup(createElement(JobSide, { s, thing: { kind: 'job', key: j.key } }));
+    expect(html).not.toMatch(/<(?:input|textarea|select)|disabled/);
+    return { said: text(html), buttons: [...html.matchAll(/<button.*?<\/button>/g)].map(([b]) => text(b)).filter(Boolean) };
+  };
+  const model = day('jobs');
+  const tax = drawn(model, 'Tax is rounded once');
+  expect(tax.said).toContain('Job of Faults before the sale Tax is rounded once Finished T Pull request 231 open tax-rounding 1,200 old bills come out to the cent. How far it is T Pull request 231 opened T Pushed as tax-rounding T First change of a file T Started, with a folder of its own Its 3 agents');
+  expect(tax.buttons.slice(0, 3)).toEqual(['Faults before the sale', 'Pull request 231 open', 'tax-rounding']);
+  const bill = drawn(model, 'Order number on the bill').said;
+  expect(bill).toContain('At work since T 2 agents at work Reading bill.ts How far it is T Started, with a folder of its own Its 2 agents');
+  expect(drawn(model, 'Mails go out twice').said).toContain('Failed T mails-once The test mail server did not start.');
+  const asks = drawn(day('jobsask'), 'Bank answers late');
+  expect(asks.said).toContain('Asks you, 4 min 4 agents at work late-answer Wants to run a command: npm run try-bank -- --slow Open to allow');
+  expect(asks.buttons.filter((b) => /allow|deny|merge|finish/i.test(b))).toEqual(['Open to allow']);
+
+  // The one that asks is an agent of another chat, and the lead asks something else at the same time.
+  const app = day('jobsask').app;
+  const [first, ...rest] = app.projects;
+  const jobs = first!.jobs!.map((x) => (x.state === 'asks' ? { ...x, asksIn: 'delivery-lead' } : x));
+  const two = new Model({ ...app, projects: [{ ...first!, jobs }, ...rest] }, {}, new Set(), Date.now());
+  expect(opensJob(two, jobsOf(two.app, LEAD).stand.find((x) => x.is === 'asks')!)).toEqual({ kind: 'chat', id: 'delivery-lead' });
+
+  // All of them stand at the side of their lead, and the number of its other agents is that of the pages.
+  const many = day('jobsmany');
+  expect(aroundOf(many, many.chat(LEAD)!).map((w) => w.text)).toEqual(['All 31 jobs', '3 agents at work', '1 failed']);
+  expect(aroundOf(many, many.chat(LEAD)!).find((w) => w.key === 'jobs')).toEqual({ key: 'jobs', text: 'All 31 jobs', to: { kind: 'jobs', chatId: LEAD } });
+  const all = text(renderToStaticMarkup(createElement(JobsSide, { s: { model: many, room: [300, 900], width: 460 } as unknown as SideProps, thing: { kind: 'jobs', chatId: LEAD }, c: many.chat(LEAD)! })));
+  expect(all).toMatch(/All 31 jobs .*Failed T .*Mails go out twice .*Ended without a report T .*Empty basket after a week It ended without a report\./);
+  expect(all).toMatch(/Dead links It is mended, and the tests pass\. Pull request 192 merged/);
+
+  // It stays open when its branch gets a name, and shuts when the engine no longer knows it.
+  const thing: Thing = { kind: 'job', key: jobsOf(model.app, LEAD).stand.at(-1)!.key };
+  const [shop, ...others] = model.app.projects;
+  const now = (jobs: AppState['projects'][number]['jobs']) => new Model({ ...model.app, projects: [{ ...shop!, jobs }, ...others] } as AppState, {}, new Set(), Date.now());
+  const { unnamed: _was, ...last } = shop!.jobs!.at(-1)!;
+  expect([now([{ ...last, branch: 'bill-number' }]), now([])].map((m) => isThere(m, thing))).toEqual([true, false]);
+  vi.unstubAllGlobals();
+});
+
 test('the page of a pushed branch says whose words each thing is, stands also when the chat is closed, and folds what he knows', () => {
   vi.stubGlobal('ResizeObserver', class {});
   const first = withHomeDay(makeDemo(NOW), 'told', NOW).events[0]!;
@@ -255,7 +309,7 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
     const s = { model: modelOf({ ...app, branchLooks: [l], ...x }), room: [300, 900], width: 460, onMap: () => {} } as unknown as SideProps;
     const c = s.model.chat(l.chatId);
     const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');
-    return { page: text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: l.chatId, look: l.id }, l }))), line: c ? text(renderToStaticMarkup(createElement(ToldLine, { s, c }))) : '' };
+    return { page: text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: l.chatId, look: l.id } }))), line: c ? text(renderToStaticMarkup(createElement(ToldLine, { s, c }))) : '' };
   };
   const known = (l: BranchLook, ...ids: string[]): BranchLook => ({ ...l, findings: l.findings.map((f): BranchFinding => (ids.includes(f.id) ? { ...f, did: { what: 'known', at: ago(1) } } : f)) });
 
@@ -278,6 +332,12 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   const over = drawn(known(autumn, 'f-left')).page;
   expect(over).toContain('1 that you know');
   expect(over).not.toContain('Only the first 20');
+
+  // Several of one piece of work, each below its branch: that of what he was told stands on the page of that one.
+  const both = createElement(ToldSide, { s: { model: modelOf(app), room: [300, 900], width: 460 } as unknown as SideProps, thing: { kind: 'told', chatId: autumn.chatId, look: autumn.id, with: [greet.id, 'gone'] } });
+  const all = renderToStaticMarkup(both).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  expect(all).toMatch(/In 2 branches Autumn prices, branch autumn-prices .*Only the first 20 .*Your call: three .*Shorter greetings, branch \S+ .*Not tried on a phone/);
+  expect(all).not.toContain('What you were told');
 
   // The chat told him since: of a small thing that nobody asked about again the page does not say that nobody did.
   const nobody = /under 3 cents.*Nobody told you, as far as the app can see/;
@@ -320,7 +380,7 @@ test('what the model read in a pushed branch and the warning of an agent about i
     const s = { model: modelOf({ ...app, branchLooks: [x] }), room: [300, 900], width: 460 } as unknown as SideProps;
     const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     return [
-      text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: x.chatId, look: x.id }, l: x }))),
+      text(renderToStaticMarkup(createElement(ToldSide, { s, thing: { kind: 'told', chatId: x.chatId, look: x.id } }))),
       text(renderToStaticMarkup(createElement(ToldLine, { s, c: s.model.chat(x.chatId)! }))),
     ] as const;
   };

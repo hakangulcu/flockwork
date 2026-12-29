@@ -5,7 +5,7 @@ import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import { WAITS_FOR_USER } from '../../../../shared/describe';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
 import { APP_QUIT } from '../../../../shared/cuts';
-import type { HeardChat, Id, Message, Project, Task, TranscriptEvent } from '../../../../shared/protocol';
+import type { AgentJob, HeardChat, Id, Message, Project, Task, TranscriptEvent } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { withAfarDay } from '../../../demo/afar-day';
 import { withBothDay } from '../../../demo/both-day';
@@ -32,6 +32,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
+import { DOWN, JOB, REST, UP, doesIn, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
 import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
@@ -2692,6 +2693,8 @@ it('at work a piece says the step of its plan and the next one, who helps it and
   const its = words();
   expect(its[look]!.slice(2)).toEqual(['Step 2 of 6: Try each way to pay · Then: Pay with a bad network', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'A gift card can be used twice when two pages are open.']]);
   expect(its['Order data']!.slice(1, 4)).toEqual(['At work', 'Reading the bills of last month', `Helps ${look}`]);
+  // Nothing better is known of it than its agents: they are said once.
+  expect(words((c) => (c.plan ? { plan: undefined, step: { text: '5 agents at work', since: ago(1) } } : {}))[look]!.slice(2, 4)).toEqual(['5 agents at work', '7 questions to Gemini: 3 at work, 4 answered · Order data helps']);
   // One from before his last order: nobody knows whether it still holds.
   expect(words((c) => (c.plan ? { plan: { ...c.plan, at: ago(60) } } : {}))[look]![2]).toBe('Paying with a gift card');
   // A lead that waits for a chat keeps its plan.
@@ -4026,6 +4029,25 @@ it.each([['who asks', [12]], ['one at work', []]] as const)('a map that is cut a
   }
 });
 
+it('a map that is cut and stands still looks for its lines once, and not again in each frame, also when he is drawn at the edge', () => {
+  let slid = 0;
+  for (const w of [1000, 1440])
+    for (const at of [0, 6, 12, 18, 24]) {
+      const m = crowded(some([at], [10]), w, 700);
+      const frame = () => {
+        rest(m);
+        drawnAs(m);
+        return m.roots.map((c) => leadCurves(m, c));
+      };
+      frame();
+      if (m.hisX !== null || m.hisY === null) continue;
+      slid++;
+      const was = frame();
+      expect([w, at, frame().every((way, i) => way === was[i])]).toEqual([w, at, true]);
+    }
+  expect(slid).toBeGreaterThan(0);
+});
+
 it('shows the two that build both answers in one column below the question, the one that asked first, also when somebody leads it; from afar they are one piece of work', () => {
   for (const led of [true, false]) {
     const first = withBothDay(makeDemo(NOW), 'half', NOW, { led }).events[0]!;
@@ -4220,4 +4242,177 @@ it('what nobody told him stands in the place of the last sentence, cut with a si
   // Nobody asks: it has two lines at least.
   const calm = { ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'l2' ? { ...c, state: 'working' as const, openRequests: undefined } : c)) } };
   expect(of(tell(open(calm, 2102, 1053)), 'l1').t.say.length).toBeGreaterThanOrEqual(2);
+});
+
+/* ---------- the jobs of agents (tracks.ts) ---------- */
+
+// One chat that leads jobs, with invented words (demo/jobs-day.ts). turn: the same day later, with these jobs otherwise.
+function jobDay(which: string, w = 2102, h = 1053) {
+  const first = withAfarDay(makeDemo(NOW), which, NOW).events;
+  const state = first[0]!.type === 'snapshot' ? first[0]!.state : null!;
+  const transcripts: Record<string, TranscriptEvent[]> = {};
+  for (const e of first) if (e.type === 'transcript') (transcripts[e.event.chatId] ??= []).push(e.event);
+  const m = newModel(values, measure, NOW);
+  m.top = { right: 460, bottom: 80 };
+  const jobs = state.projects[0]!.jobs!;
+  const turn = (change: (j: AgentJob) => AgentJob | null, offline = false, lead: Partial<MapChat> = {}) =>
+    sync(m, { app: { ...state, chats: state.chats.map((c) => (c.id === jobs[0]!.leadId ? { ...c, ...lead } as typeof c : c)), projects: state.projects.map((p, i) => (i ? p : { ...p, jobs: jobs.map(change).filter((j) => !!j) })) }, transcripts, project: 'p-shop', offline }, NOW);
+  turn((j) => j);
+  sized(m, w, h);
+  settle(m);
+  rest(m);
+  return { m, jobs, turn };
+}
+const FAULTS = ['Gift card counts only once', 'Tax is rounded once', 'Bank answers late', 'Mails go out twice', 'Order number on the bill'];
+const linesOf = (m: Model) => m.jobs.filter((t) => t.lead.name === 'Faults before the sale').sort((a, b) => a.y - b.y);
+const nameOfLine = (t: Track) => t.now?.name ?? `${t.rest.length} more`;
+
+it('the jobs of a chat stand behind it in the order they started, and one that ends keeps its place; each word of them can be read', () => {
+  const { m, turn } = jobDay('jobs');
+  expect(linesOf(m).map(nameOfLine)).toEqual(FAULTS);
+  read(m);
+  const [lead] = linesOf(m).map((t) => t.lead);
+  for (const t of linesOf(m)) expect(t.x - half(m)).toBeGreaterThan(lead!.x + half(m));
+  expect(topOf(m).title).toBe('3 of 4 chats, 3 jobs and 14 agents at work'); // no job is a chat, and its agents count as before
+  expect(lead!.t.foot.map((f) => f.text)).toEqual(['Leads 5 jobs and 3 agents', '1 failed']);
+  const places = () => linesOf(m).map((t) => [nameOfLine(t), Math.round(t.x), Math.round(t.y)]);
+  const was = places();
+  turn((j) => (j.name === FAULTS[0] ? { ...j, state: 'finished', since: new Date(NOW).toISOString() } : j));
+  rest(m);
+  expect(places()).toEqual(was);
+  expect(said(m)).toContain(`Finished ${clock(NOW)}`);
+  // The engine is gone: nobody knows how those stand that were at work.
+  turn((j) => j, true);
+  rest(m);
+  expect([said(m).filter((s) => s === 'Not known').length >= 3, said(m).some((s) => /at work/i.test(s))]).toEqual([true, false]);
+});
+
+it('of more than eight jobs the oldest that ended share one last line, and all of them count at their lead', () => {
+  const { m, turn } = jobDay('jobsmany');
+  const names = linesOf(m).map(nameOfLine);
+  expect([names.length, names.at(-1)]).toEqual([9, '8 more']);
+  expect(FAULTS.every((n) => names.includes(n))).toBe(true);
+  read(m);
+  expect(said(m)).toEqual(expect.arrayContaining(['8 more jobs ended', '4 pull requests open · 4 merged']));
+  // Not all that ended there finished: it says so first, and only what failed is red. Only with nothing but finished ones it has their tick.
+  expect(wayOf(m, linesOf(m).at(-1)!)).toBe('finished');
+  turn((j) => (['Names with accents', 'Print in black'].includes(j.name) ? { ...j, state: j.name[0] === 'N' ? 'failed' : 'no_report', pull: null } : j));
+  rest(m);
+  const last = linesOf(m).at(-1)!;
+  expect([wayOf(m, last), last.rest.some((j) => j.is === 'silent')]).toEqual(['silent', true]);
+  expect(doesIn(last)[0]).toEqual(last.rest.some((j) => j.is === 'failed') ? { s: '1 failed', bad: true } : { s: expect.stringMatching(/^1 without a report · /) });
+  // One that failed goes in there last, and its lead says it.
+  turn((j) => (j.name === 'Mails go out twice' ? { ...j, since: new Date(NOW - 57 * 60_000).toISOString() } : j));
+  rest(m);
+  expect(linesOf(m).map(nameOfLine)).toContain('Mails go out twice');
+  away(m);
+  expect(piecesOf(m)[0]!.leads.map((b) => b.s)).toEqual(['16 jobs: 4 at work, 10 finished, 1 without a report', '1 failed']);
+  // The turn of the lead is over, and its jobs go on: the work goes on. Once they end too, it is at rest.
+  const agents = m.chats[0]!.now.agents!;
+  turn((j) => j, false, { state: 'idle', step: null });
+  rest(m);
+  expect([piecesOf(m)[0]!.is, topOf(m).title]).toEqual(['works', '1 chat, 4 jobs and 13 agents at work']);
+  turn((j) => (j.state === 'working' ? { ...j, state: 'finished' } : j), false, { state: 'idle', step: null, agents: agents.map((a) => ({ ...a, state: 'done' as const, endedAt: new Date(NOW).toISOString() })) });
+  rest(m);
+  expect([piecesOf(m)[0]!.is === 'works', topOf(m).title]).toEqual([false, 'Nobody is at work']);
+});
+
+it('from afar each job has a row below its lead; with less room those at rest go first, then each has one line, and who asks or failed keeps its row the longest', () => {
+  const { m } = jobDay('jobsask', 1440, 900);
+  // The question stands in the same words with the job and with its lead.
+  expect(said(m).filter((s) => /wants to run/i.test(s)).map((s) => s.slice(0, 27))).toEqual(['Wants to run a command: npm']);
+  away(m);
+  expect(twice(drawn(m).words)).toEqual([]);
+  const seen = Array.from({ length: 33 }, (_, i) => {
+    const h = 900 - 20 * i;
+    m.VH = h;
+    const row = rowsAt(m, [0.24 * (h / 900) ** 2, 40, 100]).rows.find((r) => r.p.name === 'Faults before the sale')!;
+    row.jobs.forEach((j, n) => expect([h, j.y >= (n ? row.jobs[n - 1]!.y + row.jobs[n - 1]!.high : row.y) - 0.5]).toEqual([h, true]));
+    return { jobs: row.jobs.map((j) => nameOfLine(j.t)), high: row.jobs[0]?.high ?? 0, says: row.words.map((w) => w.s).join(' ') };
+  });
+  const all = [...new Set(seen.map((r) => r.jobs.join(', ')))];
+  expect(all.slice(0, 3)).toEqual([FAULTS, FAULTS.filter((n) => !n.startsWith('Tax')), ['Bank answers late', 'Mails go out twice']].map((x) => x.join(', ')));
+  // In one line before one of them goes that is at work.
+  expect(seen.some((r) => r.jobs.length === 4 && r.high < 30)).toBe(true);
+  expect(all[3]).toBe('');
+  for (const r of seen) expect(r.says).toMatch(/5 jobs: 1 asks you, 2 at work, 1 finished *, *1 failed/);
+});
+
+it('a press on the line of a job or on its row finds that job; it goes along with its lead, and nobody can take it alone', () => {
+  const { m } = jobDay('jobs');
+  drawn(m);
+  const tax = linesOf(m)[1]!;
+  expect(tax.id.startsWith(JOB)).toBe(true);
+  expect(pressed(m, tax.x, tax.y)).toBe(tax.id);
+  expect(lift(m, tax.id)).toBeNull();
+  const [dx, dy] = [tax.x - tax.lead.x, tax.y - tax.lead.y];
+  m.held = lift(m, tax.lead.id)!;
+  const to = { x: tax.lead.x + 60, y: tax.lead.y + 30 };
+  carry(m, m.held, { x: 60, y: 30 }, to);
+  for (let i = 0; i < 60; i++) layout(m);
+  expect([tax.x - tax.lead.x, tax.y - tax.lead.y].map(Math.round)).toEqual([dx, dy].map(Math.round));
+  m.held = null;
+  rest(m);
+  away(m);
+  drawn(m);
+  const row = rowsAt(m, [m.k, m.tx, m.ty]).rows.flatMap((r) => r.jobs.map((j) => ({ ...j, x: r.x }))).find((j) => j.t === tax)!;
+  expect(pressed(m, (row.x + 60 - m.tx) / m.k, (row.y + row.high / 2 - m.ty) / m.k)).toBe(tax.id);
+  expect(pressed(m, tax.x, tax.y)).toBe(tax.id);
+  // The last line stands for all others of its lead.
+  const many = jobDay('jobsmany').m;
+  drawn(many);
+  const last = linesOf(many).at(-1)!;
+  expect(pressed(many, last.x, last.y)).toBe(REST + last.lead.id);
+});
+
+it('what the lines of all jobs share has the colour of the model while one is at work, else that of a line at rest, whichever job stands at its height', () => {
+  for (const which of ['jobs', 'jobsask', 'jobsmany']) {
+    const { m, turn } = jobDay(which);
+    const shared = () => {
+      const { lead } = linesOf(m)[0]!;
+      const x = (lead.x + half(m) + 20) * m.k + m.tx;
+      const y = lead.y * m.k + m.ty;
+      const own = drawn(m).lines.filter((l) => l.points.some((p, i) => i && Math.abs(p[1] - y) < 1 && l.points[i - 1]![0] <= x && p[0] >= x));
+      return [...new Set(own.map((l) => l.colour))];
+    };
+    expect([which, shared().filter((c) => c !== 'ink')]).toEqual([which, ['claude']]);
+    turn((j) => (j.state === 'working' ? { ...j, state: 'finished' } : j));
+    rest(m);
+    expect([which, shared()]).toEqual([which, ['ink']]);
+  }
+});
+
+it('the job that is open at the side stands whole beside it', () => {
+  for (const [which, w, h] of [['jobsday', 2102, 1053], ['jobsmany', 1440, 900], ['jobsday', 1440, 900]] as const) {
+    const { m } = jobDay(which, w, h);
+    const covered = w > 1500 ? 700 : 560;
+    for (const t of [...m.jobs]) {
+      [m.sel, m.side] = [t.id, covered];
+      show(m, t.id, covered);
+      rest(m);
+      for (let i = 0; i < 20; i++) drawnAs(m);
+      const [x0, y0, x1, y1] = [t.x - half(m), t.y - UP * m.Z, t.x + half(m), t.y + (t.now ? DOWN : UP) * m.Z];
+      expect([which, w, nameOfLine(t), t.inside, x0 * m.k + m.tx >= 0, x1 * m.k + m.tx <= w - covered, y0 * m.k + m.ty >= m.top.bottom, y1 * m.k + m.ty <= m.VH - 60]).toEqual([which, w, nameOfLine(t), 1, true, true, true, true]);
+    }
+  }
+});
+
+it('jobs outside the window are counted beside the chats there, and none stands cut at the edge', () => {
+  const { m } = jobDay('jobsmany', 1440, 900);
+  const counted = () => outside(m).reduce((n, e) => n + (e.jobs ?? 0), 0);
+  // As it opens there is no room for all of them.
+  for (let i = 0; i < 20; i++) drawnAs(m);
+  const { words } = drawnAs(m);
+  const whole = m.jobs.filter((t) => t.inside > 0.5);
+  expect(whole.length).toBeGreaterThan(2);
+  expect(counted()).toBe(16 - whole.reduce((n, t) => n + (t.now ? 1 : t.rest.length), 0));
+  expect(wordsOf(outside(m), false, false).map((x) => x.whole).join()).toMatch(/\d+ jobs? (above|below)/);
+  for (const t of whole) {
+    const [x0, y0, , y1] = groundOf(m, t);
+    expect([y0 * m.k + m.ty > 0, y1 * m.k + m.ty < m.VH, x0 * m.k + m.tx > -12 * m.k]).toEqual([true, true, true]);
+  }
+  for (const t of m.jobs) if (!whole.includes(t) && t.now) expect(words.map((w) => w.s)).not.toContain(t.now.name);
+  fit(m);
+  rest(m);
+  expect(counted()).toBe(0);
 });

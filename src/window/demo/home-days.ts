@@ -178,7 +178,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
       ];
       const wrong = (id: Id, kind: Watched['kind'], what: string, min: number, x: Partial<Watched> = {}): Watched => ({ id, kind, what, since: ago(min), seq: 1, ...x });
       works[3]![3].watched = [wrong('w1', 'again', 'npm run lint', 31, { times: 3 }), wrong('w2', 'again', 'npm test -- gift-cards', 9, { times: 5 }), wrong('w3', 'long', 'node scripts/load-old-cards.mjs', 74)];
-      works[4]![3].watched = [wrong('w4', 'taken', "it.skip('the bot says goodbye', () => {", 26, { how: 'skip' }), wrong('w5', 'lost', 'Read the old answers', 17)];
+      works[4]![3].watched = [wrong('w4', 'taken', "bot.test.ts: it.skip('the bot says goodbye', () => {", 26, { how: 'skip' }), wrong('w5', 'lost', 'Read the old answers', 17)];
       works.forEach(([id, name, text, more], i) => chat(id, name, { ...doing(['Running npm test', 'Editing refunds.js', 'Reading basket.ts', 'Reading files'][i % 4]!), ...more }, [you(40 + i, `${name}, please.`), ...(text ? [says(4 + i, text)] : [])]));
       const asks = (id: Id, name: string, min: number, question: string, options: [string, string][], more: Partial<Chat> = {}) => chat(id, name, { state: 'asked_you', ...more }, [you(min + 30, `${name}, please.`), [min, { type: 'question', requestId: `${id}-q`, questions: [{ question, header: 'Choice', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }] }]]);
       asks('f-tax', 'The new tax table', 7, 'The table names three rates for books. Which one counts for a book that is sold together with a toy, when both stand in one line of the order, the customer paid with a gift card, and one of the two comes back later? The old shop took the higher rate for the whole line and corrected it by hand at the end of the month; eleven of those corrections are still open, and nobody wrote down why. I can take the higher rate, split the line, or stop such a line and ask the person at the counter. Whichever it is counts from the next order on.', [['Split the line', 'Each part gets its own rate. Old orders stay as they are.'], ['The higher rate', 'As the old shop did it.']]);
@@ -191,6 +191,19 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     const more = { told: [], by: { chatId: 'r-greet', agent: 'Implementer' } };
     const demo = make(150, [{ ...task('t-ref', 'Refunds over two cards', 'r-ref-pay'), pull: { repo: 'demo/web-shop', number: 212 } }, task('t-night', 'Nightly import', 'r-night'), { ...task('t-del', 'Delivery page in four sizes', 'r-del-ui'), pull: { repo: 'demo/web-shop', number: 218 }, pullNews: { at: ago(3), failed: null, asks: { by: ['mira-k'], at: ago(70), of: 'review 1' }, now: true, checks: { count: 2, running: 0, asks: 0, passed: 2, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false } }, start, { ...limits, unheard }], {
       branchLooks: [
+        // One chat pushed six branches and told him nothing of what is left.
+        ...(day === 'full'
+          ? ([
+              ['late-answers', 'An answer that takes longer than 90 seconds is still sent twice.', 'The new limit was tried with invented questions only.'],
+              ['night-hours', 'The hours of public holidays are not in it: I did not find where they stand.'],
+              ['short-names', 'Two questions with the same first words still get one answer.'],
+              ['same-question', 'The third question in a row is counted as the second.'],
+              ['quiet-hours', 'I set the quiet hours to 22:00 without asking.'],
+              ['old-answers', 'Answers from before October were not read.'],
+            ] as const).map(([branch, ...said], i) =>
+              look(`r-l-${branch}`, 'r-wrong', 'Fewer wrong answers at night', 'p-bot', branch, 14 + 9 * i, { told: [], findings: said.map((text, j) => ({ id: `r-w${i}${j}`, kind: 'open' as const, by: { chatId: 'r-wrong', agent: 'Implementer' }, at: ago(16 + 9 * i), text, place: { chatId: 'r-wrong', seq: 2 }, told: null, loud: true })) }),
+            )
+          : []),
         look('r-l-autumn', 'r-autumn', 'Autumn prices', 'p-shop', 'autumn-prices', 60, { merged: ago(59), told: [], findings: [{ id: 'r-f', kind: 'left out', what: 'Only the first 20 of the 214 prices were compared with the new list.', line: 'head -20 prices.csv', place: { chatId: 'r-autumn', seq: 2 }, at: ago(63), loud: true }] }),
         look('r-l-greet', 'r-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 128, { told: more.told, findings: [{ id: 'r-g', kind: 'never real', by: more.by, at: ago(131), text: 'Not tried on a phone: I only read the texts.', place: { chatId: 'r-greet', seq: 2 }, told: null, loud: true }] }),
       ],

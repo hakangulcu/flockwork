@@ -2,10 +2,15 @@
 // It alone decides who works. An adapter reports each start, act and end it sees, also one that does not fit what it
 // reported before: an end can come too early, and a call after it puts the agent back to work until its next end.
 // A chat can have a thousand of them: an item costs the same, however many there are.
+import path from 'node:path';
 import type { Chat, ChatAgent, EngineEvent, TranscriptItem } from '../shared/protocol.js';
 import { describeTool } from '../shared/describe.js';
 import { cutByUser } from '../shared/cuts.js';
+import { changedIn, changesFile, isShell, ranIn } from '../shared/request.js';
 import { isAnswer, resultLine } from '../shared/result.js';
+import { gitDoes } from './record.js';
+import { gitSteps } from './unheard-commands.js';
+import { inside } from './worktrees.js';
 
 // The calls that start an agent: Claude's, then agy's.
 export const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
@@ -14,6 +19,9 @@ const EARLY_MS = 60_000; // an end that came too early: within this it goes on, 
 export const KEPT = 300; // so many that ended stay
 export const DAY_MS = 24 * 60 * 60_000; // so long after their end
 const SIGN_MS = 10_000; // a sign without a new step shows no more often than this
+const WORKS = ['commit', 'cherry-pick', 'revert', 'am', 'push']; // not a merge: also one that only reads brings its worktree up to date
+const PATHS = /(?<![\w.~}-])\/[^\s"'`;|&<>()]+/g;
+const MOST_LETTERS = 4_000; // of a call that are looked at for a worktree
 
 export class AgentTree {
   private readonly agents = new Map<string, ChatAgent>(); // by id, in the order they started; one that changes is replaced
@@ -22,6 +30,9 @@ export class AgentTree {
   private readonly calls = new Map<string, string>(); // the agents' own calls still running -> whose
   private readonly steps = new Map<string, Map<string, string>>(); // the same by agent: callId -> step
   private readonly said = new Map<string, string>(); // what an agent handed back before its end
+  private readonly worktrees = new Map<string, string>(); // path -> the agent whose own it is
+  private readonly writes = new Map<string, string>(); // calls still running that change a worktree -> whose
+  private readonly strays = new Set<string>(); // agents without a worktree that worked in two of others
   private readonly changed = new Set<string>();
   private left = true; // some of them left since the last news, or those of a list before this one
   private since: string | undefined; // those that ended up to here were for an earlier order
@@ -54,11 +65,20 @@ export class AgentTree {
   // Those that ended before this tree began, as the app kept them. One that it has already stays as it is here.
   restore(ended: readonly ChatAgent[], gone: ReadonlyMap<string, string>, since?: string): void {
     const fresh = ended.filter((a) => !this.agents.has(a.id));
+    // Of one that was read anew only its last lines were: what it changed before them the app has seen.
+    for (const { id, worktree, within } of ended) {
+      const a = this.agents.get(id);
+      if (a?.worktree && worktree?.changedAt && !(a.worktree.changedAt! <= worktree.changedAt)) this.set(a, { worktree: { ...a.worktree, changedAt: worktree.changedAt } });
+      else if (a && within && !a.within && !this.strays.has(id)) this.set(a, { within });
+    }
     for (const [id, at] of gone) if (!this.agents.has(id)) this.noRoom.set(id, at);
     if (!fresh.length) return;
     const all = [...this.agents.values(), ...fresh].sort((a, b) => (a.startedAt < b.startedAt ? -1 : Number(a.startedAt > b.startedAt)));
     this.agents.clear();
-    for (const a of all) this.agents.set(a.id, a);
+    for (const a of all) {
+      this.agents.set(a.id, a);
+      if (a.worktree) this.worktrees.set(a.worktree.path, a.id);
+    }
     for (const a of fresh) if (!this.byCall.has(a.callId)) this.byCall.set(a.callId, a.id);
     this.since ??= since ?? fresh.map((a) => a.endedAt!).sort().at(-1);
     this.list = undefined;
@@ -91,10 +111,14 @@ export class AgentTree {
       if (!this.steps.has(agent.id)) this.steps.set(agent.id, new Map());
       this.steps.get(agent.id)!.set(item.callId, step);
       this.works(agent, step);
+      this.touches(agent.id, item);
       return true;
     }
     if (item.type === 'tool_result') {
       let changed = false;
+      const into = this.agents.get(this.writes.get(item.callId) ?? '');
+      this.writes.delete(item.callId);
+      if (item.ok && into?.worktree && !into.worktree.changedAt) changed = !!this.set(into, { worktree: { ...into.worktree, changedAt: this.now() } });
       const started = this.of(item.callId);
       if (!item.ok && started?.state === 'working') {
         const cut = cutByUser(item.text);
@@ -113,7 +137,12 @@ export class AgentTree {
     }
     if (item.type !== 'subagent') return false;
     const known = this.of(item.callId) ?? this.agents.get(item.agentId ?? '');
-    if (item.status === 'progress') return !!known && this.sign(known.id, Date.parse(this.now()));
+    if (item.status === 'progress') {
+      const { worktree, model } = item;
+      if (!known || (!worktree && !model)) return !!known && this.sign(known.id, Date.parse(this.now()));
+      if (worktree) this.worktrees.set(worktree.path, known.id);
+      return !!this.set(known, { ...(model ? { model } : {}), ...(worktree && !known.worktree ? { worktree } : {}) });
+    }
     if (known) this.byCall.set(item.callId, known.id);
     if (item.status !== 'started') {
       if (!known) return false;
@@ -143,7 +172,9 @@ export class AgentTree {
       lastAt: now,
       ...(item.model ? { model: item.model } : {}),
       ...(item.run ? { run: item.run } : {}),
+      ...(item.worktree ? { worktree: item.worktree } : {}),
     };
+    if (item.worktree) this.worktrees.set(item.worktree.path, agent.id);
     this.atWork++;
     this.noRoom.delete(agent.id);
     this.byCall.set(item.callId, agent.id);
@@ -194,9 +225,11 @@ export class AgentTree {
     }
     for (const id of [...this.agents.keys()]) {
       if (keep.has(id)) continue;
+      this.worktrees.delete(this.agents.get(id)!.worktree?.path ?? '');
       this.agents.delete(id);
       this.steps.delete(id);
       this.said.delete(id);
+      this.strays.delete(id);
       this.left = true;
       this.list = undefined;
     }
@@ -243,8 +276,46 @@ export class AgentTree {
     const result = sure(() => resultLine(this.said.get(a.id) || text));
     this.said.delete(a.id);
     this.set(a, { state, endedAt: this.now(), step: null, ...(result ? { result } : {}) });
-    for (const callId of this.steps.get(a.id)?.keys() ?? []) this.calls.delete(callId);
+    for (const callId of this.steps.get(a.id)?.keys() ?? []) {
+      this.calls.delete(callId);
+      this.writes.delete(callId);
+    }
     this.steps.delete(a.id);
+  }
+
+  // Whether a call of an agent changes a worktree that is an agent's own, and in which of them an agent without one works.
+  private touches(id: string, { callId, name, input }: Extract<TranscriptItem, { type: 'tool_call' }>): void {
+    if (!this.worktrees.size) return;
+    const file = changesFile(name) ? changedIn(name, input) : null;
+    const command = isShell(name) ? ranIn(name, input) : '';
+    const own = this.worktreeAbove(id);
+    const into = file ? this.worktreeOf(path.resolve(own ?? '/', file)) : own && works(command, own) ? own : null;
+    if (into) this.writes.set(callId, this.worktrees.get(into)!);
+    if (own || this.strays.has(id)) return;
+    const args = (input ?? {}) as Record<string, unknown>;
+    const text = [file, command, args.file_path, args.path].map((x) => (typeof x === 'string' ? x.slice(0, MOST_LETTERS) : '')).join('\n');
+    for (const [p] of text.matchAll(PATHS)) {
+      const there = this.worktreeOf(p);
+      const a = this.agents.get(id)!;
+      if (!there || there === a.within) continue;
+      if (a.within) this.strays.add(id);
+      this.set(a, { within: a.within ? undefined : there });
+      if (a.within) return;
+    }
+  }
+
+  private worktreeOf(file: string): string | null {
+    for (let at = file; ; at = path.dirname(at)) {
+      if (this.worktrees.has(at)) return at;
+      if (at === path.dirname(at)) return null;
+    }
+  }
+
+  // Its own, else that of the nearest agent above it which has one.
+  private worktreeAbove(id: string): string | null {
+    let a = this.agents.get(id);
+    for (let n = 0; a && n < 20; a = this.agents.get(a.parentId ?? ''), n++) if (a.worktree) return a.worktree.path;
+    return null;
   }
 
   // Who started it, and what for, from the call that started it.
@@ -265,6 +336,12 @@ export class AgentTree {
     return true;
   }
 }
+
+// Does this command commit or push from there? By the folder that it is in at that moment; where the app cannot tell it, no.
+const works = (command: string, folder: string): boolean =>
+  command.includes('git') &&
+  gitDoes(command).some((d) => WORKS.includes(d)) &&
+  !!gitSteps(command, folder)?.some(({ tool, words: [does], at }) => tool === 'git' && !!at && WORKS.includes(does ?? '') && inside(at, folder));
 
 // Words for people. Whatever is wrong with them, the state of an agent does not hang on it.
 function sure(words: () => string): string {

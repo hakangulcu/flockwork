@@ -290,6 +290,21 @@ const STATES = [
 export const isPresent = ({ agentsFrom = '' }: { agentsFrom?: IsoTime }, a: { endedAt: IsoTime | null }): boolean => !a.endedAt || a.endedAt > agentsFrom;
 export const presentAgents = <A extends { endedAt: IsoTime | null }>(c: { agents?: readonly A[]; agentsFrom?: IsoTime }): A[] => (c.agents ?? []).filter((a) => isPresent(c, a));
 
+// Those that failed since he last looked at their chat or wrote to it, whatever order they were for. The engine keeps when that was, so
+// it holds over a restart, after which none is of the present work.
+export function failedSince<A extends { state: string; endedAt: IsoTime | null }>(c: { agents?: readonly A[]; lookedAt?: IsoTime; words?: Pick<ChatWords, 'userAt'> }): A[] {
+  const seen = Math.max(...[c.lookedAt, c.words?.userAt].map((at) => (at ? Date.parse(at) : 0)));
+  return (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > seen);
+}
+
+// Those that failed since the user's last order to one of these chats, the chats of a task: that they are of an earlier work after a
+// restart, that another chat wrote since, and that he looked, ran a command or stopped a turn there takes none of them away.
+export function failedSinceOrder<A extends { state: string; endedAt: IsoTime | null }>(chats: readonly { agents?: readonly A[]; words?: Pick<ChatWords, 'orderAt' | 'orderBy' | 'asked'> }[]): A[] {
+  const orders = chats.flatMap(({ words: w }) => [w?.orderBy === 'user' && w.orderAt, !w?.asked?.byChat && w?.asked?.at]);
+  const last = Math.max(0, ...orders.map((at) => (at ? Date.parse(at) : 0)));
+  return chats.flatMap((c) => (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > last));
+}
+
 // "41 agents: 1 failed, 38 at work, 2 done". '' for none, and when all of them ended before the chat's newest order.
 export function agentsSay(c: { agents?: readonly { state: string; endedAt: IsoTime | null }[]; agentsFrom?: IsoTime; words?: Pick<ChatWords, 'orderAt'> }): string {
   const { words } = c;
@@ -312,7 +327,7 @@ const QUESTIONS = new Set(['AskUserQuestion', 'ask_question']);
 const AGENTS = new Set(['Task', 'Agent', 'invoke_subagent']);
 export const FROM_CHAT = /^Message from (?:"[^\n]*?"|another Claude chat): /; // of another chat outside the app, as claude-history.ts writes it
 
-function wants(tool: string, input: unknown): string {
+export function wants(tool: string, input: unknown): string {
   const { whole, text, command, file } = readRequest(tool, input);
   if (OWN_REQUESTS.includes(tool)) return whole ? text : 'It wants to go on.';
   if (tool === 'ExitPlanMode') return 'It has a plan and wants your yes.';

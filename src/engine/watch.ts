@@ -101,6 +101,7 @@ const without = (list: readonly string[], those: readonly string[]): string[] =>
   });
 };
 const baseOf = (file: string): string => file.split('/').at(-1)!;
+const skipIn = (file: string, line: string): string => `${baseOf(file)}: ${line}`; // a long line is cut at its end
 // The verb of a git command, and what stands behind it.
 const verbOf = (w: readonly string[]): { verb: string | null; rest: string[] } => {
   let i = 1;
@@ -455,8 +456,8 @@ export class Watch {
     }
     for (const { file, added, removed } of item.diffs?.length ? skipsOf(item.diffs) : (call.skips ?? [])) {
       const more = without(added, removed).slice(0, Math.max(0, added.length - removed.length));
-      for (const [i, line] of more.entries()) this.took(c, item.callId, i, call, { how: 'skip', what: `${line} in ${baseOf(file)}`, at, seq });
-      const back = without(removed, added).map((line) => this.said(`${line} in ${baseOf(file)}`));
+      for (const [i, line] of more.entries()) this.took(c, item.callId, i, call, { how: 'skip', what: skipIn(file, line), at, seq });
+      const back = without(removed, added).map((line) => this.said(skipIn(file, line)));
       if (back.length) c.taken = c.taken.filter((t) => t.how !== 'skip' || !back.includes(t.what));
     }
   }

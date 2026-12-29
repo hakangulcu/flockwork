@@ -27,12 +27,26 @@
 .cw-text{margin-top:1px!important;font:var(--c-words);color:var(--c-ink1);display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .cw-far{margin-top:2px!important;font:var(--c-small);color:var(--c-ink3);overflow-wrap:anywhere}
 .cw-far .c-link{position:relative;z-index:1;text-align:left;color:var(--c-ink1)}.cw-far .c-link:hover{color:var(--c-ink)}
-.cw-far .c-link[data-is=failed]{color:var(--c-failed)}.cw-far em{font-style:normal;color:var(--c-failed)}
+.cw-far .c-link[data-is=failed]{color:var(--c-failed)}.cw-far em{white-space:nowrap;font-style:normal;color:var(--c-failed)}
 .cw-by .c-sign{margin-right:6px;vertical-align:-1px}
 
 /* a line of its own that opens something else: what he may not have heard, a question from before */
 .cw-more{position:relative;z-index:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:3px;padding-bottom:1px;text-align:left;font:var(--c-words);color:var(--c-ink1);overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
 .cw-more b{font-weight:500;color:var(--c-ink)}.cw-more:hover{color:var(--c-ink);text-decoration-color:var(--c-ink3)}
+
+/* the jobs of its agents, below it: smaller, and 20 px further in */
+.cw-jobs{margin:-4px 0 0 20px;padding-bottom:4px;list-style:none}
+.cw-jobs .cw-row{gap:0 11px;padding-block:3px 4px}.cw-jobs .cw-sign{margin-top:3px}.cw-jobs .cw-sign[data-is=asks]{margin-top:2px}.cw-jobs .cw-sign[data-is=works]{width:8px;height:8px;margin:6px 2.5px 0}
+.cw-jobs .cw-row .cw-name{font:500 14px/20px var(--c-font)}
+.cw-jobs .cw-text{margin-top:0!important;font:var(--c-small);color:var(--c-ink2)}
+.cw-jobs .cw-row[data-is=asks] .cw-state{color:var(--c-waits)}.cw-jobs .cw-state b{margin-right:10px;font-weight:400;color:var(--c-ink1)}
+.cw-fold{position:relative;z-index:1;display:flex;align-items:center;gap:11px;width:100%;height:27px;padding:0;text-align:left;font:var(--c-small);color:var(--c-ink2)}.cw-fold:hover{color:var(--c-ink)}.cw-fold em{flex:none;margin-left:-11px;font-style:normal;color:var(--c-failed)}
+.cw-fold span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}.cw-fold span~span{margin-left:-11px} /* one line of parts: what failed stays whole, the others give way */
+.cw-fold svg{flex:none;width:13px;height:13px;color:var(--c-ink3)}.cw-fold[aria-expanded=true] svg{transform:rotate(90deg)}
+.cw-row[data-lane] .cw-fold{grid-column:1/-1;height:20px;margin-top:10px;gap:8px}.cw-row[data-lane] .cw-fold :is(em,span~span){margin-left:-8px}
+/* one line: the last part goes to a second line that nobody sees when it has no room, and the first one, the account, gives way */
+.cw-one{display:flex;flex-wrap:wrap;height:20px;overflow:hidden;white-space:pre}.cw-one>span:first-child{display:flex;min-width:0;max-width:100%}
+.cw-one>span>span{flex:none}.cw-one>span>span:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.cw-one .c-link:focus-visible{outline-offset:-2px}
 
 /* a lane */
 .cw-row[data-lane]{margin:0;padding:15px 18px 17px;border:1.4px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card)}

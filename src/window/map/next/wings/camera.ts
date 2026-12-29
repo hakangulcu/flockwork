@@ -12,6 +12,7 @@ import { half, winged } from './paths';
 import { GAP, NEEDS, WIDEST, cardsRead, farSize, isAfar, piecesOf, rowsAt, willBeAfar } from './pieces';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
+import { DOWN, UP, atWorkIn, groundOf, trackAt } from './tracks';
 import { askers, broke, brokenOnes, failedAt, failedOnes, opens, silentOnes } from './world';
 
 const [LEAST, MOST] = [0.1, 2.6];
@@ -115,12 +116,14 @@ function focus(m: Model): Focus | null {
 function alongOf(m: Model, there: readonly Chat[], card: (c: Chat) => Box, hasRoom: (b: Box) => boolean): Focus['along'] {
   const [first] = there;
   if (!first) return null;
-  const far = (c: Chat) => Math.hypot(c.X - first.X, c.Y - first.Y);
-  const come = m.chats.filter((c) => !there.includes(c) && (c.works || c.asks !== null)).sort((a, b) => far(a) - far(b));
+  const far = (c: { X: number; Y: number }) => Math.hypot(c.X - first.X, c.Y - first.Y);
+  const chats = m.chats.filter((c) => !there.includes(c) && (c.works || c.asks !== null)).map((c) => ({ X: c.X, Y: c.Y, box: card(c) }));
+  const jobs = m.jobs.filter((t) => atWorkIn(m, t.lead) && t.now?.is === 'works').map((t) => ({ X: t.X, Y: t.Y, box: [...groundOf(m, t, t.X, t.Y)] as Box }));
+  const come = [...chats, ...jobs].sort((a, b) => far(a) - far(b));
   let all = around(there.map(card));
   let any = false;
   for (const c of come) {
-    const more = around([all, card(c)]);
+    const more = around([all, c.box]);
     if (hasRoom(more)) [all, any] = [more, true];
   }
   return any ? [all[0] - first.X, all[1] - first.Y, all[2] - first.X, all[3] - first.Y] : null;
@@ -251,6 +254,7 @@ export function fitted(m: Model, spare = 0): Look {
     const top = named.at(-1);
     if (top && c.groups.length) see(top.x - 14 - (c.headW || 320), top.y - (top.hp ?? 0) / 2 - 32);
   }
+  for (const t of m.jobs) if (t.vis >= 0.3) see(t.x - half(m), t.y - UP * m.Z);
   if (m.step.below || need > free(a)) {
     m.step.below = true;
     return even(below(Math.max(92, m.top.bottom + 12))); // it can have more lines
@@ -627,11 +631,13 @@ function follow(m: Model): void {
   if (!m.moving) m.shows = null;
   const o = id === 'silent' || id === 'failed' ? firstIn(m, id) : m.byId.get(id.replace(/^done:/, ''));
   const t = m.talks.get(id);
+  const job = trackAt(m, id);
   if (o?.is === 'agent' && !o.listed) withItsChat(m, o, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
     reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
   }
+  else if (job) reveal(m, job.X, job.Y + ((DOWN - UP) / 2) * m.Z, half(m), covered, ((UP + DOWN) / 2) * m.Z);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
   const two = m.bunches.find((g) => isPair(g.id) && (id === BUNCH + g.id || g.chats.some((c) => c.id === id))); // both stay in sight
   if (two) {
@@ -651,7 +657,7 @@ function fill(m: Model, at: Look): boolean {
   if (!bare || !may) return false;
   const [k, tx, ty] = at;
   const far = (c: Chat) => Math.hypot(c.X * k + tx - (m.VW - m.side) / 2, c.Y * k + ty - m.VH / 2);
-  const isHere = (id: string) => m.byId.has(id.replace(/^done:/, '')) || m.talks.has(id) || m.beyond.some((f) => farKey(f) === id);
+  const isHere = (id: string) => m.byId.has(id.replace(/^done:/, '')) || !!trackAt(m, id) || m.talks.has(id) || m.beyond.some((f) => farKey(f) === id);
   const id = [m.sel, m.stands].find((x) => x && isHere(x)) ?? m.chats.filter((c) => c.vis > 0.5).reduce((a, b) => (far(b) < far(a) ? b : a)).id; // not one that is leaving
   show(m, id, m.side);
   follow(m);

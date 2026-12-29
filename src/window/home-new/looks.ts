@@ -4,6 +4,7 @@ import type { BranchLook, Id, IsoTime } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { isDone } from '../calm/task/unheardLines';
 import type { Model } from '../model';
+import type { Thing } from '../side/thing';
 import { loudIn, newLooks, wordsIn } from '../told';
 import { NEWS_FOR } from './noticed';
 
@@ -20,10 +21,13 @@ export interface LookRow {
 }
 
 // opened, open: as in newLooks.
-export const looksOnHome = (model: Model, opened: ReadonlySet<Id>, open: Id | null): LookRow[] =>
+export const looksOnHome = (model: Model, opened: ReadonlySet<Id>, open: readonly Id[]): LookRow[] =>
   newLooks(model, opened, open)
     .filter((l) => model.now - Date.parse(l.at) < NEWS_FOR)
     .map((l) => rowOf(model, l));
+
+// The page of the first of them, with the others below it.
+export const pageOf = ([first, ...others]: readonly LookRow[]): Thing => ({ kind: 'told', chatId: first!.chatId, look: first!.id, ...(others.length ? { with: others.map((l) => l.id) } : {}) });
 
 function rowOf(model: Model, l: BranchLook): LookRow {
   const [f, ...rest] = loudIn(l);

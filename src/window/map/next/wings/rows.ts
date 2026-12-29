@@ -8,6 +8,7 @@ import { layout } from './layout';
 import { MIN, level, one, type Chat, type Model } from './model';
 import { ground } from '../hands/places';
 import { half } from './paths';
+import { groundOf } from './tracks';
 
 const [SPARE, SURE] = [60, 600]; // a row comes back when so many px more are free, and still are after so many ms
 const APART = 250; // ms between two counts while the day goes on
@@ -56,7 +57,7 @@ export function countRows(m: Model, from = m.laid): void {
 export function newsOf(m: Model): string {
   const c = m.byId.get(m.unfolded ?? '');
   const last = c?.is === 'chat' ? c.done[0]?.id : '';
-  return [m.VW, m.VH, m.unfolded, last, ...m.chats.map((q) => `${q.id},${Math.round(q.t.h)},${q.done.length},${q.t.n.stopped},${q.agents.length}`)].join('|');
+  return [m.VW, m.VH, m.unfolded, last, ...m.chats.map((q) => `${q.id},${Math.round(q.t.h)},${q.done.length},${q.t.n.stopped},${q.agents.length}`), ...m.jobs.map((t) => t.id)].join('|');
 }
 // And where it all stands: this is another one in each frame while the map glides.
 function keyOf(m: Model): string {
@@ -112,6 +113,7 @@ export function roofOf(m: Model, c: Chat): number {
   const [H, r, low] = [half(m), one(m, 'him-r'), c.y + c.h! / 2];
   const all = [
     ...m.chats.filter((q) => q !== c && q.vis > 0.05 && (!m.hand.has(q.id) || m.hand.has(c.id))).flatMap((q) => ground(m, q).map((b) => [q.x + b[0], q.y + b[1], q.x + b[2], q.y + b[3]] as const)),
+    ...m.jobs.filter((t) => t.vis > 0.05 && (!m.hand.has(t.lead.id) || m.hand.has(c.id))).map((t) => groundOf(m, t)),
     ...m.bunches.map(({ frame: f }) => [f.x, f.y, f.x + 2 * H, f.y + m.head] as const),
     [m.him.x - r, m.him.y - r, m.him.x + r, m.him.y + r] as const,
   ];
@@ -120,7 +122,7 @@ export function roofOf(m: Model, c: Chat): number {
 
 // Lays the map as it would stand at rest, and puts all back: what glides goes on gliding from where it is.
 export function asIfStill<T>(m: Model, look: () => T): T {
-  const all: object[] = [m, m.him, ...m.chats, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values()];
+  const all: object[] = [m, m.him, ...m.chats, ...m.jobs, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values()];
   const inner = m.chats.flatMap((c) => [c.ext, c.bow, c.lev, c.low]);
   const was = [...all, ...inner].map((o) => [o, { ...o }] as const);
   try {

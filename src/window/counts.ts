@@ -1,8 +1,8 @@
 // How many need him, and how many chats and agents are at work. The one place that counts them: the tabs, the bottom line,
 // Home, All projects and the map all say these numbers.
-import { asksHim } from '../shared/map-data';
+import { asksHim, works } from '../shared/map-data';
 import type { Chat, Id, Provider, Task } from '../shared/protocol';
-import { TOGETHER, endedAsking, presentAgents } from '../shared/says';
+import { TOGETHER, endedAsking, failedSince, presentAgents } from '../shared/says';
 import { awaitsAnswer, isQuiet, isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
@@ -13,6 +13,7 @@ export interface Counts {
   ended: Chat[]; // whose question to him at the end of a turn is still open, the newest first. Nothing stands still for it: it is in no number
   chats: number; // at work, as far as the app knows: not a silent one, nor one that answers a short question. One that waits for him is counted there, not here
   agents: number; // at work, whatever their chat does
+  left: readonly Id[]; // in no number: leftOut
   reads: boolean; // the first look at the open chats goes on: what is not found yet does not count as nobody
 }
 
@@ -21,11 +22,11 @@ const asks = (model: Model, c: Chat): boolean => (NEXT ? !model.offline && (asks
 // What every number counts: the yellow signs, and the red ones until he presses Seen. A white sign (silent, used up) is counted
 // nowhere: there is nothing to answer. The earlier look counts these too. Not for what may type into a terminal: see mayAsk.
 export const waitsForHim = (model: Model, c: Chat): boolean => (NEXT ? asks(model, c) || (c.state === 'crashed' && model.needsYou(c)) : model.needsYou(c));
-// Chats that failed, and agents of them, which he has seen since (Model.needsYou, Model.failed). No number counts these, and while somebody
+// Chats that failed, and agents of them, which he has seen since (Model.needsYou, Model.failed), or of a chat that is left out. No number counts these, and while somebody
 // else of the piece works they do not say how it stands.
 export function seenFailures(model: Model): Set<Id> {
   if (model.offline) return new Set();
-  return new Set(model.chats.flatMap((c) => [...(c.state === 'crashed' && !waitsForHim(model, c) ? [c.id] : []), ...(model.failed(c) ? [] : presentAgents(c).flatMap((a) => (a.state === 'failed' ? [a.id] : [])))]));
+  return new Set(model.chats.flatMap((c) => [...(c.state === 'crashed' && !waitsForHim(model, c) ? [c.id] : []), ...presentAgents(c).flatMap((a) => (a.state === 'failed' && (leftOut(model).has(c.id) || !failedSince(c).includes(a)) ? [a.id] : []))]));
 }
 // So many are counted, and nobody of them asks: the number is white.
 export const isCalm = (model: Model, chats: readonly Chat[]): boolean => NEXT && chats.length > 0 && !chats.some((c) => asks(model, c));
@@ -42,9 +43,34 @@ export const asksOnScreen = (c: Chat): boolean => awaitsAnswer(c) || !!c.asksTru
 // A command of a chat asked a model one thing (map/next/wings/questions.ts): that is a question, and no chat of his.
 export const isShort = (c: Pick<Chat, 'found' | 'parentId'>): boolean => c.found === 'command' && !!c.parentId;
 
+// A command of another chat started it, in a terminal too, and he never wrote to it since: its first order was no word of his.
+export const ranForAnother = (c: Chat): boolean => c.found === 'command' || (!!c.found && !!c.parentId && !c.words?.hisAt);
+
+// Those of them that rest and belong to no piece of work, as the one that started them is gone: what a command ran for nobody that the
+// app knows is no chat of his, so Home has no row for it, and no sign or number that he sees counts it. One at work or that needs him is
+// none of these.
+const lefts = new WeakMap<Model, ReadonlySet<Id>>();
+export function leftOut(model: Model): ReadonlySet<Id> {
+  let left = lefts.get(model);
+  if (!left) lefts.set(model, (left = new Set(NEXT && model.chats.some(ranForAnother) ? model.projects.flatMap((p) => restingAlone(model, p.id)) : [])));
+  return left;
+}
+function restingAlone(model: Model, project: Id): Id[] {
+  return works(model.app, project).flatMap(({ chats }) => {
+    const known = new Set<Id>(); // of this piece of work so far, those that show
+    return chats.flatMap(({ id, by }) => {
+      const c = model.chat(id);
+      if (!c || !model.live(c)) return [];
+      const alone = !model.task(c.taskId) && !(by && known.has(by));
+      known.add(id);
+      return alone && ranForAnother(c) && !isWorking(c) && !waitsForHim(model, c) ? [id] : [];
+    });
+  });
+}
+
 // project: of that one alone; else of all.
 export function countOf(model: Model, project?: Id): Counts {
-  if (model.offline) return { waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }; // not known
+  if (model.offline) return { waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, left: [], reads: false }; // not known
   const here = (x: { projectId: Id }) => project === undefined || x.projectId === project;
   const live = model.chats.filter((c) => here(c) && model.live(c));
   return {
@@ -58,6 +84,7 @@ export function countOf(model: Model, project?: Id): Counts {
       .map((x) => x.c),
     chats: live.filter((c) => !isShort(c) && isWorking(c) && !isSilent(c) && !waitsForHim(model, c)).length,
     agents: live.reduce((n, c) => n + (c.agents ?? []).filter((a) => a.state === 'working').length, 0),
+    left: live.filter((c) => leftOut(model).has(c.id)).map((c) => c.id),
     reads: !!model.app.readsOpenChats,
   };
 }

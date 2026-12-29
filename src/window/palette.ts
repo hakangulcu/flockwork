@@ -2,9 +2,10 @@
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id, Project } from '../shared/protocol';
 import { fold } from '../shared/text';
+import type { Verdict } from '../shared/verdict';
 import { called, pairOf } from './both/words';
 import type { Section } from './components/Settings';
-import { countOf, isSilent, needsHim, waitsForHim } from './counts';
+import { countOf, isSilent, leftOut, needsHim, waitsForHim } from './counts';
 import { listWords, taskWords } from './listWords';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
@@ -54,6 +55,7 @@ export interface PaletteItem {
 export interface PaletteContext {
   model: Model;
   projects: readonly Project[]; // in the order of the tabs
+  verdicts?: ReadonlyMap<Id, Verdict>; // on the tasks, for the sign that their tab has
   view: string; // the project that shows, or 'all'
   shut: boolean;
   hasFolded: boolean;
@@ -118,9 +120,10 @@ export function settingLines({ model, projects, canSmall }: Pick<PaletteContext,
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
-  const { model, projects, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
+  const { model, projects, verdicts, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
   const items: PaletteItem[] = [];
   const live = model.chats.filter((c) => model.live(c));
+  const counted = live.filter((c) => !leftOut(model).has(c.id));
 
   // Chats across all projects (opening a chat never approves a pending permission).
   for (const c of live) {
@@ -150,7 +153,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     if (t.status === 'dismissed') continue;
     const p = model.project(t.projectId);
     const cs = live.filter((c) => c.taskId === t.id);
-    const { working, ...sum } = NEXT ? { ...taskWords(model, cs), working: cs.filter((c) => model.atWork(c) && !isSilent(c)).length } : taskSummary(model, cs);
+    const { working, ...sum } = NEXT ? { ...taskWords(model, cs, 0, verdicts), working: cs.filter((c) => model.atWork(c) && !isSilent(c)).length } : taskSummary(model, cs);
     const dot = 'sign' in sum ? sum.sign : sum.dot;
     const meta =
       t.status === 'suggested'
@@ -188,13 +191,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     kind: 'project',
     label: 'All projects',
     shortcut: '⌘2',
-    sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(live.length)}`,
+    sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(counted.length)}`,
     keywords: 'all projects overview',
     inView: view === 'all',
     action: { type: 'project', view: 'all' },
   });
   projects.forEach((p, i) => {
-    const cs = live.filter((c) => c.projectId === p.id);
+    const cs = counted.filter((c) => c.projectId === p.id);
     const at = countOf(model, p.id);
     const q = needsHim(at);
     const w = NEXT ? at.chats : model.offline ? 0 : cs.filter(isWorking).length;
@@ -205,7 +208,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
       shortcut: i < 7 ? `⌘${i + 3}` : undefined,
-      dot: NEXT ? taskWords(model, cs, at.tasks.length).sign : q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
+      dot: NEXT ? taskWords(model, cs, at.tasks.length, verdicts).sign : q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
       needs: q > 0,
       inView: view === p.id,
       action: { type: 'project', view: p.id },

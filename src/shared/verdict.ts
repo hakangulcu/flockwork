@@ -81,7 +81,8 @@ export interface Facts {
   untrusted: string | null; // the project that he does not trust yet
   works: boolean; // a chat is at its work, or looks at it
   held: { is: 'limit' | 'silent'; says: string; move: string | null } | null; // nobody is at work, and one it needs cannot go on, or gives no sign
-  agentsFailed: number;
+  agentsFailed: number; // since his last order to a chat of it
+  unread?: boolean; // the first look at the open chats goes on: which of their agents failed is not known yet
   stopped: { name: string; at: IsoTime | null } | null; // who writes the code was stopped
   unheard: number; // what he may not have heard
   unchecked: string | null; // whether the app looked for that
@@ -124,6 +125,7 @@ function addsOf(f: Facts): string[] {
     f.agentsFailed ? `${many(f.agentsFailed, 'agent')} failed` : null,
     f.stopped && `${f.stopped.name} was stopped`,
     f.unheard ? `${many(f.unheard, 'thing')} you may not have heard` : null,
+    f.unread ? 'its agents are not read yet' : null,
     ...proof,
     f.unchecked,
     openPull(f) ? there : null,
@@ -154,10 +156,14 @@ export function verdictOf(f: Facts): Verdict {
   if (f.held) return says(f.held.is, f.held.says, 'ring', f.held.is === 'silent' ? press('open', 'Open the chat') : f.held.move ? press('move', `Move to ${f.held.move}`) : null);
 
   const { way = 'merge', step } = git ?? {};
+  const failed = t.checks?.failed ?? 0;
+  const broken = `Not ready: ${many(failed, 'check')} failed`;
+  const back = to ? press('send back', 'Send back…', true) : null;
   if (step === 'conflict' || (way === 'push' && git?.conflicts?.length)) return says('conflict', `Not ready: conflicts with ${t.baseBranch}`, 'cross', lets('resolve', 'resolve it'), 'failed');
   if (git?.step === 'blocked') {
     const b = git.blocker;
-    const blocked = (why: string, button = press('check', 'Check again')) => says('blocked', `Not ready: ${why}`, 'ring', button);
+    // A failed check stands first, and is the first thing to do.
+    const blocked = (why: string, button = press('check', 'Check again')) => (failed ? says('blocked', `${broken}, ${why}`, 'cross', back ?? button, 'failed') : says('blocked', `Not ready: ${why}`, 'ring', button));
     if (b?.is === 'uncommitted') return blocked(`${many(b.files ?? b.items.length, 'file is', 'files are')} not committed`, lets('commit', 'commit'));
     if (b?.is === 'in the way') return blocked(`files in your copy of ${t.baseBranch} are in the way`);
     if (b?.ask === 'commit') return blocked('its code is on another branch', lets('commit', 'commit'));
@@ -168,8 +174,7 @@ export function verdictOf(f: Facts): Verdict {
   if (merge === 'error') return says('unknown', 'The app cannot say where its branch stands', 'ring', press('check', 'Check again'));
   if (!t.branch || step === 'empty') return f.stopped ? says('empty', at('Stopped', f.stopped.at), null) : says('empty', `Nothing to ${way} yet`, null);
   if (!step) return says('reading', f.restedAt ? at('Finished', f.restedAt) : 'Reading its branch…', 'ring'); // git has not answered: nobody knows more
-  const failed = t.checks?.failed ?? 0;
-  if (failed && !passedThere(f)) return says('checks', `Not ready: ${many(failed, 'check')} failed`, 'cross', to ? press('send back', 'Send back…', true) : null, 'failed');
+  if (failed && !passedThere(f)) return says('checks', broken, 'cross', back, 'failed');
 
   const add = adds.length ? `, ${adds[0]}` : '';
   const open = !!add;
