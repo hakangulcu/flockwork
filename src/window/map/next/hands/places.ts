@@ -9,9 +9,9 @@ import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { broke, talkRoom, wantHim } from '../wings/world';
-import { HEAD as HIGH, LANE, PAD, SAID, footOf, framesOf, isBetween, isOver, isTwo, toldBy } from '../wings/groups';
+import { LANE, PAD, SAID, footOf, framesOf, headOf, regroup, isBetween, isOver, isTwo, toldBy } from '../wings/groups';
 import { groundOf as groundOfJob, roomOf } from '../wings/tracks';
-import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
+import { ROOM, down, lay, layFrames, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
 export interface Arranged {
   places: ReadonlyMap<Id, Spot>; // of chats: the upper left corner of the card
@@ -66,7 +66,7 @@ function planOf(m: Model): Plan {
     const [over, under] = [isOver(m, c) ? ORDER * m.Z : 0, !c.group && toldBy(m, c) ? SAID * m.Z : 0];
     return over || under ? [[card[0], card[1] - over, card[2], card[3] + under], ...more] : [card, ...more];
   };
-  const unit = (c: Chat): Unit => ({ id: c.id, ...(c.group === c ? { frame: { pad: PAD, head: HIGH * m.Z, foot: footOf(m, c) } } : {}), kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: boxes(c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
+  const unit = (c: Chat): Unit => ({ id: c.id, ...(c.group === c ? { frame: { pad: PAD, head: headOf(m), foot: footOf(m, c) } } : {}), kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: boxes(c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
   // Beside a wing there is room for what he said; before a bare card it needs some.
   const n = m.roots.length;
   const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
@@ -81,7 +81,7 @@ function planOf(m: Model): Plan {
 // What he arranged is kept, so a fault in it would come back each time the map opens. Then it stands in the order of the app.
 function laidOut(plan: Plan, was: Laid | null): Laid {
   try {
-    return lay(plan, was);
+    return plan.sides ? layFrames(plan, was, was?.out ?? new Set()) : lay(plan, was);
   } catch (e) {
     console.error('The map could not be laid out as it is arranged', e);
     return lay({ ...plan, places: new Map(), groups: [], mid: null }, null);
@@ -118,6 +118,7 @@ export function stand(m: Model): Laid['him'] | null {
     const known = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid);
     m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, ...known, him: m.laid.his.length ? m.laid.him : known!.him }) };
     m.second = Math.max(m.second, m.laid.second ?? 0);
+    regroup(m);
     m.stood = new Map([...m.stood, [arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks, him: m.laid.him }]]); // not changed in place, as m.rooms
   }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });

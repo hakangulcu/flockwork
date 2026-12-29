@@ -3,17 +3,17 @@
 import type { Id } from '../../../../shared/protocol';
 import { hisOf } from '../hands/column';
 import { EDGE, FOOT, ROOF, allBeside } from './camera';
-import { layout } from './layout';
 import { level, type Chat, type Deal, type Frame, type Model, type Msg, type Talk } from './model';
 import { half } from './paths';
 import { begins } from './pieces';
-import { asIfStill } from './rows';
 import { roomOf } from './tracks';
 import { latest } from './world';
 
 // px of the map around the cards of a group; its head, with its name and his order; at its foot what another group told it; and between
 // two columns, where the lines run.
-export const [PAD, HEAD, SAID, LANE] = [24, 108, 48, 72];
+export const [PAD, SAID, LANE] = [24, 48, 72];
+const HEAD = 108;
+export const headOf = (m: Model): number => HEAD * m.Z * (m.deal?.tall ?? 1);
 const SAYS = 0.4; // how small a card still says its sentence: a column that fits the height so needs no second one
 const CARD = 280; // px of the window: how wide a card has to be at least in two columns, from afar. 312 has no room beside the strip of the list
 
@@ -25,10 +25,13 @@ function groupsOf(m: Model): Chat[] {
   const all = m.chats.filter((c) => begins(m, c) && (c.jobs.length || c.kids.some((k) => !k.asked && !begins(m, k))));
   return all.filter((c) => !tree(c).some((q) => q !== c && all.includes(q)));
 }
+// Whom he put out of its frame stands alone, with all whom that one leads (column.ts).
 function mark(m: Model, groups: readonly Chat[]): void {
+  const its = (c: Chat): Chat[] => [c, ...c.kids.filter((k) => !m.laid?.out?.has(k.id)).flatMap(its)];
   for (const c of m.chats) c.group = null;
-  if (m.deal?.framed) for (const g of groups) for (const c of tree(g)) c.group = g;
+  if (m.deal?.framed) for (const g of groups) for (const c of its(g)) c.group = g;
 }
+export const regroup = (m: Model): void => mark(m, groupsOf(m));
 
 // px of the map that a column has at most, and both together.
 const mostHigh = (m: Model): number => (m.VH - m.top.bottom - ROOF - FOOT) / SAYS;
@@ -42,6 +45,7 @@ function around(m: Model, all: readonly Chat[], at: 'now' | 'later'): Box {
     const [x, y] = at === 'now' ? [c.x, c.y] : [c.X, c.Y];
     add(x - c.ext.L, y - c.U, x + c.ext.R, y + c.D);
     for (const t of c.jobs) {
+      if (m.laid?.out?.has(t.id)) continue;
       const [x, y, high] = [at === 'now' ? t.x : t.X, at === 'now' ? t.y : t.Y, roomOf(m, t)];
       add(x - half(m), y - high, x + half(m), y + high);
     }
@@ -52,7 +56,7 @@ function around(m: Model, all: readonly Chat[], at: 'now' | 'later'): Box {
 // The map opens, or he pressed "Tidy up": in the order of the map each goes to the column that is shorter, if one has no room for all.
 export function deal(m: Model, lay: () => void): void {
   const groups = groupsOf(m);
-  const one: Deal = { framed: groups.length > 1, second: new Set(), known: new Set(m.roots.map((c) => c.id)), top: 0, kept: false, old: false };
+  const one: Deal = { framed: groups.length > 1, second: new Set(), known: new Set(m.roots.map((c) => c.id)), tall: m.deal?.tall ?? 1, other: false, top: 0, kept: false, old: false };
   [m.deal, m.second] = [one, 0];
   mark(m, groups);
   if (!one.framed || m.roots.length < 2) return;
@@ -61,7 +65,7 @@ export function deal(m: Model, lay: () => void): void {
   const free = m.roots.filter((c) => !his.has(c.id));
   const highOf = (c: Chat): number => {
     const [, y0, , y1] = around(m, tree(c), 'later');
-    return y1 - y0 + level(m, 'gap') + (c.group ? HEAD * m.Z + PAD : 0);
+    return y1 - y0 + level(m, 'gap') + (c.group ? headOf(m) + PAD : 0);
   };
   const high = new Map(free.map((c) => [c.id, highOf(c)]));
   if ([...high.values()].reduce((a, b) => a + b, 0) <= mostHigh(m)) return;
@@ -78,14 +82,9 @@ export function deal(m: Model, lay: () => void): void {
   if (allBeside(m) * 2 * half(m) < CARD) [m.deal, m.second] = [one, 0];
 }
 
-// "Tidy up" while he looks: the columns are dealt from how large all are now, and the cards glide there. Where they begin stays.
-export function dealAgain(m: Model): void {
-  const { top = null } = m.deal ?? {};
-  const now = asIfStill(m, () => {
-    deal(m, () => layout(m));
-    return m.deal!;
-  });
-  [m.deal, m.second, m.moving] = [{ ...now, top }, 0, true];
+// "Tidy up" while he looks, or Undo of that: the cards glide into those columns. Where they begin stays.
+export function dealAs(m: Model, to: Deal): void {
+  [m.deal, m.second, m.moving] = [{ ...to, top: m.deal?.top ?? null, tall: m.deal?.tall ?? 1 }, 0, true];
   dealt(m);
 }
 
@@ -99,7 +98,7 @@ export function dealt(m: Model): void {
     if (fresh.length || gone || framed !== was.framed) {
       const second = new Set([...was.second].filter((id) => m.roots.some((c) => c.id === id)));
       if (framed) for (const c of fresh) if (isShorter(m, second)) second.add(c.id);
-      m.deal = { framed, second, known: new Set(m.roots.map((c) => c.id)), top: framed === was.framed ? was.top : null, kept: was.kept, old: was.old || framed };
+      m.deal = { framed, second, known: new Set(m.roots.map((c) => c.id)), tall: was.tall, other: was.other, top: framed === was.framed ? was.top : null, kept: was.kept, old: was.old || framed };
     }
   }
   mark(m, groups);
@@ -150,7 +149,7 @@ export function between(m: Model, t: Pick<Talk, 'a' | 'b' | 'list' | 'owed'>, of
   const from = to === t.a ? t.b : t.a;
   const [a, b] = [groundFor(m, from), groundFor(m, to)];
   const y1 = to.group ? b[3] - 30 * m.Z : b[3] + (SAID / 2) * m.Z;
-  const y0 = from.group ? Math.max(a[1] + HEAD * m.Z, Math.min(y1, a[3] - PAD)) : Math.max(a[1] + 14, Math.min(y1, a[3] - 14));
+  const y0 = from.group ? Math.max(a[1] + headOf(m), Math.min(y1, a[3] - PAD)) : Math.max(a[1] + 14, Math.min(y1, a[3] - 14));
   if (a[0] < b[2] && b[0] < a[2]) {
     const lane = Math.min(a[0], b[0]) - 12 - off;
     return [[a[0], y0], [lane, y0], [lane, y1], [b[0], y1]];
@@ -172,22 +171,17 @@ export function overTop(m: Model, c: Chat, [px, py]: readonly [number, number], 
   return [[px, py], [fork, py], [fork, top], [left, top], [left, y], [c.x - half(m), y]];
 }
 
-// The frames as the cards stand now. One of them in his hand does not pull it along, and who stands elsewhere is not in it.
+// The frames as the cards stand now. One of them in his hand does not pull it along.
 export function framesOf(m: Model): Frame[] {
   if (!m.deal?.framed) return [];
   const was = new Map(m.frames.map((f) => [f.root, f]));
-  const all = m.chats.filter((c) => c.group === c).map((root): Frame => {
-    const its = (c: Chat): Chat[] => [c, ...c.kids.filter((k) => !m.laid?.took.get(k.id)?.gone).flatMap(its)];
+  return m.chats.filter((c) => c.group === c).map((root): Frame => {
     const before = was.get(root);
-    if (before && m.held && !m.hand.has(root.id) && tree(root).some((c) => m.hand.has(c.id))) return before;
-    const [x0, y0, x1, y1] = around(m, its(root), 'now');
-    return { root, x0: x0 - PAD, y0: y0 - HEAD * m.Z, x1: x1 + PAD, y1: y1 + PAD + footOf(m, root) };
+    const its = m.chats.filter((c) => c.group === root);
+    if (before && m.held && !m.hand.has(root.id) && its.some((c) => m.hand.has(c.id))) return before;
+    const [x0, y0, x1, y1] = around(m, its, 'now');
+    const f = { root, x0: x0 - PAD, y0: y0 - headOf(m), x1: x1 + PAD, y1: y1 + PAD + footOf(m, root) };
+    const [at, by] = [m.laid?.frames?.get(root.id), root.x - root.X];
+    return at && !m.hand.has(root.id) ? { ...f, x0: Math.min(f.x0, at[0] + by), y0: Math.max(f.y0, at[1] + root.y - root.Y), x1: Math.max(f.x1, at[2] + by) } : f;
   });
-  // In a column they are all as wide as the widest.
-  for (const second of [false, true]) {
-    const col = all.filter((f) => !f.root.parent && m.laid?.free.has(f.root.id) && !m.hand.has(f.root.id) && isSecond(m, f.root) === second);
-    const [x0, x1] = [Math.min(...col.map((f) => f.x0)), Math.max(...col.map((f) => f.x1))];
-    for (const f of col) [f.x0, f.x1] = [x0, x1];
-  }
-  return all;
 }

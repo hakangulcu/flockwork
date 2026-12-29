@@ -142,9 +142,11 @@ export interface Deal {
   framed: boolean; // each group stands in a frame: there were several once
   second: ReadonlySet<Id>; // who stands in the second column
   known: ReadonlySet<Id>; // of his chats: who has a column
+  tall: number; // how much higher the heads of the groups are than from near, so that their letters have room when all of it is in the window
   top: number | null; // where both begin; null: that comes with the next layout
   kept: boolean; // from before he went to another project
   old: boolean; // somebody came or went since: dealt anew, they could stand elsewhere
+  other: boolean; // the window is another one, and dealt anew they would stand in another number of columns
 }
 // The frame of a group: around all of it, wherever its cards are now.
 export interface Frame {

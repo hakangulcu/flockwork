@@ -19,13 +19,14 @@ import { canName, spread } from './calm';
 import { carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { allBeside, byHand, endOf, fit, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { allBeside, byHand, dealFits, endOf, fit, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tidy, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf, type Pressed } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
-import { PAD, dealAgain, isSecond } from './groups';
-import { piecesOf, sentenceOf, telling } from './pieces';
+import { PAD, dealAs, isSecond, isTwo } from './groups';
+import { stuckAt } from './heads';
+import { piecesOf, sentenceOf, telling, type Piece } from './pieces';
 import { questionIn, toggle } from './questions';
 import { COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
@@ -2608,7 +2609,7 @@ it('the map ends as at rest with a chat open at the side and after he answered o
         expect(m.cut).toBe(true);
         return m;
       };
-      for (const id of ['n7', 'n9', 'n2']) {
+      for (const id of ['n5', 'n8', 'n10', 'n14']) {
         const m = at();
         const before = view(m);
         show(m, id, SIDE);
@@ -2672,6 +2673,7 @@ const away = (m: Model) => {
   expect(m.near).toBe(0);
   return m;
 };
+const isUnderHead = (m: Model, x: number, y: number) => stuckAt(m).some(([l, r, end]) => x * across(m) + m.tx > l && x * across(m) + m.tx < r && y * m.k + m.ty < end);
 // A point of the map on the screen.
 const onScreen = (m: Model, x: number, y: number) => [x * across(m) + m.tx, y * m.k + m.ty] as const;
 
@@ -2807,6 +2809,7 @@ it('at every size each word stands on its own card or beside it: none lies on an
 
 /* ---------- several pieces of work at once ---------- */
 
+type Box4 = readonly [x0: number, y0: number, x1: number, y1: number];
 // The same day after somebody came, went or changed.
 function goOn(m: Model, change: (chats: MapChat[]) => MapChat[], tasks?: { id: string; name: string }[]): void {
   const { events } = withAfarDay(makeDemo(NOW), 'groups', NOW);
@@ -2818,6 +2821,8 @@ function goOn(m: Model, change: (chats: MapChat[]) => MapChat[], tasks?: { id: s
   rest(m);
 }
 const roots = (m: Model, second: boolean) => m.roots.filter((c) => isSecond(m, c) === second).sort((a, b) => a.y - b.y).map((c) => c.id);
+const pieceIn = (m: Model, f: Model['frames'][number]) => piecesOf(m).find((p) => p.first === f.root)!.id;
+const nameIn = (m: Model, f: Model['frames'][number]) => piecesOf(m).find((p) => p.first === f.root)!.name;
 const boxes = (m: Model): [string, number, number, number, number][] => m.frames.map((f) => [f.root.id, f.x0, f.y0, f.x1, f.y1]);
 
 it('several pieces of work stand each in a frame, in two columns where one is too high and both have room; one alone has none', () => {
@@ -2850,6 +2855,124 @@ it('the head of a group has its name, how many work, how it stands and from 44 %
   }
 });
 
+it('the head of a frame says what is true of those who stand in it, and of nobody else: who asks there is seen at it, also with a task of his own; one of the task outside it changes nothing', () => {
+  const m = afarDay('groups', 2102, 1053);
+  const heads = () => Object.fromEntries(m.frames.map((f) => [f.root.id, piecesOf(m).find((p) => p.first === f.root)!]).map(([id, p]) => [id, [(p as Piece).name, (p as Piece).is, (p as Piece).count]]));
+  const lead = m.frames.map((f) => f.root).find((c) => nameIn(m, m.frames.find((f) => f.root === c)!) === 'Delivery page in four sizes')!;
+  const kid = lead.kids.at(-1);
+  const asking = { screenWaits: 'It asks for your permission on its screen.' } as Partial<MapChat>;
+  // One whom it leads has another task, and asks.
+  goOn(m, (all) => all.map((c) => (c.id === kid!.id ? { ...c, taskId: 'own', ...asking } : c)), [{ id: 'own', name: 'Load of the limit' }]);
+  expect(heads()[lead.id]!.slice(0, 2)).toEqual(['Delivery page in four sizes', 'asks']);
+  // One of the same task whom nobody leads stands outside, comes first and asks: the frame stays as it was, and that card says whose it is.
+  const day = afarDay('groups', 2102, 1053);
+  const before = piecesOf(day).find((p) => p.first.id === lead.id)!;
+  goOn(day, (all) => [{ ...all.find((c) => c.id === kid!.id)!, id: 'alone', parentId: null, ...asking }, ...all]);
+  const [after, alone] = [lead.id, 'alone'].map((id) => piecesOf(day).find((p) => p.first.id === id)!);
+  expect([after!.is, after!.name, after!.chats.length, day.frames.some((f) => f.root.id === lead.id)]).toEqual([before.is, before.name, before.chats.length, true]);
+  expect([alone!.is, alone!.chats.length, alone!.name.startsWith('Delivery page in four sizes')]).toEqual(['asks', 1, true]);
+  // Two leads in one task: each has its head, and counts its own.
+  const twice = afarDay('groups', 2102, 1053);
+  goOn(twice, (all) => [...all, ...all.filter((c) => c.id === lead.id || c.id === kid!.id).map((c) => ({ ...c, id: `${c.id}2`, parentId: c.id === kid!.id ? `${lead.id}2` : null }))]);
+  const its = piecesOf(twice).filter((p) => p.first.group && p.first.id.startsWith(lead.id));
+  expect([its.map((p) => p.chats.length), new Set(its.map((p) => p.name)).size, twice.frames.length]).toEqual([[lead.kids.length + 1, 2], 2, 7]);
+});
+
+it('no frame ever lies round or over a card that is not in it, or over another frame, wherever he puts cards', () => {
+  const over = (a: Box4, b: Box4) => a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1;
+  let looked = 0;
+  for (let first = 1; first <= 24; first++) {
+    let seed = first * 7919;
+    const any = (n: number) => ((seed = (seed * 16807) % 2147483647) / 2147483647) * n;
+    const day = first % 2 ? dayOf('stress', NOW) : dayOf('swarm', NOW);
+    const m = open(day, first % 3 ? 2324 : 1440, 1300);
+    rest(m);
+    byHand(m);
+    let places: Places = {};
+    for (let i = 0; i < 6; i++) {
+      const c = m.chats[Math.floor(any(m.chats.length))]!;
+      const [x, y] = any(1) < 0.6 ? [any(900) - 450, any(300) - 150] : [any(3000) - 1000 - c.x, any(3000) - c.y];
+      places = kept(drag(m, c.id, x, y).act, places);
+      put(m, day, places);
+      const frames = m.frames.map((f) => [f.root, [f.x0, f.y0, f.x1, f.y1] as Box4] as const);
+      const bad = frames.flatMap(([root, f], j) => [
+        ...m.chats.filter((q) => q.group !== root && over(f, [q.x - half(m), q.y - q.h! / 2, q.x + half(m), q.y + q.h! / 2])).map((q) => `${root.name} on ${q.name}`),
+        ...frames.slice(j + 1).filter(([, o]) => over(f, o)).map(([o]) => `${root.name} on the frame of ${o.name}`),
+      ]);
+      looked += frames.length;
+      expect([first, i, bad]).toEqual([first, i, []]);
+    }
+  }
+  expect(looked).toBeGreaterThan(300);
+});
+
+it('"Tidy up" puts back what he moved and deals the columns, in one way, and Undo brings back both; in another window it is offered where the columns would be another number', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const fresh = [roots(m, false), roots(m, true)];
+  const [a, b] = [m.byId.get(fresh[0]![0]!) as Chat, m.byId.get(fresh[1]![0]!) as Chat];
+  const places = { [a.id]: { x: -900, y: 300 }, [b.id]: { x: 5000, y: 900 } };
+  put(m, day, places);
+  const was = tidy(m)!;
+  rest(m);
+  expect([roots(m, false), roots(m, true)]).toEqual(fresh);
+  put(m, day, {});
+  expect([roots(m, false), roots(m, true), m.places.size]).toEqual([...fresh, 0]);
+  dealAs(m, was);
+  put(m, day, places);
+  expect([m.deal!.second, corner(m, a), corner(m, b)]).toEqual([was.second, places[a.id], places[b.id]]);
+  // Only the window changed.
+  const w = open(day, 1200, 1300);
+  rest(w);
+  w.clock += 60_000;
+  const other = (wide: number) => {
+    sized(w, wide, 1300);
+    resized(w);
+    rest(w);
+    return [dealFits(w), w.deal!.other, isTwo(w)];
+  };
+  expect([other(1300), other(2324), other(1200)]).toEqual([[false, false, false], [true, true, false], [true, false, false]]);
+});
+
+it('the head of a group that is cut above stays at that edge until the frame leaves, and a press there is one on the head; it gives way to a question with its buttons', () => {
+  const m = afarDay('groups', 1440, 900);
+  byHand(m);
+  const f = m.frames.find((q) => nameIn(m, q) === 'Refunds over two cards')!;
+  const at = (k: number, y: number) => {
+    [m.k, m.tx, m.ty] = [k, 60, 200 - y * k];
+    rest(m);
+    const words = drawn(m).words.filter((w) => w.s === 'Refunds over two cards');
+    const at = words[0]?.y1 ?? 0;
+    return { words, hit: m.hits.findLast(([id, x, hy, w, h]) => id.startsWith('piece:') && 700 >= x * across(m) + m.tx && 700 <= (x + w) * across(m) + m.tx && at >= hy * m.k + m.ty && at <= (hy + h) * m.k + m.ty)?.[0] };
+  };
+  // From far enough no card has buttons: it stands there over all of them, once.
+  for (let y = f.y0 + 200; y < f.y1 - 60; y += 40) {
+    const { words, hit } = at(0.6, y);
+    expect([y, words.length, words[0]!.y0 > m.top.bottom, hit]).toEqual([y, 1, true, pieceIn(m, f)]);
+  }
+  expect(at(0.6, f.y1 + 150).words).toEqual([]);
+  // Near, the card that asks has its buttons there.
+  const c = m.chats.find((q) => q.group === f.root && q.asks !== null)!;
+  expect(at(1, c.y).words).toEqual([]);
+  expect(at(1, c.y + c.h! / 2 + 60).words.length).toBe(1);
+});
+
+it('when all of a day is in the window the name of each group stands above its cards, also where the map is very small', () => {
+  for (const [which, w, h] of [['groups', 1440, 900], ['groups', 1054, 739], ['full', 1054, 739]] as const) {
+    const m = afarDay(which, w, h);
+    fit(m);
+    rest(m);
+    const { words } = drawn(m);
+    for (const f of m.frames) {
+      const name = words.find((q) => q.s === nameIn(m, f) && q.y0 >= f.y0 * m.k + m.ty - 1)!;
+      const first = Math.min(...m.chats.filter((c) => c.group === f.root).map((c) => (c.y - c.h! / 2) * m.k + m.ty));
+      expect([which, w, name.s, name.y1 <= first]).toEqual([which, w, name.s, true]);
+    }
+  }
+});
+
 it('nobody changes his column by himself: who comes stands at the foot of the shorter one, who goes lets those below move up; "Tidy up" deals them anew', () => {
   const m = afarDay('groups', 2102, 1053);
   const [one, two] = [roots(m, false), roots(m, true)];
@@ -2869,7 +2992,7 @@ it('nobody changes his column by himself: who comes stands at the foot of the sh
   goOn(m, (all) => gone(fresh(all)));
   expect([roots(m, false), roots(m, true).filter((id) => id !== 'new')]).toEqual([shorter ? one.slice(1) : [...one.slice(1), 'new'], two]);
   expect([above(one[1]!) < before[0]! - 50, Math.abs(above(two[0]!) - before[1]!) < 1, was.size > 0, m.deal!.old]).toEqual([true, true, true, true]);
-  dealAgain(m);
+  tidy(m);
   rest(m);
   expect([m.deal!.old, Math.abs(end(true) - end(false)) <= Math.abs(end(shorter) - end(!shorter)) + 1]).toEqual([false, true]);
 });
@@ -2952,7 +3075,7 @@ it('with − and + a map that has room as a whole stands whole in the free part 
 
 it('from afar a press on a card is a press on that chat, and a drag takes it as long as its name stands there; later it takes the map', () => {
   const m = away(afarDay('full'));
-  for (const c of m.chats) expect(pressed(m, c.x, c.y)).toBe(c.id);
+  for (const c of m.chats) if (!isUnderHead(m, c.x, c.y)) expect(pressed(m, c.x, c.y)).toBe(c.id);
   grab(m, m.chats[0]!.id);
   expect(m.held?.id).toBe(m.chats[0]!.id);
   release(m);
@@ -2971,7 +3094,7 @@ it('from afar the last words of a talk stand at its line, or he who points at th
         continue;
       }
       const [x, y] = middle(way[Math.floor(way.length / 2)]!);
-      if (m.chats.some((c) => Math.abs(c.x - x) < half(m) && Math.abs(c.y - y) < c.h! / 2)) continue;
+      if (isUnderHead(m, x, y) || m.chats.some((c) => Math.abs(c.x - x) < half(m) && Math.abs(c.y - y) < c.h! / 2)) continue;
       tips++;
       expect(pressed(m, x, y)).toBe(t.key);
       m.hov = t.key;
@@ -4148,7 +4271,7 @@ it('a map that is cut and stands still looks for its lines once, and not again i
   expect(slid).toBeGreaterThan(0);
 });
 
-it('shows the two that build both answers in one column below the question, the one that asked first, also when somebody leads it; from afar they are one piece of work', () => {
+it('shows the two that build both answers in one column below the question, the one that asked first, also when somebody leads it', () => {
   for (const led of [true, false]) {
     const first = withBothDay(makeDemo(NOW), 'half', NOW, { led }).events[0]!;
     if (first.type !== 'snapshot') throw new Error('no state');
@@ -4168,7 +4291,7 @@ it('shows the two that build both answers in one column below the question, the 
     expect(stand()).toEqual([0, true]);
     fit(m);
     settle(m);
-    expect([!!m.all, stand(), new Set(two().map((c) => piecesOf(m).find((p) => p.chats.includes(c))!.id)).size]).toEqual([true, [0, true], 1]);
+    expect([!!m.all, stand()]).toEqual([true, [0, true]]);
     // As soon as he puts one of the two somewhere himself, his order counts.
     put({ ...project, places: { [CHAT + 'b-two']: { x: 900, y: 400 }, 'b-cart2': { x: 900, y: 400 } } });
     expect(m.bunches).toEqual([]);

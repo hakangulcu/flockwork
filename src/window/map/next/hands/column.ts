@@ -28,8 +28,11 @@ export interface Bunched {
   chats: readonly Id[];
   fixed?: true; // they stand in this order, at the place of the first
 }
+export type Wider = readonly [left: number, right: number, below: number];
 export interface Plan {
   roots: readonly Unit[];
+  out?: ReadonlySet<Id>; // whom he put out of the frame of their group: they stand here among the roots, and keep no room
+  wide?: ReadonlyMap<Id, Wider>; // how much larger a frame is, by the one that leads it: one of it stands beside its place
   mid: { id: Id; y: number } | null; // who stands in the middle of his column, and how high
   half: number; // of the width of a card
   places: ReadonlyMap<Id, Spot>; // the upper left corner of a card that he put down
@@ -121,11 +124,12 @@ interface Frame {
   units: ReadonlyMap<Id, Unit>;
   packed: Set<Id>; // who has a place already: whatever the rows say, this comes to an end
 }
-const framed = (all: readonly Node[], { x, y, id, u }: Node): Box => {
+const framed = (p: Plan, all: readonly Node[], { x, y, id, u }: Node): Box => {
   const { pad, head, foot } = u.frame!;
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const n of all) for (const b of n.boxes) [x0, y0, x1, y1] = [Math.min(x0, n.x + b[0]), Math.min(y0, n.y + b[1]), Math.max(x1, n.x + b[2]), Math.max(y1, n.y + b[3])];
-  return [x0 - x - pad, y0 - y - head, x1 - x + pad, y1 - y + pad + foot, id, true];
+  for (const n of all) if (n.u.boxes[0]![4] === id) for (const b of n.boxes) [x0, y0, x1, y1] = [Math.min(x0, n.x + b[0]), Math.min(y0, n.y + b[1]), Math.max(x1, n.x + b[2]), Math.max(y1, n.y + b[3])];
+  const [left, right, below] = p.wide?.get(id) ?? [0, 0, 0];
+  return [x0 - x - pad - left, y0 - y - head, x1 - x + pad + right, y1 - y + pad + foot + below, id, true];
 };
 const wider = (all: readonly Box[], x0: number, x1: number): Box[] => all.map((b) => (b[5] ? [Math.min(b[0], x0), b[1], Math.max(b[2], x1), b[3], b[4], true] : b));
 // Two that talk have the room of their talk between them, when nobody stands there and they stand exactly below each other.
@@ -160,7 +164,7 @@ function pack(f: Frame, lead: Id | '', x: number, at?: { id: Id; y: number }): N
     const me: Node = { id: e.id, u, x: x + u.left, y: 0, boxes: u.boxes, lead: null, group: e.group, all: [] };
     const all = (me.all = [me, ...pack(f, e.id, me.x + u.reach)]);
     for (const n of all.slice(1)) n.lead ??= me;
-    if (u.frame) me.boxes = [...me.boxes, framed(all, me)];
+    if (u.frame) me.boxes = [...me.boxes, framed(p, all, me)];
     return { me, all, e };
   });
   if (!row.length) return [];
@@ -312,6 +316,9 @@ export interface Laid {
   blocks: readonly Bunched[]; // the groups that stand in a column, or stood there when he took them: there they have their rooms
   own: ReadonlyMap<Id, number>; // how high each stands before it gives way to what he placed
   him: Spot;
+  frames?: ReadonlyMap<Id, Box>; // on the map, by who leads each: all around those that stand in it
+  out?: ReadonlySet<Id>; // whom he put out of theirs
+  rooms: ReadonlyMap<Id, Spot>; // where one whom he placed would stand, seen from who leads it
   second?: number; // where the second column begins, seen from the first
   sides: Sides;
   past: Sides; // the same after some had to go past a card because there was no room between two
@@ -352,7 +359,7 @@ function clear(own: readonly Box[], above: boolean, him: Box, there: readonly Bo
 // seen him yet: then he gives way to what is placed, and takes the free height that is nearest to the middle.
 function himIn(p: Plan, own: readonly Node[], stacks: readonly Stack[], was: Laid | null): Spot {
   const x = Math.min(Math.min(...own.map((q) => q.x - q.u.left)) - p.you.left, Math.min(...own.map((q) => q.x - p.half)) - p.you.card);
-  const first = own.filter((q) => !p.sides?.second.has(q.id));
+  const first = own.filter((q) => !p.sides?.second.has(q.id) && !p.out?.has(q.id));
   const y = first.length ? (first[0]!.y + first.at(-1)!.y) / 2 : 0;
   if (!stacks.length) return { x, y };
   if (was) return { x: Math.min(x, was.him.x), y: was.him.y };
@@ -615,7 +622,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   const frameOf = (u: Unit): Box[] => {
     if (!u.frame) return [];
     const me: Node = { id: u.id, u, x: 0, y: 0, boxes: u.boxes, lead: null, group: null, all: [] };
-    return [framed([me, ...pack({ p, units, rows, packed: new Set([u.id]) }, u.id, u.reach).filter((n) => !his.has(n.id))], me)];
+    return [framed(p, [me, ...pack({ p, units, rows, packed: new Set([u.id]) }, u.id, u.reach).filter((n) => !his.has(n.id))], me)];
   };
 
   // What he put down, each group as one.
@@ -646,6 +653,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   }
 
   const took = new Map<Id, Took>();
+  const rooms = new Map<Id, Spot>();
   const holds = new Map<Id | '', Holder>();
   const gone = { has: (id: Id) => !!took.get(id)?.gone };
   // One column with all it holds, each as if he had placed nothing, and those of it that the app places. y: of the one that leads it.
@@ -662,8 +670,10 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
       // It is asked of the place where he put it, not of where it stands for now.
       const now = corner ? { x: corner.x + p.half, y: corner.y + q.u.h / 2 } : { x: at.get(q.id)!.x, y: at.get(q.id)!.y - lower.get(stacks.find((h) => h.ids.includes(q.id))!.key)! };
       took.set(q.id, before?.spot === spot ? before : { spot, from, gone: Math.abs(now.x - from.x) >= 2 * p.half || Math.abs(now.y - from.y) >= q.u.h });
+      if (p.out?.has(q.id)) took.set(q.id, { ...took.get(q.id)!, gone: true });
     }
     for (const [k, id] of close(p, every.filter((q) => !away.has(q)), his, gone, was, lead, y, mid?.id)) holds.set(k, id);
+    for (const q of every) if (his.has(q.id) && q.lead) rooms.set(q.id, { x: q.x - q.lead.x, y: q.y - q.lead.y });
     const free = every.filter((q) => !his.has(q.id) && !away.has(q));
     for (const q of free) heights.set(q.id, q.y);
     return [every, free];
@@ -700,7 +710,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
     for (const q of nodes) at.set(q.id, { x: q.x, y: q.y }), free.add(q.id);
   }
   for (const t of things) for (const [now, old] of [[sides, was?.sides], [past, was?.past]] as const) if (!now.has(t.key)) now.set(t.key, old?.get(t.key) ?? new Map());
-  const laid: Laid = { ...(second === undefined ? {} : { second }), sides, past, at, free, holds, took, blocks, own: heights, him, his: stacks.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards), by: lower.get(h.key)!, above: beside.get(h.key)!, turn: inTurn.indexOf(h) })) };
+  const laid: Laid = { ...(second === undefined ? {} : { second }), sides, past, at, free, holds, took, rooms, blocks, own: heights, him, his: stacks.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards), by: lower.get(h.key)!, above: beside.get(h.key)!, turn: inTurn.indexOf(h) })) };
   return [laid, out, new Map(things.map((t) => [t.key, t.y]))];
 }
 
@@ -761,6 +771,103 @@ function inOrder(all: readonly Stack[], was: Laid | null): Stack[] {
     out.splice(next < 0 ? out.length : next, 0, h);
   }
   return out;
+}
+
+/* ---------- the frames, once somebody stands beside his place ---------- */
+
+const touches = (a: Box, b: Box): boolean => a[0] < b[2] - NEAR && b[0] < a[2] - NEAR && a[1] < b[3] - NEAR && b[1] < a[3] - NEAR;
+const HEADROOM = 0.35; // so much of the head of a frame one of it can cover: there are no words
+// One of a group that he moved a little stays in its frame, and that grows for it: the others go out of its way. Where it can not grow so
+// far without lying on somebody else, or he took the card farther, that chat stands outside, and the frame gives way to it as to any other.
+// known: who stood outside already, as long as he does not put him elsewhere.
+export function layFrames(p: Plan, was: Laid | null, known: ReadonlySet<Id>): Laid {
+  const units = new Map<Id, Unit>();
+  const heads: Unit[] = [];
+  const walk = (u: Unit): void => (units.set(u.id, u), u.frame && heads.push(u), u.kids.forEach(walk));
+  p.roots.forEach(walk);
+  const below = (u: Unit, out: ReadonlySet<Id>): Unit[] => [u, ...u.kids.filter((k) => !out.has(k.id)).flatMap((k) => below(k, out))];
+  const isPut = (u: Unit): boolean => p.places.has(u.id);
+  if (!heads.some((h) => below(h, new Set()).some((u) => u !== h && isPut(u)))) known = new Set();
+  const isSame = (id: Id, { x, y } = p.places.get(id) ?? { x: NaN, y: NaN }) => was?.took.get(id)?.spot === `${Math.round(x)},${Math.round(y)}`;
+  const out = new Set([...known].filter((id) => isSame(id)));
+  let wide: ReadonlyMap<Id, Wider> = new Map();
+  for (let turn = 0; ; turn++) {
+    const inside = (u: Unit): Unit => ({ ...u, kids: u.kids.filter((k) => !out.has(k.id)).map(inside) });
+    const laid = lay(out.size || wide.size ? { ...p, out, wide, roots: [...p.roots, ...[...out].map((id) => units.get(id)!)].map(inside) } : p, was);
+    const boxesOf = (u: Unit): Box[] => u.boxes.map((b) => move(b, laid.at.get(u.id)!.x, laid.at.get(u.id)!.y));
+    const around = (all: readonly Unit[], { pad, head, foot }: NonNullable<Unit['frame']>, by?: ReadonlyMap<Id, Spot>): Box => {
+      const all1 = all.flatMap((u) => boxesOf(u).map((b) => move(b, by?.get(u.id)?.x ?? 0, by?.get(u.id)?.y ?? 0)));
+      return [Math.min(...all1.map((b) => b[0])) - pad, Math.min(...all1.map((b) => b[1])) - head, Math.max(...all1.map((b) => b[2])) + pad, Math.max(...all1.map((b) => b[3])) + pad + foot];
+    };
+    const inOf = new Map(heads.map((h) => [h, below(h, out)]));
+    const more = new Set<Id>();
+    const next = new Map<Id, Wider>();
+    const frames = new Map<Id, Box>();
+    for (const h of heads) {
+      const its = inOf.get(h)!;
+      const put = its.filter((u) => u !== h && isPut(u));
+      const all = around(its, h.frame!);
+      if (!put.length) {
+        frames.set(h.id, all);
+        continue;
+      }
+      // Each in its room, with whom it leads.
+      const rooms = new Map<Id, Spot>();
+      const visit = (u: Unit, by: Spot): void => {
+        rooms.set(u.id, by);
+        for (const k of u.kids) {
+          const [lead, now, room] = [laid.at.get(u.id)!, laid.at.get(k.id), isPut(k) ? laid.rooms.get(k.id) : undefined];
+          if (now && !out.has(k.id)) visit(k, room ? { x: lead.x + by.x + room.x - now.x, y: lead.y + by.y + room.y - now.y } : by);
+        }
+      };
+      visit(h, { x: 0, y: 0 });
+      const bare = around(its, h.frame!, rooms);
+      const up = h.frame!.head * HEADROOM;
+      for (const u of put) if (laid.took.get(u.id)?.gone || Math.min(...boxesOf(u).map((b) => b[1])) < bare[1] + h.frame!.head - up) more.add(u.id);
+      frames.set(h.id, [all[0], Math.max(all[1], bare[1]), all[2], all[3]]);
+      next.set(h.id, [Math.max(0, bare[0] - all[0]), Math.max(0, all[2] - bare[2]), Math.max(0, all[3] - bare[3])]);
+    }
+    const last = turn > 12;
+    const grew = [...next].some(([id, w]) => w.some((v, i) => Math.abs(v - (wide.get(id)?.[i] ?? 0)) > 1)) || wide.size !== next.size;
+    // Each time it grows somebody goes out of its way, and it has to grow again: then he goes out.
+    if (grew && turn > 6) for (const id of next.keys()) for (const u of inOf.get(units.get(id)!)!) if (u.id !== id && isPut(u)) more.add(u.id);
+    if ((!more.size && !grew) || last) {
+      // It stands. Does a frame still lie on somebody else, whom he placed in it goes out.
+      const strange = (h: Unit, its: readonly Unit[] = inOf.get(h)!, f = frames.get(h.id)!): boolean =>
+        [...units.values()].some((u) => !its.includes(u) && laid.at.has(u.id) && boxesOf(u).some((b) => touches(f, b))) || heads.some((o) => o !== h && touches(f, frames.get(o.id)!));
+      if (!last) for (const h of heads) if (strange(h)) for (const u of inOf.get(h)!) if (u !== h && isPut(u)) more.add(u.id);
+      if (!more.size || last) {
+        // With nobody to go, as where he put a lead between others, the frame holds only those that stand together.
+        const apart = new Set(out);
+        for (const h of heads) {
+          if (!strange(h)) continue;
+          let its = [h];
+          for (const u of inOf.get(h)!.slice(1).sort((a, b) => Math.abs(laid.at.get(a.id)!.y - laid.at.get(h.id)!.y) - Math.abs(laid.at.get(b.id)!.y - laid.at.get(h.id)!.y))) {
+            const more = [...its, u];
+            if (!strange(h, more, around(more, h.frame!))) its = more;
+          }
+          const has = (u: Unit): Unit[] => (its.includes(u) ? [u, ...u.kids.flatMap(has)] : []); // nobody without who leads him
+          its = has(h);
+          for (const u of inOf.get(h)!) if (!its.includes(u)) apart.add(u.id);
+          inOf.set(h, its);
+          frames.set(h.id, around(its, h.frame!));
+        }
+        // In a column they are all as wide as the widest, where nobody stands in the way.
+        for (const second of [false, true]) {
+          const col = heads.filter((h) => laid.free.has(h.id) && p.roots.includes(h) && !!p.sides?.second.has(h.id) === second);
+          const [x0, x1] = [Math.min(...col.map((h) => frames.get(h.id)![0])), Math.max(...col.map((h) => frames.get(h.id)![2]))];
+          for (const h of col) {
+            const f = frames.get(h.id)!;
+            frames.set(h.id, [x0, f[1], x1, f[3]]);
+            if (strange(h)) frames.set(h.id, f);
+          }
+        }
+        return { ...laid, frames, out: apart };
+      }
+    }
+    for (const id of more) out.add(id);
+    wide = next;
+  }
 }
 
 /* ---------- he lets go ---------- */

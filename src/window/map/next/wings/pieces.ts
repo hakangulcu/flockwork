@@ -50,13 +50,21 @@ export function piecesOf(m: Model): Piece[] {
   const of = new Map<Id, string>();
   for (const c of m.chats) {
     if (c.vis < 0.3) continue;
-    const id = (begins(m, c) ? undefined : of.get(c.parent!.id)) ?? PIECE + (taskOf(m, c) ?? c.id); // who leads comes before whom it leads
+    const id = m.deal?.framed ? PIECE + (c.group ?? c).id : (begins(m, c) ? undefined : of.get(c.parent!.id)) ?? PIECE + (taskOf(m, c) ?? c.id); // who leads comes before whom it leads
     of.set(c.id, id);
     all.set(id, [...(all.get(id) ?? []), c]);
   }
   const waits = askers(m);
-  return [...all].map(([id, chats]) => pieceOf(m, id, chats, waits.filter((c) => chats.includes(c))));
+  // Where groups stand in frames each has exactly those that stand in its frame: what its head says is true of them, and of nobody else.
+  const pieces = [...all].map(([id, chats]) => pieceOf(m, id, chats, waits.filter((c) => chats.includes(c))));
+  if (!m.deal?.framed) return pieces;
+  const tasks = pieces.map((p) => p.first.now.taskId);
+  // Two of one task have the name of the task and of the chat.
+  return pieces.map((p, i) => (tasks[i] && tasks.indexOf(tasks[i]!) !== tasks.lastIndexOf(tasks[i]!) && !(p.first.group && isFirst(pieces, p)) ? { ...p, name: p.first.name } : p));
 }
+
+// Of those of one task the first group has its name.
+const isFirst = (all: readonly Piece[], p: Piece): boolean => all.find((q) => q.first.group && q.first.now.taskId === p.first.now.taskId) === p;
 
 // A sentence that only says that the chat waits, thanks or passed something on tells him nothing. This is a guess from how it begins or
 // ends, so it knows few of them: in doubt the sentence stands.
@@ -106,20 +114,20 @@ export function sentenceOf(m: Model, c: Chat): { s: string; is: Stands } {
 }
 
 // The same as in the list (pieceAtWork in counts.ts): its lead while he or his agents work, else who works longest.
-function atWorkOf(m: Model, [lead, ...others]: readonly Chat[]): Chat {
+function atWorkOf(m: Model, lead: Chat, all: readonly Chat[]): Chat {
   const isLit = (c: Chat) => c.works || atWorkIn(m, c) || c.agents.some((a) => a.st === 'work');
   const since = ({ now }: Chat) => now.words?.orderAt ?? now.lastTurnAt ?? now.createdAt;
-  return (isLit(lead!) ? undefined : others.filter(isLit).sort((a, b) => since(a).localeCompare(since(b)))[0]) ?? lead!;
+  return (isLit(lead) ? undefined : all.filter((c) => c !== lead && isLit(c)).sort((a, b) => since(a).localeCompare(since(b)))[0]) ?? lead;
 }
 function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
   const H = half(m);
-  const [first] = whole as [Chat];
+  const first = whole.find((c) => c.group === c) ?? whole[0]!;
   const chats = whole.filter((c) => c === first || !isShort(c.now)); // short questions are counted for themselves
   const task = m.tasks.get(taskOf(m, first) ?? '') ?? null;
   const its = (...k: Chat['t']['st']['k'][]) => chats.filter((c) => k.includes(c.t.st.k));
   // What he has seen fail says how the piece stands only once nothing else goes on there, and a command that failed only that of who leads.
   const [failed, works, still, over] = [chats.filter((c) => broke(m, c)), its('works'), its('limit', 'silent'), chats.filter(isOver)];
-  const jobs = whole.some((c) => c.jobs.length) ? whole.flatMap((c) => c.jobs).sort((a, b) => a.y - b.y) : [];
+  const jobs = whole.some((c) => c.jobs.length) ? whole.flatMap((c) => c.jobs).filter((t) => !m.laid?.out?.has(t.id)).sort((a, b) => a.y - b.y) : [];
   const isWork = !!works[0] || whole.some((c) => (isShort(c.now) && c.works) || atWorkIn(m, c));
   const waits = chats.find((c) => c.now.state === 'waiting_for_chat');
   const seen = failed[0] || isWork || still[0] || waits ? undefined : (chats.find((c) => c.now.state === 'crashed') ?? (commandFailed(first.now) && first.t.st.k === 'failed' ? first : undefined));
@@ -139,7 +147,7 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
     id, first, chats: whole, jobs, is, sign: is === 'over' && v ? ({ tick: 'over', cross: 'failed' } as const)[v.sign as 'tick'] ?? 'still' : is === 'rests' && (waits || m.offline) ? 'still' : is, state,
     x0: Math.min(...whole.map((c) => c.x - H), ...marks.map((x) => x - 8)), x1: Math.max(...whole.map((c) => c.x + H), ...marks.map((x) => x + 8), ...jobs.map((t) => t.x + H)),
     y0: Math.min(...whole.map((c) => c.y - c.U), ...jobs.map((t) => groundOf(m, t)[1])), y1: Math.max(...whole.map((c) => c.y + c.D), ...jobs.map((t) => groundOf(m, t)[3])),
-    name: task?.name ?? first.name, vendor: atWorkOf(m, chats).vendor,
+    name: task?.name ?? first.name, vendor: atWorkOf(m, first, chats).vendor,
     count: !busy ? '' : own.length ? `${busy} of ${own.length} jobs at work` : chats.length > 1 ? `${busy} of ${chats.length} chats at work` : '',
   };
 }

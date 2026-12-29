@@ -77,11 +77,12 @@ const time = (iso: string | null | undefined): number | null => (iso ? Date.pars
 
 /* ---------- words ---------- */
 
-// In a frame a card has its role: the head has the name of all.
-export const inFrame = (c: Chat): string => (c.now.taskId && c.role ? c.role : c.group === c ? 'Lead' : c.name);
+// In a frame a card has its role: the head has the name of all. One with a task of its own has all of its name.
+const isOfTask = (c: Chat): boolean => !!c.now.taskId && !!c.role && c.group?.now.taskId === c.now.taskId;
+export const inFrame = (c: Chat): string => (isOfTask(c) ? c.role : c.group === c ? 'Lead' : c.name);
 // With its task before it, it is not split, nor when the first part alone would be the name of two.
 export function parts(c: Chat): [name: string, about: string] {
-  if (c.group === c || (c.group && c.now.taskId && c.role)) return [inFrame(c), ''];
+  if (c.group === c || (c.group && isOfTask(c))) return [inFrame(c), ''];
   return c.name === c.role && !c.twin ? nameParts(c.name) : [c.name, ''];
 }
 // As the user wrote it: nameParts() begins the second part with a capital letter, because there it stands alone.
@@ -459,7 +460,7 @@ export function isPast(m: Model, input: Input, at: number): boolean {
   const now = newModel(m.v, m.measure, at);
   sync(now, input, at);
   const rows = (all: readonly Chat[]): unknown[] => all.map((c) => [c.id, rows(c.kids)]);
-  return !!m.deal?.old || JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
+  return !!m.deal?.old || !!m.deal?.other || JSON.stringify(rows(now.roots)) !== JSON.stringify(rows(m.roots));
 }
 // Nothing may change its place now: somebody asks him, he holds a card, or he writes the name of a group. One that was cut off does not
 // count: it can wait for days.

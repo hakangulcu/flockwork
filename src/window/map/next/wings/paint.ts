@@ -12,8 +12,9 @@ import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix
 import { agentCurve, at, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
-import { HEAD, PAD, SAID, isBetween, isOver, toldBy } from './groups';
-import { piecesOf, question, sentenceOf, type Stands } from './pieces';
+import { PAD, SAID, isBetween, isOver, toldBy } from './groups';
+import { headLine, stuckAt, stuckOf, type StuckHead } from './heads';
+import { piecesOf, question, sentenceOf, type Piece, type Stands } from './pieces';
 import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
@@ -50,9 +51,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // Words come and go in time once he crosses the size, not over a part of the zoom: wherever he stops they can be read, or are not there.
   const toward = (was: number, on: boolean): number => {
     const to = was + (Number(on) - was) * speed(16);
-    if (Math.abs(to - Number(on)) < 0.03) return Number(on);
-    m.moving = true;
-    return to;
+    if (was !== Number(on)) m.moving = true; // also in the frame in which it ends: what goes by it is drawn once more
+    return Math.abs(to - Number(on)) < 0.03 ? Number(on) : to;
   };
   const near = (m.near = toward(m.near, k >= farAt(m))); // 0: so far away that its letters can not be read
   m.orders = toward(m.orders, near >= 0.5 || k >= ORDERS);
@@ -72,7 +72,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const loose = isLoose(m);
   const sides = closes(m);
   let whole = true; // words that belong together stand there all, or none of them does. In px of the map
-  const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
+  const unit = (y0?: number, y1 = 0, x?: number) => void (whole = y0 === undefined || !loose || (stands(m, Y(y0), Y(y1), onCard) && !(x !== undefined && isUnder(X(x), Y(y0)))));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.
   const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y, onCard));
   const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > rightOf(m) - 4);
@@ -82,6 +82,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // The sentence at the top left has its own ground. Words that would be half behind it are left out; cards go under it.
   let onCard: Chat | null = null;
   const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
+  // Nor half under the head of a group that stands at the upper edge.
+  let atEdge = stuckAt(m);
+  const isUnder = (x: number, y0: number): boolean => atEdge.some(([l, r, end]) => x > l && x < r && y0 < end + 2);
   // px of the window: letters stay as large as one can read them, however small the map is
   function drawn(size: number): number {
     const z = grown(m, size) * k;
@@ -91,7 +94,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): boolean {
     if (alpha <= 0.01 || !s) return false;
     const z = drawn(size);
-    if (!shown(Y(y), z)) return false;
+    if (!shown(Y(y), z) || isUnder(X(x), Y(y) - z * 0.75)) return false;
     g.globalAlpha = Math.min(1, alpha);
     g.font = font(z, weight);
     g.fillStyle = colour;
@@ -162,7 +165,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   // Words from afar: in letters that keep their size, one line, cut at its end. x, y, room: px of the window. Returns how wide they are.
   function say(s: string, x: number, y: number, size: number, weight: number, colour: string, room: number, alpha: number, align: Align = 'left'): number {
-    const [line] = s && room >= 24 && alpha > 0.02 ? wrapAt(m, s, size, weight, Math.floor(room), 1) : [];
+    const [line] = s && room >= 24 && alpha > 0.02 && !isUnder(x, y - size * 0.75) ? wrapAt(m, s, size, weight, Math.floor(room), 1) : [];
     if (!line) return 0;
     g.globalAlpha = Math.min(1, alpha);
     g.font = font(size, weight);
@@ -682,7 +685,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (works) light(x0 + 5, y, colour, alpha);
     else dot(t.x - H + 5 / kx, t.y, 3.4, colour, alpha);
     const apart = (t.now ? 116 : 92) * Z * k; // px to the next line
-    if (apart < 19 || (loose && !stands(m, y - 20, y + 8))) return;
+    if (apart < 16 || (loose && !stands(m, y - 20, y + 8))) return;
     const [mid, on] = [smooth(0.42, 0.46, k), smooth(28, 23, apart)];
     const [weight, base] = [works || calls ? 600 : 400, y + lerp(-7, 4.5, on)];
     const right = x1 - (works ? 0 : 20);
@@ -762,7 +765,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     else hit(c.id, cx, cy, cx1 - cx, cy1 - cy);
     // The words of one that stepped back stay as strong as they are today in such a case: 4.5:1.
     const strong = m.heard && lit(c.id) < 1 ? (alpha * one(m, 'dim')) / one(m, 'dim-heard') : alpha;
-    if (far > 0.01) smallCard(c, strong * far, works, needs, [X(cx), Y(cy - more), X(cx1), Y(cy1 + more)]);
+    const from = Math.max(Y(cy - more), ...atEdge.filter(([l, r]) => X(cx) > l && X(cx) < r).map(([, , end]) => end)); // the head at the edge lies over it
+    if (far > 0.01 && Y(cy1 + more) > from) smallCard(c, strong * far, works, needs, [X(cx), from, X(cx1), Y(cy1 + more)]);
     const a = strong * smooth(0.4, 1, near);
     if (a < 0.02) return;
 
@@ -979,7 +983,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       o.y += (to - o.y) * speed(9);
       o.a += (1 - o.a) * speed(6.5);
       const [y, hot, al] = [top + lh + o.y, isOn(id), alpha * o.a * lit(id, a.id)];
-      unit(y - 12 * Z, y + ((lines.length - 1) * 20 + 17) * Z);
+      unit(y - 12 * Z, y + ((lines.length - 1) * 20 + 17) * Z, c.x);
       if (whole) tick(L + 5.5, y - 5, 1.25, hot ? C.ink : C.ink2, al);
       lines.forEach((l, i) => text(l, L + 20, y + i * 20 * Z, words, result ? 500 : 400, result || hot ? C.ink : C.ink1, 'left', al));
       text(under, L + 20, y + ((lines.length - 1) * 20 + 17) * Z, small, 400, C.ink3, 'left', al);
@@ -1004,7 +1008,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     list.forEach((q, i) => {
       const y = top + (38 + i * ROW) * Z;
       if (!has(y + 18 * Z)) return;
-      unit(y - 12 * Z, y + 19 * Z);
+      unit(y - 12 * Z, y + 19 * Z, L);
       if (whole && q.is === 'works') sign(c, L + 5.5, y - 5, 5.5, alpha);
       else if (whole && q.is === 'over') tick(L + 5.5, y - 5, 1.25, C.ink2, alpha);
       else if (whole) shape('failed', X(L + 5.5), Y(y - 5), 5.5 * k, alpha);
@@ -1026,7 +1030,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const clears = (x: number, y0: number, y1: number): boolean => (loose ? stands(m, y0, y1, null) : isClear(m, Math.max(0, x), y0, Math.max(0, x) + 1, y1, 0));
   const orderIn = smooth(0, 1, m.orders);
   const sized = (least: number, size: number) => Math.max(least, grown(m, size) * k);
-  function frameOf({ root, x0, y0, x1, y1 }: Frame): void {
+  function frameOf(f: Frame): void {
+    const { root, x0, y0, x1, y1 } = f;
     const p = pieces.find((q) => q.first === root);
     const [l, t, r, b] = [X(x0), Y(y0), X(x1), Y(y1)];
     if (!p || r < 0 || b < 0 || l > m.VW || t > m.VH) return;
@@ -1042,15 +1047,39 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.strokeStyle = needs ? C['waits-edge'] : p.is === 'failed' ? C.failed : quiet ? C.edge : C.ink3;
     g.lineWidth = loud ? 1.5 : 1;
     g.stroke();
-    // Its head: how it stands, its name, how many of it work, and what he ordered.
-    const high = HEAD * m.Z * k * 0.94;
-    const order = root.his ? root.order : null;
-    const two = order && high > 41 ? orderIn : 0;
-    const [big, small] = [Math.max(least, Math.min(sized(15, 17), high * 0.8)), Math.max(least, Math.min(sized(13, 14), high * 0.75))];
-    const y = t + lerp(high / 2 + big * 0.36, high / 2 - 4, two);
+    const told = toldBy(m, root);
+    if (told) toldAt(told, l + PAD * kx, b - 30 * m.Z * k, Math.min(r - PAD * kx, sides ? rightOf(m) - 16 : Infinity), alpha);
+    // Its head: its name, and below it what he ordered.
+    const { high, two, big, small, y } = headLine(m, { root, y0 });
+    const order = root.order;
     const [sx, R] = [l + PAD * kx + 7, Math.min(r - PAD * kx, sides ? rightOf(m) - 16 : Infinity)];
-    if (behind(l, t, t + high) || high < least || (sides && sx < 12)) return;
-    if (!clears(sx, y - big, y + 4)) return;
+    if (high < least || (sides && sx < 12)) return;
+    const at = stuckOf(m, f);
+    if (at) return void stuck.push({ p, at, x: [l, r, sx, R], alpha });
+    if (behind(l, t, t + high) || !clears(sx, y - big, y + 4)) return;
+    nameLine(p, [sx, R], y, [big, small], alpha);
+    press(p, p.id, l, t, r - l, high);
+    occupied.push([l, t, r, t + high]);
+    const ey = y + small + 7;
+    if (order && two > 0.02 && clears(sx, ey - small, ey + 4)) {
+      const w = say(`You, ${when(m, order.at)}: ${clean(order.text)}`, sx + 16, ey, small, 400, C.ink2, R - sx - 16, alpha * two * both2(root));
+      if (w && two > 0.5) press(p, `you|${root.id}`, sx + 12, ey - small, w + 8, small + 6);
+    }
+  }
+  const stuck: { p: Piece; at: StuckHead; x: readonly [l: number, r: number, sx: number, R: number]; alpha: number }[] = [];
+  function stuckHead({ p, at: { y, end, size }, x: [l, r, sx, R], alpha }: (typeof stuck)[number]): void {
+    for (const [colour, a, h, y] of [[C.ground, 1, end, 0], [C.card, 0.42, end, 0], [C.edge, 1, 1, end]] as const) {
+      [g.globalAlpha, g.fillStyle] = [a, colour];
+      g.fillRect(l + 1, y, r - l - 2, h);
+    }
+    atEdge = []; // it lies over all of them
+    nameLine(p, [sx, R], y, size, alpha);
+    press(p, p.id, l, 0, r - l, end);
+  }
+  const press = (p: Piece, id: string, x: number, y: number, w: number, h: number) => (p.first.inside < 0.5 && p.chats.every((c) => c.inside < 0.5) ? m.gone : m.hits).push([id, (x - m.tx) / kx, (y - m.ty) / k, w / kx, h / k]);
+  // How it stands, its name, and how many of it work: one line.
+  function nameLine(p: Piece, [sx, R]: readonly [number, number], y: number, [big, small]: readonly [number, number], alpha: number): void {
+    const [quiet, needs] = [p.is === 'over' || p.is === 'rests', p.is === 'asks' || p.is === 'ended'];
     const grey = quiet ? C.ink3 : C.ink;
     if (p.is === 'works') light(sx, y - big * 0.34, vendor(p), alpha);
     else if (p.is === 'ended') say('?', sx, y, big, 600, C.waits, 40, alpha, 'center');
@@ -1070,16 +1099,6 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.globalAlpha = alpha;
       g.fillRect(px(sx + 16), px(y) + 3, long, m.keyed ? 2 : 1);
     }
-    const press = (id: string, x: number, y: number, w: number, h: number) => (root.inside < 0.5 && p.chats.every((c) => c.inside < 0.5) ? m.gone : m.hits).push([id, (x - m.tx) / kx, (y - m.ty) / k, w / kx, h / k]);
-    press(p.id, l, t, r - l, high);
-    occupied.push([l, t, r, t + high]);
-    const ey = y + small + 7;
-    if (order && two > 0.02 && clears(sx, ey - small, ey + 4)) {
-      const w = say(`You, ${when(m, order.at)}: ${clean(order.text)}`, sx + 16, ey, small, 400, C.ink2, R - sx - 16, alpha * two * both2(root));
-      if (w && two > 0.5) press(`you|${root.id}`, sx + 12, ey - small, w + 8, small + 6);
-    }
-    const told = toldBy(m, root);
-    if (told) toldAt(told, l + PAD * kx, b - 30 * m.Z * k, R, alpha);
   }
   const both2 = (c: Chat): number => both(c.id, 'you');
   // What another group told it: who, and the words, behind the end of the line.
@@ -1271,7 +1290,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const roomAt = (y: number) => (sg < 0 && m.older.length && !slid && Math.abs(y - olderAt.y) < 17 ? Math.min(span, x - olderAt.right - 12) : span);
     const y = a.y - (lines.length - 1) * 8.5 + lerp(5, -3.5, u);
     const y2 = y + (lines.length - 1) * 17 * Z;
-    unit(y - 11 * Z, y2 + (u > 0.4 ? 17 * Z : 0));
+    unit(y - 11 * Z, y2 + (u > 0.4 ? 17 * Z : 0), x);
     if (!whole || lines.some((l) => sides && beside(X(x) - (sg < 0 ? width(m, l, words, weight) * k : 0), width(m, l, words, weight) * k))) return unit();
     lines.forEach((l, i) => text(l, x, y + i * 17 * Z, words, weight, !live ? C.ink3 : quiet || a.st === 'failed' || !c.big || isOn(a.id) ? C.ink : C.ink1, align, alpha));
     unit();
@@ -1369,7 +1388,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // Words that never grow into giant letters.
     const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
     const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number, over = 18) => {
-      if (alpha <= 0.01 || !s || !shown(Y(y), sized(size))) return;
+      if (alpha <= 0.01 || !s || !shown(Y(y), sized(size)) || isUnder(X(x), Y(y) - sized(size))) return;
       g.globalAlpha = Math.min(1, alpha);
       g.font = font(sized(size), weight);
       g.fillStyle = colour;
@@ -1419,7 +1438,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       // Nor over the line that goes down from him.
       const free = sg < 0 && !c.parent && m.roots.length > 1 ? x - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : wide(m, 'fork') + 14) : Infinity;
       while (how.length > 1 && width(m, how.join(', '), words) > Math.min(free, wide(m, 'note-w') + 10)) how.pop(); // the card has all of them
-      unit(y - 16 * q, y + (up ? 20 * q : lh));
+      unit(y - 16 * q, y + (up ? 20 * q : lh), x);
       note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
       note(how.join(', '), x, y + (up ? 20 * q : lh), words, 400, C.ink2, align, alpha);
       unit();
@@ -1547,6 +1566,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
     const chats = of(m.chats, (c) => [c.id]);
     if (!hand) for (const f of m.frames) frameOf(f);
+    if (!hand) for (const { at, x: [l, r] } of stuck) occupied.push([l, 0, r, at.end]);
     if (!hand) leads(); // a line never runs over a card, also not one between two that he holds
     for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
     if (!hand) for (const l of letters.lines) if (!m.heard || !isOnWay(m, l.t.key)) talkLine(l);
@@ -1570,6 +1590,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     gone = false;
     if (!hand && m.frames.length) wordsBeside();
     if (!hand && far > 0.01) wordsBetween();
+    if (!hand) stuck.forEach(stuckHead);
     if (!hand && (m.chats.length || m.older.length)) him();
   };
   layer(false);

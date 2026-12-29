@@ -10,7 +10,7 @@ import type { Act } from '../../desk';
 import type { Kept } from '../../layout';
 import { useArranged } from '../../useArranged';
 import type { WingsHandle, WingsProps } from '../wings';
-import type { Model as Painted } from '../wings/model';
+import type { Deal, Model as Painted } from '../wings/model';
 import { arrangedOf, toKeep } from './arranged';
 import type { MenuOf } from './menu';
 import { BUNCH, dropped, intoGroup, isPair, newGroup, outOfGroup, wordsFor } from './places';
@@ -61,14 +61,25 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   latest.current = drop;
   const onDrop = useCallback<NonNullable<WingsProps['onDrop']>>((m, held) => latest.current(m, held), []);
 
-  const undo = (which?: Act): Promise<boolean> => (map.current?.model().held ? Promise.resolve(false) : (mine.undo(KEPT, VIEW, which)?.done ?? Promise.resolve(true)));
+  const dealt = useRef(new WeakMap<Kept, Deal>());
+  // "Tidy up" deals the columns too. Those are of this window alone: how they stood goes along with the act that he takes back.
+  const undo = (which?: Act): Promise<boolean> => {
+    if (map.current?.model().held) return Promise.resolve(false);
+    const back = mine.undo(KEPT, VIEW, which);
+    const columns = back && dealt.current.get(back.to.kept);
+    if (columns) map.current?.columns(columns);
+    return back?.done ?? Promise.resolve(true);
+  };
   const again = useRef(undo);
   again.current = undo;
   const moved = !!arranged?.places.size;
   const tidy = () => {
-    map.current?.tidy();
-    if (!moved) return;
-    void mine.tidy(KEPT, VIEW).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
+    const was = map.current?.tidy();
+    const kept = {} as Kept;
+    if (was) dealt.current.set(kept, was);
+    const text = 'Put in the order of the app';
+    if (moved) return void mine.tidy(kept, VIEW).then((act) => act && onUndoable(text, () => again.current(act)));
+    if (was) onUndoable(text, async () => (map.current?.columns(was), true));
   };
   const make = (ids: readonly Id[]) => {
     const m = map.current!.model();

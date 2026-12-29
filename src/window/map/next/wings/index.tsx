@@ -22,17 +22,17 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, endOf, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, toPiece, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, dealFits, endOf, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tidy, toPiece, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
-import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model, type Told } from './model';
+import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Deal, type Model, type Told } from './model';
 import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
 import type { Verdict } from '../../../../shared/verdict';
-import { dealAgain } from './groups';
+import { dealAs } from './groups';
 import { PIECE } from './pieces';
 import { toggle } from './questions';
 import { recountRows } from './rows';
@@ -66,7 +66,7 @@ export interface WingsProps {
   arranged?: Arranged; // where he put chats, and his groups
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
-  tools?(old: boolean): ReactNode; // more words among the tools at the foot. old: somebody came or went since the columns were dealt
+  tools?(old: boolean): ReactNode; // more words among the tools at the foot. old: dealt anew, the columns could be other ones
   more?: ReactNode; // more words under the head
   under?: ReactNode; // a line of its own below these
   wantsInShort?(chat: Id): string; // the same in few words, for a card at the edge of the window that has no room for the buttons
@@ -78,7 +78,8 @@ export interface WingsHandle {
   fit(): void;
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
-  tidy(): void; // he goes on looking where he looks, while the chats go back in the order of the app, in columns that are dealt anew
+  columns(to: Deal): void; // so they stood before
+  tidy(): Deal | null; // he goes on looking where he looks, while the chats go back in the order of the app, in columns that are dealt anew
   focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
   model(): Model;
@@ -87,6 +88,7 @@ export interface WingsHandle {
 
 const BEAT = 15_000; // ages go on by themselves
 const WHEEL = 0.01;
+const RESTS = 400; // ms after the window got its last size
 const placesOf = (m: Model): string => JSON.stringify([...m.places]);
 
 // Another project is another map, and so is the same one when it opens anew: nothing of the old one is left in it. Within half an
@@ -170,7 +172,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const reach = useRef<HTMLDivElement>(null);
   const model = useRef<Model>(null);
   const colours = useRef<Palette>(null);
-  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, along: (): boolean => false });
+  const run = useRef({ frame: 0, last: 0, soon: 0, dragged: false, shown: false, drawn: false, tries: 0, along: (): boolean => false });
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
@@ -333,6 +335,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       sized(m, el.clientWidth, el.clientHeight);
       run.current.shown = true;
       resized(m);
+      clearTimeout(run.current.soon);
+      run.current.soon = window.setTimeout(() => dealFits(m) && drawAgain(), RESTS);
       if (m.sel && covered.current) show(m, m.sel, covered.current);
       const { drawn } = run.current;
       flushSync(drawAgain);
@@ -351,6 +355,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     return () => {
       theme.disconnect();
       eye.disconnect();
+      clearTimeout(run.current.soon);
       dark.removeEventListener('change', paintAll);
       cancelAnimationFrame(run.current.frame);
       run.current.frame = 0;
@@ -390,6 +395,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   beat.current = () => {
     if (document.hidden || behind.current) return;
     take();
+    if (dealFits(model.current!)) drawAgain();
     if (shows && isLate(looked, isBusy(model.current!))) anew();
   };
   useEffect(() => {
@@ -734,12 +740,20 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       full: () => act((m) => zoomTo(m, 1 / (m.aim?.[0] ?? m.k))),
       slide: (edge: Edge) => act((m) => slideTo(m, edge)),
-      tidy: () =>
+      columns: (to: Deal) =>
         act((m) => {
           stay(m, m.VW - covered.current);
-          dealAgain(m);
+          dealAs(m, { ...to, old: true });
           drawAgain();
         }),
+      tidy: () => {
+        const m = model.current!;
+        stay(m, m.VW - covered.current);
+        const was = tidy(m);
+        drawAgain();
+        wake();
+        return was;
+      },
       focus: (what: string | Thing) => {
         const id = typeof what === 'string' ? what : named.current(what);
         if (!id) return;
@@ -866,7 +880,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             {yellow && <span data-is="asks">{yellow}</span>}
           </button>
         ))}
-        {moreTools?.(!!model.current?.deal?.old)}
+        {moreTools?.(!!model.current?.deal?.old || !!model.current?.deal?.other)}
         <span className="wings-zoom">
           <button ref={size} className="wings-size" onClick={tools.full} title="Show 100 %" />
           <button disabled={end < 0} onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
