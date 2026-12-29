@@ -16,16 +16,17 @@ import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useDraft } from '../state/drafts';
 import { useMerges } from '../state/merges';
-import { OPENED, onLookOpened, openedLooks, openedOnHome } from '../state/opened';
+import { MOST_OPENED, OPENED, onLookOpened, openedLooks, openedOnHome } from '../state/opened';
 import { sawFailed } from '../state/seen';
-import { read, write } from '../state/sizes';
+import { write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { MostReady } from '../switches/ways';
 import { homeNow, piecesOf, restarts, type Answer, type HomeNow } from './brought';
 import { LaneRow } from './Lane';
 import { looksOnHome } from './looks';
-import { NOTICED, forgets, openedAs, putAway, type Away } from './noticed';
+import { NOTICED, openedAs, type Noticed } from './noticed';
 import { holds, lanesOf, nextSpot, placesOf, rowsOf, type Lanes, type Places, type ResultRow } from './places';
+import { awayFromHome, useAway, useVisit, type Visit } from './visit';
 import { EndedLine, NoticedLine, PieceLine, ResultLine, opensAt, type Does } from './rows';
 import './home-new.css';
 
@@ -48,12 +49,6 @@ export interface HomeNewProps {
 
 /* ---------- what is kept ---------- */
 
-const texts = (key: string): string[] => {
-  const was = read(key);
-  return Array.isArray(was) ? was.filter((x) => typeof x === 'string') : [];
-};
-
-const MOST_OPENED = 400;
 function useOpened(): [ReadonlySet<string>, (key: string) => void] {
   const [keys, setKeys] = useState(openedOnHome);
   const add = useCallback(
@@ -69,48 +64,6 @@ function useOpened(): [ReadonlySet<string>, (key: string) => void] {
   return [useMemo(() => new Set(keys), [keys]), add];
 }
 
-// What he put away of what the app noticed.
-const AWAY = 'home:away';
-function useAway(model: Model): [Away, (f: (was: Away) => Away) => void] {
-  const [away, setAway] = useState<Away>(() => texts(AWAY));
-  const change = useCallback(
-    (f: (was: Away) => Away) =>
-      setAway((was) => {
-        const next = f(was).slice(-MOST_OPENED);
-        write(AWAY, next);
-        return next;
-      }),
-    [],
-  );
-  useEffect(() => {
-    if (forgets(away, model) !== away) change((was) => forgets(was, model));
-  }, [away, model, change]);
-  return [away, change];
-}
-
-// He comes to Home when it opens, and when he is back at the window after a while (since). came: when. been: when he was there last
-// before that. opened, looks: what he had opened by then. What he opens or answers from now on keeps its place until he comes again.
-interface Visit {
-  since: string;
-  came: number;
-  been: number;
-  opened: ReadonlySet<string>;
-  looks: ReadonlySet<Id>;
-}
-const BEEN = 'home:been';
-function useVisit(since: string, opened: ReadonlySet<string>, now: number): Visit {
-  const visit = useRef<Visit | null>(null);
-  if (visit.current?.since !== since) {
-    const at = Number(read(BEEN));
-    visit.current = { since, came: now, been: at > 0 ? Math.min(at, now) : Date.parse(since), opened, looks: openedLooks() };
-  }
-  const minute = Math.floor(now / 60_000);
-  useEffect(() => {
-    if (document.hasFocus()) write(BEEN, Date.now());
-  }, [minute, since]);
-  return visit.current;
-}
-
 // Where he was, when he left by a press: a map, or a chat in full size.
 let left: { at: number; since: string; scroll: number; item: string } | null = null;
 const SOON = 5 * 60_000;
@@ -122,6 +75,7 @@ interface Kept {
   visit: Visit;
   lanes: Lanes;
   rows: ResultRow[];
+  noticed: Noticed[];
   work: string[]; // the keys as they stand
 }
 const MOST = 12; // new results
@@ -131,7 +85,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
   useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
   const [seen, markOpened] = useOpened();
-  const [away, setAway] = useAway(model);
+  const away = useAway();
   const visit = useVisit(since, seen, model.now);
   const [, look] = useReducer((n: number) => n + 1, 0);
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // by the key of the request
@@ -157,7 +111,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const kept = useRef<Kept | null>(null);
   const settles = !touched.current && performance.now() < SETTLED;
   const before = kept.current?.visit === visit && !settles ? kept.current : null; // read here, and written below: React can call this once more
-  const [onLeft, onList] = [useRef(false), useRef(false)]; // he points at what needs him, or at the new results
+  const [onLeft, onList, onNoticed] = [useRef(false), useRef(false), useRef(false)]; // he points at what needs him, at the new results, or at what the app noticed
   const leftAt = useRef(0);
 
   const was = useRef<{ home?: HomeNow; places?: Places; laned?: string }>({});
@@ -175,10 +129,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
     [model, home, looks, heard, visit, laned], // eslint-disable-line react-hooks/exhaustive-deps -- what stood there goes with what is known now
   );
   const { rows } = rowsOf(before?.rows ?? null, places.results, onList.current);
+  const notes = onNoticed.current && before ? rowsOf(before.noticed, home.noticed, true).rows : home.noticed;
   const at = (key: string) => before?.work.indexOf(key) ?? -1;
   const work = [...places.work].sort((a, b) => (at(a.key) + 1 || Infinity) - (at(b.key) + 1 || Infinity) || 0); // who begins comes in below the others
   useLayoutEffect(() => {
-    kept.current = { visit, lanes, rows: share(kept.current?.rows ?? [], rows), work: work.map((r) => r.key) };
+    kept.current = { visit, lanes, rows: share(kept.current?.rows ?? [], rows), noticed: notes, work: work.map((r) => r.key) };
     if (lanes.next === null) return;
     const timer = setTimeout(look, Math.max(50, lanes.next - Date.now() + 20));
     return () => clearTimeout(timer);
@@ -222,7 +177,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
       markOpened(openedAs(x));
       now.open(x.thing);
     },
-    away: (x) => setAway((all) => putAway(all, x)),
+    away: awayFromHome,
     known: ({ chatId, ids }) => ids.forEach((finding) => void conn.send({ type: 'watched_known', chatId, finding }).catch(() => {})),
     map: (id) => {
       leave();
@@ -278,7 +233,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
   const lit = (thing: Thing) => sameThing(thing, opened);
   const news = places.results.filter((r) => r.isNew).length;
   const shown = allNew ? rows : rows.slice(0, MOST);
-  const noticed = allNoticed ? home.noticed : home.noticed.slice(0, NOTICED);
+  const noticed = allNoticed ? notes : notes.slice(0, NOTICED);
   const isBefore = places.ended.length + home.noticed.length + places.earlier.length + places.older > 0;
 
   return (
@@ -342,7 +297,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
               ))}
             </section>
           </div>
-          {!empty && (
+          {(!empty || isBefore || rows.length + places.merge.length > 0) && (
             <div className="hn-rest">
               <section className="hn-results" aria-label="Results">
                 <h1 data-none={!news || undefined}>{news ? `${news} new ${news === 1 ? 'result' : 'results'}` : 'No new results'}</h1>
@@ -370,16 +325,18 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, side, 
                       <EndedLine key={r.key} row={r} lit={lit({ kind: 'chat', id: r.x.chatId })} does={does} />
                     ))}
                   </List>
-                  <List head="Noticed" n={home.noticed.length}>
-                    {noticed.map((x) => (
-                      <NoticedLine key={x.key} x={x} lit={lit(x.thing)} does={does} />
-                    ))}
-                  </List>
-                  {home.noticed.length > noticed.length && (
-                    <button type="button" className="hn-older" onClick={() => setAllNoticed(true)}>
-                      {home.noticed.length - noticed.length} more
-                    </button>
-                  )}
+                  <div onMouseMove={() => void (onNoticed.current = true)} onMouseLeave={() => ((onNoticed.current = false), look())}>
+                    <List head="Noticed" n={home.noticed.length}>
+                      {noticed.map((x) => (
+                        <NoticedLine key={x.key} x={x} lit={lit(x.thing)} does={does} />
+                      ))}
+                    </List>
+                    {notes.length > noticed.length && (
+                      <button type="button" className="hn-older" onClick={() => setAllNoticed(true)}>
+                        {home.noticed.length - noticed.length} more
+                      </button>
+                    )}
+                  </div>
                   <List head="Earlier results" n={places.earlier.length} quiet>
                     {places.earlier.map((r) => (
                       <ResultLine key={r.key} row={r} before lit={!!r.out && lit(r.out.thing)} does={does} />

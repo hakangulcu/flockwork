@@ -6,7 +6,7 @@ import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
 import { startsNow, works } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
-import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, planNow, planSays, presentAgents, taskSays, type Says } from '../../shared/says';
+import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, endsAsking, isNew, lineOf, nameOf, planNow, planSays, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, stepText } from '../model';
 import { foundFolders, fullUntil, needCards, openAt, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
@@ -102,7 +102,7 @@ export interface Far {
   vendor: Provider | null;
   at: string; // its account, or "In your terminal"
   more: { says: string; failed?: true }[]; // the step of its plan, its pull request, its chats, its agents, its short questions and who helps whom
-  agents: { says: string; thing: Thing } | null; // of its present work, those that failed
+  agents: { says: string; thing: Thing } | null; // those that failed since he looked at their chat
 }
 
 export interface HomeNow {
@@ -146,6 +146,7 @@ function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
 }
 
 const atWork = (c: Chat): boolean => !isSilent(c) && (isWorking(c) || (c.state === 'starting' && !c.asksTrust));
+export const isHis = (c: Chat | undefined): boolean => c?.words?.orderBy === 'user'; // he gave its last order himself
 const atLimit = (c: Chat): boolean => c.state === 'account_limit';
 const standsAt = (chats: readonly Chat[]): Exclude<Piece['is'], 'waits'> =>
   // Who waits for another chat stands as that one does, where it is in the same piece.
@@ -200,10 +201,10 @@ function planOf(lead: Chat, now: number): string | null {
 }
 
 const upper = (s: string) => s.replace(/^./, (x) => x.toLocaleUpperCase('en'));
-function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | undefined): Far {
+// failing: the agents of each chat that failed since he looked at it (failedOf).
+function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | undefined, failing: readonly Out[]): Far {
   const agents = chats.flatMap((c) => c.agents ?? []).filter((a) => a.state === 'working').length;
-  const failing = chats.filter((c) => presentAgents(c).some((a) => a.state === 'failed'));
-  const failed = failing.reduce((n, c) => n + presentAgents(c).filter((a) => a.state === 'failed').length, 0);
+  const failed = failing.reduce((n, x) => n + x.failed!, 0);
   const open = task?.status === 'open' && !task.merged;
   const checks = open ? task.pullNews?.failed?.count : 0;
   const says = (text: string | false | 0 | undefined | null): Far['more'] => (text ? [{ says: text }] : []);
@@ -219,7 +220,7 @@ function farOf(model: Model, chats: readonly Chat[], its: Chat, task: Task | und
       ...says(agents && `${count(agents, 'agent')} at work`),
       ...questionWords(chats, (c) => model.account(c.accountId).provider).flatMap((x) => [...says(x.says), ...bad(x.failed)]),
     ],
-    agents: failed ? { says: `${count(failed, 'agent')} failed`, thing: { kind: 'failed', chatId: failing[0]!.id } } : null,
+    agents: failed ? { says: `${count(failed, 'agent')} failed`, thing: failing[0]!.thing } : null,
   };
 }
 
@@ -273,6 +274,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     const its = held?.c ?? lead;
     const { provider } = model.account(its.accountId);
     const now = is === 'works' ? goesOn(model, chats, lead) : null;
+    const failing = model.offline ? [] : chats.flatMap((c) => failedOf(model, c, name, project.name, opened));
     const piece: Piece = {
       key,
       is,
@@ -285,12 +287,12 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       taskId: task?.id ?? null,
       chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
       waits,
-      far: farOf(model, chats, its, task),
+      far: farOf(model, chats, its, task, failing),
       says: now ? now.text : held ? (chats.length > 1 && nameOf(held.c) !== name ? ofWhom(nameOf(held.c), held.says) : held.says) : '',
       by: now?.by ?? '',
       saysAt: now ? now.at : (says?.at ?? null),
       out: null,
-      inside: model.offline ? [] : chats.flatMap((c) => failedOf(model, c, name, project.name, opened)),
+      inside: [...failing],
       lastAt: Math.max(...chats.map(lastOf)),
       ready: (task && ready.get(task.id)) ?? null,
       found: is === 'works' ? 0 : foundIn(task),
@@ -304,10 +306,10 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       // What it said before the merge, such as "ready for you to merge", is not so any more, nor that a quit cut it off.
       if (t && (piece.out.is === 'came' || (piece.out.is === 'stopped' && shown.state !== 'stopped')) && !piece.out.asks && Date.parse(piece.out.at) < Date.parse(t.merged!.at)) piece.out = { ...piece.out, is: 'came', merged: true, key: `${key}:merged:${t.merged!.at}`, isNew: false, text: key === `t:${t.id}` ? `Merged into ${t.baseBranch}.` : `“${t.name}” was merged into ${t.baseBranch}.`, at: t.merged!.at };
     }
-    // Others of the same task that answered him too: what he has not read of them has a line of its own. Also while one is at its limit
-    // or silent, as that can last for days; while one works, the result comes at the end.
-    if (!behind && ['rests', 'limit', 'silent'].includes(piece.is) && !model.offline && !task?.merged) {
-      const others = chats.filter((c) => c !== shown && c !== told && standsAt([c]) === 'rests' && isNew([c], { now: model.now }));
+    // Others of the same piece that answered him too: what he has not read of them has a line of its own. While one works or asks him, the
+    // result comes at the end, which can be days away: until then only what one answered to his own words.
+    if (!behind && !model.offline && !task?.merged) {
+      const others = chats.filter((c) => (piece.is === 'works' || piece.is === 'waits' ? c !== lead && isHis(c) && !cardOf.has(c.id) : c !== shown && c !== told) && standsAt([c]) === 'rests' && isNew([c], { now: model.now }));
       piece.inside.push(...others.flatMap((c) => {
         const own = chatSays(c, around);
         return own ? [endOf(model, { ...piece, key: c.id, name: nameOf(c), by: name, ready: null }, c, own, opened)] : [];
@@ -353,7 +355,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
         ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
         ...{ says, by: speaks ? name(speaks) : '', saysAt: (at ?? speaks ?? newest!).saysAt, way: at?.way },
         ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
-        far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined),
+        far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed))),
         // Its row opens the two side by side, and is new as long as one of them is.
         out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, both: stands.every((x) => x.is === 'rests') || undefined, asks: stands.some((x) => x.is === 'ended') || undefined } : null,
       },

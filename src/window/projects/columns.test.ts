@@ -4,7 +4,7 @@ import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/prot
 import { withBothDay } from '../demo/both-day';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
-import { Model } from '../model';
+import { Model, troubleOf } from '../model';
 import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, type Column, openTalks, type Looks } from './columns';
 import { after, openOf, type Kept } from './kept';
 
@@ -178,7 +178,7 @@ it('says of a chat that rests that a command of it, or the chat itself, failed; 
   const { id } = state.chats.find((c) => c.name === 'Tidy the release script')!;
   const rest = (x: Partial<Chat>, offline = false) => {
     change('Tidy the release script', { lastTurnAt: ago(90), ...x });
-    const { text, sign, word, failed } = columnsOf(new Model(state, {}, new Set(), NOW, undefined, offline, [`${id} crashed`]), new Map()).find((c) => c.id === 'harbor')!.rests.find((r) => r.name === 'Tidy the release script')!;
+    const { text, sign, word, failed } = columnsOf(new Model(state, {}, new Set(), NOW, undefined, offline, [troubleOf(state.chats.find((c) => c.id === id)!)!]), new Map()).find((c) => c.id === 'harbor')!.rests.find((r) => r.name === 'Tidy the release script')!;
     return [text, sign, word, failed];
   };
   const words = { seq: 1, orderAt: ago(95), said: { text: 'I ran it.', at: ago(91) } };

@@ -38,11 +38,11 @@ const change = (s: ClientState, id: string, x: Partial<Chat>, words: Partial<Cha
 const pieces = (s: ClientState, opened: string[] = []) => piecesOf(modelOf(s), new Map(), new Set(opened));
 const piece = (list: Piece[], key: string) => list.find((p) => p.key === key)!;
 // Where all stands when he comes to Home now.
-const places = (s: ClientState, x: { been?: number; model?: Model; opened?: string[]; heard?: string[] } = {}): Places => {
+const places = (s: ClientState, x: { been?: number; model?: Model; opened?: string[]; heard?: string[]; stand?: Places['results'] } = {}): Places => {
   const model = x.model ?? modelOf(s);
   const list = piecesOf(model, new Map(), new Set(x.opened ?? []));
   const visit = { came: NOW, been: x.been ?? NOW };
-  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), null), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: [] });
+  return placesOf(model, { pieces: list, ended: homeNow(model, list, ago(0)).ended, looks: looksOnHome(model, new Set(x.heard ?? []), null), heard: new Set(x.heard ?? []), visit, laned: new Set(), stand: x.stand ?? [] });
 };
 const keysOf = (list: { p?: Piece | null; key: string }[]) => list.map((x) => x.p?.key ?? x.key);
 const asked = (list: EndedRow[]) => list.map((x) => x.x.text);
@@ -58,10 +58,18 @@ describe('his chats', () => {
     const started = pieces(change(s, 'h-design', { parentId: null, found: 'claude_app', startedBy: { chatId: 'h-lead', name: 'Coordinator' } }));
     expect([piece(started, 'h-lead').chats, piece(started, 'h-design').chats].map((x) => x.includes('h-design'))).toEqual([false, true]);
     // One of a piece stays in it, whether he writes to it himself or it asks him: his answer and its question have a row there.
-    const wrote = change(change(s, 'h-design', { state: 'finished_unread', step: null, agents: undefined, lookedAt: undefined }, { userAt: ago(9), orderAt: ago(9), orderBy: undefined, said: { text: 'The page has two columns now.', at: ago(2) }, answeredAt: ago(2) }), 'h-lead', { state: 'idle', step: null, agents: undefined });
+    const wrote = change(change(s, 'h-design', { state: 'finished_unread', step: null, agents: undefined, lookedAt: undefined }, { userAt: ago(9), orderAt: ago(9), orderBy: 'user', said: { text: 'The page has two columns now.', at: ago(2) }, answeredAt: ago(2) }), 'h-lead', { state: 'idle', step: null, agents: undefined });
     const all = pieces(change(wrote, 'h-front', { state: 'idle', waitingFor: null }));
     expect(piece(all, 'h-design')).toBeUndefined();
     expect(piece(all, 'h-lead').inside.map((x) => x.text).concat(piece(all, 'h-lead').out?.text ?? '')).toContain('The page has two columns now.');
+    // Also while the piece goes on or asks him: its end can be days away. Not what it answered the chat that leads it.
+    const answered = (x: ClientState) => places(x).results.filter((r) => r.inside).map((r) => [r.name, r.out!.text]);
+    const goesOn = change(wrote, 'h-lead', { state: 'working', step: { text: 'Reading', since: ago(1) } });
+    const own = [['Coordinator · Designer', 'The page has two columns now.']];
+    expect([goesOn, change(wrote, 'h-lead', { screenWaits: 'Do you trust this folder?' })].map(answered)).toEqual([own, own]);
+    expect(answered(change(goesOn, 'h-design', {}, { orderBy: 'chat' }))).toEqual([]);
+    const read = places(change(goesOn, 'h-design', { lookedAt: ago(0) }), { stand: places(goesOn).results });
+    expect(read.results.filter((r) => r.inside).map((r) => r.isNew)).toEqual([false]);
     const asks = piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-lead');
     expect([asks.is, asks.waits.map((w) => [w.chat, w.who])]).toEqual(['waits', [['h-design', 'Designer']]]);
   });
@@ -180,6 +188,16 @@ describe('what came out', () => {
     // One that he opened is new again with a further one.
     expect(inside(three, {}, [line!.key])[0]!.isNew).toBe(false);
     expect(inside([...three, { ...three[0]!, id: 'x9', endedAt: ago(1) }], {}, [line!.key])[0]).toMatchObject({ isNew: true, text: '4 agents failed' });
+    // Another chat wrote to it since: that is no look of his. A row says it, and a lane too.
+    const wrote = change(s, 'h-design', { agents: three, agentsFrom: ago(2) });
+    const says = (x: ClientState) => places(x).work.find((r) => r.key === 'h-lead')?.p.far.agents?.says;
+    expect([says(wrote), says(change(wrote, 'h-design', { lookedAt: ago(1) }))]).toEqual(['3 agents failed', undefined]);
+    // In a result that he opens now the line stays, so that no row moves.
+    const result = (x: ClientState, stand?: Places['results']) => places(x, { stand }).results.find((r) => r.p?.key === 'h-rules');
+    const rests = change(s, 'h-rules', { state: 'finished_unread', step: null, unread: true, agents: three }, { answeredAt: ago(1), said: { text: 'All 14 rules are covered.', at: ago(1) } });
+    const read = change(rests, 'h-rules', { state: 'idle', unread: false, lookedAt: ago(0) });
+    expect([result(rests), result(read, places(rests).results)].map((r) => [r?.isNew, r?.p?.far.agents?.says])).toEqual([[true, '3 agents failed'], [false, '3 agents failed']]);
+    expect(wordsOf(rowOf(drawn(change(wrote, 'h-lead', { screenWaits: 'Do you trust this folder?' }), ago(0)), 'lane:h-lead'))).toContain('3 agents failed');
   });
 });
 
@@ -302,7 +320,7 @@ it('while the app is not connected no result has a sign that says how it ended',
 it('a chat that failed has a lane until he presses Seen, and then stands with the earlier results, still as failed', () => {
   const { s, since } = day('asks');
   expect(wordsOf(rowOf(drawn(s, since), 'lane:h-slow'))).toEqual(expect.arrayContaining(['Restart', 'Seen']));
-  const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, ['h-slow crashed']);
+  const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, s.app!.chats.flatMap((c) => (c.id === 'h-slow' ? [troubleOf(c)!] : [])));
   const at = places(s, { model: seen });
   expect([at.lanes['h-slow'], keysOf(at.results).includes('h-slow'), at.earlier.find((r) => r.p?.key === 'h-slow')?.out?.is]).toEqual([undefined, false, 'failed']);
 });
@@ -431,7 +449,7 @@ describe('Night mode', () => {
   const with_ = (x: ClientState, more: Partial<AppState>): ClientState => ({ ...x, app: { ...x.app!, ...more } });
   const of = night.s.app!.night!;
 
-  it('says in the morning what it did, from the first time he comes back, and first of what the app noticed until he opened it', () => {
+  it('says in the morning what it did, from the first time he comes back, and under Noticed until he opened it', () => {
     const on = `Night mode is on since ${clock(of.since!)}.`;
     const says = (n: Partial<NightMode>, tasks = night.s.app!.tasks) => words(with_(night.s, { night: { ...of, ...n }, tasks })).night.replace('since yesterday, ', 'since ');
     expect(says({})).toBe(`${on} It started 2 suggested tasks. Without it, the app would also have asked you 5 times.`);
@@ -441,12 +459,12 @@ describe('Night mode', () => {
     expect(words(night.s, ago(20 * 60)).night).toBe(''); // he has not been away since he turned it on
 
     const rows = words(night.s).noticed;
-    expect(rows.map((x) => [x.name, x.says, x.thing.kind])).toEqual([
+    expect(rows.map((x) => [x.name, x.says, x.thing.kind]).sort((a, b) => a[1]!.localeCompare(b[1]!))).toEqual([
+      ['Implementer', 'It started 230 agents in one turn, and Night mode let it go on.', 'chat'],
       ['Say the zone on the parcel label', 'Night mode started it. Implementer suggested it.', 'task'],
       ['Fix parcel price at weight boundaries', 'Night mode started it. Implementer suggested it.', 'task'],
-      ['Implementer', 'It started 230 agents in one turn, and Night mode let it go on.', 'chat'],
-      ['Implementer, Reviewer, Price rounding', 'They wrote each other 180 messages, and Night mode let them go on.', 'chat'],
       ['Implementer, Reviewer', 'They wrote each other 140 messages, and Night mode let them go on.', 'talk'],
+      ['Implementer, Reviewer, Price rounding', 'They wrote each other 180 messages, and Night mode let them go on.', 'chat'],
     ]);
     const opened = rows.map(openedAs);
     const after = with_(night.s, { night: { ...of, since: null }, tasks: night.s.app!.tasks.map((t) => (t.id === 't-n1' ? { ...t, status: 'done' as const } : t)) });
@@ -500,8 +518,11 @@ describe('what the app noticed', () => {
   const agents = s.app!.chats.find((c) => c.id === 'n-dead')!.agents!;
   const alone = s.app!.tasks.map((t) => ({ ...t, meanwhile: undefined })); // nobody outside this app is at their files
 
-  it('says it in at most three quiet lines, one of each kind first, and counts and asks nothing', () => {
-    expect(noticed(s).map((x) => [x.name, x.says, x.project, x.thing])).toEqual([
+  it('says it in at most three quiet lines, the newest first whatever kind it is, and counts and asks nothing', () => {
+    const all = noticed(s);
+    expect(all.map((x) => x.since)).toEqual(all.map((x) => x.since).sort().reverse());
+    const kind = (x: { key: string }) => ['busy', 'meanwhile', 'same', 'silent'].indexOf(x.key.split(' ')[0]!);
+    expect([...all].sort((a, b) => kind(a) - kind(b) || a.since.localeCompare(b.since)).map((x) => [x.name, x.says, x.project, x.thing])).toEqual([
       ['Faster order search', 'Busy without progress. Search implementer ran the same command 14 times with the same result: npm test.', 'web-shop', { kind: 'task', id: 't-search' }],
       ['Refund flow', "mira-k's pull request would conflict · #214 Round refunds once, at the end", 'web-shop', { kind: 'task', id: 't-refund' }],
       ['Refund flow, Faster order search', 'Both changed price.js. Neither is merged yet.', 'web-shop', { kind: 'task', id: 't-refund' }],
@@ -512,9 +533,6 @@ describe('what the app noticed', () => {
     expect(html).toMatch(/<h1>No chat asks you</);
     expect([...html.matchAll(/data-item="noticed:.*?<\/li>/gs)].map(([x]) => /cw-sign" data-is="(\w+)"/.exec(x)![1])).toEqual(['open', 'open', 'open']);
     expect(html).toMatch(/>2 more<.*Earlier results/s);
-    // With one kind only, the oldest three of it.
-    const pairs = [3, 9, 5, 7].map((min) => ({ ...pair!, id: `${min}`, since: ago(min) }));
-    expect(noticed(app({ progress: [], sameWork: pairs, chats: [], tasks: alone })).map((x) => x.since)).toEqual([9, 7, 5, 3].map(ago));
   });
 
   it('has the words for more files and for one folder', () => {
@@ -560,10 +578,10 @@ describe('what the app noticed', () => {
   });
 
   it('goes by itself once it is not true any more, and says nothing of what is not known', () => {
-    const kinds = (x: ClientState, offline = false) => noticed(x, [], offline).map((n) => n.key.split(' ')[0]);
+    const kinds = (x: ClientState, offline = false) => noticed(x, [], offline).map((n) => n.key.split(' ')[0]).sort();
     expect(kinds(s)).toEqual(['busy', 'meanwhile', 'same', 'same', 'silent']);
-    expect(kinds(app({ tasks: alone }))).toEqual(['busy', 'same', 'silent', 'same']);
-    expect(kinds(app({ progress: s.app!.progress!.map((p) => ({ ...p, stalled: null })) }))).toEqual(['meanwhile', 'same', 'silent', 'same']);
+    expect(kinds(app({ tasks: alone }))).toEqual(['busy', 'same', 'same', 'silent']);
+    expect(kinds(app({ progress: s.app!.progress!.map((p) => ({ ...p, stalled: null })) }))).toEqual(['meanwhile', 'same', 'same', 'silent']);
     expect(kinds(app({ sameWork: [] }))).toEqual(['busy', 'meanwhile', 'silent']);
     expect(kinds(change(s, 'n-dead', { agents: agents.map((a, i) => (i < 2 ? { ...a, lastAt: ago(1) } : a)) }))).toEqual(['busy', 'meanwhile', 'same', 'same']); // one silent agent stands on the map only
     expect(kinds(s, true)).toEqual([]);
@@ -750,6 +768,9 @@ describe('what nobody told him about a pushed branch', () => {
     expect(piecesOf(modelOf(s), new Map(), new Set()).map((p) => [p.key, p.is])).toEqual(none.map((p) => [p.key, p.is]));
     expect(countOf(modelOf(s))).toEqual(countOf(withLooks([])));
     expect(places(states.closed!).results.find((r) => !r.p)).toMatchObject({ name: 'Shorter greetings', isNew: true });
+    // Also when no chat is left in the app.
+    const nobody = { ...states.closed!, app: { ...states.closed!.app!, chats: [], tasks: [] } };
+    expect(drawn(nobody, ago(60)).match(/You may not have heard:/g)).toHaveLength(3);
   });
 
   it('leaves the card of a chat to a question, an end with a question and what stands still', () => {
