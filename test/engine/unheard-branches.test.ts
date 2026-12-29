@@ -1207,13 +1207,25 @@ it('counts a branch that was merged and deleted as one of its own: nothing of it
   expect(looks()[0]!.findings.filter((f) => f.kind === 'never real').map((f) => !!f.did)).toEqual([false]);
 });
 
-it('keeps an agent whose order names this branch and a deleted one, also when he wrote again before the push', async () => {
+it.each(['is gone here too', 'still has its worktree', 'is still checked out in the main folder'])('keeps an agent whose order names this branch and a deleted one that %s, also when he wrote again before the push', async (left) => {
   await setup();
-  await turn((ctx) => (push(ctx, commit('part-one', 'one\n'), 'part-one'), says(ctx, 'Pushed.')), 'Build part one');
+  await turn((ctx) => {
+    let dir = h.repo;
+    if (left.includes('main folder')) {
+      git(dir, 'checkout', '-q', '-b', 'part-one');
+      writeFileSync(path.join(dir, 'one.ts'), 'one\n');
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-q', '-m', 'one');
+    } else dir = commit('part-one', 'one\n');
+    push(ctx, dir, 'part-one');
+    says(ctx, 'Pushed.');
+  }, 'Build part one');
   await looked();
   mergeThere('part-one', ':part-one');
-  git(h.repo, 'worktree', 'remove', '--force', folder('part-one'));
-  git(h.repo, 'branch', '-q', '-D', 'part-one');
+  if (left.includes('gone')) {
+    git(h.repo, 'worktree', 'remove', '--force', folder('part-one'));
+    git(h.repo, 'branch', '-q', '-D', 'part-one');
+  }
   shift += 60_000;
   let by = '';
   await turn((ctx) => ((by = helper(ctx, 'part-one is merged. Build the second part on the branch part-two', null, 'python3 two.py --fix')), says(ctx, 'It is being built.')), 'Merged. Go on with part two');
@@ -1226,6 +1238,36 @@ it('keeps an agent whose order names this branch and a deleted one, also when he
   await looked(2);
   expect(placed(doneOf('part-two'))).toEqual({ 'OF-SECOND': 'here' });
   expect(ofWarning()).toEqual([['part-two', 'never real', true, false, false]]);
+});
+
+it.each([
+  ['a deleted one whose worktree still stands', 'part-one is merged into main. Review the branch part-two'],
+  ['the local name of another pushed one', 'Review the branch part-two, it goes with header-wip'],
+])('waits for a reviewer whose order names this branch and %s, and shows its report', async (_which, order) => {
+  await setup();
+  await turn((ctx) => {
+    push(ctx, commit('part-one', 'one\n'), 'part-one');
+    const dir = commit('header-wip', 'header\n');
+    pushAs(ctx, dir, 'header-wip:new-header', `cd ${dir} && git push origin header-wip:new-header`);
+    says(ctx, 'Pushed.');
+  }, 'Build part one and the header');
+  await looked(2);
+  mergeThere('part-one', ':part-one');
+  shift += 60_000;
+  let by = '';
+  let lead!: TurnContext;
+  await turn((ctx) => ((lead = ctx), push(ctx, commit('part-two', 'two\n'), 'part-two'), (by = helper(ctx, order, null)), says(ctx, 'Pushed, a reviewer is at it.')), 'Merged. Go on with part two');
+  await quiet();
+  shift += 8 * 60_000;
+  await quiet();
+  expect(looks()).toHaveLength(2);
+  lead.emit({ type: 'state', state: 'working' });
+  lead.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: 'OF-REVIEW: read.' }));
+  says(lead, 'The review is back.');
+  lead.emit({ type: 'state', state: 'idle' });
+  shift += 61_000;
+  await looked(3);
+  expect(placed(doneOf('part-two'))).toEqual({ 'OF-REVIEW': 'here' });
 });
 
 it('marks what an agent warned of when nothing shows that it worked for the branch, also when that stands alone', async () => {

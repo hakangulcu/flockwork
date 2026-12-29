@@ -269,8 +269,8 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
     const of = named.size === 1 ? [...named][0]! : !named.size && !other && agent === by.agent ? mine : null;
     if (of) numbers.set(of, pull);
   }
-  // Whom an order names: one that is deleted takes nobody away from this branch.
-  const names = namesOf(all.filter((n) => !n.seen || known.get(n.branch)?.size).map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), known);
+  // Whom an order names: one that is deleted, or only the local name of another one, takes nobody away from this branch.
+  const names = namesOf(all.filter((n) => (n.here ? known.get(n.branch)!.has(branch.branch) : !n.seen)).map((n) => ({ ...n, pull: numbers.get(idOf(n.branch)) ?? null })), known);
 
   // Which agents worked for it. One without a name in its order works for the one that started it.
   const agentIn = (x: Said['from'] | null): string | null => (x && typeof x !== 'string' && x.chatId === lead.id ? (x.agent ?? null) : null);
