@@ -156,6 +156,7 @@ export interface Beside {
   branch: string; // this one
   others: readonly string[];
   theirs: { commands: number; reports: number }; // not shown, as they are about these
+  orders: number; // the same: said only where none is shown
   nobodys: number; // reports that are not shown, as nobody can tell of which branch they are
   unnamed: number; // commands of which nobody can tell that: they are shown
 }
@@ -247,7 +248,7 @@ export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
   const mixed = !placed || m.reports.some((r) => r.unplaced);
   const not = Object.fromEntries(
     Object.entries({
-      orders: notShown('order', m.away?.orders ?? 0, m.orders.length - fit.length),
+      orders: !m.orders.length && m.beside?.orders ? `(The app says: ${some(m.beside.orders, 'order')} ${m.beside.orders === 1 ? 'is not shown, as it is' : 'are not shown, as they are'} about other branches.)` : notShown('order', m.away?.orders ?? 0, m.orders.length - fit.length),
       commands: notShown('command', m.away?.commands ?? 0, 0),
       reports: notShown('report', m.away?.reports ?? 0, mixed ? m.reports.length - reports.length : 0),
     }).filter(([, text]) => text),
@@ -280,18 +281,32 @@ const written = (parts: Parts, of: readonly Part[]): string[] =>
 
 export const doneText = (parts: Parts): string => [...written(parts, ['asked', 'orders', 'change', 'commands', 'reports', 'told']), '===== END ====='].join('\n');
 
+// A finding for the check. shown: the line that it rests on; index -1: it does not stand there any more. Null: a report has it.
+export interface Checked {
+  finding: { kind: string; what: string; line: string };
+  shown: Pick<ShownLine, 'place' | 'index'> | null;
+}
+// The findings of a look that is over, as the check gets them once more.
+export function checkedAgain(f: DoneFinding | UnheardFinding, { lines }: Change): Checked {
+  if (!('what' in f)) return { finding: { kind: f.kind, what: f.text, line: f.text }, shown: null };
+  const { place } = f;
+  if (!('file' in place)) return { finding: f, shown: { place, index: 0 } };
+  const there = lineOf(f.line, lines.filter((l) => 'file' in l.place && l.place.file === place.file && l.place.gone === place.gone));
+  return { finding: f, shown: { place, index: there?.shown.index ?? -1 } };
+}
+
 // For the check: each finding with what stands around it, and what the user knows and wanted. warned: what he gets beside them.
-export function checkText(parts: Parts, found: readonly Found[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, warned: readonly UnheardFinding[] = []): string {
+export function checkText(parts: Parts, found: readonly Checked[], { change, ran }: Pick<DoneMaterial, 'change' | 'ran'>, warned: readonly UnheardFinding[] = []): string {
   const [changed, commands] = [change.text, ran.text].map((t) => t.split('\n')) as [string[], string[]];
   const findings = found.map(({ shown, finding }, i) => {
-    const { place } = shown;
+    const place = shown?.place;
     // Of a command all of it, with its end.
-    const around = 'file' in place ? changed.slice(Math.max(0, shown.index - AROUND), shown.index + AROUND + 1) : ran.lines.filter((l) => 'seq' in l.place && l.place.seq === place.seq && l.place.chatId === place.chatId).map((l) => commands[l.index]!);
+    const around = !place || ('file' in place && shown.index < 0) ? [] : 'file' in place ? changed.slice(Math.max(0, shown.index - AROUND), shown.index + AROUND + 1) : ran.lines.filter((l) => 'seq' in l.place && l.place.seq === place.seq && l.place.chatId === place.chatId).map((l) => commands[l.index]!);
     return [
       `FINDING ${i + 1} (${finding.kind}): ${inside(finding.what)}`,
       `The line it rests on: ${inside(finding.line)}`,
       'The place around it (+ came in, - went out):',
-      inside([`${'file' in place ? `FILE ${place.file}` : 'COMMAND'}`, ...around.map((l) => cutTo(l, AROUND_LINE))].join('\n')),
+      inside([!place ? 'REPORT OF AN AGENT' : 'file' in place ? `FILE ${place.file}` : 'COMMAND', ...around.map((l) => cutTo(l, AROUND_LINE))].join('\n')),
       '',
     ].join('\n');
   });

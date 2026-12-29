@@ -769,6 +769,14 @@ describe('what nobody told him about a pushed branch', () => {
     expect(rows([{ ...autumn, at: ago(3 * 24 * 60 + 1) }, greet]).map((x) => x.id)).toEqual(['l-greet']);
   });
 
+  it('leaves out what the chat that led it asked for, until that had its time to tell him', () => {
+    const asked = (minutes: number, more: object = {}) => [{ ...autumn, asked: { at: ago(minutes), ...more } }, greet];
+    expect(rows(asked(9)).map((x) => x.id)).toEqual(['l-greet']);
+    expect(rows(asked(10))).toHaveLength(2);
+    expect(rows(asked(1, { check: 'over' }))).toHaveLength(2); // and it did not tell him
+    expect(rows(asked(1), [], 'l-autumn')).toHaveLength(2); // its page is open
+  });
+
   it('has one row for a branch, of its newest look, and keeps it while a later push is read', () => {
     const later = { ...autumn, id: 'l-later', at: ago(2), findings: autumn.findings.slice(1) };
     expect(rows([later, autumn]).map((x) => [x.id, x.kind])).toEqual([['l-later', 'For you to decide']]);

@@ -1,6 +1,9 @@
 // The door of the `flockwork` command: a Unix socket that only the user can open. A connection opens one new chat, as the
 // New chat dialog does, and then sees, types in and sizes that chat's screen. It gets nothing else: no list, no
 // transcript, no chat that was there before, no request card, no setting, and never the window's token.
+// Beside that one narrow slit, for a chat: `unheard` gives the chat that calls the findings of the branches that it led itself, as a text, and then
+// the connection ends. Which chat calls the app finds out from the process (caller.ts), and in doubt it gives nothing. It opens, answers and
+// changes nothing, and no other message is let through by it.
 
 import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
@@ -8,14 +11,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { appError, oneLine } from '../shared/clean.js';
-import { LINE_MAX, MESSAGE_MAX, ORCH_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, placesPath, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
+import { BRANCH_MAX, BRANCHES_MAX, LINE_MAX, MESSAGE_MAX, NOT_UNDERSTOOD, ORCH_VERSION, OTHER_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, placesPath, type FromDoor, type OrchStart, type OrchUnheard, type ToDoor } from '../shared/orch.js';
 import type { Account, AppState, Chat, ChatNews, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
 import { cutTo } from '../shared/text.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
 import { expandHome, realPath } from './adapters/common.js';
 import { geminiHome } from './adapters/gemini-common.js';
-import { callerRefusal } from './caller.js';
+import { callerChat, callerRefusal } from './caller.js';
 import type { Engine } from './engine.js';
 import { nameKey, plainName } from './letters.js';
 import { policyModel } from './policy.js';
@@ -39,13 +42,13 @@ export interface DoorOptions {
   home?: string;
   log?: (line: string) => void;
   refusal?: (socket: net.Socket) => Promise<string | null>; // tests: who calls
+  caller?: (socket: net.Socket) => Promise<Id | null>; // the same: in which chat's shell
 }
 
 export interface Door {
   close(): Promise<void>;
 }
 
-const NOT_UNDERSTOOD = 'The app did not understand the flockwork command.';
 const text = (v: unknown, max = 4_000): string | null => {
   if (v === null || (typeof v === 'string' && v.length <= max)) return v;
   throw new Error(NOT_UNDERSTOOD); // never goes on without what was asked for
@@ -65,6 +68,7 @@ function readMessage(line: string): ToDoor | null {
   switch (m?.type) {
     case 'start':
     case 'could':
+    case 'unheard':
       return m; // checked once its version is known
     case 'add_project':
     case 'focus':
@@ -79,11 +83,17 @@ function readMessage(line: string): ToDoor | null {
 }
 
 function checkedStart(m: OrchStart): OrchStart {
-  if (m.version !== ORCH_VERSION) throw new Error('The app and the flockwork command are not of the same version. Press Restart in the app\'s window, or quit the app and start it again.');
+  if (m.version !== ORCH_VERSION) throw new Error(OTHER_VERSION);
   const cwd = text(m.cwd);
   if (!['claude', 'agy'].includes(m.cli) || !cwd || !path.isAbsolute(cwd) || !isSize(m)) throw new Error(NOT_UNDERSTOOD);
   if (typeof m.message === 'string' && m.message.length > MESSAGE_MAX) throw new Error(`The first message is longer than ${MESSAGE_MAX.toLocaleString('en-US')} characters.`);
   return { ...m, cwd, configDir: text(m.configDir), account: text(m.account), model: text(m.model), effort: text(m.effort), message: text(m.message, MESSAGE_MAX) };
+}
+
+function checkedBranches({ version, branches }: OrchUnheard): string[] {
+  if (version !== ORCH_VERSION) throw new Error(OTHER_VERSION);
+  if (!Array.isArray(branches) || branches.length > BRANCHES_MAX || !branches.every((b) => typeof b === 'string' && b && b.length <= BRANCH_MAX)) throw new Error(NOT_UNDERSTOOD);
+  return branches;
 }
 
 // The project and task a folder is in. `add`: the repository that would first have to become a project.
@@ -237,6 +247,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
   const home = options.home ?? os.homedir();
   const log = options.log ?? (() => {});
   const refusal = options.refusal ?? callerRefusal;
+  const caller = options.caller ?? ((socket) => callerChat(socket, (processes) => engine.chatsIn(processes)));
   const socketPath = doorPath(dataDir);
   if (!pathFits(socketPath)) {
     log('the flockwork command cannot be used: the path of the data folder is too long for a socket');
@@ -351,7 +362,19 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
         return could ? send({ type: 'could' }) : refuse('No chat can open here.');
       }
       let next: () => Promise<void>;
-      if (state === 'new' && m?.type === 'start') {
+      if (state === 'new' && m?.type === 'unheard') {
+        next = async () => {
+          const branches = checkedBranches(m);
+          const chat = await caller(socket).catch(() => null);
+          if (!chat) log('the door of the flockwork command did not know which chat asked what the user was not told');
+          const gone = () => (state as string) === 'over';
+          const answer = await engine.unheardOf(chat, branches, gone);
+          if (gone()) return;
+          if (!answer.ok) return refuse(answer.text);
+          finish({ type: 'unheard', text: answer.text });
+          answer.got();
+        };
+      } else if (state === 'new' && m?.type === 'start') {
         next = async () => {
           const why = await refusal(socket);
           if (why) {

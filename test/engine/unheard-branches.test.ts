@@ -621,6 +621,56 @@ it('finds the chat of the app whose push it read some seconds late, by the times
   expect(led()[0]).toBe('no-file: First');
 });
 
+it('finds the chat whose push stood behind the letters that the app keeps of a long command, and reads each such command once', async () => {
+  await setup({ First: 'Claude Work', Second: 'Claude Work' });
+  const of = (name: string) => path.join(h.dataDir, `${name}.jsonl`);
+  h.claude.onSessionFile = (_account, sessionId) => of(sessionId);
+  const file = (name: string) => of(h.engine['chats'].get(h.chat(name).id)!.sessionId!);
+  const whole = h.engine['branches']['deps'].whole;
+  const read: string[] = [];
+  Object.assign(h.engine['branches']['deps'], { whole: (...a: Parameters<typeof whole>) => (read.push(...a[2]), whole(...a)) });
+  // A script of more than 4,000 letters, and what follows it. meanwhile: while it runs.
+  const long = (ctx: TurnContext, name: string, then: string, meanwhile: () => void = () => {}) => {
+    const callId = `call-${calls++}`;
+    const command = `cat > notes.md <<'E'\n${'A line of the notes.\n'.repeat(250)}E\n${then}`;
+    lineAt(file(name), Date.now() + shift, { type: 'tool_use', id: callId, name: 'Bash', input: { command } });
+    ctx.emit(item({ type: 'tool_call', callId, name: 'Bash', input: { command: `${command.slice(0, 4_000)}…` }, subagentOf: null }));
+    meanwhile();
+    lineAt(file(name), Date.now() + shift, { type: 'tool_result', tool_use_id: callId, content: '' });
+    ctx.emit(item({ type: 'tool_result', callId, ok: true, text: '' }));
+    return callId;
+  };
+  const dir = commit('long', 'one\n');
+  await turn((ctx) => void long(ctx, 'Second', 'ls'), 'Write the notes', 'Second');
+  shift += 10_000;
+  await turn((ctx) => (long(ctx, 'First', `cd ${dir} && git push origin long`, () => byHand(dir, 'long')), says(ctx, 'Pushed.')), 'Push it', 'First');
+  await looked();
+  expect(led()).toEqual(['long: First']);
+
+  // Also when another command pushed something else at that moment.
+  shift += 60_000;
+  const next = commit('long', 'more\n');
+  await turn((ctx) => (long(ctx, 'First', `cd ${next} && git push origin long`, () => (byHand(next, 'long'), bash(ctx, `cd ${commit('beside')} && git push`, ''))), says(ctx, 'Pushed.')), 'Push it', 'First');
+  await looked(2);
+  expect(led()).toEqual(['long: First', 'long: First']);
+
+  // The user pushed while a long command ran that pushes nothing: it is read once, however often the app looks again.
+  shift += 60_000;
+  read.length = 0;
+  let id = '';
+  await turn((ctx) => void (id = long(ctx, 'First', 'ls', () => byHand(commit('by-hand', 'two\n'), 'by-hand'))), 'Write more notes', 'First');
+  await settles();
+  expect(led()).toHaveLength(2);
+  expect(read).toEqual([id]);
+
+  // A command that is known fits: no other one is read.
+  shift += 60_000;
+  read.length = 0;
+  await turn((ctx) => (long(ctx, 'First', 'ls', () => pushRead(ctx, commit('short', 'three\n'), 'short', 0, file('First'))), says(ctx, 'Pushed.')), 'Push it', 'First');
+  await looked(3);
+  expect(read).toEqual([`call-${calls - 1}`]);
+});
+
 // The base on the server takes a branch by a merge, and this Mac fetches it.
 const mergeThere = (branch: string, ...then: string[]) => {
   const other = path.join(h.dataDir, `clone-${branch}`);
@@ -1071,4 +1121,16 @@ it('leaves out first, when there is no room, the oldest of what does not name th
   const got = part(changes[0]!.text, 'REPORTS');
   expect(got.match(/NAMED|HELP-\d/g)).toEqual(['NAMED', 'HELP-2', 'HELP-3']);
   expect(got).toMatch(/\(The app says: 1 report is not shown, as there was no room\.\)$/);
+});
+
+it('says how many orders were about the other branches when it shows none, and not that there was none', async () => {
+  await setup();
+  await turn((ctx) => {
+    agent(ctx, 'part-one', 'The first part is done.', 'one\n');
+    push(ctx, commit('part-two', 'two\n'), 'part-two');
+    says(ctx, 'Both are done.');
+  }, 'Build the two parts, a branch for each');
+  await looked(2);
+  expect(part(doneOf('part-two'), 'ORDERS')).toBe('(The app says: 1 order is not shown, as it is about other branches.)');
+  expect(part(doneOf('part-one'), 'ORDERS')).toMatch(/^\[.*part-one$/s);
 });
