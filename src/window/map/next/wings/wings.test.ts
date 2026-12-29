@@ -2694,7 +2694,7 @@ it('at work a piece says the step of its plan and the next one, who helps it and
   expect(its[look]!.slice(2)).toEqual(['Step 2 of 6: Try each way to pay · Then: Pay with a bad network', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'A gift card can be used twice when two pages are open.']]);
   expect(its['Order data']!.slice(1, 4)).toEqual(['At work', 'Reading the bills of last month', `Helps ${look}`]);
   // Nothing better is known of it than its agents: they are said once.
-  expect(words((c) => (c.plan ? { plan: null, step: { text: '5 agents at work', since: ago(1) } } : {}))[look]!.slice(2, 4)).toEqual(['5 agents at work', '7 questions to Gemini: 3 at work, 4 answered · Order data helps']);
+  expect(words((c) => (c.plan ? { plan: undefined, step: { text: '5 agents at work', since: ago(1) } } : {}))[look]!.slice(2, 4)).toEqual(['5 agents at work', '7 questions to Gemini: 3 at work, 4 answered · Order data helps']);
   // One from before his last order: nobody knows whether it still holds.
   expect(words((c) => (c.plan ? { plan: { ...c.plan, at: ago(60) } } : {}))[look]![2]).toBe('Paying with a gift card');
   // A lead that waits for a chat keeps its plan.
