@@ -80,7 +80,7 @@ describe('the order', () => {
     expect(held.groups[0]!.pieces.filter((p) => p.gone).map((p) => p.name)).toEqual(['Chat new']);
     expect(held.groups[0]!.pieces.find((p) => p.key === 'seen')).toMatchObject({ head: 'idle', is: 'asks', end: '2 min' });
     expect(held.needs.map((r) => r.id)).toEqual(was.needs.map((r) => r.id));
-    expect([was.need, held.need]).toEqual([3, 4]); // how many need him is never old
+    expect([was.need, held.need]).toEqual([4, 5]); // how many need him is never old
   });
 
   it('takes the state of who is not done yet, not a tick or a failure that he has seen', () => {
@@ -116,6 +116,9 @@ describe('a piece', () => {
     expect(kids(l, 't:t')).toEqual([['Lead', '11:51'], ['UI engineer', 'At work']]);
     expect(kids(l, 'alone')).toEqual([['Lead', '11:53'], ['Chat helper', '11:54']]);
     expect(kids(l, 'beside')).toEqual([]);
+    // A question that is open has its place also while the chat works on for another one.
+    const on = listOf(modelOf([chat('q', 5, { ...works, words: { seq: 1, answeredAt: ago(9), orderAt: ago(3), orderBy: 'chat', hisAt: ago(20), ends: { id: 'e', text: 'Shall I?', at: ago(9), over: true } } })]));
+    expect([on.need, on.groups[0]!.pieces.map((p) => [p.head, p.is])]).toEqual([1, [['needs', 'ended']]]);
     expect(l.groups[0]!.pieces.find((p) => p.key === 'beside')!.title()).toContain('In the Claude app');
   });
 

@@ -16,9 +16,9 @@
 .wl-row[data-is=asks] .wl-end,.wl-kid[data-tone=asks] .wl-end{color:var(--c-waits);font-weight:600}
 .wl-row[data-is=failed] .wl-end,.wl-kid[data-tone=failed] .wl-end{color:var(--c-failed);font-weight:600}
 
-/* its sign, set in the middle of the line. Seen, silent and used up: paler */
+/* its sign, set in the middle of the line. Silent and used up: white */
 .wl-sign{display:grid;place-items:center}.wl .cw-sign{margin:0;width:12px;height:12px;justify-self:center}.wl .cw-sign[data-is=works]{width:8px;height:8px}.wl .cw-sign[data-is=ended]{height:auto;font:600 13px/20px var(--c-font)}
-.wl-row:not([data-strong],.wl-project) .cw-sign:not([data-is=failed],[data-is=asks]){color:var(--c-ink3)}
+:is(.wl-row,.wl-mark):is([data-head=still],.wl-project,:not([data-head])) .cw-sign[data-is=open]{color:var(--c-ink)}
 
 .wl-project .n{font-weight:600;color:var(--c-ink)}[data-quiet]>.wl-project .n{font-weight:500;color:var(--c-ink2)}[data-quiet]>.wl-project:is([data-is],[data-fresh]) .n{font-weight:600;color:var(--c-ink)}
 .wl-project .wl-name:not(:has(>.cw-sign)){grid-template-columns:minmax(0,1fr) auto}
@@ -26,9 +26,7 @@
 /* who needs him, who works, who is idle: the words above the rows, and four things in each row: ring, colour, strength of the name */
 .wl-head{display:flex;gap:7px;height:26px;margin:9px 0 0;padding:4px 8px 0 25px;font:600 12px/20px var(--c-font);color:var(--c-ink2)}.wl-head b{font-weight:400;color:var(--c-ink3)}
 .wl-project+.wl-head{margin-top:2px}.wl-head[data-head=needs]{color:var(--c-waits)}
-.wl-row[data-head=works] .n{font-weight:600}.wl-row[data-head=idle] .n{color:var(--c-ink3)}.wl-row[data-head=idle][data-strong] .n{color:var(--c-ink2)}
-.wl :is(.wl-row,.wl-mark)[data-head=idle] .cw-sign:not([data-is=failed]){color:var(--c-off)}
-.wl :is(.wl-row,.wl-mark)[data-is=ended] .cw-sign{color:var(--c-waits)}
+.wl-row[data-is=works] .n{font-weight:600}.wl-row[data-head=idle]:not([data-is=works],[data-is=asks]) .n{font-weight:400;color:var(--c-ink3)}.wl-row[data-head=idle][data-strong]:not([data-is=works],[data-is=asks]) .n{color:var(--c-ink2)}
 .wl-older .wl-name{grid-template-columns:minmax(0,1fr)}.wl-older .n{color:var(--c-ink2)}
 
 /* what is in a piece */
@@ -36,7 +34,7 @@
 .wl-v{display:grid;place-items:center}
 /* the jobs of its agents: signs of a state, in the place of those of the models */
 .wl-kid[data-job]{padding-left:38px}.wl-kid[data-job] .wl-end{font-weight:400}.wl-kid:is([data-job=works],[data-job=asks],[data-job=failed]) .n{color:var(--c-ink1)}
-.wl .wl-kid .cw-sign{width:11px;height:11px}.wl .wl-kid[data-job=works] .cw-sign{width:7px;height:7px;color:var(--c-ink)}
+.wl .wl-kid .cw-sign{width:11px;height:11px}.wl .wl-kid[data-job=works] .cw-sign{width:6px;height:6px}.wl .wl-kid[data-job=works] .cw-sign::after{inset:-3px}
 .wl-v .icon,.wl-kid[data-job=more] svg{width:11px;height:11px;color:var(--c-ink3)}.wl-kid [aria-expanded=true] svg{transform:rotate(90deg)}
 .wl-kid:not([data-job],[data-on],[data-hit],[data-tone]) .n{color:var(--c-ink3)}.wl-kid[data-on] .n{color:var(--c-ink1)}
 .wl-row[data-gone]{opacity:.45}.wl-row[data-gone]:hover{background:none}

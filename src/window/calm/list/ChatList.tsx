@@ -42,16 +42,14 @@ const LOOKS = 60_000; // a pointer that has not moved for so long lies there, bu
 // A row that has left while he points at the list: it stands there and does nothing. The keys can leave it, so it is not `disabled`.
 const leftOr = (gone: boolean | undefined, press: () => void) => ({ 'aria-disabled': gone || undefined, onClick: gone ? undefined : press });
 // The sign has a word of its own for the ring of a result; that of a silent, used-up or waiting one says what it is.
-const StateSign = ({ is, says }: { is: WorkIs; says?: string }) =>
+const StateSign = ({ is, says, by }: { is: WorkIs; says?: string; by?: Provider | null }) =>
   says ? (
     <span className="wl-sign" role="img" aria-label={says}>
       <WorkSign is={is} />
     </span>
   ) : (
-    <WorkSign is={is} />
+    <WorkSign is={is} vendor={by} />
   );
-// Whose model works there has the colour of the lit sign (list.css).
-const by = (vendor: Provider | null) => ({ '--by': vendor && `var(--c-${vendor},var(--c-ink))` }) as CSSProperties;
 const opensOf = (k: Kid): Thing => k.job?.opens ?? (k.kind === 'agents' ? { kind: 'team', chatId: k.chatId, name: 'Agents at work', agentIds: k.ids } : { kind: 'chat', id: k.chatId });
 
 const treeId = (p: Piece): string => (p.taskId ? p.key : `c:${p.key}`);
@@ -136,11 +134,11 @@ export function ChatList(props: ChatListProps) {
   const pieceRow = (p: Piece, { open, kids = p.kids, project, parent, siblings }: { open: boolean; kids?: Kid[]; project?: string; parent?: string; siblings?: readonly Piece[] }) => {
     const lit = !!shown && (sameThing(shown, p.opens) || (!open && shown.kind === 'chat' && p.chats.includes(shown.id)));
     return (
-      <div key={p.key} className="wl-piece" style={by(p.by)}>
+      <div key={p.key} className="wl-piece">
         <div className="wl-row" data-head={p.head} data-is={p.is} data-strong={p.strong || undefined} data-still={p.still || undefined} data-lit={lit || undefined} data-gone={p.gone}>
           {kids.length > 0 ? arrow(p.key, open, p.name, open ? 'Shut it (Option+click: all of this project)' : 'Show its chats and agents (Option+click: all of this project)', () => (siblings ?? [p]).filter((x) => x.kids.length).map((x) => x.key)) : <i />}
           <button type="button" className="wl-name" data-tree-row="" data-tree-id={treeId(p)} data-tree-parent={parent} title={p.title()} {...leftOr(p.gone, () => props.onOpen(p.opens))} onDoubleClick={p.gone ? undefined : () => props.onFull(p.opens)}>
-            <StateSign is={p.is} says={p.says} />
+            <StateSign is={p.is} says={p.says} by={p.by} />
             <span className="n">
               {p.name}
               {project && <small> · {project}</small>}
@@ -172,7 +170,7 @@ export function ChatList(props: ChatListProps) {
     return (
       <div key={k.key} className="wl-row wl-kid" data-tone={says?.tone || undefined} data-job={k.job?.is} data-on={k.lit || undefined} data-hit={k.hit} data-lit={(k.kind !== 'asked' && !!shown && sameThing(shown, thing)) || undefined} data-gone={k.gone}>
         <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} {...leftOr(k.gone, () => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing)))} onDoubleClick={k.kind === 'chat' && !k.gone ? () => props.onFull(thing) : undefined}>
-          <i className="wl-v">{k.job ? <WorkSign is={k.job.is} says={k.job.says} /> : k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
+          <i className="wl-v">{k.job ? <WorkSign is={k.job.is} says={k.job.says} vendor={k.job.by} /> : k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
           <span className="wl-end">{says?.end}</span>
         </button>
@@ -257,7 +255,7 @@ export function ChatList(props: ChatListProps) {
       const project = all.groups.length > 1 ? g.name : undefined;
       if (!isUnfolded(g)) return g.is ? [{ key: `p:${g.id}`, part: g.id, is: g.is, sign: g.says, name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }] : [];
       return g.pieces.map((p) => ({
-        key: treeId(p), part: `${g.id} ${p.head}`, head: p.head, is: p.is, sign: p.says, style: by(p.by), name: p.name, project, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
+        key: treeId(p), part: `${g.id} ${p.head}`, head: p.head, is: p.is, sign: p.says, by: p.by, name: p.name, project, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
         lit: !!shown && (sameThing(shown, p.opens) || (shown.kind === 'chat' && p.chats.includes(shown.id))), onPress: () => props.onOpen(p.opens), onFull: () => props.onFull(p.opens),
       }));
     });

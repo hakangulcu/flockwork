@@ -7,7 +7,7 @@ import type { Verdict } from '../../../shared/verdict';
 import { FAILED, TOGETHER, chatSays, commandFailed, endedAsking, isNew, nameOf, presentAgents } from '../../../shared/says';
 import { holds } from '../../../shared/text';
 import { pairOf, pairThing } from '../../both/words';
-import { MODELS, isShort, isSilent, questionWords, waitsForHim } from '../../counts';
+import { MODELS, isShort, isSilent, modelAtWork, needsUser, questionWords } from '../../counts';
 import { openAt, verdictsOf, type Merges } from '../../home';
 import { besideOf, foundIn, signOf } from '../../home-new/brought';
 import { chatsAtWork, listWords as wordsOf, taskWords, type ListWords } from '../../listWords';
@@ -26,7 +26,7 @@ export interface Kid {
   kind: 'chat' | 'job' | 'more' | 'agents' | 'asked'; // job: of agents, and no chat (shared/jobs.ts). more: opens the finished jobs that are behind it. asked: short questions to one model, all together
   name: string;
   says?: () => { end: string; tone: 'asks' | 'failed' | '' }; // of a chat: its state in one word, or the time
-  job?: { is: WorkIs; says?: string; opens: Thing }; // its sign, with the word for it where that is another one here
+  job?: { is: WorkIs; says?: string; by: Provider | null; opens: Thing }; // its sign, with the word for it where that is another one here, and in whose colour
   behind?: true; // a job that shows only while the line for the rest is open
   vendor: Provider | null;
   ids: Id[]; // the chat, or the chats that were asked; of agents their own ids, of a job none
@@ -45,7 +45,7 @@ const ORDER = Object.keys(HEADS) as Head[];
 export interface Piece {
   key: string; // "t:…" of a task, else the id of the chat that leads it: also what is open is kept by it
   head: Head;
-  by: Provider | null; // whose model is at work in it; null: nobody, or several
+  by: Provider | null; // whose colour its sign has while it is at work (modelAtWork)
   is: WorkIs;
   says?: string; // what its ring stands for, where that is no result with something open: silent, used up, waits
   name: string;
@@ -190,7 +190,7 @@ function endOf(model: Model, c: Chat): ReturnType<NonNullable<Kid['says']>> {
   const w = listWords(model, c);
   const is = isOf(w);
   if (is === 'works') return { end: w.short, tone: '' };
-  return { end: is === 'done' ? words(model, lastOf(c)) : w.short, tone: is === 'asks' || is === 'failed' ? is : '' };
+  return { end: is === 'done' || is === 'ended' ? words(model, lastOf(c)) : w.short, tone: is === 'asks' || is === 'failed' ? is : '' };
 }
 
 const chatKid = (model: Model, c: Chat, name: string): Kid => ({
@@ -200,7 +200,7 @@ const chatKid = (model: Model, c: Chat, name: string): Kid => ({
 const jobKid = (model: Model, j: JobNow): Kid => {
   const at = j.at ? Date.parse(j.at) : null;
   const end = at === null || j.is === 'works' ? '' : j.is === 'asks' ? lasted(Math.max(60_000, model.now - at)) : words(model, at);
-  return { key: `j:${j.key}`, kind: 'job', name: j.name, says: () => ({ end, tone: j.is === 'asks' || j.is === 'failed' ? j.is : '' }), job: { is: JOB_SIGN[j.is], says: jobSays(j), opens: opensJob(model, j) }, vendor: null, ids: [], chatId: j.leadId, title: () => [`${j.name}: ${j.word}`, j.does, j.pull?.text, j.branch && `On the branch ${j.branch}`].filter(Boolean).join('\n') };
+  return { key: `j:${j.key}`, kind: 'job', name: j.name, says: () => ({ end, tone: j.is === 'asks' || j.is === 'failed' ? j.is : '' }), job: { is: JOB_SIGN[j.is], says: jobSays(j), by: vendorOf(model, model.chat(j.leadId)!), opens: opensJob(model, j) }, vendor: null, ids: [], chatId: j.leadId, title: () => [`${j.name}: ${j.word}`, j.does, j.pull?.text, j.branch && `On the branch ${j.branch}`].filter(Boolean).join('\n') };
 };
 
 // Of the finished ones three stand there, as on Home; one line opens the others.
@@ -282,12 +282,6 @@ function standsAt(model: Model, all: readonly Chat[], tasks: readonly Task[], w:
 
 // A ring stands still: silent, used up, or it waits for another chat. The app does not know that it works, and it has not finished.
 const headOf = (is: WorkIs, rank: number, stands: boolean): Head => (is === 'asks' || is === 'ended' || rank === RANK.failed ? 'needs' : is === 'works' ? 'works' : stands ? 'still' : 'idle');
-// Whose model works there: a colour is somebody's, so two together have none. Where only agents go on, it is that of who leads.
-function whoWorks(model: Model, chats: readonly Chat[], lead: Chat | undefined): Provider | null {
-  const at = new Set(chats.filter((c) => isOf(listWords(model, c)) === 'works').map((c) => vendorOf(model, c)));
-  if (!at.size && lead) return vendorOf(model, lead);
-  return at.size === 1 ? [...at][0]! : null;
-}
 
 function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>): Piece {
   const { key, tasks, chats, lead } = all;
@@ -311,11 +305,11 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
   const found = tasks.reduce((n, t) => n + foundIn(t), 0);
   // As on Home, who leads speaks for work without a task.
   const failed = is === 'done' && !!lead && commandFailed(lead);
-  const ended = is === 'done' && !failed && chats.some((c) => endedAsking(c));
+  const ended = is === 'ended' || (is === 'done' && !failed && chats.some((c) => endedAsking(c)));
   if (ended) at.end = words(model, at.last); // also of one that is merged: the question is what is open there
   // Of a task what its verdict says, as on Home and in All projects.
   const verdict = is === 'done' && !done && !pair && task ? (verdicts.get(task.id) ?? null) : null;
-  if (is === 'done') is = ended ? 'ended' : verdict?.sign === 'cross' || failed ? 'failed' : found ? 'open' : verdict ? signOf(verdict) : 'done';
+  if (is === 'done' || ended) is = ended ? 'ended' : verdict?.sign === 'cross' || failed ? 'failed' : found ? 'open' : verdict ? signOf(verdict) : 'done';
   // Nothing was said yet in a new chat: it is no result that he has seen.
   const fresh = at.rank === RANK.seen && (is !== 'failed' || !!verdict) && !model.offline && (ended || isNew(chats, { now: model.now, merged: !!task?.merged }) || (w.sign === 'new' && at.last >= sinceYesterday(model.now)));
   if (fresh) at.rank = RANK.new;
@@ -336,7 +330,7 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
     chats.filter((c) => !isShort(c)).length > 1 && chatsAtWork(model, chats, 'in this piece of work'),
     lead && placeOf(model, lead),
   ];
-  return { ...base, head: headOf(is, at.rank, w.still || w.sign === 'blocked'), by: is === 'works' ? whoWorks(model, chats, lead) : null, is, says: ring ?? (is === 'open' && verdict ? verdict.words : undefined), end, strong: at.rank < RANK.still || at.rank === RANK.new, still: w.still, title: () => tip().filter(Boolean).join('\n'), opens, kids, jobs: goes, rank: at.rank, last: at.last };
+  return { ...base, head: headOf(is, at.rank, w.still || w.sign === 'blocked'), by: is === 'works' ? modelAtWork(model, chats) : null, is, says: ring ?? (is === 'open' && verdict ? verdict.words : undefined), end, strong: at.rank < RANK.still || at.rank === RANK.new, still: w.still, title: () => tip().filter(Boolean).join('\n'), opens, kids, jobs: goes, rank: at.rank, last: at.last };
 }
 
 /* ---------- the list ---------- */
@@ -374,12 +368,12 @@ export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all',
     const live = [...here].flatMap((id) => model.chat(id) ?? []);
     return [{ id: p.id, name: p.name, busy, is: first?.is ?? null, says: first?.says, end: last ? words(model, last) : '', fresh: now.some((x) => x.rank === RANK.new), title: () => chatsAtWork(model, live, `in ${p.name}`), pieces: now, older, closed: (closed.get(p.id) ?? []).filter((c) => !here.has(c.id)).length }];
   });
-  const need = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view) && (!shows || shows(c)) && waitsForHim(model, c));
+  const need = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view) && (!shows || shows(c)) && needsUser(model, c));
   const needs = need.map((c): Need => {
     const w = listWords(model, c);
-    return { id: c.id, is: isOf(w), name: nameOf(c), project: view === 'all' ? (model.project(c.projectId)?.name ?? '') : '', word: w.word, title: () => `${nameOf(c)}: ${w.full}\n${placeOf(model, c)}` };
+    return { id: c.id, is: isOf(w), name: nameOf(c), project: view === 'all' ? (model.project(c.projectId)?.name ?? '') : '', word: isOf(w) === 'ended' ? endOf(model, c).end : w.word, title: () => `${nameOf(c)}: ${w.full}\n${placeOf(model, c)}` };
   });
-  return { groups, needs, need: needs.length, calm: needs.length > 0 && needs.every((n) => n.is !== 'asks') };
+  return { groups, needs, need: needs.length, calm: needs.length > 0 && needs.every((n) => n.is === 'failed') };
 }
 
 // The pieces that open without him: a job of theirs goes on, and they were neither opened nor shut before.
