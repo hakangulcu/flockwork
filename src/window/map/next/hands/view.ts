@@ -5,10 +5,10 @@ import { anew, byHand, forHim } from '../wings/camera';
 import { edgeOf, isCut, low, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
+import { hasName } from '../wings/steps';
 import { askers } from '../wings/world';
 import { lift } from './places';
 
-const NAMELESS = 17; // px: a card lower than this has only its sign (paint.ts)
 const NEAR = 48; // px from the edge of the window
 const EDGE = 24; // px that what has to be whole stands inside the edge
 const TOOLS = 68; // px at the lower edge: the map fades out above its tools
@@ -18,7 +18,7 @@ const FASTEST = 900; // px a second, at the edge itself and outside it
 // So far away that no card has its name it is always the map that he moves.
 export function grab(m: Model, id: string): void {
   const c = m.byId.get(id);
-  const held = c?.is === 'chat' && c.h! * m.k < NAMELESS ? null : lift(m, id);
+  const held = c?.is === 'chat' && !hasName(m, c.h!) ? null : lift(m, id);
   if (!held) return;
   const rest = rests(m);
   byHand(m);

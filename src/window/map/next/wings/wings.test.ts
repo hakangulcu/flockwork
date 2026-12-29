@@ -8,6 +8,7 @@ import { APP_QUIT } from '../../../../shared/cuts';
 import type { AgentJob, HeardChat, Id, Message, Project, Task, TranscriptEvent } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { withAfarDay } from '../../../demo/afar-day';
+import { withCrowd } from '../../../demo/crowd';
 import { withBothDay } from '../../../demo/both-day';
 import { makeDemo } from '../../../demo/data';
 import { withMapDay } from '../../../demo/map-day';
@@ -26,13 +27,14 @@ import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
 import { piecesOf, sentenceOf, telling } from './pieces';
 import { questionIn, toggle } from './questions';
-import { COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
+import { one, COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
-import { width, wrap } from './text';
+import { hasName } from './steps';
+import { farAt, width, wrap } from './text';
 import { recountRows } from './rows';
-import { DOWN, JOB, REST, UP, doesIn, groundOf, wayOf, type Track } from './tracks';
+import { DOWN, JOB, REST, UP, doesIn, doesOf, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
 import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
@@ -63,7 +65,7 @@ function drawn(m: Model, frames = 60) {
   for (let i = 0; i < frames; i++) {
     paint(m, none, colours, 1, false);
     const { blocks } = known(m).now!;
-    if (blocks.length === m.sayings.size && blocks.every((b) => m.sayings.get(b.id)?.a === 1) && m.near % 1 === 0 && m.orders % 1 === 0) break;
+    if (blocks.length === m.sayings.size && blocks.every((b) => m.sayings.get(b.id)?.a === 1) && !m.turns) break;
   }
   return drawnAs(m);
 }
@@ -186,7 +188,7 @@ it('opens with letters that he can read on the chat where most goes on, counts w
     for (let n = 0; n < 400 && look(m); n++) layout(m);
   }
   expect(outside(m)).toEqual([]);
-  expect(drawn(m).words.filter((x) => x.size < 12)).toEqual([]);
+  expect(drawn(m).words.filter((x) => x.size < 11)).toEqual([]);
 });
 
 it('draws no word behind the sentence at the top left, wherever the map is moved', () => {
@@ -2645,16 +2647,16 @@ it('the map ends as at rest with a chat open at the side and after he answered o
 
 /* ---------- from afar: the same map, and its cards say less ---------- */
 
-// Invented work with tasks, pull requests and one chat that leads four tasks (demo/afar-day.ts).
+// Invented work with tasks, pull requests and one chat that leads four tasks (demo/afar-day.ts). busy: a project with fifteen chats (demo/crowd.ts).
 function afarDay(which: string, w = 1440, h = 900, change = (c: MapChat): Partial<MapChat> => c): Model {
-  const { events } = withAfarDay(makeDemo(NOW), which, NOW);
+  const { events } = which === 'busy' ? withCrowd(makeDemo(NOW), NOW) : withAfarDay(makeDemo(NOW), which, NOW);
   const first = events[0]!;
   if (first.type !== 'snapshot') throw new Error('no state');
   const m = newModel(values, measure, NOW);
   m.top = { right: 460, bottom: 80 };
   const transcripts: Record<string, TranscriptEvent[]> = {};
   for (const e of events) if (e.type === 'transcript') (transcripts[e.event.chatId] ??= []).push(e.event);
-  sync(m, { app: { ...first.state, chats: first.state.chats.map((c) => ({ ...c, ...change(c as MapChat) })) }, transcripts, project: 'p-shop' }, NOW);
+  sync(m, { app: { ...first.state, chats: first.state.chats.map((c) => ({ ...c, ...change(c as MapChat) })) }, transcripts, project: which === 'busy' ? 'p-settings' : 'p-shop' }, NOW);
   sized(m, w, h);
   for (const c of m.chats) if (c.asks !== null) [c.askH, c.askF, c.inShort] = [HIGH, 42, 'Wants to run a command: npm run refunds -- --all-shops'];
   settle(m);
@@ -2669,6 +2671,11 @@ const away = (m: Model) => {
   drawn(m);
   expect(m.near).toBe(0);
   return m;
+};
+// The words that begin at the left edge of the words of its card, from above: its name first. A cut one without "…".
+const nameOn = (m: Model, words: readonly Word[], c: Chat): string[] => {
+  const [x, y0, y1] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.y + c.h! / 2) * m.k + m.ty];
+  return words.filter((w) => Math.abs(w.x0 - x) < 0.5 && w.y0 >= y0 && w.y1 <= y1).sort((a, b) => a.y0 - b.y0).map((w) => w.s.replace(/ ?…$/, ''));
 };
 // A point of the map on the screen.
 const onScreen = (m: Model, x: number, y: number) => [x * m.k + m.tx, y * m.k + m.ty] as const;
@@ -2748,7 +2755,7 @@ it('Fit on a map that is too large shows all of it as it stands, small, with the
     rest(m);
     const { words } = drawn(m);
     expect([m.near, spotsOf(m) === was, outside(m), twice(words)]).toEqual([0, true, [], []]);
-    for (const p of piecesOf(m)) if (p.first.h! * m.k >= 17) expect(words.map((q) => q.s)).toContain(p.name);
+    for (const p of piecesOf(m)) if (hasName(m, p.first.h!)) expect(p.name.startsWith(nameOn(m, words, p.first)[0]!), p.name).toBe(true);
     fit(m);
     rest(m);
     expect([view(m), spotsOf(m) === was]).toEqual([before, true]);
@@ -2893,22 +2900,79 @@ it('one notch of a mouse wheel with Cmd goes a fifth nearer, and a pinch as fast
   expect(byWheel(-6)).toBeCloseTo(Math.exp(0.06));
 });
 
-it('at every size each word stands on its own card or beside it: none lies on another word or touches another card, and none is small', () => {
-  for (const which of [...AFAR, 'shape', 'jobsmany'])
-    for (const [w, h] of [[2102, 1053], [1440, 900], [1054, 739]] as const) {
+it('at every size each word stands on its own card or beside it: none lies on another word or touches another card, none is broken, and none is small', () => {
+  for (const which of [...AFAR, 'shape', 'jobsmany', 'busy'])
+    for (const [w, h] of [[2102, 1053], [1680, 1000], [1440, 900], [1054, 739]] as const) {
       const m = afarDay(which, w, h);
+      const whole = new Set([...m.chats.flatMap((c) => [c.name, c.role, sentenceOf(m, c).s, c.order?.text, ...c.agents.map((a) => a.full)]), ...piecesOf(m).map((p) => p.name), ...m.jobs.flatMap((t) => [nameOfLine(t), doesOf(t), t.now?.branch]), ...[...m.talks.values()].map((t) => latest(t)?.text)].flatMap((x) => (x ?? '').split(/\s+/)).map((x) => x.replace(/[.,;:·–-]+$/, '')));
       for (const k of sizes(m)) {
         const { words } = drawn(m);
-        if (m.near > 0) continue; // the change itself: the words of both stand there for a moment
+        const broken = m.near ? [] : words.filter((a) => / …$/.test(a.s) && !whole.has(a.s.slice(0, -2).split(' ').at(-1)!.replace(/[.,;:·–-]+$/, '')));
+        expect([which, w, k, broken.map((a) => a.s)]).toEqual([which, w, k, []]);
         const cards = m.chats.map((c) => [...onScreen(m, c.x - half(m), c.y - c.h! / 2), ...onScreen(m, c.x + half(m), c.y + c.h! / 2)] as const);
         const touches = words.filter((a) => a.s !== 'You' && cards.some(([x0, y0, x1, y1]) => a.x0 < x1 && a.x1 > x0 && a.y0 < y1 - 1 && a.y1 > y0 + 1 && !(a.x0 >= x0 && a.x1 <= x1 + 1 && a.y0 >= y0 - 4 && a.y1 <= y1 + 4)));
         // The name of a job stands clear of the card above it.
         const names = new Set(m.jobs.map((t) => t.now?.name));
         const close = words.filter((a) => names.has(a.s) && cards.some(([x0, , x1, y1]) => a.x0 < x1 && a.x1 > x0 && a.y0 < y1 + 3 && a.y1 > y1));
         expect([which, w, k, close.map((a) => a.s)]).toEqual([which, w, k, []]);
-        expect([which, w, k, twice(words), touches.map((a) => a.s), words.filter((a) => a.size < 12).map((a) => a.s)]).toEqual([which, w, k, [], [], []]);
+        expect([which, w, k, twice(words), touches.map((a) => a.s), words.filter((a) => a.size < 11).map((a) => a.s)]).toEqual([which, w, k, [], [], []]);
       }
     }
+});
+
+it('what a card says comes one after the other: at no size do two kinds of it change, and its name stays in its place from the farthest to 100 %', () => {
+  for (const which of [...AFAR, 'shape', 'busy']) {
+    const m = afarDay(which);
+    byHand(m);
+    [m.alive, m.VW, m.VH] = [false, 5000, 6000]; // all of them are in sight
+    let was = new Map<string, { on: string[]; at: number }>();
+    let kinds = 0;
+    for (let k = 0.12; k < 1.02; k *= 1.01) {
+      [m.k, m.tx, m.ty] = [k, 900 - m.him.x * k, 3000 - m.him.y * k];
+      const { words } = drawn(m);
+      const now = new Map(m.chats.filter((c) => hasName(m, c.h!)).map((c) => {
+        const x = (c.x - half(m) + one(m, 'card-pad')) * k + m.tx;
+        const top = (c.y - c.h! / 2) * k + m.ty;
+        const [name] = words.filter((w) => Math.abs(w.x0 - x) < 0.5 && w.y1 > top && w.y0 < top + c.h! * k).sort((a, b) => a.y0 - b.y0);
+        return [c.id, { on: Object.entries(c.steps).flatMap(([id, s]) => (s.on ? [id] : [])), at: name!.y1 - name!.size * 0.05 - top }] as const;
+      }));
+      for (const [id, { on, at }] of now) {
+        const had = was.get(id);
+        if (!had) continue;
+        const turned = [...on.filter((x) => !had.on.includes(x)), ...had.on.filter((x) => !on.includes(x))];
+        kinds += turned.length;
+        expect([which, id, k, turned.length < 2 ? [] : turned, Math.abs(at - had.at * 1.01) <= 2]).toEqual([which, id, k, [], true]);
+      }
+      was = now;
+    }
+    expect(kinds).toBeGreaterThan(m.chats.length * 5);
+  }
+});
+
+it('to and fro at the size where a detail comes it changes once at most: nothing flickers there', () => {
+  const m = afarDay('full');
+  byHand(m);
+  const go = (k: number) => {
+    m.k = k;
+    drawn(m);
+    return m.chats.map((c) => Object.values(c.steps).map((s) => s.on));
+  };
+  m.alive = false;
+  go(0.5);
+  m.alive = true;
+  const sizes = new Set(m.chats.flatMap((c) => [...c.ladder!.says, c.ladder!.state, c.ladder!.account, c.ladder!.name, c.ladder!.row, c.ladder!.foot, c.ladder!.all].filter(Number.isFinite)));
+  expect(sizes.size).toBeGreaterThan(10);
+  for (const at of [...sizes, farAt(m)]) {
+    go(at * 0.85);
+    let was = go(at * 0.99);
+    const turns = was.map((c) => c.map(() => 0));
+    for (const k of [1.015, 0.985, 1.015, 0.985, 1.015]) {
+      const now = go(at * k);
+      now.forEach((c, i) => c.forEach((on, n) => on !== was[i]![n] && turns[i]![n]!++));
+      was = now;
+    }
+    expect([at, Math.max(...turns.flat())]).toEqual([at, 1]);
+  }
 });
 
 it('"older" can be pressed where it stands, at every size', () => {
@@ -3071,7 +3135,7 @@ it('from afar no letter is small, and nothing can be answered: Allow is there on
     zoomTo(m, 0.8);
     rest(m);
     const { words } = drawn(m);
-    if (m.near < 0.5) expect([can(), words.filter((q) => q.size < 9)]).toEqual([false, []]);
+    if (m.near < 0.5) expect([can(), words.filter((q) => q.size < 11)]).toEqual([false, []]);
   }
 });
 
@@ -4433,16 +4497,18 @@ it('of more than eight jobs the oldest that ended share one last line, and all o
   expect(topOf(m).title).toEqual('Nobody is at work');
 });
 
-it('from afar each job keeps its line with its name, and who asks or failed also says that; its name stands clear of the cards at 20 % too', () => {
+it('from afar each job keeps its line with its whole name, and says how it stands as soon as that has room beside it', () => {
   const { m } = jobDay('jobsask', 1440, 900);
   // The question stands in the same words with the job and with its lead.
   expect(said(m).filter((s) => /wants to run/i.test(s)).map((s) => s.slice(0, 27))).toEqual(['Wants to run a command: npm']);
-  for (const k of [0.4, 0.3, 0.2]) {
+  const states = [0.75, 0.4, 0.3, 0.24].map((k) => {
     byHand(m);
     [m.k, m.tx, m.ty] = [k, 40, 400 - m.him.y * k];
     const words = drawn(m).words.map((w) => w.s);
-    for (const t of linesOf(m)) expect([k, words]).toEqual([k, expect.arrayContaining([nameOfLine(t), ...(t.now?.is === 'asks' || t.now?.is === 'failed' ? [t.now.word] : [])])]);
-  }
+    expect([k, words]).toEqual([k, expect.arrayContaining(linesOf(m).map(nameOfLine))]);
+    return linesOf(m).filter((t) => t.now && words.includes(t.now.word)).length;
+  });
+  expect([states[0]! > 2, states.at(-1)]).toEqual([true, 0]);
 });
 
 it('a press on the line of a job finds that job, near and from afar; it goes along with its lead, and nobody can take it alone', () => {

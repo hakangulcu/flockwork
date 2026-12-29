@@ -3,7 +3,7 @@
 // goes along with its lead: it has no place of its own that is kept, and nobody can take it alone. No drawing here (paint.ts).
 import { moreLine, type JobNow } from '../../../../shared/jobs';
 import { half } from './paths';
-import { MIN, isLive, level, one, type Chat, type Model } from './model';
+import { MIN, isLive, level, one, type Chat, type Model, type Step } from './model';
 
 export interface Track {
   is: 'job';
@@ -18,6 +18,7 @@ export interface Track {
   Y: number;
   vis: number;
   inside: number; // 0: it does not stand whole in a window that cuts the map, so it is only counted
+  steps: Record<string, Step>; // what stands on its line at this size
 }
 export const [JOB, REST] = ['job:', 'jobs:'];
 export const isTrack = (id: string): boolean => id.startsWith(JOB) || id.startsWith(REST);
@@ -32,7 +33,7 @@ export function tracksOf(m: Model, lead: Chat, all: readonly JobNow[], was: Read
   const ended = all.filter((j) => !goes(j)).sort((a, b) => Number(a.is === 'failed') - Number(b.is === 'failed') || ((a.at ?? '') < (b.at ?? '') ? -1 : 1));
   const rest = all.length > MOST ? ended.slice(0, all.length - MOST) : [];
   const track = (id: string, now: JobNow | null): Track => {
-    const t = was.get(id) ?? { is: 'job', id, lead, now, rest, x: NaN, y: NaN, X: 0, Y: 0, vis: m.alive ? 0 : 1, inside: 1 };
+    const t = was.get(id) ?? { is: 'job', id, lead, now, rest, x: NaN, y: NaN, X: 0, Y: 0, vis: m.alive ? 0 : 1, inside: 1, steps: {} };
     return Object.assign(t, { lead, now, rest: now ? [] : rest });
   };
   return [...all.filter((j) => !rest.includes(j)).map((j) => track(JOB + j.key, j)), ...(rest.length ? [track(REST + lead.id, null)] : [])];

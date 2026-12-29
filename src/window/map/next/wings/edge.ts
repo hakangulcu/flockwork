@@ -236,7 +236,7 @@ export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number
 // the box that has the question and the buttons. While the map slides after a drop they come once the map and the card stand: the
 // time that a button has to stand still before a press counts (allowGuard.ts) begins then, and not in the last px of the way. Nor are they
 // there from so far that he cannot read them.
-export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => m.near >= 0.5 && c.inside >= 0.99 && !c.shut && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => m.near >= 0.5 && (c.steps.all?.a ?? 0) >= 0.5 && c.inside >= 0.99 && !c.shut && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
 
 /* ---------- him ---------- */
 
