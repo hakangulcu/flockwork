@@ -302,6 +302,12 @@ it('calls it merged only when git says that the last commit here is in the pull 
   for (const a of [late, updated, unknown]) a.ends();
   w.later(31 * MIN);
   await w.shows(['fix-late "Job of late" of lead [late] finished', 'fix-updated "Fix 2" of lead [updated] merged #2', 'fix-unknown "Job of unknown" of lead [unknown] finished']);
+  // It is not asked the same again at every look.
+  process.env.GIT_TRACE = path.join(w.root, 'trace');
+  ends.push(() => delete process.env.GIT_TRACE);
+  for (let i = 0; i < 3; i++) (w.later(MIN), await w.rest());
+  const ran = readFileSync(process.env.GIT_TRACE, 'utf8');
+  expect([ran.match(/built-in: git worktree list/g)?.length, ran.match(/built-in: git for-each-ref \S*--(?:merged|contains)/g)]).toEqual([3, null]);
   // Git knows more once the main branch came. Without its worktree and its branch a job is what it was.
   git(repo, 'update-ref', 'refs/remotes/origin/main', over(unknown.head));
   for (const a of [late, updated]) git(repo, 'worktree', 'remove', '--force', a.folder);

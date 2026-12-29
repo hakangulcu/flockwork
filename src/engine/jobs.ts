@@ -205,6 +205,7 @@ export class AgentJobs {
   private readonly requests = new Map<string, { agentId: Id } & Asked>(); // open ones
   private readonly remotes = new Map<Id, ReadonlySet<string>>(); // by project: the branches on its remotes, as git said last
   private readonly mains = new Map<Id, string[]>(); // by project: the commits that its main branch is at, here and on its remotes
+  private readonly notWhole = new Map<string, string>(); // by project and branch: the commits of which git did not say that all is merged
   private readonly timers = new Map<Id, NodeJS.Timeout>();
   private readonly readAt = new Map<Id, number>();
   private readonly askedAt = new Map<string, number>(); // by project, and by project and branch
@@ -437,16 +438,19 @@ export class AgentJobs {
   }
 
   // Of the merged ones, whether the last commit here is in the pull request or in the main branch. Git compares commits by their ids and
-  // changes nothing; one that it does not have it does not fetch. When it cannot tell, the work is not merged.
+  // changes nothing; one that it does not have it does not fetch. When it cannot tell, the work is not merged,
+  // and it is asked again only when one of these commits is another.
   private async seeWhole(project: Project, kept: Kept): Promise<void> {
     const mains = this.mains.get(project.id) ?? [];
     for (const [branch, known] of Object.entries(kept.branches)) {
       const key = wholeKey(known);
-      if (!key || known.whole === key || this.closed) continue;
+      const [of, asked] = [`${project.id} ${branch}`, `${key} ${mains}`];
+      if (!key || known.whole === key || this.notWhole.get(of) === asked || this.closed) continue;
       const [here, there] = key.split(' ') as [string, string];
-      const commits = async (which: string, ...of: string[]) => (await git(project.repoPath, ['for-each-ref', which, '--format=%(objectname)', ...of], { env: NO_REMOTE })).out.split('\n');
+      const commits = async (which: string, ...refs: string[]) => (await git(project.repoPath, ['for-each-ref', which, '--format=%(objectname)', ...refs], { env: NO_REMOTE })).out.split('\n');
       const whole = here === there || (!!known.head && (await commits(`--merged=${there}`, 'refs/heads')).includes(here)) || (mains.length > 0 && (await commits(`--contains=${here}`, 'refs/heads', 'refs/remotes')).some((c) => mains.includes(c)));
       if (whole) kept.branches[branch] = { ...known, whole: key };
+      else this.notWhole.set(of, asked);
     }
   }
 
