@@ -26,7 +26,7 @@ import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
 import { PAD, dealAs, isSecond, isTwo } from './groups';
 import { stuckAt } from './heads';
-import { piecesOf, sentenceOf, telling, type Piece } from './pieces';
+import { PIECE, piecesOf, sentenceOf, telling, type Piece } from './pieces';
 import { questionIn, toggle } from './questions';
 import { COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
@@ -36,7 +36,7 @@ import { across, width, wrap } from './text';
 import { recountRows } from './rows';
 import { DOWN, JOB, REST, UP, doesIn, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
-import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
+import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, readerOf, sameHere, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -2965,6 +2965,27 @@ it('the head of a frame says what is true of those who stand in it, and of nobod
   goOn(twice, (all) => [...all, ...all.filter((c) => c.id === lead.id || c.id === kid!.id).map((c) => ({ ...c, id: `${c.id}2`, parentId: c.id === kid!.id ? `${lead.id}2` : null }))]);
   const its = piecesOf(twice).filter((p) => p.first.group && p.first.id.startsWith(lead.id));
   expect([its.map((p) => p.chats.length), new Set(its.map((p) => p.name)).size, twice.frames.length]).toEqual([[lead.kids.length + 1, 2], 2, 7]);
+});
+
+it('the head of a group stands among what a screen reader reads, before those of the group and with its state; and "older" can be pressed where it stands at every size', () => {
+  const m = afarDay('groups', 1440, 900);
+  m.older = ['x', 'y'].map((id) => ({ id, name: id }));
+  fit(m);
+  rest(m);
+  const all = readerOf(m).map((q) => q.id);
+  for (const f of m.frames) {
+    const [p, at] = [piecesOf(m).find((q) => q.first === f.root)!, all.indexOf(PIECE + f.root.id)];
+    expect([all[at + 1], readerOf(m)[at]!.name]).toEqual([f.root.id, [`Group ${p.name}`, p.state, p.count].filter(Boolean).join(', ')]);
+  }
+  for (const by of [1, 2.6, 6]) {
+    if (by > 1) zoomAt(m, 300, 450, by);
+    [m.tx, m.ty] = [300 - m.him.x * across(m), 450 - m.him.y * m.k];
+    rest(m);
+    const word = drawn(m).words.find((q) => /^2 older/.test(q.s))!;
+    const [, x, y, w, h] = m.hits.find(([id]) => id === 'older')!;
+    const box = [x * across(m) + m.tx, y * m.k + m.ty, (x + w) * across(m) + m.tx, (y + h) * m.k + m.ty] as const;
+    expect([by, box[0] <= word.x0 && box[2] >= word.x1, box[1] <= word.y0 && box[3] >= word.y1, box[3] - box[1] >= 20]).toEqual([by, true, true, true]);
+  }
 });
 
 it('no frame ever lies round or over a card that is not in it, or over another frame, wherever he puts cards', () => {

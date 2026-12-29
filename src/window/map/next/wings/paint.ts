@@ -473,7 +473,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     gone = !seen;
     hit('you', x - r, y - r, 2 * r, 2 * r);
     gone = slid;
-    if (m.older.length) hit('older', x - 60, y + r + 10, 120, 24);
+    // Where its words are drawn below: from afar they keep their size, so the place to press does too.
+    const [wide, high] = [Math.max(120 * k, 90), Math.max(24 * k, 24)];
+    if (m.older.length) hit('older', x - wide / 2 / kx, lerp(Y(y) + Math.max(r * k, 17) + 13, Y(olderAt.y) - 4 * k, near) / k - m.ty / k - high / 2 / k, wide / kx, high / k);
     gone = false;
     if (!seen) return;
     if (you.on) {

@@ -20,7 +20,7 @@ import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { gaps } from './camera';
 import { dealt, inOneColumn } from './groups';
-import { PIECE, telling } from './pieces';
+import { PIECE, piecesOf, telling } from './pieces';
 import { clean, wrap } from './text';
 
 export interface Input {
@@ -869,7 +869,10 @@ export function readerOf(m: Model): { id: string; name: string }[] {
   const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.asked ? countsOf(c).map((x) => x.text).join(', ') : '', c.kids.some((q) => !q.asked) ? `leads ${plural(c.kids.filter((q) => !q.asked).length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', allOf(c).length ? `leads ${plural(allOf(c).length, 'job')}` : '', c.doing?.text ?? c.says.at(-1)?.text].filter(Boolean).join('. ');
   const leads = m.chats.filter((c) => ahead(c) || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
+  const heads = m.deal?.framed ? piecesOf(m).filter((p) => p.first.group) : [];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) {
+    const head = heads.find((p) => p.first === c);
+    if (head) out.push({ id: head.id, name: [`Group ${head.name}`, head.state, head.count].filter(Boolean).join(', ') });
     out.push({ id: c.id, name: chat(c) });
     for (const t of c.jobs) out.push({ id: t.id, name: trackReader(m, t) });
   }
