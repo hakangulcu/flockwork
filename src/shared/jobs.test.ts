@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { clock } from './clock.js';
-import { agentsBeside, jobsLine, jobsOf, moreLine, type JobNow } from './jobs.js';
+import { agentsBeside, jobsLine, jobsOf, moreFinished, moreLine, type JobNow } from './jobs.js';
 import type { MapState } from './map-data.js';
 import type { AgentJob, Chat, ChatAgent, JobPull } from './protocol.js';
 
@@ -37,7 +37,7 @@ it('says of a job how it stands, what it does and what is known of its branch', 
   const { stand, more } = jobsOf(s, 'lead', NOON);
   expect(more).toEqual([]);
   expect(stand.map((j) => [j.key, j.is, j.word, j.does, j.pull?.text ?? null, j.branch, j.agents.map((a) => a.id).join(' '), j.atWork])).toEqual([
-    ['shop/late-answer', 'works', 'At work', 'Editing wait.ts', 'Pushed', 'late-answer', 'late-answer reader try', 2],
+    ['shop/reader', 'works', 'At work', 'Editing wait.ts', 'Pushed', 'late-answer', 'late-answer reader try', 2],
     ['shop/gift', 'works', 'At work', 'Newer', 'Pull request 230 merged', 'gift', 'gift older newer', 2],
     ['shop/asking', 'asks', 'Asks you', 'It wants to run: npm run try-bank', null, 'asking', 'asking', 1],
     ['shop/mails', 'failed', `Failed ${clock(at(30))}`, 'The test mail server did not start.', null, null, 'mails', 0],
@@ -84,5 +84,7 @@ it('says several jobs in one line', () => {
   expect(jobsLine(of(job(a, 'merged'), job(b, 'pull_open', { pull: pull(1) }), job(c, 'pull_open', { pull: pull(2) })))).toBe('3 jobs finished · 2 pull requests open');
   expect(jobsLine(of(job(a, 'failed')))).toBe('1 job failed');
   expect(jobsLine(of(job(a, 'stopped'), job(b, 'no_report')))).toBe('2 jobs ended without a report');
+  expect(jobsLine(of(job(a, 'stopped'), job(b, 'finished')))).toBe('2 jobs: 1 finished, 1 without a report');
+  expect(moreFinished(of(job(a, 'merged', { pull: pull(3, 'merged') }), job(b, 'pull_open', { pull: pull(1) })))).toBe('2 more jobs finished · 1 pull request open');
   expect(moreLine(of(job(a, 'merged', { pull: pull(3, 'merged') }), job(b, 'pull_open', { pull: pull(1) }), job(c, 'failed')))).toEqual({ text: '3 more jobs ended', pulls: '1 pull request open · 1 merged' });
 });
