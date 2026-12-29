@@ -1009,7 +1009,7 @@ it('knows how far the plan of a chat outside is, and which pull requests its fil
   store.putChat(kept);
   store.close();
   await start();
-  await h.waitFor(() => one()?.plan, 'the plan again');
+  await h.waitFor(() => one()?.plan && planSays(one()), 'the plan again');
   expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
 });
 
