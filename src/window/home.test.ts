@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_PLACE_OF_AGENT } from '../shared/request';
-import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
+import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TaskChecks, type TranscriptItem } from '../shared/protocol';
 import { leftWords, limitWords, paceWords } from './accountWords';
 import { warningOf } from './calm/dialogs/limits';
 import { allOf } from './calm/find/found';
@@ -28,8 +28,11 @@ const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 const day = (d: Day) => {
   const data = withDay(withSwarm(makeDemo(NOW), NOW), d, NOW);
-  return { state: data.events.reduce(reduce, initialState), since: data.lookedAt! };
+  const s = data.events.reduce(reduce, initialState);
+  const projects = s.app!.projects.map((p) => ({ ...p, trusted: { at: ago(9), folder: '/' } }));
+  return { state: { ...s, app: { ...s.app!, projects, tasks: s.app!.tasks.map((t) => ({ ...t, checks: tested })) } }, since: data.lookedAt! };
 };
+const tested: TaskChecks = { failed: 0, kinds: [{ kind: 'test', is: 'passed', at: '', files: 0 }] };
 const modelOf = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered);
 const quietDay = () => {
   const data = withQuietDay(makeDemo(NOW), NOW);
@@ -166,11 +169,12 @@ describe('work that ended with a problem', () => {
   it('says what failed: agents of the turn, and its last command; and it is not called done', () => {
     expect(row(ended({}))).toEqual([['done', 'Finished', 'Open']]);
     expect(row(ended({ agents: [agent(1, 'failed'), agent(2, 'failed', 200), agent(3, 'done')] }))).toEqual([['problem', 'Done, 2 agents failed', 'Look']]);
-    const test = ended({ failedCommand: 'npm test' });
-    expect(row(test)).toEqual([['problem', 'Done, npm test failed', 'Look']]);
-    expect(row(test, new Map([[mergeAsks(test).find((a) => a.taskId === cost.id)!.key, { step: 'ready', way: 'merge' }]]))).toEqual([['problem', 'Ready to merge, but npm test failed', 'Review']]);
-    expect(row(ended({ failedCommand: 'npm test', agents: [agent(1, 'failed')] }))).toEqual([['problem', 'Done, 1 agent and npm test failed', 'Look']]);
-    expect(test.outcome(test.chat(cost.coderChatId)!)).toEqual({ is: 'problem', word: 'Problem', label: 'Done, npm test failed' });
+    expect(row(ended({ failedCommand: 'npm run docs' }))).toEqual([['done', 'Finished', 'Open']]); // in a task its checks count
+    const broken = { ...state, app: { ...state.app!, tasks: state.app!.tasks.map((t) => (t.id === cost.id ? { ...t, checks: { failed: 2, kinds: [] } } : t)) } };
+    const test = modelOf(change(broken, cost.coderChatId!, { state: 'idle' }));
+    expect(row(test)).toEqual([['problem', 'Done, 2 checks failed', 'Look']]);
+    expect(row(test, new Map([[mergeAsks(test).find((a) => a.taskId === cost.id)!.key, { step: 'ready', way: 'merge' }]]))).toEqual([['problem', 'Not ready: 2 checks failed', 'Review']]);
+    expect(test.outcome(test.chat(cost.coderChatId)!)).toEqual({ is: 'problem', word: 'Problem', label: 'Done, 2 checks failed' });
   });
 
   it('is told of what is over only, and not of what the user does now', () => {
@@ -178,8 +182,8 @@ describe('work that ended with a problem', () => {
       const m = ended(x);
       return m.outcome(m.chat(cost.coderChatId)!).is;
     };
-    expect(is({ failedCommand: 'npm test', state: 'finished_unread' })).toBe('problem');
-    for (const x of [{ state: 'working' }, { state: 'crashed' }, { state: 'stopped' }] as const) expect(is({ failedCommand: 'npm test', ...x })).toBe({ working: 'working', crashed: 'crashed', stopped: 'paused' }[x.state]);
+    expect(is({ agents: [agent(1, 'failed')], state: 'finished_unread' })).toBe('problem');
+    for (const x of [{ state: 'working' }, { state: 'crashed' }, { state: 'stopped' }] as const) expect(is({ agents: [agent(1, 'failed')], ...x })).toBe({ working: 'working', crashed: 'crashed', stopped: 'paused' }[x.state]);
   });
 
   it('shows in the line of a task at work, and in the line of the quiet chats', () => {

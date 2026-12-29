@@ -1,5 +1,5 @@
-// What others did meanwhile at the files of a task, in words: the lines beside Merge or Push, the rows of the section that they lead
-// to, and what the app looked at. Names, titles, branches and paths in it were written by others. "unknown" is never "no conflict",
+// What others did meanwhile at the files of a task, in words: a line for each among what weighs, what it opens to, and what the app
+// looked at. Names, titles, branches and paths in it were written by others. "unknown" is never "no conflict",
 // and no words say that nobody works there. Pure.
 import type { Id, IsoTime, Meanwhile, MeanwhileAt, MeanwhileBase, MeanwhileFile, MeanwhilePull, MergeState, Task } from '../../../shared/protocol';
 import { literal } from '../../../shared/literal';
@@ -79,42 +79,19 @@ function partsOf(x: Common, verb: string, { near, boxed }: { near?: boolean; box
   return [`${verb} ${one ? `${fileOf(x.files[0]!.path)} too` : `${least ? 'at least ' : ''}${x.fileCount} of the same files`}`, end()];
 }
 
-/* ---------- beside Merge or Push ---------- */
+/* ---------- one line for each ---------- */
 
-export interface FootLine {
-  key: string; // of the row that it leads to
-  text: string;
-  loud: boolean; // something would conflict
-}
+const pullOf = (p: MeanwhilePull): string => (p.mine ? `Your ${p.draft ? 'draft ' : ''}pull request ${p.number}` : `${p.draft ? 'Draft pull request' : 'Pull request'} ${p.number} of ${personOf(p.by)}`);
 
-export const pullOf = (p: MeanwhilePull): string => `${p.mine ? 'Your' : `${personOf(p.by)}'s`} ${p.draft ? 'draft ' : ''}pull request #${p.number}`;
-
-export function othersLine(m: Meanwhile | undefined, all: readonly Here[]): FootLine | null {
-  const here = all.filter((h) => !h.usual);
-  const pulls = m?.pulls.filter((p) => !p.usual) ?? [];
-  const unsent = m && pulls.length === m.pulls.length ? m.pullCount - pulls.length : 0; // the usual ones are last: after one of them come no others
-  const count = pulls.length + unsent;
-  if (!count && !here.length) return null;
-  const old = m?.late && m.at && count ? `, as of ${clock(m.at)}` : '';
-  const line = (key: string, text: string, loud = false): FootLine => ({ key, text: text + old, loud }); // it can begin with a name of GitHub, which stays as it is;
-  const heads = (h: readonly Here[]) => h.reduce((n, x) => n + (x.kind === 'folder' ? 2 : 1), 0);
-
-  const bad = pulls.filter((p) => p.conflict === 'yes');
-  const [a, b] = bad;
-  if (count === 1 && !here.length) return line(pulls[0]!.key, `${pullOf(pulls[0]!)} ${shares(pulls[0]!, 'changes')}`, !!a);
-  if (a) {
-    const who = bad.length === 1 ? pullOf(a) : bad.length === 2 ? `${pullOf(a)} and ${b!.mine ? 'your' : `${personOf(b!.by)}'s`} #${b!.number}` : `${unsent && bad.length === pulls.length ? 'At least ' : ''}${bad.length} pull requests`;
-    const rest = count - bad.length;
-    const n = rest + heads(here);
-    const more = !rest && here.length === 1 ? `, and ${whoIs(here[0]!)} ${here[0]!.kind === 'folder' ? 'write in the same folder' : 'changed the same files'}` : n ? `, ${m!.more ? 'at least ' : ''}${n} more ${n === 1 ? 'changes' : 'change'} the same files` : '';
-    return line(a.key, `${who} would conflict${more}`, true);
-  }
-  if (!count && here.length === 1) return line(here[0]!.key, up(`${whoIs(here[0]!)} ${did(here[0]!)}`));
-  const [tasks, chats] = [here.filter((h) => h.kind === 'tasks').length, heads(here.filter((h) => h.kind !== 'tasks'))];
-  const mine = [tasks && sum(tasks, 'task'), chats && sum(chats, 'chat')].filter(Boolean).join(' and ');
-  const who = [mine && `${mine} here`, count && sum(count, 'pull request', m!.more)].filter(Boolean).join(' and ');
-  const doubt = !count ? '' : !unsent && pulls.every(isEarly) ? ', not committed here yet' : unsent || pulls.some((p) => p.conflict === 'unknown') ? ', not known whether they conflict' : '';
-  return line(here[0]?.key ?? pulls[0]!.key, up(`${who} change the same files${doubt}`));
+// boxed: the first line of the task says that it conflicts with its base, and here not a word of it.
+export function itemLine({ pull: p, base: b, here: h }: Item, boxed: boolean): string {
+  if (h) return up(`${whoIs(h)} ${did(h)}`);
+  if (b) return baseLine(b, boxed);
+  const bad = p!.files.filter((f) => f.conflict);
+  if (p!.conflict !== 'yes' || !bad.length) return `${pullOf(p!)} ${shares(p!, 'changes')}`;
+  const rest = bad.length - 1;
+  const least = bad.length === p!.files.length && p!.fileCount > bad.length ? 'at least ' : '';
+  return `${pullOf(p!)} would conflict: both change ${fileOf(bad[0]!.path)}${rest ? ` and ${least}${rest} more` : ''}`;
 }
 
 // Whose commits these are, where that is certain: one, or all of one author with one pull request, and none unread.
@@ -124,13 +101,11 @@ export function cameFrom(b: MeanwhileBase): { by: string; pull: number | null } 
   return { by: personOf(c.by), pull: c.pull };
 }
 
-// boxed: the box says that it conflicts, and here not a word of it.
-export function baseLine(t: Pick<Task, 'id'>, b: MeanwhileBase | null | undefined, boxed: boolean): FootLine | null {
-  if (!b || b.usual || (b.commitCount === b.commits.length && b.commits.every((c) => c.taskId === t.id))) return null;
+function baseLine(b: MeanwhileBase, boxed: boolean): string {
   const [what, howBad] = partsOf(boxed ? { ...b, conflict: 'no' } : b, 'changed');
   const who = cameFrom(b)?.by;
   const on = `on ${titleOf(b.branch)}`;
-  return { key: b.key, loud: !boxed && b.conflict === 'yes', text: `${who ? `${who} ${what} ${on}` : `${up(sum(b.commitCount, 'commit', b.more))} ${on} ${what}`} since this began${howBad}` };
+  return `${who ? `${who} ${what} ${on}` : `${up(sum(b.commitCount, 'commit', b.more))} ${on} ${what}`} since this began${howBad}`;
 }
 
 type Box = Pick<MergeState, 'step' | 'way' | 'conflicts'>;
@@ -143,7 +118,7 @@ export function clashedWith(b: MeanwhileBase | null | undefined, m: Box): { key:
   return { key: b.key, name: `${from.by}${from.pull === null ? '' : ` (pull request #${from.pull})`}` };
 }
 
-/* ---------- the section ---------- */
+/* ---------- what it opens to ---------- */
 
 export interface Item {
   key: string;
@@ -166,7 +141,7 @@ export function itemsOf(m: Meanwhile | undefined, here: readonly Here[]): Item[]
 }
 
 // While he points at one of them every row keeps its place, and what is new comes last.
-export function inPlace(items: readonly Item[], was: readonly string[], held: boolean): Item[] {
+export function inPlace<T extends { key: string }>(items: readonly T[], was: readonly string[], held: boolean): T[] {
   if (!held) return [...items];
   const kept = was.flatMap((key) => items.find((x) => x.key === key) ?? []);
   return [...kept, ...items.filter((x) => !was.includes(x.key))];
@@ -210,7 +185,9 @@ export function rowOf(x: Item, t: Pick<Task, 'id' | 'baseBranch'>, boxed: boolea
   return { who: h!.name, title: '', gist: up(did(h!)), under: `${what}, since ${clock(h!.since)}` };
 }
 
-// Under the rows: from when GitHub's part is, and what is not in it.
+// Is something of GitHub not in it? Then underRows stands below the lines too, not only in what they open to.
+export const lacksSome = (m: Meanwhile): boolean => !m.at || !!m.late || m.more || m.pullCount > m.pulls.length;
+// From when GitHub's part is, and what is not in it.
 export function underRows(m: Meanwhile, baseBranch: string): string {
   const late = m.late ? whenLine(undefined, m.late, m.why) : '';
   const none = !m.at || m.pullCount ? '' : `${m.more ? 'None of the open pull requests that the app read changes them' : 'No open pull request changes them'}, as GitHub said at ${clock(m.at)}.`;

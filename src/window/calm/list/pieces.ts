@@ -263,7 +263,9 @@ function pieceOf(model: Model, all: Together): Piece {
   const at = standsAt(model, chats, tasks, w, is);
   const found = tasks.reduce((n, t) => n + (t.status === 'open' && !t.merged ? openOf(t.unheard).length : 0), 0);
   const ended = is === 'done' && chats.some((c) => endedAsking(c, model.now));
-  if (is === 'done') is = ended ? 'ended' : !task && chats.some((c) => c.failedCommand) ? 'failed' : found ? 'open' : 'done';
+  // Of a task its verdict says "Not ready: 1 check failed".
+  const bad = task ? !pair && task.status === 'open' && !task.merged && !!task.checks?.failed : chats.some((c) => c.failedCommand);
+  if (is === 'done') is = ended ? 'ended' : bad ? 'failed' : found ? 'open' : 'done';
   // Nothing was said yet in a new chat: it is no result that he has seen.
   const fresh = at.rank === RANK.seen && is !== 'failed' && !model.offline && (ended || isNew(chats, { now: model.now, merged: !!task?.merged }) || (w.sign === 'new' && at.last >= sinceYesterday(model.now)));
   if (fresh) at.rank = RANK.new;

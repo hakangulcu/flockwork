@@ -67,7 +67,7 @@ export function onCard(x: OnCard, id: Id, folded: boolean): ReactNode {
   return (
     <>
       {over}
-      <Ready key={t.id} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
+      <Ready key={t.id} model={model} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
     </>
   );
 }

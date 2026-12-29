@@ -1,4 +1,4 @@
-// What an agent warned of, or did, and the user may not have heard, in words: the lines beside Merge or Push, the fold, and what goes
+// What an agent warned of, or did, and the user may not have heard, in words: what stands among the things that weigh, the fold, and what goes
 // into a field when he sends it back or asks. The words of an agent are always his own, in quote marks. What was done is said in a
 // sentence of the model that read the change, and it is called so. That nobody told the user is the judgement of that model too: no
 // words here say it as a fact, and none say that all is told. Pure.
@@ -17,7 +17,7 @@ const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.fin
 // Does it stand beside the button, above Keep, in Switches and in the count on the map, and take a press back that began before it came? One
 // that does not stands only in the section, below the others. This alone decides it.
 const isLoud = (f: Finding): boolean => !(isDone(f) && f.quiet);
-// The loud ones that he has done nothing with yet. While somebody works on the task again the end hides them (End.tsx).
+// The loud ones that he has done nothing with yet.
 export const openOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => !f.did && isLoud(f));
 // The rows of the section, and behind a number what he said that he knows, also of answers before this one.
 export const rowsOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => f.did?.what !== 'known' && isLoud(f));
@@ -110,8 +110,6 @@ export function footLine(u: Unheard | undefined, model: Model): string | null {
 // What the lead told him since matters there only to a finding of the reports that is still open. The change has its own look (changeLine).
 const saysTold = (u: Unheard): boolean => u.state !== 'asking' && !!u.answer && !!u.toldSince && openOf(u).some((f) => !isDone(f));
 const both = (...said: (string | null)[]): string | null => said.filter(Boolean).join('. ') || null;
-// Beside the button only a number of more warnings, and that not all was read (uncheckedLine): what the app read, and why not more, stands in the fold.
-export const moreLine = (u: Unheard | undefined): string | null => (openOf(u).length ? more(u!) : null);
 // The model counted more than the two that it may give: a number, as far as it says so.
 const more = ({ answer }: Unheard): string | null => (answer?.more ? `And ${answer.more} more in the reports` : null);
 // Agents that a lead with other tasks too started itself, and of which nobody can tell whether they worked for this one.
@@ -229,9 +227,10 @@ function foundIn(a: DoneAnswer, model: Model): string {
   return `${says}${small ? `; ${smaller(small)}` : ''}${a.unplaced ? `. ${named(a)}` : ''}`;
 }
 
-// The last line of the section: who read what and when, and what was not read.
+// Below the last of them: who read what and when, and what was not read.
 export function underIt(u: Unheard, model: Model, open: boolean): string {
   const { answer, done: d } = u;
+  const parts = answer?.leftOut || (d?.answer && (partOf(d.answer) ?? commandsOf(d.answer)));
   const read = [
     answer && `${answer.model} compared ${reports(answer)} with what you were told, ${at(answer.at, model.now)}`,
     d?.answer && `${d.answer.model} read ${[((part) => (part ? `${part} of the change` : 'the change'))(partOf(d.answer)), commandsOf(d.answer)].filter(Boolean).join(' and ')} ${at(d.answer.at, model.now)}`,
@@ -239,7 +238,14 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
   if (!read.length) return '';
   const since = answer ? both(more(u), u.state === 'asking' ? 'It compares them again now' : later(u, model, open), apart(u, model)) : footLine(u, model);
   const change = d?.state === 'asking' ? 'It reads the change now.' : d?.state === 'not' && !HIS.includes(d.why!) ? `T${notLooked(u, d, model)}` : null;
-  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...[d?.answer?.unplaced ? named(d.answer) : null, since, change].filter((x) => x !== null).map(sentence)].join(' ');
+  const rest = [d?.answer?.unplaced ? named(d.answer) : null, since, change].filter((x) => x !== null).map(sentence);
+  const by = [...new Set([answer?.model, d?.answer?.model].filter(Boolean))];
+  // All of it by one model: in short.
+  if (!parts && by.length === 1) {
+    const last = [answer?.at, d?.answer?.at].filter((x) => x !== undefined).sort().at(-1)!;
+    return [`${by[0]} read ${[d?.answer && 'the change', answer && 'the reports'].filter(Boolean).join(' and ')} ${at(last, model.now)}. It can be wrong.`, ...rest].join(' ');
+  }
+  return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...rest].join(' ');
 }
 
 /* ---------- words for a field ---------- */

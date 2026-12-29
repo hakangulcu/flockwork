@@ -300,7 +300,7 @@ export function whyFailed(t: ToolCall): string {
 
 /* ---------- the summary ---------- */
 
-const CHECK: Record<CheckKind, string> = { test: 'tests', types: 'types', build: 'build' };
+const CHECK: Record<CheckKind, string> = { test: 'tests', types: 'types', lint: 'lint', build: 'build' };
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const END = { passed: 'passed', failed: 'failed', running: '', unknown: 'ran, the result is not known' } as const;
@@ -318,6 +318,8 @@ export interface CheckRow {
   at: string;
   after?: string; // "3 files changed after it"
   covered?: true;
+  test: boolean; // tests are in it
+  name: string; // what it was run for, when that was not everything
   step: string;
 }
 type OneCheck = TrailSummary['checks'][number];
@@ -349,7 +351,7 @@ export function checkRows({ checks }: TrailSummary): CheckRow[] {
     const kinds = g.map((c) => CHECK[c.kind]);
     const what = first.name ? picked(first) : kinds.length > 1 ? `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : kinds[0]!;
     const after = changesAfter(first);
-    return { words: end === 'running' ? `Now running: ${what}${inWhich(first)}` : `${first.name ? what : upper(what)} ${END[end]}${inWhich(first)}`, is: covered ? 'paused' : SHAPE[end], text, chatId, by, at, ...(covered ? { covered } : after ? { after } : {}), step };
+    return { words: end === 'running' ? `Now running: ${what}${inWhich(first)}` : `${first.name ? what : upper(what)} ${END[end]}${inWhich(first)}`, is: covered ? 'paused' : SHAPE[end], text, chatId, by, at, ...(covered ? { covered } : after ? { after } : {}), test: g.some((c) => c.kind === 'test'), name: first.name, step };
   });
 }
 

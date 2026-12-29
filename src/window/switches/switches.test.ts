@@ -9,6 +9,7 @@ import { backWords } from '../calm/task/unheardLines';
 import { makeDemo } from '../demo/data';
 import { OFF } from '../demo/mix';
 import { withSwitchesDay } from '../demo/switches-day';
+import { homeOf, mergeAsks, type Merges } from '../home';
 import { Model } from '../model';
 import type { Connection } from '../state/client';
 import { initialState, reduce } from '../state/reducer';
@@ -17,6 +18,7 @@ import { foldedTo, placesOf as placed, Presses, seesAlone, type Press } from './
 import { saidOf } from './Row';
 import { leftOf } from './Setting';
 import { Page } from './SwitchesPage';
+import { MostReady, readyIn, ToSwitches, WaysTo } from './ways';
 import { footOf, headOf, isReady, lineOf, sinceOf, wordsOf, type Facts, type Foot, type Part } from './words';
 
 const NAMES: Record<Id, string> = { dark: 'Dark mode', cart: 'Small cart', search: 'Search', cargo: 'Kargo sayfası', old: 'Old banner' };
@@ -32,6 +34,22 @@ const mix = (tasks: MixTask[], more: Partial<MixState> = {}): MixState => ({
 const facts = (m: MixState, more: Partial<Facts> = {}): Facts => ({ mix: m, product: 'shop', name: (id) => NAMES[id] ?? id, asked: () => 'What he asked', pair: () => '', asks: () => '', failed: () => '', comments: () => 0, unheard: () => 0, tests: () => 'read', compared: () => '', ...more });
 const placesOf = (was: Parameters<typeof placed>[0], tasks: MixTask[], more?: Partial<Facts>) => placed(was, tasks, (t) => isReady(t, facts(mix(tasks), more)));
 const plain = (parts: readonly Part[]) => parts.map((x) => (typeof x === 'string' ? x : 'b' in x ? x.b : 'code' in x ? x.code : x.name)).join('');
+
+it('the heads count as ready only what each row calls so: with a reason behind it too, but not after a failed check, nor before git answered', () => {
+  const { app } = withSwitchesDay(makeDemo(NOW), 'usual').events.reduce(reduce, initialState);
+  const heads = (failed: Id[], unread: Id[] = []) => {
+    const checks = (id: Id) => ({ failed: failed.includes(id) ? 1 : 0, kinds: [] }); // "no test run was seen" where none failed
+    const model = new Model({ ...app!, projects: app!.projects.map((p) => ({ ...p, trusted: { at: AT, folder: '/' } })), tasks: app!.tasks.filter((t) => ['dark', 'search', 'cart'].includes(t.id)).map((t) => ({ ...t, checks: checks(t.id) })) }, {}, new Set(), NOW);
+    const merges: Merges = new Map(mergeAsks(model).flatMap((a) => (unread.includes(a.taskId) ? [] : [[a.key, { step: 'ready' as const, way: 'merge' as const }]])));
+    const ways = { model, ready: readyIn(model, merges), at: null, open() {} };
+    const says = (what: Parameters<typeof createElement>[0], props: object = {}) => renderToStaticMarkup(createElement(WaysTo, { value: ways }, createElement(what, props))).replace(/<[^>]+>/g, '');
+    return [says(ToSwitches as never, { project: model.task('dark')!.projectId }), says(MostReady), homeOf(model, merges, AT).ready.length];
+  };
+  expect(heads([])).toEqual(['3 ready to merge', ' · 3 ready to merge in web-shop', 3]);
+  expect(heads(['cart'])).toEqual(['2 ready to merge', ' · 2 ready to merge in web-shop', 2]);
+  expect(heads(['cart', 'search'])).toEqual(['1 ready to merge', '', 1]);
+  expect(heads(['cart'], ['search'])).toEqual(['1 ready to merge', '', 1]);
+});
 
 describe('what he wanted with a task', () => {
   const HERE = 'on branch task/gift-cards in /w/gift-cards';

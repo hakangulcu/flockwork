@@ -294,7 +294,7 @@ it('says what GitHub says of the pull request, and gives the implementer what th
   const { said, ...rest } = await w.pull();
   expect(rest).toEqual({ pull: { repo: REPO, number: 4 }, sure: true, plan: null, why: null, late: null });
   expect(said).toMatchObject({ is: 'last', commit: w.head, checks: { count: 1, failed: [{ name: 'Lint', how: 'failed' }] }, reviews: [{ by: 'mira-k', is: 'changes', before: false }], comments: [{ file: 'a.txt', line: 1, said: [{ by: 'mira-k', text: COMMENT }] }] });
-  expect(w.task().pullNews).toMatchObject({ failed: { count: 1 }, asks: { by: ['mira-k'] } });
+  expect(w.task().pullNews).toMatchObject({ failed: { count: 1 }, asks: { by: ['mira-k'] }, now: true, checks: { count: 1, running: 0, passed: 0 } });
   await h.cmd({ type: 'open_in', of: { taskId: w.t.id }, what: 'github', part: said!.comments[0]!.key });
   expect(w.opened).toEqual([[`https://github.com/${REPO}/pull/4#discussion_r1`]]);
 
@@ -323,7 +323,7 @@ it('says what GitHub says of the pull request, and gives the implementer what th
   w.change({ pulls: [{ ...w.pr, oid: w.head } as Hub['pulls'][number]] });
   await w.push();
   expect((await w.pull()).said).toMatchObject({ is: 'before' });
-  expect(w.task().pullNews).toMatchObject({ failed: null, asks: null });
+  expect(w.task().pullNews).toMatchObject({ failed: null, asks: null, now: false });
 });
 
 it('counts what the user gives during a turn as text from outside too, also for who takes over the role of that chat, and never as an answer', async () => {

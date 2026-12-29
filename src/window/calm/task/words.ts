@@ -5,6 +5,7 @@ import { span } from '../../../shared/describe';
 import type { Chat, Id, MergeLook, MergeState, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
 import { chatSays, nameOf, onlyReady, silentFor } from '../../../shared/says';
 import { orderOf } from '../../../shared/sentence';
+import { failedOf, speaksFor } from '../../../shared/verdict';
 import { usedUpUntil } from '../../accountWords';
 import { workingAgents } from '../../agents';
 import { answerTo } from '../../chatNow';
@@ -16,28 +17,17 @@ export type Is = 'good' | 'bad' | 'open' | 'unknown' | 'waits'; // open: nothing
 // The one sentence about the tests that stands beside the merge. good: every test ran, passed, and nothing changed since.
 export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string } {
   const of = (c: TrailSummary['checks'][number]) => ({ ...checkRows({ ...s, checks: [c] })[0]!, step: c.step });
-  const tests = s.checks.filter((c) => c.kind === 'test');
-  const bad = s.checks.filter((c) => c.end === 'failed' && !c.covered);
+  const bad = failedOf(s.checks);
   const failed = bad.find((c) => c.kind === 'test') ?? bad[0];
   if (failed) return { text: `${but(of(failed))}${bad.length > 1 ? `, and ${bad.length - 1} more failed` : ''}`, is: 'bad', step: failed.step };
-  const running = tests.find((c) => c.end === 'running');
-  if (running) return { text: of(running).words, is: 'open', step: running.step };
-  const whole = tests.filter((c) => !c.name);
-  // One folder's tests say nothing of another's: the weakest one is what stands here.
-  const last = whole.find((c) => c.end !== 'passed') ?? whole.find((c) => of(c).after) ?? whole[0];
-  if (last) {
-    const row = of(last);
-    if (last.end === 'passed' && !row.after && s.partial) return { text: `${row.words}, but not all of the work was read`, is: 'open', step: last.step };
-    return { text: but(row), is: last.end === 'unknown' ? 'unknown' : last.end === 'passed' && !row.after ? 'good' : 'open', step: last.step };
-  }
-  const part = tests[0];
-  return part ? { text: `${of(part).words}, but no run of all tests was seen`, is: 'open', step: part.step } : { text: noTest(s), is: 'open' };
-}
-
-// The state of its branch, which does not say "ready" alone when something failed.
-export function readyTo(way: MergeState['way'], s: TrailSummary | null): string {
-  const failed = s?.checks.filter((c) => c.end === 'failed' && !c.covered) ?? [];
-  return `Ready to ${way}${failed.some((c) => c.kind === 'test') ? ', but tests failed' : failed.length ? `, but ${failed.length === 1 ? 'a check' : 'checks'} failed` : ''}`;
+  const speaks = speaksFor(s.checks, 'test'); // the same run that the verdict of the task goes by
+  if (!speaks) return { text: noTest(s), is: 'open' };
+  const row = of(speaks.run);
+  const { step } = speaks.run;
+  if (speaks.is === 'running') return { text: row.words, is: 'open', step };
+  if (speaks.is === 'some') return { text: `${row.words}, but no run of all tests ${speaks.run.folder ? 'there ' : ''}was seen`, is: 'open', step };
+  if (speaks.is === 'passed' && !row.after && s.partial) return { text: `${row.words}, but not all of the work was read`, is: 'open', step };
+  return { text: but(row), is: speaks.is === 'unknown' ? 'unknown' : row.after ? 'open' : 'good', step };
 }
 
 // The same for others to read, when there is a tick beside it: without a folder of this Mac.
@@ -159,7 +149,7 @@ export function comesBack(model: Model, m: MergeState): string {
 
 export { leadOf } from '../../../shared/lead';
 
-// The field in the end of a task. Words begun for one chat never go to another.
+// The field at the foot of a task. Words begun for one chat never go to another.
 export const backDraft = (taskId: Id, to: Id): string => `task:back:${taskId}:${to}`;
 
 // Who goes on with it when he sends it back; null and why, when nobody can take words now.

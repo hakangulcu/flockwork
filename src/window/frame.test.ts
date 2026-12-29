@@ -66,7 +66,7 @@ describe('the tabs', () => {
 
   it('show the calm tick only where all went well and nothing needs the user', () => {
     const s = day();
-    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, agents: undefined, found: null, openElsewhere: false };
+    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, agents: undefined, found: null, openElsewhere: false, taskId: null };
     const is = (x: Partial<Chat>) => {
       const model = modelOf({ ...s.app!, chats: [rest, { ...rest, id: 'other', ...x }] });
       return tabsOf(model, [model.project(rest.projectId)!])[0]!.is;
@@ -79,8 +79,8 @@ describe('the tabs', () => {
 
   it('have the sign that the project and the folded task have in the list of chats: of all there the one that matters most', () => {
     const s = day();
-    const task: Task = { ...s.app!.tasks.find((t) => t.status === 'open')!, id: 'one', merged: null };
-    const plain: Chat = { ...s.app!.chats[0]!, projectId: task.projectId, taskId: task.id, parentId: null, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, openRequests: undefined, screenWaits: undefined, agents: [], failedCommand: undefined, words: undefined, limitResetsAt: null, found: undefined, openElsewhere: false };
+    const task: Task = { ...s.app!.tasks.find((t) => t.status === 'open')!, id: 'one', merged: null, checks: { failed: 1, kinds: [] } };
+    const plain: Chat = { ...s.app!.chats[0]!, projectId: task.projectId, taskId: task.id, parentId: null, isCoder: false, state: 'idle', step: null, quietSince: null, waitingFor: null, needs: undefined, openRequests: undefined, screenWaits: undefined, agents: [], failedCommand: undefined, words: undefined, limitResetsAt: null, found: undefined, openElsewhere: false };
     const quit = { chatId: 'cut', seq: 1, at: '2026-12-17T11:00:00Z', item: { type: 'note' as const, text: APP_QUIT } };
     const suggested: Task = { ...task, id: 'two', status: 'suggested' };
     // What matters most comes first. Each stands with all that come after it.
@@ -90,7 +90,7 @@ describe('the tabs', () => {
       ['suggested', null, 'waiting', 'Suggested'],
       ['failed', { state: 'crashed' }, 'crashed', 'Failed'],
       ['works', { state: 'working' }, 'working', 'At work'],
-      ['problem', { failedCommand: 'npm test' }, 'problem', 'Finished, npm test failed'],
+      ['problem', { isCoder: true }, 'problem', 'Finished, 1 check failed'],
       ['silent', { state: 'working', quietSince: '2026-12-17T11:46:00Z' }, 'new', 'Silent', true],
       ['used up', { state: 'account_limit' }, 'new', 'Used up', true],
       ['finished', {}, 'done', 'Finished'],
@@ -98,7 +98,7 @@ describe('the tabs', () => {
     order.forEach(([name, , sign, words, still = false], i) => {
       const there = order.slice(i).flatMap(([id, x]) => (x ? [{ ...plain, id, name: id, ...x }] : []));
       const offers = name === 'suggested';
-      const model = modelOf({ ...s.app!, chats: there, tasks: offers ? [task, suggested] : [task] }, { cut: [quit] });
+      const model = modelOf({ ...s.app!, chats: there, tasks: offers ? [task, suggested] : [name === 'finished' ? { ...task, checks: { failed: 0, kinds: [] } } : task] }, { cut: [quit] });
       const project = model.project(task.projectId)!;
       const [tab] = tabsOf(model, [project]);
       expect([tab!.is, tab!.says, !!tab!.still], name).toEqual([sign, words, still]);
@@ -270,15 +270,16 @@ describe('all projects', () => {
   it('says of a task what went wrong in it, at rest and at work', () => {
     const s = day();
     const task = s.app!.tasks.find((t) => t.name === 'Price rounding')!;
-    const card = (all: Partial<Chat>, one: Partial<Chat>) => {
+    const card = (all: Partial<Chat>, one: Partial<Chat>, failed = 0, ready = 'Ready to merge') => {
       const chats = s.app!.chats.map((c) => (c.taskId !== task.id ? c : { ...c, state: 'idle' as const, step: null, waitingFor: null, ...all, ...(c.id === task.coderChatId ? one : {}) }));
-      const model = modelOf({ ...s.app!, chats });
-      const { is, says } = boxOf(model, model.project(task.projectId)!, new Map([[task.id, 'Ready to merge']])).cards.find((c) => c.taskId === task.id)!;
+      const model = modelOf({ ...s.app!, chats, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, checks: { failed, kinds: [] } } : t)) });
+      const { is, says } = boxOf(model, model.project(task.projectId)!, new Map([[task.id, ready]])).cards.find((c) => c.taskId === task.id)!;
       return [is, says];
     };
     const agents: Chat['agents'] = [{ id: 'a', parentId: null, callId: 'a', name: 'Read', kind: '', state: 'failed', step: null, startedAt: '', endedAt: '' }];
     expect(card({}, {})).toEqual(['done', 'Ready to merge']);
-    expect(card({}, { failedCommand: 'npm test' })).toEqual(['problem', 'npm test failed, ready to merge']);
+    expect(card({}, { failedCommand: 'npm run docs' })).toEqual(['done', 'Ready to merge']); // no check: the task says nothing of it
+    expect(card({}, {}, 1, 'Not ready: 1 check failed')).toEqual(['problem', 'Not ready: 1 check failed']);
     expect(card({ state: 'working' }, { state: 'idle', agents })).toEqual(['working', '1 agent failed, 2 of 3 at work']);
   });
 
@@ -286,8 +287,8 @@ describe('all projects', () => {
     const s = day();
     const task = s.app!.tasks.find((t) => t.name === 'Price rounding')!;
     const signs = (other: Partial<Chat>, merged: Task['merged'] = null) => {
-      const chats = s.app!.chats.filter((c) => c.taskId === task.id).map((c) => ({ ...c, step: null, waitingFor: null, agents: [], state: 'idle' as const, ...(c.id === task.coderChatId ? { failedCommand: 'npm test' } : other) }));
-      const model = modelOf({ ...s.app!, chats, tasks: [{ ...task, merged }] });
+      const chats = s.app!.chats.filter((c) => c.taskId === task.id).map((c) => ({ ...c, step: null, waitingFor: null, agents: [], state: 'idle' as const, ...(c.id === task.coderChatId ? {} : other) }));
+      const model = modelOf({ ...s.app!, chats, tasks: [{ ...task, merged, checks: { failed: 1, kinds: [] } }] });
       const project = model.project(task.projectId)!;
       return [tabsOf(model, [project])[0]!.is, boxOf(model, project, new Map()).cards[0]!.is].map((is) => is === 'problem');
     };

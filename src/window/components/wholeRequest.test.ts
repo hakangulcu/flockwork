@@ -346,11 +346,12 @@ it.each([...Object.keys(places), ...Object.keys(earlier)])('%s: a request of whi
   expect(sent).toEqual([['r1', false]]);
 });
 
-it('Merge: a press that began before a finding came does not count, also when the finding takes the place of "Comparing…" and nothing moves', async () => {
+it('Merge: a press that began before a finding came, or before its verdict changed, does not count, also when the finding takes the place of "Comparing…" and nothing moves', async () => {
   const { MergeButton } = await import('../calm/task/MergeButton');
   const act_ = vi.fn();
   const m = { way: 'merge', base: 'main', at: { head: 'h', base: 'b' } };
-  const show = (state: string, ...ids: string[]) => act(async () => root.render(createElement(MergeButton, { t: { id: 't', unheard: { state, answer: { findings: ids.filter((id) => id !== 'done').map((id) => ({ id, text: id })) }, earlier: [], done: { answer: { findings: ids.includes('done') ? [{ id: 'done', what: 'It deleted it', line: 'rm' }] : [] } } } }, m, merging: { doing: null, act: act_ } } as never)));
+  let verdict = { kind: 'ready', sign: 'ring', adds: ['tests still run'] };
+  const show = (state: string, ...ids: string[]) => act(async () => root.render(createElement(MergeButton, { t: { id: 't', unheard: { state, answer: { findings: ids.filter((id) => id !== 'done').map((id) => ({ id, text: id })) }, earlier: [], done: { answer: { findings: ids.includes('done') ? [{ id: 'done', what: 'It deleted it', line: 'rm' }] : [] } } } }, m, verdict, merging: { doing: null, act: act_ } } as never)));
   await show('asking');
   await later();
   button('Merge into main').props.onPointerDown!();
@@ -365,6 +366,11 @@ it('Merge: a press that began before a finding came does not count, also when th
   await later();
   button('Merge into main').props.onPointerDown!();
   await show('answered', 'f1', 'f2', 'done'); // and one of the other question
+  await click(button('Merge into main'));
+  await later();
+  button('Merge into main').props.onPointerDown!();
+  verdict = { kind: 'checks', sign: 'cross', adds: [] }; // and the tests failed
+  await show('answered', 'f1', 'f2', 'done');
   await click(button('Merge into main'));
   expect(act_).not.toHaveBeenCalled();
   await later();

@@ -1,4 +1,4 @@
-// Who is still at a task's work, or was asked about it, above its tests (End.tsx): a row for each, with the way to the chat, where
+// Who is still at a task's work, or was asked about it, before what weighs (TaskSide.tsx): a row for each, with the way to the chat, where
 // its Stop is.
 import type { Id, MergeState } from '../../../shared/protocol';
 import type { Model } from '../../model';

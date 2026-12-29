@@ -64,7 +64,7 @@ export function Proof({ r, at, step, is, more, warn, code, end, children }: { r:
 }
 
 const MOST = 6;
-function Rests({ r, step }: { r: Read; step: string }) {
+export function Rests({ r, step }: { r: Read; step: string }) {
   const { got, error } = useDetail(r.conn, r.of, r.trail, step);
   const calls = useMemo(() => buildRows(got?.events ?? [], false).flatMap((x) => (x.kind === 'tool' ? [x.tool] : x.kind === 'group' ? x.tools : [])), [got]);
   return (

@@ -1,4 +1,4 @@
-// Finish and Reopen of a task, for its side (End.tsx) and for the earlier panel (TaskPanel.tsx).
+// Finish and Reopen of a task, for its side (Verdict.tsx, End.tsx) and for the earlier panel (TaskPanel.tsx).
 import { useState } from 'react';
 import type { FinishResult, Task } from '../../../shared/protocol';
 import type { Run } from '../../components/chat';

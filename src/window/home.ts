@@ -4,6 +4,7 @@ import type { Account, Chat, Id, IsoTime, MergeState, Project, Task, UserQuestio
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { presentAgents } from '../shared/says';
+import type { Verdict, VerdictKind } from '../shared/verdict';
 import { workingAgents } from './agents';
 import { accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, LOW_LEFT, Model, modelIsFull, modelLimitLabel, type Pending, resetTime, saysMore, type Shape, span, stepText, STILL_READING, wantsTo } from './model';
 import { literal, textIsAll } from './literal';
@@ -14,6 +15,7 @@ import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
 import { trustAsk, type TrustAsk } from './trust';
+import { isReady, verdictIn } from './verdict';
 import { waitsSince } from './waitsSince';
 
 const MIN = 60_000;
@@ -303,7 +305,7 @@ export function mergeAsk(model: Model, t: Task): { taskId: Id; key: string }[] {
 }
 const BASE_AT = ' base ';
 export const withoutBase = (key: string): string => key.split(BASE_AT)[0]!; // what is the same until somebody works on the task itself
-export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & { again?: number }>; // by the key above; again: ask once more at that time, as git could not say, or it was ready and that can change
+export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & Partial<Pick<MergeState, 'conflicts'>> & { again?: number }>; // by the key above; again: ask once more at that time, as git could not say, or it was ready and that can change
 
 // The next one to ask git about, and when to look again when there is none now.
 export function nextMerge(asks: readonly { taskId: Id; key: string }[], known: Merges | null, now: number): { ask: { taskId: Id; key: string } | undefined; at: number | null } {
@@ -318,15 +320,19 @@ export interface ReadyTask {
   projectId: Id;
   name: string;
   push: boolean; // its project has a remote: the app pushes the branch, and the merge is done there
+  verdict: Verdict; // git has nothing against it, but something else can
 }
 export function readyTasks(model: Model, merges: Merges): ReadyTask[] {
   const before = new Map([...merges].map(([key, m]) => [withoutBase(key), m])); // stands until git has said it again
   return mergeAsks(model).flatMap(({ taskId, key }) => {
     const m = merges.get(key) ?? before.get(withoutBase(key));
     const t = model.task(taskId)!;
-    return m?.step === 'ready' ? [{ taskId, projectId: t.projectId, name: t.name, push: m.way === 'push' }] : [];
+    return m?.step === 'ready' ? [{ taskId, projectId: t.projectId, name: t.name, push: m.way === 'push', verdict: verdictIn(model, t, m) }] : [];
   });
 }
+// The verdict on it, for a row that says already who asks, works, failed or cannot go on: then nothing.
+const ROW_SAYS: readonly VerdictKind[] = ['asks', 'failed', 'cut', 'works', 'limit', 'silent'];
+export const readyWords = (r: ReadyTask | null | undefined): string => (r && !ROW_SAYS.includes(r.verdict.kind) ? r.verdict.words : '');
 export function readyText(ready: readonly ReadyTask[]): string {
   const push = ready.filter((r) => r.push).length;
   const merge = ready.length - push;
@@ -372,7 +378,7 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
     const r = ready.find((x) => x.taskId === t.id);
     const problem = model.problem(own);
     if (problem) for (const c of own) told.add(c.id);
-    const text = r ? `Ready to ${r.push ? 'push' : 'merge'}${problem && `, but ${problem}`}` : problem ? `Done, ${problem}` : 'Finished';
+    const text = r ? r.verdict.words : problem ? `Done, ${problem}` : 'Finished';
     rows.push({ key: `ended:${t.id}`, sign: problem ? 'problem' : 'done', ...of, text, at: last.lastTurnAt, trail: last.id, act: r ? 'Review' : problem ? 'Look' : 'Open' });
   }
   for (const c of chats) {
@@ -534,7 +540,7 @@ export function homeOf(model: Model, merges: Merges, since: string): HomeState {
     work: atWork(model, chats),
     quiet: quietChats(model, chats),
     open: chats.length > 0 || model.tasks.some((t) => t.status === 'open' || t.status === 'suggested'),
-    ready,
+    ready: ready.filter(isReady),
     since: sinceLook(model, chats, since, ready),
     left: whatIsLeft(model),
     folders: model.ownProjects.length ? null : foundFolders(model),

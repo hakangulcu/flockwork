@@ -38,7 +38,7 @@ export function useMerges(conn: Pick<Connection, 'send'>, asks: readonly { taskI
   useEffect(() => {
     if (!next) return;
     let off = false;
-    const take = (m: Pick<MergeState, 'step' | 'way'> & { again?: number }) => {
+    const take = (m: Pick<MergeState, 'step' | 'way'> & Partial<Pick<MergeState, 'conflicts'>> & { again?: number }) => {
       if (off) return;
       setKnown((k) => {
         const its = withoutBase(next.key);
@@ -48,9 +48,9 @@ export function useMerges(conn: Pick<Connection, 'send'>, asks: readonly { taskI
     };
     conn.send({ type: 'get_merge', taskId: next.taskId }).then(
       (m) => {
-        const { step, way } = m as MergeState;
+        const { step, way, conflicts } = m as MergeState;
         const wait = step === 'waits' ? WAITS_MS : step === 'ready' && NEXT ? AGAIN_MS : 0;
-        take({ step, way, ...(wait ? { again: Date.now() + wait } : {}) });
+        take({ step, way, conflicts, ...(wait ? { again: Date.now() + wait } : {}) });
       },
       () => take({ step: 'blocked', way: 'merge', again: Date.now() + AGAIN_MS }), // git could not say: not ready
     );
