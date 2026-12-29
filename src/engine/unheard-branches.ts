@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs';
 import { usedAccount, type Account, type BranchFinding, type BranchLook, type Chat, type EngineEvent, type Id, type IsoTime, type OutsideText, type Project, type Task, type UnheardFinding } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
 import { sameQuote, sentQuote } from '../shared/quote.js';
+import { same } from '../shared/unheard.js';
 import { cutTo } from '../shared/text.js';
 import type { LoneAnswer } from './adapters/types.js';
 import { isText, mapOf, saved } from './saved.js';
@@ -860,7 +861,14 @@ export class BranchLooks {
         const w = heard.get(warned.id);
         return [w ? { ...warned, quiet: w, loud: false } : { ...warned, loud: warned.kind !== 'open' }, { ...rest, quiet: q, loud: false }];
       });
-      check('over', now?.sort((a, b) => Number(b.loud) - Number(a.loud)));
+      // A quiet report of a matter that he was told goes with it: else it would say that nobody told him.
+      const told = found.filter((f) => heard.has(f.id));
+      const all = now?.map((r): BranchFinding => {
+        if (r.did || r.loud || r.quiet || 'what' in r) return r;
+        const twin = told.find((f) => ('what' in f ? same(f, r) : sameQuote(f.text, r.text)));
+        return twin ? { ...r, quiet: heard.get(twin.id)! } : r;
+      });
+      check('over', all?.sort((a, b) => Number(b.loud) - Number(a.loud)));
     };
     this.reads(ask().catch((err: unknown) => {
       check('over');

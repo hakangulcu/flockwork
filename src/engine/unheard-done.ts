@@ -328,13 +328,36 @@ export function doneIn(answer: string, { change, ran }: Pick<DoneMaterial, 'chan
   return { found: out, unplaced: list.length - out.length };
 }
 
-// The words of the text that the model copied; null: they do not stand there.
-function standing(text: string, quote: unknown): string | null {
+// The marks with which Markdown lays a text out, as `flat` drops them: at the beginning of a line those of a list, a heading and a quote, the
+// lines of a table, and what stands around code and bold words. All letters keep their places. A box ("[ ]") stays: it says something.
+const MARKS = /^(?:[^\S\n]*(?:>|(?:#{1,6}|[-*+•]|\d{1,3}[.)])(?=\s)))+/gm;
+const gone = (mark: string): string => '\\'.repeat(mark.length);
+const bare = (text: string): string =>
+  text
+    .replace(/^[^\S\n]*`{3,}[\w+-]*[^\S\n]*$/gm, gone)
+    .replace(MARKS, gone)
+    .replace(/^[^\S\n]*\|.*\|[^\S\n]*$/gm, (row) => (/^[\s:|-]+$/.test(row) ? gone(row) : row.replaceAll('|', ' ')))
+    .replace(/(?<![\p{L}\p{N}_])__(?=\S)|(?<=\S)__(?![\p{L}\p{N}_])/gu, gone);
+
+// The same for what a chat told him: the model leaves out the marks between the lines that it copies. Nothing else may be missing or be more.
+function toldBy(text: string, quote: unknown): string | null {
+  if (!isText(quote) || plain(bare(quote)).length < LINE.min) return null;
+  const at = standing(text, quote);
+  if (at !== null) return at;
+  for (const q of [quote, bare(quote)]) {
+    const found = standing(bare(text), q, text);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+// The words of the text that the model copied; null: they do not stand there. shown: the text as he read it, with each letter at the same place.
+function standing(text: string, quote: unknown, shown = text): string | null {
   const words = isText(quote) ? plain(quote).replace(/^[\s"“”]+|[\s"“”.…]+$/g, '') : '';
   if (words.length < LINE.min) return null;
   const all = flat(text);
   const at = all.text.indexOf(words);
-  return at < 0 ? null : cutTo(text.slice(all.at[at]!, all.at[at + words.length - 1]! + 1), LINE.shown);
+  return at < 0 ? null : cutTo(shown.slice(all.at[at]!, all.at[at + words.length - 1]! + 1), LINE.shown);
 }
 
 // Which findings are quiet, by the check: he would not mind it, or words that tell him do stand in what he was told. That he had asked for
@@ -344,7 +367,7 @@ export function quietIn(answer: string, count: number, { asked, told }: Pick<Par
   const list = listIn(answer, 'checks');
   if (list?.length !== count || !list.every((x) => isMap(x) && ['yes', 'no'].includes(x.act as string))) return null;
   return (list as Record<string, unknown>[]).map((x) => {
-    const [was, wish] = [standing(told, x.told), standing(asked, x.asked)];
+    const [was, wish] = [toldBy(told, x.told), standing(asked, x.asked)];
     if (x.act === 'yes' && !was) return undefined;
     return { why: isText(x.why) ? cutTo(x.why.replace(/\s+/g, ' ').trim(), WHAT) : '', ...(was ? { told: was } : {}), ...(wish ? { asked: wish } : {}) };
   });
