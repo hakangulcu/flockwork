@@ -99,7 +99,7 @@ const outputOf = (source: SayingsIn, { chatId, result }: Command): string => {
   return printed?.type === 'tool_result' ? printed.text : '';
 };
 
-export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands, names: readonly string[] = []): Promise<Ran> {
+export async function ranOf(store: Store, list: readonly Command[], secrets: readonly string[], most = ROOM.commands): Promise<Ran> {
   const pause = pauses();
   const source = new SayingsIn(store);
   const counts = new Map<Command, boolean>();
@@ -115,8 +115,8 @@ export async function ranOf(store: Store, list: readonly Command[], secrets: rea
     const end = outputOf(source, c);
     // Hidden before it is cut: half a key is not known as one.
     const long = end.length > LONG ? end.slice(-LONG).replace(/^\S*/, '') : end;
-    const command = cutTo(hide(c.command, secrets, names), counts.get(c) ? COMMAND.changes : COMMAND.other);
-    const text = `$ ${command}\n${hide(long, secrets, names).trimEnd().slice(-COMMAND.end)}`.trimEnd();
+    const command = cutTo(hide(c.command, secrets), counts.get(c) ? COMMAND.changes : COMMAND.other);
+    const text = `$ ${command}\n${hide(long, secrets).trimEnd().slice(-COMMAND.end)}`.trimEnd();
     if (text.length < left) {
       got.set(c, text.split('\n'));
       left -= text.length + 1;
@@ -169,7 +169,6 @@ export interface DoneMaterial {
   ran: Ran;
   beside?: Beside | null;
   away?: Away | null;
-  names?: readonly string[]; // of branches and their folders, for hide()
 }
 
 // The parts as the model gets them. No name of a part can stand in one.
@@ -218,7 +217,7 @@ function notShown(what: string, away: number, room: number): string {
 }
 
 export function partsOf(m: DoneMaterial, secrets: readonly string[]): Parts {
-  const clean = (text: string) => inside(hide(text, secrets, m.names));
+  const clean = (text: string) => inside(hide(text, secrets));
   // The first one is what the work began with; behind it the newest ones.
   let left = ROOM.asked;
   const asked = m.asked.map((a) => clean(a.text));

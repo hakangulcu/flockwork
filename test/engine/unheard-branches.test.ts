@@ -988,10 +988,9 @@ it('gives a branch alone the orders, commands and reports of all agents of the s
     helper(ctx, 'Turn customers.csv into pins.json', `41 pins written. ${WARNS}`, 'python3 pins.py --skip-empty-towns');
     push(ctx, commit('map-pins', 'pins\n'), 'map-pins');
     says(ctx, 'It is all there.');
-  }, 'On a branch map-pins: turn customers.csv into pins.json, all customers. '.repeat(4));
+  }, 'On the branch map-pins turn customers.csv into pins.json, all customers. '.repeat(4));
   await looked(3);
   const text = doneOf('map-pins');
-  expect(part(text, 'WHAT THE USER ASKED FOR')).toContain('map-pins: turn customers.csv into pins.json, all customers.');
   expect(part(text, 'ORDERS')).toMatch(/^\[\d\d:\d\d, to an agent\] Helper\nTurn customers\.csv into pins\.json\n\n\(The app says: 2 orders are not shown, as the orders of these agents name another branch, task or pull request\.\)$/);
   expect(part(text, 'COMMANDS')).toContain('$ python3 pins.py --skip-empty-towns\nprinted by');
   expect(part(text, 'COMMANDS')).toMatch(/\n\(The app says: 1 command is not shown, as .*\)$/);

@@ -102,68 +102,12 @@ function before(text: string, i: number): { quote: string; flag: boolean; tag: b
   return { quote: /["'`]/.test(text[b - 1] ?? '') ? text[b - 1]! : '', flag: text[b] === '-', tag: text[b - 1] === '<' };
 }
 
-// Names of branches that git knows, as map-pins and sort-key: what follows on `map-pins:` is an order. Only where the name has `pin` or `key` in
-// it beside another word, and no word such as password or token: behind those a secret can be made of plain words. And only a sentence shows: a
-// word in it that could be a PIN or a key is hidden before (`sentences`). All else is hidden as behind any other name.
-const isWork = (name: string): boolean => {
-  const terms = [...name.matchAll(TERM)].map((m) => m[0].toLowerCase());
-  return terms.length > 0 && terms.every((t) => t === 'pin' || t === 'key') && !/(?:^|\/)(?:pin|key)s?[-_\d]*$|(?:api|secret|private|access|master|crypt\w*|sign\w*)[-_ ]?key/i.test(name);
-};
-// Where the one ends that stands around this place, as a word of its own. -1: none does.
-function branchEnd(text: string, i: number, branches: readonly string[]): number {
-  for (const b of branches) {
-    const from = Math.max(0, i - b.length);
-    const n = text.slice(from, i + b.length).lastIndexOf(b);
-    const end = from + n + b.length;
-    if (n >= 0 && end > i && !/[\w./-]/.test(text[from + n - 1] ?? '') && !/^(?:[\w-]|[./]\w)/.test(text.slice(end, end + 2))) return end;
-  }
-  return -1;
-}
-const isPlain = (word: string): boolean => {
-  if (word.length > 60) return false;
-  if (/^[^\p{L}\d]{1,3}$/u.test(word) || /^\W{0,3}\[(?:secret|value)\]\W{0,3}$/.test(word)) return true;
-  const bare = word.replace(/^["'“‘`*_([{<-]+|["'”’`*_)\]}>.,;:!?…/-]+$/g, '');
-  return /^(?:\p{L}+(?:['’./_,-]+\p{L}+)*|\d{1,2})$/u.test(bare) && !/\p{Ll}\p{Lu}|\p{Lu}{8}/u.test(bare);
-};
-const FEW = 200; // letters in which the three words of a sentence must stand
-const isSentence = (text: string, from: number, to: number): boolean =>
-  text.slice(from, Math.min(to, from + FEW)).split(/\s+/).filter((w) => /\p{L}/u.test(w) && !/\[(?:secret|value)\]/.test(w) && isPlain(w)).length > 2;
-const FOLLOWS = /[`*]{0,3}(?::[ \t]{0,40}(?=[^\s"'`]|\n)|[ \t]{1,4}(is|was|are)[ \t]{1,4}(?=\p{L}))/uy;
-// shown: where such a sentence begins, and its end.
-function sentences(text: string, branches: readonly string[]): { text: string; shown: Map<number, number> } {
-  const shown = new Map<number, number>();
-  let out = '';
-  let last = 0;
-  for (const m of branches.length ? text.matchAll(TERM) : []) {
-    const end = m.index < last ? -1 : branchEnd(text, m.index, branches);
-    const f = end < 0 ? null : at(FOLLOWS, text, end);
-    if (!f || f[1]) continue;
-    const { from, to } = valueAt(text, end + f[0].length, true);
-    if (!isSentence(text, from, to)) continue;
-    out += text.slice(last, from);
-    const start = out.length;
-    out += text.slice(from, to).replace(/\S+/g, (w) => (isPlain(w) ? w : SECRET));
-    shown.set(start, out.length);
-    last = to;
-  }
-  return { text: out + text.slice(last), shown };
-}
-
-const named = ({ text, shown }: { text: string; shown?: ReadonlyMap<number, number> }, branches: readonly string[] = []): string => {
-  let safe = 0; // so far the words of a sentence go that is shown
-  return replaced(text, TERM, SECRET, (m) => {
+const named = (text: string): string =>
+  replaced(text, TERM, SECRET, (m) => {
     const behind = m.index + m[0].length;
     const rest = at(AFTER, text, behind)![0];
     if (!isTerm(m[0], rest)) return behind;
     const end = behind + rest.length;
-    const name = branches.length ? branchEnd(text, m.index, branches) : -1;
-    const follows = name < 0 ? null : at(FOLLOWS, text, name);
-    if (follows) {
-      const from = name + follows[0].length;
-      safe = Math.max(safe, shown?.get(from) ?? 0);
-      const word = text.slice(from, wordEnd(text, from));
-      if (follows[1] ? isPlain(word) && word.search(TERM) < 0 && isSentence(text, from, lineEnd(text, from)) : from < safe) return from;
-    }
     const { quote, flag, tag } = before(text, m.index);
     const inTag = tag ? at(TAG, text, end) : null;
     if (inTag) {
@@ -185,7 +129,6 @@ const named = ({ text, shown }: { text: string; shown?: ReadonlyMap<number, numb
     const says = text.slice(word.from, Math.min(word.to, word.from + 200)).replace(/[.,;:!?)]+$/, '');
     return /\p{L}/u.test(says) && /[\d!@#$%^&*+=]/.test(says) ? word : end;
   });
-};
 
 // { "name": "password", "value": "…" } in either order, also in YAML and as attributes.
 const QUOTE = String.raw`\\{0,8}["'\x60]?`;
@@ -383,7 +326,7 @@ export async function secretsIn(text: string, known: Set<string>, pause: () => P
         if (/(?:^|[^\p{L}])keys?$/iu.test(behind) && !/(?:api|secret|private|access|master|crypt\w*|sign\w*)[-_ ]?keys?$/i.test(behind) && !/[!@#%^&*+=~]/.test(value)) return;
         add(quoted ? value : value.trim().split(/\s+/)[0]!.replace(/^["'`]+|["'`,;:.)]+$/g, ''), quoted);
       };
-      named({ text: piece });
+      named(piece);
       pairs(piece);
       caught = (value, quoted) => add(value.trim(), quoted);
       tables(piece);
@@ -400,31 +343,20 @@ export async function secretsIn(text: string, known: Set<string>, pause: () => P
 // The longest first: one can stand in another.
 export const listed = (known: ReadonlySet<string>): string[] => [...known].sort((a, b) => b.length - a.length);
 
-// branches: the names of those that git knows in this project, and their folders, where the text is about work on them.
-export function hide(text: string, known: readonly string[] = [], branches: readonly string[] = []): string {
-  const works = branches.filter(isWork);
+export function hide(text: string, known: readonly string[] = []): string {
   let out = text;
   for (const v of known) out = out.replaceAll(v, SECRET);
   out = out.replace(/-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g, SECRET);
   // By name first: the name of a value can begin like a key, as secret_access_key and npm_config_password do.
   out = addresses(commands(headers(blocks(out.replace(HOOKS, SECRET)))));
-  out = named(sentences(tables(pairs(printed(otherShells(assignments(out))))), works), works);
+  out = named(tables(pairs(printed(otherShells(assignments(out))))));
   out = out.replace(FORMS, (s) => (/^(?:secret|npm|hf|gsk|lin_api)_[a-z_]+=?$/.test(s) ? s : SECRET));
   out = out
     .replace(/(?<!\w)(bearer|basic)[ \t]{1,4}[\w.~+/=-]{6,}/gi, `$1 ${SECRET}`)
     .replace(/(?<![\w/+.-])[A-Za-z0-9/+]{40}(?![\w/+.-])/g, (s) => (random(s, 0.37) ? SECRET : s)) // AWS
     .replace(/[A-Za-z0-9_+-]{24,}/g, (s) => (random(s) ? SECRET : s))
     .replace(/(?<!\w)[0-9a-f]{32,39}(?!\w)/gi, SECRET);
-  if (!works.length) return withoutSecrets(out);
-  // That one hides a word behind each `key:` once more, also the first one of a sentence that shows.
-  for (const b of works) {
-    out = out.replaceAll(`${b}:`, (all, i: number) => {
-      const f = at(FOLLOWS, out, i + b.length);
-      const from = i + b.length + (f?.[0].length ?? 0);
-      return f && isPlain(out.slice(from, wordEnd(out, from))) && isSentence(out, from, lineEnd(out, from)) ? `${b}\u0001:` : all;
-    });
-  }
-  return withoutSecrets(out).replaceAll('\u0001:', ':');
+  return withoutSecrets(out);
 }
 
 // Takes these names out of a text, where they stand as whole words. It looks each word up, so thousands of names cost no

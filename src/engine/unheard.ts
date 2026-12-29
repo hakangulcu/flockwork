@@ -355,12 +355,12 @@ export const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'cr
 // hidden in all parts, also for the question about the reports alone. change: null: too much of it; undefined: it could not be read.
 export async function cleaned(
   store: Store,
-  m: Compared & Pick<DoneMaterial, 'asked' | 'orders' | 'names'> & { words: readonly ToldWords[]; whose: readonly Whose[] },
+  m: Compared & Pick<DoneMaterial, 'asked' | 'orders'> & { words: readonly ToldWords[]; whose: readonly Whose[] },
   read: (known: Set<string>) => Promise<Change | null | undefined>,
 ): Promise<{ secrets: string[]; compared: Compared; change: Change | null | undefined; commands: Command[] }> {
   const pause = pauses();
   const known = new Set(ownSecrets());
-  const { title, pull, reports, words, told, asked, orders, names } = m;
+  const { title, pull, reports, words, told, asked, orders } = m;
   for (const text of [title, pull?.title ?? '', pull?.text ?? '', ...[...reports, ...words, ...told, ...asked, ...orders].map((x) => x.text)]) await secretsIn(text, known, pause);
   const commands = await commandsIn(store, m.whose, known);
   const change = await read(known);
@@ -368,13 +368,13 @@ export async function cleaned(
   const hidden = async <T extends { name: string | null; text: string }>(all: readonly T[]): Promise<T[]> => {
     const out: T[] = [];
     for (const x of all) {
-      out.push({ ...x, name: x.name && hide(x.name, secrets, names), text: hide(x.text, secrets, names) });
+      out.push({ ...x, name: x.name && hide(x.name, secrets), text: hide(x.text, secrets) });
       await pause();
     }
     return out;
   };
   const compared: Compared = {
-    title: hide(title, secrets, names),
+    title: hide(title, secrets),
     pull: pull && { title: hide(pull.title, secrets), text: hide(pull.text, secrets) },
     reports: await hidden(reports),
     told: await hidden(toldIn({ reports, told })),

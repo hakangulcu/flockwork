@@ -44,7 +44,6 @@ export interface BranchWork {
   helpers: ReadonlySet<string>; // and those that no order says it of, but that worked for it, or may have
   beside: Beside | null; // the other branches of the same work. Null: the app knows of none
   away: Away | null; // of a branch alone: what is not shown, as it is of agents whose order names something else
-  names: string[]; // of the branches that the app knows, and their folders
   pull: number | null;
 }
 // The calls as the CLI's own file has them. agent: the CLI's id.
@@ -388,7 +387,6 @@ export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named
         }
       : null,
     away: !beside.length && (away.commands || away.orders || away.reports) ? away : null,
-    names: [branch, ...others].flatMap((n) => [n.branch, ...(n.folder ? [n.folder] : [])]),
     pull: numbers.get(mine) ?? null,
   };
 }

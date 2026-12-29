@@ -454,8 +454,8 @@ export class BranchLooks {
   private async look(project: Project, head: Head, base: string, by: Pusher, lead: Lead, w: Waiting, work: BranchWork, may: () => boolean): Promise<boolean> {
     const { deps, shared } = this;
     const { store } = deps;
-    const { asked, orders, reports, told, whose, names } = work;
-    const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words: told, told, asked, orders, whose, names }, (known) =>
+    const { asked, orders, reports, told, whose } = work;
+    const { secrets, compared, change, commands } = await cleaned(store, { title: head.branch, pull: null, reports, words: told, told, asked, orders, whose }, (known) =>
       readChange(project.repoPath, base, head.commit, known, this.stop.signal).catch((err: unknown) => {
         if (!this.stop.signal.aborted) this.log(`reading what the pushed commit ${head.commit.slice(0, 8)} changed failed: ${appError(err)}`);
         return undefined;
@@ -471,7 +471,7 @@ export class BranchLooks {
     const one = compared.reports.length ? materialOf({ title: compared.title, reports: compared.reports, told: compared.told, pull: null }) : null;
     let two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null = null;
     if (change) {
-      const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told }, ROOM.told), change, ran: await ranOf(store, commands, secrets, ROOM.commands, names), beside: work.beside, away: work.away, names };
+      const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told }, ROOM.told), change, ran: await ranOf(store, commands, secrets), beside: work.beside, away: work.away };
       two = { material, parts: partsOf(material, secrets) };
     }
     // Reading took a moment: once more, right before it costs something.
