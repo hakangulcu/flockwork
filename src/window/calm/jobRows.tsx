@@ -103,7 +103,7 @@ function Rows({ of, jobs, shut, keeps, now, lit, over, onOpen }: JobRowsProps & 
         {(!shut || open) && (
           <>
             {rows.map((r) => row(r.job, r.tall))}
-            {behind.length > 0 && <li data-item={`jobs:${of}:done`}><Fold open={all} onTurn={setAll}>{moreFinished(behind)}</Fold></li>}
+            {behind.length > 0 && <li data-item={`jobs:${of}:done`}><Fold open={all} onTurn={(on) => ((tallest.current = 0), setAll(on))}>{moreFinished(behind)}</Fold></li>}
             {all && behind.map((j) => row(j, false))}
           </>
         )}

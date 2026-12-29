@@ -364,6 +364,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     const at = is === 'limit' || is === 'silent' ? held[0]! : null;
     // Not "still at work" of one that is silent: then only the other one speaks.
     const speaks = works === 2 ? newest! : works && held.some((x) => x.is === 'silent') ? two.find((x) => x.is === 'works')! : null;
+    const jobs = two.flatMap((x) => x.jobs ?? []);
     const says = speaks ? speaks.says : at ? held.map((x) => ofWhom(name(x), x.says, ': ')).reduce((a, b) => `${a}${a.endsWith('.') ? '' : ','} ${b}`) : both;
     return [
       {
@@ -371,7 +372,8 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
         ...{ pair: pairThing(first), is, failed, waits, chats: [...p.chats, ...q.chats], ready: null, verdict: null, found: works ? 0 : p.found + q.found, inside: two.flatMap((x) => x.inside), lastAt: Math.max(p.lastAt, q.lastAt) },
         ...{ says, by: speaks ? name(speaks) : '', saysAt: (at ?? speaks ?? newest!).saysAt, way: at?.way },
         ...(at ? { chatId: at.chatId, vendor: at.vendor, account: at.account } : {}),
-        far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed))),
+        far: farOf(model, [...p.chats, ...q.chats].map((id) => model.chat(id)!), model.chat((at ?? p).chats[0])!, undefined, two.flatMap((x) => x.inside.filter((o) => o.failed)), jobs),
+        jobs: jobs.length ? jobs : undefined,
         // Its row opens the two side by side, and is new as long as one of them is.
         out: is === 'rests' && last ? { ...last, key: `${p.key}:pair:${last.at}`, is: outs.some((x) => x.is === 'failed') ? 'failed' : outs.every((x) => x.is === 'came') ? 'came' : 'stopped', isNew: outs.some((x) => x.isNew) && !opened.has(`${p.key}:pair:${last.at}`), text: both, name: p.name, by: '', thing: pairThing(first), marks: outs.flatMap((x) => x.marks), ready: null, both: stands.every((x) => x.is === 'rests') || undefined, asks: stands.some((x) => x.is === 'ended') || undefined } : null,
       },

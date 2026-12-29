@@ -134,24 +134,24 @@ export const PieceLine = memo(function PieceLine({ row, lit, job, does }: { row:
   const { p } = row;
   return (
     <>
-    <WorkRow
-      item={`piece:${p.key}`}
-      is={p.is === 'works' ? 'works' : 'open'}
-      still={p.is !== 'works'}
-      name={p.name}
-      project={p.project.name}
-      onProject={() => does.map(p.project.id)}
-      state={p.is === 'works' && p.saysAt && whenOf(p.saysAt, does.now)} // of the others it would read as how long they stand there
-      at={p.saysAt}
-      text={[p.by, p.says].filter(Boolean).join(': ')}
-      title={p.says}
-      far={<Far p={p} found={row.found} does={does} />}
-      lit={lit}
-      onOpen={() => does.open(opensAt(p))}
-    >
-      <Heard looks={row.looks} does={does} />
-    </WorkRow>
-    <JobRows of={p.key} jobs={p.jobs} shut={p.is !== 'works' && !p.jobs?.some(goesOn)} now={does.now} lit={job} onOpen={does.job} />
+      <WorkRow
+        item={`piece:${p.key}`}
+        is={p.is === 'works' ? 'works' : 'open'}
+        still={p.is !== 'works'}
+        name={p.name}
+        project={p.project.name}
+        onProject={() => does.map(p.project.id)}
+        state={p.is === 'works' && p.saysAt && whenOf(p.saysAt, does.now)} // of the others it would read as how long they stand there
+        at={p.saysAt}
+        text={[p.by, p.says].filter(Boolean).join(': ')}
+        title={p.says}
+        far={<Far p={p} found={row.found} does={does} />}
+        lit={lit}
+        onOpen={() => does.open(opensAt(p))}
+      >
+        <Heard looks={row.looks} does={does} />
+      </WorkRow>
+      <JobRows of={p.key} jobs={p.jobs} shut={p.is !== 'works' && !p.jobs?.some(goesOn)} now={does.now} lit={job} onOpen={does.job} />
     </>
   );
 });
@@ -175,25 +175,25 @@ export const ResultLine = memo(function ResultLine({ row, before, dim, lit, job,
   );
   return (
     <>
-    <WorkRow
-      item={`row:${row.key}`}
-      is={is}
-      name={row.name}
-      project={project.name}
-      onProject={() => does.map(project.id)}
-      state={[word, whenOf(at, does.now)].filter(Boolean).join(' ')}
-      at={at}
-      text={!row.inside && out?.by && words ? `${out.by}: ${words}` : words}
-      title={out?.text}
-      far={far}
-      before={before}
-      dim={dim}
-      lit={lit}
-      onOpen={() => does.result(row)}
-    >
-      <Heard looks={looks} does={does} />
-    </WorkRow>
-    {!row.inside && <JobRows of={p?.key ?? ''} jobs={p?.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
+      <WorkRow
+        item={`row:${row.key}`}
+        is={is}
+        name={row.name}
+        project={project.name}
+        onProject={() => does.map(project.id)}
+        state={[word, whenOf(at, does.now)].filter(Boolean).join(' ')}
+        at={at}
+        text={!row.inside && out?.by && words ? `${out.by}: ${words}` : words}
+        title={out?.text}
+        far={far}
+        before={before}
+        dim={dim}
+        lit={lit}
+        onOpen={() => does.result(row)}
+      >
+        <Heard looks={looks} does={does} />
+      </WorkRow>
+      {!row.inside && <JobRows of={p?.key ?? ''} jobs={p?.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
     </>
   );
 });
@@ -202,12 +202,12 @@ export const EndedLine = memo(function EndedLine({ row, lit, job, does }: { row:
   const { x, p } = row;
   return (
     <>
-    <WorkRow item={row.key} is="ended" name={row.name} project={row.project.name} onProject={() => does.map(row.project.id)} state={ageOf(x.at, does.now)} at={x.at} text={row.who ? `${row.who}: ${x.text}` : x.text} most={3} title={x.text} lit={lit} onOpen={() => does.open({ kind: 'chat', id: x.chatId })}
-      far={<>{p && row.only && hasFar({ p, found: row.found }) && <><Far p={p} found={row.found} does={does} short /> · </>}<SeenEnded x={x} does={does} /></>}
-    >
-      <Heard looks={row.looks} does={does} />
-    </WorkRow>
-    {row.only && <JobRows of={p!.key} jobs={p!.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
+      <WorkRow item={row.key} is="ended" name={row.name} project={row.project.name} onProject={() => does.map(row.project.id)} state={ageOf(x.at, does.now)} at={x.at} text={row.who ? `${row.who}: ${x.text}` : x.text} most={3} title={x.text} lit={lit} onOpen={() => does.open({ kind: 'chat', id: x.chatId })}
+        far={<>{p && row.only && hasFar({ p, found: row.found }) && <><Far p={p} found={row.found} does={does} short /> · </>}<SeenEnded x={x} does={does} /></>}
+      >
+        <Heard looks={row.looks} does={does} />
+      </WorkRow>
+      {row.only && <JobRows of={p!.key} jobs={p!.jobs} shut now={does.now} lit={job} onOpen={does.job} />}
     </>
   );
 });
