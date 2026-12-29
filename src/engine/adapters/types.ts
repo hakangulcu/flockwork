@@ -5,6 +5,7 @@ import type { Process } from './common.js';
 import type {
   Account,
   Chat,
+  ChatPull,
   Effort,
   ExistingChat,
   Id,
@@ -350,6 +351,7 @@ export interface ImportedTranscript {
   model?: string | null; // latest model seen in what was read, when the shorter list scan missed it
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
   contextTokens?: number | null; // Claude: what its last turn read
+  pulls?: ChatPull[]; // Claude: that the file names
   cursor?: FollowCursor | null; // offset and parser state at end of read, for live following
 }
 

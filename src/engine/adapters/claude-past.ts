@@ -24,7 +24,7 @@ const HEAD = 400; // bytes of a line that tell its kind
 const TEXT_MAX = 16_000;
 
 // Kinds that say nothing of the chat are left out. One that the app does not know stays: it wants to see those.
-const USED = new Set(['user', 'assistant', 'system', 'attachment', 'cost-state', 'queue-operation']);
+const USED = new Set(['user', 'assistant', 'system', 'attachment', 'cost-state', 'queue-operation', 'pr-link']);
 const KIND = /^\{"type":"([\w-]+)"/;
 const ATTACHED = /"attachment":\{"type":"(?!queued_command")/;
 const PICTURE = /"(data|base64)":"[A-Za-z0-9+/=]{2000,}"/g; // the app keeps none of an outside chat
@@ -62,6 +62,7 @@ export async function readPast(handle: fs.FileHandle, from: number, to: number):
     lines.push(line);
     starts.push(start);
     kept += line.length;
+    if (line.startsWith('{"type":"pr-link"')) return false; // the CLI repeats it: its time says nothing
     last ||= Date.parse(/"timestamp":"([^"]{1,40})"/.exec(line)?.[1] ?? '') || 0;
     if (!line.includes('"type":"user"') || line.includes('"type":"tool_result"')) return false;
     const [order] = parseClaudeLines([line], BLANK, 'replace').entries;

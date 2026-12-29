@@ -178,6 +178,32 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
   return best.kind === 'said' && goesOn ? { ...best, goesOn: true } : best;
 }
 
+/* ---------- how far it is ---------- */
+
+export interface PlanNow {
+  of: number; // steps
+  done: number;
+  step: { n: number; text: string; since: IsoTime } | null; // the first that runs; null: the chat named none
+  next: string | null; // the first that is still open
+  at: IsoTime; // when the chat last touched its plan. An order after that is not in it
+}
+
+// How far the chat's own plan is, while it or an agent of it works. Null: it rests, all steps are done, or the app knows no plan.
+export function planNow(c: Chat): PlanNow | null {
+  const { steps, at } = c.plan ?? { steps: [], at: '' };
+  const done = steps.filter((s) => s.state === 'done').length;
+  if (done === steps.length || !works(c)) return null;
+  const n = steps.findIndex((s) => s.state === 'now');
+  const now = steps[n];
+  return { of: steps.length, done, step: now ? { n: n + 1, text: now.text, since: now.since ?? at } : null, next: steps.find((s) => s.state === 'open')?.text ?? null, at };
+}
+
+// The same as one line without a time, so not once the user wrote to the chat after it: then nobody knows whether the plan still holds.
+export function planSays(c: Chat): string | null {
+  const plan = planNow(c);
+  return plan?.step && plan.at >= (c.words?.userAt ?? '') ? `Step ${plan.step.n} of ${plan.of}: ${plan.step.text}` : null;
+}
+
 /* ---------- the name ---------- */
 
 // What a chat is called on a page. Some chats have no name but the start of their first order, cut off: these show its whole

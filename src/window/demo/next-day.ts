@@ -60,7 +60,7 @@ export function dayOf(which: Case, now = Date.now()): Day {
     ...many(9, (i) => agent(`g${i}`, `Look at ${part(i)} again`, { kind: i < 5 ? 'general-purpose' : 'researcher' })),
   ];
   return make(
-    [chat('lead', 'Coordinator', { agents }), chat('design', 'Designer', { parentId: 'lead', createdAt: ago(50), step: { text: 'Editing the delivery page', since: ago(1) } }), chat('front', 'Frontend lead', { startedBy: { chatId: 'lead', name: 'Coordinator' }, accountId: 'g', createdAt: ago(49) })],
+    [chat('lead', 'Coordinator', { agents }), chat('design', 'Designer', { parentId: 'lead', createdAt: ago(50), step: { text: 'Editing the delivery page', since: ago(1) } }), chat('front', 'Frontend lead', { parentId: 'lead', accountId: 'g', createdAt: ago(49) })],
     [msg('o', 'user', 'lead', 16, 3), ...many(40, (i) => {
       const [from, to] = [['design', 'front'], ['front', 'design'], ['lead', 'design'], ['front', 'lead']][i % 4] as [string, string];
       return msg(`m${i}`, from, to, 42 - i, i);
