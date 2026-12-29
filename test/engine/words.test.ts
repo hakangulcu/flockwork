@@ -32,7 +32,7 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   let last = 0; // no two lines in one millisecond
   const write = (...lines: object[]) => fs.appendFileSync(file, lines.map((l) => `${JSON.stringify({ timestamp: new Date((last = Math.max(Date.now(), last + 1))).toISOString(), cwd: dir, ...l })}\n`).join(''));
   const said = (uuid: string, content: unknown) => ({ type: 'user', uuid, message: { role: 'user', content } });
-  const wrote = (uuid: string, content: object[], stop_reason = 'end_turn') => ({ type: 'assistant', uuid, message: { model: 'claude-opus-5-5', stop_reason, content } });
+  const wrote = (uuid: string, content: object[], stop_reason: string | null = 'end_turn') => ({ type: 'assistant', uuid, message: { model: 'claude-opus-5-5', stop_reason, content } });
   const long = 'Read the rules for invoices in the folder of the shop and say which of them the export does not follow yet. Change nothing.';
   write(said('1', long), wrote('2', [{ type: 'text', text: 'Eleven of the fourteen rules are followed, three are not. I list them below.' }]), { type: 'system', uuid: '3', subtype: 'turn_duration', durationMs: 5 });
 
@@ -82,9 +82,13 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   // It ends with a question to the user, and other chats write to it: they do not answer it, and their words are not his.
   const peer = (n: number, body: string) => ({ ...said(`p${n}`, `<cross-session-message from="uds:/tmp/a.sock">${body}</cross-session-message>`), isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/a.sock', msg_id: `m-p${n}`, verifiedPeerPid: 1, name: 'Lead', body } });
   const { userAt } = found().words!;
-  write(peer(1, 'Send it when you can.'), wrote('12', [{ type: 'text', text: 'It is ready. May I send it to the shop?' }]));
+  write(peer(1, 'Send it when you can.'), wrote('12', [{ type: 'text', text: 'It is ready. May I send it to the shop?' }], null)); // a line can lack its stop_reason
+  await h.waitFor(() => found().words!.answeredAt! > found().words!.orderAt!, 'the line');
+  write({ type: 'system', uuid: '12a', subtype: 'turn_duration', durationMs: 5 }); // only this says that it was the end
   await h.waitFor(() => endedAsking(found()), 'its question');
-  write(peer(2, 'Look at the names too.'), wrote('13', [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'a' } }], 'tool_use'));
+  expect(found().words!.said!.midWork).toBeUndefined();
+  // One of the middle of a turn can lack it too.
+  write(peer(2, 'Look at the names too.'), wrote('12b', [{ type: 'text', text: 'Which name comes first?' }], null), wrote('13', [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'a' } }], 'tool_use'));
   await h.waitFor(() => found().words!.calls?.length, 'its work on that');
   expect([endedAsking(found())?.text, found().words!.orderBy, found().words!.userAt]).toEqual(['May I send it to the shop?', 'chat', userAt]);
   write(said('14', [{ type: 'tool_result', tool_use_id: 'r', content: 'ok' }]), wrote('15', [{ type: 'text', text: 'The names are right.' }]));

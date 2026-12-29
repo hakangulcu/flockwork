@@ -230,6 +230,7 @@ import { readChange } from './unheard-change.js';
 import { wholeCalls } from './adapters/claude-whole.js';
 import { cliAsks, folderTrust, leftLog, reaches, sawFolder, tooWide, trustNow, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
+import { workGiven } from './given.js';
 import { Words } from './words.js';
 import {
   baseBranchProblem,
@@ -995,6 +996,7 @@ export class Engine {
         const replies = [...r.toldBy].some(([id, state]) => state === 'owed' && this.chats.get(this.store.getMessage(id)?.from ?? '')?.parentId !== chat.id);
         return !replies && this.isForUser(chat, r);
       },
+      given: (chat, by) => workGiven(chat, by, this.chats.values(), this.store),
       save: (chat) => this.saveChat(chat),
       iso: () => this.iso(),
       closing: () => this.closing,
@@ -2855,6 +2857,7 @@ export class Engine {
     this.store.putMessage(message);
     if (!was) this.links.wrote(message);
     else if (was.from !== message.from || was.to !== message.to) this.links.moved(was, message);
+    this.words.wrote(message);
     if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
     if (message.status === 'failed') this.logFailed(message);
     return message;
