@@ -1,5 +1,5 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
-import { countOf, needsHim, type Counts } from '../counts';
+import { countOf, leftOut, needsHim, type Counts } from '../counts';
 import { taskWords } from '../listWords';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat, Id, Project } from '../../shared/protocol';
@@ -31,7 +31,7 @@ export const tabsOf = (model: Model, projects: readonly Project[], verdicts?: Re
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
     const at = countOf(model, p.id);
     if (!NEXT) return { id: p.id, name: p.name, found: p.found, ...earlier(model, chats, at), needs: needsHim(at) };
-    const { sign, short, still, calm } = taskWords(model, chats, at.tasks.length, verdicts);
+    const { sign, short, still, calm } = taskWords(model, chats.filter((c) => !leftOut(model).has(c.id)), at.tasks.length, verdicts);
     return { id: p.id, name: p.name, found: p.found, is: sign, says: short, still, needs: needsHim(at), calm: calm && !at.tasks.length };
   });
 

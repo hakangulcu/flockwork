@@ -6,9 +6,9 @@ import type { Chat, Id, IsoTime, ProjectDay, Task } from '../../shared/protocol'
 import { lineOf, nameOf, onlyReady, taskSays } from '../../shared/says';
 import { goesOn as jobGoesOn, jobsIn } from '../calm/jobs';
 import type { WorkIs } from '../calm/work';
-import { countOf, isSilent, needsHim } from '../counts';
+import { countOf, isSilent, needsHim, ranForAnother } from '../counts';
 import type { Merges } from '../home';
-import { besideOf, heardOf, piecesOf, ranForAnother, signOf, type Piece, type Waiting } from '../home-new/brought';
+import { besideOf, heardOf, piecesOf, signOf, type Piece, type Waiting } from '../home-new/brought';
 import { isWorking, type Model } from '../model';
 import type { Thing } from '../side/thing';
 import { newLooks } from '../told';

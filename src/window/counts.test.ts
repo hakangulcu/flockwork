@@ -4,7 +4,8 @@ import { expect, it } from 'vitest';
 import type { Chat, ChatAgent } from '../shared/protocol';
 import { StatusBar } from './components/chrome';
 import { tabsOf } from './components/TopBar';
-import { NOBODY_WAITS, atWorkWords, countOf } from './counts';
+import { listOf } from './calm/list/pieces';
+import { NOBODY_WAITS, atWorkWords, countOf, seenFailures } from './counts';
 import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
 import { withHomeDay } from './demo/home-days';
@@ -13,6 +14,7 @@ import { homeNow, piecesOf } from './home-new/brought';
 import { newModel, valuesOf } from './map/next/wings/model';
 import { sync, topOf } from './map/next/wings/world';
 import { Model, troubleOf } from './model';
+import { buildPaletteItems } from './palette';
 import { columnsOf, goesOf } from './projects/columns';
 import { SmallWindow, type SmallWindowProps } from './small/SmallWindow';
 import { initialState, reduce } from './state/reducer';
@@ -37,7 +39,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   const model = new Model({ ...app, chats: [plain(over)] }, {});
   const c = countOf(model);
   expect([c.waits.length, c.chats, c.agents]).toEqual(counted);
-  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }); // not connected
+  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, left: [], reads: false }); // not connected
 });
 
 it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he presses Seen', () => {
@@ -129,4 +131,27 @@ it('the head of a map, All projects and the small window say like Home that chat
   expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);
   expect(both(asked('a', 9), asked('b', 5, { state: 'working' }))).toEqual([{ id: 'b', text: '2 chats ended with a question' }, null, false, '2 chats ended with a question']);
   expect(both(plain({}))).toEqual([null, null, true, NOBODY_WAITS]);
+});
+
+it('a chat that a command of another one ran, at rest and never written to by him, is in no number, as Home has no row for it; at work or with a question it is', () => {
+  const at = '2026-12-22T14:00:00Z';
+  const now = Date.parse(at) + 60_000;
+  const agents = [{ id: 'x', name: 'Look', state: 'failed', endedAt: at }] as ChatAgent[];
+  const seen = (over: Partial<Chat>, his: Partial<Chat> = {}) => {
+    const ran = plain({ id: 'ran', found: 'terminal', parentId: 'gone', failedCommand: 'npm test', agents, words: { seq: 1, orderAt: at, orderBy: 'user', answeredAt: at }, ...over });
+    const one = { ...app, tasks: [], chats: [plain({ id: 'his', parentId: null, words: undefined, ...his }), ran] };
+    const model = new Model(one, {}, new Set(), now);
+    const project = model.project(ran.projectId)!;
+    const map = newModel(valuesOf(() => '1'), () => 0, now);
+    sync(map, { app: one, transcripts: {}, project: project.id, saw: seenFailures(model) }, now);
+    const counts = countOf(model, project.id);
+    const found = buildPaletteItems({ model, projects: model.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 }).find((x) => x.id === `proj:${project.id}`)!;
+    const { title, failed } = topOf(map, counts);
+    return [piecesOf(model).some((p) => p.chats.includes('ran')), tabsOf(model, [project])[0]!.is, found.dot, found.sub, listOf(model).groups.find((g) => g.id === project.id)!.title(), title, failed];
+  };
+  expect(seen({})).toEqual([false, 'done', 'done', '1 chat', `1 chat in ${app.projects[0]!.name}`, 'Nobody is at work', 0]);
+  expect(seen({}, { state: 'working' }).slice(3, 6)).toEqual(['1 chat · 1 working', `1 chat in ${app.projects[0]!.name}, 1 at work`, '1 chat at work']);
+  expect(seen({ state: 'working', agents: [] })).toEqual([true, 'working', 'working', '2 chats · 1 working', `2 chats in ${app.projects[0]!.name}, 1 at work`, '1 of 2 chats at work', 0]);
+  expect(seen({ state: 'asked_you', agents: [] }).slice(0, 3)).toEqual([true, 'waiting', 'waiting']);
+  expect(seen({ words: { seq: 1, orderAt: at, orderBy: 'user', answeredAt: at, hisAt: at } }).slice(0, 3)).toEqual([true, 'problem', 'problem']);
 });

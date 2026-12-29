@@ -5,7 +5,7 @@ import { fold } from '../shared/text';
 import type { Verdict } from '../shared/verdict';
 import { called, pairOf } from './both/words';
 import type { Section } from './components/Settings';
-import { countOf, isSilent, needsHim, waitsForHim } from './counts';
+import { countOf, isSilent, leftOut, needsHim, waitsForHim } from './counts';
 import { listWords, taskWords } from './listWords';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
@@ -123,6 +123,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   const { model, projects, verdicts, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
   const items: PaletteItem[] = [];
   const live = model.chats.filter((c) => model.live(c));
+  const counted = live.filter((c) => !leftOut(model).has(c.id));
 
   // Chats across all projects (opening a chat never approves a pending permission).
   for (const c of live) {
@@ -190,13 +191,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     kind: 'project',
     label: 'All projects',
     shortcut: '⌘2',
-    sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(live.length)}`,
+    sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(counted.length)}`,
     keywords: 'all projects overview',
     inView: view === 'all',
     action: { type: 'project', view: 'all' },
   });
   projects.forEach((p, i) => {
-    const cs = live.filter((c) => c.projectId === p.id);
+    const cs = counted.filter((c) => c.projectId === p.id);
     const at = countOf(model, p.id);
     const q = needsHim(at);
     const w = NEXT ? at.chats : model.offline ? 0 : cs.filter(isWorking).length;

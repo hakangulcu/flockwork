@@ -4,7 +4,7 @@ import type { Chat, Id } from '../shared/protocol';
 import { SILENT, limitUntil, silentFor, usedUp } from '../shared/says';
 import type { Verdict } from '../shared/verdict';
 import { usedUpUntil } from './accountWords';
-import { isCalm, isShort, isSilent, waitsForHim } from './counts';
+import { isCalm, isShort, isSilent, leftOut, waitsForHim } from './counts';
 import { cap, lasted } from './map/next/wings/world';
 import { clock, CUT_OFF, isWorking, SIGNS, type Model, type Shape, type Sign } from './model';
 import { chatsText, signTogether } from './taskFold';
@@ -76,7 +76,7 @@ export function taskWords(model: Model, chats: readonly Chat[], offers = 0, verd
 }
 
 export function chatsAtWork(model: Model, chats: readonly Chat[], where: string): string {
-  const own = chats.filter((c) => !isShort(c));
+  const own = chats.filter((c) => !isShort(c) && !leftOut(model).has(c.id));
   const n = own.filter((c) => model.atWork(c) && !isSilent(c)).length;
   return `${chatsText(own.length)} ${where}${n ? `, ${n} at work` : ''}`;
 }

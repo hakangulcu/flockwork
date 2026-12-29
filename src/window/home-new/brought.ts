@@ -1,6 +1,6 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and the first line of the page. places.ts says where each stands. Pure.
-import { countOf, endedWords, farWords, isSilent, NOBODY_WAITS, questionWords, suggestedWait } from '../counts';
+import { countOf, endedWords, farWords, isSilent, leftOut, NOBODY_WAITS, questionWords, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
@@ -132,8 +132,9 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 // The chats of each piece, by its key: "t:…" of a task, else the id of the chat that leads. works() says who leads whom, as on the
 // map, in the list and in All projects; and a task with its chats is a piece of its own, wherever its lead stands. A chat that another
 // one only started for another job (Chat.startedBy) leads its own.
-function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
+function groups(model: Model): Map<string, Chat[]> {
   const out = new Map<string, Chat[]>();
+  const left = leftOut(model);
   for (const { id } of model.projects)
     for (const w of works(model.app, id)) {
       const at = new Map<Id, string>();
@@ -143,8 +144,7 @@ function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
         const task = model.task(c.taskId);
         const key = task ? `t:${task.id}` : ((m.by && at.get(m.by)) ?? c.id);
         at.set(c.id, key);
-        // What a command ran for nobody that the app knows is no chat of his: it is here only while it works.
-        if (key === c.id && ranForAnother(c) && !isWorking(c) && !waiting.has(c.id)) continue;
+        if (left.has(c.id)) continue;
         out.set(key, [...(out.get(key) ?? []), c]);
       }
     }
@@ -152,8 +152,6 @@ function groups(model: Model, waiting: ReadonlySet<Id>): Map<string, Chat[]> {
 }
 
 const atWork = (c: Chat): boolean => !isSilent(c) && (isWorking(c) || (c.state === 'starting' && !c.asksTrust));
-// A command of another chat started it, in a terminal too, and he never wrote to it since: its first order was no word of his.
-export const ranForAnother = (c: Chat): boolean => c.found === 'command' || (!!c.found && !!c.parentId && !c.words?.hisAt);
 export const isHis = (c: Chat | undefined): boolean => c?.words?.orderBy === 'user'; // he gave its last order himself
 const atLimit = (c: Chat): boolean => c.state === 'account_limit';
 const standsAt = (chats: readonly Chat[]): Exclude<Piece['is'], 'waits'> =>
@@ -266,7 +264,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const ready = new Map(readyTasks(model, merges).map((r) => [r.taskId, r]));
   const verdicts = verdictsOf(model, merges);
   const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (iso: string) => resetTime(iso, model.now).replace(/^at /, '') };
-  const all = groups(model, new Set(cardOf.keys()));
+  const all = groups(model);
   const keyOf = new Map([...all].flatMap(([key, chats]) => chats.map((c) => [c.id, key])));
   // After who asks him, before who failed or went silent.
   const asking = cards.filter((c) => c.kind === 'permission' || c.kind === 'question').length;

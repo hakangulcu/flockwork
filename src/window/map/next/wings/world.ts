@@ -824,7 +824,7 @@ export function overWords(m: Model, c: Chat, what = ''): string[] {
   return [done && `${what ? plural(done, what) : done} finished`, stopped && `${stopped} stopped`, c.now.agentsMore && `${c.now.agentsMore} more ended`].filter((x): x is string => !!x);
 }
 // at: who waits for him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
-export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
+export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: readonly { id: Id }[]; chats: number; agents: number; left?: readonly Id[]; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works && !isShort(c.now)).length;
   const agents = at?.agents ?? countOf(m, m.agents).work + (m.offline ? 0 : m.jobs.reduce((n, t) => n + (t.now?.atWork ?? 0), 0));
   const asks = askers(m);
@@ -832,7 +832,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: read
   const silent = [...silentOnes(m).map((a) => a.last!), ...m.jobs.flatMap((t) => silentIn(m, t))].sort((a, b) => a - b);
   const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));
   const crashed = m.chats.reduce((n, c) => n + badOnes(m, c), 0);
-  const own = m.chats.filter((c) => !isShort(c.now)); // short questions are no chats, on no page
+  const own = m.chats.filter((c) => !isShort(c.now) && !at?.left?.includes(c.id)); // short questions are no chats, on no page
   const asking = m.chats.reduce((n, c) => n + (c.asked ? c.asked.filter((q) => q.is === 'works').length : Number(c.works && isShort(c.now))), 0);
   const held = m.offline ? [] : m.chats.filter((c) => c.now.state === 'account_limit');
   const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
