@@ -678,7 +678,7 @@ describe('what the app noticed', () => {
     const failed = { of: 'c1 a', count: 2, at: ago(9) };
     const asks = { of: 'R1', by: ['mira-k'], at: ago(8) };
     const lines = (pullNews: object | undefined, opened: string[] = []) =>
-      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, passed: 2, unread: false }, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
+      noticed(reduce(s, { type: 'snapshot', state: { ...s.app!, progress: [], sameWork: [], chats: [], tasks: [{ ...t!, name: 'Short answers', pull: { repo: 'demo/app', number: 212 }, ...(pullNews ? { pullNews: { at: ago(1), failed: null, asks: null, now: true, checks: { count: 2, running: 0, asks: 0, passed: 2, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false, ...pullNews } } : {}) }, ...rest] } }), opened);
     const [line, ...more] = lines({ failed, asks });
     expect(more).toEqual([]);
     expect([line!.text, line!.small.split(' · ')[0], line!.thing, line!.since]).toEqual(['2 checks failed: Short answers', 'Pull request #212', { kind: 'task', id: t!.id }, failed.at]);

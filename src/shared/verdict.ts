@@ -30,8 +30,10 @@ export function speaksFor(checks: readonly Run[], kind: CheckKind): { run: Run; 
 }
 
 export function checksNow({ checks, partial }: Pick<TrailSummary, 'checks' | 'partial'>): TaskChecks {
+  const noResult = checks.filter((c) => c.failedBefore && c.end === 'unknown' && !c.covered).length;
   return {
     failed: failedOf(checks).length,
+    ...(noResult ? { noResult } : {}),
     kinds: KINDS.flatMap((kind): TaskCheck[] => {
       const speaks = speaksFor(checks, kind);
       if (!speaks) return [];
@@ -87,22 +89,35 @@ export interface Facts {
 const many = (n: number, one: string, more = `${one}s`): string => `${n} ${n === 1 ? one : more}`;
 const LONG = 24;
 
+// The pull request that is open for its code. It can have gone on after an earlier one was merged.
+const pullOf = ({ task: { pull }, merge }: Facts) => (pull && (!pull.merged || (merge !== 'error' && pull.merged === merge?.at?.head)) ? pull : null);
+const openPull = (f: Facts): boolean => f.merge !== 'error' && f.merge?.step === 'pushed' && !!pullOf(f);
+// Every check of the last commit passed on GitHub, and nothing here is newer.
+function passedThere(f: Facts): boolean {
+  const news = f.task.pullNews;
+  return openPull(f) && !!news?.now && !news.failed && news.checks.passed > 0 && !news.checks.running && !news.checks.asks && !news.checks.unclear && !news.checks.unread;
+}
+
 // What stands behind "Ready", the heaviest first. Empty: nothing is open.
 function addsOf(f: Facts): string[] {
-  const { checks } = f.task;
+  const { checks, pullNews: hub } = f.task;
+  const there = hub?.comments ? `${hub.moreComments ? 'at least ' : ''}${many(hub.comments, 'open comment')} on GitHub` : hub?.moreComments ? 'not all comments on GitHub were read' : null;
   const tests = checks?.kinds.find((c) => c.kind === 'test');
+  const how = { running: 'tests still run', unknown: 'the result of the tests is not known', some: 'only some tests ran', passed: tests?.files ? `${many(tests.files, 'file')} changed after the tests` : tests?.mayChange ? 'files may have changed after the tests' : null, failed: null, none: 'no test run was seen' }[tests?.is ?? 'none'];
+  // What GitHub checked at this very commit needs no proof of this Mac.
   const proof = !checks
     ? ['its checks are not read yet']
-    : [
-        { running: 'tests still run', unknown: 'the result of the tests is not known', some: 'only some tests ran', passed: tests?.files ? `${many(tests.files, 'file')} changed after the tests` : tests?.mayChange ? 'files may have changed after the tests' : null, failed: null, none: 'no test run was seen' }[tests?.is ?? 'none'],
-        checks.partial ? 'not all of the work was read' : null,
-      ];
+    : passedThere(f)
+      ? [checks.failed ? `${many(checks.failed, 'check')} failed on this Mac` : null]
+      : [checks.noResult ? `${many(checks.noResult, 'check has', 'checks have')} no result` : null, checks.noResult && tests?.is === 'unknown' ? null : how, checks.partial ? 'not all of the work was read' : null];
   return [
+    checks?.failed && passedThere(f) ? `${many(checks.failed, 'check')} failed on this Mac` : null,
     f.agentsFailed ? `${many(f.agentsFailed, 'agent')} failed` : null,
     f.stopped && `${f.stopped.name} was stopped`,
     f.unheard ? `${many(f.unheard, 'thing')} you may not have heard` : null,
     ...proof,
     f.unchecked,
+    openPull(f) ? there : null,
   ].filter((x) => x !== null);
 }
 
@@ -118,8 +133,7 @@ export function verdictOf(f: Facts): Verdict {
 
   if (t.status === 'done') return t.worktreePath ? says('finished', 'Finished, its worktree is still there', 'ring', press('finish again', 'Finish again')) : says('finished', at('Finished', t.log.at(-1)?.at), 'tick');
   const git = merge === 'error' ? null : merge;
-  const pull = t.pull && (!t.pull.merged || t.pull.merged === git?.at?.head) ? t.pull : null; // it can have gone on after that merge
-  if (t.merged || git?.step === 'landed' || pull?.merged) return says('merged', at('Merged', t.merged?.at), 'tick', press('finish', 'Finish task', true));
+  const pull = pullOf(f);
   const { names, since } = f.asks;
   if (names.length) return says('asks', `${names.length > 1 ? `${names.length} chats ask` : `${names[0]} asks`} you${since === null ? '' : `, ${f.span(f.now - since)}`}`, 'triangle', press('answer', 'Answer it', true), 'waits');
   if (f.failed) return says('failed', at(`${f.failed.name} failed`, f.failed.at), 'cross', f.failed.outside ? press('open', 'Open the chat', true) : press('restart', 'Restart', true), 'failed');
@@ -127,6 +141,7 @@ export function verdictOf(f: Facts): Verdict {
   if (f.untrusted !== null) return says('untrusted', `Not ready: you do not trust ${f.untrusted} yet`, 'ring');
   if (git?.running) return says('runs', git.running === 'merge' ? `Merging into ${t.baseBranch}…` : 'Pushing…', 'dot', press('cancel', 'Cancel'));
   if (f.works || git?.step === 'waits' || (git?.step === 'blocked' && git.blocker?.is === 'busy' && !f.held)) return says('works', 'At work', 'dot');
+  if (t.merged || git?.step === 'landed' || pull?.merged) return says('merged', at('Merged', t.merged?.at), 'tick', press('finish', 'Finish task', true));
   if (f.held) return says(f.held.is, f.held.says, 'ring', f.held.is === 'silent' ? press('open', 'Open the chat') : f.held.move ? press('move', `Move to ${f.held.move}`) : null);
 
   const { way = 'merge', step } = git ?? {};
@@ -145,7 +160,7 @@ export function verdictOf(f: Facts): Verdict {
   if (!t.branch || step === 'empty') return f.stopped ? says('empty', at('Stopped', f.stopped.at), null) : says('empty', `Nothing to ${way} yet`, null);
   if (!step) return says('reading', f.restedAt ? at('Finished', f.restedAt) : 'Reading its branch…', 'ring'); // git has not answered: nobody knows more
   const failed = t.checks?.failed ?? 0;
-  if (failed) return says('checks', `Not ready: ${many(failed, 'check')} failed`, 'cross', to ? press('send back', 'Send back…', true) : null, 'failed');
+  if (failed && !passedThere(f)) return says('checks', `Not ready: ${many(failed, 'check')} failed`, 'cross', to ? press('send back', 'Send back…', true) : null, 'failed');
 
   const add = adds.length ? `, ${adds[0]}` : '';
   const open = !!add;
@@ -161,14 +176,16 @@ export function verdictOf(f: Facts): Verdict {
     const unknown = (why: string) => says('hubUnknown', `Pull request ${number} open, ${why}`, 'ring', look);
     if (!news) return unknown('GitHub has not answered');
     if (!news.now) return says('hubUnknown', 'Waits for GitHub: no answer yet for the last push', 'ring', look);
-    const { count, running, passed, unread } = news.checks;
+    const { count, running, asks, passed, unclear, unread } = news.checks;
     if (news.failed) return says('hubFailed', `Not ready: ${many(news.failed.count, 'check')} failed on GitHub`, 'cross', give, 'failed');
-    if (news.asks) return says('hubChanges', `Not ready: ${news.asks.by.length > 1 ? `${news.asks.by.length} people` : literal(news.asks.by[0] ?? 'somebody')} asked for changes`, 'ring', give);
-    if (running) return says('hubWaits', `Waits for GitHub: ${count - running} of ${count} checks are done`, 'ring', look);
+    if (news.asks) return says('hubChanges', `Not ready: ${news.asks.by.length > 1 ? `${news.asks.by.length} people` : literal(news.asks.by[0] ?? 'somebody')} asked for changes`, 'ring', news.comments ? give : look); // without a comment there is nothing to give
+    if (running) return says('hubWaits', `Waits for GitHub: ${count - running - asks} of ${count} checks are done`, 'ring', look);
+    if (asks) return says('hubWaits', `Waits for GitHub: ${many(asks, 'check needs', 'checks need')} somebody there`, 'ring', look);
     if (news.needsReview) return says('hubReview', 'Waits for a review on GitHub', 'ring', look);
-    if (unread) return unknown('not all checks were read');
+    if (unread) return unknown('GitHub did not show all of it');
+    if (unclear) return unknown(`${many(unclear, 'check has', 'checks have')} no result`);
     if (count && !passed) return unknown('no check ran on GitHub');
-    if (news.draft) return unknown('still a draft');
+    if (news.draft) return says('hubUnknown', `Pull request ${number} is a draft`, 'ring', look);
     return says('hubReady', `Ready to merge on GitHub${add}`, open ? 'ring' : 'tick', { ...look, filled: !open });
   }
 }

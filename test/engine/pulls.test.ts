@@ -294,7 +294,7 @@ it('says what GitHub says of the pull request, and gives the implementer what th
   const { said, ...rest } = await w.pull();
   expect(rest).toEqual({ pull: { repo: REPO, number: 4 }, sure: true, plan: null, why: null, late: null });
   expect(said).toMatchObject({ is: 'last', commit: w.head, checks: { count: 1, failed: [{ name: 'Lint', how: 'failed' }] }, reviews: [{ by: 'mira-k', is: 'changes', before: false }], comments: [{ file: 'a.txt', line: 1, said: [{ by: 'mira-k', text: COMMENT }] }] });
-  expect(w.task().pullNews).toMatchObject({ failed: { count: 1 }, asks: { by: ['mira-k'] }, now: true, checks: { count: 1, running: 0, passed: 0 } });
+  expect(w.task().pullNews).toMatchObject({ failed: { count: 1 }, asks: { by: ['mira-k'] }, now: true, checks: { count: 1, running: 0, asks: 0, passed: 0, unclear: 0, unread: false }, comments: 1 });
   await h.cmd({ type: 'open_in', of: { taskId: w.t.id }, what: 'github', part: said!.comments[0]!.key });
   expect(w.opened).toEqual([[`https://github.com/${REPO}/pull/4#discussion_r1`]]);
 

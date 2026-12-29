@@ -8436,14 +8436,16 @@ export class Engine {
   }
 
   // now: the task has no newer commit than the one that GitHub speaks of.
-  private newsOf({ at, checks, failedAt, commit, reviews, needsReview, hidden, draft }: Answer, now: boolean): PullNews {
+  private newsOf({ at, checks, failedAt, commit, reviews, needsReview, comments, more, hidden, draft }: Answer, now: boolean): PullNews {
     const asks = now ? reviews.filter((r) => r.is === 'changes' && !r.before) : [];
     return {
       at,
       failed: now && checks.failed.length ? { of: `${commit} ${checks.key}`, count: checks.failed.length, at: failedAt || at } : null,
       asks: asks.length ? { of: asks.map((r) => r.id).join(' '), by: asks.map((r) => r.by), at: asks.map((r) => r.at).sort().at(-1) || at } : null,
       now,
-      checks: { count: checks.count, running: checks.running + checks.asks, passed: checks.passed, unread: checks.unread + checks.unclear > 0 || hidden.includes('reviews') },
+      checks: { count: checks.count, running: checks.running, asks: checks.asks, passed: checks.passed, unclear: checks.cancelled + checks.unclear, unread: checks.unread > 0 || hidden.length > 0 },
+      comments: comments.length,
+      ...(more ? { moreComments: true as const } : {}),
       needsReview,
       draft,
     };

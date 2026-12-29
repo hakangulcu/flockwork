@@ -17,7 +17,7 @@ export function passedPull(at: string): PullSaid {
   return { at, draft: false, commit: 'demo', is: 'last', checks: { ...checks, passed: 9, skipped: 3 }, reviews: [{ by: 'mira-k', is: 'approved', before: false }], needsReview: false, comments: [], more: false, hidden: [] };
 }
 
-const NEWS = { failed: null, asks: null, now: true, checks: { count: 12, running: 0, passed: 9, unread: false }, needsReview: false, draft: false };
+const NEWS = { failed: null, asks: null, now: true, checks: { count: 12, running: 0, asks: 0, passed: 9, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false };
 export const passedNews = (at: string): PullNews => ({ ...NEWS, at });
 
 export function answersPull(at: string): { said: PullSaid; news: PullNews } {
@@ -34,6 +34,6 @@ export function answersPull(at: string): { said: PullSaid; news: PullNews } {
         { key: 'c4:1', page: `${PAGE}#discussion_r4`, file: null, line: null, outdated: false, more: 0, said: [{ by: 'jonas-w', text: LONG }] },
       ],
     },
-    news: { ...NEWS, at, failed: { of: 'demo two', count: 2, at }, asks: { of: 'demo mira-k', by: ['mira-k'], at }},
+    news: { ...NEWS, at, failed: { of: 'demo two', count: 2, at }, asks: { of: 'demo mira-k', by: ['mira-k'], at }, comments: 4 },
   };
 }

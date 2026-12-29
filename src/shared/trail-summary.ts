@@ -2,7 +2,7 @@
 // them, also where the tree has no room for their steps. One decides on a merge with it, so "passed" and "settled" are said
 // only where that is certain. Everything else says what the app does not know.
 import type { FileDiff, Id, IsoTime, TaskTime, TrailKind, TrailState, TrailStep, TrailSummary, TranscriptEvent } from './protocol.js';
-import { HOOKED, endsOf, failLine, readCommand, wentOn, type End, type Reading, type Step } from './checks.js';
+import { HOOKED, endsOf, failLine, readCommand, toldOnly, wentOn, type End, type Reading, type Step } from './checks.js';
 import { changedIn, isShell, ranIn } from './request.js';
 import type { TrailSource } from './trail.js';
 
@@ -287,17 +287,17 @@ export class Facts {
 
     // The last run of each check in each folder, and when each command last passed in one.
     this.ran.sort((a, b) => a.ms - b.ms || a.seq - b.seq);
-    const last = new Map<string, Check & { ms: number; run: Ran; nth: number }>();
+    const last = new Map<string, Check & { ms: number; run: Ran; nth: number; told: boolean }>();
     const passed = new Map<string, number>();
-    const checked = new Map<string, Map<string, number>>(); // the same of each kind of check there and what it was run for, by its runner
+    const checked = new Map<string, number>(); // the same of each runner or script there, and what it was run for
     const ended = new Map<string, number>(); // the same text, without an error, whatever that means
     const keyOf = (r: Ran, s: Step) => `${this.placeOf(r, s)}\n${s.words.join(' ')}`;
-    const kindOf = (r: Ran, s: Step, name: string) => `${this.placeOf(r, s)}\n${s.kind}\n${name}`;
-    // Did this check pass later, or that of everything there? One file settles no failure of all, nor another config or script one of
-    // these. Two runners are two checks, but what a script runs nobody knows. In a folder that is not known only the same command counts.
+    const kindOf = (r: Ran, s: Step, name: string) => `${this.placeOf(r, s)}\n${s.kind} ${s.tool}\n${name}`;
+    // Did this check pass later, or that of everything there? One file settles no failure of all, nor another config, runner or script one
+    // of these: "npm run typecheck" may check more than "npx tsc". In a folder that is not known only the same command counts.
     const passedLater = (r: Ran, s: Step, ms: number): 'it' | 'all' | null => {
       if (this.folderOf(r, s) === null) return null;
-      const did = (name: string) => [...(checked.get(kindOf(r, s, name)) ?? [])].some(([tool, at]) => at > ms && (!tool || !s.tool || tool === s.tool));
+      const did = (name: string) => (checked.get(kindOf(r, s, name)) ?? 0) > ms;
       return !s.kind ? null : (!s.name || s.whole) && did('') ? 'all' : did(s.name) ? 'it' : null;
     };
     for (const [n, r] of this.ran.entries()) {
@@ -307,15 +307,17 @@ export class Facts {
         const key = keyOf(r, s);
         if (r.ends[i] === 'passed') {
           passed.set(key, r.ms);
-          const kind = kindOf(r, s, s.name);
-          if (s.kind) checked.set(kind, (checked.get(kind) ?? new Map<string, number>()).set(s.tool, r.ms));
+          if (s.kind) checked.set(kindOf(r, s, s.name), r.ms);
         }
         const folder = this.folderOf(r, s);
         if (!s.kind || !this.here(r, folder)) continue;
         const now = !r.end && r.live ? 'running' : r.ends[i]!;
         const was = last.get(key);
-        if (now === 'unknown' && was?.end === 'failed' && !passedLater(was.run, was.run.reading.steps[was.nth]!, was.ms)) continue; // only a pass settles a failure
-        last.set(key, { kind: s.kind, name: s.name, ...this.named(folder), text: r.said, chatId: r.chatId, by: r.by, at: r.at, ms: r.ms, end: now, after: { files: 0, commands: 0 }, step: r.step, run: r, nth: i });
+        const told = r.end && !r.end.behind ? toldOnly(r.reading, i, r.ends[i]!, r.end.ok, r.end.text) : null;
+        const open = was && (was.end === 'failed' || was.failedBefore) && !passedLater(was.run, was.run.reading.steps[was.nth]!, was.ms) ? was : null;
+        // Only a pass settles a failure. But one that only the text told of is not known any more, once the same command shows none.
+        if (now === 'unknown' && open?.end === 'failed' && !(open.told && told === 'none')) continue;
+        last.set(key, { ...(open && now === 'unknown' ? { failedBefore: true as const } : {}), told: told === 'fails' && (open?.end !== 'failed' || open.told), kind: s.kind, name: s.name, ...this.named(folder), text: r.said, chatId: r.chatId, by: r.by, at: r.at, ms: r.ms, end: now, after: { files: 0, commands: 0 }, step: r.step, run: r, nth: i });
       }
     }
     yield;
@@ -343,7 +345,7 @@ export class Facts {
     const problems = yield* this.problems(steps, shown, { passed, passedLater, ended, keyOf });
     const count = (is: (p: Problem) => boolean) => problems.filter(is).length;
     return {
-      checks: checks.slice(0, LISTED).map(({ ms: _, run: _r, nth: _n, ...c }) => ({ ...c, step: shown(c.step) })),
+      checks: checks.slice(0, LISTED).map(({ ms: _, run: _r, nth: _n, told: _t, ...c }) => ({ ...c, step: shown(c.step) })),
       files: changed.slice(0, LISTED).map(({ ms: _, ...f }) => ({ ...f, step: shown(f.step) })),
       changed: { files: own.length, added: own.reduce((n, f) => n + f.added, 0), removed: own.reduce((n, f) => n + f.removed, 0) },
       problems: [...listed(problems, (p) => !p.settled && !p.maybe), ...listed(problems, (p) => !!p.maybe), ...listed(problems, (p) => !!p.settled)],
