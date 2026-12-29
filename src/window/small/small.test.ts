@@ -103,6 +103,16 @@ describe('who stands where', () => {
     expect(Object.values(shows(fresh).rows).flat().some((r) => r.name === 'Fresh')).toBe(false);
   });
 
+  it('an old question to him does not hide that the chat failed after it', () => {
+    const { s } = day('usual');
+    const name = 'Undo for deleted orders';
+    const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+    const words = { seq: 9, orderAt: at(30), answeredAt: at(5), said: { text: 'I look at it.', at: at(5) }, ends: { id: 'ends:1', text: 'May I clean the old logs?', at: at(20), over: true as const } };
+    const row = (x: Partial<Chat['words']>) => shows(change(s, name, { state: 'idle', unread: false, words: { ...words, ...x } as Chat['words'] })).rows.done.find((r) => r.name === name)!;
+    expect(row({ failed: { text: 'It broke.', at: at(5) } })).toMatchObject({ is: 'failed', word: 'Failed', title: expect.stringMatching(/Failed .*\n.*May I clean the old logs\?/) });
+    expect(row({ answeredAt: at(20) })).toMatchObject({ is: 'came', word: 'Left a question' });
+  });
+
   it('a row for the news of several chats of a task: a press marks only the one that opens, Seen marks all', () => {
     const { s } = day('usual');
     const name = 'Weight limits per country';

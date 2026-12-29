@@ -268,7 +268,30 @@ export function orderOf(order: string): Found | null {
 
 // The same as a question in words. In what it quotes they ask nothing.
 const WAITS_FOR_WORD =
-  /(?<!\b(?:not|no longer|never|was|were|without) |n't )\bwaiting for your (?:yes|word|answer)\b|\bi(?:'ll| will)? wait for your (?:yes|word|answer)\b|(?:onayını|cevabını|yanıtını)(?:zı)? bekliyorum(?![\p{L}])|söylersen(?:iz)? başlarım(?![\p{L}])/u;
+  /(?<!\b(?:not|no longer|never|was|were|without) |n't )\bwaiting for your (?:yes|word|answer|decision|choice|approval|go-ahead)\b|\bi(?:'ll| will)? wait for your (?:yes|word|answer|decision|choice|approval|go-ahead)\b|söylersen(?:iz)? başlarım(?![\p{L}])/u;
+// The chat itself waits for him, or for what he does: "I am waiting for you", "kontrol etmeni bekliyorum". Of the Turkish words for
+// what he does some are also somebody: "uzmanı".
+const WAITS_FOR_HIM =
+  /(?:(?<!\b(?:while|when|if|until|as|where) )\bi(?: am|'m)(?: still| now)? |^(?:still |now )?)waiting for (?:you|your (?:next )?(?:instructions?|orders?))(?![\p{L}'])|(?<!\b(?:while|when|if|until|as|where) )\bi(?:'ll| will)? wait for (?:you|your (?:next )?(?:instructions?|orders?))(?![\p{L}'])|(?<!\p{L})(?:seni|sizi|(?!(?:uzman|zaman|eleman|yönetmen|öğretmen|danışman|çevirmen|liman|roman)[ıi] )\p{L}{2,}m[ae]n[ıi](?:z[ıi])?) bekliyorum(?!\p{L})/u;
+// "Kararını" is "your decision" and "his decision": in front of the second stands whose it is ("tasarımcının son kararını").
+const BEKLIYORUM = /(?:([\p{L}']+) )?(?:(?:son|ilk|nihai|kesin) )?(?:(?:onay|karar)(?:lar)?ını|cevabını|yanıtını|seçim(?:ler)?ini)(z[ıi])? bekliyorum(?![\p{L}])/u;
+const OF_ANOTHER = /^(?!(?:senin|sizin|için|yarın|bugün|dün|bütün|yayın|ürün)$)(?:ci|.*[ıiuü]n)$/u;
+function waitsForWord(sentence: string): boolean {
+  if (WAITS_FOR_WORD.test(sentence) || WAITS_FOR_HIM.test(sentence)) return true;
+  const m = BEKLIYORUM.exec(sentence);
+  return !!m && (!!m[2] || !OF_ANOTHER.test(m[1] ?? ''));
+}
+// Words before a colon that say which questions somebody looks into, or what a text asks: what comes behind it is not asked of the
+// user. Not his own or the chat's ("I", "you"), and in doubt it is a question: also when what comes speaks to him.
+const SOME = String.raw`(?: (?:the|these|those|some|both|several|one|two|three|four|five|six|\d+|open|other|following|main|remaining|last))* questions?\b`;
+// "checks" and "answers" are also things, so only behind who does it.
+const OTHERS = new RegExp(
+  String.raw`(?:(?<!\bthe )\basks(?:${SOME})?|(?:\blooks (?:at|into)|\bexamines|\binvestigates|\b(?:is|are) about|\b(?:it|he|she|who|that|this|agent|chat|review|reviewer|brief|report|text|page|document) (?:checks|answers))${SOME})(?:(?<=questions?)[^,;]*)?$|(?:bak|araştır|incel|sor|yanıtl|cevapl|kontrol ed)[ıiuü]yor(?:lar)?$`,
+  'u',
+);
+const NOT_OTHERS = /^(?:(?:the|a|an|one|two|another|last|next|open|only|final) )*questions?\b|\b(?:i|we|my|our|me|us|you|your)\b|(?<!\p{L})(?:sana|size|senden|sizden|bir sorum)(?!\p{L})/u;
+const TO_HIM = /\b(?:shall|should|may|can) (?:i|we)\b|\byou\b|(?<!\p{L})(?:m[ıiuü]s[ıiuü]n(?:[ıiuü]z)?|\p{L}+[ae]y[ıi]m m[ıi]|\p{L}+[ae]l[ıi]m m[ıi]|sence|sizce)(?!\p{L})/u;
+const asksOthers = (before: string): boolean => OTHERS.test(before) && !NOT_OTHERS.test(before);
 const FILE_LINK = /^[*_\s]*\[[^[\]]+\]\((?!https?:)[^()\s]+\)/;
 const QUOTED = /"[^"]*"|“[^”]*”|«[^»]*»|(?<!\p{L})['‘][^'’]*['’](?!\p{L})/gu;
 
@@ -303,10 +326,17 @@ export function askedAtEnd(text: string): string | null {
   return above?.kind === 'text' ? asksIn(above) : null;
 }
 
-function asksIn({ text }: Block): string | null {
-  const sentence = sentencesIn(plain(text.slice(-READ_BLOCK))).flatMap((s) => s.split(/(?<=[。！？])/)).findLast((s) => /[\p{L}\p{N}]/u.test(s))?.trim();
+function asksIn({ text, item, under }: Block): string | null {
+  const all = sentencesIn(plain(text.slice(-READ_BLOCK))).flatMap((s) => s.split(/(?<=[。！？])/)).filter((s) => /[\p{L}\p{N}]/u.test(s));
+  const sentence = all.at(-1)?.trim();
   if (!sentence) return null;
   // One that stands in quotation marks or in `code` is somebody else's.
   const asks = /[?？][)\]]*$/.test(sentence) && !/[?？]`+[^\p{L}\p{N}]*$/u.test(text);
-  return asks || WAITS_FOR_WORD.test(lower(sentence).replace(QUOTED, '')) ? short(sentence) : null;
+  if (!asks) return waitsForWord(lower(sentence).replace(QUOTED, '')) ? short(sentence) : null;
+  // The colon stands in it, in front of the questions before it, or over the list.
+  const from = all.findLastIndex((s, i) => i === 0 || !/[?？][)\]]*$/.test(all[i - 1]!));
+  const [, inFront] = /^(.*?):\s/.exec(lower(all[from]!)) ?? [];
+  const over = item && under && COLON.test(under.text) ? sentencesIn(plain(under.text)).at(-1)!.replace(COLON, '') : undefined;
+  const behind = lower(sentence).replace(from === all.length - 1 && inFront !== undefined ? `${inFront}:` : '', '');
+  return [inFront, over && lower(over)].some((x) => x && asksOthers(x)) && !TO_HIM.test(behind) ? null : short(sentence);
 }
