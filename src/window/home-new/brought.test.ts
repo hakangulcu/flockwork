@@ -954,6 +954,10 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
     expect(home).toContain('Ready to merge, 1 agent failed');
     expect([wordsOf(home).join(' '), [far.state, ...[...far.goes, ...far.who].map((b) => b.s)].join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1, 1]);
+    // A restart makes no verdict better, nor does another chat that writes to it, or his look: only his next order does.
+    const words = (x: Partial<Chat>, more: Partial<ChatWords> = {}) => verdictsOf(modelOf(change(now, 'h-code', x, more)), merges).get('t-voucher')!.words;
+    expect([words({ agentsFrom: ago(6) }), words({ agentsFrom: ago(3), lookedAt: ago(1) }, { orderAt: ago(3), orderBy: 'chat' }), words({}, { userAt: ago(1) })]).toEqual(Array(3).fill('Ready to merge, 1 agent failed'));
+    expect(words({}, { userAt: ago(3), orderAt: ago(3), orderBy: 'user' })).not.toContain('failed');
     // Without a verdict that names them the row says it itself.
     expect([times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' ')), times(rowsOfMap(mapOf(now, model)).find((p) => p.id === 'piece:t-voucher')!.who.map((b) => b.s).join(' '))]).toEqual([1, 1]);
   });

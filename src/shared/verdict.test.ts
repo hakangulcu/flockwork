@@ -83,6 +83,7 @@ it('says "ready" alone only when nothing is open: else the heaviest thing stands
   expect([tests({ is: 'running' }), tests({ is: 'unknown' }), tests({ is: 'some' }), tests({ mayChange: true }), { failed: 0, kinds: [] }, undefined].map(add)).toEqual(
     ['tests still run', 'the result of the tests is not known', 'only some tests ran', 'files may have changed after the tests', 'no test run was seen', 'its checks are not read yet'].map((x) => [x]),
   );
+  expect(verdictOf(facts({ unread: true })).words).toBe('Ready to merge, its agents are not read yet');
   // Of one that failed before nobody knows how it stands: that weighs, whatever kind it is, and is said once.
   expect(add({ failed: 0, noResult: 1, kinds: tests({ is: 'unknown' }).kinds })).toEqual(['1 check has no result']);
   expect(add({ ...tests(), notAgain: 2 })).toEqual(['2 failed checks were not run again by themselves']);

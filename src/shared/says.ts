@@ -297,6 +297,14 @@ export function failedSince<A extends { state: string; endedAt: IsoTime | null }
   return (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > seen);
 }
 
+// Those that failed since the user's last order to one of these chats, the chats of a task: that they are of an earlier work after a
+// restart, that another chat wrote since, and that he looked, ran a command or stopped a turn there takes none of them away.
+export function failedSinceOrder<A extends { state: string; endedAt: IsoTime | null }>(chats: readonly { agents?: readonly A[]; words?: Pick<ChatWords, 'orderAt' | 'orderBy' | 'asked'> }[]): A[] {
+  const orders = chats.flatMap(({ words: w }) => [w?.orderBy === 'user' && w.orderAt, !w?.asked?.byChat && w?.asked?.at]);
+  const last = Math.max(0, ...orders.map((at) => (at ? Date.parse(at) : 0)));
+  return chats.flatMap((c) => (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > last));
+}
+
 // "41 agents: 1 failed, 38 at work, 2 done". '' for none, and when all of them ended before the chat's newest order.
 export function agentsSay(c: { agents?: readonly { state: string; endedAt: IsoTime | null }[]; agentsFrom?: IsoTime; words?: Pick<ChatWords, 'orderAt'> }): string {
   const { words } = c;

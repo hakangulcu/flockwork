@@ -81,7 +81,8 @@ export interface Facts {
   untrusted: string | null; // the project that he does not trust yet
   works: boolean; // a chat is at its work, or looks at it
   held: { is: 'limit' | 'silent'; says: string; move: string | null } | null; // nobody is at work, and one it needs cannot go on, or gives no sign
-  agentsFailed: number;
+  agentsFailed: number; // since his last order to a chat of it
+  unread?: boolean; // the first look at the open chats goes on: which of their agents failed is not known yet
   stopped: { name: string; at: IsoTime | null } | null; // who writes the code was stopped
   unheard: number; // what he may not have heard
   unchecked: string | null; // whether the app looked for that
@@ -124,6 +125,7 @@ function addsOf(f: Facts): string[] {
     f.agentsFailed ? `${many(f.agentsFailed, 'agent')} failed` : null,
     f.stopped && `${f.stopped.name} was stopped`,
     f.unheard ? `${many(f.unheard, 'thing')} you may not have heard` : null,
+    f.unread ? 'its agents are not read yet' : null,
     ...proof,
     f.unchecked,
     openPull(f) ? there : null,

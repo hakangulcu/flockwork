@@ -2,6 +2,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { PROTOCOL_VERSION, type Chat, type ChatAgent, type EngineEvent, type TranscriptItem } from '../../src/shared/protocol.js';
+import { failedSinceOrder } from '../../src/shared/says.js';
 import { AgentTree } from '../../src/engine/agents.js';
 import { startHarness, type Harness } from './harness.js';
 
@@ -51,6 +52,25 @@ for (const account of ['Claude Work', 'Gemini'])
     h = await startHarness({ ...options, dataDir: h.dataDir });
     expect(h.chat('Lead').agents).toBeUndefined();
   });
+
+it('knows after a restart too which agents failed since the last order of the user', async () => {
+  h = await startHarness();
+  await h.setup({ Lead: 'Claude Work' });
+  h.scripts.set('Lead', (text, ctx) => {
+    if (!text.includes('Start')) return 'done';
+    ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c', name: 'Agent', input: { description: 'Read the module', subagent_type: 'Explore' }, subagentOf: null } });
+    for (const status of ['started', 'failed'] as const) ctx.emit({ type: 'item', item: { type: 'subagent', callId: 'c', status, description: '', agentId: 'a' } });
+    return 'done';
+  });
+  const failed = () => failedSinceOrder([h!.chat('Lead')]).map((a) => a.name);
+  await turn('Start one');
+  expect(failed()).toEqual(['Read the module']);
+  await h.close(true);
+  h = await startHarness({ dataDir: h.dataDir });
+  expect(failed()).toEqual(['Read the module']);
+  await turn('Read the module again');
+  expect(failed()).toEqual([]);
+});
 
 it('tells a window at each step of the chat only that its agents are as it has them', async () => {
   h = await startHarness();
