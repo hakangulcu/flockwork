@@ -196,7 +196,7 @@ export function ChatList(props: ChatListProps) {
             <h3>{headOf(g.name)}</h3>
           ) : (
             <button type="button" className="wl-name" data-tree-row="" data-tree-id={id} title={g.title()} onClick={() => props.onGo(g.id)}>
-              {is && <StateSign is={is} says={g.says} />}
+              {is && <StateSign is={is} says={g.says} by={g.by} />}
               <span className="n">{g.name}</span>
               {!open && <span className="wl-end">{g.end}</span>}
             </button>
@@ -253,7 +253,7 @@ export function ChatList(props: ChatListProps) {
   const signs = (): StripItem[] =>
     all.groups.flatMap((g): StripItem[] => {
       const project = all.groups.length > 1 ? g.name : undefined;
-      if (!isUnfolded(g)) return g.is ? [{ key: `p:${g.id}`, part: g.id, is: g.is, sign: g.says, name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }] : [];
+      if (!isUnfolded(g)) return g.is ? [{ key: `p:${g.id}`, part: g.id, is: g.is, sign: g.says, by: g.by, name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }] : [];
       return g.pieces.map((p) => ({
         key: treeId(p), part: `${g.id} ${p.head}`, head: p.head, is: p.is, sign: p.says, by: p.by, name: p.name, project, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
         lit: !!shown && (sameThing(shown, p.opens) || (shown.kind === 'chat' && p.chats.includes(shown.id))), onPress: () => props.onOpen(p.opens), onFull: () => props.onFull(p.opens),

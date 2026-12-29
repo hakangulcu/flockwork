@@ -101,8 +101,8 @@ it.each([
   const [asked, then] = [5 * 86_400_000, 60_000].map((ms) => new Date(now - ms).toISOString());
   const rests = read!.chats.find((c) => c.state === 'idle' && !c.found && !c.needs?.length && read!.tasks.every((t) => t.id !== c.taskId || t.status === 'open'))!;
   const ends = { id: 'e', text: 'Shall I merge it?', at: asked!, over: true as const };
-  const chats_ = read!.chats.map((c) => (c === rests ? { ...c, startedBy: null, stoppedAt: null, words: { seq: 1, userAt: asked!, orderAt: then!, orderBy: 'chat' as const, answeredAt: then!, ends } } : c));
-  const day = { ...read!, chats: chats_, tasks: [...read!.tasks.filter((t) => t.status !== 'suggested'), suggested] };
+  const asking = read!.chats.map((c) => (c === rests ? { ...c, startedBy: null, stoppedAt: null, words: { seq: 1, userAt: asked!, orderAt: then!, orderBy: 'chat' as const, answeredAt: then!, ends } } : c));
+  const day = { ...read!, chats: asking, tasks: [...read!.tasks.filter((t) => t.status !== 'suggested'), suggested] };
   const model = new Model(day, transcripts, new Set(), now);
   const { waits, ended, chats, agents } = countOf(model);
   expect(ended.map((c) => c.id)).toContain(rests.id);
