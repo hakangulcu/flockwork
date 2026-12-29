@@ -39,8 +39,8 @@ describe('panel sizes', () => {
   });
 
   it('the page begins beside the open list where the side fits there too, and below that the list lies over it', () => {
-    expect([1275, 1276].map((w) => [pageWidth(w, false), pageWidth(w, true)])).toEqual([[1275, 1275], [1276, 1020]]);
-    expect(sideRoom(pageWidth(1276, true))).toEqual({ min: 700, max: 700 });
+    expect([1299, 1300].map((w) => [pageWidth(w, false), pageWidth(w, true)])).toEqual([[1299, 1299], [1300, 1020]]);
+    expect(sideRoom(pageWidth(1300, true))).toEqual({ min: 700, max: 700 });
   });
 
   it('the side panel takes a third of the window until the user drags it, never less than 350 px nor more than 640', () => {

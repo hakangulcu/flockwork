@@ -52,7 +52,7 @@
 .s-lt.b .s-letter b{text-align:right}.s-lt.b .s-gist{width:fit-content;margin-left:auto}
 .s-gist{margin-top:3px;color:var(--c-ink2);display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.s-letter+.md{margin-top:8px}
 .s-lt.first .s-letter b{font:600 20px/27px var(--c-font)}.s-lt.first .s-gist{color:var(--c-ink1)}
-.s-line{margin-top:4px;font:var(--c-small);color:var(--c-ink3)}.s-line .s-link{color:var(--c-ink2)}.s-lt.b .s-line{text-align:right}
+.s-line{display:block;margin-top:4px;font:var(--c-small);color:var(--c-ink3)}.s-line .s-link{color:var(--c-ink2)}.s-lt.b .s-line{text-align:right}
 /* the way into the chat shows at the letter he points at, and always for the newest */
 .s-lt:not(.first,:hover,:focus-within) .s-line.way{opacity:0}
 

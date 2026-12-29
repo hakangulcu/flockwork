@@ -7,12 +7,14 @@ export interface Limits {
   max: number;
 }
 
-export const LOG_HEIGHT = 180;
+export const LOG_HEIGHT = 180; // of the earlier look
+export const logUsual = (windowHeight: number): number => (windowHeight < 1000 ? 220 : 300);
 export const SIDE_LEAST = 350;
 const SIDE_USUAL = 640; // the most that it takes until the user drags it wider
 export const NARROW = 999; // up to this window width the side panel floats over the map (as in styles.css)
 export const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
-const TREE = 256;
+const TREE = 256; // of the earlier look
+const LIST = 280; // the list of chats beside the new pages (as in calm/list/list.css)
 export const SIDE = 700; // the side of the new pages: 80 columns of a terminal, or a good line of text
 export const PAGE = 320; // beside it, so much of the page stays in sight
 const MAP_HEIGHT = 170; // the map always keeps at least this much
@@ -48,8 +50,8 @@ export function heldByDrag(f: () => void): boolean {
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);
 
 // The new pages begin beside the open list where the side fits there as well. In a narrower window the list lies over them.
-export const isBeside = (windowWidth: number, list: boolean): boolean => list && windowWidth >= TREE + PAGE + SIDE;
-export const pageWidth = (windowWidth: number, list: boolean): number => windowWidth - (isBeside(windowWidth, list) ? TREE : 0);
+export const isBeside = (windowWidth: number, list: boolean): boolean => list && windowWidth >= LIST + PAGE + SIDE;
+export const pageWidth = (windowWidth: number, list: boolean): number => windowWidth - (isBeside(windowWidth, list) ? LIST : 0);
 
 // `wanted` can be anything a broken or old store holds.
 export function clampSize(wanted: unknown, fallback: number, { min, max }: Limits): number {
@@ -106,8 +108,8 @@ export function usePanelSize(name: string): [unknown, (size: number | null) => v
   return [size, set];
 }
 
-// Whether something beside the map shows: `tree:open` the chats at the left, `log:open` the Messages list. Shut until the user
-// opens it, and then as they left it, also after a restart.
+// Whether something beside the map shows: `tree:open` the chats at the left, `log:open` the Messages list; in the new pages
+// `tree:next` and `log:next`. Shut until the user opens it, and then as they left it, also after a restart.
 export function useShown(key: string): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState<boolean>(() => read(key) === true);
   const set = useCallback(

@@ -137,8 +137,10 @@ export const ago = (iso: string, now = Date.now()) => {
 // The locale that times are written in: the Mac's own way, told at the start, else the browser's. 04:00 or 4:00 AM.
 let times: string | undefined;
 let time: Intl.DateTimeFormatOptions;
+const written = new Map<string, string>(); // the pages say the same times again at each event, and writing one is slow
 export function tellTimesAs(locale?: string): void {
   times = locale;
+  written.clear();
   const twelve = new Intl.DateTimeFormat(times, { hour: 'numeric' }).resolvedOptions().hour12;
   time = { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit' };
 }
@@ -147,8 +149,15 @@ tellTimesAs();
 export function clock(iso: string, now = Date.now()): string {
   const [at, today] = [new Date(iso), new Date(now)];
   const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (!days) return at.toLocaleTimeString(times, time);
-  return at.toLocaleString(times, { ...(days > 0 && days <= 6 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), ...time });
+  const how = !days ? 'time' : days > 0 && days <= 6 ? 'weekday' : 'date'; // worked out anew each time: at midnight it changes
+  const key = `${how} ${Math.floor(at.getTime() / MIN)} ${at.getTimezoneOffset()}`; // he may take the Mac to another time zone
+  let says = written.get(key);
+  if (says === undefined) {
+    says = how === 'time' ? at.toLocaleTimeString(times, time) : at.toLocaleString(times, { ...(how === 'weekday' ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), ...time });
+    if (written.size >= 5000) written.clear();
+    written.set(key, says);
+  }
+  return says;
 }
 // Formats a future limit reset time: "at 16:00" today, weekday + time within 6 days, month + day + time beyond that.
 export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
