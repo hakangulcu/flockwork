@@ -335,13 +335,13 @@ describe('what stands under his name', () => {
     const asks = day('asks');
     expect(of(asks.s, asks.since)).toEqual(['4 chats need you', expect.stringMatching(/^1 result since .* · 4 chats and 11 agents at work$/)]);
     const back = day('back');
-    expect(of(back.s, back.since)[0]).toBe('No question is open');
+    expect(of(back.s, back.since)[0]).toBe('No chat asks you');
     expect(of(back.s, back.since)[1]).toMatch(/^4 results since .*, 1 failed · Nobody is at work$/);
     expect(of(back.s, ago(20))[1]).toBe('4 new results, 1 failed · Nobody is at work');
     const calm = day('calm');
-    expect(of(calm.s, calm.since)).toEqual(['No question is open', 'Nobody is at work']);
+    expect(of(calm.s, calm.since)).toEqual(['No chat asks you', 'Nobody is at work']);
     // Not over a list of results.
-    expect(of({ ...calm.s, app: { ...calm.s.app!, chats: [] } }, calm.since)).toEqual(['No question is open', 'Nothing new · Nobody is at work']);
+    expect(of({ ...calm.s, app: { ...calm.s.app!, chats: [] } }, calm.since)).toEqual(['No chat asks you', 'Nothing new · Nobody is at work']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
 });
@@ -520,7 +520,7 @@ describe('a suggested task', () => {
     expect(card(add(s, { id: 't-parcel', name: task.name, reason: null, suggestedBy: 'gone' }))).toMatch(/>Suggested task<.*>It gave no reason\.</s);
     for (const status of ['open', 'dismissed'] as const) {
       const over = add(s, { id: 't-parcel', status });
-      expect([home(over).title, home(over).asks, card(over)]).toEqual(['No question is open', false, '']);
+      expect([home(over).title, home(over).asks, card(over)]).toEqual(['No chat asks you', false, '']);
     }
   });
 
@@ -641,7 +641,7 @@ describe('what the app noticed', () => {
       ['3 agents silent for more than 6 min', 'Find code that nobody uses · recipe-box', { kind: 'silent', chatId: 'n-dead' }],
     ]);
     const html = drawn(s, since);
-    expect(html).toMatch(/<h1>No question is open</);
+    expect(html).toMatch(/<h1>No chat asks you</);
     expect([...html.matchAll(/data-item="noticed:.*?<\/li>/gs)].map(([x]) => [/data-is="(\w+)"/.exec(x)![1], /data-new/.test(x), /<time[^>]*>(.*?)</.exec(x)![1]])).toEqual([['silent', false, '42 min'], ['silent', false, clock(ago(18))], ['silent', false, clock(ago(25))]]);
     expect(html).toMatch(/<h2>Noticed<.*>2 more<.*<h2>Results/s);
     // With one kind only, the oldest three of it.

@@ -120,6 +120,7 @@ export function frames(m: Model): void {
 export function lift(m: Model, id: string): Held | null {
   const c = m.byId.get(id);
   const g = m.bunches.find((x) => BUNCH + x.id === id && !isPair(x.id));
+  if (c?.is === 'chat' && c.asked) return null; // no chat: it goes with the one that asked
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
   const own = c?.is === 'chat' ? groundOf(m, id) : null;
   return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, rest: false, own } : null;

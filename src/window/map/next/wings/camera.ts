@@ -9,7 +9,7 @@ import { calm, clamp, level, mix, one, viewOf, wide, type Agent, type Before, ty
 import type { Id } from '../../../../shared/protocol';
 import { BUNCH, HEAD, isPair } from '../hands/places';
 import { half, winged } from './paths';
-import { farSize, isAfar, piecesOf, rowsAt, willBeAfar } from './pieces';
+import { GAP, NEEDS, WIDEST, cardsRead, farSize, isAfar, piecesOf, rowsAt, willBeAfar } from './pieces';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
 import { grown, width, wrap } from './text';
 import { askers, failedAt, failedOnes, opens, silentOnes } from './world';
@@ -24,6 +24,7 @@ const WHOLE = 11.95; // px of a word on the screen: when it would be smaller, al
 const CUTS = [0.84, 0.8, 0.76, 0.72, 0.68]; // how small a map is drawn that is cut: letters and cards grow against it
 const NAMED = 80; // of the map: a card down to below its name
 export const [ROOF, FOOT, EDGE] = [22, 88, 24]; // px that stay free below the sentence, above the lower edge, at the sides
+const HIS = 44; // px from the left edge to the middle of him, who does not get smaller
 const BESIDE = 60; // and at the sides of a piece to which he goes
 
 // What the map wants to show by itself: all of it if that can be read, else the part that he needs, with letters that he can read.
@@ -36,13 +37,14 @@ const cutSize = (m: Model): number => (one(m, 'type-least') + 0.3) / grown(m, 14
 
 /* ---------- from afar: the small map with the words of its pieces beside it (pieces.ts) ---------- */
 
-// px of the window that the words get beside the map
-const wordsWide = (room: number): number => Math.min(900, room * 0.4);
 // The map and its words together in the middle of so much of the window. The words may reach farther up and down than the cards; with no
 // room for both the cards stay in sight.
 function centred(m: Model, k: number, [x0, y0, x1, y1]: Box, room: number): Look {
   const [top, end] = [m.top.bottom + ROOF, m.VH - FOOT];
-  const [tx, ty] = [Math.max(EDGE - x0 * k, (room - wordsWide(room) - (x0 + x1) * k) / 2), (m.VH - (y0 + y1) * k) / 2];
+  const wide = (x1 - x0) * k;
+  const rest = room - 2 * EDGE - wide - GAP;
+  const beside = !cardsRead(m, k) || rest >= NEEDS; // else each card says how its chat stands, and there is no row beside them
+  const [tx, ty] = [Math.max(EDGE, (room - wide - (beside ? GAP + clamp(rest, 0, WIDEST) : 0)) / 2, HIS + (x0 - m.him.X) * k) - x0 * k, (m.VH - (y0 + y1) * k) / 2];
   const { rows, more } = rowsAt(m, [k, tx, ty]);
   const cards = [y0 * k + ty, y1 * k + ty] as const;
   const [up, down] = [Math.min(cards[0], ...rows.map((r) => r.y0)), Math.max(cards[1], ...rows.map((r) => r.y1), more ? more.y + 5 : 0)];
@@ -64,7 +66,9 @@ function allIn(m: Model): Look {
     at = [k, EDGE + (w - (x0 + x1) * k) / 2, top + (h - (y0 + y1) * k) / 2];
   } else {
     const box = (m.seen = m.seen ? around([m.seen, b]) : b); // as fitted: it does not breathe with each agent
-    const k = clamp(Math.min((w - wordsWide(m.VW)) / (box[2] - box[0]), h / (box[3] - box[1]), farSize(m)), WITH_ALL, MOST);
+    // As large as all of it has room. When its cards are too narrow for words then, there has to be room for the rows beside it.
+    const whole = Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]), farSize(m));
+    const k = clamp(cardsRead(m, whole) ? whole : Math.min(whole, Math.max(w - NEEDS - GAP, w * 0.4) / (box[2] - box[0])), WITH_ALL, MOST);
     at = centred(m, k, box, m.VW);
   }
   const [k, tx, ty] = at;

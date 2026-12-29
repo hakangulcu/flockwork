@@ -5,6 +5,7 @@ import { brief, calmWings, fewOf } from './calm';
 import { BEHIND } from '../../../../shared/says';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
+import { countsOf, listHigh } from './questions';
 import { NOT_HEARD } from '../../../told';
 import { frames, stand, talkRooms } from '../hands/places';
 import { firstOf, width, wrap } from './text';
@@ -74,9 +75,10 @@ function cardOf(m: Model, c: Chat): Card {
   // Nothing else says it. Among many chats the small cards count them where their last sentence stood, and so does the unfolded one.
   const has = m.rows >= 0 && (!m.told || m.told.has(c.id));
   const counts = (has || (m.unfolded === c.id && m.chats.length > one(m, 'many'))) && !c.listOn && c.done.length + n.stopped > 0;
-  if (close || level(m, 'foot') || c.kids.length || c.big || counts || step) {
-    const leads = c.kids.length;
-    if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
+  if (close || c.asked || level(m, 'foot') || c.kids.length || c.big || counts || step) {
+    const leads = c.kids.filter((q) => !q.asked).length;
+    if (c.asked) foot.push(...countsOf(c));
+    else if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
     else if (n.work) foot.push({ text: `${plural(n.work, 'agent')} at work`, is: 'work' });
     if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
     if (!c.listOn && c.done.length) foot.push({ text: `${n.done} finished`, is: 'over', opens: true });
@@ -192,10 +194,11 @@ function sizes(m: Model): void {
     }
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
+    ease(m, c, 'askedH', listHigh(m, c), 7);
     c.t = cardOf(m, c);
     if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h + c.askMore);
     ease(m, c, 'h', c.t.h, 7);
-    c.card = { up: Math.max(c.h!, c.kept) / 2, dn: Math.max(c.h!, c.kept) / 2 + c.listH! * c.open };
+    c.card = { up: Math.max(c.h!, c.kept) / 2, dn: Math.max(c.h!, c.kept) / 2 + c.listH! * c.open + c.askedH! };
     wings(m, c);
     fold(m, c);
     farRoom(m, c);

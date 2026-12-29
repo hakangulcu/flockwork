@@ -4,18 +4,19 @@ import { IN_CLAUDE_APP, STILL_READING, isCutOff, stepText } from '../../../model
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Work } from '../../../../shared/map-data';
 import { usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, newModel, one, wide } from './model';
-import { endedWords } from '../../../counts';
+import { endedWords, isShort } from '../../../counts';
+import { countsOf, shownOf, together, type Question } from './questions';
 import { pairOfWho, buildsOf } from '../../../both/words';
 import { clockOf } from '../../../calm/parts';
 import { staysCutOff } from '../../../../shared/cuts';
 import { askedAt, waitsSince } from '../../../waitsSince';
-import { FAILED, SILENT, canceledThere, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
+import { FAILED, SILENT, canceledThere, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { gaps } from './camera';
-import { PIECE } from './pieces';
+import { PIECE, telling } from './pieces';
 import { clean, wrap } from './text';
 
 export interface Input {
@@ -185,7 +186,10 @@ export function sameHere(was: Input, now: Input): boolean {
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app, transcripts, project, offline = false, keeps, guests, arranged }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged }: Input, at: number): boolean {
+  const { app, within, all: questions } = together(whole, project, transcripts);
+  m.within = within;
+  const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
   const now = offline && m.offline ? m.now : at; // time stands still while nothing is known
   const knew = !m.offline;
   m.now = now;
@@ -233,6 +237,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       if (knew && c.now.state === 'crashed' && ['starting', 'idle'].includes(now1.state) && c.now.moved?.at === now1.moved?.at) c.restarted = now;
       const before = c.now;
       c.now = now1;
+      c.asked = questions.get(c.id) ?? null;
       c.name = called(c.id);
       const pair = pairOfWho(tasks.get(now1.taskId ?? ''), c.id);
       c.builds = pair ? buildsOf(pair) : '';
@@ -251,6 +256,9 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.doing = !atWork(now1) || offline || !old || old.at >= (time(now1.words?.orderAt) ?? 0) ? null
         : step && !startsNow(now1) && !now1.quietSince ? { text: step, step: true } // of a silent one the foot of the card says it
         : { text: lineOf({ kind: 'said', text: old.text, at: new Date(old.at).toISOString(), quoted: true, chatId: c.id, old: true }, { clock: (at) => when(m, Date.parse(at)) }), step: false };
+      // The step of its own plan, where its last sentence was before its order, or tells him nothing.
+      const plan = atWork(now1) && !offline && !now1.quietSince ? planSays(now1 as Protocol) : null;
+      if (plan && (!old || !telling(old.text) || (c.doing && !c.doing.step))) c.doing = { text: plan, step: true };
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
@@ -407,6 +415,7 @@ function inOrder(m: Model): void {
 // He went to another project and comes back: all stand in the order in which he left them.
 export function asLeft(m: Model, was: Model): void {
   [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id).filter((id) => !was.guests.has(id)))];
+  m.lists = was.lists;
 }
 // Whether a map that opens now would show other chats, or the same ones in another order.
 export function isPast(m: Model, input: Input, at: number): boolean {
@@ -423,12 +432,12 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(PIECE) || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
+const stands = (m: Model, id: string) => m.byId.has(id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(PIECE) || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
@@ -759,6 +768,9 @@ export function send(m: Model, all: readonly MapEvent[]): void {
   }
 }
 
+// "At work for 5 min", "Answered 12:50 PM".
+export const questionState = (m: Model, q: Question): string => (q.is === 'works' ? `At work for ${lasted(m.now - q.at)}` : `${q.is === 'failed' ? FAILED : 'Answered'} ${when(m, q.at)}`);
+
 /* ---------- the sentence at the top ---------- */
 
 export interface Top {
@@ -781,19 +793,21 @@ export function overWords(m: Model, c: Chat, what = ''): string[] {
 }
 // at: who waits for him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
 export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
-  const work = at?.chats ?? m.chats.filter((c) => c.works).length;
+  const work = at?.chats ?? m.chats.filter((c) => c.works && !isShort(c.now)).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = askers(m);
   const waits = at?.asks.length ?? asks.length;
   const silent = silentOnes(m);
   const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));
-  const crashed = m.chats.filter((c) => c.now.state === 'crashed').length;
+  const crashed = m.chats.reduce((n, c) => n + (c.asked ? c.asked.filter((q) => q.is === 'failed').length : Number(c.now.state === 'crashed')), 0);
+  const own = m.chats.filter((c) => !isShort(c.now)); // short questions are no chats, on no page
+  const asking = m.chats.reduce((n, c) => n + (c.asked ? c.asked.filter((q) => q.is === 'works').length : Number(c.works && isShort(c.now))), 0);
   const held = m.offline ? [] : m.chats.filter((c) => c.now.state === 'account_limit');
   const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
-  const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
+  const who = work < own.length ? `${work} of ${plural(own.length, 'chat')}` : plural(work, 'chat');
   const title = `${who} and ${plural(agents, 'agent')} at work`;
   return {
-    title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
+    title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : asking ? `${plural(asking, 'short question')} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} ${wantHim(1, asks[0].cut)}` } : null,
     ended: at?.ended?.[0] ? { id: at.ended[0].id, text: endedWords(at.ended.length) } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} ${usedUp('')}`) : '',
@@ -806,10 +820,11 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; ended?: read
 
 // What a screen reader says of each, in reading order: him, leads, chats, talks, teams, agents.
 export function readerOf(m: Model): { id: string; name: string }[] {
-  const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.kids.length ? `leads ${plural(c.kids.length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.doing?.text ?? c.says.at(-1)?.text].filter(Boolean).join('. ');
+  const chat = (c: Chat) => [[c.name, m.heard?.words.get(c.id)?.text, stateOf(m, c).text].filter(Boolean).join(', '), c.builds, c.asks, c.asked ? countsOf(c).map((x) => x.text).join(', ') : '', c.kids.some((q) => !q.asked) ? `leads ${plural(c.kids.filter((q) => !q.asked).length, 'chat')}` : '', c.t.n.work ? `${plural(c.t.n.work, 'agent')} at work` : '', c.doing?.text ?? c.says.at(-1)?.text].filter(Boolean).join('. ');
   const leads = m.chats.filter((c) => c.kids.length || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) out.push({ id: c.id, name: chat(c) });
+  for (const c of m.chats) for (const q of shownOf(m, c)) out.push({ id: q.id, name: `${q.text} ${questionState(m, q)}` });
   for (const t of m.talks.values()) out.push({ id: t.key, name: `${t.a.name} and ${t.b.name}, ${plural(t.count, 'message')}${latest(t) ? `. ${latest(t)!.from.name}: ${latest(t)!.text}` : ''}${t.owed ? `, ${since(m, t, t.owed)}` : ''}` });
   for (const f of m.far) {
     out.push({ id: farKey(f), name: `${f.here.name} and ${f.name} in ${f.project}, ${plural(f.count, 'message')}${f.text ? `. ${f.mine ? f.here.name : f.name}: ${f.text}` : ''}` });

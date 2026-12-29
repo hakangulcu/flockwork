@@ -32,6 +32,7 @@ import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
 import { PIECE, afarReader, isAfar } from './pieces';
+import { toggle } from './questions';
 import { recountRows } from './rows';
 import { font, forget } from './text';
 import { asLeft, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
@@ -120,6 +121,8 @@ function idOf(t: Thing | null): string | null {
 function thingOf(m: Model, id: string): Thing | null {
   const o = m.byId.get(id);
   const t = m.talks.get(id);
+  if (m.within.has(id)) return { kind: 'chat', id }; // one short question in the list
+  if (o?.is === 'chat' && o.asked) return null; // these are no chat
   if (o) return o.is === 'chat' ? { kind: 'chat', id } : { kind: 'agent', chatId: o.chat.id, agentId: id };
   if (t) return { kind: 'talk', a: t.a.id, b: t.b.id };
   const far = m.far.find((f) => farKey(f) === id);
@@ -452,6 +455,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       }
       return wake();
     }
+    const some = m.byId.get(id.replace(/:all$/, ''));
+    if (some?.is === 'chat' && some.asked) return (toggle(m, id), wake());
     const g = m.bunches.find((b) => BUNCH + b.id === id);
     if (g) {
       const at = root.current!.getBoundingClientRect();
@@ -490,20 +495,21 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const stands = (opened?.kind === 'task' && !sel && app.tasks.find((t) => t.id === opened.id)?.suggestedBy) || null;
   useLayoutEffect(() => {
     const m = model.current!;
-    [m.sel, m.stands] = [sel, stands];
+    const at = sel && (m.within.get(sel) ?? sel); // of one short question: the card of all of them
+    [m.sel, m.stands] = [at, stands];
     // Who was pressed unfolds; the one before folds up.
-    const o1 = sel ? m.byId.get(sel) : undefined;
+    const o1 = at ? m.byId.get(at) : undefined;
     const chat = o1?.is === 'agent' ? o1.chat : o1;
     if (chat?.is === 'chat' && chat.agents.length && m.unfolded !== chat.id) {
       m.unfolded = chat.id;
       m.seen = null;
       if (m.alive) recountRows(m); // before it unfolds: who stands in its list never shows beside it
     }
-    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, sel);
+    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, at);
     const asks = opened?.kind === 'heard';
     if (asks || !sideWidth) m.room = sideWidth; // out of sight it leaves all of the window to them
-    if (sel && sideWidth) show(m, sel, sideWidth);
-    else if (!sel && !(asks && !m.heard)) unreveal(m); // until there is an answer the map stays as it is
+    if (at && sideWidth) show(m, at, sideWidth);
+    else if (!at && !(asks && !m.heard)) unreveal(m); // until there is an answer the map stays as it is
     if (sideWidth && !asks) m.fills = true;
     wake();
   }, [sel, stands, sideWidth, opened?.kind === 'heard', wake]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -748,7 +754,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
   const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
   const isNarrow = !!m && sideWidth > 0 && m.VW - sideWidth >= 100 && m.VW - sideWidth < 400;
-  const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No question is open"
+  const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No chat asks you"
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
@@ -786,7 +792,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             )}
             {offers && more}
             {say.failed > 0 && (
-              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
+              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed' || c.asked?.some((q) => q.is === 'failed'))], 'failed')}>
                 {say.failed} failed
               </button>
             )}

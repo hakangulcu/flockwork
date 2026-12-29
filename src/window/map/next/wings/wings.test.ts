@@ -5,7 +5,7 @@ import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
 import { WAITS_FOR_USER } from '../../../../shared/describe';
 import type { MapAgent, MapChat } from '../../../../shared/map-data';
 import { APP_QUIT } from '../../../../shared/cuts';
-import type { HeardChat, Id, Message, Project, Task } from '../../../../shared/protocol';
+import type { HeardChat, Id, Message, Project, Task, TranscriptEvent } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { withAfarDay } from '../../../demo/afar-day';
 import { withBothDay } from '../../../demo/both-day';
@@ -24,7 +24,8 @@ import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wo
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
 import { litBy, orderOf, waysOf } from './heard';
-import { PIECE, afarReader, isAfar, piecesOf, rowsAt, stepOf } from './pieces';
+import { afarReader, isAfar, piecesOf, rowsAt, stepOf, telling } from './pieces';
+import { questionIn, toggle } from './questions';
 import { COLOURS, newModel, valuesOf, viewOf, type Chat, type Model, type Talk, type ChatState } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
@@ -2637,11 +2638,14 @@ it('the map ends as at rest with a chat open at the side and after he answered o
 
 // Invented work with tasks, pull requests and one chat that leads four tasks (demo/afar-day.ts).
 function afarDay(which: string, w = 1440, h = 900, change = (c: MapChat): Partial<MapChat> => c): Model {
-  const first = withAfarDay(makeDemo(NOW), which, NOW).events[0]!;
+  const { events } = withAfarDay(makeDemo(NOW), which, NOW);
+  const first = events[0]!;
   if (first.type !== 'snapshot') throw new Error('no state');
   const m = newModel(values, measure, NOW);
   m.top = { right: 460, bottom: 80 };
-  sync(m, { app: { ...first.state, chats: first.state.chats.map((c) => ({ ...c, ...change(c as MapChat) })) }, transcripts: {}, project: 'p-shop' }, NOW);
+  const transcripts: Record<string, TranscriptEvent[]> = {};
+  for (const e of events) if (e.type === 'transcript') (transcripts[e.event.chatId] ??= []).push(e.event);
+  sync(m, { app: { ...first.state, chats: first.state.chats.map((c) => ({ ...c, ...change(c as MapChat) })) }, transcripts, project: 'p-shop' }, NOW);
   sized(m, w, h);
   for (const c of m.chats) if (c.asks !== null) [c.askH, c.askF, c.inShort] = [HIGH, 42, 'Wants to run a command: npm run refunds -- --all-shops'];
   settle(m);
@@ -2658,19 +2662,68 @@ const away = (m: Model) => {
   return m;
 };
 
+const wordsOfPieces = (m: Model) => Object.fromEntries(piecesOf(m).map((p) => [p.name, [p.chats.length, p.state, [...p.goes.map((b) => b.s), p.then].filter(Boolean).join(' · '), p.who.map((b) => b.s).join(' · '), p.came.map((q) => q.text)]] as const));
 it('a piece of work is a task, or a chat that he gave an order to, with all that it leads; it says how it stands, what it waits for and how far it is, and only what the app knows', () => {
   const m = away(afarDay('lead', 1440, 900, (c) => (c.id === 'delivery-tester' ? { taskId: null, parentId: null, startedBy: { chatId: 'delivery-lead', name: 'Lead' } } : {})));
   const day = (min: number) => clock(NOW - min * 60_000);
-  expect(new Map(piecesOf(m).map((p) => [p.name, [p.chats.length, p.state, p.last, p.far]]))).toEqual(new Map<string, unknown>([
+  expect(wordsOfPieces(m)).toEqual({
     // It leads four tasks: they are pieces of their own.
-    ['Shop release', [1, 'At work', 'Three parts go on. The limits are done and wait on GitHub.', '']],
-    ['Refunds over two cards', [3, 'Asks you, 4 min', 'Payments engineer: Wants to run a command: npm run refunds -- --all-shops', 'Pull request 212 open · 1 of 3 chats finished']],
-    ['Delivery page in four sizes', [2, 'At work', 'UI engineer: Long addresses break into two lines now. I look at the narrow size next.', '2 of 2 chats at work · 10 agents']],
-    ['Tester', [1, `Finished ${day(17)}`, 'Eleven of twelve pages pass at every size. The one that fails is the summary.', '']], // another chat only started it, for another job
-    ['Nightly import', [2, `Failed ${day(31)}`, 'Data engineer: The connection to the copy of the shop was lost.', '']], // it wrote with the lead of the limits: two pieces
-    ['Limits for each shop', [2, `Finished ${day(47)}`, 'Lead: One shop can send 300 requests a minute. The next one gets a clear answer with the time to wait.', 'Pull request 208 open · Both chats finished']],
-  ]));
-  expect(afarReader(m).map((x) => x.name)).toContain('Refunds over two cards. Asks you, 4 min. Payments engineer: Wants to run a command: npm run refunds -- --all-shops. Pull request 212 open, 1 of 3 chats finished');
+    'Shop release': [1, `At work since ${day(200)}`, 'Reading the open tasks', '', ['Three parts go on. The limits are done and wait on GitHub.']],
+    'Refunds over two cards': [3, 'Asks you, 4 min', 'Payments engineer: Wants to run a command: npm run refunds -- --all-shops', 'Pull request 212 open · 1 of 3 chats finished', ['Payments engineer: The last card takes what is left, so the cents add up. I run it against the copy of all shops next.', 'The card that was charged first gets its money back first. The engineer builds that now.']],
+    'Delivery page in four sizes': [2, `At work since ${day(74)}`, 'Reading delivery.tsx', '2 of 2 chats at work · 10 agents at work', ['UI engineer: Long addresses break into two lines now. I look at the narrow size next.', 'Three of four sizes stand. The narrow one still breaks long street names.']],
+    Tester: [1, `Finished ${day(17)}`, '', '', ['Eleven of twelve pages pass at every size. The one that fails is the summary.']], // another chat only started it, for another job
+    // It wrote with the lead of the limits: two pieces.
+    'Nightly import': [2, `Failed ${day(31)}`, 'Data engineer: The connection to the copy of the shop was lost.', '', ['Data engineer: The order of the tables is changed. I start the import on the copy.', 'The table with late orders is locked at two in the night. The engineer moves it to the end.']],
+    'Limits for each shop': [2, `Finished ${day(47)}`, 'Pull request 208 open · Both chats finished', '', ['One shop can send 300 requests a minute. The next one gets a clear answer with the time to wait.', 'Implementer: All 412 tests pass, and the limit holds for each shop.']],
+  });
+  expect(afarReader(m).find((x) => x.name.startsWith('Refunds'))!.name).toMatch(/^Refunds over two cards\. Asks you, 4 min\. Payments engineer: Wants to run a command: npm run refunds -- --all-shops\. .* Pull request 212 open, 1 of 3 chats finished$/);
+});
+
+it('at work a piece says the step of its plan and the next one, who helps it and its short questions; that it waits is no result, and at rest no plan stands', () => {
+  const words = (change?: (c: MapChat) => Partial<MapChat>) => wordsOfPieces(away(afarDay('shape', 1440, 900, change)));
+  const look = 'Fresh look at the checkout';
+  const its = words();
+  expect(its[look]!.slice(2)).toEqual(['Step 3 of 7: Collect the findings · Then: Check the five worst ones', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'The first fault is confirmed: a gift card can be used twice when two pages are open.']]);
+  expect(its['Order data']!.slice(2, 4)).toEqual(['Reading the bills of last month', `Helps ${look}`]);
+  // Nobody knows whether an old plan still holds, nor one from before his last order: its time stands with it.
+  const old = words((c) => (c.plan ? { plan: { ...c.plan, at: new Date(NOW - 11 * 60_000).toISOString() } } : {}));
+  expect(old[look]![2]).toMatch(/Check the five worst ones · plan of /);
+  const over = words((c) => (c.found === 'command' || c.plan ? { state: 'idle', agents: [] } : {}));
+  expect([over[look]![1], over[look]![2], over[look]![3]]).toEqual([expect.stringMatching(/^Finished/), '', '7 questions to Gemini, all answered · Order data helps']);
+  // His next word to the one that helps ends that.
+  expect(words((c) => (c.name === 'Order data' ? { words: { ...c.words!, userAt: new Date(NOW).toISOString() } } : {}))['Order data']![3]).toBe('');
+});
+it.each([
+  ['I am waiting for the last three answers.', ''],
+  ['Thanks. The bill is right now.', 'The bill is right now.'],
+  ['Son yanıtları bekliyorum.', ''],
+  ['I passed the list on to the tester.', ''],
+  ['Waiters get their own page.', 'Waiters get their own page.'],
+  ['The page waits for the bank for 5 s.', 'The page waits for the bank for 5 s.'],
+])('of "%s" there is left what tells him something: "%s"', (text, left) => expect(telling(text)).toBe(left));
+
+it('short questions of one chat to one model are one card and no chats in the title; a press opens their list, and there each of them can be pressed', () => {
+  const m = afarDay('shape');
+  const card = m.chats.find((c) => c.asked)!;
+  drawn(m);
+  expect([m.chats.length, topOf(m).title, card.name, card.t.foot.map((f) => f.text)]).toEqual([6, '2 of 5 chats and 5 agents at work', '7 questions to Gemini', ['3 at work', '4 answered']]);
+  const listed = () => {
+    rest(m);
+    byHand(m);
+    [m.k, m.tx, m.ty] = [1, 600 - card.x, 200 - card.y];
+    const { words } = drawn(m);
+    return m.hits.filter(([id]) => m.within.has(id)).map(([id, x, y, w, h]) => [id, words.find((q) => /[?…]$/.test(q.s) && q.y0 > y + m.ty && q.y1 < y + h + m.ty)?.s, pressed(m, x + w / 2, y + h / 2) === id]);
+  };
+  expect(listed()).toEqual([]);
+  toggle(m, card.id);
+  const all = listed();
+  expect([all.length, all[0], all.at(-1)!.slice(1)]).toEqual([7, ['look-q1', 'Is the lock on gift cards enough?', true], [expect.stringMatching(/^Is the basket safe/), true]]);
+  toggle(m, card.id);
+  expect(listed()).toEqual([]);
+  // One alone stays the card of that chat.
+  const one1 = afarDay('shape', 1440, 900, (c) => (c.found === 'command' && c.id !== 'look-q1' ? { parentId: null, found: null } : {}));
+  expect([one1.chats.some((c) => c.asked), one1.byId.has('look-q1')]).toEqual([false, true]);
+  expect(questionIn('You are a reviewer. Read only the file below. May tax be rounded twice? Answer in one line.')).toBe('May tax be rounded twice?');
 });
 
 const places25: Places = { n5: { x: 900, y: 0 }, n20: { x: 0, y: 2500 } };
@@ -2702,8 +2755,12 @@ it('the words of two pieces never cross at any size: each has a line of its own,
     byHand(m);
     let [few, all] = [0, 0];
     for (let k = 0.1; k < 1; k *= 1.07) {
-      const { rows, quiet, more, over } = rowsAt(m, [k, 100, 100]);
-      const own = rows.filter((r) => !r.plate).sort((a, b) => a.y0 - b.y0);
+      const { rows, quiet, more, over, there } = rowsAt(m, [k, 100, 100]);
+      if (!there) continue; // beside cards that have words there is no room for rows
+      // Where the whole map stands in the window all rows do too, also with its first card right below the title.
+      const [y0, y1] = [Math.min(...piecesOf(m).map((p) => p.y0)) * k, Math.max(...piecesOf(m).map((p) => p.y1)) * k];
+      if (y1 - y0 < m.VH - 200) expect([k, rowsAt(m, [k, 100, m.top.bottom + 24 - y0]).rows.filter((r) => r.y0 < m.top.bottom || r.y1 > m.VH - 80).map((r) => r.p.name)]).toEqual([k, []]);
+      const own = [...rows].sort((a, b) => a.y0 - b.y0);
       expect([k, own.filter((r, i) => r.y1 - r.y0 < 25.9 || (i && r.y0 < own[i - 1]!.y1)).map((r) => r.p.name)]).toEqual([k, []]);
       expect([k, rows.length + quiet.length, quiet.filter((p) => p.is === 'asks'), Number(/^\d+/.exec(more?.text ?? '0'))]).toEqual([k, piecesOf(m).length, [], quiet.length]);
       few += Number(quiet.length > 0);

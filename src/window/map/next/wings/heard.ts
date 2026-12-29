@@ -11,7 +11,7 @@ const pairOf = (a: Id, b: Id): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 export function litBy(m: Model, heard: OnMap): Set<string> {
   const on = new Set<string>();
   for (const [id, h] of heard.chats) {
-    on.add(id).add(`done:${id}`);
+    on.add(id).add(m.within.get(id) ?? id).add(`done:${id}`);
     if (h.way?.from === 'user') on.add('you').add(`you|${id}`);
     else if (h.way) on.add(pairOf(h.way.from, id));
   }
@@ -55,7 +55,7 @@ export function waysOf(m: Model): Way[] {
   for (let id: string | undefined = at ?? undefined; id && !back.has(id); id = heard.chats.get(id)?.way?.from) back.add(id);
   const out: Way[] = [];
   for (const [id, h] of heard.chats) {
-    const to = m.byId.get(id);
+    const to = m.byId.get(m.within.get(id) ?? id);
     if (to?.is !== 'chat' || !h.way) continue;
     const x = { id, to, holds: h.way.holds, on: back.has(id) };
     if (h.way.from === 'user') {
