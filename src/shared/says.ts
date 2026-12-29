@@ -51,6 +51,7 @@ export const BEHIND = 'Starts once you trust the project';
 export const SILENT = 'Silent';
 export const silentFor = (time: string): string => `${SILENT} for ${time}`;
 
+type Ends = NonNullable<ChatWords['ends']>;
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
 const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_unread';
 const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
@@ -86,12 +87,17 @@ function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<
   return null;
 }
 
-// The question that its last message to the user ended with, while it rests. It keeps nothing standing still, so it is no
-// 'asks'. Not once its terminal is closed: nobody can answer there. The Claude app keeps a chat whose CLI it has ended.
-export function endedAsking(c: Chat): NonNullable<ChatWords['ends']> | null {
-  const { ends, failed, answeredAt, orderAt = '' } = c.words ?? {};
-  // A version that does not know of it keeps it while the chat goes on.
-  return ends && ends.at === answeredAt && ends.at >= orderAt && !failed && rests(c) && !works(c) && (!c.closedAt || c.found === 'claude_app') && !c.quietSince && c.found !== 'command' && !asksNow(c) ? ends : null;
+// The question to the user that a turn of it ended with, until he answers it or puts it away: also while the chat works on for
+// another chat, or after that. It keeps nothing standing still, so it is no 'asks'. Not once its terminal is closed: nobody can
+// answer there. The Claude app keeps a chat whose CLI it has ended. One behind which the chat went on stands for three days.
+export function endedAsking(c: Chat, now = Date.now()): Ends | null {
+  const { ends: last, failed, answeredAt = '', orderAt = '' } = c.words ?? {};
+  if (!last || (c.closedAt && c.found !== 'claude_app') || c.found === 'command' || asksNow(c)) return null;
+  // Nobody saw the end of its turn. A version that does not know of it keeps it while the chat goes on.
+  if (!last.over && last.at === answeredAt && last.at >= orderAt && !failed && rests(c) && !works(c) && !c.quietSince) return last;
+  const ends = last.over ? last : last.before;
+  if (!ends || c.state === 'stopped') return null;
+  return (answeredAt > ends.at || orderAt > ends.at) && now - Date.parse(ends.at) >= NEWS_FOR ? null : ends;
 }
 
 // When the user cancelled its last turn in its terminal, where nothing came after that. Null: he did not.
@@ -104,7 +110,7 @@ export function canceledThere(c: Pick<Chat, 'state' | 'words'>): IsoTime | null 
 export function chatSays(c: Chat, around: Around = {}): Says | null {
   const first = asksNow(c) ?? failedNow(c, around);
   if (first) return { ...first, text: c.taskId && !first.quoted ? first.text.replace(/^It (?=wants |has |asks )/, () => `${c.name} `) : first.text, chatId: c.id }; // in a task one must know who
-  const ends = endedAsking(c);
+  const ends = works(c) ? null : endedAsking(c, around.now);
   if (ends) return { kind: 'said', text: ends.text, at: ends.at, quoted: true, chatId: c.id, asks: true };
   const { said, asked, orderAt = '', answeredAt = '', shortAt = '' } = c.words ?? {};
   const by = asked?.byChat ? { byChat: true as const } : {};
@@ -260,14 +266,16 @@ function questionIn(questions: unknown): string | null {
 // Its words after one more line of its transcript. The same object when nothing changed that a page shows (`calls` and `seq`
 // change in place: they go out with the next step). byChat: a command of another chat runs it, so no prompt is the user's.
 // forUser: whether its turn is for the user. Missing: nobody knows, so it is for who wrote to it last.
-export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoTime, seq: number, byChat = false, forUser?: boolean): ChatWords {
+// outside: it runs outside the app. There each message says whether its turn goes on (goesOn), and only the user reads what it
+// ends with: another chat gets its answer as a message.
+export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoTime, seq: number, byChat = false, forUser?: boolean, outside = false): ChatWords {
   const w = was ?? { seq };
   w.seq = seq;
   switch (item.type) {
     case 'user_text': {
       const words = item.from === 'user' ? ownWords(item.text) : item.text;
       if (!words && item.text) return byChat ? w : { ...w, userAt: at }; // a command of theirs in the shell: the order before it stays
-      const rest = asked(w);
+      const rest = asked(item.from === 'user' && !byChat ? answered(w) : left(w));
       if (item.from === 'app') return rest;
       if (item.from !== 'user') return { ...rest, orderAt: at, orderBy: 'chat' };
       const order = orderOf(words);
@@ -279,8 +287,8 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       const found = sentenceOf(text);
       const { failed: _failed, ...rest } = unasked(w);
       const next: ChatWords = { ...rest, answeredAt: at };
-      const ends = item.goesOn || byChat || !(forUser ?? w.orderBy !== 'chat') ? null : askedAtEnd(text);
-      if (ends) next.ends = { id: `ends:${seq}`, text: ends, at };
+      const ends = item.goesOn || byChat || !(forUser ?? (w.orderBy !== 'chat' || (outside && !!w.userAt))) ? null : askedAtEnd(text);
+      if (ends) next.ends = { id: `ends:${seq}`, text: ends, at, ...(outside ? { over: true as const } : rest.ends ? { before: rest.ends } : {}) };
       const weak = !found || found.kind === 'heard' || found.kind === 'announces';
       if (weak && found?.kind !== 'announces') next.shortAt = at;
       if (found && (!weak || !w.said || w.said.weak)) next.said = { text: found.text, at, ...(item.goesOn ? { midWork: true as const } : {}), ...(weak ? { weak: true as const } : {}), ...(found.kind === 'verdict' ? { verdict: true as const } : found.kind === 'word' ? { word: true as const } : {}) };
@@ -312,12 +320,12 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       ownCallsOver(w);
       const { asks, ...rest } = w;
       const next = offCut(asks && !asks.own ? rest : w);
-      return !item.cut ? next : item.cut === 'quit' ? { ...cut(next), cutAt: at } : cut(next);
+      return !item.cut ? left(next) : item.cut === 'quit' ? { ...cut(next), cutAt: at } : cut(next);
     }
     case 'note': {
       if (item.text === INTERRUPTED_THERE) w.canceledAt = at;
       if (item.text === OTHER_SESSION) return { seq, ...(w.name ? { name: w.name } : {}), userAt: at }; // what is above is not its past any more
-      if (FROM_CHAT.test(item.text)) return { ...asked(w), orderAt: at, orderBy: w.orderBy ?? 'chat' }; // one that the user gives work too stays theirs
+      if (FROM_CHAT.test(item.text)) return { ...asked(left(w)), orderAt: at, orderBy: 'chat' };
       const how = cutOf(item.text);
       if (!how) return w;
       ownCallsOver(w);
@@ -350,11 +358,22 @@ const closed = (w: ChatWords, id: Id): ChatWords => {
   const { asks: _asks, ...rest } = w;
   return rest;
 };
-// It went on, or somebody wrote to it, after the question that its message ended with.
-function unasked(w: ChatWords): ChatWords {
+// The user wrote to it: no question to him is open.
+function answered(w: ChatWords): ChatWords {
   if (!w.ends) return w;
   const { ends: _ends, ...rest } = w;
   return rest;
+}
+// The turn that ended with the question is over. What comes now is not of that turn: only the user takes the question away.
+function left(w: ChatWords): ChatWords {
+  if (!w.ends || w.ends.over) return w;
+  const { before: _before, ...ends } = w.ends;
+  return { ...w, ends: { ...ends, over: true } };
+}
+// It went on in the same turn: its message with the question was not the last one. The one from before that is still open.
+function unasked(w: ChatWords): ChatWords {
+  if (!w.ends || w.ends.over) return w;
+  return w.ends.before ? { ...w, ends: w.ends.before } : answered(w);
 }
 const offCut = (w: ChatWords): ChatWords => {
   if (!w.cutAt) return w;

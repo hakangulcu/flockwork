@@ -79,6 +79,21 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   write(wrote('10', [{ type: 'text', text }]), { type: 'system', uuid: '11', subtype: 'turn_duration', durationMs: 5 });
   await h.waitFor(() => says() && !says()!.old, 'its answer to that');
 
+  // It ends with a question to the user, and other chats write to it: they do not answer it, and their words are not his.
+  const peer = (n: number, body: string) => ({ ...said(`p${n}`, `<cross-session-message from="uds:/tmp/a.sock">${body}</cross-session-message>`), isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/a.sock', msg_id: `m-p${n}`, verifiedPeerPid: 1, name: 'Lead', body } });
+  const { userAt } = found().words!;
+  write(peer(1, 'Send it when you can.'), wrote('12', [{ type: 'text', text: 'It is ready. May I send it to the shop?' }]));
+  await h.waitFor(() => endedAsking(found()), 'its question');
+  write(peer(2, 'Look at the names too.'), wrote('13', [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'a' } }], 'tool_use'));
+  await h.waitFor(() => found().words!.calls?.length, 'its work on that');
+  expect([endedAsking(found())?.text, found().words!.orderBy, found().words!.userAt]).toEqual(['May I send it to the shop?', 'chat', userAt]);
+  write(said('14', [{ type: 'tool_result', tool_use_id: 'r', content: 'ok' }]), wrote('15', [{ type: 'text', text: 'The names are right.' }]));
+  await h.waitFor(() => !found().words!.calls?.length && found().words!.answeredAt! > found().words!.orderAt!, 'its answer to the other chat');
+  expect(endedAsking(found())?.text).toBe('May I send it to the shop?');
+  write(said('16', 'Yes, send it.'), wrote('17', [{ type: 'text', text }]));
+  await h.waitFor(() => found().words!.userAt !== userAt && says()?.text === text, 'its answer to the user');
+  expect([endedAsking(found()), found().words!.orderBy]).toEqual([null, 'user']);
+
   // The user goes to another session on the screen of a chat: nothing of the one before stands under it.
   h.proc('Own').emit({ type: 'session', sessionId: 'another' });
   await h.waitFor(() => !chatSays(h.chat('Own')), 'no word of the session before');

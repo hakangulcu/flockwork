@@ -136,6 +136,7 @@ describe('new for the user', () => {
     expect(c({ state: 'stopped' })).toBe(false);
     expect(c({ stoppedAt: ago(5) })).toBe(false);
     expect(isNew([chat({}, [30, order('Sort it.', 'lead')], [20, DONE])], { now: NOW })).toBe(false);
+    expect(c({}, [10, { type: 'note', text: 'Message from "Lead": Sort it by price.' }], [5, DONE])).toBe(false); // sent past the app
     expect(isNew([chat({}, [30, ORDER], [20, DONE])], { now: NOW, merged: true })).toBe(false);
   });
 });
@@ -156,7 +157,7 @@ it('shows the whole first sentence in place of a cut-off name, until the chat ge
 
 describe('a question at the end of its last message', () => {
   const ASKS = answer('The price list is sorted. Shall I merge it?');
-  const asked = (more: Partial<Chat> = {}, ...lines: [number, TranscriptItem][]) => endedAsking(chat(more, [30, ORDER], [20, ASKS], ...lines))?.text ?? null;
+  const asked = (more: Partial<Chat> = {}, ...lines: [number, TranscriptItem][]) => endedAsking(chat(more, [30, ORDER], [20, ASKS], ...lines), NOW)?.text ?? null;
 
   it('is what stands under the name of a chat that rests, and of its task', () => {
     expect(asked()).toBe('Shall I merge it?');
@@ -166,12 +167,36 @@ describe('a question at the end of its last message', () => {
 
   it.each<[string, [number, TranscriptItem]]>([
     ['the user writes', [10, order('Yes.')]],
-    ['another chat writes', [10, order('Wait with it.', 'lead')]],
-    ['the app writes', [10, order('Its branch was merged.', 'app')]],
     ['it goes on', [10, call('1')]],
     ['it says more', [10, DONE]],
     ['its turn is cut', [10, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut: 'stopped' }]],
   ])('is over when %s', (_what, next) => expect(asked({}, next)).toBeNull());
+
+  const peer = (text: string): TranscriptItem => ({ type: 'note', text: `Message from "Lead": ${text}` });
+  const END: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
+  it.each<[string, [number, TranscriptItem]]>([
+    ['another chat', [19, order('Look at the menu too.', 'lead')]],
+    ['another chat, past the app,', [19, peer('Look at the menu too.')]],
+    ['the app', [19, order('Its branch was merged.', 'app')]],
+    ['it goes on by itself, as an agent came back, so nobody', [19, END]],
+  ])('stands until the user answers it when %s wrote', (_who, next) => {
+    const at = [next, [18, call('1')], [17, result('1')]] as [number, TranscriptItem][];
+    expect(asked({ state: 'working' }, ...at)).toBe('Shall I merge it?');
+    expect(chatSays(chat({ state: 'working' }, [30, ORDER], [20, ASKS], ...at), around)!.asks).toBeUndefined(); // it is at work, and its line says so
+    const done = [...at, [16, answer('The menu is fine.')], [16, END]] as typeof at;
+    expect(asked({}, ...done)).toBe('Shall I merge it?');
+    expect(asked({ closedAt: ago(1), found: 'terminal' }, ...done)).toBeNull();
+    expect(asked({}, ...done, [9, order('Yes.')])).toBeNull();
+    const newer = heard(wordsOf([30, ORDER], [20, ASKS], ...done), answer('Fine too. May I send it to the shop?'), ago(8), 99, false, true); // to the user
+    expect(endedAsking(chat({ words: newer }), NOW)?.text).toBe('May I send it to the shop?');
+  });
+
+  it('is not lost to one in the middle of a later turn, and goes after three days in which the chat went on', () => {
+    const later = [[19, END], [18, answer('Shall I look at the menu too?')], [17, call('1')]] as [number, TranscriptItem][];
+    expect(asked({}, ...later)).toBe('Shall I merge it?');
+    const old = chat({}, [4400, ORDER], [4330, ASKS], [4320, peer('Look at the menu too.')]);
+    expect([endedAsking(old, NOW - 60 * 60_000)?.text, endedAsking(old, NOW)]).toEqual(['Shall I merge it?', null]);
+  });
 
   it.each<[string, Partial<Chat>]>([
     ['is at work', { state: 'working' }],

@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 83;
+export const PROTOCOL_VERSION = 84;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -966,13 +966,14 @@ export interface ChatWords {
   name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
   asked?: { text: string; at: IsoTime; byChat?: true }; // the user's last order, in one sentence. byChat: a command of another chat gave it
   orderAt?: IsoTime; // its newest order, whoever gave it
-  orderBy?: 'user' | 'chat';
+  orderBy?: 'user' | 'chat'; // chat: also one that wrote to it past the app
   // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
   // verdict: its whole answer was "No." or "Done.". word: it was one other word.
   said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
   // The question that its last message to the user ended with, whole: endedAsking in says.ts says whether it still stands. It
-  // goes when anybody writes to the chat, or with close_need and this id.
-  ends?: { id: Id; text: string; at: IsoTime };
+  // goes when the user writes to the chat, with close_need and this id, or for a newer one. over: that turn has ended, so
+  // nothing that the chat does later takes it away. before: the open one from before it, until that is known.
+  ends?: { id: Id; text: string; at: IsoTime; over?: true; before?: { id: Id; text: string; at: IsoTime; over?: true } };
   shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside

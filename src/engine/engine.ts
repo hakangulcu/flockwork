@@ -10689,10 +10689,12 @@ export class Engine {
       }
       case 'close_need': {
         const chat = this.chat(cmd.chatId);
-        // He has seen what the chat wants: a question at the end of the same message does not come up behind it.
-        const seen = chat.words?.ends && [chat.words.ends.id, ...(chat.needs ?? []).map((n) => n.id)].includes(cmd.needId);
+        const { ends } = chat.words ?? {};
+        // He has seen what the chat wants: a question at the end of the same message does not come up behind it. One from before does.
+        const seen = !!ends && (ends.id === cmd.needId || !!chat.needs?.some((n) => n.id === cmd.needId && n.at <= ends.at));
         chat.needs = chat.needs?.filter((n) => n.id !== cmd.needId);
-        if (seen && chat.words) chat.words = { ...chat.words, ends: undefined };
+        if (seen) chat.words = { ...chat.words!, ends: undefined };
+        else if (ends?.before?.id === cmd.needId) chat.words = { ...chat.words!, ends: { ...ends, before: undefined } };
         this.saveChat(chat);
         return null;
       }

@@ -26,6 +26,8 @@ export interface WordsDeps {
   log(line: string): void;
 }
 
+const runsOutside = (c: Chat): boolean => !!c.found || c.openElsewhere;
+
 export class Words {
   private readonly behind = new Set<Id>(); // their lines are read from the store at the next chance
   private readonly older = new Set<Id>(); // whose last message was read by a version that did not keep the question at its end
@@ -87,7 +89,7 @@ export class Words {
     const n = (this.came.get(chatId) ?? 0) + 1;
     this.came.set(chatId, n);
     if (this.behind.has(chatId) || n > AT_ONCE || (chat.words?.seq ?? 0) !== seq - 1) return this.catchUp(chat);
-    const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined);
+    const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined, runsOutside(chat));
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
     if (item.type === 'user_text') this.nameOf(chat);
@@ -129,11 +131,11 @@ export class Words {
     try {
       for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) {
         if (seq !== (chat.words?.seq ?? 0) + 1) skipped((chat.words ??= { seq }));
-        chat.words = heard(chat.words, item, at, seq, chat.found === 'command');
+        chat.words = heard(chat.words, item, at, seq, chat.found === 'command', undefined, runsOutside(chat));
       }
       const last = this.deps.store.lastSeq(chat.id);
       if (this.older.delete(chat.id)) {
-        const { ends } = this.deps.store.saidSince(chat.id, 0).reduce<ChatWords | undefined>((w, e) => heard(w, e.item, e.at, e.seq, chat.found === 'command'), undefined) ?? {};
+        const { ends } = this.deps.store.saidSince(chat.id, 0).reduce<ChatWords | undefined>((w, e) => heard(w, e.item, e.at, e.seq, chat.found === 'command', undefined, runsOutside(chat)), undefined) ?? {};
         if (ends) chat.words = { ...chat.words!, ends };
       }
       // Read once more, it has no question that the user has seen, and keeps the one that he has not.

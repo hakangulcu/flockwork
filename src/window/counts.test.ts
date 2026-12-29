@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import type { Chat, ChatAgent } from '../shared/protocol';
 import { StatusBar } from './components/chrome';
 import { tabsOf } from './components/TopBar';
-import { atWorkWords, countOf } from './counts';
+import { NOBODY_WAITS, atWorkWords, countOf } from './counts';
 import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
 import { withHomeDay } from './demo/home-days';
@@ -35,7 +35,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   const model = new Model({ ...app, chats: [plain(over)] }, {});
   const c = countOf(model);
   expect([c.waits.length, c.chats, c.agents]).toEqual(counted);
-  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }); // not connected
+  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], ended: [], chats: 0, agents: 0, reads: false }); // not connected
 });
 
 it('a number that counts only who failed is white, one with a question among them yellow, and who failed counts until he has looked', () => {
@@ -104,4 +104,19 @@ it('the head of a map leaves the agents out where the side would cut it', () => 
   sync(m, { app: { ...app, chats: ['a', 'b', 'c'].map((id) => plain({ id })) }, transcripts: {}, project: plain({ id: 'a' }).projectId }, Date.now());
   const at = { asks: [], chats: 2, agents: 40, reads: false };
   expect([topOf(m, at).title, topOf(m, at, (s) => s.length < 30).title, topOf(m, at, () => true).title]).toEqual(['2 of 3 chats and 40 agents at work', '2 of 3 chats at work', '2 of 3 chats and 40 agents at work']);
+});
+
+it('the head of a map says like Home that chats ended with a question, whether they rest or work', () => {
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const asked = (id: string, min: number, over: Partial<Chat> = {}) => plain({ id, words: { seq: 2, orderAt: at(min + 1), answeredAt: at(min), ends: { id: `ends:${id}`, text: 'Shall I merge it?', at: at(min), over: true } }, ...over });
+  const both = (...chats: Chat[]) => {
+    const model = new Model({ ...app, tasks: [], chats }, {});
+    const m = newModel(valuesOf(() => '1'), () => 0, Date.now());
+    sync(m, { app: { ...app, tasks: [], chats }, transcripts: {}, project: chats[0]!.projectId }, Date.now());
+    const { ended, asks, rest } = topOf(m, countOf(model));
+    return [ended, asks, rest, homeNow(model, piecesOf(model), at(0)).title];
+  };
+  expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);
+  expect(both(asked('a', 9), asked('b', 5, { state: 'working' }))).toEqual([{ id: 'b', text: '2 chats ended with a question' }, null, false, '2 chats ended with a question']);
+  expect(both(plain({}))).toEqual([null, null, true, NOBODY_WAITS]);
 });

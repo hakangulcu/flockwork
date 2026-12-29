@@ -1,6 +1,6 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and what stands under his name. Home.tsx draws it. Pure.
-import { agentWords, atWorkWords, countOf, isSilent, NOBODY_WAITS, suggestedWait } from '../counts';
+import { agentWords, atWorkWords, countOf, endedWords, isSilent, NOBODY_WAITS, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
@@ -581,7 +581,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened:
 
 function titleOf(n: number, tasks: number, first: Waiting | undefined, ended: number): string {
   if (tasks) return n ? `${count(n, 'chat')} and ${count(tasks, 'suggested task')} need you` : suggestedWait(tasks);
-  if (!n) return ended ? `${ended} ${ended === 1 ? 'chat' : 'chats'} ended with a question` : NOBODY_WAITS;
+  if (!n) return ended ? endedWords(ended) : NOBODY_WAITS;
   if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
   return first?.is === 'silent' ? '1 chat went silent' : first?.is === 'failed' ? '1 chat failed' : '1 chat waits for you';
 }
