@@ -2,7 +2,7 @@
 // there. A small map is shown in a closer way before its words get small. The sentence at the top left stays free.
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
-import { bounds, layout } from './layout';
+import { bounds, layout, span } from './layout';
 import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
 import { calm, clamp, level, mix, one, viewOf, wide, ease, type Agent, type Before, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
@@ -12,7 +12,7 @@ import { half, winged } from './paths';
 import { deal, isOver } from './groups';
 import { piecesOf } from './pieces';
 import { asIfStill, countRows, newsOf, recountRows } from './rows';
-import { across, farAt, grown, width, wrap } from './text';
+import { across, farAt, grown, widest, width, wrap } from './text';
 import { DOWN, UP, atWorkIn, groundOf, trackAt } from './tracks';
 import { askers, broke, brokenOnes, failedAt, failedOnes, opens, silentOnes } from './world';
 
@@ -43,7 +43,7 @@ function allIn(m: Model): Look {
   const [w, h] = [freeOf(m) - 2 * EDGE, m.VH - top - FOOT];
   const H = half(m);
   const lit = m.heard ? m.chats.filter((c) => m.heard!.chats.has(c.id)) : [];
-  const b = bounds(m);
+  const b = fromAfar(m);
   const his = lit.some((c) => m.heard!.chats.get(c.id)!.way?.from === 'user') ? [[m.him.X - 30, m.him.Y - 30, m.him.X, m.him.Y + 30] as Box] : [];
   const box = lit.length ? around([...his, ...lit.map((c): Box => [c.X - H, c.Y - c.U, c.X + H, c.Y + c.D])]) : (m.seen = m.seen ? around([m.seen, b]) : b); // as fitted: it does not breathe with each agent
   const k = clamp(Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]), cutSize(m)), WITH_ALL, MOST);
@@ -61,8 +61,17 @@ function centred(m: Model, k: number, [x0, y0, x1, y1]: Box, room: number): Look
 // place of his own it stays, or the map would slide under his pointer with each agent that comes.
 function measureColumns(m: Model): void {
   if (!m.auto && m.k < farAt(m)) return;
-  const [x0, , x1] = (m.all && !m.heard && m.seen) || bounds(m);
-  ease(m, m, 'columns', clamp((freeOf(m) - 2 * EDGE) / (x1 - x0), WITH_ALL, farAt(m)), 5);
+  ease(m, m, 'columns', clamp(m.all && !m.heard && m.seen ? Math.min(allBeside(m), (freeOf(m) - 2 * EDGE) / (m.seen[2] - m.seen[0])) : allBeside(m), WITH_ALL, widest(m)), 5);
+}
+export function allBeside(m: Model): number {
+  const [x0, ends] = span(m);
+  return Math.min(...ends.map(([x, words]) => (freeOf(m) - 2 * EDGE - words) / (x - x0)));
+}
+// All of it as it stands there.
+function fromAfar(m: Model): Box {
+  const [x0, ends] = span(m);
+  const [, y0, , y1] = bounds(m);
+  return [x0, y0, Math.max(...ends.map(([x, words]) => x + words / m.columns)), y1];
 }
 // He pressed a piece: all of it, as near as it fits. Of one that is larger than the window who asks stands in the middle, else who failed,
 // else who leads it. Says who that is.
@@ -524,7 +533,7 @@ export function zoomTo(m: Model, by: number): void {
   const n = clamp(k * by, Math.min(LEAST, k), MOST);
   const [x, y, was, will] = [rightOf(m) / 2, m.VH / 2, across(m, k), across(m, n)];
   byHand(m);
-  const b = bounds(m);
+  const b = n < farAt(m) ? fromAfar(m) : bounds(m);
   const mid = centred(m, n, b, 2 * x);
   const [isWide, isHigh] = [(b[2] - b[0]) * will > 2 * x - 2 * EDGE, (b[3] - b[1]) * n > m.VH - m.top.bottom - ROOF - FOOT];
   m.aim = [n, isWide ? x - ((x - tx) * will) / was : mid[1], isHigh ? y - ((y - ty) * n) / k : mid[2]];

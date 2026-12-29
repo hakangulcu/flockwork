@@ -19,7 +19,7 @@ import { canName, spread } from './calm';
 import { carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { byHand, endOf, fit, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { allBeside, byHand, endOf, fit, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf, type Pressed } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
@@ -64,7 +64,7 @@ function drawn(m: Model) {
   for (let i = 0; i < 60; i++) {
     paint(m, none, colours, 1, false);
     const { blocks } = known(m).now!;
-    if (blocks.length === m.sayings.size && blocks.every((b) => m.sayings.get(b.id)?.a === 1)) break;
+    if (blocks.length === m.sayings.size && blocks.every((b) => m.sayings.get(b.id)?.a === 1) && m.near % 1 === 0 && m.orders % 1 === 0) break;
   }
   return drawnAs(m);
 }
@@ -2772,7 +2772,7 @@ function* sizes(m: Model, step = 0.96): Iterable<number> {
 }
 const AFAR = ['four', 'lead', 'many', 'nine', 'full', 'groups'] as const;
 
-it('from near to far it is one way: nothing changes its place, each card gets lower with the zoom and narrower only when all columns would not fit, and nothing jumps', () => {
+it('from near to far it is one way: nothing changes its place, each card gets lower with the zoom, is 312 px wide as long as all columns fit, and nothing jumps', () => {
   for (const which of AFAR)
     for (const [w, h] of [[2102, 1053], [1440, 900], [1054, 739]] as const) {
       const m = afarDay(which, w, h);
@@ -2782,7 +2782,8 @@ it('from near to far it is one way: nothing changes its place, each card gets lo
         drawn(m);
         const [x0, , x1] = bounds(m);
         const wide = 2 * half(m) * across(m);
-        if (was !== null) expect([which, w, k, wide <= was + 1e-6, was - wide <= was * 0.0101]).toEqual([which, w, k, true, true]);
+        if (was !== null) expect([which, w, k, Math.abs(was - wide) <= was * 0.0101]).toEqual([which, w, k, true]);
+        if (k < 0.5) expect([which, w, k, Math.round(wide)]).toEqual([which, w, k, Math.round(Math.max(k * 2 * half(m), Math.min(312, allBeside(m) * 2 * half(m))))]);
         if (k < 0.5 && k > narrow) expect((x1 - x0) * across(m)).toBeLessThanOrEqual(Math.max((x1 - x0) * k, w - 40) + 1);
         was = wide;
       }
@@ -2928,6 +2929,25 @@ it('what is under the pointer stays under it while he zooms, on a card, on a lin
       rest(m);
     }
   }
+});
+
+it('with − and + a map that has room as a whole stands whole in the free part of the window', () => {
+  for (const which of AFAR)
+    for (const [w, h] of [[2102, 1053], [1440, 900]] as const) {
+      const m = afarDay(which, w, h);
+      pan(m, 90, -240);
+      let whole = 0;
+      for (let i = 0; i < 9; i++) {
+        zoomTo(m, 0.8);
+        rest(m);
+        const all = m.chats.map((c) => [c.x * across(m) + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.y + c.h! / 2) * m.k + m.ty] as const);
+        const [top, end] = [Math.min(...all.map((q) => q[1])), Math.max(...all.map((q) => q[2]))];
+        if (bounds(m)[3] * m.k - bounds(m)[1] * m.k > h - 80 - 110 || allBeside(m) < across(m) - 0.001) continue;
+        whole++;
+        expect([which, w, m.k, top >= 80, end <= h - 80, all.every(([x]) => x > 0 && x < w)]).toEqual([which, w, m.k, true, true, true]);
+      }
+      expect([which, w, whole > 0]).toEqual([which, w, true]);
+    }
 });
 
 it('from afar a press on a card is a press on that chat, and a drag takes it as long as its name stands there; later it takes the map', () => {

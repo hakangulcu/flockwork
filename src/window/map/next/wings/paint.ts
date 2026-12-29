@@ -18,12 +18,13 @@ import { MORE, ROW, shownOf } from './questions';
 import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { shortName } from '../../../components/icons';
-import { across, clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
+import { across, clean, farAt, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords, RING } from './layout';
 import { atWorkIn, branchOf, doesIn, doesOf, groundOf, nameOf, trackAt, wayOf, wordOf, type Track, type Way } from './tracks';
 import { NOT_HEARD } from '../../../told';
 import { calls, doing, inFrame, lasted, latest, overWords, questionState, plural, short, since, TOLD, when, why } from './world';
 
+const ORDERS = 0.44; // how small the map still shows what he ordered: that goes first
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
 
@@ -46,8 +47,15 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const open = trackAt(m, m.sel)?.id; // the line of the job that is open at the side
   const isOn = (id: string) => id === m.hov || id === m.sel || id === open;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
-  const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that its letters can not be read
-  m.near = near;
+  // Words come and go in time once he crosses the size, not over a part of the zoom: wherever he stops they can be read, or are not there.
+  const toward = (was: number, on: boolean): number => {
+    const to = was + (Number(on) - was) * speed(16);
+    if (Math.abs(to - Number(on)) < 0.03) return Number(on);
+    m.moving = true;
+    return to;
+  };
+  const near = (m.near = toward(m.near, k >= farAt(m))); // 0: so far away that its letters can not be read
+  m.orders = toward(m.orders, near >= 0.5 || k >= ORDERS);
   const far = 1 - smooth(0.3, 0.62, near); // 1: then the same cards say less, in letters that keep their size
   const pieces = far > 0.01 || m.frames.length ? piecesOf(m) : [];
   const titles = new Map(pieces.map((p) => [p.first.id, p.first.group ? inFrame(p.first) : p.name])); // the first card of a piece has its name, those it leads their role
@@ -1016,7 +1024,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const occupied: Area[] = []; // where other words have no room
   // Neither behind the sentence, nor under a band, nor half outside.
   const clears = (x: number, y0: number, y1: number): boolean => (loose ? stands(m, y0, y1, null) : isClear(m, Math.max(0, x), y0, Math.max(0, x) + 1, y1, 0));
-  const orderIn = near >= 0.5 ? 1 : smooth(0.42, 0.46, k); // what he ordered goes first when the map gets smaller
+  const orderIn = smooth(0, 1, m.orders);
   const sized = (least: number, size: number) => Math.max(least, grown(m, size) * k);
   function frameOf({ root, x0, y0, x1, y1 }: Frame): void {
     const p = pieces.find((q) => q.first === root);
@@ -1037,7 +1045,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // Its head: how it stands, its name, how many of it work, and what he ordered.
     const high = HEAD * m.Z * k * 0.94;
     const order = root.his ? root.order : null;
-    const two = order ? orderIn * smooth(39, 44, high) : 0;
+    const two = order && high > 41 ? orderIn : 0;
     const [big, small] = [Math.max(least, Math.min(sized(15, 17), high * 0.8)), Math.max(least, Math.min(sized(13, 14), high * 0.75))];
     const y = t + lerp(high / 2 + big * 0.36, high / 2 - 4, two);
     const [sx, R] = [l + PAD * kx + 7, Math.min(r - PAD * kx, sides ? rightOf(m) - 16 : Infinity)];
@@ -1149,7 +1157,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       }
     }
     // What he ordered goes first when the map gets smaller.
-    const orders = far * smooth(0.42, 0.46, k);
+    const orders = far * orderIn;
     if (orders > 0.02)
       for (const c of m.chats) {
         const [part] = c.his && c.order && !c.group && !isOver(m, c) && !m.loud.has(c.id) && c.inside > 0.5 ? leadCurves(m, c).slice(-1) : [];

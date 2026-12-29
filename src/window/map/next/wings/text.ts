@@ -1,5 +1,5 @@
 // Words on a canvas: how wide they are, and where a line of them ends. What was once worked out is kept.
-import { one, type Model } from './model';
+import { clamp, lerp, one, wide, type Model } from './model';
 
 const FAMILY = '-apple-system,"SF Pro Text",system-ui,sans-serif';
 export const font = (size: number, weight = 400): string => `${weight} ${size}px ${FAMILY}`;
@@ -7,13 +7,14 @@ export const font = (size: number, weight = 400): string => `${weight} ${size}px
 export const grown = (m: Model, size: number): number => (m.KF < 0.93 ? Math.max(size, Math.round((2 * (one(m, 'type-least') + 0.3)) / m.KF) / 2) : size);
 
 // Far begins where the letters of the cards would be smaller than this, in px of the window. From there on all goes on getting lower, but
-// not narrower, as long as all columns have room beside each other: so a card stays wide enough for its name. Between the two there is
-// no border: the width only stops, and goes on with the height once the columns would not fit any more.
-const LETTERS = 11.5;
+// not narrower: a card takes back the width that its sentence needs, as long as all columns have room beside each other. Between the two
+// there is no border: it gets that width bit by bit over the first part of the way, and gives it up again once the columns would not fit.
+const [LETTERS, CARD, WIDENS] = [11.5, 312, 0.72];
 export const farAt = (m: Model): number => LETTERS / grown(m, one(m, 'type-words')); // the size at which that is
+export const widest = (m: Model): number => Math.max(farAt(m), CARD / (wide(m, 'card-w') * m.Z)); // the size at which a card has that width
 export function across(m: Model, k = m.k): number {
   const far = farAt(m);
-  return k >= far ? k : Math.max(k, Math.min(far, m.columns));
+  return k >= far ? k : Math.max(k, Math.min(m.columns, lerp(widest(m), far, clamp((k / far - WIDENS) / (1 - WIDENS)))));
 }
 
 const widths = new Map<string, number>();

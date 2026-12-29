@@ -818,7 +818,7 @@ export const questionState = (m: Model, q: Question): string => (q.is === 'works
 export interface Top {
   title: string;
   asks: { id: Id; text: string } | null;
-  ended: { id: Id; text: string } | null; // chats that ended with a question to him: the newest, and the words of Home. Not yellow
+  ended: { id: Id; text: string } | null; // chats that ended with a question to him: the newest, and the words of Home. Yellow as who asks: it needs him
   limits: string; // '' or what is used up
   failed: number;
   hush: { id: Id; text: string } | null; // chats without a sign

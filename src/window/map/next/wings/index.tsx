@@ -800,7 +800,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               !offline && !offers && !counts?.reads && say.rest && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
             {say.ended && (
-              <button className="c-link" onClick={() => onOpen({ kind: 'chat', id: say.ended!.id })}>
+              <button className="c-link" data-is="asks" onClick={() => onOpen({ kind: 'chat', id: say.ended!.id })}>
                 {say.ended.text}
               </button>
             )}

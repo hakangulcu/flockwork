@@ -9,7 +9,7 @@ import { countsOf, listHigh } from './questions';
 import { NOT_HEARD } from '../../../told';
 import { frames, stand, talkRooms } from '../hands/places';
 import { allOf, failedIn, groundOf } from './tracks';
-import { firstOf, width, wrap } from './text';
+import { firstOf, width, widthAt, wrap } from './text';
 import { AGAIN, askers, isBusy, when, doneIn, nameLines, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
@@ -405,6 +405,22 @@ export function bounds(m: Model): [number, number, number, number] {
   for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
   for (const f of m.frames) [x0, y0, x1, y1] = [Math.min(x0, f.x0), Math.min(y0, f.y0), Math.max(x1, f.x1), Math.max(y1, f.y1)];
   return [x0, y0, x1, y1];
+}
+
+// The same from afar, sideways: the cards and what stands beside them, where a card has only a few words beside its dots. Those keep
+// their size, so they are px of the window. First where it begins.
+const FEW_WORDS = 220; // px of the window that they take at most
+export function span(m: Model): [x0: number, ends: [x: number, words: number][]] {
+  const H = half(m);
+  const chats = m.chats.filter((c) => c.vis >= 0.3);
+  const dots = chats.flatMap((c) => {
+    const all = c.agents.filter((a) => isLive(a) && a.app > 0.5);
+    const right = all.filter((a) => a.sg > 0);
+    if (!all.length) return [];
+    return [[Math.max(c.x, ...right.map((a) => a.gx)), 9 + (all.length === 1 ? Math.min(FEW_WORDS, widthAt(m, all[0]!.full, 12)) : 130)] as [number, number]];
+  });
+  const x0 = Math.min(m.him.x - 40, ...chats.map((c) => c.x - H), ...m.agents.filter((a) => isLive(a) && a.app > 0.5).map((a) => a.gx - 8), ...m.frames.map((f) => f.x0));
+  return [x0, [[m.him.x + 60, 0], ...chats.map((c): [number, number] => [c.x + H, 0]), ...m.jobs.filter((t) => t.vis >= 0.3).map((t): [number, number] => [t.x + H, 0]), ...m.frames.map((f): [number, number] => [f.x1, 0]), ...dots]];
 }
 
 /* ---------- how close: a small window shows less, not smaller ---------- */

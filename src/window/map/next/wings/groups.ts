@@ -2,13 +2,12 @@
 // the map opens, and with "Tidy up"; in between nobody changes his column. The arithmetic of the places is in hands/column.ts.
 import type { Id } from '../../../../shared/protocol';
 import { hisOf } from '../hands/column';
-import { EDGE, FOOT, ROOF } from './camera';
-import { bounds, layout } from './layout';
+import { EDGE, FOOT, ROOF, allBeside } from './camera';
+import { layout } from './layout';
 import { level, type Chat, type Deal, type Frame, type Model, type Msg, type Talk } from './model';
 import { half } from './paths';
 import { begins } from './pieces';
 import { asIfStill } from './rows';
-import { farAt } from './text';
 import { roomOf } from './tracks';
 import { latest } from './world';
 
@@ -16,7 +15,7 @@ import { latest } from './world';
 // two columns, where the lines run.
 export const [PAD, HEAD, SAID, LANE] = [24, 108, 48, 72];
 const SAYS = 0.4; // how small a card still says its sentence: a column that fits the height so needs no second one
-const CARD = 296; // px of the window: how wide a card has to be at least in two columns, from afar
+const CARD = 280; // px of the window: how wide a card has to be at least in two columns, from afar. 312 has no room beside the strip of the list
 
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const rootOf = (c: Chat): Chat => (c.parent ? rootOf(c.parent) : c);
@@ -33,7 +32,7 @@ function mark(m: Model, groups: readonly Chat[]): void {
 
 // px of the map that a column has at most, and both together.
 const mostHigh = (m: Model): number => (m.VH - m.top.bottom - ROOF - FOOT) / SAYS;
-const mostWide = (m: Model): number => (m.VW - 2 * EDGE) / Math.min(CARD / (2 * half(m)), farAt(m));
+const mostWide = (m: Model): number => ((m.VW - 2 * EDGE) * 2 * half(m)) / CARD;
 
 type Box = [x0: number, y0: number, x1: number, y1: number];
 function around(m: Model, all: readonly Chat[], at: 'now' | 'later'): Box {
@@ -76,8 +75,7 @@ export function deal(m: Model, lay: () => void): void {
   }
   m.deal = { ...one, second };
   lay();
-  const [x0, , x1] = bounds(m);
-  if (x1 - x0 > mostWide(m)) [m.deal, m.second] = [one, 0];
+  if (allBeside(m) * 2 * half(m) < CARD) [m.deal, m.second] = [one, 0];
 }
 
 // "Tidy up" while he looks: the columns are dealt from how large all are now, and the cards glide there. Where they begin stays.
