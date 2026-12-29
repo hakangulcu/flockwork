@@ -443,6 +443,18 @@ it('names the day of what is not today: until when an account is used up, and wh
   tellTimesAs('en-BE-u-hc-h23');
   const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
   expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
+  // A time that was written before is not remembered over midnight, in another time zone or in the other way to write hours.
+  const zone = process.env.TZ;
+  const said = (now: string) => clock('2026-12-22T13:05:00Z', Date.parse(now));
+  process.env.TZ = 'Europe/Brussels';
+  const says = [said('2026-12-22T22:59:00Z'), said('2026-12-22T23:01:00Z')];
+  process.env.TZ = 'Asia/Tokyo';
+  says.push(said('2026-12-22T14:00:00Z'));
+  tellTimesAs('en-US-u-hc-h12');
+  says.push(said('2026-12-22T14:00:00Z'));
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+  expect(says).toEqual(['14:05', 'Tue 14:05', '22:05', '10:05 PM']);
   tellTimesAs();
 });
 
