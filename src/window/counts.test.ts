@@ -14,6 +14,8 @@ import { newModel, valuesOf } from './map/next/wings/model';
 import { sync, topOf } from './map/next/wings/world';
 import { Model, troubleOf } from './model';
 import { columnsOf } from './projects/columns';
+import { ProjectsPage, type ProjectsPageProps } from './projects/ProjectsPage';
+import { SmallWindow, type SmallWindowProps } from './small/SmallWindow';
 import { initialState, reduce } from './state/reducer';
 
 const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
@@ -107,7 +109,7 @@ it('the head of a map leaves the agents out where the side would cut it', () => 
   expect([topOf(m, at).title, topOf(m, at, (s) => s.length < 30).title, topOf(m, at, () => true).title]).toEqual(['2 of 3 chats and 40 agents at work', '2 of 3 chats at work', '2 of 3 chats and 40 agents at work']);
 });
 
-it('the head of a map says like Home that chats ended with a question, whether they rest or work', () => {
+it('the head of a map, All projects and the small window say like Home that chats ended with a question, whether they rest or work', () => {
   const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   const asked = (id: string, min: number, over: Partial<Chat> = {}) => plain({ id, words: { seq: 2, orderAt: at(min + 1), answeredAt: at(min), ends: { id: `ends:${id}`, text: 'Shall I merge it?', at: at(min), over: true } }, ...over });
   const both = (...chats: Chat[]) => {
@@ -115,6 +117,13 @@ it('the head of a map says like Home that chats ended with a question, whether t
     const m = newModel(valuesOf(() => '1'), () => 0, Date.now());
     sync(m, { app: { ...app, tasks: [], chats }, transcripts: {}, project: chats[0]!.projectId }, Date.now());
     const { ended, asks, rest } = topOf(m, countOf(model));
+    const said = ended?.text ?? NOBODY_WAITS;
+    const props = { model, projects: model.projects, ready: new Map(), kept: { hidden: [], folded: [], opened: [] }, opened: null, sideWidth: 0, acts: null, children: null } as unknown as ProjectsPageProps;
+    const small = { model, before: model, conn: null, since: at(0), projects: [], note: '' } as unknown as SmallWindowProps;
+    for (const html of [renderToStaticMarkup(createElement(ProjectsPage, props)), renderToStaticMarkup(createElement(SmallWindow, small))]) {
+      expect([said, NOBODY_WAITS].map((x) => html.includes(x))).toEqual([true, !ended]);
+      expect(new RegExp(`<button class="[^"]*"( title="[^"]*")?>${said}</button>`).test(html)).toBe(!!ended); // one can press it, and it is not yellow
+    }
     return [ended, asks, rest, homeNow(model, piecesOf(model), at(0)).title];
   };
   expect(both(asked('a', 9))).toEqual([{ id: 'a', text: '1 chat ended with a question' }, null, false, '1 chat ended with a question']);

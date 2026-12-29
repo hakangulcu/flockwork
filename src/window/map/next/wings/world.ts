@@ -257,7 +257,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
         : step && !startsNow(now1) && !now1.quietSince ? { text: step, step: true } // of a silent one the foot of the card says it
         : { text: lineOf({ kind: 'said', text: old.text, at: new Date(old.at).toISOString(), quoted: true, chatId: c.id, old: true }, { clock: (at) => when(m, Date.parse(at)) }), step: false };
       // The step of its own plan, where its last sentence was before its order, or tells him nothing.
-      const plan = atWork(now1) && !offline && !now1.quietSince ? planSays(now1 as Protocol) : null;
+      const plan = !offline && !now1.quietSince ? planSays(now1 as Protocol) : null;
       if (plan && (!old || !telling(old.text) || (c.doing && !c.doing.step))) c.doing = { text: plan, step: true };
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app

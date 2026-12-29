@@ -2682,14 +2682,20 @@ it('a piece of work is a task, or a chat that he gave an order to, with all that
 it('at work a piece says the step of its plan and the next one, who helps it and its short questions; that it waits is no result, and at rest no plan stands', () => {
   const words = (change?: (c: MapChat) => Partial<MapChat>) => wordsOfPieces(away(afarDay('shape', 1440, 900, change)));
   const look = 'Fresh look at the checkout';
+  const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
   const its = words();
   expect(its[look]!.slice(2)).toEqual(['Step 3 of 7: Collect the findings · Then: Check the five worst ones', '5 agents at work · 7 questions to Gemini: 3 at work, 4 answered · Order data helps', ['Tax is rounded per line and again for the sum, so some bills are one cent too high.', 'The first fault is confirmed: a gift card can be used twice when two pages are open.']]);
   expect(its['Order data']!.slice(2, 4)).toEqual(['Reading the bills of last month', `Helps ${look}`]);
-  // Nobody knows whether an old plan still holds, nor one from before his last order: its time stands with it.
-  const old = words((c) => (c.plan ? { plan: { ...c.plan, at: new Date(NOW - 11 * 60_000).toISOString() } } : {}));
-  expect(old[look]![2]).toMatch(/Check the five worst ones · plan of /);
+  // One from before his last order: nobody knows whether it still holds.
+  expect(words((c) => (c.plan ? { plan: { ...c.plan, at: ago(60) } } : {}))[look]![2]).toBe('Reading answers');
+  // A lead that waits for a chat keeps its plan.
+  expect(words((c) => (c.plan ? { state: 'waiting_for_chat', agents: [], step: null } : {}))[look]![2]).toBe(its[look]![2]);
   const over = words((c) => (c.found === 'command' || c.plan ? { state: 'idle', agents: [] } : {}));
   expect([over[look]![1], over[look]![2], over[look]![3]]).toEqual([expect.stringMatching(/^Finished/), '', '7 questions to Gemini, all answered · Order data helps']);
+  // A question to him stays open while its chat goes on: what it said since is the news, and the question stands beside it.
+  const asks = (state: 'idle' | 'working') => words((c) => (c.name === 'Autumn prices' ? { state, words: { ...c.words!, ends: { id: 'e', text: 'Shall the old prices go?', at: ago(40), over: true } } } : {}))['Autumn prices']!;
+  expect(asks('idle').slice(1)).toEqual(['Ended with a question', 'Shall the old prices go?', '', its['Autumn prices']![4]]);
+  expect([asks('working')[1], asks('working')[3]]).toEqual([expect.stringMatching(/^At work/), '1 chat ended with a question']);
   // His next word to the one that helps ends that.
   expect(words((c) => (c.name === 'Order data' ? { words: { ...c.words!, userAt: new Date(NOW).toISOString() } } : {}))['Order data']![3]).toBe('');
 });

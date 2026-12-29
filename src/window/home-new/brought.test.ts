@@ -149,6 +149,15 @@ it('after the merge the chat that led the task does not say what it said before 
   expect(says(merge({}, later)).text).toBe('The next one is the zone table.');
 });
 
+it('an old question to him hides no newer result: the question stands in its own list, the result among the news', () => {
+  const ends = { id: 'ends:1', text: 'May I clean the old logs?', at: ago(20), over: true as const };
+  const s = change(day('back').s, 'h-hello', {}, { ends, answeredAt: ago(5), said: { text: 'Three tests fail on main.', at: ago(5) } });
+  const model = modelOf(s);
+  const list = piecesOf(model);
+  expect(homeNow(model, list, ago(60)).ended.map((x) => x.text)).toContain('May I clean the old logs?');
+  expect(besides(list, [], null, NOW).out).toContainEqual(expect.objectContaining({ text: 'Three tests fail on main.', isNew: true }));
+});
+
 describe('several chats in one', () => {
   const rests = (s: ClientState, id: string, min: number, text: string) => change(s, id, { state: 'idle', step: null, waitingFor: null, parentId: null, lookedAt: undefined }, { said: { text, at: ago(min) }, answeredAt: ago(min), userAt: ago(60), orderBy: undefined, asks: undefined });
 

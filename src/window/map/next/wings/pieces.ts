@@ -2,8 +2,8 @@
 // letters that keep their size, and where these words stand. A piece is a task with its branch, or else a chat that he gave an order to,
 // each with all that it leads, down to the next task. Nothing changes its place for it, and nothing is drawn here (paint.ts).
 import type { Id } from '../../../../shared/protocol';
-import { endedAsking, planNow } from '../../../../shared/says';
-import { isShort } from '../../../counts';
+import { endedAsking, planNow, planSays } from '../../../../shared/says';
+import { endedWords, isShort } from '../../../counts';
 import { stepText } from '../../../model';
 import { startsNow } from '../../../../shared/map-data';
 import { farY } from './beyond';
@@ -37,7 +37,6 @@ export interface Piece {
 }
 export const PIECE = 'piece:';
 const MOST_SAID = 300; // letters: more never has room in two lines
-const OLD_PLAN = 10 * MIN;
 
 const isOver = (c: Chat): boolean => c.t.st.k === 'rests' && c.t.st.text.startsWith('Finished');
 const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : -Infinity);
@@ -93,10 +92,11 @@ export function telling(text: string): string {
   while (all[0] !== undefined && EMPTY.some((e) => e.test(all[0]!))) all.shift();
   return all.join(' ');
 }
-// What a chat does now, as far as the app knows it: the step of its plan first.
-const stepOfPlan = (c: Chat): string => ((p) => (p?.step ? `Step ${p.step.n} of ${p.of}: ${p.step.text}` : ''))(planNow(c.now as Parameters<typeof planNow>[0]));
+// What a chat does now, as far as the app knows it: the step of its plan first. Whether that still holds says planSays alone.
+const stepOfPlan = (c: Chat): string => planSays(c.now as Parameters<typeof planSays>[0]) ?? '';
 const stepNow = (c: Chat): string => (c.works && !startsNow(c.now) && !c.now.quietSince && stepText(c.now as Parameters<typeof stepText>[0])) || '';
 const question = (m: Model, c: Chat): string => endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.text ?? '';
+const askedSince = (m: Model, c: Chat): number => time(endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.at);
 const whyOf = (c: Chat): string => c.inShort || c.now.words?.failed?.text || '';
 // The newest sentences of a chat that tell something, the newest first. Not its answer to another chat, unless it works for that one.
 function cameOf(m: Model, c: Chat, forChats: boolean): { at: number; text: string }[] {
@@ -118,7 +118,11 @@ export function sentenceOf(m: Model, c: Chat): { s: string; is: Stands } {
   if (k === 'failed') return { s: clean(whyOf(c)), is: 'failed' };
   if (k === 'limit' || k === 'silent') return { s: c.t.st.text, is: 'still' };
   const came = cameOf(m, c, true)[0]?.text ?? '';
-  return c.works ? { s: stepOfPlan(c) || stepNow(c) || came, is: 'works' } : { s: question(m, c) || came, is: 'rests' };
+  if (c.works || stepOfPlan(c)) return { s: stepOfPlan(c) || stepNow(c) || came, is: 'works' };
+  // What it said after its question to him is the news, and the question stands beside it.
+  const asked = question(m, c);
+  const later = asked ? (cameOf(m, c, true).find((s) => s.at > askedSince(m, c))?.text ?? '') : came;
+  return { s: [later, asked && (later ? `Ended with a question: ${asked}` : asked)].filter(Boolean).join(' '), is: 'rests' };
 }
 
 function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
@@ -147,14 +151,11 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
     { s: task?.pull && !task.pull.merged ? `Pull request ${task.pull.number} open` : '' },
     { s: n < 2 ? '' : over.length === n ? `${n === 2 ? 'Both' : `All ${n}`} chats finished` : [works.length && `${works.length} of ${n} chats at work`, over.length && `${over.length}${works.length ? '' : ` of ${n} chats`} finished`].filter(Boolean).join(', ') },
   ].filter((b) => b.s);
-  // Its plan holds while it works. When he gave an order since, or it is old, its time stands with it.
-  const plan = is === 'works' ? planNow(first.now as Parameters<typeof planNow>[0]) : null;
-  const step = plan ? stepOfPlan(first) : '';
-  const dated = plan && step && (m.now - time(plan.at) > OLD_PLAN || time(plan.at) < time(first.now.words?.userAt)) ? `plan of ${when(m, time(plan.at))}` : '';
-  const next = step && plan?.next ? `Then: ${plan.next}` : '';
+  const step = is === 'works' || is === 'rests' ? stepOfPlan(first) : ''; // also while it waits for a chat
+  const next = step && planNow(first.now as Parameters<typeof planNow>[0])?.next;
   const does = [first, ...works.sort((a, b) => time(b.now.step?.since) - time(a.now.step?.since))].find(stepNow);
   const rests = is === 'over' || is === 'rests' || is === 'still';
-  const says = is === 'asks' ? by(one1, one1.inShort || one1.asks || '') : is === 'failed' ? by(one1, whyOf(one1)) : is === 'ended' ? by(ended[0]!, question(m, ended[0]!)) : is === 'works' ? (step ? [step, !next && dated].filter(Boolean).join(' · ') : does ? by(does, stepNow(does)) : '') : '';
+  const says = is === 'asks' ? by(one1, one1.inShort || one1.asks || '') : is === 'failed' ? by(one1, whyOf(one1)) : is === 'ended' ? by(ended[0]!, question(m, ended[0]!)) : step || (is === 'works' && does ? by(does, stepNow(does)) : '');
   const forChats = !!helps(m, first);
   const marks = whole.flatMap((c) => c.agents.filter((a) => a.app > 0.5 && (isLive(a) || c.open > 0.5)).map((a) => a.gx));
   return {
@@ -163,9 +164,10 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
     y0: Math.min(...whole.map((c) => c.y - c.U)), y1: Math.max(...whole.map((c) => c.y + c.D)),
     name: task?.name ?? first.name,
     goes: says ? [{ s: says }] : rests ? far : [],
-    then: [next, next && dated].filter(Boolean).join(' · '),
+    then: next ? `Then: ${next}` : '',
     who: [
       ...(rests && !says ? [] : far),
+      ...(ended.length && is !== 'ended' ? [{ s: endedWords(ended.length) }] : []), // it works on, or something else comes first
       ...(agents ? [{ s: `${plural(agents, 'agent')} at work` }] : []),
       ...whole.filter((c) => c.asked).map((c) => ({ s: `${c.name}${c.asked!.every((q) => q.is === 'over') ? ', ' : ': '}${countsOf(c).map((x) => x.text).join(', ')}`, bad: c.asked!.some((q) => q.is === 'failed') })),
     ],
