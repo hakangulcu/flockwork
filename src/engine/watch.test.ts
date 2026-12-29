@@ -18,8 +18,8 @@ function chat(watch = new Watch(), id = 'c', home = '/repo') {
   const agent = (callId: string, status: 'started' | 'done' | 'failed', more: object = {}) => line({ type: 'subagent', callId, status, description: '', agentId: `id-${callId}`, ...more });
   return {
     watch, line, call, back, agent,
-    user: () => (line({ type: 'user_text', text: 'Go on', from: 'user' }), watch.stands(id, 'works')),
-    ends: () => (line({ type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }), watch.stands(id, 'ended')),
+    user: () => (line({ type: 'user_text', text: 'Go on', from: 'user' }), watch.stands(id, true)),
+    ends: () => (line({ type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }), watch.stands(id, false)),
     bash: (command: string, ok = true, text = '', by: string | null = null, input: object = {}) => back(call('Bash', { command, ...input }, by), ok, text),
     edit: (file: string, was: string, now_: string, by: string | null = null) => {
       const callId = call('Edit', { file_path: file, old_string: was, new_string: now_ }, by);
@@ -35,8 +35,6 @@ function chat(watch = new Watch(), id = 'c', home = '/repo') {
     says: () => watch.list(id, now).map((w) => watchedWords(w, (at) => at.slice(11, 16))),
   };
 }
-const FAIL = ' Tests  1 failed | 3 passed (4)\n';
-const PASS = ' Tests  4 passed (4)\n';
 
 it('says that the same command failed three times in a row, until it passes', () => {
   const c = chat();
@@ -75,6 +73,23 @@ it('counts no three different commands as one, and no pass in another folder', (
   expect(c.says()).toEqual(['“make lint” failed 3 times in a row']);
   c.bash('cd ../a; make lint'); // the same folder by another way
   expect(c.says()).toEqual([]);
+
+  // After a new turn nobody knows in which folder the shell stands: it may be the one where it failed.
+  for (let n = 0; n < 3; n++) c.bash('cd /repo/web && npm run lint', false, 'boom');
+  c.bash('cd /repo/web');
+  c.user();
+  c.bash('npm run build');
+  expect(c.says()).toHaveLength(1);
+  c.bash('npm run lint');
+  expect(c.says()).toEqual([]);
+});
+
+it('counts no command that he stopped as one that failed', () => {
+  for (const text of ['[Request interrupted by user for tool use]', 'Exit code 137\n[Request interrupted by user for tool use]', 'some lines\n<error>Command was aborted before completion</error>', 'Step was canceled']) {
+    const c = chat();
+    for (let n = 0; n < 3; n++) c.bash('make all', false, text);
+    expect([text, c.says()]).toEqual([text, []]);
+  }
 });
 
 it('hides a secret in the command that it quotes', () => {
@@ -84,9 +99,7 @@ it('hides a secret in the command that it quotes', () => {
   expect(c.says()[0]).toBe('“curl https://x.example/a” failed 3 times in a row'); // it begins with its program
   expect(c.says()).toHaveLength(2);
   c.bash('git push --force -o "password=correct horse battery" origin fix');
-  c.bash('npx vitest run --token "correct horse battery"', false, FAIL);
-  c.ends();
-  expect(c.list()).toHaveLength(4);
+  expect(c.list()).toHaveLength(3);
   expect(JSON.stringify(c.list())).not.toMatch(/abcd1234efgh|horse|battery/);
 });
 
@@ -105,10 +118,10 @@ it('says since when a command runs, unless it is made to stay or may wait for hi
   expect(c.list()).toEqual([]);
 
   const callId = c.call('Bash', { command: 'python slow.py' });
-  c.watch.stands('c', 'works', { asks: true });
+  c.watch.stands('c', true, { asks: true });
   c.later(61 * MIN);
   expect(c.list()).toEqual([]);
-  c.watch.stands('c', 'works', { at: new Date(START + 130 * MIN).toISOString() }); // he allowed it: it runs since then
+  c.watch.stands('c', true, { at: new Date(START + 130 * MIN).toISOString() }); // he allowed it: it runs since then
   c.later(30 * MIN);
   expect(c.list()).toEqual([]);
   c.later(60 * MIN);
@@ -116,7 +129,7 @@ it('says since when a command runs, unless it is made to stay or may wait for hi
   c.back(callId, true);
   behind('python train.py', 'b2');
   c.later(61 * MIN);
-  c.watch.stands('c', 'works', { gone: true }); // its CLI ended, and that with it
+  c.watch.stands('c', true, { gone: true }); // its CLI ended, and that with it
   expect(c.list()).toEqual([]);
 
   // What a command prints is not the word of the CLI.
@@ -128,10 +141,7 @@ it('says since when a command runs, unless it is made to stay or may wait for hi
   c.later(61 * MIN);
   expect(c.says()).toEqual(['A command runs since 13:33: python train.py']);
   c.watch.over('c', 'b7');
-  c.bash('npx vitest run', false, FAIL);
-  c.bash('grep -rn "running in background" src', true, 'src/a.ts:1: Command running in background with ID: 77');
-  c.ends();
-  expect(c.says()).toEqual(['Ended while “vitest run” was red']);
+  expect(c.list()).toEqual([]);
 });
 
 it('keeps each check that was taken away until he knows it or it is back', () => {
@@ -172,66 +182,17 @@ it('takes no harmless edit or word for a check that was taken away', () => {
   c.bash('git push --force origin main 2>&1 | tail -5', true, 'To github.com:x/y.git\n + 1a2b3c4...5d6e7f8 main -> main (forced update)');
   c.bash('git commit -n -m x | cat; git status', true, '[main 1a2b3c4] x\n 1 file changed');
   expect(c.list().map((w) => w.how)).toEqual(['forced', 'unchecked']);
-});
 
-it('says that a turn or an agent ended while a check was red, until it passes in that folder', () => {
-  const watch = new Watch();
-  const c = chat(watch);
-  c.user();
-  c.bash('npx vitest run', false, FAIL);
-  c.bash('npx vitest run src/a.test.ts', true, PASS);
-  c.bash('npx vitest run', false, FAIL);
-  expect(c.list()).toEqual([]); // it is at it
-  c.ends();
-  expect(c.says()).toEqual(['Ended while “vitest run” was red']);
-  c.user();
-  expect(c.list()).toEqual([]);
-  c.ends();
-  expect(c.list()).toHaveLength(1);
-  const other = chat(watch, 'other', '/repo');
-  other.bash('cd web && npx vitest run', true, PASS); // elsewhere
-  expect(c.list()).toHaveLength(1);
-  other.bash('cd /repo && npx vitest run', true, PASS);
-  expect(c.list()).toEqual([]);
-
-  const by = c.starts('Fix the cart');
-  c.bash('pytest -q', false, '1 failed, 3 passed in 0.12s\n', by);
-  c.agent(by, 'done', { text: 'All good' });
-  expect(c.list()).toMatchObject([{ kind: 'red', what: 'pytest', agent: { callId: by, name: 'Fix the cart' } }]);
-  c.bash('pytest', true, '4 passed in 0.12s\n');
-  expect(c.list()).toEqual([]);
-
-  // Two checks of one command are two findings, and he knows one of them.
-  c.bash('npx vitest run; npx tsc --noEmit', false, `${FAIL}\nsrc/a.ts(1,2): error TS2322: no`);
-  c.ends();
-  expect(new Set(c.list().map((w) => w.id)).size).toBe(2);
-  c.watch.knows('c', c.list()[0]!.id);
-  expect(c.says()).toEqual(['Ended while “tsc --noEmit” was red']);
-});
-
-it('says nothing of a red check once something behind it may have changed files, nor of a trial file', () => {
-  for (const after of ['git checkout src/a.ts', 'git stash', 'cp /tmp/a.ts src/a.ts', "sed -i '' s/a/b/ src/a.ts", 'rm src/a.ts', 'echo x > src/a.ts', 'python3 fix.py', 'for f in a b; do echo $f; done']) {
-    const c = chat();
-    const by = c.starts('Review');
-    for (const who of [by, null]) {
-      c.bash('npx vitest run', false, FAIL, who);
-      c.bash('git status && git diff | tail -5; git commit -m x', true, '', who);
-    }
-    expect(JSON.parse(c.watch.kept('c')!).reds.map).toHaveLength(2);
-    c.bash(after, true, '', by);
-    c.agent(by, 'done');
-    c.ends();
-    expect([after, c.says()]).toEqual([after, []]);
-  }
-  const c = chat();
-  c.bash("cat > src/zz-try.test.ts <<'E'\nx\nE");
-  c.bash('npx vitest run src/zz-try', false, FAIL);
-  c.ends();
-  expect(c.says()).toEqual([]);
-  c.user();
-  c.bash('npx vitest run src/a.test.ts', false, FAIL);
-  c.ends();
-  expect(c.says()).toEqual(['Ended while “vitest run src/a.test.ts” was red']);
+  // What a fetch in the same line prints is no push, and each push has its own line.
+  const d = chat();
+  const fetched = 'From github.com:x/y\n + 9a8b7c6...1a2b3c4 main -> origin/main  (forced update)';
+  const forced = ' + 1a2b3c4...5d6e7f8 fix -> fix (forced update)';
+  d.bash('git fetch origin && git rebase origin/main && git push --force-with-lease 2>&1 | tail -3', true, `${fetched}\n${no}`);
+  d.bash('git push origin main; git push --force origin fix; git status', true, `   1a2b3c4..5d6e7f8  main -> main\n${no.replaceAll('main', 'fix')}`);
+  d.bash('git push --force origin one; git push --force origin fix; git status', true, `${no.replaceAll('main', 'one')}\n${forced}`);
+  expect(d.says()).toEqual(['A push with force: git push --force origin fix']);
+  d.bash('git fetch origin && git rebase origin/main && git push --force-with-lease 2>&1 | tail -3', true, `${fetched}\n${forced}`);
+  expect(d.says()[1]).toBe('A push with force: git push --force-with-lease');
 });
 
 it('says that an agent ended without a report when who started it goes on for ten minutes without another one', () => {
@@ -277,7 +238,7 @@ it('knows after a restart what is open and what he knows', () => {
   expect(again.takeUp('c', c.watch.kept('c')!)).toBe(14);
   expect(again.list('c', START + 5 * MIN)).toEqual(c.list());
   expect(c.list().map((w) => w.what)).toEqual(['make all', 'git push -f']);
-  for (const other of ['{"seq":', 'null', '{"seq":5,"fails":{}}', '{"seq":5,"reds":{"map":[["x",{}]]}}', '{"seq":5,"taken":[null]}', '{"seq":5,"made":[1]}', '{"seq":"5"}']) {
+  for (const other of ['{"seq":', 'null', '{"seq":5,"fails":{}}', '{"seq":5,"calls":{"map":[["x",{}]]}}', '{"seq":5,"taken":[null]}', '{"seq":5,"known":[1]}', '{"seq":"5"}']) {
     const fresh = new Watch();
     expect([other, fresh.takeUp('c', other), fresh.list('c', START)]).toEqual([other, 0, []]);
   }

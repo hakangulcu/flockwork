@@ -677,11 +677,11 @@ describe('what the app noticed', () => {
 
   it('says what went wrong in a chat once: not again after he opened it, but the next one', () => {
     const one = { id: 'again c1', kind: 'again' as const, what: 'npm test', times: 3, since: ago(9), seq: 12 };
-    const two = { ...one, id: 'red c2', kind: 'red' as const, what: 'pytest' };
+    const two = { ...one, id: 'taken c2 0', kind: 'taken' as const, how: 'forced' as const, what: 'git push -f' };
     const with_ = (...watched: Chat['watched'] & object) => app({ progress: [], sameWork: [], tasks: alone, chats: s.app!.chats.filter((c) => c.id === 'n-vat').map((c) => ({ ...c, watched })) });
     const [line] = noticed(with_(one));
     expect([line!.text, line!.small, line!.thing]).toEqual(['“npm test” failed 3 times in a row', 'Prices with VAT · web-shop', { kind: 'chat', id: 'n-vat', seq: 12 }]);
-    expect(noticed(with_({ ...one, times: 4 }, two), [openedAs(line!)]).map((x) => x.text)).toEqual(['Ended while “pytest” was red']);
+    expect(noticed(with_({ ...one, times: 4 }, two), [openedAs(line!)]).map((x) => x.text)).toEqual(['A push with force: git push -f']);
   });
 
   it('goes by itself once it is not true any more, and says nothing of what is not known', () => {

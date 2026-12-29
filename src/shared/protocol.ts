@@ -1158,7 +1158,7 @@ export interface ChatAgent {
 // once it is not true any more; 'taken' stays until the user knows it.
 export interface Watched {
   id: Id; // for watched_known
-  kind: 'again' | 'long' | 'taken' | 'red' | 'lost'; // a command that fails again and again, or runs for hours; a check that was taken away; an end while a check was red; an agent that ended without a report
+  kind: 'again' | 'long' | 'taken' | 'lost'; // a command that fails again and again, or runs for hours; a check that was taken away; an agent that ended without a report
   what: string; // the command, or the line that was added, without secrets. lost: the agent's name
   how?: 'skip' | 'unchecked' | 'forced'; // of 'taken': a test is skipped now, --no-verify, a push with force
   times?: number; // of 'again': in a row. Of 'lost': so many agents that ended together, and then `what` is empty

@@ -37,9 +37,9 @@ it('puts on a chat what goes wrong in it, once, also over a restart, and starts 
     for (let n = 0; n < 3; n++) bash(ctx, 'npm test', false, ' Tests  1 failed | 2 passed (3)');
     bash(ctx, 'git push --force origin fix', true);
   });
-  await shows('again', 'red', 'taken');
+  await shows('again', 'taken');
   await window({ type: 'watched_known', chatId: h.chat('Lead').id, finding: h.chat('Lead').watched![0]!.id });
-  await shows('red', 'taken');
+  await shows('taken');
   expect(h.turns).toHaveLength(1);
   // Only the user in the window says that he knows it.
   await expect(h.engine.handleCommand({ id: 'x', type: 'watched_known', chatId: h.chat('Lead').id, finding: 'x' } as never, null as never)).rejects.toThrow('Only the user');
@@ -47,8 +47,6 @@ it('puts on a chat what goes wrong in it, once, also over a restart, and starts 
   const { dataDir } = h;
   await h.close(true);
   h = await startHarness({ dataDir });
-  await shows('red', 'taken');
-  await turn((ctx) => bash(ctx, 'npm test', true, ' Tests  3 passed (3)'));
   await shows('taken');
 
   await window({ type: 'set_watches', on: false });

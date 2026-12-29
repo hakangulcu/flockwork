@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { asksUser } from '../shared/trail.js';
 import type { Chat, EngineEvent, Id, IsoTime } from '../shared/protocol.js';
 import type { Store } from './store.js';
-import { Watch, type Stands } from './watch.js';
+import { Watch } from './watch.js';
 
 const SWITCH = 'watches'; // setting: 'off'
 const KEPT = 'watched:'; // and the id of the chat
@@ -13,9 +13,8 @@ const KEEP_MS = 10_000;
 const TICK_MS = 60_000;
 const MISSED = 2_000; // lines that an engine which died had not kept
 
-const ENDED: Chat['state'][] = ['idle', 'finished_unread'];
-const CUT: Chat['state'][] = ['stopped', 'crashed', 'account_limit'];
-const standsOf = (c: Chat): Stands => (c.closedAt || CUT.includes(c.state) ? 'cut' : ENDED.includes(c.state) ? 'ended' : 'works');
+const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'];
+const works = (c: Chat): boolean => !c.closedAt && !RESTS.includes(c.state);
 // Nothing of it runs any more, also not in the background.
 const isGone = (c: Chat): boolean => (c.found || c.openElsewhere ? !!c.closedAt : !c.runs);
 
@@ -124,7 +123,7 @@ export class Watching {
   }
 
   private stands(chat: Chat): void {
-    this.watch.stands(chat.id, standsOf(chat), { asks: asksUser(chat), gone: isGone(chat), at: this.iso() });
+    this.watch.stands(chat.id, works(chat), { asks: asksUser(chat), gone: isGone(chat), at: this.iso() });
   }
 
   private forget(id: Id): void {

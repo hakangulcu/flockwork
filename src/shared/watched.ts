@@ -7,8 +7,6 @@ export function watchedWords({ kind, how, what, times, since }: Watched, clock: 
       return `“${what}” failed ${times} times in a row`;
     case 'long':
       return `A command runs since ${clock(since)}: ${what}`;
-    case 'red':
-      return `Ended while “${what}” was red`;
     case 'lost':
       if (times) return `${times} agents ended without a report`;
       return what ? `Agent “${what}” ended without a report` : 'An agent ended without a report';

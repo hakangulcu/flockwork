@@ -398,7 +398,7 @@ function Main(props: SettingsProps) {
         <Line
           setting="set_watches"
           words="While chats work, say what goes wrong in them"
-          about="A command that fails again and again or runs for hours, a check that was taken away, an end while a check was red, an agent without a report. It asks no model, runs nothing and writes to no chat."
+          about="A command that fails again and again or runs for hours, a check that was taken away, an agent without a report. It asks no model, runs nothing and writes to no chat."
         >
           <Switch on={app.watches} onSwitch={(on) => void run({ type: 'set_watches', on }).catch(() => {})} />
         </Line>

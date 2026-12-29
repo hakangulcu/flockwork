@@ -4,10 +4,10 @@
 import { createHash } from 'node:crypto';
 import type { IsoTime, Id, FileDiff, TranscriptEvent, TranscriptItem, Watched } from '../shared/protocol.js';
 import { bare, endsOf, neverBegan, readCommand, type Reading, type Step } from '../shared/checks.js';
-import { cutOf } from '../shared/cuts.js';
+import { canceledCall, cutOf } from '../shared/cuts.js';
 import { changedIn, folderIn, goesOn, isShell, ranIn, readRequest, startsAnew, toolArgs } from '../shared/request.js';
 import { cutTo } from '../shared/text.js';
-import { callKind, readOf } from '../shared/trail.js';
+import { callKind } from '../shared/trail.js';
 import { hide, ownSecrets } from './hide.js';
 import { mayAnswer } from './last-command.js';
 
@@ -46,7 +46,7 @@ const CHANGES: [RegExp, string][] = [
 ];
 const FOLDER = /^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:;|&&|\n)\s*/;
 // What makes it the same command: who ran it, in which folder, and its words.
-function sameAs(by: string | null, from: string | null, command: string): string {
+function sameAs(by: string | null, from: string | null, command: string): { key: string; words: string; placed: boolean } {
   const to: string[] = [];
   let rest = command;
   for (let m = FOLDER.exec(rest); m; m = FOLDER.exec(rest)) {
@@ -54,8 +54,9 @@ function sameAs(by: string | null, from: string | null, command: string): string
     rest = rest.slice(m[0].length);
   }
   const folder = to.some((x) => /^[-~]|[$`*?]/.test(x)) ? null : go(from, ...to);
-  const words = CHANGES.reduce((text, [re, x]) => text.replace(re, x), rest.trim()).trim();
-  return createHash('sha1').update([by, folder ?? to.join('\n'), words].join('\n\n')).digest('base64url').slice(0, 16);
+  const hash = (...of: (string | null)[]) => createHash('sha1').update(of.join('\n\n')).digest('base64url').slice(0, 16);
+  const words = hash(CHANGES.reduce((text, [re, x]) => text.replace(re, x), rest.trim()).trim());
+  return { key: hash(by, folder ?? to.join('\n'), words), words, placed: folder !== null };
 }
 
 const TEST_FILE = /(?:^|\/)(?:[^/]*[._-](?:test|spec)\.[cm]?[jt]sx?|test_[^/]*\.py|[^/]*_test\.(?:py|go|rb|exs|dart)|[^/]*_spec\.rb|[^/]*Tests?\.(?:java|kt|swift|cs|php))$/;
@@ -99,16 +100,13 @@ const without = (list: readonly string[], those: readonly string[]): string[] =>
   });
 };
 const baseOf = (file: string): string => file.split('/').at(-1)!;
-// The names of test files in a text, each as often as it stands there.
-const testsIn = (text: string): string[] => text.split(/[^\w.@+-]+/).filter((x) => x.length < 200 && TEST_FILE.test(x));
-
+// The verb of a git command, and what stands behind it.
 const verbOf = (w: readonly string[]): { verb: string | null; rest: string[] } => {
   let i = 1;
   if (w[0] === 'git') while (w[i]?.startsWith('-')) i += w[i] === '-C' || w[i] === '-c' ? 2 : 1;
   return w[0] === 'git' ? { verb: w[i] ?? null, rest: w.slice(i + 1) } : { verb: null, rest: w.slice(1) };
 };
-// May it have changed files of the project? A build only writes what it makes.
-const changesFiles = (s: Step): boolean => s.changes && s.kind !== 'build';
+
 // What a step takes away of what guards the code.
 function takes(s: Step): 'unchecked' | 'forced' | null {
   const { verb, rest } = verbOf(bare(s.words));
@@ -119,13 +117,34 @@ function takes(s: Step): 'unchecked' | 'forced' | null {
 }
 
 // Did that step go well? The end of the whole line says it only when nothing behind the step can hide its own: else the output has to show it.
-const WENT = { push: /^\s*[+*=-]?\s*(?:[0-9a-f]{7,40}\.{2,3}[0-9a-f]{7,40}|\[new (?:branch|tag|reference)\])\s+\S+\s+->\s/m, commit: /^\[[^\]\n]{1,200} [0-9a-f]{7,40}\] /m };
+const COMMITTED = /^\[[^\]\n]{1,200} [0-9a-f]{7,40}\] /m;
 function wentWell({ steps }: Reading, i: number, end: string, text: string): boolean {
   if (end === 'passed') return true;
-  const verbs = steps.map((x) => verbOf(bare(x.words)).verb);
-  const verb = verbs[i];
-  if ((verb !== 'push' && verb !== 'commit') || verbs.filter((v) => v === verb).length > 1) return false;
-  return WENT[verb].test(text) && !(verb === 'push' && (verbs.some((v) => v === 'fetch' || v === 'pull') || /\[rejected\]|failed to push/.test(text)));
+  const git = steps.map((x) => verbOf(bare(x.words)));
+  const { verb } = git[i]!;
+  if (verb === 'commit') return git.filter((x) => x.verb === verb).length === 1 && COMMITTED.test(text);
+  return verb === 'push' && pushed(git, i, text);
+}
+// What git says of each branch that it pushed or fetched: " + 1a2b3c4...5d6e7f8 fix -> fix (forced update)".
+const REF = /^\s*(?:[+*]?\s*(?:([0-9a-f]{7,40}\.{2,3}[0-9a-f]{7,40})|\[new (?:branch|tag|reference)\])|!\s*\[[^\]\n]*rejected\])\s+(\S+)\s+->\s+(\S+)/gm;
+function pushed(git: { verb: string | null; rest: string[] }[], i: number, text: string): boolean {
+  const fetches = git.filter((x) => x.verb === 'fetch' || x.verb === 'pull');
+  if (fetches.some((x) => x.rest.some((w) => w.includes(':') && !w.includes('/')))) return false; // it may move a branch here, which reads like a push
+  const lines = [...text.matchAll(REF)]
+    .map(([all, ids, from, to]) => ({ to: to!, went: !all.includes('rejected]'), ours: !to!.startsWith('origin/') && !to!.endsWith(`/${from}`) && (!!ids || !fetches.length || all.includes('rejected]')) }))
+    .filter((l) => l.ours);
+  const pushes = git.flatMap((x, n) => (x.verb === 'push' ? [{ n, to: targetOf(x.rest) }] : []));
+  if (pushes.length === 1) return lines.some((l) => l.went);
+  // Of several, each has its own line: by the name of the branch, or in their order when each has one.
+  const { to } = pushes.find((x) => x.n === i)!;
+  const [mine, those] = to ? [lines.filter((l) => l.to === to), pushes.filter((x) => x.to === to)] : [lines, pushes];
+  return mine.length === those.length && mine[those.findIndex((x) => x.n === i)]!.went;
+}
+// The one branch that a push names for the other side. Null: none, or several.
+function targetOf(rest: string[]): string | null {
+  const refs = rest.filter((w) => !w.startsWith('-')).slice(1);
+  const to = refs.length === 1 ? refs[0]!.replace(/^\+/, '').split(':').at(-1)!.replace(/^refs\/heads\//, '') : '';
+  return to && to !== 'HEAD' ? to : null;
 }
 
 // Without what is secret, and that goes to the end of its quotes: "password=one two".
@@ -155,6 +174,12 @@ const MOVED = 'Command (?:was moved to the background|was manually backgrounded|
 const BEHIND = new RegExp(`^(?:Command running in (?:the )?background|${MOVED})\\b[^\\n]{0,40}?\\bID: ?([\\w-]+)[^\\n]*(?:\\n+${CWD}[^\\n]*)?\\s*$`);
 const BEHIND_AGY = /^\s*(?:Created At: [^\n]*\n)?Tool is running as a background task with task id: ([\w/-]+)\s*(?:\nTask Description: |$)/;
 const MOVED_LAST = new RegExp(`\\n${MOVED}\\b[^\\n]*(?:\\n+${CWD}[^\\n]*)?\\s*$`); // behind its output: enough to say that its end is not known
+// How it would have ended nobody knows: he stopped it, or its time was over.
+const STOPPED = /^\s*(?:<error>)?\s*(?:\[Request interrupted by user|Command was aborted|Command timed out after|Command was terminated by signal or canceled)/;
+function wasStopped(item: { ok: boolean; text: string }): boolean {
+  const lines = item.text.trim().split('\n');
+  return !item.ok && (canceledCall(item) || [...lines.slice(0, 2), lines.at(-1)!].some((l) => STOPPED.test(l)));
+}
 const behindOf = (call: Call, text: string): string | null => (call.name === 'run_command' ? BEHIND_AGY : BEHIND).exec(text)?.[1] ?? null;
 
 /* ---------- what is kept of a chat ---------- */
@@ -170,7 +195,6 @@ interface Call {
   behind?: true;
   file?: string;
   skips?: Skips[];
-  reads?: string; // a test file
   of?: string[]; // the tasks and agents that it ends, or asks about
 }
 interface Row {
@@ -178,31 +202,26 @@ interface Row {
   at: IsoTime;
   seq: number;
   by: string | null;
-  callId: string; // of a check: and which step of it
+  callId: string;
   name?: string; // of the agent, which may have left the list
 }
 const EMPTY = () => ({
   seq: 0,
   home: '',
   dir: null as string | null, // where its shell stands; null: not known
-  stands: 'works' as Stands,
+  works: true, // its turn is open
   asks: false,
   cut: false,
   calls: new Map<string, Call>(),
-  fails: new Map<string, Row & { times: number; last: IsoTime }>(), // by sameAs
-  reds: new Map<string, Row & { kind: string; ended?: true }>(), // by folder and kind: the last run of a check failed
-  behind: new Map<string, Row & { stays?: true }>(), // the chat's own commands in the background, by the id of the CLI
+  fails: new Map<string, Row & { times: number; last: IsoTime; words: string; placed: boolean }>(), // by sameAs
+  behind: new Map<string, Row>(), // the chat's own commands in the background that are not made to stay, by the id of the CLI
   over: [] as string[], // those that ended, also before their result said that they run
   agents: new Map<string, Agent>(), // by the call that started them, until they hand over a report
   killed: [] as string[], // agents that the chat ended itself
   taken: [] as Watched[],
-  there: [] as string[], // names of test files that it read or edited, and that nothing in it had made before
-  made: [] as string[], // of those that it, or a command of it, may have made
   known: [] as Id[],
 });
 type Kept = ReturnType<typeof EMPTY>;
-// ended: its turn is over, and it was no end that somebody or something else made.
-export type Stands = 'works' | 'ended' | 'cut';
 
 function put<V>(map: Map<string, V>, key: string, value: V): void {
   map.delete(key);
@@ -210,7 +229,7 @@ function put<V>(map: Map<string, V>, key: string, value: V): void {
   if (map.size > MANY) map.delete(map.keys().next().value!);
 }
 // What was kept can be of another version, or damaged.
-const NEEDS: Partial<Record<keyof Kept, string[]>> = { calls: ['name', 'command'], fails: ['what', 'last', 'callId'], reds: ['what', 'kind', 'callId'], behind: ['what', 'callId'], agents: ['name', 'state'] };
+const NEEDS: Partial<Record<keyof Kept, string[]>> = { calls: ['name', 'command'], fails: ['what', 'last', 'callId', 'words'], behind: ['what', 'callId'], agents: ['name', 'state'] };
 const strings = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isTime = (v: unknown): boolean => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 type Any = Record<string, unknown>;
@@ -279,10 +298,9 @@ export class Watch {
   goesBy(now: number): Id[] {
     const old = (at: IsoTime) => now - Date.parse(at) >= this.limits.keepMs;
     for (const [id, c] of this.chats) {
-      const had = c.fails.size + c.reds.size;
+      const had = c.fails.size;
       for (const [key, f] of c.fails) if (old(f.last)) c.fails.delete(key);
-      for (const [key, r] of c.reds) if (old(r.at)) c.reds.delete(key);
-      if (c.fails.size + c.reds.size < had) this.changed.add(id);
+      if (c.fails.size < had) this.changed.add(id);
     }
     return [...this.chats].filter(([, c]) => c.behind.size || c.calls.size || c.agents.size).map(([id]) => id);
   }
@@ -297,13 +315,13 @@ export class Watch {
 
   // How the chat stands now. asks: something of it waits for the user, so a call without a result may not run. gone: its CLI has ended,
   // and all that ran in it.
-  stands(id: Id, stands: Stands, { asks = false, gone = false, at = '' }: { asks?: boolean; gone?: boolean; at?: IsoTime } = {}): void {
+  stands(id: Id, works: boolean, { asks = false, gone = false, at = '' }: { asks?: boolean; gone?: boolean; at?: IsoTime } = {}): void {
     const c = this.chats.get(id);
     if (!c) return;
-    const rests = stands !== 'works' && c.stands === 'works';
-    if (c.stands === stands && c.asks === asks && !(gone && (c.behind.size || c.agents.size || c.calls.size))) return;
+    const rests = !works && c.works;
+    if (c.works === works && c.asks === asks && !(gone && (c.behind.size || c.agents.size || c.calls.size))) return;
     if (c.asks && !asks) for (const call of c.calls.values()) call.at = at > call.at ? at : call.at; // it runs since he answered, at the earliest
-    [c.stands, c.asks] = [stands, asks];
+    [c.works, c.asks] = [works, asks];
     if (rests) {
       for (const [callId, call] of c.calls) if (!call.by) c.calls.delete(callId);
       this.leftAlone(c, null);
@@ -358,9 +376,7 @@ export class Watch {
       }
       return put(c.calls, callId, { ...call, of });
     }
-    const kind = callKind(name, input);
-    if (kind === 'read' && TEST_FILE.test(readOf(name, input))) return put(c.calls, callId, { ...call, reads: readOf(name, input) });
-    if (kind !== 'agent') return;
+    if (callKind(name, input) !== 'agent') return;
     const job = String(args.description ?? args.Role ?? args.name ?? '');
     for (const [id, a] of c.agents) if (a.state === 'lost' && a.by === by && alike(a.name, job)) c.agents.delete(id);
     put(c.agents, callId, { name: job, seq, by, state: 'works', at, ...(name === 'Workflow' ? { run: true } : {}) });
@@ -375,11 +391,6 @@ export class Watch {
     this.leftAlone(c, item.callId);
     for (const [callId, call] of c.calls) if (call.by === item.callId) c.calls.delete(callId);
     for (const [key, f] of c.fails) if (f.by === item.callId) c.fails.delete(key);
-    for (const [key, r] of c.reds)
-      if (r.by === item.callId) {
-        if (item.status === 'done') r.ended = true;
-        else c.reds.delete(key);
-      }
     // The agents of a workflow are its own matter, and what the chat ended itself needs no report.
     const wanted = (!!id && c.killed.includes(id)) || c.killed.includes(item.callId) || (item.stopped && c.cut);
     if (item.status === 'failed' && !a.run && !wanted && !(a.by && (c.agents.get(a.by)?.run ?? true))) put(c.agents, item.callId, { ...a, state: 'lost', at });
@@ -394,16 +405,12 @@ export class Watch {
     c.calls.delete(item.callId);
     if (!call && !item.ok && !c.agents.get(item.callId)?.id) c.agents.delete(item.callId); // an agent that never began
     if (!call || item.refused || neverBegan(item.text)) return;
-    if (call.command) return this.ran(c, chatId, seq, at, call, item);
+    if (call.command) return this.ran(c, seq, at, call, item);
     if (!item.ok) return;
     if (call.of) {
       if (/^(?:TaskStop|KillShell)$/.test(call.name) || /<status>(?:completed|failed|killed|stopped)<\/status>/.test(item.text.split('<output>')[0]!)) for (const id of call.of) this.over(chatId, id);
       return;
     }
-    if (call.reads) return this.met(c, call.reads);
-    this.unsure(c, call.by);
-    if (item.diffs?.length) for (const d of item.diffs) d.created ? this.wrote(c, baseOf(d.path)) : this.met(c, d.path);
-    else if (call.file) /write/i.test(call.name) ? this.wrote(c, baseOf(call.file)) : this.met(c, call.file);
     for (const { file, added, removed } of item.diffs?.length ? skipsOf(item.diffs) : (call.skips ?? [])) {
       const more = without(added, removed).slice(0, Math.max(0, added.length - removed.length));
       for (const [i, line] of more.entries()) this.took(c, item.callId, i, call, { how: 'skip', what: `${line} in ${baseOf(file)}`, at, seq });
@@ -412,37 +419,25 @@ export class Watch {
     }
   }
 
-  private ran(c: Kept, chatId: Id, seq: number, at: IsoTime, call: Call, item: Extract<TranscriptItem, { type: 'tool_result' }>): void {
+  private ran(c: Kept, seq: number, at: IsoTime, call: Call, item: Extract<TranscriptItem, { type: 'tool_result' }>): void {
     const { command, by } = call;
     const row = (what: string): Row => ({ what: this.said(what), at, seq, by, callId: item.callId, ...(by ? { name: this.said(c.agents.get(by)?.name ?? '') } : {}) });
     const reading = readCommand(command, /…(?: \(\d+\))?$/.test(command));
     const task = item.ok ? behindOf(call, item.text) : null;
     const runsOn = call.behind || !!task || MOVED_LAST.test(item.text);
-    if (task && !by && !c.over.includes(task)) put(c.behind, task, { ...row(command), at: call.at, seq: call.seq, ...(staysOn(command) ? { stays: true as const } : {}) });
-    const ends = runsOn ? reading.steps.map(() => 'unknown' as const) : endsOf(reading, item.ok, item.text);
-
-    // The checks, in the folder where each ran.
+    if (task && !by && !c.over.includes(task) && !staysOn(command)) put(c.behind, task, { ...row(command), at: call.at, seq: call.seq });
     const from = startsAnew(call.name) ? go(go(null, c.home), ...(call.folder ? [call.folder] : [])) : by ? null : c.dir;
-    const changes = reading.loose || reading.steps.some(changesFiles);
-    if (changes) for (const name of testsIn(command)) this.wrote(c, name);
-    if (reading.loose) this.unsure(c, by);
-    for (const [i, s] of reading.steps.entries()) {
-      if (changesFiles(s)) this.unsure(c, by);
-      if (!s.kind) continue;
-      const folder = s.cds && go(from, ...s.cds);
-      const key = `${folder ?? `? ${by ?? ''}`}\n${s.kind}`;
-      if (ends[i] === 'failed' && !this.isTrial(c, s)) put(c.reds, key, { ...row(this.step(command, reading, i)), callId: `${item.callId} ${i}`, kind: s.kind });
-      else c.reds.delete(key);
-      if (ends[i] === 'passed') this.passed(chatId, folder, s.kind);
-    }
     if (!by && !startsAnew(call.name)) this.goes(c, reading.leaves, item, !!runsOn);
-    if (runsOn) return;
+    if (runsOn || wasStopped(item)) return;
 
-    const key = sameAs(by, from, command);
-    const bad = !item.ok || ends.includes('failed');
+    const ends = endsOf(reading, item.ok, item.text);
+    const { key, words, placed } = sameAs(by, from, command);
     const was = c.fails.get(key);
-    if (!bad) c.fails.delete(key);
-    else if (!(item.exitCode === 1 && mayAnswer(command))) put(c.fails, key, was ? { ...was, times: was.times + 1, last: at, seq } : { ...row(command), times: 1, last: at });
+    if (item.ok && !ends.includes('failed')) {
+      c.fails.delete(key);
+      // Where a folder is not known it may be the same one.
+      for (const [other, f] of c.fails) if (f.words === words && !(placed && f.placed)) c.fails.delete(other);
+    } else if (!(item.exitCode === 1 && mayAnswer(command))) put(c.fails, key, was ? { ...was, times: was.times + 1, last: at, seq } : { ...row(command), times: 1, last: at, words, placed });
 
     for (const [i, s] of reading.loose ? [] : reading.steps.entries()) {
       const took = takes(s);
@@ -460,38 +455,6 @@ export class Watch {
       const [home, to] = [go(null, c.home), go(c.dir, ...leaves)];
       c.dir = to !== null && home !== null && (to === home || to.startsWith(`${home}/`)) ? to : null;
     }
-  }
-
-  // A check passed: what failed there before is settled, whoever ran it. Of a failure in a folder that nobody knows, any pass in its chat may be the one.
-  private passed(chatId: Id, folder: string | null, kind: string): void {
-    for (const [id, c] of this.chats)
-      for (const [key, r] of c.reds)
-        if (r.kind === kind && ((folder !== null && key === `${folder}\n${kind}`) || (id === chatId && (key.startsWith('? ') || folder === null)))) {
-          c.reds.delete(key);
-          this.changed.add(id);
-        }
-  }
-
-  // Something that this agent, or the chat itself, did may have changed files: how a check that failed before would end now nobody knows.
-  // What an agent did counts for the chat too.
-  private unsure(c: Kept, by: string | null): void {
-    for (const [key, r] of c.reds) if (r.by === by || !r.by) c.reds.delete(key);
-  }
-  // Does it run a file that was made here, as one to try something with?
-  private isTrial(c: Kept, s: Step): boolean {
-    return s.name.split(' ').some((w) => {
-      const name = baseOf(w);
-      return name.length > 2 && !w.startsWith('-') && c.made.some((n) => n.startsWith(name));
-    });
-  }
-
-  // A test file that was there when it first came up, and one that was not, or may not have been.
-  private met(c: Kept, file: string): void {
-    const name = baseOf(file);
-    if (TEST_FILE.test(name) && !c.made.includes(name) && !c.there.includes(name)) add(c.there, name);
-  }
-  private wrote(c: Kept, name: string): void {
-    if (TEST_FILE.test(name) && !c.there.includes(name) && !c.made.includes(name)) add(c.made, name);
   }
 
   private took(c: Kept, callId: string, n: number, call: Call, { how, what, at, seq }: { how: Watched['how']; what: string; at: IsoTime; seq: number }): void {
@@ -555,15 +518,12 @@ export class Watch {
       if (!c.known.includes(finding)) found.push({ id: finding, kind, what, since: row.at, seq: row.seq, ...(agent ? { agent } : {}), ...more });
     };
     for (const f of c.fails.values()) if (f.times >= this.limits.again && since(f.last) < this.limits.keepMs) say('again', f.callId, f.what, f, { times: f.times });
-    for (const b of c.behind.values()) if (since(b.at) >= this.limits.longMs && !b.stays) say('long', b.callId, b.what, b);
+    for (const b of c.behind.values()) if (since(b.at) >= this.limits.longMs) say('long', b.callId, b.what, b);
     if (!c.asks) for (const [callId, x] of c.calls) if (x.command && since(x.at) >= this.limits.longMs && !staysOn(x.command)) say('long', callId, this.said(x.command), x);
-    const working = [...c.agents.values()].some((a) => a.state === 'works');
-    const over = c.stands === 'ended' && !c.cut && !working && !c.behind.size;
-    for (const r of c.reds.values()) if ((r.by ? r.ended : over) && since(r.at) < this.limits.keepMs) say('red', r.callId, r.what, r);
     for (const group of this.lost(c)) {
       const left = group.filter(([callId]) => !c.known.includes(`lost ${callId}`));
       const [callId, a] = left[0] ?? [];
-      const starter = a?.by ? c.agents.get(a.by)?.state === 'works' : c.stands === 'works';
+      const starter = a?.by ? c.agents.get(a.by)?.state === 'works' : c.works;
       if (!a || !callId || !starter || since(left.at(-1)![1].at) < this.limits.reportMs) continue;
       if (left.length === 1) say('lost', callId, this.said(a.name), { ...a, by: callId, name: a.name });
       else say('lost', callId, '', { ...a, by: null }, { times: left.length });
