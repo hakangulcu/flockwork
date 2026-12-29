@@ -882,6 +882,7 @@ export class Engine {
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
     this.goesOnMs = options.goesOnMs ?? GOES_ON_MS;
     this.started = new StartedChats({
+      home: this.home,
       store: this.store,
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
@@ -1040,6 +1041,7 @@ export class Engine {
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         used: (chat, by) => this.tally.used(chat, by),
         commandOver: (chat, task) => this.watching.over(chat.id, task),
+        agentsDid: (chat, steps) => this.called.leftBehind(chat, steps),
         wrote: (chat, entries, model, leftOut) => {
           this.tally.read(chat, entries, leftOut);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);

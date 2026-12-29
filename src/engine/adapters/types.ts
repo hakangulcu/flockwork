@@ -272,6 +272,7 @@ export interface ImportedTranscriptEntry {
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
   use?: Used; // of the reply that it is a part of
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
+  ran?: { command: string; cwd: string | null }; // Claude: the command of this call, whole, and the folder of the shell then
   starts?: string; // Claude: this chat started another one in the Claude app: the id that one has there
 }
 

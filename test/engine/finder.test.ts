@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeRunningSessions } from '../../src/engine/adapters/claude-history.js';
-import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { listProcesses, processStart, type Process } from '../../src/engine/adapters/common.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
@@ -1728,8 +1728,8 @@ it('shows a chat that another one started through scripts under it, with one ask
   write(fileOf('s-a', tree), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [agent('ag1', 'Reader'), agent('ag2', 'Critic')] } });
   await until(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Alpha').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_call'), 'the agents');
   await looks();
-  // Longer than what is kept of a command: it writes the question to a file first.
-  const long = `cat > ask.md <<E\n${'Look at the totals of the basket. '.repeat(120)}\nE\npython3 ask.py "review"`;
+  // Longer than what is kept of a command, with a sign that the list of processes shows as others: it writes the question to a file first.
+  const long = `cat > ask.md <<E\n${'Look at the totals — all of them. '.repeat(120)}\nE\npython3 ask.py "review"`;
   for (const [n, command, description] of [['ag1', 'python3 other.py', 'Reader'], ['ag2', long, 'Critic']] as const) {
     fs.mkdirSync(agents, { recursive: true });
     fs.writeFileSync(path.join(agents, `agent-${n}.meta.json`), JSON.stringify({ toolUseId: n, description }));
@@ -1738,7 +1738,7 @@ it('shows a chat that another one started through scripts under it, with one ask
 
   const file = fileOf('s-b', temp);
   const ask = (n: number, text: string) => write(file, { ...said(temp, `q${n}`, text), entrypoint: 'sdk-cli' });
-  const first = await startedBy(alpha.pid, long.replaceAll('\n', '\\012'), 's-b', temp);
+  const first = await startedBy(alpha.pid, long.replaceAll('\n', '\\012').replaceAll('—', 'M-bM^@M^T'), 's-b', temp);
   await looks(); // its file is not there yet
   ask(1, '<task>Review the plan</task>');
   await h.waitFor(() => messages().length === 1, 'the ask');
@@ -1931,6 +1931,71 @@ it('calls a Gemini chat as the command that started it does, and tells two of on
   // No command says it: the folder, as ever. The next one from there says what it is about.
   expect(await run('Is the search slow?')).toBe('side');
   expect(await run('Who may see the orders?')).toBe('side: Who may see the orders?');
+});
+
+// A command of a chat as its shell runs it, for real: the shell ends at once, and what it left behind has nobody above it.
+const TOOL = 'agy-tools/ask.py';
+async function leavesBehind(command: string, cwd: string) {
+  const shell = spawn('/bin/zsh', ['-c', `source /dev/null && eval '${command}'`], { cwd, stdio: 'ignore', env: { ...process.env, HOME: home } });
+  await new Promise((r) => shell.on('exit', r));
+  let all: Process[] = [];
+  await until(async () => (all = (await listProcesses()).filter((p) => p.command.includes(home) || p.command.includes(TOOL))).some((p) => /^agy -p/.test(p.command)), 'the run');
+  const cli = all.find((p) => /^agy -p/.test(p.command))!;
+  const top = all.find((p) => p.pid === cli.ppid)!;
+  left.push(top.pid, cli.pid);
+  expect(top.ppid).toBe(1);
+  return { all: [top, cli], cli };
+}
+const left: number[] = []; // by their numbers: what this test started
+const endLeft = () => left.splice(0).forEach((pid) => void (() => { try { process.kill(pid, 'SIGKILL'); } catch { /* it is over */ } })());
+
+it.each<[string, string, string | null]>([
+  ['shows a run that a command left behind under the chat that ran the command', 'other', 'basket-tax'],
+  ['says nothing of one that two chats ran with the same command', 'same', null],
+])('%s', async (_what, second, name) => {
+  const dir = repo('code/app');
+  for (const [sid, title] of [['s-a', 'Alpha'], ['s-b', 'Beta']] as const) session(sid, dir, title);
+  await open('s-a', dir);
+  await open('s-b', dir);
+  await start();
+  useAgy();
+  await h.waitFor(() => chats().length === 2, 'the two chats');
+  // A script that starts the CLI, as a real one does: the CLI holds no more than its prompt.
+  folder('agy-tools');
+  fs.writeFileSync(path.join(home, 'agy-tools/agy.sh'), `exec -a "agy -p go ${home}" sleep 30\n`);
+  fs.writeFileSync(path.join(home, TOOL), `import subprocess\nsubprocess.run(["/bin/bash", "${home}/agy-tools/agy.sh"])\n`);
+  const command = (label: string) => `S=/tmp; nohup python3 ~/${TOOL} new ${label} -f $S/q.md > /dev/null 2>&1 & echo started`;
+  write(fileOf('s-b', dir), { ...commands('k-s-b', command(second === 'same' ? 'basket-tax' : 'basket-total')), cwd: dir });
+  // An agent of Alpha runs it, behind more text than the app keeps of a command.
+  write(fileOf('s-a', dir), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'ag1', name: 'Agent', input: { description: 'Reader', prompt: 'x' } }] } });
+  const agents = path.join(fileOf('s-a', dir).replace('.jsonl', ''), 'subagents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'agent-ag1.meta.json'), JSON.stringify({ toolUseId: 'ag1', description: 'Reader' }));
+  const agent = path.join(agents, 'agent-ag1.jsonl');
+  write(agent, { ...commands('k-s-a', `cat > /dev/null <<E\n${'All of the basket. '.repeat(400)}\nE\n${command('basket-tax')}`), cwd: dir, isSidechain: true });
+  try {
+    const { all, cli } = await leavesBehind(command('basket-tax'), dir);
+    write(agent, { ...result('k-s-a', 'started'), isSidechain: true });
+    write(fileOf('s-b', dir), result('k-s-b', 'started'));
+    agyLog({ type: 'USER_INPUT', content: 'Is the tax added twice?' }, { type: 'PLANNER_RESPONSE', content: 'No' });
+    agyRuns.push({ pid: cli.pid, sessionId: GEMINI, accountId: h.account('Gemini').id, cwd: home, name: null, where: 'other_app', headless: true });
+    processes.push(...all);
+    if (name) {
+      await h.waitFor(() => messages().length === 1, 'the ask');
+      expect(h.chat(name)).toMatchObject({ parentId: h.chat('Alpha').id, sessionId: GEMINI });
+      expect(messages()[0]).toMatchObject({ from: h.chat('Alpha').id, text: 'Is the tax added twice?', reason: 'Its agent "Reader" ran the command.' });
+      processes = processes.filter((p) => !all.includes(p));
+      agyRuns.length = 0;
+      await h.waitFor(() => messages().length === 2, 'the answer');
+    } else {
+      await new Promise((r) => setTimeout(r, 6_500)); // the app says whose it is after five seconds
+      await looks();
+      expect([chats().length, messages()]).toEqual([2, []]);
+    }
+    expect([...h.claude.started, ...h.turns]).toEqual([]);
+  } finally {
+    endLeft();
+  }
 });
 
 it('knows how large the context of a chat is from what chats of the app said of its model, also after a restart, and not when it holds more', async () => {

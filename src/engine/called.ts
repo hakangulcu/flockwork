@@ -123,13 +123,28 @@ export class CalledChats {
     this.timer = null;
   }
 
+  // The commands of a chat, or of its agents, that left something running behind their shell: whose a process is that has
+  // nothing above it (started.ts).
+  leftBehind(chat: Chat, entries: readonly Pick<ImportedTranscriptEntry, 'at' | 'item' | 'ran'>[]): void {
+    for (const { at, item, ran } of entries) {
+      if (item.type === 'tool_result') this.deps.started.shellOver(chat.id, item.callId, Date.parse(at));
+      if (item.type !== 'tool_call' || this.deps.now() - Date.parse(at) > LOOK_MS) continue;
+      const input = item.input as Record<string, unknown> | null;
+      const command = ran?.command ?? input?.command ?? input?.CommandLine;
+      if (typeof command !== 'string' || !LEFT_BEHIND.test(command)) continue;
+      const cwd = ran?.cwd ?? (typeof input?.Cwd === 'string' ? input.Cwd : chat.cwd);
+      this.deps.started.ranBehind({ by: chat.id, callId: item.callId, command, cwd, at: Date.parse(at), to: null });
+    }
+  }
+
   // New lines of a chat, of the app or outside.
   seen(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void {
+    this.leftBehind(chat, entries);
     const now = this.deps.now();
-    for (const { at, item } of entries) {
+    for (const { at, item, ran } of entries) {
       if (item.type === 'tool_call') {
         const input = item.input as Record<string, unknown> | null;
-        const command = input?.command ?? input?.CommandLine;
+        const command = ran?.command ?? input?.command ?? input?.CommandLine;
         const runs = typeof command === 'string' ? running(command) : '';
         if (typeof command !== 'string' || !RUNS_CLI.test(runs) || now - Date.parse(at) > LOOK_MS) continue;
         const key = `${chat.id} ${item.callId}`;

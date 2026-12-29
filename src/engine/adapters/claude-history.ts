@@ -663,6 +663,7 @@ export function* parsingClaude(
                 at,
                 key,
                 item: { type: 'tool_call', callId, name, input: sanitizeValue(rawInput, TOOL_TEXT_MAX), subagentOf: agentOf },
+                ...(typeof rawInput?.command === 'string' ? { ran: { command: rawInput.command, cwd: typeof m.cwd === 'string' ? m.cwd : null } } : {}),
               });
             }
           }
