@@ -16,6 +16,8 @@
 .wl-row[data-is=asks] .wl-end,.wl-kid[data-tone=asks] .wl-end{color:var(--c-waits);font-weight:600}
 .wl-row[data-is=failed] .wl-end,.wl-kid[data-tone=failed] .wl-end{color:var(--c-failed);font-weight:600}
 
+/* a question to him, before what its chat does now */
+.wl-kid .wl-end:has(.cw-sign){display:flex;align-items:center;gap:6px}
 /* its sign, set in the middle of the line. Silent and used up: white */
 .wl-sign{display:grid;place-items:center}.wl .cw-sign{margin:0;width:12px;height:12px;justify-self:center}.wl .cw-sign[data-is=works]{width:8px;height:8px}.wl .cw-sign[data-is=ended]{height:auto;font:600 13px/20px var(--c-font)}
 :is(.wl-row,.wl-mark):is([data-head=still],.wl-project,:not([data-head])) .cw-sign[data-is=open]{color:var(--c-ink)}
@@ -34,7 +36,7 @@
 .wl-v{display:grid;place-items:center}
 /* the jobs of its agents: signs of a state, in the place of those of the models */
 .wl-kid[data-job]{padding-left:38px}.wl-kid[data-job] .wl-end{font-weight:400}.wl-kid:is([data-job=works],[data-job=asks],[data-job=failed]) .n{color:var(--c-ink1)}
-.wl .wl-kid .cw-sign{width:11px;height:11px}.wl .wl-kid[data-job=works] .cw-sign{width:6px;height:6px}.wl .wl-kid[data-job=works] .cw-sign::after{inset:-3px}
+.wl .wl-kid .cw-sign{width:11px;height:11px}.wl .wl-kid .wl-end .cw-sign{height:18px;font:600 12px/18px var(--c-font)}.wl .wl-kid[data-job=works] .cw-sign{width:6px;height:6px}.wl .wl-kid[data-job=works] .cw-sign::after{inset:-3px}
 .wl-v .icon,.wl-kid[data-job=more] svg{width:11px;height:11px;color:var(--c-ink3)}.wl-kid [aria-expanded=true] svg{transform:rotate(90deg)}
 .wl-kid:not([data-job],[data-on],[data-hit],[data-tone]) .n{color:var(--c-ink3)}.wl-kid[data-on] .n{color:var(--c-ink1)}
 .wl-row[data-gone]{opacity:.45}.wl-row[data-gone]:hover{background:none}

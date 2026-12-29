@@ -8,7 +8,7 @@ import { Icon } from '../../components/icons';
 import { Button } from '../../components/parts';
 import { Splitter } from '../../components/Splitter';
 import { gist, senderOf, together, type Exchange } from '../../exchanges';
-import { listWords } from '../../listWords';
+import { nowWords } from '../../listWords';
 import { firstSentence } from '../../markdown';
 import { ago, clock, type Model } from '../../model';
 import { MODELS } from '../../counts';
@@ -233,11 +233,11 @@ export function MessagesPanel(props: {
 const STATE = { answered: 'Answered', failed: 'Failed', queued: 'Queued', sent: '' };
 
 // does: also what the chat that was asked does now. inGroup: the group says whose it is.
-function Row({ model, e, view, does, inGroup, onPick }: { model: Model; e: Exchange; view: string; does?: boolean; inGroup?: boolean; onPick(id: Id): void }) {
+export function Row({ model, e, view, does, inGroup, onPick }: { model: Model; e: Exchange; view: string; does?: boolean; inGroup?: boolean; onPick(id: Id): void }) {
   const m = (e.ask ?? e.answer)!;
   const since = ago(m.at, model.now);
   const asked = does ? model.chat(m.to) : undefined;
-  const state = e.state === 'waiting' ? `Waits${since === 'now' ? '' : `, ${since}`}${asked ? ` · ${listWords(model, asked).short}` : ''}` : STATE[e.state];
+  const state = e.state === 'waiting' ? `Waits${since === 'now' ? '' : `, ${since}`}${asked ? ` · ${nowWords(model, asked).short}` : ''}` : STATE[e.state];
   const times = [e.ask && `${VERB[e.ask.kind]} at ${clock(e.ask.at)}`, e.answer && `answered at ${clock(e.answer.at)}`].filter(Boolean).join(', ');
   return (
     <button type="button" className="mg-row" data-is={e.state} data-in-group={inGroup || undefined} onClick={() => onPick(e.id)}>

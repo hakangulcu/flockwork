@@ -10,7 +10,7 @@ import { pairOf, pairThing } from '../../both/words';
 import { MODELS, isShort, isSilent, modelAtWork, needsUser, pieceAtWork, questionWords } from '../../counts';
 import { openAt, verdictsOf, type Merges } from '../../home';
 import { besideOf, foundIn, signOf } from '../../home-new/brought';
-import { chatsAtWork, listWords as wordsOf, taskWords, type ListWords } from '../../listWords';
+import { chatsAtWork, listWords as wordsOf, nowWords, taskWords, type ListWords } from '../../listWords';
 import { moreFinished, type JobNow } from '../../../shared/jobs';
 import { clock, type Model } from '../../model';
 import { dayOf } from '../../projects/columns';
@@ -33,6 +33,7 @@ export interface Kid {
   chatId: Id; // of agents and of a job: whose they are; of short questions: who leads the piece
   title: () => string;
   lit?: boolean; // a chat that is at work
+  ended?: boolean; // a chat with an open question to him at the end of a turn, also while it is at work
   hit?: true; // it is what he looks for
   gone?: true;
 }
@@ -69,6 +70,7 @@ export interface Group {
   name: string;
   busy: boolean; // somebody asks, failed, works or is silent, or something came of it since yesterday
   is: WorkIs | null; // of a project that is shut: the piece that matters most; null: nothing there calls him
+  rests: { is: WorkIs; says?: string }; // then the sign of its newest piece, for the strip, where each project that is shut has one
   says?: string; // as of that piece
   by: Provider | null; // whose colour its sign has while it is at work, as in its tab (modelAtWork)
   end: string; // when something was there last
@@ -188,14 +190,14 @@ const isOf = (w: Pick<ListWords, 'sign' | 'still'>): WorkIs => {
 
 // Its state in one word, or the time.
 function endOf(model: Model, c: Chat): ReturnType<NonNullable<Kid['says']>> {
-  const w = listWords(model, c);
+  const w = nowWords(model, c);
   const is = isOf(w);
   if (is === 'works') return { end: w.short, tone: '' };
-  return { end: is === 'done' || is === 'ended' ? words(model, lastOf(c)) : w.short, tone: is === 'asks' || is === 'failed' ? is : '' };
+  return { end: is === 'done' ? words(model, lastOf(c)) : w.short, tone: is === 'asks' || is === 'failed' ? is : '' };
 }
 
 const chatKid = (model: Model, c: Chat, name: string): Kid => ({
-  key: `c:${c.id}`, kind: 'chat', name, says: () => endOf(model, c), lit: isOf(listWords(model, c)) === 'works', vendor: vendorOf(model, c), ids: [c.id], chatId: c.id, title: () => `${nameOf(c)}: ${listWords(model, c).full}\n${placeOf(model, c)}`,
+  key: `c:${c.id}`, kind: 'chat', name, says: () => endOf(model, c), lit: isOf(nowWords(model, c)) === 'works', ended: listWords(model, c).sign === 'ended', vendor: vendorOf(model, c), ids: [c.id], chatId: c.id, title: () => `${nameOf(c)}: ${[...new Set([listWords(model, c).full, nowWords(model, c).full])].join('. ')}\n${placeOf(model, c)}`,
 });
 
 const jobKid = (model: Model, j: JobNow): Kid => {
@@ -316,7 +318,8 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
   if (fresh) at.rank = RANK.new;
   const end = jobs.length && is === 'works' && !at.end ? `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}` : at.end;
   // In a piece without a task, the one that he has to look at; a task shows on its page who that is.
-  const first = (is === 'asks' || is === 'failed' ? chats.find((c) => isOf(listWords(model, c)) === is) : undefined) ?? lead;
+  const asked = ended ? chats.filter((c) => endedAsking(c)).sort((a, b) => endedAsking(b)!.at.localeCompare(endedAsking(a)!.at))[0] : undefined; // the newest, as everywhere
+  const first = asked ?? (is === 'asks' || is === 'failed' ? chats.find((c) => isOf(listWords(model, c)) === is) : undefined) ?? lead;
   const opens: Thing = pair ? pairThing(pair[0]) : task ? { kind: 'task', id: task.id } : { kind: 'chat', id: first!.id };
   const kids = lost && chats.length >= TOGETHER ? chats.map((c) => chatKid(model, c, nameOf(c))) : kidsOf(model, all, opens);
   const still = w.still && chats.find((c) => listWords(model, c).still);
@@ -343,6 +346,8 @@ function sinceYesterday(now: number): number {
   return d.getTime();
 }
 
+const restOf = (p: Piece | undefined, offline: boolean): Group['rests'] => (p ? { is: p.is, says: p.says } : { is: offline ? 'unknown' : 'stopped', says: 'Nothing goes on there' });
+
 // shows: which chats, where he chose one account; then only what holds one of them stands there. view: a project, or all of them.
 // merges: what git said of the branches.
 export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all', merges: Merges = new Map()): WorkList {
@@ -367,7 +372,7 @@ export function listOf(model: Model, shows?: (c: Chat) => boolean, view = 'all',
     const busy = now.some((x) => x.head !== 'idle' || x.last >= yesterday);
     const here = new Set(pieces.flatMap((x) => x.chats)); // one that ended outside is in History already while it still stands here
     const live = [...here].flatMap((id) => model.chat(id) ?? []);
-    return [{ id: p.id, name: p.name, busy, is: first?.is ?? null, says: first?.says, by: modelAtWork(model, live), end: last ? words(model, last) : '', fresh: now.some((x) => x.rank === RANK.new), title: () => chatsAtWork(model, live, `in ${p.name}`), pieces: now, older, closed: (closed.get(p.id) ?? []).filter((c) => !here.has(c.id)).length }];
+    return [{ id: p.id, name: p.name, busy, is: first?.is ?? null, says: first?.says, rests: restOf(pieces[0], model.offline), by: modelAtWork(model, live), end: last ? words(model, last) : '', fresh: now.some((x) => x.rank === RANK.new), title: () => chatsAtWork(model, live, `in ${p.name}`), pieces: now, older, closed: (closed.get(p.id) ?? []).filter((c) => !here.has(c.id)).length }];
   });
   const need = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view) && (!shows || shows(c)) && needsUser(model, c));
   const needs = need.map((c): Need => {

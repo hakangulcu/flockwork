@@ -10,7 +10,7 @@ import type { Head } from './pieces';
 export interface StripItem {
   key: string;
   part: string; // its project and its head: a line stands where another one begins
-  head?: Head; // a project that is shut has none
+  head?: Head; // a project that is shut has one only while nothing calls him there
   is: WorkIs;
   sign?: string; // what its ring stands for
   by?: Provider | null; // whose colour it has at work

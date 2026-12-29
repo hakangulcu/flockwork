@@ -31,11 +31,14 @@ export function stillWords(model: Model, c: Chat): ListWords | null {
   return c.quietSince ? says(RING, SILENT, silentFor(lasted(model.now - Date.parse(c.quietSince))), true) : null;
 }
 
-export function listWords(model: Model, c: Chat): ListWords {
+// What matters most of it to him: also the question that it ended with, though it may work on since.
+export const listWords = (model: Model, c: Chat): ListWords => (!waitsForHim(model, c) && questionOf(model, c) ? says('ended', 'Ended with a question') : nowWords(model, c));
+
+// What it does now, for a sentence that says that and not what he owes it.
+export function nowWords(model: Model, c: Chat): ListWords {
   if (!model.offline) {
     if (asksHim(c)) return says('waiting', 'Asks you');
     if (model.cutOff(c)) return says('waiting', 'Cut off', CUT_OFF);
-    if (!waitsForHim(model, c) && questionOf(model, c)) return says('ended', 'Ended with a question');
     const still = stillWords(model, c);
     if (still) return still;
   }

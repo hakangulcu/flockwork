@@ -12,6 +12,7 @@ import type { Model } from '../../model';
 import { sameThing, type Thing } from '../../side/thing';
 import { always, useSession } from '../../state/session';
 import { Sign } from '../parts';
+import type { ListIs } from '../../components/TopBar';
 import { WorkSign, type WorkIs } from '../work';
 import { HEADS, finds, hold, listOf, needsFound, opensItself, type Group, type Kid, type Need, type Piece, type WorkList } from './pieces';
 import { Strip, type StripItem } from './Strip';
@@ -172,7 +173,10 @@ export function ChatList(props: ChatListProps) {
         <button type="button" className="wl-name" data-tree-row="" data-tree-id={k.key} data-tree-parent={parent} title={k.title()} {...leftOr(k.gone, () => (k.kind === 'asked' ? props.onAsked(k) : props.onOpen(thing)))} onDoubleClick={k.kind === 'chat' && !k.gone ? () => props.onFull(thing) : undefined}>
           <i className="wl-v">{k.job ? <WorkSign is={k.job.is} says={k.job.says} vendor={k.job.by} /> : k.kind !== 'agents' && <Sign vendor={k.vendor} size={11} />}</i>
           <span className="n">{k.name}</span>
-          <span className="wl-end">{says?.end}</span>
+          <span className="wl-end">
+            {k.ended && <WorkSign is="ended" />}
+            {says?.end}
+          </span>
         </button>
       </div>
     );
@@ -249,11 +253,12 @@ export function ChatList(props: ChatListProps) {
     );
   };
 
-  // One sign for each row that the list shows with a sign, in its order; a project that he shut only when somebody calls him there.
+  // One sign for each row that the list shows with a sign, in its order; a project that he shut has one always, so that
+  // none of them moves under his pointer when somebody begins or asks there.
   const signs = (): StripItem[] =>
     all.groups.flatMap((g): StripItem[] => {
       const project = all.groups.length > 1 ? g.name : undefined;
-      if (!isUnfolded(g)) return g.is ? [{ key: `p:${g.id}`, part: g.id, is: g.is, sign: g.says, by: g.by, name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }] : [];
+      if (!isUnfolded(g)) return [{ key: `p:${g.id}`, part: g.id, ...(g.is ? { is: g.is, sign: g.says, by: g.by } : { is: g.rests.is, sign: g.rests.says, head: 'idle' as const }), name: g.name, says: g.title(), onPress: () => props.onGo(g.id) }];
       return g.pieces.map((p) => ({
         key: treeId(p), part: `${g.id} ${p.head}`, head: p.head, is: p.is, sign: p.says, by: p.by, name: p.name, project, says: p.title().split('\n')[0]!.replace(`${p.name}: `, ''), gone: p.gone,
         lit: !!shown && (sameThing(shown, p.opens) || (shown.kind === 'chat' && p.chats.includes(shown.id))), onPress: () => props.onOpen(p.opens), onFull: () => props.onFull(p.opens),
@@ -389,3 +394,6 @@ export function onlyThose(model: Model, ids: readonly Id[]): Model {
   const those = new Set<string>(ids);
   return Object.create(model, { exchanges: { value: model.exchanges.filter((e) => [e.ask, e.answer].some((m) => m && (those.has(m.from) || those.has(m.to)))) } }) as Model;
 }
+
+// A new chat goes to the account whose chats alone the list shows, or it would not be in it. Folded, the strip shows the account too.
+export const accountOfNew = (only: Id | null, list: ListIs | undefined): Id | null => (list === 'shown' || list === 'hidden' ? only : null);

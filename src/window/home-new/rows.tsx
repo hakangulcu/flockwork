@@ -67,6 +67,7 @@ export function Heard({ looks, does }: { looks: readonly LookRow[]; does: Does }
   );
 }
 
+const MOVED = 'It does not stand here any more.';
 export const OVER = 'It does not wait for you any more.';
 const SeenEnded = ({ x, does }: { x: Ended; does: Does }) => (
   <button type="button" className="c-link" title="Answered, or not needed any more" onClick={() => does.seen(x)}>
@@ -150,14 +151,17 @@ export const hasFar = ({ p, found }: { p: Piece; found: number }) => !!p.far.age
 export const opensAt = (p: Piece): Thing => p.pair ?? (p.is === 'works' && p.taskId ? { kind: 'task', id: p.taskId } : { kind: 'chat', id: p.chatId });
 
 // One that goes on, or that nobody can say more of now.
-export const PieceLine = memo(function PieceLine({ row, lit, job, does }: { row: PieceRow; lit: boolean; job: string | null; does: Does }) {
+// gone: it stands elsewhere by now, and keeps its place here until he looks away.
+export const PieceLine = memo(function PieceLine({ row, gone, lit, job, does }: { row: PieceRow; gone: boolean; lit: boolean; job: string | null; does: Does }) {
   const { p } = row;
   return (
     <>
       <WorkRow
         item={`piece:${p.key}`}
-        is={p.is === 'works' ? 'works' : 'open'}
-        still={p.is !== 'works'}
+        is={gone ? 'stopped' : p.is === 'works' ? 'works' : 'open'}
+        says={gone ? MOVED : undefined}
+        dim={gone}
+        still={!gone && p.is !== 'works'}
         vendor={p.lit}
         name={p.name}
         project={p.project.name}
@@ -166,7 +170,7 @@ export const PieceLine = memo(function PieceLine({ row, lit, job, does }: { row:
         at={p.saysAt}
         text={[p.by, p.says].filter(Boolean).join(': ')}
         title={p.says}
-        far={<Far p={p} found={row.found} does={does} />}
+        far={gone ? MOVED : <Far p={p} found={row.found} does={does} />}
         lit={lit}
         onOpen={() => does.open(opensAt(p))}
       >

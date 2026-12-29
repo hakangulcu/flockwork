@@ -135,13 +135,12 @@ export function rowsOf<T extends { key: string }>(was: readonly T[] | null, now:
   return { rows: [...(held ? [] : fresh), ...was.flatMap((x) => by.get(x.key) ?? [])], more: held ? fresh.length : 0 };
 }
 
-// While he points at them, the questions keep their places, so that a second press never meets another one: who was answered or put away
-// stands there without a press until he looks away (gone), and who comes stands below the others.
+// While he points at the left column, its rows keep their places, so that a second press never meets another one: one that is over or
+// stands elsewhere by now stays there until he looks away (gone), and one that comes waits until then. The heads count it at once.
 export function heldRows<T extends { key: string }>(was: readonly T[] | null, now: readonly T[], held: boolean): { row: T; gone: boolean }[] {
   if (!was || !held) return now.map((row) => ({ row, gone: false }));
   const by = new Map(now.map((x) => [x.key, x]));
-  const had = new Set(was.map((x) => x.key));
-  return [...was.map((x) => ({ row: by.get(x.key) ?? x, gone: !by.has(x.key) })), ...now.filter((x) => !had.has(x.key)).map((row) => ({ row, gone: false }))];
+  return was.map((x) => ({ row: by.get(x.key) ?? x, gone: !by.has(x.key) }));
 }
 
 /* ---------- the lanes ---------- */
@@ -162,7 +161,8 @@ export const WAITS_MS = 10_000;
 // Who waits, each with a lane that is open from the start. They stand in the order of his arrival, and who asks later comes in below the
 // others. So nothing that goes on elsewhere moves a lane that asks: one that he answered keeps its place until he is away from
 // there for a while, and as long as one below it asks. now: who waits, in turn. held: he points at that column. left: when he went from it last.
-export function lanesOf(was: Lanes | null, now: readonly { p: Piece; w: Waiting }[], { at, held, left }: { at: number; held: boolean; left: number }): Lanes {
+// rowsUntil: he points at the rows below the lanes, and looks there until then: a lane that came in would push them down.
+export function lanesOf(was: Lanes | null, now: readonly { p: Piece; w: Waiting }[], { at, held, left, rowsUntil }: { at: number; held: boolean; left: number; rowsUntil?: number }): Lanes {
   if (!was) return { all: now.map(({ p, w }) => ({ key: w.key, p, w, over: null })), come: [], next: null };
   const by = new Map(now.map((x) => [x.w.key, x]));
   const all = was.all.map((l): Lane => {
@@ -171,18 +171,19 @@ export function lanesOf(was: Lanes | null, now: readonly { p: Piece; w: Waiting 
   });
   const asksBelow = (i: number) => all.slice(i + 1).some((l) => l.over === null);
   const come: Lanes['come'] = [];
+  const comesAt = (since: number) => rowsUntil ?? since + WAITS_MS;
   for (const { p, w } of now) {
     if (all.some((l) => l.key === w.key)) continue;
     // The next request of a chat stands where he answered the one before, unless somebody below would move.
     const i = all.findIndex((l, n) => l.over !== null && !!w.chat && l.w.chat === w.chat && !asksBelow(n));
     const since = was.come.find((x) => x.key === w.key)?.since ?? at;
     if (i >= 0) all[i] = { key: w.key, p, w, over: null };
-    else if (!held || at - since >= WAITS_MS) all.push({ key: w.key, p, w, over: null });
+    else if (!held || at >= comesAt(since)) all.push({ key: w.key, p, w, over: null });
     else come.push({ key: w.key, since });
   }
   const goesAt = (l: Lane, i: number) => (l.over === null || held || asksBelow(i) ? Infinity : Math.max(l.over, left) + WAITS_MS);
   const due = all.map(goesAt);
-  const next = Math.min(...due.filter((x) => x > at), ...come.map((x) => x.since + WAITS_MS));
+  const next = Math.min(...due.filter((x) => x > at), ...come.map((x) => comesAt(x.since)));
   return { all: all.filter((_, i) => due[i]! > at), come, next: next === Infinity ? null : next };
 }
 

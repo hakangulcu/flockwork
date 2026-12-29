@@ -131,6 +131,18 @@ describe('a piece', () => {
     expect(finds(model, one, 'helper').map((h) => [h.open, h.first])).toEqual([[true, { kind: 'chat', id: 'helper' }]]);
   });
 
+  it('with a question to him opens the chat that asked it, whose own row says so too, also while that works on', () => {
+    const ends = { id: 'e', text: 'Shall I?', at: ago(9), over: true as const };
+    const piece = (x: Partial<Chat>) => listOf(modelOf([chat('lead'), chat('led', 9, { parentId: 'lead', words: { seq: 1, answeredAt: ago(9), orderBy: 'user', ends }, ...x })])).groups[0]!.pieces.find((p) => p.key === 'lead')!;
+    const says = (x: Partial<Chat>) => {
+      const p = piece(x);
+      const kid = p.kids.find((k) => k.ids[0] === 'led')!;
+      return [p.is, p.opens, kid.ended, kid.lit, kid.says!().end];
+    };
+    expect(says({})).toEqual(['ended', { kind: 'chat', id: 'led' }, true, false, '11:51']);
+    expect(says(works)).toEqual(['ended', { kind: 'chat', id: 'led' }, true, true, 'At work']);
+  });
+
   it('has its agents only while they work, and its short questions to one model in one row from two on', () => {
     const l = listOf(modelOf([
       chat('lead', 9, { ...works, agents: [agent('a', 'working'), agent('b', 'working'), agent('c', 'done')] }),

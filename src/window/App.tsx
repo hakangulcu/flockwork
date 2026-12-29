@@ -6,7 +6,7 @@ import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } fr
 import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
-import { ChatList, OnlyThose, onlyThose } from './calm/list/ChatList';
+import { ChatList, OnlyThose, accountOfNew, onlyThose } from './calm/list/ChatList';
 import { Home, type HomeAct } from './components/Home';
 import { Mended } from './components/Mended';
 import { Bare, TopBar, tabsOf, type ListIs, type Page } from './components/TopBar';
@@ -898,7 +898,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // run a chat it goes to what helps: the first steps on Home, or the accounts.
   const openNew = (known: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
     // On the account whose chats alone the list shows, or the new one would not be in it.
-    const fields = { ...(NEXT && only && listIs === 'shown' && { account: only }), ...known };
+    const account = NEXT ? accountOfNew(only, listIs) : null;
+    const fields = { ...(account && { account }), ...known };
     const step = model ? beforeNewChat(model) : 'chat';
     if (step === 'install' || step === 'signin') {
       if (NEXT && isNew(model!)) go('home');
