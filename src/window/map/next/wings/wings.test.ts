@@ -2149,7 +2149,7 @@ it('a chat that the quit of the app cut off waits for him as one that asks does,
   };
   expect([group(['n2', 'n19']), group(['n2', 'n0']), group(['n19', 'n0'])]).toEqual(['2 chats, 2 wait for you', '2 chats, 1 waits for you', '2 chats, 1 asks you']);
   const low = crowded(quit(crowd(60, { n1: 3 }), 'n45'), 1440, 900);
-  const below = () => wordsOf(outside(low), false, false).find((o) => o.edge === 'below')!.yellow;
+  const below = () => wordsOf(outside(low), false, false).find((o) => o.edge === 'below')!.calls;
   expect(below()).toBe('1 waits for you');
   // Its lines come after the chat itself: with them it counts.
   const [was, now] = [{ ...day, transcripts: {}, project: 'shop' }, { ...day, project: 'shop' }];
@@ -2527,7 +2527,7 @@ it('the directions stand in one order, and what a press on one of them shows end
   expect([views > 40, answers > 0, cards > 100]).toEqual([true, true, true]);
 });
 
-it('a direction says how many ask him there, and a press on it brings the one who waits longest into sight, whole; where nobody asks it goes one window far', () => {
+it('a direction says how many ask him there, and a press on it brings the one who waits longest into sight, whole; where nobody asks it says who failed, else who ended with a question, and where nobody needs him it goes one window far', () => {
   for (const [w, h] of [[1440, 900], [2324, 1189], [1054, 739]] as const) {
     // It opens on n45, far below, and he goes up to the first ones; n20 stands nearer to them and asks since later.
     const m = crowded(crowd(60, { n45: 30, n20: 9 }), w, h);
@@ -2556,7 +2556,23 @@ it('a direction says how many ask him there, and a press on it brings the one wh
   }
   // Beside an open side with little room, when somebody asks in more than one direction: there only who asks, but a screen reader hears all.
   const said = wordsOf([{ edge: 'above', n: 11, asks: 1 }, { edge: 'right', n: 2, asks: 0 }, { edge: 'below', n: 12, asks: 2 }], false, true);
-  expect(said.map((o) => [o.words + o.yellow, o.whole])).toEqual([['1 asks you above', '11 chats above, 1 asks you'], ['2 to the right', '2 chats to the right'], ['2 ask you below', '12 chats below, 2 ask you']]);
+  expect(said.map((o) => [o.words + o.calls, o.whole])).toEqual([['1 asks you above', '11 chats above, 1 asks you'], ['2 to the right', '2 chats to the right'], ['2 ask you below', '12 chats below, 2 ask you']]);
+  // Nobody asks there: then who failed, else who ended with a question, as the pages count them, and a press brings that one.
+  const full = afarDay('full');
+  byHand(full);
+  full.alive = false;
+  const his = full.chats.find((c) => c.asks !== null)!;
+  const says = (y: number) => {
+    [full.k, full.tx, full.ty] = [0.6, 720 - his.x * 0.6, y - his.y * 0.6];
+    drawn(full);
+    return wordsOf(outside(full), false, false).map((o) => [o.edge, o.calls, o.is]);
+  };
+  expect(says(620)).toEqual([['above', '1 ended with a question', 'asks'], ['below', '1 failed', 'failed']]);
+  expect(says(-200)[0]).toEqual(['above', '1 asks you', 'asks']);
+  says(620);
+  slideTo(full, 'below');
+  for (let i = 0; i < 3; i++) (look(full), drawn(full));
+  expect(isWhole(full, full.chats.find((c) => c.name.endsWith('Data engineer'))!)).toBe(true);
   // Sideways, beside an open side: it comes out from under it, and the map moves neither up nor down.
   const m = crowded(crowd(60, { n5: 30 }), 1440, 900);
   m.side = 500;
@@ -2790,14 +2806,14 @@ it('Fit stays on while the window, the list or the side get another width, and s
     sized(m, w - 180, h); // the list
     resized(m);
     rest(m);
-    expect([which, 'list', m.fits, inView()]).toEqual([which, 'list', 'all', true]);
+    expect([which, 'list', m.fits, inView()]).toEqual([which, 'list', true, true]);
     sized(m, w, h);
     resized(m);
     rest(m);
     // The side: whom he opens is in the view beside it, whoever it is.
     for (const c of [m.chats[0]!, m.chats.at(-1)!, m.roots.at(-1)!]) {
       beside(m, c.id, Math.round(w * 0.45));
-      expect([which, c.name, isInView(m, c.id), m.fits]).toEqual([which, c.name, true, 'all']);
+      expect([which, c.name, isInView(m, c.id), m.fits]).toEqual([which, c.name, true, true]);
     }
     // Another row of words among the tools: the lowest one stands clear of it, and does not go back when the row goes for that.
     const low = m.chats.reduce((a, b) => (b.y > a.y ? b : a));
@@ -2816,32 +2832,49 @@ it('Fit stays on while the window, the list or the side get another width, and s
     rest(m);
     const his = view(m);
     beside(m, null, 200);
-    expect([which, m.fits, view(m)]).toEqual([which, null, his]);
+    expect([which, m.fits, view(m)]).toEqual([which, false, his]);
   }
 });
 
-it('fits the width, and whom he opened with those that one leads; both stay on too', () => {
+it('fits the width, and whom he opened with those that one leads, once: then the map stands as after a zoom by hand, whatever room it gets', () => {
   const m = afarDay('full', 1440, 900);
   rest(m);
   fitTo(m, 'open'); // nobody is open
-  expect(m.fits).toBeNull();
+  expect(m.aim).toBeNull();
   fitTo(m, 'width');
   rest(m);
   const wide = (x0 = bounds(m)[0], x1 = bounds(m)[2]) => [x0 * m.k + m.tx, x1 * m.k + m.tx].map(Math.round);
   const [l, r] = wide();
   expect([l! >= 0, r! <= 1440, r! - l! > 1300 || m.k >= 1.1]).toEqual([true, true, true]);
   const [a, c] = m.roots.filter((q) => q.kids.length) as [Chat, Chat];
+  const { k } = m;
   beside(m, a.id, 500);
-  expect([wide()[1]! <= 941, isInView(m, a.id), m.fits]).toEqual([true, true, 'width']);
+  expect([m.k, isInView(m, a.id), m.fits]).toEqual([k, true, false]);
+  fitTo(m, 'width');
+  rest(m);
+  expect(wide()[1]! <= 941).toBe(true); // beside the open side
+  const stands = () => {
+    const was = m.k;
+    beside(m, m.sel, 0);
+    sized(m, 1652, 900);
+    resized(m);
+    rest(m);
+    expect([m.k, m.fits]).toEqual([was, false]);
+    sized(m, 1440, 900);
+    resized(m);
+    beside(m, m.sel, 500);
+    expect(m.k).toBe(was);
+  };
+  stands();
   fitTo(m, 'open');
   rest(m);
   const now = () => piecesOf(m).find((q) => q.first.id === m.sel)!;
   const isIn = () => [now().x0 * m.k + m.tx >= 0, now().x1 * m.k + m.tx <= m.VW - m.side, now().y0 * m.k + m.ty >= m.top.bottom, now().y1 * m.k + m.ty <= m.VH];
-  expect([isIn(), m.fits]).toEqual([[true, true, true, true], 'open']);
-  beside(m, c.id, 600); // the next one that he opens
   expect(isIn()).toEqual([true, true, true, true]);
-  pan(m, 30, 0);
-  expect(m.fits).toBeNull();
+  stands();
+  const near = m.k;
+  beside(m, c.id, 600); // the next one that he opens
+  expect([m.k, isInView(m, c.id)]).toEqual([near, true]);
 });
 
 it('frames that come far apart, as in a window that lies behind another, end at once in the picture at rest: no word stays half gone', () => {

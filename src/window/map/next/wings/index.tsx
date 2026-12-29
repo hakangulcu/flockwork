@@ -832,7 +832,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           wake();
         }}
       >
-        {wordsOf(edges, !!heard, isNarrow).map(({ edge, words, yellow, whole }) => (
+        {wordsOf(edges, !!heard, isNarrow).map(({ edge, words, calls, is, whole }) => (
           <button
             key={edge}
             className="wings-edge"
@@ -844,12 +844,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             }}
           >
             {words}
-            {yellow && <span data-is="asks">{yellow}</span>}
+            {calls && <span data-is={is}>{calls}</span>}
           </button>
         ))}
         {moreTools}
         <span className="wings-zoom">
-          <Sizes size={size} on={() => model.current!.fits} hasOpen={!!sel} onPick={(way) => (way === 'full' ? tools.full() : tools.fit(way))} />
+          <Sizes size={size} on={() => (model.current!.fits ? 'all' : null)} hasOpen={!!sel} onPick={(way) => (way === 'full' ? tools.full() : tools.fit(way))} />
           <button disabled={end < 0} onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
             −
           </button>

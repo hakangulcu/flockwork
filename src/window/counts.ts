@@ -104,7 +104,8 @@ export const askHim = ({ asks, ended }: Pick<Counts, 'asks' | 'ended'>): Chat[] 
 export const suggestedWait = (n: number): string => `${n} suggested ${n === 1 ? 'task waits' : 'tasks wait'} for you`;
 // Not "nobody waits for you": a chat at its limit does, in a way.
 export const NOBODY_WAITS = 'No chat asks you';
-export const endedWords = (n: number): string => `${n} ${n === 1 ? 'chat' : 'chats'} ended with a question`;
+export const ENDED = 'ended with a question';
+export const endedWords = (n: number): string => `${n} ${n === 1 ? 'chat' : 'chats'} ${ENDED}`;
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 // "8 chats and 23 agents at work"; nothing where nobody is.

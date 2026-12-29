@@ -1,12 +1,13 @@
 // Where the map ends in its window. One that is cut or was moved fades out below the sentence and above the tools (values.css): there
 // words stand whole or not at all, a card is closed at the edge, and one that is more than half outside goes. No question can be
 // answered there. In px of the window, except where it says so.
+import { ENDED } from '../../../counts';
 import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
 import { UP, groundOf, trackAt, type Track } from './tracks';
-import { askers, plural, wantHim } from './world';
+import { askers, brokenOnes, endedOnes, plural, wantHim } from './world';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
 // the band ends, the first word, the last middle, where a card is closed.
@@ -160,12 +161,21 @@ export const isWhole = (m: Model, c: Chat): boolean => {
   return c.inside > 0.5 && x1 - x0 > 2 * half(m) - 1 && y1 - y0 > c.h! - 1;
 };
 
-// Those beyond that edge who wait for him, in the order of askers. While the map shows who heard a sentence nobody is counted.
-export const askingAt = (m: Model, edge: Edge): Chat[] => (m.heard ? [] : askers(m).filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
+// Those beyond that edge who need him, only of the most urgent kind: who asks, in the order of askers, else who failed, the last one first,
+// else who ended with a question. While the map shows who heard a sentence nobody is counted.
+export function needingAt(m: Model, edge: Edge): { is: 'asks' | 'failed' | 'ended'; chats: Chat[] } {
+  const there = (all: Chat[]) => (m.heard ? [] : all.filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
+  const asks = there(askers(m));
+  if (asks.length) return { is: 'asks', chats: asks };
+  const failed = there(brokenOnes(m)).sort((a, b) => b.last - a.last);
+  return failed.length ? { is: 'failed', chats: failed } : { is: 'ended', chats: there(endedOnes(m)) };
+}
 export interface Outside {
   edge: Edge;
   n: number;
   asks: number;
+  failed?: number; // where nobody asks
+  ended?: number; // with a question to him, where nobody failed either
   cut?: true | undefined;
   jobs?: number; // of agents, beside these chats
 }
@@ -183,8 +193,8 @@ export function outside(m: Model): Outside[] {
     if (edge) jobs.set(edge, (jobs.get(edge) ?? 0) + (t.now ? 1 : t.rest.length));
   }
   return [...out].filter(([edge, n]) => n || jobs.has(edge)).map(([edge, n]) => {
-    const asks = askingAt(m, edge);
-    return { edge, n, asks: asks.length, cut: asks.some((c) => c.cut) || undefined, ...(jobs.has(edge) ? { jobs: jobs.get(edge)! } : {}) };
+    const { is, chats } = needingAt(m, edge);
+    return { edge, n, asks: 0, ...(chats.length ? { [is]: chats.length } : {}), cut: (is === 'asks' && chats.some((c) => c.cut)) || undefined, ...(jobs.has(edge) ? { jobs: jobs.get(edge)! } : {}) };
   });
 }
 // Where he pressed one of these words, and when. The words move when one of them goes, so another one comes under the pointer: a press at
@@ -197,17 +207,19 @@ export interface Pressed {
 }
 const [AGAIN_MS, BESIDE] = [1500, 6];
 export const sameWay = (was: Pressed | null, now: Omit<Pressed, 'edge'>): Edge | null => (was && now.at - was.at < AGAIN_MS && Math.hypot(now.x - was.x, now.y - was.y) < BESIDE ? was.edge : null);
-// What the tools say of them. yellow: who waits for him; whole: what a screen reader hears. isNarrow: beside an open side little is free, and
-// the tools have to stay in two rows: no "chats", and when somebody asks in more than one direction, there only who asks.
-export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boolean): { edge: Edge; words: string; yellow: string; whole: string }[] {
+// What the tools say of them. calls: who needs him, in the words and the colour (is) of the head of the map; whole: what a screen reader
+// hears. isNarrow: beside an open side little is free, and the tools have to stay in two rows: no "chats", and when somebody asks in more
+// than one direction, there only who asks.
+export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boolean): { edge: Edge; words: string; calls: string; is: 'asks' | 'failed'; whole: string }[] {
   const several = all.filter((o) => o.asks).length > 1;
-  return all.map(({ edge, n, asks, cut, jobs = 0 }) => {
+  return all.map(({ edge, n, asks, failed, ended, cut, jobs = 0 }) => {
     const where = edge === 'left' || edge === 'right' ? `to the ${edge}` : edge;
-    const [count, yellow] = [isHeard ? `${n} of them` : [n || !jobs ? plural(n, 'chat') : '', jobs ? plural(jobs, 'job') : ''].filter(Boolean).join(' and '), asks ? `${asks} ${wantHim(asks, !!cut)}` : ''];
-    const comma = yellow && ', ';
-    const whole = `${count} ${where}${comma}${yellow}`;
-    if (isNarrow && several && asks) return { edge, words: '', yellow: `${yellow} ${where}`, whole };
-    return { edge, words: `${isNarrow && !isHeard ? n + jobs : count} ${where}${comma}`, yellow, whole };
+    const is = failed ? 'failed' : 'asks';
+    const [count, calls] = [isHeard ? `${n} of them` : [n || !jobs ? plural(n, 'chat') : '', jobs ? plural(jobs, 'job') : ''].filter(Boolean).join(' and '), asks ? `${asks} ${wantHim(asks, !!cut)}` : failed ? `${failed} failed` : ended ? `${ended} ${ENDED}` : ''];
+    const comma = calls && ', ';
+    const whole = `${count} ${where}${comma}${calls}`;
+    if (isNarrow && several && asks) return { edge, words: '', calls: `${calls} ${where}`, is, whole };
+    return { edge, words: `${isNarrow && !isHeard ? n + jobs : count} ${where}${comma}`, calls, is, whole };
   });
 }
 // Whether no card at all is in sight when he looks at it so, with everybody at his place.

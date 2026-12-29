@@ -122,6 +122,8 @@ export const broke = (m: Model, c: Chat): boolean => c.now.state === 'crashed' &
 const badOnes = (m: Model, c: Chat): number => (c.asked ? c.asked.filter((q) => q.is === 'failed' && !m.saw.has(q.id)).length : Number(broke(m, c)));
 // The chats that the head counts as failed: with one that answered a short question, their one card.
 export const brokenOnes = (m: Model): Chat[] => m.chats.filter((c) => badOnes(m, c) > 0);
+// Those whose last turn ended with a question to him that is still open (counts.ts, questionOf), the newest first.
+export const endedOnes = (m: Model): Chat[] => (m.offline ? [] : m.chats.filter((c) => endedAsking(c.now as Protocol)).sort((a, b) => b.last - a.last));
 const resting = (c: Chat): boolean => c.now.state === 'idle' || c.now.state === 'finished_unread';
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.

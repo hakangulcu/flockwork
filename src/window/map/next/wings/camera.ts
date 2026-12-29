@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { SIDE, askingAt, isBare, isCut, isWhole, low, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
+import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
 import { calm, clamp, level, mix, one, viewOf, type Agent, type Before, type Chat, type Fits, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
@@ -398,7 +398,7 @@ function goOver(m: Model, { KF, rows, ...way }: Way): void {
   for (const c of m.chats) c.kept = 0;
   setScale(m, KF);
   Object.assign(m, way);
-  if (m.cut && m.fits === 'all') m.all ??= { over: false, lettering: null };
+  if (m.cut && m.fits) m.all ??= { over: false, lettering: null };
   m.rows = Math.min(m.rows, rows);
   anew(m);
   [m.auto, m.moving, m.recount, m.low] = [true, true, true, 0];
@@ -445,7 +445,7 @@ export function look(m: Model): boolean {
     m.moving = true;
     if (m.auto) anew(m);
   }
-  if (m.shows && m.fits === 'all' && !m.heard && openBox(m)) m.shows = null; // it stands in the view as that is fitted
+  if (m.shows && m.fits && !m.heard && openBox(m)) m.shows = null; // it stands in the view as that is fitted
   if (m.shows) follow(m);
   if (m.auto) m.chosen = false;
   if (m.auto) m.answered = null;
@@ -489,7 +489,7 @@ export function byHand(m: Model): void {
   if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = m.fills = false;
-  m.fits = null;
+  m.fits = false;
   m.aim = m.back = m.answered = m.returns = m.all = null;
   m.still = 0;
 }
@@ -546,35 +546,27 @@ export function goTo(m: Model, x: number, y: number): void {
 export function fit(m: Model): void {
   if (m.heard) return anewOf(m);
   if (m.all && (m.auto || !canRead(m))) {
-    m.fits = null;
+    m.fits = false;
     return turn(m, null);
   }
   fitTo(m, 'all');
 }
-// One of the ways in the menu of the percent. It stays on (m.fits).
+// One of the ways in the menu of the percent. Only all of it stays on (m.fits): the others show him a part, and then he leads, as after a
+// zoom by hand.
 export function fitTo(m: Model, way: Fits): void {
   if (m.heard) return anewOf(m);
-  if (way === 'open' && !openChat(m)) return;
+  const open = way === 'open' ? openGround(m) : null;
+  if (way === 'open' && !open) return;
   byHand(m);
-  m.fits = way;
-  refit(m, true);
+  if (way === 'all') return refit(m, true);
+  [m.aim, m.moving, m.swift] = [open ? fitBox(m, open) : fitWide(m), true, 0.9];
 }
-const fitFor = (m: Model): string => `${m.VW} ${m.VH} ${m.side}${m.fits === 'all' ? '' : ` ${m.sel}`}`;
+const fitFor = (m: Model): string => `${m.VW} ${m.VH} ${m.side}`;
 function refit(m: Model, soft: boolean): void {
   [m.fitFor, m.fitFoot] = [fitFor(m), 0];
-  m.back = null;
-  if (m.fits === 'all') {
-    m.shows = null;
-    [m.auto, m.all] = [true, m.all ?? { over: false, lettering: null }];
-    return settle(m, soft);
-  }
-  const open = m.fits === 'open' ? openGround(m) : null;
-  if (m.fits === 'open' && !open) return void (m.fits = null); // nothing is open any more: he goes on looking where he looks
-  if (open) m.shows = null;
-  const to = open ? fitBox(m, open) : fitWide(m);
-  [m.auto, m.chosen, m.all, m.moving, m.still] = [false, true, null, true, 0];
-  if (soft) [m.aim, m.swift] = [to, 0.9];
-  else [m.aim, [m.k, m.tx, m.ty]] = [null, to];
+  m.back = m.shows = null;
+  [m.fits, m.auto, m.all] = [true, true, m.all ?? { over: false, lettering: null }];
+  settle(m, soft);
 }
 // The piece of work of what is open: that chat with those it leads, or who leads it.
 function openGround(m: Model): Box | null {
@@ -583,16 +575,16 @@ function openGround(m: Model): Box | null {
   return o ? [o.x0, o.y0, o.x1, o.y1] : null;
 }
 function fitBox(m: Model, box: Box): Look {
-  const [w, h] = [freeOf(m) - 2 * BESIDE, m.VH - m.top.bottom - ROOF - FOOT];
-  return centred(m, clamp(Math.min(w / (box[2] - box[0]), h / (box[3] - box[1])), LEAST, 1.12), box, freeOf(m));
+  const [w, h] = [rightOf(m) - 2 * BESIDE, m.VH - m.top.bottom - ROOF - FOOT];
+  return centred(m, clamp(Math.min(w / (box[2] - box[0]), h / (box[3] - box[1])), LEAST, 1.12), box, rightOf(m));
 }
 // All columns beside each other, as near as they have room, but no nearer than they are drawn. What he looked at stays in the middle of the height.
 function fitWide(m: Model): Look {
   const [x0, y0, x1, y1] = bounds(m);
-  const [left, right, top, end] = [EDGE, freeOf(m) - EDGE, m.top.bottom + ROOF, m.VH - FOOT];
+  const [left, right, top, end] = [EDGE, rightOf(m) - EDGE, m.top.bottom + ROOF, m.VH - FOOT];
   const k = clamp((right - left) / (x1 - x0), WITH_ALL, 1);
   const open = openBox(m);
-  const [, tx, ty] = centred(m, k, [x0, y0, x1, y1], freeOf(m));
+  const [, tx, ty] = centred(m, k, [x0, y0, x1, y1], rightOf(m));
   const mid = (top + end) / 2;
   return [
     k,
@@ -755,15 +747,15 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
   const { k, tx, ty } = m;
   return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
-// Goes to those that lie outside in that direction, at the size one looks at now: to the one of them who waits longest for him, and when
-// nobody there asks at most one window far. Says whether the map goes anywhere for it.
+// Goes to those that lie outside in that direction, at the size one looks at now: to the first of those who need him there, as the word
+// names them, and when nobody does at most one window far. Says whether the map goes anywhere for it.
 export function slideTo(m: Model, edge: Edge): boolean {
   const its = those(m, edge);
   if (!its.length) return false;
   const { k, tx, ty, VW, VH } = m;
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
-  const [asks] = askingAt(m, edge);
+  const [asks] = needingAt(m, edge).chats;
   const to = asks && toCard(m, asks, edge === 'left' || edge === 'right');
   const [x, y] = to ?? [tx, ty];
   const right = asks ? rightOf(m) : VW; // who asks does not go under the open side
