@@ -44,6 +44,8 @@
 .wings-tools{position:absolute;right:calc(28px + var(--covered,0px));bottom:20px;z-index:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px;max-width:calc(100% - 56px - var(--covered,0px));color:var(--c-ink2)}
 .wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover:not(:disabled){background:var(--c-hover,var(--c-line));color:var(--c-ink)}
 .wings-zoom{display:flex;gap:2px}.wings-tools .wings-size{min-width:58px;text-align:right;font-variant-numeric:tabular-nums}.wings-zoom button:disabled{opacity:.5}.wings-names{margin-left:14px}
+.wings-sizes{position:relative}.wings-sizes .ui-menu{top:auto;bottom:calc(100% + 6px);min-width:228px}
+.wings-sizes .ui-menu button{justify-content:flex-start;gap:8px;text-align:left}.wings-sizes .ui-menu i{flex:none;width:14px;font-style:normal}.wings-sizes .ui-menu span{flex:1}.wings-sizes [aria-checked=true]{font-weight:600}
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */
 .wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}.wings-edge [data-is=asks]{color:var(--c-waits)}
 /* where a map ends that is cut or was moved: it fades out below the sentence and above the tools. Nothing under these two can be pressed */

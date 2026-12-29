@@ -19,7 +19,7 @@ import { canName, spread } from './calm';
 import { carry, dropped, frames, ground, howMany, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { offersBy } from '../hands/Offer';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
-import { allBeside, byHand, dealFits, endOf, fit, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tidy, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { allBeside, byHand, dealFits, endOf, fit, fitTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, tidy, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, sameWay, seat, toolsAre, wordsOf, type Pressed } from './edge';
 import { along as pointAt, meets } from './beside';
 import { bounds, layout, sized } from './layout';
@@ -59,10 +59,10 @@ function open(day: Day, w: number, h: number, now = NOW): Model {
 const known = (m: Model) => viewOf(m).lettering!;
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
 // With all words on the lines there that come: they come and go in a few frames.
-function drawn(m: Model) {
+function drawn(m: Model, frames = 60) {
   layout(m);
   const none = new Proxy({} as Record<string | symbol, unknown>, { get: (o, key) => o[key] ?? (() => {}), set: (o, key, v) => Reflect.set(o, key, v) }) as unknown as CanvasRenderingContext2D;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < frames; i++) {
     paint(m, none, colours, 1, false);
     const { blocks } = known(m).now!;
     if (blocks.length === m.sayings.size && blocks.every((b) => m.sayings.get(b.id)?.a === 1) && m.near % 1 === 0 && m.orders % 1 === 0) break;
@@ -2763,6 +2763,95 @@ it('Fit on a map that is too large shows all of it as it stands, small, with the
   }
 });
 
+// As the app draws it with the side open: that chat in it, and so much of the window covered.
+const beside = (m: Model, id: string | null, side: number) => {
+  [m.sel, m.side] = [id, side];
+  if (id) show(m, id, side);
+  rest(m);
+};
+const isInView = (m: Model, id: string) => {
+  const c = m.byId.get(id) as Chat;
+  const [x, w, y, h] = [c.x * across(m) + m.tx, half(m) * across(m), c.y * m.k + m.ty, (c.h! / 2) * m.k];
+  return x - w >= 0 && x + w <= m.VW - m.side && y - h >= m.top.bottom && y + h <= m.VH - 40;
+};
+
+it('Fit stays on while the window, the list or the side get another width, and shows whom he opens, until he zooms or drags', () => {
+  for (const [which, w, h] of [['groups', 2102, 1053], ['full', 1440, 900], ['nine', 1054, 739]] as const) {
+    const m = afarDay(which, w, h);
+    rest(m);
+    fit(m);
+    rest(m);
+    const inView = () => {
+      const [x0, y0, x1, y1] = bounds(m);
+      return x0 * across(m) + m.tx >= 0 && x1 * across(m) + m.tx <= m.VW - m.side + 1 && y0 * m.k + m.ty >= m.top.bottom - 1 && y1 * m.k + m.ty <= m.VH;
+    };
+    const was = view(m);
+    expect([which, inView()]).toEqual([which, true]);
+    sized(m, w - 180, h); // the list
+    resized(m);
+    rest(m);
+    expect([which, 'list', m.fits, inView()]).toEqual([which, 'list', 'all', true]);
+    sized(m, w, h);
+    resized(m);
+    rest(m);
+    // The side: whom he opens is in the view beside it, whoever it is.
+    for (const c of [m.chats[0]!, m.chats.at(-1)!, m.roots.at(-1)!]) {
+      beside(m, c.id, Math.round(w * 0.45));
+      expect([which, c.name, isInView(m, c.id), m.fits]).toEqual([which, c.name, true, 'all']);
+    }
+    beside(m, null, 0);
+    expect([which, view(m)]).toEqual([which, was]);
+    zoomTo(m, 0.9);
+    rest(m);
+    const his = view(m);
+    beside(m, null, 200);
+    expect([which, m.fits, view(m)]).toEqual([which, null, his]);
+  }
+});
+
+it('fits the width, and whom he opened with his group; both stay on too', () => {
+  const m = afarDay('groups', 1440, 900);
+  rest(m);
+  fitTo(m, 'open'); // nobody is open
+  expect(m.fits).toBeNull();
+  fitTo(m, 'width');
+  rest(m);
+  const wide = (x0 = bounds(m)[0], x1 = bounds(m)[2]) => [x0 * across(m) + m.tx, x1 * across(m) + m.tx].map(Math.round);
+  const [l, r] = wide();
+  expect([l! >= 0, r! <= 1440, r! - l! > 1300 || m.k >= 1.1]).toEqual([true, true, true]);
+  const f = m.frames.at(-1)!;
+  beside(m, f.root.id, 500);
+  expect([wide()[1]! <= 941, isInView(m, f.root.id), m.fits]).toEqual([true, true, 'width']);
+  fitTo(m, 'open');
+  rest(m);
+  const now = () => m.frames.find((q) => q.root.id === m.sel)!;
+  const isIn = () => [now().x0 * across(m) + m.tx >= 0, now().x1 * across(m) + m.tx <= m.VW - m.side, now().y0 * m.k + m.ty >= m.top.bottom, now().y1 * m.k + m.ty <= m.VH];
+  expect([isIn(), m.fits]).toEqual([[true, true, true, true], 'open']);
+  beside(m, m.frames[0]!.root.id, 600); // the next one that he opens
+  expect(isIn()).toEqual([true, true, true, true]);
+  pan(m, 30, 0);
+  expect(m.fits).toBeNull();
+});
+
+it('frames that come far apart, as in a window that lies behind another, end at once in the picture at rest: no word stays half gone', () => {
+  const m = afarDay('nine', 1440, 900);
+  rest(m);
+  zoomTo(m, 0.5);
+  const frame = (ms: number | null) => {
+    m.alive = true;
+    tick(m, ms);
+    layout(m);
+    look(m);
+    drawn(m, 1);
+    return [m.near, view(m)];
+  };
+  frame(null);
+  frame(1000);
+  const late = frame(1000);
+  for (let i = 0; i < 400; i++) frame(16);
+  expect(late).toEqual(frame(16));
+});
+
 // Every size from near to the end of the zoom, by hand.
 function* sizes(m: Model, step = 0.96): Iterable<number> {
   byHand(m);
@@ -3023,6 +3112,7 @@ it('a card that he put into the ground of a group stays there, and the group goe
   const over = (f: Model['frames'][number], q: Chat) => q.x + half(m) > f.x0 && q.x - half(m) < f.x1 && q.y + q.h! / 2 > f.y0 && q.y - q.h! / 2 < f.y1;
   expect(m.frames.filter((f) => f.root !== c && over(f, c))).toEqual([]);
   // One of the group moved a little stays in its frame; far away it stands outside.
+  put(m, day, {});
   put(m, day, { [kid.id]: { x: kid.x - half(m) + 30, y: kid.y - kid.h! / 2 } });
   expect(over(m.frames.find((f) => f.root === a)!, kid)).toBe(true);
   put(m, day, { [kid.id]: { x: 3000, y: -900 } });

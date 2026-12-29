@@ -1120,6 +1120,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           if (settings?.at.place !== '') openSettings();
           return;
         }
+        case 'fit': {
+          if (!NEXT || !mapShows) return;
+          e.preventDefault();
+          return nextMap.current?.fit(hit.way);
+        }
         case 'zoom':
         case 'undo': {
           if (hit.kind === 'undo' && removed) {

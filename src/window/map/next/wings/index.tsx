@@ -22,18 +22,19 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, dealFits, endOf, fit, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tidy, toPiece, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, dealFits, endOf, fit, fitTo, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, tidy, toPiece, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
-import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Deal, type Model, type Told } from './model';
+import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Deal, type Fits, type Model, type Told } from './model';
 import { paint, type Palette } from './paint';
 import { litBy } from './heard';
 import { half } from './paths';
 import type { Verdict } from '../../../../shared/verdict';
 import { dealAs } from './groups';
 import { PIECE } from './pieces';
+import { Sizes } from './Sizes';
 import { toggle } from './questions';
 import { recountRows } from './rows';
 import { JOB, REST, brokenJobs, isTrack, silentIn, trackAt, trackWith } from './tracks';
@@ -75,7 +76,7 @@ export interface WingsProps {
   children?: ReactNode;
 }
 export interface WingsHandle {
-  fit(): void;
+  fit(way?: Fits): void; // without: all of it, and pressed again back to what he saw
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
   columns(to: Deal): void; // so they stood before
@@ -202,7 +203,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     root.current?.removeAttribute('data-opens');
     if (!el || !m.VW || behind.current) return;
     m.side = m.VW - covered.current < 100 ? 0 : covered.current; // else the side has the whole window
-    m.dt = r.last ? Math.min(0.05, (now - r.last) / 1000) : 1 / 60;
+    tick(m, r.last ? now - r.last : null);
     r.last = now;
     m.clock += m.dt * 1000;
     if (matchMedia('(prefers-reduced-motion:reduce)').matches) m.alive = false;
@@ -264,7 +265,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const per = `${Math.round(m.k * 100)} %`;
     if (size.current && size.current.textContent !== per) {
       size.current.textContent = per;
-      size.current.setAttribute('aria-label', `Size ${per}. Show 100 %`);
+      size.current.setAttribute('aria-label', `Size ${per}`);
     }
     root.current?.toggleAttribute('data-cut', isCut(m));
     setFolds(m.chats.flatMap((c) => (c.folded ? [c.id] : [])).join());
@@ -736,7 +737,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       wake();
     };
     return {
-      fit: () => act(fit),
+      fit: (way?: Fits) => act((m) => (way ? fitTo(m, way) : fit(m))),
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       full: () => act((m) => zoomTo(m, 1 / (m.aim?.[0] ?? m.k))),
       slide: (edge: Edge) => act((m) => slideTo(m, edge)),
@@ -882,11 +883,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         ))}
         {moreTools?.(!!model.current?.deal?.old || !!model.current?.deal?.other)}
         <span className="wings-zoom">
-          <button ref={size} className="wings-size" onClick={tools.full} title="Show 100 %" />
+          <Sizes size={size} on={() => model.current!.fits} hasOpen={!!sel} onPick={(way) => (way === 'full' ? tools.full() : tools.fit(way))} />
           <button disabled={end < 0} onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
             −
           </button>
-          <button onClick={tools.fit}>Fit</button>
+          <button onClick={() => tools.fit()}>Fit</button>
           <button disabled={end > 0} onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
             +
           </button>

@@ -162,6 +162,9 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('n'), false)).toEqual({ kind: 'new_chat' });
     expect(matchShortcut(key(','), false)).toEqual({ kind: 'settings' });
     expect(matchShortcut(key('0'), false)).toEqual({ kind: 'zoom', dir: 'fit' });
+    // With Shift or Option the key writes another sign, on each keyboard another one.
+    expect(matchShortcut(key('=', { shiftKey: true, code: 'Digit0' }), false)).toEqual({ kind: 'fit', way: 'width' });
+    expect(matchShortcut(key('º', { altKey: true, code: 'Digit0' }), false)).toEqual({ kind: 'fit', way: 'open' });
     expect(matchShortcut(key('='), false)).toEqual({ kind: 'zoom', dir: 'in' });
     expect(matchShortcut(key('+', { shiftKey: true }), false)).toEqual({ kind: 'zoom', dir: 'in' });
     expect(matchShortcut(key('-'), false)).toEqual({ kind: 'zoom', dir: 'out' });

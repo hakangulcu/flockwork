@@ -354,7 +354,8 @@ export interface Focus {
 export type Look = [k: number, tx: number, ty: number]; // px of the window: across(m, k) * x + tx, k * y + ty
 export type Gaps = [left: number, right: number, top: number, foot: number]; // px of the window
 // All that says how the map is shown.
-export type Before = Pick<Model, 'auto' | 'chosen' | 'all' | 'back' | 'k' | 'columns' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'deal' | 'second' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
+export type Before = Pick<Model, 'fits' | 'fitFor' | 'auto' | 'chosen' | 'all' | 'back' | 'k' | 'columns' | 'tx' | 'ty' | 'cut' | 'tight' | 'level' | 'KF' | 'head' | 'rows' | 'seen' | 'step' | 'focus' | 'fills' | 'laid' | 'deal' | 'second' | 'rooms' | 'stood'> & { kept: ReadonlyMap<Id, number>; unseen: boolean; lettering: Known | null }; // unseen: nothing of it was drawn yet
+export type Fits = 'all' | 'width' | 'open';
 export interface Model {
   v: Values;
   measure(text: string, font: string): number;
@@ -413,6 +414,8 @@ export interface Model {
   columns: number; // the size at which all columns fit the free width of the window
   tx: number;
   ty: number;
+  fits: Fits | null; // what he fitted into the window: it stays so while the window or what is open beside the map changes, until he zooms or drags
+  fitFor: string; // the room and the chat that this was last done for
   auto: boolean;
   chosen: boolean; // the app chose this view (a press on "12 chats above", a chat open at the side, an answer, the way from the names to one of them), and he did not drag or zoom since
   answered: Gaps | null; // he answered on a map that is cut, so it stands, until all of it can be read: what was empty beside it then (camera.ts)
@@ -484,7 +487,7 @@ export const viewOf = (m: Model): { lettering: Known | null } => m.all ?? m.befo
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null, stands: null, fills: true,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], jobs: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, deal: null, second: 0, frames: [], laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), verdicts: new Map(), saw: new Set(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, columns: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, orders: 1, brings: new Map(), aim: null, back: null,
+    fits: null, fitFor: '', v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], jobs: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, deal: null, second: 0, frames: [], laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), verdicts: new Map(), saw: new Set(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, columns: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, orders: 1, brings: new Map(), aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, foot: 0, footAt: '', rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
   };
 }
