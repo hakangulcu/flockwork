@@ -670,7 +670,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
   }, [bridge]);
-  const onSmallRow = (r: Row, by: By) => {
+  const onSmallRow = (r: Pick<Row, 'thing' | 'opens'>, by: By) => {
     const thing: Thing = !NEXT && r.thing.kind === 'agent' ? { kind: 'chat', id: r.thing.chatId } : r.thing;
     toWhole(() => {
       opening.current = { thing, marks: r.opens };

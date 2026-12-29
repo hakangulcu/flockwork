@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 83;
+export const PROTOCOL_VERSION = 85;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -966,24 +966,52 @@ export interface ChatWords {
   name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
   asked?: { text: string; at: IsoTime; byChat?: true }; // the user's last order, in one sentence. byChat: a command of another chat gave it
   orderAt?: IsoTime; // its newest order, whoever gave it
-  orderBy?: 'user' | 'chat';
+  orderBy?: 'user' | 'chat'; // chat: also one that wrote to it past the app
   // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
   // verdict: its whole answer was "No." or "Done.". word: it was one other word.
   said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
   // The question that its last message to the user ended with, whole: endedAsking in says.ts says whether it still stands. It
-  // goes when anybody writes to the chat, or with close_need and this id.
-  ends?: { id: Id; text: string; at: IsoTime };
+  // goes when the user writes to the chat or answers it another question, with close_need and this id, or for a newer one. over: that turn has ended, so
+  // nothing that the chat does later takes it away. before: the open one from before it, until that is known.
+  ends?: { id: Id; text: string; at: IsoTime; over?: true; before?: { id: Id; text: string; at: IsoTime; over?: true } };
   shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  hisAt?: IsoTime; // when he last wrote to it after its opening prompt, which can be of the chat that started it (Chat.startedBy)
   canceledAt?: IsoTime; // when he last cancelled a turn of it in its terminal: canceledThere in says.ts says whether it still rests so
   // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
   asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
   // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
-  // a call of one. An empty id: lines were left out, so there may be more.
-  calls?: { id: Id; text?: string }[];
+  // a call of one. An empty id: lines were left out, so there may be more. asks: it asks the user, and its result is his answer.
+  calls?: { id: Id; text?: string; asks?: true }[];
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
   cutAt?: IsoTime; // the quit of the app cut its last turn, as the next start wrote down then; it got no order and ended no turn since
+}
+
+// The plan that a chat keeps for its work, in its own words (engine/plan.ts). planNow in says.ts says whether it holds now: at
+// rest it is no promise of what comes.
+export interface ChatPlan {
+  steps: PlanStep[]; // in their order
+  at: IsoTime; // when the chat last touched it: show its age when it matters
+  callId: string; // the call that did
+  // Since then. planNow reads them, with the times of the agents: the plan is not of the present work once all of them rested.
+  ended?: IsoTime; // its last turn is over since this time
+  // From the end of a turn to the order that began the next one. Not those in which a chat that it gave work to still worked on that.
+  pauses?: [IsoTime, IsoTime][];
+}
+
+export interface PlanStep {
+  text: string;
+  state: 'open' | 'now' | 'done';
+  since?: IsoTime; // of one that runs now: since when
+}
+
+// A pull request on GitHub that the session file of a chat names as one of its own: opened there, or linked with it there.
+// GitHub was not asked: whether it is still open, or merged, is not known.
+export interface ChatPull {
+  repo: string; // "owner/name"
+  number: number;
+  url: string;
 }
 
 export interface TaskTime {
@@ -1030,7 +1058,7 @@ export interface Chat {
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
-  // Missing or null: none did, or the app does not know.
+  // Missing or null: none did, the app does not know, or it was set free there since, by a chat or by the user.
   startedBy?: { chatId: Id | null; name: string | null } | null;
   isCoder: boolean;
   model: string;
@@ -1107,6 +1135,8 @@ export interface Chat {
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
   lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)
+  plan?: ChatPlan; // the newest one. Missing: it has none, or the app does not know how far it is
+  pulls?: ChatPull[]; // of its time outside the app, in the order in which the app read of them. Missing: none
   words?: ChatWords; // what a page says of it without its transcript (says.ts). Missing: nothing was said yet
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
@@ -1264,8 +1294,8 @@ export type TranscriptItem =
   // messageId: the message it brought. Missing: it brought none, or it was typed on a screen, outside, or before 35.
   // within: typed in the terminal of a followed chat while it worked: the turn goes on, and none begins with it.
   | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id; within?: true }
-  // goesOn: the CLI's session file says that the turn does not end with it. Only for what ran outside.
-  | { type: 'assistant_text'; text: string; goesOn?: true }
+  // goesOn: the CLI's session file says that the turn does not end with it. unsure: it does not say whether it does. Only for what ran outside.
+  | { type: 'assistant_text'; text: string; goesOn?: true; unsure?: true }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
   // images: images the tool returned; diffs: the files an edit tool changed

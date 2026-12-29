@@ -1,12 +1,14 @@
 // The sessions of the Claude app on this Mac (macOS): which session of the CLI each one is, and which one started it. The app
 // has an id of its own for each, local_<uuid>, and its chats name each other by that (peers.ts, links.ts).
 // - It keeps one record per session, <home>/Library/Application Support/Claude/claude-code-sessions/<uuid>/<uuid>/<id>.json.
-//   Of a record only `cliSessionId` and `spawnedFrom` are taken, and no other file of that folder is ever opened. Read only.
+//   Of a record only `cliSessionId`, `spawnedFrom` and `lineageDetached` are taken, and no other file of that folder is ever
+//   opened. Read only.
 // - A record can point to another session of the CLI later, after /clear or a restart. The one before stays known as the same
 //   session of the app: its messages are in the file of that one.
 // - Records are large, there can be thousands, and a working chat's changes all the time. So one that did not change is only
 //   looked up by its time, one that did is read as far as `cliSessionId`, which stands at its beginning, and `spawnedFrom`
-//   is looked for once, and again while the record is new.
+//   is looked for once, and again while the record is new. `lineageDetached` comes later, when a chat or the user sets the
+//   session free, and `spawnedFrom` stays: the record of one with a starter is read again when it changed, but not at each look.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Id } from '../shared/protocol.js';
@@ -18,6 +20,7 @@ const RECORD = /^local_[\w-]+\.json$/;
 const HEAD_BYTES = 4_096;
 const PARALLEL = 16;
 const NEW_MS = 5 * 60_000; // what is not in a record yet may still come for as long
+const AGAIN_MS = 5_000; // between two looks whether a session was set free
 const ALL_MS = 10_000; // between two looks at all records, for a session that none names
 const ALL_LOOKS = 6; // so often for one session: most run in a terminal and have none
 const EARLIER = 'claudeAppEarlier'; // setting: sessions of the CLI that a record named before the one it names now
@@ -31,6 +34,9 @@ interface Rec {
   since: number; // when the app first saw it
   cli: string | null;
   by: Starter | null | undefined; // undefined: not looked for yet
+  free: boolean; // it does not belong to its starter any more
+  readAt: number; // when these two were last read, and of which state of the record
+  readOf: number;
 }
 
 export interface Starter {
@@ -50,6 +56,7 @@ export class ClaudeApp {
   constructor(
     home: string,
     private readonly store: Store,
+    private readonly againMs = AGAIN_MS,
   ) {
     this.root = path.join(home, FOLDER);
     this.idByCli = new Map(Object.entries(mapOf(saved(store, EARLIER), isText)));
@@ -85,9 +92,10 @@ export class ClaudeApp {
   }
 
   // Of a session that look() saw.
-  starterOf(cli: string): { id: string; by: Starter | null } | null {
+  starterOf(cli: string): { id: string; by: Starter | null; free: boolean } | null {
     const id = this.idByCli.get(cli);
-    return id ? { id, by: this.records.get(id)?.by ?? null } : null;
+    const r = id ? this.records.get(id) : undefined;
+    return id ? { id, by: r?.by ?? null, free: r?.free ?? false } : null;
   }
 
   // A chat's own file says that it started this one. So can that of a fork of it, which holds copies of its lines.
@@ -117,7 +125,7 @@ export class ClaudeApp {
       for (const name of names) {
         const id = name.slice(0, -'.json'.length);
         if (this.records.has(id)) continue;
-        this.records.set(id, { file: path.join(dir, name), mtimeMs: 0, size: -1, since: Date.now(), cli: null, by: undefined });
+        this.records.set(id, { file: path.join(dir, name), mtimeMs: 0, size: -1, since: Date.now(), cli: null, by: undefined, free: false, readAt: 0, readOf: 0 });
         fresh.push(id);
       }
     }
@@ -144,8 +152,14 @@ export class ClaudeApp {
 
   private async findStarter(id: string): Promise<void> {
     const r = this.records.get(id);
-    if (!r || r.by !== undefined) return;
-    const from = (await whole(r.file))?.spawnedFrom as Partial<Record<'sessionId' | 'title', unknown>> | null | undefined;
+    if (!r || r.by === null || (r.by && (r.readOf === r.mtimeMs || Date.now() - r.readAt < this.againMs))) return;
+    const { mtimeMs } = r;
+    r.readAt = Date.now();
+    const record = await whole(r.file);
+    if (!record && r.by) return; // half written: it is as it was
+    r.readOf = mtimeMs;
+    r.free = record?.lineageDetached === true;
+    const from = record?.spawnedFrom as Partial<Record<'sessionId' | 'title', unknown>> | null | undefined;
     r.by = from && typeof from.sessionId === 'string' && from.sessionId !== id ? { id: from.sessionId, title: typeof from.title === 'string' && from.title.trim() ? from.title.trim() : null } : null;
   }
 
@@ -177,8 +191,8 @@ async function cliIn(file: string): Promise<string | null> {
 // Null: gone, half written, or of another shape.
 async function whole(file: string): Promise<Record<string, unknown> | null> {
   try {
-    const { cliSessionId, spawnedFrom } = JSON.parse(await fs.promises.readFile(file, 'utf8')) as Record<string, unknown>;
-    return { cliSessionId, spawnedFrom };
+    const { cliSessionId, spawnedFrom, lineageDetached } = JSON.parse(await fs.promises.readFile(file, 'utf8')) as Record<string, unknown>;
+    return { cliSessionId, spawnedFrom, lineageDetached };
   } catch {
     return null;
   }

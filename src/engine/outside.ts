@@ -12,7 +12,7 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
-import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, withPulls } from './adapters/claude-history.js';
 import { parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { parseCodexLines } from './adapters/codex-log.js';
@@ -873,6 +873,7 @@ export class OutsideFollower {
     let costUsd: number | null = null;
     let contextTokens: number | null | undefined = undefined;
     let compacted = false;
+    let { pulls } = chat;
     if (provider === 'claude') {
       const from = { ...state, calls: prev?.claudeCalls ?? [] };
       const p = read.starts ? await parseClaudePast(read.lines, from, mode) : parseClaudeLines(read.lines, from, mode);
@@ -881,6 +882,7 @@ export class OutsideFollower {
       parsed = p;
       next = { ...place, ...now, claudeCalls: calls };
       ({ costUsd, compacted } = p);
+      pulls = withPulls(chat.pulls, p.pulls, sessionId);
       if (p.contextTokens !== null || p.compacted) contextTokens = p.contextTokens;
     } else if (provider === 'codex') {
       const p = parseCodexLines(read.lines, { ...state, calls: prev?.codexCalls ?? [] }, mode, chat.cwd);
@@ -951,9 +953,10 @@ export class OutsideFollower {
     entry.lastSign = caughtUp ? now : Math.min(now, Math.max(Date.parse(next.lastAt) || 0, read.mtimeMs) || now);
 
     const lastTurnAt = fresh.length ? parsed.lastTurnAt : null;
-    if ((contextTokens !== undefined && chat.contextTokens !== contextTokens) || (lastTurnAt && chat.lastTurnAt !== lastTurnAt)) {
+    if ((contextTokens !== undefined && chat.contextTokens !== contextTokens) || (lastTurnAt && chat.lastTurnAt !== lastTurnAt) || chat.pulls !== pulls) {
       if (contextTokens !== undefined) chat.contextTokens = contextTokens;
       if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
+      if (pulls) chat.pulls = pulls;
       this.deps.saveChat(chat);
     }
     if (fresh.length) this.deps.wrote(chat, fresh, parsed.model, leftOut);

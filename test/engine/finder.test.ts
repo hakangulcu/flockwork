@@ -14,6 +14,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import { endedAsking, planNow, planSays } from '../../src/shared/says.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -812,6 +813,38 @@ it('shows what two chats wrote each other in the last days, each message once', 
   expect(tells()[0]).toMatchObject({ from: h.chat('Planner').id, to: h.chat('Builder').id, text: 'The plan is ready', summary: 'S1' });
 });
 
+it('keeps saying the plan of a lead that ended its turn to wait for a chat it gave work to, and not after an order of another one', async () => {
+  const dir = repo('code/app');
+  const min = (n: number) => ({ timestamp: new Date(Date.now() - n * MINUTE).toISOString() });
+  const items = ['Read', 'Collect', 'Check'].map((content, i) => ({ content, status: ['completed', 'in_progress', 'pending'][i] }));
+  for (const [id, name] of [['lead', 'Lead'], ['kid', 'Kid'], ['other', 'Other']]) {
+    write(fileOf(`s-${id}`, dir), { ...said(dir, `${id}-1`, name), ...min(90) }, { ...answered(`${id}-2`, 'Done.'), ...min(89) });
+    appRecord(id!, `s-${id}`);
+    await open(`s-${id}`, dir, '', { entrypoint: 'claude-desktop', status: 'busy' });
+  }
+  await start();
+  await h.waitFor(() => chats().length === 3, 'the three');
+  const lead = fileOf('s-lead', dir);
+  const shows = async (step: string) => {
+    await h.waitFor(() => h.chat('Lead').step?.text.includes(step), step);
+    await looks();
+    return planSays(h.chat('Lead'));
+  };
+  const works = (id: string, command: string, at: number) => ({ ...calls(id, 'Bash', { command }), ...min(at) });
+  write(lead, { ...calls('p', 'mcp__ccd_turn__update_plan', { items }), ...min(60) }, gives('p', 'Plan shown (3 steps).', {}, min(60)), ...toApp('1', 'kid', 'Look at the store', min(59)), { ...answered('e1', 'I wait for it.'), ...min(58) });
+  write(fileOf('s-kid', dir), fromApp('1', 'lead', 'Look at the store', min(59)));
+  await h.waitFor(() => h.engine.snapshot().messages.length === 1, 'the work it gave');
+  write(fileOf('s-kid', dir), ...toApp('2', 'lead', 'Two faults', min(30)), { ...answered('k1', 'I told the lead.'), ...min(29) });
+  write(lead, fromApp('2', 'kid', 'Two faults', min(30)), works('b1', 'make one', 30));
+  expect(await shows('make one')).toBe('Step 2 of 3: Collect');
+
+  // All of them rested, then somebody else gives it a job.
+  write(lead, gives('b1', 'ok', {}, min(28)), { ...answered('e2', 'Both faults are known now.'), ...min(28) });
+  write(fileOf('s-other', dir), ...toApp('3', 'lead', 'Now the import', min(5)));
+  write(lead, fromApp('3', 'other', 'Now the import', min(5)), works('b2', 'make two', 5));
+  expect(await shows('make two')).toBeNull();
+});
+
 // What the Claude app keeps of one of its sessions, far more than the app reads.
 const APP_SESSIONS = 'Library/Application Support/Claude/claude-code-sessions';
 const appRecord = (id: string, cliSessionId: string, more: Record<string, unknown> = {}) => {
@@ -917,6 +950,66 @@ it('knows which chat of the Claude app started which, also from another project 
   await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
   expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
   expect(h.chat('By the user').startedBy ?? null).toBeNull();
+
+  // Set free, by the chat or by the user: the record keeps who started it, and says so beside that.
+  const free = { lineageDetached: true, lineageDetachedBy: 'agent' };
+  const words = () => h.chat('Proposed, started later').words;
+  write(fileOf('s-later', one), answered('q1', 'The page is ready. Shall I push it?'));
+  await h.waitFor(() => words()?.ends, 'its question to the lead');
+  write(fileOf('s-later', one), fromApp('9', 'lead', 'Yes'), answered('q2', 'Pushed the page to the branch.'));
+  await h.waitFor(() => words()!.said?.text.startsWith('Pushed'), 'what it did then');
+  const startedIt = { spawnedFrom: { sessionId: 'local_lead', title: 'The lead' } };
+  appRecord('later', 's-later', { ...free, ...startedIt });
+  await h.waitFor(() => !h.chat('Proposed, started later').startedBy, 'it is on its own while the app runs');
+  expect(endedAsking(h.chat('Proposed, started later'))).toBeNull(); // the lead answered that: it is no question to the user now
+  await h.close(true);
+  appRecord('said', 's-said', { ...free, lineageDetachedBy: 'user', ...startedIt });
+  await start();
+  await h.waitFor(() => !h.chat('Started in its words').startedBy, 'it is on its own after a restart');
+  await looks();
+  expect(['Started in its words', 'Proposed, started later'].map((name) => h.chat(name).startedBy)).toEqual([null, null]);
+});
+
+it('knows how far the plan of a chat outside is, and which pull requests its file names, also of what an earlier version read', async () => {
+  const dir = repo('code/shop');
+  const plans = (n: string, input: Record<string, unknown>) => calls(n, 'mcp__ccd_turn__update_plan', input);
+  const link = (number: number, more = {}) => ({ type: 'pr-link', sessionId: 's-1', prNumber: number, prUrl: `https://github.com/acme/shop/pull/${number}`, prRepository: 'acme/shop', ...more });
+  const items = ['Read the rules', 'Mend the export', 'Check it'].map((content, i) => ({ content, status: i ? 'pending' : 'in_progress' }));
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Mend the export'), plans('1', { scope: 'first_task', items }), gives('1', 'Plan shown (3 steps).', {}), link(7), link(7));
+  await open('s-1', dir, '', { entrypoint: 'claude-desktop', status: 'busy' });
+  await start();
+  const one = () => h.chat('Mend the export');
+  const pull = (number: number) => ({ repo: 'acme/shop', number, url: `https://github.com/acme/shop/pull/${number}` });
+  await h.waitFor(() => one()?.plan && one().pulls, 'the plan and the pull request');
+  expect(planNow(one())).toMatchObject({ of: 3, done: 0, step: { n: 1, text: 'Read the rules' }, next: 'Mend the export' });
+  expect(one().pulls).toEqual([pull(7)]);
+
+  // Of a copied line of another session, and of an address that is another one than it says, the app says nothing.
+  write(fileOf('s-1', dir), plans('2', { advance: true }), gives('2', 'Plan updated: step 2 of 3 is in progress.', {}), link(8, { sessionId: 's-0' }), link(9, { prUrl: 'https://example.com/acme/shop/pull/9' }), link(10));
+  await h.waitFor(() => one().pulls!.length > 1 && planNow(one())?.done, 'what came since');
+  expect(one().pulls).toEqual([pull(7), pull(10)]);
+  expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
+
+  // It rests, and a chat gives it a new job: that plan was for the one before.
+  const later = (min: number) => ({ timestamp: new Date(Date.now() + min * MINUTE).toISOString() });
+  write(fileOf('s-1', dir), { ...answered('e1', 'I stop here.'), ...later(1) }, fromApp('5', 'lead', 'Now the import', later(30)), { ...calls('5b', 'Bash', { command: 'make import' }), ...later(30) });
+  await h.waitFor(() => one().step?.text.includes('make import'), 'its work on that');
+  expect(planNow(one())).toBeNull();
+  write(fileOf('s-1', dir), { ...plans('6', { start: 2 }), ...later(31) });
+  await h.waitFor(() => planSays(one()), 'the plan that it goes on with');
+
+  // An earlier version kept no plan: it is read once from the transcript.
+  await h.close(true);
+  const store = new Store(path.join(home, 'data'));
+  store.putSetting('plansKept', '');
+  const one1 = store.listChats().find((c) => c.sessionId === 's-1')!.id;
+  for (let i = 0; i < 250; i++) store.appendTranscript(one1, new Date().toISOString(), { type: 'thinking', text: 'x' }); // more than it reads in one go
+  const { plan: _, ...kept } = store.listChats().find((c) => c.sessionId === 's-1')!;
+  store.putChat(kept);
+  store.close();
+  await start();
+  await h.waitFor(() => one()?.plan, 'the plan again');
+  expect(planSays(one())).toBe('Step 2 of 3: Mend the export');
 });
 
 it('brings in the closed chats that an open one wrote with, or that started it, and those they wrote with', async () => {

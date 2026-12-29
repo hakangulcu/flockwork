@@ -1,12 +1,12 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and what stands under his name. Home.tsx draws it. Pure.
-import { agentWords, atWorkWords, countOf, isSilent, NOBODY_WAITS, suggestedWait } from '../counts';
+import { agentWords, atWorkWords, countOf, endedWords, isSilent, NOBODY_WAITS, suggestedWait } from '../counts';
 import type { Chat, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { staysCutOff } from '../../shared/cuts';
 import { startsNow } from '../../shared/map-data';
 import { howItRuns } from '../../shared/request';
-import { BEHIND, SILENT, canceledThere, chatSays, endedAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
+import { BEHIND, SILENT, canceledThere, chatSays, endsAsking, isNew, lineOf, nameOf, presentAgents, taskSays, type Says } from '../../shared/says';
 import { CUT_OFF, LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
@@ -256,7 +256,7 @@ function onePair(model: Model, pieces: Piece[], opened: ReadonlySet<string>): Pi
     const name = (x: Piece) => called(x === p ? first.pair.here : second.pair.here);
     const stands = two.map((x) => {
       const t = x === p ? first : second;
-      const asks = x.chats.some((id) => endedAsking(model.chat(id)!));
+      const asks = x.chats.some((id) => endsAsking(model.chat(id)!));
       return { name: name(x), is: standing(t, x.is === 'works' ? 'works' : standsOf(model.chat(whoBuilds(t))), asks) };
     });
     const works = two.filter((x) => x.is === 'works').length;
@@ -581,7 +581,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened:
 
 function titleOf(n: number, tasks: number, first: Waiting | undefined, ended: number): string {
   if (tasks) return n ? `${count(n, 'chat')} and ${count(tasks, 'suggested task')} need you` : suggestedWait(tasks);
-  if (!n) return ended ? `${ended} ${ended === 1 ? 'chat' : 'chats'} ended with a question` : NOBODY_WAITS;
+  if (!n) return ended ? endedWords(ended) : NOBODY_WAITS;
   if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
   return first?.is === 'silent' ? '1 chat went silent' : first?.is === 'failed' ? '1 chat failed' : '1 chat waits for you';
 }

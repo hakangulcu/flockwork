@@ -124,7 +124,9 @@ it('says of a chat on a new order what it does now, and its answer to the order 
     return [text, at];
   };
   expect(now({})).toEqual(['Running npm test', null]); // no "12 min ago" beside it
-  expect(now({ words: { ...words, orderAt: ago(14) } })).toEqual(['The command finished after 40 seconds.', ago(12)]);
+  const plan = { steps: [{ text: 'Read the form', state: 'done' as const }, { text: 'Mend the login', state: 'now' as const, since: ago(1) }], at: ago(1), callId: 'p' };
+  expect(now({ plan })).toEqual(['Step 2 of 2: Mend the login', null]);
+  expect(now({ plan: undefined, words: { ...words, orderAt: ago(14) } })).toEqual(['The command finished after 40 seconds.', ago(12)]);
   for (const x of [{ step: null }, { quietSince: ago(1) }]) expect(now(x)).toEqual([expect.stringMatching(/^Its last answer, \d.*: The command finished after 40 seconds\.$/), null]);
 });
 

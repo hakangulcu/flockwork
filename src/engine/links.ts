@@ -107,6 +107,16 @@ export class Links {
       for (const chat of chats) {
         const at = chat.sessionId && app.starterOf(chat.sessionId);
         if (!at) continue;
+        // It stands on its own there now. What the app and the other's file knew of its beginning does not bring that back.
+        if (at.free) {
+          if (this.again.has(chat.id)) this.again.set(chat.id, Infinity);
+          if (!chat.startedBy) continue;
+          chat.startedBy = null;
+          // What it asked till then it asked the one that started it, unless the user wrote to it himself.
+          if (chat.words?.ends && !chat.words.hisAt) chat.words = { ...chat.words, ends: undefined };
+          this.deps.saveChat(chat);
+          continue;
+        }
         const cli = at.by && (await app.cliOf(at.by.id));
         if (cli && !this.deps.chatWith(cli)) await this.deps.bring(cli);
         if (this.deps.closing()) return;

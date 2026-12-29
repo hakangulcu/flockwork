@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { BEHIND, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
+import { BEHIND, NO_ANSWER, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady, planSays } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { buildsOf, pairOfWho } from '../both/words';
 import { lasted } from '../calm/parts';
@@ -277,8 +277,6 @@ const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietS
 // The app quit in the middle of its turn: what it said then is no question to him.
 const wasCut = (model: Model, c: Chat): boolean => !model.offline && !asksHim(c) && model.cutOff(c);
 
-// The engine closes a question in these words when nobody answered it here.
-const NO_ANSWER = ['Skipped.', 'Closed on its screen.', 'Closed: the chat waits for no answer any more.'];
 // What he answered to its last question, as long as nothing newer was said.
 function answerOf(model: Model, c: Chat): { text: string; at: IsoTime } | null {
   const e = model.linesOf(c.id).findLast((e) => e.item.type === 'question_answered');
@@ -303,8 +301,8 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   const told = ['asks', 'failed', 'limit'].includes(is) ? null : answerOf(model, c);
   const cut = wasCut(model, c);
-  // On a new order: what it does now, and its answer to the one before only as the last one.
-  const old = says?.kind === 'said' && !!says.old && (is === 'works' || is === 'quiet') ? ((is === 'works' && stepText(c)) || lineOf(says, { clock: (at) => clock(at, model.now) })) : '';
+  // On a new order: the step of its own plan, else what it does now, and its answer to the one before only as the last one.
+  const old = says?.kind === 'said' && !!says.old && (is === 'works' || is === 'quiet') ? ((is === 'works' && (planSays(c) ?? stepText(c))) || lineOf(says, { clock: (at) => clock(at, model.now) })) : '';
   const cutAt = cut && waitsSince(c, true, model.linesOf(c.id));
   const dotOf = (id: Id): Dot => {
     const { state } = agents.get(id)!;
