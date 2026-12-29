@@ -1,13 +1,15 @@
 // Keeps the few words of each chat that a page shows without its transcript (Chat.words): the last sentence it wrote that
-// tells something, what it asks, what the user asked it for. Worked out once per line, as the line comes, whoever wrote it:
-// the app's own chats, and those that are found in terminals and in the Claude app. What the rules are stands in shared/says.ts.
+// tells something, what it asks, what the user asked it for; and how far its own plan is (Chat.plan). Worked out once per line,
+// as the line comes, whoever wrote it: the app's own chats, and those that are found in terminals and in the Claude app. What the
+// rules are stands in shared/says.ts, and for the plan in plan.ts.
 import { appError } from '../shared/clean.js';
-import type { Chat, ChatWords, Id, TranscriptEvent } from '../shared/protocol.js';
+import type { Chat, ChatPlan, ChatWords, Id, TranscriptEvent } from '../shared/protocol.js';
 import { hasTags, ownWords } from '../shared/own-words.js';
 import { cutByQuit } from '../shared/cuts.js';
-import { heard, skipped } from '../shared/says.js';
+import { heard, rested, skipped } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
 import { onlyBegins, plainName, wordsOf } from './letters.js';
+import { PLAN_TOOLS, planAfter } from './plan.js';
 import type { Store } from './store.js';
 
 const AT_ONCE = 50; // lines of a chat in one go; of more, as when a long session comes in, only the end is read
@@ -15,6 +17,7 @@ const LOOKED = 'lookedFrom';
 const ENDS = 'endsKept'; // since when the question at the end of a message is kept
 const CUTS = 'cutsKept'; // since when the words say that the quit of the app cut the last turn
 const TAGS = 'tagsRead'; // since when no kept words have the tags of the CLI, only words that name one
+const PLANS = 'plansKept'; // since when the plan of a chat is kept
 
 export interface WordsDeps {
   store: Store;
@@ -27,11 +30,14 @@ export interface WordsDeps {
 }
 
 const runsOutside = (c: Chat): boolean => !!c.found || c.openElsewhere;
+// Of this line or the one before it: an order in the app can follow a turn whose end nobody saw.
+const ranOutside = (c: Chat, seq: number): boolean => runsOutside(c) || !!c.outside?.some(([from, to]) => seq >= from && seq - 1 <= (to ?? Infinity));
 
 export class Words {
   private readonly behind = new Set<Id>(); // their lines are read from the store at the next chance
   private readonly older = new Set<Id>(); // whose last message was read by a version that did not keep the question at its end
   private readonly tagged = new Map<Id, ChatWords | null>(); // whose words were kept with the tags of the CLI, and these words; null: by a version that kept no question
+  private readonly unplanned = new Set<Id>(); // whose lines were read by a version that kept no plan
   private readonly changed = new Set<Id>();
   private readonly came = new Map<Id, number>(); // lines since the last flush
   private timer: NodeJS.Immediate | null = null;
@@ -70,6 +76,18 @@ export class Words {
       }
     }
     if (tags) this.tagsRead();
+    if (store.setting(PLANS)) return;
+    for (const c of chats) {
+      if (c.removedAt || c.leftAt || !store.lastSeq(c.id)) continue;
+      this.unplanned.add(c.id);
+      this.catchUp(c);
+    }
+    this.plansRead();
+  }
+
+  // As tagsRead.
+  private plansRead(): void {
+    if (!this.unplanned.size) this.deps.store.putSetting(PLANS, this.deps.iso());
   }
 
   // Kept once none of them waits to be read any more: a start that was cut short is made up for by the next one.
@@ -92,8 +110,19 @@ export class Words {
     const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined, runsOutside(chat));
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
+    const plan = planAfter(chat.plan, item, at, ranOutside(chat, seq));
+    // An agent that works now may be called again later, and then nobody knows any more that it worked in this pause.
+    if (plan?.pauses && plan !== chat.plan && !rested(plan.pauses.at(-1)!, chat.agents)) plan.pauses = plan.pauses.slice(0, -1);
+    if (this.planned(chat, plan)) this.changed.add(chatId);
     if (item.type === 'user_text') this.nameOf(chat);
     this.soon();
+  }
+
+  private planned(chat: Chat, plan: ChatPlan | undefined): boolean {
+    if (plan === chat.plan) return false;
+    if (plan) chat.plan = plan;
+    else delete chat.plan;
+    return true;
   }
 
   private soon(): void {
@@ -121,6 +150,7 @@ export class Words {
         this.changed.delete(id);
       }
       if (tagged) this.tagsRead();
+      if (id !== undefined && this.unplanned.delete(id)) this.plansRead();
     } catch (err) {
       this.deps.log(`keeping what a chat said last failed: ${appError(err)}`); // a full disk: with the next line it is tried again
     }
@@ -129,6 +159,9 @@ export class Words {
 
   private read(chat: Chat): boolean {
     try {
+      const from = this.unplanned.has(chat.id) ? 0 : (chat.words?.seq ?? 0);
+      const known = from ? chat.plan : undefined;
+      this.planned(chat, this.deps.store.planLines(chat.id, from, PLAN_TOOLS, known?.callId).reduce((plan, e) => planAfter(plan, e.item, e.at, ranOutside(chat, e.seq)), known));
       for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) {
         if (seq !== (chat.words?.seq ?? 0) + 1) skipped((chat.words ??= { seq }));
         chat.words = heard(chat.words, item, at, seq, chat.found === 'command', undefined, runsOutside(chat));

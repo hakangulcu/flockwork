@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 84;
+export const PROTOCOL_VERSION = 85;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -988,6 +988,31 @@ export interface ChatWords {
   cutAt?: IsoTime; // the quit of the app cut its last turn, as the next start wrote down then; it got no order and ended no turn since
 }
 
+// The plan that a chat keeps for its work, in its own words (engine/plan.ts). planNow in says.ts says whether it holds now: at
+// rest it is no promise of what comes.
+export interface ChatPlan {
+  steps: PlanStep[]; // in their order
+  at: IsoTime; // when the chat last touched it: show its age when it matters
+  callId: string; // the call that did
+  // Since then. planNow reads them, with the times of the agents: the plan is not of the present work once all of them rested.
+  ended?: IsoTime; // its last turn is over since this time
+  pauses?: [IsoTime, IsoTime][]; // from the end of a turn to the order that began the next one
+}
+
+export interface PlanStep {
+  text: string;
+  state: 'open' | 'now' | 'done';
+  since?: IsoTime; // of one that runs now: since when
+}
+
+// A pull request on GitHub that the session file of a chat names as one of its own: opened there, or linked with it there.
+// GitHub was not asked: whether it is still open, or merged, is not known.
+export interface ChatPull {
+  repo: string; // "owner/name"
+  number: number;
+  url: string;
+}
+
 export interface TaskTime {
   id: Id;
   from: IsoTime;
@@ -1032,7 +1057,7 @@ export interface Chat {
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
-  // Missing or null: none did, or the app does not know.
+  // Missing or null: none did, the app does not know, or it was set free there since, by a chat or by the user.
   startedBy?: { chatId: Id | null; name: string | null } | null;
   isCoder: boolean;
   model: string;
@@ -1109,6 +1134,8 @@ export interface Chat {
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
   lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)
+  plan?: ChatPlan; // the newest one. Missing: it has none, or the app does not know how far it is
+  pulls?: ChatPull[]; // of its time outside the app, in the order in which the app read of them. Missing: none
   words?: ChatWords; // what a page says of it without its transcript (says.ts). Missing: nothing was said yet
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),

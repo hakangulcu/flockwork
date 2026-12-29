@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OTHER_SESSION } from './cuts.js';
-import type { Chat, ChatWords, Message, TranscriptItem } from './protocol.js';
-import { agentsSay, chatSays, endedAsking, heard, isNew, lineOf, nameIn, nameOf, taskSays } from './says.js';
+import type { Chat, ChatAgent, ChatWords, Message, TranscriptItem } from './protocol.js';
+import { agentsSay, chatSays, endedAsking, heard, isNew, lineOf, nameIn, nameOf, planNow, planSays, taskSays } from './says.js';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -257,4 +257,23 @@ it.each([
   ['Coder', null, 'Coder'],
 ])('a chat %s of the task %s is called %s', (name, task, is) => {
   expect(nameIn({ name }, task === null ? undefined : { name: task })).toBe(is);
+});
+
+describe('planNow', () => {
+  const steps = [{ text: 'Read the rules', state: 'done' as const }, { text: 'Collect the findings', state: 'now' as const, since: ago(9) }, { text: 'Check them', state: 'open' as const }];
+  const plan = { steps, at: ago(9), callId: 'p' };
+  const busy = { state: 'working', plan } as const;
+
+  it('says how far the plan is while the chat or an agent of its works, and nothing at rest or once all is done', () => {
+    expect(planNow(chat(busy))).toEqual({ of: 3, done: 1, step: { n: 2, text: 'Collect the findings', since: ago(9) }, next: 'Check them', at: ago(9) });
+    expect(planSays(chat(busy))).toBe('Step 2 of 3: Collect the findings');
+    expect(planNow(chat({ plan, agents: [{ id: 'a', state: 'working' } as ChatAgent] }))?.done).toBe(1);
+    expect(planNow(chat({ plan }))).toBeNull();
+    expect(planNow(chat({ ...busy, plan: { ...plan, steps: steps.map(({ text }) => ({ text, state: 'done' as const })) } }))).toBeNull();
+  });
+
+  it('is no line for what he asked after the plan was last touched', () => {
+    expect(planSays(chat(busy, [5, ORDER]))).toBeNull();
+    expect(planSays(chat(busy, [12, ORDER]))).toBe('Step 2 of 3: Collect the findings');
+  });
 });

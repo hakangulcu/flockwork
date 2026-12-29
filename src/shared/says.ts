@@ -188,6 +188,46 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
   return best.kind === 'said' && goesOn ? { ...best, goesOn: true } : best;
 }
 
+/* ---------- how far it is ---------- */
+
+export interface PlanNow {
+  of: number; // steps
+  done: number;
+  step: { n: number; text: string; since: IsoTime } | null; // the first that runs; null: the chat named none
+  next: string | null; // the first that is still open
+  at: IsoTime; // when the chat last touched its plan. An order after that is not in it
+}
+
+const HANDED_MS = 10_000; // an order that came while the chat worked goes in within this after the end of its turn
+
+// Did the chat and all its agents rest in this time between two turns of it? Agents that are not known any more did.
+export function rested([from, to]: [IsoTime, IsoTime], agents: Chat['agents'] = []): boolean {
+  let at = Date.parse(from);
+  const works = agents.map((a) => [Date.parse(a.wokenAt ?? a.startedAt), a.endedAt ? Date.parse(a.endedAt) : Infinity] as const).sort((a, b) => a[0] - b[0]);
+  for (const [begins, ends] of works) {
+    if (begins - at >= HANDED_MS) break;
+    at = Math.max(at, ends);
+  }
+  return Date.parse(to) - at >= HANDED_MS;
+}
+
+// How far the chat's own plan is, while it or an agent of it works. Null: it rests, all steps are done, the app knows no plan, or
+// all of them rested since the chat last touched it: what they do now is other work.
+export function planNow(c: Chat): PlanNow | null {
+  const { steps, at } = c.plan ?? { steps: [], at: '' };
+  const done = steps.filter((s) => s.state === 'done').length;
+  if (done === steps.length || !works(c) || c.plan?.pauses?.some((p) => rested(p, c.agents))) return null;
+  const n = steps.findIndex((s) => s.state === 'now');
+  const now = steps[n];
+  return { of: steps.length, done, step: now ? { n: n + 1, text: now.text, since: now.since ?? at } : null, next: steps.find((s) => s.state === 'open')?.text ?? null, at };
+}
+
+// The same as one line without a time, so not once the user wrote to the chat after it: then nobody knows whether the plan still holds.
+export function planSays(c: Chat): string | null {
+  const plan = planNow(c);
+  return plan?.step && plan.at >= (c.words?.userAt ?? '') ? `Step ${plan.step.n} of ${plan.of}: ${plan.step.text}` : null;
+}
+
 /* ---------- the name ---------- */
 
 // What a chat is called on a page. Some chats have no name but the start of their first order, cut off: these show its whole
@@ -255,7 +295,7 @@ export function agentsSay(c: { agents?: readonly { state: string; endedAt: IsoTi
 export const NO_ANSWER: readonly string[] = ['Skipped.', 'Closed on its screen.', 'Closed: the chat waits for no answer any more.'];
 const QUESTIONS = new Set(['AskUserQuestion', 'ask_question']);
 const AGENTS = new Set(['Task', 'Agent', 'invoke_subagent']);
-const FROM_CHAT = /^Message from (?:"[^\n]*?"|another Claude chat): /; // of another chat outside the app, as claude-history.ts writes it
+export const FROM_CHAT = /^Message from (?:"[^\n]*?"|another Claude chat): /; // of another chat outside the app, as claude-history.ts writes it
 
 function wants(tool: string, input: unknown): string {
   const { whole, text, command, file } = readRequest(tool, input);

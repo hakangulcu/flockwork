@@ -902,7 +902,7 @@ export class Engine {
       options.openElsewhereCheckMs,
     );
     // Its records, and the files that LostEnds looks into, are of all folders: a real test goes without both.
-    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store);
+    const claudeApp = new ClaudeApp(options.onlyChatsBelow ?? this.home, this.store, options.openElsewhereCheckMs && options.openElsewhereCheckMs * 2);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
     const holds = (sessionId: string) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId);
     const closed = new ClosedChats({
@@ -9653,6 +9653,7 @@ export class Engine {
     this.tally.read(chat, transcript?.entries ?? [], !!transcript?.truncated, runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.words.catchUp(chat);
+    if (transcript?.pulls) chat.pulls = transcript.pulls;
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
     if (chat.sessionId === sessionId && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
