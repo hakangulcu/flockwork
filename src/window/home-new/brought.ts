@@ -192,7 +192,7 @@ function goesOn(model: Model, chats: readonly Chat[], lead: Chat): { text: strin
   const said = chats.flatMap((c) => {
     if (isSilent(c) || ['crashed', 'account_limit', 'stopped'].includes(c.state)) return []; // that is said elsewhere
     const says = chatSays(c, { now: model.now });
-    const asked = endedAsking(c, model.now)?.at ?? ''; // as its question to him is: only what it said after that stands here
+    const asked = endedAsking(c)?.at ?? ''; // as its question to him is: only what it said after that stands here
     return says?.kind === 'said' && !says.old && says.at! > asked && !onlyReady(says.text) ? [{ text: lineOf({ ...says, before: undefined, goesOn: undefined }), at: says.at, by: by(c) }] : [];
   });
   const last = newestOf(said);

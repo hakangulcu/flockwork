@@ -157,7 +157,7 @@ it('shows the whole first sentence in place of a cut-off name, until the chat ge
 
 describe('a question at the end of its last message', () => {
   const ASKS = answer('The price list is sorted. Shall I merge it?');
-  const asked = (more: Partial<Chat> = {}, ...lines: [number, TranscriptItem][]) => endedAsking(chat(more, [30, ORDER], [20, ASKS], ...lines), NOW)?.text ?? null;
+  const asked = (more: Partial<Chat> = {}, ...lines: [number, TranscriptItem][]) => endedAsking(chat(more, [30, ORDER], [20, ASKS], ...lines))?.text ?? null;
 
   it('is what stands under the name of a chat that rests, and of its task', () => {
     expect(asked()).toBe('Shall I merge it?');
@@ -188,19 +188,19 @@ describe('a question at the end of its last message', () => {
     expect(asked({ closedAt: ago(1), found: 'terminal' }, ...done)).toBeNull();
     expect(asked({}, ...done, [9, order('Yes.')])).toBeNull();
     const newer = heard(wordsOf([30, ORDER], [20, ASKS], ...done), answer('Fine too. May I send it to the shop?'), ago(8), 99, false, true); // to the user
-    expect(endedAsking(chat({ words: newer }), NOW)?.text).toBe('May I send it to the shop?');
+    expect(endedAsking(chat({ words: newer }))?.text).toBe('May I send it to the shop?');
   });
 
   it('does not hide what the chat said after it: both stand', () => {
     const later = [[19, END], [10, answer('Three tests fail on main, so the release is blocked.')], [10, END]] as [number, TranscriptItem][];
     const c = chat({}, [30, ORDER], [20, ASKS], ...later);
-    expect([endedAsking(c, NOW)?.text, line(c), taskSays([c], [], around)?.asks]).toEqual(['Shall I merge it?', 'Three tests fail on main, so the release is blocked.', undefined]);
+    expect([endedAsking(c)?.text, line(c), taskSays([c], [], around)?.asks]).toEqual(['Shall I merge it?', 'Three tests fail on main, so the release is blocked.', undefined]);
   });
 
   it('counts in a chat that another one started as before, until the user surely wrote to it: its opening prompt only looks like his', () => {
     const at = (...lines: [number, TranscriptItem][]) => {
       const words = [[30, ORDER], ...lines].reduce<ChatWords | undefined>((w, [min, item], i) => heard(w, item as TranscriptItem, ago(min as number), i + 1, false, undefined, true), undefined);
-      return endedAsking(chat({ found: 'claude_app', startedBy: { chatId: 'lead', name: null }, words }), NOW)?.text ?? null;
+      return endedAsking(chat({ found: 'claude_app', startedBy: { chatId: 'lead', name: null }, words }))?.text ?? null;
     };
     const lead = [[20, ASKS], [19, peer('Yes, merge it.')], [18, DONE]] as [number, TranscriptItem][];
     expect(at([20, ASKS])).toBe('Shall I merge it?');
@@ -222,11 +222,11 @@ describe('a question at the end of its last message', () => {
     expect(asked({ stoppedAt: ago(15) }, [19, END], [10, order('Look at the menu.', 'lead')], [9, DONE])).toBeNull();
   });
 
-  it('is not lost to one in the middle of a later turn, and goes after three days in which the chat went on', () => {
+  it('is not lost to one in the middle of a later turn, nor to the days in which the chat went on', () => {
     const later = [[19, END], [18, answer('Shall I look at the menu too?')], [17, call('1')]] as [number, TranscriptItem][];
     expect(asked({}, ...later)).toBe('Shall I merge it?');
-    const old = chat({}, [4400, ORDER], [4330, ASKS], [4320, peer('Look at the menu too.')]);
-    expect([endedAsking(old, NOW - 60 * 60_000)?.text, endedAsking(old, NOW)]).toEqual(['Shall I merge it?', null]);
+    const old = chat({}, [44000, ORDER], [43300, ASKS], [4320, peer('Look at the menu too.')]);
+    expect(endedAsking(old)?.text).toBe('Shall I merge it?');
   });
 
   it.each<[string, Partial<Chat>]>([

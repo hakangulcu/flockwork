@@ -104,8 +104,8 @@ const stepOfPlan = (c: Chat): string => planSays(c.now as Parameters<typeof plan
 const stepNow = (c: Chat): string => (c.works && !startsNow(c.now) && !c.now.quietSince && stepText(c.now as Parameters<typeof stepText>[0])) || '';
 // Its own turn is over: the engine knows no better step of it than its agents.
 const onlyAgents = (c: Chat): boolean => /^\d+ agents? at work$/.test(stepNow(c));
-const question = (m: Model, c: Chat): string => endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.text ?? '';
-const askedSince = (m: Model, c: Chat): number => time(endedAsking(c.now as Parameters<typeof endedAsking>[0], m.now)?.at);
+const question = (m: Model, c: Chat): string => endedAsking(c.now as Parameters<typeof endedAsking>[0])?.text ?? '';
+const askedSince = (m: Model, c: Chat): number => time(endedAsking(c.now as Parameters<typeof endedAsking>[0])?.at);
 const ofCommand = (c: Chat): string => (commandFailed(c.now) ? (chatSays(c.now as Parameters<typeof chatSays>[0])?.text ?? '') : '');
 const whyOf = (c: Chat): string => c.inShort || c.now.words?.failed?.text || ofCommand(c);
 // The newest sentences of a chat that tell something, the newest first. That it is ready is no result. Not its answer to another chat, unless it works for that one.

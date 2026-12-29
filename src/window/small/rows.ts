@@ -143,7 +143,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const news = [p.out, ...p.inside].filter((x) => x.isNew);
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
-      const last = !!asks && !!endsAsking(before.chat(asks)!, now); // nothing came after its question
+      const last = !!asks && !!endsAsking(before.chat(asks)!); // nothing came after its question
       const chat = shown.is === 'stopped' && shown.thing.kind === 'chat' ? before.chat(shown.thing.id) : undefined;
       const is = chat && staysCutOff(chat) ? 'cut' : shown.is;
       const bad = is === 'failed' ? FAILED : is === 'cut' ? WORDS.cut! : is === 'stopped' ? 'Stopped' : '';

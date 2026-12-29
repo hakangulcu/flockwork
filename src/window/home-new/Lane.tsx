@@ -46,7 +46,7 @@ export function LaneRow({ p, w, row, over, said, height, restarting, starting, l
   if (over) {
     const now = !row ? '' : p.is === 'works' ? [p.by, p.says].filter(Boolean).join(': ') : said?.is === 'restart' && p.is === 'rests' ? 'It is open again. Write to it to go on.' : p.is === 'rests' && p.out && !p.failed ? p.out.text : '';
     return (
-      <WorkRow {...base} is={!row || p.is === 'rests' ? (p.out?.is === 'came' ? 'done' : 'stopped') : p.is === 'works' ? 'works' : 'open'} over still text={now} far={far}>
+      <WorkRow {...base} is={!row || p.is === 'rests' ? (p.out?.is === 'came' ? 'done' : 'stopped') : p.is === 'works' ? 'works' : 'open'} over still={!!row && !['works', 'rests'].includes(p.is)} text={now} far={far}>
         <p className="hn-said">{said ? atClock(`${said.text.replace(/\.$/, '')},`, new Date(said.at).toISOString(), does.now) : 'It does not wait for you any more.'}</p>
         {more}
         {jobs}

@@ -15,7 +15,7 @@ export function endedOf(model: Model): Ended[] {
   if (model.offline) return [];
   return model.chats
     .flatMap((c): Ended[] => {
-      const ends = model.live(c) ? endedAsking(c, model.now) : null;
+      const ends = model.live(c) ? endedAsking(c) : null;
       return ends ? [{ id: ends.id, text: ends.text, at: ends.at, chatId: c.id }] : [];
     })
     .sort((a, b) => b.at.localeCompare(a.at) || a.chatId.localeCompare(b.chatId));

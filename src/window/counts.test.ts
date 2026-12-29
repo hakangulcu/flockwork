@@ -5,7 +5,7 @@ import type { Chat, ChatAgent } from '../shared/protocol';
 import { StatusBar } from './components/chrome';
 import { tabsOf } from './components/TopBar';
 import { listOf } from './calm/list/pieces';
-import { NOBODY_WAITS, atWorkWords, countOf, seenFailures } from './counts';
+import { NOBODY_WAITS, asksOnScreen, atWorkWords, countOf, mayAsk, needsHim, needsUser, seenFailures, waitsForHim } from './counts';
 import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
 import { withHomeDay } from './demo/home-days';
@@ -53,6 +53,22 @@ it('a number that counts only who failed is white, one with a question among the
   expect(at([failed])).toEqual(['crashed', 1, true, true]);
   expect(at([failed, plain({ id: 'q', state: 'asked_you' })])).toEqual(['waiting', 2, false, false]);
   expect(at([failed], [troubleOf(failed)!])).toEqual(['crashed', 0, false, false]); // the sign stays, without a number
+});
+
+it('a chat that ended with a question needs him, once, and nothing waits for it: no key, no message and no Restart', () => {
+  const at = '2026-12-01T14:00:00Z'; // however long ago
+  const ends = { id: 'e', text: 'Shall I merge it?', at, over: true as const };
+  const words = { seq: 2, orderAt: at, answeredAt: at, ends };
+  const seen = (over: Partial<Chat>) => {
+    const c = plain({ words, ...over });
+    const model = new Model({ ...app, tasks: [], chats: [c] }, {});
+    const counts = countOf(model);
+    return [needsUser(model, c), needsHim(counts), counts.ended.length, waitsForHim(model, c) || mayAsk(model, c) || asksOnScreen(c)];
+  };
+  expect(seen({})).toEqual([true, 1, 1, false]);
+  expect(seen({ state: 'working' })).toEqual([true, 1, 1, false]);
+  expect(seen({ state: 'crashed' })).toEqual([true, 1, 0, true]); // it failed since, and that stands still
+  expect(seen({ words: { ...words, ends: undefined } })).toEqual([false, 0, 0, false]); // Seen
 });
 
 it('says them in one way', () => {

@@ -234,7 +234,7 @@ export const EndedLine = memo(function EndedLine({ row, lit, job, does }: { row:
 
 export const NoticedLine = memo(function NoticedLine({ x, lit, does }: { x: Noticed; lit: boolean; does: Does }) {
   return (
-    <WorkRow item={`noticed:${x.key}`} is="open" still name={x.name} project={x.project} onProject={() => x.projectId && does.map(x.projectId)} state={whenOf(x.since, does.now)} at={x.since} text={x.says} most={x.watched && 3} title={x.says} lit={lit} onOpen={() => does.noticed(x)}
+    <WorkRow item={`noticed:${x.key}`} is="open" name={x.name} project={x.project} onProject={() => x.projectId && does.map(x.projectId)} state={whenOf(x.since, does.now)} at={x.since} text={x.says} most={x.watched && 3} title={x.says} lit={lit} onOpen={() => does.noticed(x)}
       far={
         x.watched ? (
           <button type="button" className="c-link" onClick={() => does.known(x.watched!)}>
