@@ -1635,7 +1635,9 @@ it('shows a chat that another one started through scripts under it, with one ask
   write(fileOf('s-a', tree), { type: 'assistant', uuid: 'ag', message: { model: 'sonnet', stop_reason: 'tool_use', content: [agent('ag1', 'Reader'), agent('ag2', 'Critic')] } });
   await until(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Alpha').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_call'), 'the agents');
   await looks();
-  for (const [n, command, description] of [['ag1', 'python3 other.py', 'Reader'], ['ag2', 'python3 ask.py "review"', 'Critic']] as const) {
+  // Longer than what is kept of a command: it writes the question to a file first.
+  const long = `cat > ask.md <<E\n${'Look at the totals of the basket. '.repeat(120)}\nE\npython3 ask.py "review"`;
+  for (const [n, command, description] of [['ag1', 'python3 other.py', 'Reader'], ['ag2', long, 'Critic']] as const) {
     fs.mkdirSync(agents, { recursive: true });
     fs.writeFileSync(path.join(agents, `agent-${n}.meta.json`), JSON.stringify({ toolUseId: n, description }));
     write(path.join(agents, `agent-${n}.jsonl`), { ...commands(`k-${n}`, command), isSidechain: true });
@@ -1643,7 +1645,7 @@ it('shows a chat that another one started through scripts under it, with one ask
 
   const file = fileOf('s-b', temp);
   const ask = (n: number, text: string) => write(file, { ...said(temp, `q${n}`, text), entrypoint: 'sdk-cli' });
-  const first = await startedBy(alpha.pid, 'python3 ask.py "review"', 's-b', temp);
+  const first = await startedBy(alpha.pid, long.replaceAll('\n', '\\012'), 's-b', temp);
   await looks(); // its file is not there yet
   ask(1, '<task>Review the plan</task>');
   await h.waitFor(() => messages().length === 1, 'the ask');
@@ -1809,6 +1811,33 @@ it('names a Gemini chat that a script runs in a temporary folder by the first li
   expect(await nameOf(GEMINI.replace(/a/g, 'b'), temp, 'Check the layout of the settings page against the new design')).toBe('Check the layout of the settings page against…');
   expect(await nameOf(GEMINI.replace(/a/g, 'c'), folder('code/side'), 'Check the login')).toBe('side');
   fs.rmSync(temp, { recursive: true });
+});
+
+it('calls a Gemini chat as the command that started it does, and tells two of one name apart by their question', async () => {
+  const dir = repo('code/app');
+  session('s-c', dir, 'Caller');
+  const caller = await open('s-c', dir);
+  await start();
+  useAgy();
+  await h.waitFor(() => h.chat('Caller'), 'the caller');
+  const side = folder('code/side');
+  const rules = 'You are a careful reader. Answer from this note only. Do not change files.';
+  let last = 0;
+  const run = async (question: string, by?: string) => {
+    const id = GEMINI.replace(/^a+/, String(++last).repeat(8));
+    agyLogOf(id, { type: 'USER_INPUT', content: `/plan ${rules} ${question}` }, { type: 'PLANNER_RESPONSE', content: 'ok' });
+    const sh = ++script;
+    if (by) processes.push({ pid: sh, ppid: caller.pid, tty: null, startedAt: new Date().toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) ([\d:]+) GMT$/, '$1 $3 $2 $5 $4'), command: by });
+    const over = agy(by ? sh : caller.pid, { sessionId: id, cwd: side });
+    await h.waitFor(() => messages().some((m) => m.text.includes(question)), 'the ask');
+    over();
+    return chats().find((c) => c.sessionId === id)!.name;
+  };
+  expect(await run('Is the tax added twice?', 'python3 /Users/me/agy-tools/ask.py new basket-tax --model x -f /tmp/n1.md')).toBe('basket-tax');
+  expect(await run('Which total is right?', `/bin/zsh -c source ~/x.sh && eval 'agy -p "$(cat n2.md)" > basket-totals.txt'`)).toBe('basket-totals');
+  // No command says it: the folder, as ever. The next one from there says what it is about.
+  expect(await run('Is the search slow?')).toBe('side');
+  expect(await run('Who may see the orders?')).toBe('side: Who may see the orders?');
 });
 
 it('knows how large the context of a chat is from what chats of the app said of its model, also after a restart, and not when it holds more', async () => {

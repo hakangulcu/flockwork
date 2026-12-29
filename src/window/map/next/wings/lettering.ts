@@ -303,7 +303,7 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     const weight = t.now ? 500 : 400;
     const end = lies(known, last);
     const about = `${end ?? short(last.from)}, ${since(m, t, last)}`;
-    const forms = kept(t.key, [last.at, weight, about, count, Z, m.KF].join('|'), () => formsOf(m, last.text, weight, about, false, colour, end ? '' : count));
+    const forms = kept(t.key, [last.at, last.text, weight, about, count, Z, m.KF].join('|'), () => formsOf(m, last.text, weight, about, false, colour, end ? '' : count));
     // The minute that a question waits is no other word.
     for (const f of forms) if (f) f.key = `${last.at}|${weight}|${end ?? ''}`;
     const s = way[0]!;

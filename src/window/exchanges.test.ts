@@ -49,6 +49,8 @@ describe('exchanges', () => {
     expect(gist(msg('q', 'ask', 1, { text: '## Job\nRead **it**', summary: 'Oku ve özetle' }))).toBe('Oku ve özetle');
     expect(gist(msg('q', 'ask', 1, { text: '**Read** it\nnow', summary: null }))).toBe('Read it');
     expect(gist(msg('q', 'ask', 1, { summary: 'Check **both** `a.ts` files' }))).toBe('Check both a.ts files');
+    const same = ['Is the **tax** added twice?', 'Which total is right?'].map((t, i) => msg(`q${i}`, 'ask', i, { text: `/plan Read this note only. ${t}` }));
+    expect(same.map((m) => gist(m, same))).toEqual(['Is the tax added twice?', 'Which total is right?']);
   });
 });
 
