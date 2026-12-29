@@ -7,6 +7,7 @@ import { WorkRow, type WorkIs } from '../calm/work';
 import { RequestButton } from '../components/AllowButton';
 import type { HomeAct } from '../components/Home';
 import { CUT_OFF, clock } from '../model';
+import { namesAgents } from '../../shared/verdict';
 import type { Thing } from '../side/thing';
 import { besideOf, heardOf, signOf, whenOf, type Out, type Piece, type Waiting } from './brought';
 import type { Ended } from './ended';
@@ -83,7 +84,7 @@ export function Far({ p, found, does, short }: { p: Piece; found: number; does: 
       </span>
     ),
     ...howFar(p, short ? 'checks' : 'all'),
-    far.agents && (
+    far.agents && !namesAgents(verdict) && (
       <button type="button" className="c-link" data-is="failed" onClick={() => does.open(far.agents!.thing)}>
         {far.agents.says}
       </button>

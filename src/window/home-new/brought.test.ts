@@ -917,6 +917,24 @@ describe('Home, All projects, the list, the map from afar and the page of a task
     expect(times({ screenWaits: 'It asks for your permission on its screen.', step: { text: 'Reading a.ts', since: ago(5) } })).toEqual([null, 'Asks you', 'Asks you']);
   });
 
+  it('says once in a row that agents failed: not beside a verdict whose words name them', () => {
+    const agents = [{ id: 'x', parentId: null, callId: 'x', name: 'Reader', kind: '', state: 'failed', step: null, startedAt: ago(9), endedAt: ago(6) }] as ChatAgent[];
+    const now = change(rests(), 'h-code', { agents, agentsFrom: undefined, lookedAt: ago(20) }, { userAt: ago(44) });
+    const model = modelOf(now);
+    const merges = new Map(mergeAsks(model).map((a) => [a.key, git_({})]));
+    const times = (text: string) => text.match(/agents? failed/g)?.length ?? 0;
+    git.says = merges;
+    const home = rowOf(drawn(now, since), 'row:t:t-voucher');
+    git.says = new Map();
+    const far = rowsOfMap(mapOf(now, model, merges)).find((p) => p.id === 'piece:t-voucher')!;
+    const rest = columnsOf(model, merges).flatMap((c) => c.rests).find((r) => r.key === 't:t-voucher')!;
+    const [inList] = listOf(model, undefined, 'all', merges).groups.flatMap((g) => [...g.pieces, ...g.older]).filter((p) => p.key === 't:t-voucher');
+    expect(home).toContain('Ready to merge, 1 agent failed');
+    expect([wordsOf(home).join(' '), [far.state, ...[...far.goes, ...far.who].map((b) => b.s)].join(' '), `${rest.text} ${rest.link!.says} ${rest.link!.beside ?? ''}`, inList!.title()].map(times)).toEqual([1, 1, 1, 1]);
+    // Without a verdict that names them the row says it itself.
+    expect([times(wordsOf(rowOf(drawn(now, since), 'row:t:t-voucher')).join(' ')), times(rowsOfMap(mapOf(now, model)).find((p) => p.id === 'piece:t-voucher')!.who.map((b) => b.s).join(' '))]).toEqual([1, 1]);
+  });
+
   it('checks that failed on GitHub stand in the row of their task, and under Noticed only where it has none', () => {
     const news = { at: ago(1), failed: { of: 'c1', count: 2, at: ago(9) }, asks: { of: 'R1', by: ['mira-k'], at: ago(8) }, now: true, checks: { count: 2, running: 0, asks: 0, passed: 0, unclear: 0, unread: false }, comments: 0, needsReview: false, draft: false };
     const on = (s: ClientState) => ({ ...s, app: { ...s.app!, tasks: s.app!.tasks.map((t) => (t.id === task.id ? { ...t, pull: { repo: 'demo/app', number: 212 } as Task['pull'], pullNews: news as unknown as Task['pullNews'] } : t)) } });

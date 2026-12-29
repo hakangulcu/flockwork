@@ -6,6 +6,7 @@ import { chatSays, commandFailed, endedAsking, onlyReady, planNow, planSays } fr
 import { isShort } from '../../../counts';
 import { stepText } from '../../../model';
 import { startsNow } from '../../../../shared/map-data';
+import { namesAgents } from '../../../../shared/verdict';
 import { farY } from './beyond';
 import { FOOT, ROOF } from './camera';
 import { rightOf } from './edge';
@@ -178,7 +179,7 @@ function pieceOf(m: Model, id: string, whole: Chat[], asks: Chat[]): Piece {
     then: next ? `Then: ${next}` : '',
     who: [
       ...(broken > Number(!!failed[0] && is === 'failed') ? [{ s: `${broken} failed`, bad: true }] : []),
-      ...(lost ? [{ s: `${plural(lost, 'agent')} failed`, bad: true }] : []),
+      ...(lost && !namesAgents(v) ? [{ s: `${plural(lost, 'agent')} failed`, bad: true }] : []),
       ...open,
       ...(rests && !says ? [] : far),
       ...(agents ? [{ s: `${plural(agents, 'agent')} at work` }] : []),
