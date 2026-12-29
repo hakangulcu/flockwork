@@ -9,14 +9,14 @@ import { demoTrail } from '../../demo/trail';
 import { Model, clock, resetTime } from '../../model';
 import { initialState, reduce, type ClientState } from '../../state/reducer';
 import type { SideProps } from '../../side/parts';
-import { End, type EndProps } from './End';
 import { TaskSide } from './TaskSide';
 import type { Merging } from './useMerge';
-import { commentOn, picked, rowsOf } from './comments';
-import { setDraft } from '../../state/drafts';
+import type { Pulling } from './usePull';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
 vi.mock('./useMerge', async (real) => ({ ...(await real<typeof import('./useMerge')>()), useMerge: () => merging }));
+const pulling = vi.hoisted(() => ({ mine: true, pull: null, said: null, late: null, why: null, asking: null }) as unknown as Pulling);
+vi.mock('./usePull', async (real) => ({ ...(await real<typeof import('./usePull')>()), usePull: () => pulling }));
 // The trail and each step in full, made at once from the lines in `read`: a page that is only drawn asks nobody.
 const read = vi.hoisted(() => ({}) as { state: ClientState });
 vi.mock('../../components/Trail', async (real) => ({ ...(await real<typeof import('../../components/Trail')>()), useTrail: (_: unknown, of: TrailOf) => ({ trail: demoTrail(read.state, of, {}), error: '', now: 0 }) }));
@@ -29,6 +29,7 @@ vi.mock('./Proof', async (real) => ({
 }));
 
 const at = '2026-12-22T10:00:00Z';
+const sideOf = (model: Model) => ({ model, run: async () => {}, conn: {}, whole: false, width: 400, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } }) as unknown as SideProps;
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
 type Check = TrailSummary['checks'][number];
 const check = (x: Partial<Check> = {}): Check => ({ kind: 'test', name: '', text: 'npm test', chatId: 'c', by: 'c', at, end: 'passed', after: { files: 0, commands: 0 }, step: 's', ...x });
@@ -84,12 +85,15 @@ it('takes the same chat for the lead whatever its chats do now, so that a senten
 });
 
 it('offers the push of a task whose base is gone on the remote, and says so', () => {
-  const t = { id: 't', status: 'open', worktreePath: '/wt', branch: 'task/b', baseBranch: 'task/a', log: [] } as unknown as Task;
+  const t = { id: 't', status: 'open', name: 'Refunds', worktreePath: '/wt', codeWorktreePath: null, branch: 'task/b', baseBranch: 'task/a', log: [] } as unknown as Task;
   const m: MergeState = { way: 'push', branch: 'task/b', base: 'origin/task/a', at: { head: 'h', base: '' }, step: 'ready', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   merging.m = m;
   const run = async () => {};
-  const end = { model: { app: { tasks: [t], chats: [] }, project() {} }, run, t, merging, pulling: {}, finishing: {}, summary: null } as unknown as EndProps;
-  for (const box of [createElement(End, end), createElement(MergeBox, { model: end.model, t, coder: undefined, run, same: [], onChat: () => {} })]) {
+  const state = makeDemo(Date.parse(at)).events.reduce(reduce, initialState);
+  const app = { ...state.app!, tasks: [t], chats: [] };
+  read.state = { ...state, app };
+  const model = new Model(app, {}, new Set(), Date.parse(at));
+  for (const box of [createElement(TaskSide, { s: sideOf(model), thing: { kind: 'task', id: 't' }, t }), createElement(MergeBox, { model, t, coder: undefined, run, same: [], onChat: () => {} })]) {
     const html = renderToStaticMarkup(box);
     expect(html).toContain('task/a is gone on origin; it may have been merged.');
     expect(html).toContain('Push branch');
@@ -101,16 +105,20 @@ it('shows no button while another chat is at it, says who and what he can do, an
   const now = Date.parse(at) + 20 * 60_000;
   const state = makeDemo(now).events.reduce(reduce, initialState);
   const [a, b, c] = state.app!.chats.filter((x) => !x.found && !x.removedAt && !x.openElsewhere).map((x, i) => ({ ...x, name: ['Reviewer', 'Boss', 'Planner'][i] ?? x.name, state: 'working' as Chat['state'], quietSince: null, screenWaits: null, asksTrust: undefined, agents: [], step: { text: 'Running npm test', since: at } })) as Chat[] as [Chat, Chat, Chat];
-  const t = { id: 't', status: 'open', worktreePath: '/wt', branch: 'task/b', baseBranch: 'main', coderChatId: 'coder', log: [] } as unknown as Task;
+  const t = { id: 't', status: 'open', name: 'Refunds', worktreePath: '/wt', codeWorktreePath: null, branch: 'task/b', baseBranch: 'main', coderChatId: 'coder', log: [] } as unknown as Task;
   const base: MergeState = { way: 'merge', branch: 'task/b', base: 'main', at: { head: 'h', base: 'b' }, step: 'waits', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   const asked = { chatId: a.id, is: 'asked' as const, at, text: 'Check the fix' };
   const run = async () => {};
-  // Both panels, as text; of the foot alone, whose field to send it back stays.
+  // Both panels, as text. Boss is in the task, and leads it.
   const words = (html: string) => html.replaceAll('&#x27;', "'").replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const drawn = (m: Partial<MergeState>, reviewer: Partial<Chat> = {}, task: Partial<Task> = {}) => {
     merging.m = { ...base, ...m };
-    const model = new Model({ ...state.app!, tasks: [t], chats: [{ ...a, ...reviewer }, b, c] }, {}, new Set(), now, state.answered);
-    const end = renderToStaticMarkup(createElement(End, { model, run, t: { ...t, ...task }, lead: b, merging, pulling: { mine: true, pull: { repo: 'me/app', number: 7 } }, finishing: {}, summary: null, onChat: () => {} } as unknown as EndProps));
+    const app = { ...state.app!, tasks: [t], chats: [{ ...a, taskId: null, ...reviewer }, { ...b, taskId: 't', isCoder: false }, { ...c, taskId: null }] };
+    read.state = { ...state, app };
+    const model = new Model(app, {}, new Set(), now, state.answered);
+    Object.assign(pulling, { mine: true, pull: { repo: 'me/app', number: 7 } });
+    const end = renderToStaticMarkup(createElement(TaskSide, { s: sideOf(model), thing: { kind: 'task', id: 't' }, t: { ...t, ...task } }));
+    pulling.pull = null;
     const box = renderToStaticMarkup(createElement(MergeBox, { model, t: { ...t, ...task }, coder: undefined, run, same: [], onChat: () => {} }));
     return [words(end), words(box), end] as const;
   };
@@ -143,19 +151,6 @@ it('shows no button while another chat is at it, says who and what he can do, an
     }
   }
   expect(one[2]).toContain('Not right yet?');
-  // While he has comments that are not sent, sending them is the first thing to do, and Merge stands there all the same.
-  const button = (html: string, text: string) => html.match(/<button.*?<\/button>/g)?.find((x) => x.includes(text)) ?? '';
-  const ready = () => drawn({ step: 'ready' })[2];
-  expect(button(ready(), 'Merge into main')).toContain('filled');
-  const rows = rowsOf({ path: 'a.ts', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: ['+a'] }] });
-  setDraft('task:comments:t', [{ ...commentOn(rows, picked(rows, 0, 0), { path: 'a.ts', from: null }, { head: 'h', base: 'b' }), id: '1', text: 'Why?' }]);
-  expect(button(ready(), 'Merge into main')).toMatch(/^(?!.*(filled| disabled=))./);
-  expect(button(ready(), 'Send 1 comment to Boss')).toMatch(/^(?=.*filled)(?!.* disabled=)/);
-  const pushed = drawn({ step: 'pushed', way: 'push', link: 'x' })[2];
-  expect(button(pushed, 'Open on GitHub')).toMatch(/^(?!.*(filled| disabled=))./);
-  expect(button(pushed, 'Send 1 comment to Boss')).toMatch(/^(?=.*filled)(?!.* disabled=)/);
-  setDraft('task:comments:t', null);
-  expect(button(drawn({ step: 'pushed', way: 'push', link: 'x' })[2], 'Open on GitHub')).toContain('filled');
   expect(drawn({ step: 'landed' })[2]).toContain('More to change?');
 });
 
@@ -199,7 +194,7 @@ describe('what was wanted and what came of it, at the top of a task', () => {
     read.state = { ...demo, app, transcripts };
     merging.m = null;
     const model = new Model(app, {}, new Set(), T0 + 3_600_000, demo.answered);
-    const s = { model, run: async () => {}, conn: {}, whole: false, width: 400, room: { min: 300, max: 800 }, far: null, tasks: { starting: new Set() } } as unknown as SideProps;
+    const s = sideOf(model);
     const html = renderToStaticMarkup(createElement(TaskSide, twin === undefined ? { s, thing: { kind: 'task', id: 'gift' }, t: task } : { s, thing: { kind: 'task', id: 'both' }, t: both }));
     const parts = html.split('<section>').slice(1).map((x) => x.replace(/<\/section>.*$/s, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
     return { asked: parts.find((x) => / asked, /.test(x)) ?? '', came: parts.find((x) => x.startsWith('What came out')) ?? '', now: parts.some((x) => x.startsWith('Now ')), html };

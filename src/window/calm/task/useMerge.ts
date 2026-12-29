@@ -1,5 +1,5 @@
 // Where a task's branch stands on its way into its base, read from git again whenever the task or its coder changes, or the window
-// gets the focus; and what moves it. For the task (End.tsx) and for the earlier box (MergeBox.tsx).
+// gets the focus; and what moves it. For the task (Verdict.tsx) and for the earlier box (MergeBox.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, MergeState, Task, WindowCommandBody } from '../../../shared/protocol';
 import { mergeAsk } from '../../home';

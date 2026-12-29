@@ -159,7 +159,7 @@ export function comesBack(model: Model, m: MergeState): string {
 
 export { leadOf } from '../../../shared/lead';
 
-// The field in the end of a task. Words begun for one chat never go to another.
+// The field at the foot of a task. Words begun for one chat never go to another.
 export const backDraft = (taskId: Id, to: Id): string => `task:back:${taskId}:${to}`;
 
 // Who goes on with it when he sends it back; null and why, when nobody can take words now.

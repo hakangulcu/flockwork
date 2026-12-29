@@ -151,7 +151,7 @@ const counted = (count: number, what: string) => `${count.toLocaleString('en')} 
 // What the button brings in. It stands below the button, which so stays where it is while this loads and unfolds.
 // comments: his, on its lines; without them it only shows. When the branch or the base goes on, the list and the files that are
 // open stand as they were until the new ones are read.
-export function Changes({ t, m, run, openWith, stale, comments }: { t: Task; m: MergeState; run: Run; openWith?: OpenWith; stale: () => void; comments?: Comments }) {
+export function Changes({ t, m, run, openWith, stale, comments, onRead }: { t: Task; m: MergeState; run: Run; openWith?: OpenWith; stale: () => void; comments?: Comments; onRead?(c: MergeChanges): void }) {
   const [got, setGot] = useState<{ at: MergeCommits; c: MergeChanges; into?: string } | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
@@ -164,12 +164,14 @@ export function Changes({ t, m, run, openWith, stale, comments }: { t: Task; m: 
       .then((r) => {
         if (gone) return;
         setError('');
-        if (r) setGot({ at, c: r as MergeChanges, into });
-        else stale();
+        if (r) {
+          setGot({ at, c: r as MergeChanges, into });
+          onRead?.(r as MergeChanges);
+        } else stale();
       })
       .catch((e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)));
     return () => void (gone = true);
-  }, [run, t.id, head, base, into, stale]);
+  }, [run, t.id, head, base, into, stale, onRead]);
   const at = got?.at;
   const diff = useCallback(
     (path: string) =>

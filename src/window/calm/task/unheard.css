@@ -1,20 +1,19 @@
-/* what an agent warned of and the user may not have heard: the lines in the end and the section (Unheard.tsx) */
-.t-un{max-width:100%}
-.t-tests.t-un>span{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
-.t-tests.t-un:hover>span{text-decoration-color:currentColor}
-.t-un b,.t-unheard b{font-weight:500}
-.t-where .t-un-by{padding-left:21px;text-wrap:pretty}.t-un-by .s-link{color:inherit;font:inherit;text-align:left;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-un-by .s-link:hover{text-decoration-color:currentColor}
-.t-un-more{display:block;margin:0 0 2px 21px;color:var(--c-ink2);font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-un-more:hover{text-decoration-color:currentColor}
+/* what an agent warned of, or did, and the user may not have heard (Unheard.tsx), among what weighs and on the page of a branch (side/ToldSide.tsx) */
+.t-un b{font-weight:600;color:var(--c-ink)}.t-unheard b{font-weight:500}
+/* only its kind stands out in the line: what the agent wrote bold is bold where all of it stands */
+.t-un{overflow-wrap:anywhere}.t-un .literal{white-space:inherit;overflow-wrap:inherit}.t-un strong{font-weight:inherit}.t-un code{font:inherit}.t-pair strong{font-weight:600}.t-pair em,.t-un em{font-style:italic}
+.t-point.t-heard{grid-template-columns:13px minmax(0,1fr);width:auto}.t-heard[data-quiet]{color:var(--c-ink2)}.t-heard[data-quiet]>:last-child{grid-column:2}.t-heard[data-quiet] .t-un b{font-weight:500;color:var(--c-ink2)}
+.t-heard .t-ways{align-items:baseline;margin-top:2px;color:var(--c-ink3);font:var(--c-small)}.t-heard .t-ways>i{flex:1}.t-heard .t-ways .s-link{color:var(--c-ink2)}
 .t-unheard{scroll-margin-top:14px}.t-unheard .t-claim:focus{outline:0}.t-unheard :is(.t-claim,h3):focus-visible{outline:2px solid var(--c-ink3);outline-offset:4px;border-radius:4px}
 .t-pair{max-width:640px;margin-top:6px;padding-left:14px;border-left:1px solid var(--c-edge)}
 .t-pair .t-quiet{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-top:0}.t-pair p+.t-quiet{margin-top:8px}
 .t-pair .t-told{color:var(--c-ink2)}
 .t-pair .t-un-line{margin-top:2px}.t-unheard .t-pair .t-un-line code{color:var(--c-ink)}
-.t-pair .t-un-why{margin-top:8px}
+.t-un-why{margin-top:4px}.t-pair .t-un-why{margin-top:8px}
 .t-unheard [data-quiet] b{font-weight:400}.t-unheard [data-quiet] :is(b,.t-pair>.literal,.t-un-line code){color:var(--c-ink2)}
 .t-unheard .t-ways{margin-top:10px}.t-unheard .t-ways>*{color:var(--c-ink2);font:var(--c-small)}
-.t-unheard .t-ways .s-link{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-unheard .t-ways .s-link:hover{color:var(--c-ink);text-decoration-color:currentColor}
+:is(.t-heard,.t-unheard) .t-ways .s-link{font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}:is(.t-heard,.t-unheard) .t-ways .s-link:hover{color:var(--c-ink);text-decoration-color:currentColor}
 .t-un-all{margin-left:auto}
-.t-unheard .t-ways .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none;font:var(--c-small)}.t-unheard .t-ways .cooling{opacity:1;cursor:inherit}
-/* what the agent wrote bold is bold in the section; in the line only its kind stands out */
-.t-un .literal{color:var(--c-ink2);white-space:inherit;overflow-wrap:inherit}.t-un strong{font-weight:inherit}.t-un code{font:inherit}.t-pair strong{font-weight:600}.t-pair em,.t-un em{font-style:italic}
+:is(.t-heard,.t-unheard) .t-ways .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none}:is(.t-heard,.t-unheard) .t-ways .cooling{opacity:1;cursor:inherit}
+/* on the pages of two that build both answers it is one line that leads there (both/PairSide.tsx) */
+.t-tests.t-un>span{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-tests.t-un:hover>span{text-decoration-color:currentColor}.t-tests.t-un .literal{color:var(--c-ink2)}

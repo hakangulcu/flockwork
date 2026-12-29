@@ -1,97 +1,58 @@
-// What GitHub says of a task's open pull request, in its end (End.tsx): the checks, the reviews, the open comments, and from when
-// that is. A press leads to GitHub; the app itself approves, answers and resolves nothing there.
-import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Id, PullComment, PullLate, PullSaid, Task } from '../../../shared/protocol';
+// What the lines of GitHub among those that weigh (Points.tsx) open to: the checks that failed, and the open comments. A press leads to GitHub; the app itself approves, answers and resolves nothing there.
+import { useState } from 'react';
+import type { Id, PullComment, PullSaid, Task } from '../../../shared/protocol';
 import { literal } from '../../../shared/literal';
 import { HOW, placeOf, wordsKey } from '../../../shared/pull-words';
 import type { Run } from '../../components/chat';
 import { clock } from '../../model';
-import { Mark } from './Mark';
-import { checksLine, commentsLine, gistOf, reviewLines, whenLine, type Line } from './pullLines';
-import { sentence } from './unheardLines';
+import { More } from './Proof';
+import { checksLine, gistOf } from './pullLines';
 
-const FEW = 3;
+const FEW = 5;
 
 // The page of a check or a comment: the engine knows its address.
 export const toGitHub = (run: Run, taskId: Id, part: string) => () => void run({ type: 'open_in', of: { taskId }, what: 'github', part }).catch(() => {});
 
-const Says = ({ text, is, children }: Line & { children?: ReactNode }) => (
-  <div className="t-tests" data-is={is}>
-    {is && <Mark is={is} />}
-    <span>
-      {text}
-      {children}
-    </span>
-  </div>
-);
+type Give = { to: string; onGive(): void } | false | undefined;
+const GiveLink = ({ give }: { give: Give }) =>
+  give && (
+    <button className="s-link t-to" title="Shows all of it first" onClick={give.onGive}>
+      Give to {give.to}…
+    </button>
+  );
 
-// others: what stands between what GitHub says and since when that is. give: a link in GitHub's lines, as another button in the end would move
-// the others when GitHub answers.
-export function OnGitHub({ t, said, late, why, others, give, run }: { t: Task; said: PullSaid | null; late: PullLate | null; why: string | null; others?: ReactNode; give?: { to: string; onGive(): void } | false; run: Run }) {
-  const [allChecks, setAllChecks] = useState(false);
-  const [open, setOpen] = useState(false);
-  const failed = said?.checks.failed ?? [];
-  const comments = said?.comments ?? [];
-  const more = failed.length - FEW;
-  const fold = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (allChecks) fold.current?.scrollIntoView({ block: 'nearest' }); // it moves behind the names, and has the keys
-  }, [allChecks]);
+// The checks that failed, each a way to its page.
+export function FailedThere({ t, said, give, run }: { t: Task; said: PullSaid; give: Give; run: Run }) {
+  const [all, setAll] = useState(false);
+  const { failed } = said.checks;
   return (
     <>
-      {said && (
-        <Says {...checksLine(said)}>
-          {failed.length > 0 && (
-            <span className="t-names">
-              :{' '}
-              {(allChecks ? failed : failed.slice(0, FEW)).map((c, i) => (
-                <Fragment key={c.key}>
-                  {i > 0 && ', '}
-                  <button className="s-link literal" title={`${sentence(HOW[c.how])} Open it on GitHub`} onClick={toGitHub(run, t.id, c.key)}>
-                    {literal(c.name)}
-                  </button>
-                </Fragment>
-              ))}
-              {more > 0 && (
-                <>
-                  {allChecks ? ' ' : ' and '}
-                  <button ref={fold} className="s-link" aria-expanded={allChecks} onClick={() => setAllChecks(!allChecks)}>
-                    {allChecks ? 'Show fewer' : `${more} more`}
-                  </button>
-                </>
-              )}
-            </span>
-          )}
-        </Says>
-      )}
-      {said && (
-        <div className="t-row">
-          {reviewLines(said).map((l) => (
-            <Says key={l.text} {...l} />
-          ))}
-          {comments.length > 0 ? (
-            <button className="t-tests" aria-expanded={open} onClick={() => setOpen(!open)}>
-              <span className="s-link">{commentsLine(said)}</span>
-            </button>
-          ) : (
-            (said.more || said.hidden.includes('comments')) && <Says text={commentsLine(said)} />
-          )}
-          {give && (
-            <button className="t-tests" title="Shows all of it first" onClick={give.onGive}>
-              <span className="s-link t-to">Give to {give.to}…</span>
-            </button>
-          )}
-        </div>
-      )}
-      {open && comments.length > 0 && (
-        <ul className="t-hub">
-          {comments.map((c) => (
-            <Comment key={c.key} c={c} given={t.pullGiven?.[wordsKey(c.key)]} onOpen={toGitHub(run, t.id, c.key)} />
-          ))}
-        </ul>
-      )}
-      {others}
-      <p className="t-quiet">{whenLine(said?.at, late, why)}</p>
+      <p>{checksLine(said).text}:</p>
+      <ul className="t-hub">
+        {(all ? failed : failed.slice(0, FEW)).map((c) => (
+          <li key={c.key}>
+            <button className="s-link literal" title="Open it on GitHub" onClick={toGitHub(run, t.id, c.key)}>
+              {literal(c.name)}
+            </button>{' '}
+            <span className="t-quiet">{HOW[c.how]}</span>
+          </li>
+        ))}
+      </ul>
+      <More of={failed.length} few={FEW} all={all} onAll={setAll} />
+      <GiveLink give={give} />
+    </>
+  );
+}
+
+export function Comments({ t, said, give, run }: { t: Task; said: PullSaid; give: Give; run: Run }) {
+  return (
+    <>
+      <ul className="t-hub">
+        {said.comments.map((c) => (
+          <Comment key={c.key} c={c} given={t.pullGiven?.[wordsKey(c.key)]} onOpen={toGitHub(run, t.id, c.key)} />
+        ))}
+      </ul>
+      <GiveLink give={give} />
     </>
   );
 }

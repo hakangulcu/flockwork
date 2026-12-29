@@ -1,10 +1,9 @@
 /* A task at the right, or in the whole window (TaskSide.tsx), and all its steps (components/Trail.tsx) in the same look. Values:
    calm/values.css; the frame: side/side.css. */
 .t-kind{font:var(--c-small);color:var(--c-ink2);overflow:hidden;text-overflow:ellipsis}
-.c-side .c-side-body:has(>.t-two){padding:4px var(--c-side-pad) 32px}
+.c-side .c-side-body:has(>.t-two){padding:10px var(--c-side-pad) 24px}
 .t-claim .c-row,.t-two .c-row{grid-template-columns:60px minmax(0,1fr)}.t-h+.t-claim>.c-row,.t-two h3+.c-row{padding-top:3px}
 .t-h{display:flex;align-items:baseline;gap:12px;margin:22px 0 8px}.t-h>h3,.c-side .t-h>h3{flex:1;margin:0}
-.t-two>div:first-child>section:first-child .t-h{margin-top:14px}
 .t-quiet,.c-side .t-quiet{color:var(--c-ink2);font:var(--c-small)}.t-quiet+.t-quiet{margin-top:4px}
 .t-from{margin-top:12px;padding-left:14px;border-left:1px solid var(--c-edge)}.t-from .c-who{margin-bottom:3px}.t-before{margin:0 0 12px}
 .t-more{display:block;margin:8px 0 0;color:var(--c-ink2);font:var(--c-small)}
@@ -12,7 +11,7 @@
 .t-code,.c-side code{font:12.5px/20px var(--mono)}.t-code{overflow-wrap:anywhere}
 
 /* what waits for him: the one yellow card */
-.t-asks{display:grid;gap:10px;padding-top:16px}.t-asks .c-card{padding:14px 18px}.t-asks .t-word{margin:4px 0 2px;color:var(--c-waits);font:var(--c-small);font-weight:600}.t-asks .t-quiet{display:block;margin-top:6px}
+.t-asks{display:grid;gap:10px;padding:16px 0 8px}.t-asks .c-card{padding:14px 18px}.t-asks .t-word{margin:4px 0 2px;color:var(--c-waits);font:var(--c-small);font-weight:600}.t-asks .t-quiet{display:block;margin-top:6px}
 /* silent and used up are white, failed is red: yellow is only for who asks */
 .t-asks .t-word[data-still],.t-asks [data-still] .ui-sign{color:var(--c-ink)}.t-asks .t-word .ui-sign{margin-right:4px;vertical-align:-1px}.t-asks .t-word[data-failed]{color:var(--c-failed)}.t-asks .c-card>.c-link{height:auto;margin-top:8px;padding:0;border-radius:0;font:var(--c-small)}
 
@@ -39,50 +38,63 @@
 .t-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.t-way button:hover .t-text{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 .t-his{margin-top:1px;color:var(--c-ink);font-weight:500}
 
-.t-facts{margin-top:14px;color:var(--c-ink2);font:var(--c-small)}.t-facts summary{cursor:default}.t-facts summary:hover{color:var(--c-ink)}
-.t-facts dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:8px 0 0}.t-facts dd{margin:0;color:var(--c-ink);overflow-wrap:anywhere}
-.t-facts ul{margin:8px 0 0;padding:0;list-style:none}.t-facts li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;padding:3px 0;color:var(--c-ink);overflow-wrap:anywhere}
+.t-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;color:var(--c-ink2);font:var(--c-small)}.t-dl dd{margin:0;color:var(--c-ink);overflow-wrap:anywhere}
+.t-log{margin:0;padding:0;list-style:none;font:var(--c-small)}.t-log li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;padding:3px 0;color:var(--c-ink);overflow-wrap:anywhere}
 
-/* the end: always in sight, and always at the same place */
-.t-foot:has(>.t-ends>[data-waits]){border-top:1.6px solid var(--c-waits-edge)}
-.t-foot{flex:none;display:flex;flex-direction:column;max-height:60%;border-top:1px solid var(--c-line)}
-/* too high: the words scroll, up to the buttons and never behind them. Beside the words these stay at the top, below them at the
-   bottom, over the whole line. Not where he trusts a project: that button comes with the last of its words. */
-.t-ends{flex:0 1 auto;min-height:0;overflow:hidden auto;scroll-padding:52px 0 60px}
-.t-end:not(.trust-panel)>.t-do{flex:1 1 auto;justify-content:flex-start;position:sticky;top:16px;bottom:var(--low);background:var(--at);box-shadow:0 16px var(--at),0 -8px var(--at)}
-.t-end{--at:var(--c-card);--low:16px;display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:16px var(--c-side-pad) var(--low)}
-.t-end+.t-end{border-top:1px solid var(--c-line)}
-/* the tint of what waits, solid: words pass behind the buttons */
-.t-end[data-waits]{--at:var(--c-waits-card);background:var(--at)}
-.t-where{flex:9999 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
-/* one or two buttons stand beside the name alone, and the words take the whole width below: beside them all, the words would wrap at
-   half of it. More buttons, or less room, stand as above. The name stays with its buttons when the words scroll. */
-.t-ends{container-type:inline-size;isolation:isolate}
-@container (min-width:640px){
-  .t-end:has(>.t-do>:first-child):not(.trust-panel,:has(>.t-do>:nth-child(3))){
-    row-gap:0;
-    &>.t-where{display:contents}
-    &>.t-where>.t-name{order:0;flex:9999 1 180px;align-self:stretch;min-width:0;z-index:1;position:sticky;top:16px;bottom:var(--low);background:var(--at);box-shadow:0 -16px var(--at),20px -16px var(--at),20px 3px var(--at),0 3px var(--at)}
-    &>.t-do{order:1;z-index:1;box-shadow:0 -16px var(--at),0 3px var(--at)}
-    &>.t-where>.t-words{order:2;flex:0 0 100%;min-width:0}
-  }
-}
+/* how it stands, and the one button that is next: below the head, and never scrolls. In one of two it stands below their tabs */
+.c-side>header:has(+.t-verdict):not(:has(.b-faces)){padding-bottom:0;border-bottom:0}
+.t-verdict{flex:none;display:grid;grid-template-columns:13px minmax(0,1fr) auto;gap:0 11px;align-items:start;min-height:72px;padding:10px var(--c-side-pad) 16px;border-bottom:1px solid var(--c-line)}
+.t-verdict>.t-mark{margin-top:5px;color:var(--c-ink)}.t-verdict[data-is=bad]>.t-mark{color:var(--c-failed)}.t-verdict>.ui-sign{margin-top:5px}
+.t-works{width:9px;height:9px;margin:7px 2px 0;border-radius:50%;background:var(--c-ink)}
+.t-says{font:600 16px/23px var(--c-font);overflow-wrap:anywhere}.t-verdict[data-is=bad] .t-says{color:var(--c-failed)}.t-verdict[data-is=asks] .t-says{color:var(--c-waits)}
+.t-under,.t-now-is{min-height:20px;margin-top:1px;font:var(--c-small);overflow-wrap:anywhere}.t-under{color:var(--c-ink3)}.t-now-is{color:var(--c-ink)}
+.t-next{margin:3px 0 0 5px}.t-next .ui-button{white-space:nowrap}
+.c-side :is(.t-next,.t-foot,.t-ends) .ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}.c-side :is(.t-next,.t-foot,.t-ends) .ui-button:is(.filled,.danger){border-color:transparent;color:var(--on-fill)}
+
+/* what weighs, the heaviest first */
+.t-points:focus,.t-points [data-key]:focus{outline:0}.t-points [data-key]:focus-visible{outline:2px solid var(--c-ink3);outline-offset:-2px;border-radius:var(--c-r-tip)}
+.t-point{margin:0 -10px;color:var(--c-ink1)}
+.t-says-it,.t-heard{display:grid;grid-template-columns:13px minmax(0,1fr) auto;gap:0 11px;width:100%;padding:8px 10px;border-radius:var(--c-r-tip);text-align:left}
+.t-says-it{overflow-wrap:anywhere}button.t-says-it:hover{background:var(--c-hover)}.t-point[data-is=none] .t-says-it{color:var(--c-ink2)}
+.t-points .t-mark{color:var(--c-ink)}.t-points .t-mark[data-is=bad]{color:var(--c-failed)}
+.t-says-it>.ic{width:16px;height:16px;margin-top:3px;color:var(--c-ink3)}.t-says-it[aria-expanded=true]>.ic{transform:rotate(90deg)}
+.t-less[data-below]{margin-top:10px;padding-top:8px;border-top:1px solid var(--c-line)}.t-less[data-below] .t-says-it{padding-block:5px}
+.t-point>.t-rests{margin:0 10px 10px 34px}.t-point .t-rests .t-rests{margin:0}.t-rests>*+*{margin-top:6px}.t-rests ul:not(.t-hub){margin:0;padding:0;list-style:none}
+.t-by{margin:4px 0 0 24px;color:var(--c-ink3);font:var(--c-small)}.t-by .t-more{margin:0}.t-by .s-link{margin-right:16px;color:var(--c-ink2);font:inherit}
+/* what would go on, where something else comes first: quiet, and never gone */
+.t-less>.t-quiet{margin:5px 0 5px 24px}
+.t-anyway{margin:8px 0 0 24px}.c-side .t-anyway .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none;color:var(--c-ink2);font:var(--c-small)}.c-side .t-anyway .ui-button:hover{color:var(--c-ink)}
+.c-side :is(.t-anyway .ui-button,.t-by .s-link,.t-under .s-link,.t-rests .s-link){text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.c-side :is(.t-anyway .ui-button,.t-by .s-link,.t-under .s-link):hover{text-decoration-color:currentColor}
+.t-under .s-link{color:var(--c-ink2);font:inherit}
+
+/* shut lines */
+.c-side[data-whole] .t-two>div:last-child>section:first-child>.t-h{margin-top:8px}
+.t-folds{margin-top:16px;padding-top:6px;border-top:1px solid var(--c-line)}
+.t-fold{display:flex;align-items:center;gap:8px;width:100%;height:28px;color:var(--c-ink1);font:var(--c-small);text-align:left}.t-fold>.ic{flex:none;width:16px;height:16px;color:var(--c-ink3)}.t-fold[aria-expanded=true]>.ic{transform:rotate(90deg)}
+.t-fold>span{flex:none}.t-fold>.literal{flex:0 1 auto;min-width:0;margin-left:auto;color:var(--c-ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-fold:hover{color:var(--c-ink)}
+.t-in{padding:2px 0 14px 24px}.t-in>section:first-child .t-h{margin-top:6px}
+
+/* what Finish asks, what kept it, and whether he trusts the project: first on the page */
+.t-ends{container-type:inline-size}
+.t-end{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;margin:6px 0 14px;padding:16px 18px;border:1px solid var(--c-edge);border-radius:var(--c-r-card)}
+.t-end[data-waits]{border-color:var(--c-waits-edge);background:var(--c-waits-card)}
+.t-where{flex:9999 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul,.t-rests ul:not(.t-hub){margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
 .t-name{font-size:16px;line-height:23px;font-weight:600}
 .t-tests{display:flex;align-items:flex-start;gap:8px;margin:2px 0;color:var(--c-ink);text-align:left}:where(button).t-tests:not(:disabled):hover span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}.t-tests[data-is=bad]{color:var(--c-failed)}
 .t-look{margin:2px 0 6px}.t-look>div{display:flex;align-items:baseline;gap:7px}.t-look>div>*{flex:none}.t-look .c-who{display:block;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-look .c-sign{margin-right:7px}.t-look span:not(.c-who){flex:0 1 auto;min-width:0}.t-look .t-word{color:var(--c-waits);font-weight:600}.t-look .s-link{margin-left:auto;padding-left:8px;font:var(--c-small)}.t-look>p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t-do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.c-side .t-foot .ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}.c-side .t-foot .ui-button:is(.filled,.danger){border-color:transparent;color:var(--on-fill)}
-.t-back{display:flex;align-items:flex-end;gap:8px;padding:0 var(--c-side-pad) 18px}.t-ends:has(>[data-waits]:last-child)+.t-back{padding-top:14px}
-/* half of the room over the field is the field's own, so that words that scroll end before it */
-.t-ends:has(+.t-back)>.t-end:last-child:not([data-waits]){--low:8px}.t-ends:not(:has(>[data-waits]:last-child))+.t-back{padding-top:8px}
+
+/* the foot: the field that sends it back, always in sight and at the same place. In one of two its Keep stands over it */
+.t-foot{flex:none;display:flex;flex-direction:column;max-height:60%;border-top:1px solid var(--c-line)}
+.t-foot>.t-ends{flex:0 1 auto;min-height:0;overflow:hidden auto}.t-foot>.t-ends>.t-end{margin:0;padding:16px var(--c-side-pad);border-width:0;border-radius:0}.t-foot:has(>.t-ends>[data-waits]){border-top:1.6px solid var(--c-waits-edge)}
+.t-back{display:flex;align-items:flex-end;gap:8px;padding:14px var(--c-side-pad) 16px}
 .t-to{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t-back textarea{flex:1;min-width:0;min-height:32px;max-height:132px;padding:5px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:var(--c-words);line-height:20px;resize:none;field-sizing:content}.t-back textarea:focus{outline:0;border-color:var(--c-ink3)}.t-back textarea::placeholder{color:var(--c-ink3)}
 
 /* the whole window: what he judges at the left, how it came about at the right */
 .c-side[data-whole][data-kind=task] .t-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 64px;max-width:1440px}
-.c-side[data-whole][data-kind=task] .t-two>div>section:first-child>.t-h{margin-top:14px}
 @media (max-width:1000px){.c-side[data-whole][data-kind=task] .t-two{display:block}}
-.c-side[data-whole][data-kind=task] .t-foot>*{max-width:calc(1440px + 2*var(--c-side-pad));}
+.c-side[data-whole][data-kind=task] :is(.t-verdict,.t-foot>*){max-width:calc(1440px + 2*var(--c-side-pad));}
 
 /* every step: the page over the window (components/Trail.tsx) */
 [data-pages=new] .trail{gap:18px;padding:18px var(--c-side-pad) 0;background:var(--c-ground);color:var(--c-ink);font:var(--c-words)}
@@ -100,9 +112,8 @@
 .c-side[data-kind=task] :is(.t-more,.t-h .s-link,.t-rests .s-link){text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.c-side[data-kind=task] :is(.t-more,.t-h .s-link,.t-rests .s-link):hover{text-decoration-color:currentColor}
 
 /* what GitHub says of the pull request (OnGitHub.tsx), and the box that gives it to the implementer (GivePull.tsx) */
-.t-where .t-tests:not(:has(>.t-mark)),.t-where .t-hub{padding-left:21px}.t-where .t-hub{margin:0 0 4px}.t-hub li{padding:1px 0}.t-hub .t-more{margin:0}
-.t-names{color:var(--c-ink)}.t-row{display:flex;flex-wrap:wrap;gap:2px 16px;margin:2px 0}.t-where .t-row>.t-tests{margin:0;padding-left:0}.t-row:not(:has(>:first-child>.t-mark)){padding-left:21px}
-.t-hub .s-link,.t-tests .s-link,.t-give .s-link{color:inherit;font:inherit;text-align:left;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-hub .s-link:hover,.t-give .s-link:hover{text-decoration-color:currentColor}
+.t-rests .t-hub{margin:0;padding:0;list-style:none}.t-hub li{padding:1px 0}.t-hub .t-more{margin:0}
+.t-hub .s-link,.t-give .s-link{color:inherit;font:inherit;text-align:left;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-hub .s-link:hover,.t-give .s-link:hover{text-decoration-color:currentColor}
 .t-one{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}.t-one:hover{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-one b,.t-give b{font-weight:500}.t-one .literal{white-space:inherit}
 .t-give{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 12px;padding:12px 0;border-top:1px solid var(--c-line)}.ui-dialog>header+.t-give{border-top:0;padding-top:0}.t-give>input{align-self:start;width:14px;height:14px;margin:3px 0 0;accent-color:var(--fill)}
 .t-said{max-height:126px;margin-top:4px;padding-left:12px;border-left:1px solid var(--c-edge);overflow:hidden}.t-said[data-whole]{max-height:260px;overflow:auto}.t-said[data-cut]>div{mask-image:linear-gradient(#000 82px,transparent 122px)}
