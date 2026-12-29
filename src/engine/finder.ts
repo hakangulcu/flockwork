@@ -4,13 +4,14 @@
 //   themselves. A session that nobody sits at (claude -p, a program) is left out, unless a chat of the app started it
 //   (started.ts): then it stands under that chat, in its project and task, wherever it runs.
 // - A chat found once is followed like any outside chat (outside.ts), which also says when it is closed there. It leaves the
-//   map 30 minutes later, or at once when its terminal went on with another session (/clear, /resume). Opened again, it is
+//   map 30 minutes later (one of the Claude app not while its question to the user is open), or at once when its terminal went on with another session (/clear, /resume). Opened again, it is
 //   the same chat. 14 days after it was closed the app drops its copy, unless it holds more than the CLI's file does.
 // - What the user took out of the app, a chat or a project, is not found again.
 import { existsSync, promises as fs, statSync } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, Id, Project } from '../shared/protocol.js';
+import { endedAsking } from '../shared/says.js';
 import { realPath, type Process } from './adapters/common.js';
 import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
 import { gitPlace, inTempFolder } from './repos.js';
@@ -269,7 +270,7 @@ export class ChatFinder {
   private clearUp(): void {
     const now = this.deps.now();
     const accounts = new Set(this.deps.accounts().map((a) => a.id));
-    const gone = this.deps.foundChats().filter((c) => !accounts.has(c.accountId) || this.deps.holds(c.accountId, c.sessionId!) || (c.closedAt && now - Date.parse(c.closedAt) >= CLOSED_STAYS_MS));
+    const gone = this.deps.foundChats().filter((c) => !accounts.has(c.accountId) || this.deps.holds(c.accountId, c.sessionId!) || (c.closedAt && now - Date.parse(c.closedAt) >= CLOSED_STAYS_MS && !endedAsking(c)));
     if (gone.length) this.deps.leave(gone);
     if (this.deps.on()) this.dropOld(this.deps.leftChats().filter((c) => !accounts.has(c.accountId)));
   }
