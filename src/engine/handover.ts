@@ -423,7 +423,7 @@ const OLD = 4;
 const newestFirst = (texts: string[], rank: number): Line[] => texts.map((text, i) => ({ text, rank: rank + (texts.length - 1 - i) / 1_000 }));
 const bullet = (text: string): string => `- ${text.replace(/\n/g, '\n  ')}`;
 const at = (iso: string): string => iso.replace(/:\d\d(?:\.\d+)?Z$/, 'Z').replace('T', ' ');
-const SMALL_COMMANDS = new Set(['compact', 'context', 'cost', 'usage', 'help', 'status', 'effort', 'model', 'permissions']); // no order
+export const SMALL_COMMANDS = new Set(['compact', 'context', 'cost', 'usage', 'help', 'status', 'effort', 'model', 'permissions']); // no order
 
 // What the chat was asked to do: its first order and all that came after it, in the words of who gave it.
 function goalSection(input: HandoverBriefInput, nameOf: (id: string) => string, scale: number): Section {

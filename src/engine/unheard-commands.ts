@@ -145,6 +145,17 @@ export class Commands {
     return near.every((s) => s.branch === near[0]!.branch) ? near[0]!.branch : null;
   }
 
+  // The folder of a file, as `on` takes it.
+  folderOf(file: string): string {
+    return this.realOf(path.dirname(file));
+  }
+
+  // When one of these branches was first checked out in a folder that is still there.
+  firstOn(branches: readonly string[]): string | null {
+    const at = Math.min(...[...this.stood.values()].flat().flatMap((s) => (s.branch !== null && branches.includes(s.branch) ? [s.from] : [])));
+    return Number.isFinite(at) ? new Date(at).toISOString() : null;
+  }
+
   // Was it ever checked out in a folder that is still there?
   hasStood(branch: string): boolean {
     return [...this.stood.values()].some((all) => all.some((s) => s.branch === branch));

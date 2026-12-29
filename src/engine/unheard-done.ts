@@ -137,7 +137,7 @@ export async function ranOf(store: Store, list: readonly Command[], secrets: rea
 
 /* ---------- the material ---------- */
 
-// Of an agent of a branch whose order does not name it. here: it worked for it all the same. doubt: nobody can tell for which of several.
+// Of an agent of a branch whose order does not name it, or not it alone. here: it worked for it all the same. doubt: nothing shows whether it did.
 export type Unplaced = 'here' | 'doubt';
 export interface Order {
   at: IsoTime;
@@ -145,7 +145,7 @@ export interface Order {
   text: string;
   unplaced?: Unplaced;
 }
-// What a branch alone does not show: of agents of the same messages whose order names another branch, a task or a pull request.
+// What is not shown, as it is of agents of the same messages that worked for none of the branches that these led to, or for a later order.
 export interface Away {
   commands: number;
   orders: number;
@@ -157,7 +157,6 @@ export interface Beside {
   others: readonly string[];
   theirs: { commands: number; reports: number }; // not shown, as they are about these
   orders: number; // the same: said only where none is shown
-  nobodys: number; // reports that are not shown, as nobody can tell of which branch they are
   unnamed: number; // commands of which nobody can tell that: they are shown
 }
 export interface DoneMaterial {
@@ -187,7 +186,7 @@ export interface Parts {
 type Part = Exclude<keyof Parts, 'beside' | 'not'>;
 const NAMES = 20;
 const some = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
-function besideText({ branch, others, theirs, nobodys, unnamed }: Beside, clean: (text: string) => string): Parts['beside'] {
+function besideText({ branch, others, theirs, unnamed }: Beside, clean: (text: string) => string): Parts['beside'] {
   const name = (b: string) => `\`${clean(b).slice(0, 120)}\``;
   const counted = ({ commands, reports }: Beside['theirs']) => [...(commands ? [some(commands, 'command')] : []), ...(reports ? [some(reports, 'report')] : [])].join(' and ');
   const of = counted(theirs);
@@ -197,7 +196,6 @@ function besideText({ branch, others, theirs, nobodys, unnamed }: Beside, clean:
     commands: [
       `(The app says: these are the commands for ${name(branch)}.`,
       ...(of ? [`Not shown: ${of} of the same chats, about the other branches.`] : []),
-      ...(nobodys ? [`Not shown either: ${some(nobodys, 'report')}, as the app cannot tell for which branch.`] : []),
       ...(unnamed ? [`Of these commands ${unnamed} name${unnamed === 1 ? 's' : ''} no branch, so the app cannot tell whether ${unnamed === 1 ? 'it is' : 'they are'} for this one.`] : []),
     ].join(' ') + ')',
   };
@@ -211,7 +209,7 @@ export const byRoom = <T extends { unplaced?: Unplaced }>(all: readonly T[]): T[
 function notShown(what: string, away: number, room: number): string {
   const are = (n: number) => (n === 1 ? 'is' : 'are');
   const why = [
-    ...(away ? [`${some(away, what)} ${are(away)} not shown, as ${away === 1 ? 'its agent' : 'their agents'} worked for another branch, task, pull request or project.`] : []),
+    ...(away ? [`${some(away, what)} ${are(away)} not shown, as ${away === 1 ? 'its agent' : 'their agents'} worked for something else: another branch, task or project, or a later order.`] : []),
     ...(room ? [`${some(room, what)} ${are(room)} not shown, as there was no room.`] : []),
   ];
   return why.length ? `(The app says: ${why.join(' ')})` : '';

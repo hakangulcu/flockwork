@@ -1023,34 +1023,37 @@ const helper = (ctx: TurnContext, prompt: string, report: string | null, ...ran:
   if (report !== null) ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: report }));
   return by;
 };
+const folder = (branch: string) => path.join(path.dirname(h.repo), branch);
 const doneOf = (branch: string) => changes.find((q) => q.text.includes(`TITLE OF THE TASK: ${branch}\n`))!.text;
+// The reports that a text shows, by their first word, and whether it says that the app cannot tell for which branch.
+const placed = (text: string) => Object.fromEntries([...part(text, 'REPORTS').matchAll(/^\[[^\]]*?(; the app cannot tell [^\]]*)?\] (OF-[\w-]+)/gm)].map(([, doubt, name]) => [name, doubt ? 'doubt' : 'here']));
+const otherProject = async () => {
+  const bank = path.join(realpathSync(path.dirname(h.repo)), 'bank');
+  git(h.dataDir, 'clone', '-q', h.origin, bank);
+  await h.cmd({ type: 'create_project', name: 'Bank', repoPath: bank, baseBranch: 'main' });
+  return bank;
+};
 const part = (text: string, head: string) => text.split(new RegExp(`===== ${head}.*=====\n`))[1]!.split('\n=====')[0]!.trim();
 
 it('gives a branch alone the orders, commands and reports of all agents of the same messages, but for those whose order names something else, and says so', async () => {
   await setup();
   await turn((ctx) => (push(ctx, commit('old-login', 'in\n'), 'old-login'), push(ctx, commit('old-logout', 'out\n'), 'old-logout'), says(ctx, 'Pushed.')), 'The old login. '.repeat(20));
   await looked(2);
-  await h.cmd<Task>({ type: 'create_task', projectId, name: 'Pay later' });
-  const bank = path.join(realpathSync(path.dirname(h.repo)), 'bank');
-  git(h.dataDir, 'clone', '-q', h.origin, bank);
-  await h.cmd({ type: 'create_project', name: 'Bank', repoPath: bank, baseBranch: 'main' });
   shift += 20_000;
   await turn((ctx) => {
-    helper(ctx, 'Compare old-login with old-logout', 'OF-LOGIN', 'python3 login.py --fix');
-    helper(ctx, 'See what “Pay later” still needs', 'OF-TASK');
-    helper(ctx, 'Tidy up', 'OF-FOLDER', `cd ${path.join(path.dirname(h.repo), 'old-login')} && python3 tidy.py`);
-    helper(ctx, `Mend the build in ${bank}`, 'OF-BANK');
+    helper(ctx, 'Compare old-login with old-logout', 'OF-LOGIN', `cd ${folder('old-login')} && python3 login.py --fix`);
+    helper(ctx, 'Tidy up', 'OF-FOLDER', `cd ${folder('old-logout')} && python3 tidy.py`);
     helper(ctx, 'Turn customers.csv into pins.json, also those who pay later', `41 pins written. ${WARNS}`, 'python3 pins.py --skip-empty-towns');
     push(ctx, commit('map-pins', 'pins\n'), 'map-pins');
     says(ctx, 'It is all there.');
   }, 'On the branch map-pins turn customers.csv into pins.json, all customers. '.repeat(4));
   await looked(3);
   const text = doneOf('map-pins');
-  expect(part(text, 'ORDERS')).toMatch(/^\[\d\d:\d\d, to an agent\] Helper\nTurn customers\.csv into pins\.json, also those who pay later\n\n\(The app says: 4 orders are not shown, as their agents worked for another branch, task, pull request or project\.\)$/);
+  expect(part(text, 'ORDERS')).toMatch(/^\[\d\d:\d\d, to an agent\] Helper\nTurn customers\.csv into pins\.json, also those who pay later\n\n\(The app says: 2 orders are not shown, as their agents worked for something else: another branch, task or project, or a later order\.\)$/);
   expect(part(text, 'COMMANDS')).toContain('$ python3 pins.py --skip-empty-towns\nprinted by');
   expect(part(text, 'COMMANDS')).toMatch(/\n\(The app says: 2 commands are not shown, as .*\)$/);
-  expect(part(text, 'REPORTS')).toMatch(/^\[\d\d:\d\d, Helper\] 41 pins written\. .*\n\n\(The app says: 4 reports are not shown, as .*\)$/);
-  expect(text).not.toMatch(/OF-LOGIN|OF-TASK|OF-FOLDER|OF-BANK|login\.py|tidy\.py|\(none\)/);
+  expect(part(text, 'REPORTS')).toMatch(/^\[\d\d:\d\d, Helper\] 41 pins written\. .*\n\n\(The app says: 2 reports are not shown, as .*\)$/);
+  expect(text).not.toMatch(/OF-LOGIN|OF-FOLDER|login\.py|tidy\.py|\(none\)/);
   expect(reports.at(-1)!.text).toMatch(/AGENT REPORT 1 of 1 .*\n41 pins written\./);
   expect(looks()[0]).toMatchObject({ told: [{ text: 'It is all there.' }], reports: { read: 1 } });
 
@@ -1093,20 +1096,17 @@ it('waits for an agent that may have worked for the branch, and until the chat h
 
 it('shows of several branches the order and report of an agent that nobody can place, says so, and has what it warned of at each', async () => {
   await setup();
-  await h.cmd<Task>({ type: 'create_task', projectId, name: 'Pay later' });
   await turn((ctx) => {
     agent(ctx, 'part-one', 'The first part is done.', 'one\n');
     const two = commit('part-two', 'two\n');
     helper(ctx, 'Build the second part', 'The second part is built.', `cd ${two} && python3 second.py --fix`);
     push(ctx, two, 'part-two');
-    helper(ctx, 'See what “Pay later” still needs', 'OF-TASK', 'python3 later.py --fix');
     helper(ctx, 'Read all of it once more', `Read it all. ${WARNS}`);
     says(ctx, 'Both parts are done.');
   }, 'Build the two parts, a branch for each');
   await looked(2);
   const [one, two] = [doneOf('part-one'), doneOf('part-two')];
   for (const text of [one, two]) {
-    expect(text).not.toMatch(/OF-TASK|later\.py/);
     expect(part(text, 'ORDERS')).toMatch(/, to an agent; the app cannot tell for which of the branches\] Helper\nRead all of it once more/);
     expect(part(text, 'REPORTS')).toMatch(/, Helper; the app cannot tell for which of the branches\] Read it all\./);
   }
@@ -1168,6 +1168,7 @@ it('counts a branch that was merged and deleted as one of its own: nothing of it
   };
   await turn((ctx) => {
     agent(ctx, 'part-one', `The first part is done. ${WARNS}`, 'one\n');
+    helper(ctx, 'Write the texts of part-one', 'OF-TEXTS: nothing shows where it worked.');
     says(ctx, 'The first part is done.');
   }, 'Build the two parts');
   await looked();
@@ -1177,13 +1178,16 @@ it('counts a branch that was merged and deleted as one of its own: nothing of it
   git(h.repo, 'branch', '-q', '-D', 'part-one');
   shift += 20_000;
   await turn((ctx) => {
-    helper(ctx, 'Read all of it once more', 'Read it all. A refund of zero is not tried.');
-    push(ctx, commit('part-two', 'two\n'), 'part-two');
+    bash(ctx, `git worktree add -b part-two ${folder('part-two')} main`, '');
+    const two = commit('part-two', 'two\n');
+    helper(ctx, 'part-one is merged into main. Build the second part now', 'OF-SECOND: a refund of zero is not tried.', `cd ${two} && python3 two.py`);
+    push(ctx, two, 'part-two');
     says(ctx, 'The second part is pushed.');
   }, 'Merged. Go on');
   await looked(2);
   expect(doneOf('part-two')).not.toContain('The first part is done. The');
-  expect(part(doneOf('part-two'), 'REPORTS')).toContain('A refund of zero is not tried.');
+  expect(part(doneOf('part-two'), 'REPORTS')).toMatch(/^\[\d\d:\d\d, Helper\] OF-SECOND: a refund of zero is not tried\./);
+  expect(doneOf('part-two')).not.toContain('OF-TEXTS');
   expect(ofWarning()).toEqual([['part-one', 'never real', true, false, true]]);
 
   // A report that stood at a branch alone, and then at each of several.
@@ -1195,13 +1199,26 @@ it('counts a branch that was merged and deleted as one of its own: nothing of it
   await turn((ctx) => (push(ctx, commit('map-two', 'map two\n'), 'map-two'), says(ctx, 'Pushed.')), 'Go on');
   await looked(4);
   expect(ofWarning().slice(0, 2)).toEqual([['map-two', 'never real', true, true, true], ['map-one', 'never real', true, false, true]]);
+  // More words than he knew are new to him.
+  gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'never real', agent_words: `Read. ${WARNS}`, chat_words: null, why: '' }] }), usage });
+  shift += 20_000;
+  await turn((ctx) => (push(ctx, commit('map-three', 'map three\n'), 'map-three'), says(ctx, 'Pushed.')), 'Go on');
+  await looked(5);
+  expect(looks()[0]!.findings.filter((f) => f.kind === 'never real').map((f) => !!f.did)).toEqual([false]);
 });
 
 it('takes an agent of his next order for none of the branch that still waits, but one that the chat started before that or that worked on it', async () => {
   await setup();
   let by = '';
   const cards = path.join(path.dirname(h.repo), 'cards');
-  await turn((ctx) => (push(ctx, commit('cards', 'cards\n'), 'cards'), (by = helper(ctx, 'Read it once more', null)), says(ctx, 'Pushed, a reader is at it.')), 'Now the cards. '.repeat(20));
+  const line = (e: object) => h.engine['transcript'](h.chat('Lead').id, (e as { item: TranscriptItem }).item);
+  await turn((ctx) => (push(ctx, commit('cards', 'cards\n'), 'cards'), (by = helper(ctx, 'Read it once more', null)), (shift += 1_000), line(item({ type: 'user_text', text: 'Thanks, please go on', from: 'user' })), helper(ctx, 'Read the texts', 'OF-THANKS: fine.'), says(ctx, 'Pushed, a reader is at it. Shall somebody try it too?')), 'Now the cards. '.repeat(20));
+  await quiet();
+  shift += 61_000;
+  await turn((ctx) => (helper(ctx, 'Try it', 'OF-YES: it works.'), says(ctx, 'It works.')), 'yes');
+  line(item({ type: 'user_text', text: '/compact', from: 'user' }));
+  helper({ emit: line } as never, 'Try it once more', 'OF-COMPACT: it works.');
+  line(item({ type: 'turn_end' }));
   await quiet();
   shift += 61_000;
   await turn((ctx) => {
@@ -1212,28 +1229,107 @@ it('takes an agent of his next order for none of the branch that still waits, bu
   }, 'Write a letter to the bank');
   await looked();
   expect(changes[0]!.text).not.toMatch(/OF-BANK|letter\.py|friendly/);
-  expect(part(changes[0]!.text, 'REPORTS').match(/OF-\w+/g)).toEqual(['OF-LOOK', 'OF-READER']);
+  expect(part(changes[0]!.text, 'REPORTS').match(/OF-\w+/g)).toEqual(['OF-THANKS', 'OF-YES', 'OF-COMPACT', 'OF-LOOK', 'OF-READER']);
 });
 
-it('takes a number for a pull request only where the order says so', async () => {
+it('hides no agent for what its order mentions, and takes a number for a pull request only when it knows that one or the order says so', async () => {
   await setup();
+  const bank = await otherProject();
   await turn((ctx) => {
     push(ctx, commit('map-pins', 'pins\n'), 'map-pins');
     bash(ctx, 'gh pr create --head map-pins --title "Pins"', 'https://github.com/a/shop/pull/17');
     helper(ctx, 'Pull 200 rows out of customers.csv', 'OF-ROWS: 200 rows.');
+    helper(ctx, 'Fix issue #45: the pins of small towns are missing', 'OF-ISSUE: fixed.');
     helper(ctx, 'Read PR 200', 'OF-OTHER: read.');
+    helper(ctx, `Build the header here as it is in ${bank}/header.ts`, 'OF-HEADER: built.', `cd ${bank} && cat header.ts`, 'npm test');
     says(ctx, 'Done.');
   });
   await looked();
-  expect(part(changes[0]!.text, 'REPORTS').match(/OF-\w+/g)).toEqual(['OF-ROWS']);
+  expect(placed(changes[0]!.text)).toEqual({ 'OF-ROWS': 'here', 'OF-ISSUE': 'here', 'OF-OTHER': 'doubt', 'OF-HEADER': 'doubt' });
+});
+
+it('keeps two branches apart that stand at one commit: the look at the first does not wait for the agent of the second', async () => {
+  await setup();
+  await turn((ctx) => {
+    push(ctx, commit('part-one', 'one\n'), 'part-one');
+    // Git then compares the new one with the one that it was made from.
+    git(h.repo, 'worktree', 'add', '-q', '-b', 'part-two', folder('part-two'), 'origin/part-one');
+    bash(ctx, `git worktree add -b part-two ${folder('part-two')} origin/part-one`, '');
+    helper(ctx, 'Build it on the branch part-two', 'OF-TWO', `cd ${folder('part-two')} && python3 two.py`);
+    helper(ctx, 'Go on with the branch part-two', null, `cd ${folder('part-two')} && python3 more.py`);
+    says(ctx, 'The first part is pushed.');
+  }, 'Build the two parts, a branch for each');
+  await looked();
+  expect(changes[0]!.text).not.toMatch(/OF-TWO|two\.py|more\.py/);
+  expect(changes[0]!.text).toContain('The others: `part-two`.');
+});
+
+// The rule whole. Each agent says its name in its report; what it ran and what its order mentions differ.
+it.each([
+  ['alone', false],
+  ['one of several', true],
+])('tells where an agent worked by what it did, and not by what its order mentions: a branch %s', async (_which, several) => {
+  await setup();
+  const bank = await otherProject();
+  await turn((ctx) => (push(ctx, commit('old-login', 'in\n'), 'old-login'), says(ctx, 'Pushed.')), 'The old login. '.repeat(20));
+  await looked();
+  const later = await h.cmd<Task>({ type: 'create_task', projectId, name: 'Pay later' });
+  shift += 20_000;
+  const pins = commit('map-pins', 'pins\n');
+  if (several) commit('footer', 'footer\n');
+  let by = '';
+  await turn((ctx) => {
+    push(ctx, pins, 'map-pins');
+    if (several) push(ctx, folder('footer'), 'footer');
+    by = helper(ctx, 'Read it once more', null);
+    // It worked here, or its order names this branch and no other.
+    helper(ctx, 'Push what is there', 'OF-PUSH', 'git push origin map-pins');
+    helper(ctx, 'old-login is merged. Build the pins', 'OF-FOLDER', `cd ${pins} && python3 pins.py`);
+    helper(ctx, 'Read PR 200, then the pins', 'OF-CHECKOUT', 'git checkout map-pins');
+    helper(ctx, 'Build it on map-pins', 'OF-NAME');
+    const writes = helper(ctx, 'Do it as on old-login, with your tools for files', null, 'npm test');
+    ctx.emit(item({ type: 'tool_call', callId: `call-${calls++}`, name: 'Write', input: { file_path: path.join(pins, 'pins.ts'), content: 'pins' }, subagentOf: writes }));
+    ctx.emit(item({ type: 'subagent', callId: writes, status: 'done', description: 'Helper', text: 'OF-FILE' }));
+    // It worked on something else, and not here.
+    helper(ctx, 'Tidy up', 'OF-LOGIN', `cd ${folder('old-login')} && python3 tidy.py`);
+    helper(ctx, 'Tidy up', 'OF-TASK', `git checkout ${later.branch}`);
+    helper(ctx, 'Tidy up', 'OF-BANK', `cd ${bank} && python3 tidy.py`);
+    if (several) helper(ctx, 'Tidy up', 'OF-FOOTER', `cd ${folder('footer')} && python3 tidy.py`);
+    // Its order names something else, and nothing shows where it worked.
+    helper(ctx, 'Do it as on old-login', 'OF-AS-LOGIN', 'npm test');
+    helper(ctx, 'Do it as in PR 200', 'OF-AS-PULL', 'npm test');
+    helper(ctx, 'Do it as in “Pay later”', 'OF-AS-TASK', 'npm test');
+    helper(ctx, `Do it as in ${bank}/a.ts`, 'OF-AS-BANK', 'npm test');
+    // It names nothing.
+    helper(ctx, 'Do it well', 'OF-NOTHING', 'npm test');
+    says(ctx, 'It is pushed.');
+  }, 'Build the pins of the map. '.repeat(12));
+  await quiet();
+  shift += 61_000;
+  await turn((ctx) => {
+    helper(ctx, 'Write it in a friendly tone', 'OF-LETTER', 'python3 letter.py');
+    helper(ctx, 'Is everything there?', 'OF-LATE-HERE', `cd ${pins} && ls`);
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: 'OF-READER' }));
+    says(ctx, 'Written.');
+  }, 'Write a letter to the bank');
+  await looked(several ? 3 : 2);
+  const text = doneOf('map-pins');
+  const none = several ? 'doubt' : 'here';
+  expect(placed(text)).toEqual({
+    ...{ 'OF-PUSH': 'here', 'OF-FOLDER': 'here', 'OF-CHECKOUT': 'here', 'OF-NAME': 'here', 'OF-FILE': 'here', 'OF-LATE-HERE': 'here' },
+    ...{ 'OF-AS-LOGIN': 'doubt', 'OF-AS-PULL': 'doubt', 'OF-AS-TASK': 'doubt', 'OF-AS-BANK': 'doubt' },
+    ...{ 'OF-NOTHING': none, 'OF-READER': none },
+  });
+  expect(part(text, 'REPORTS')).toMatch(/\(The app says: 4 reports are not shown, as their agents worked for something else: another branch, task or project, or a later order\.\)$/);
+  if (several) expect(text).toContain('Not shown: 2 commands and 1 report of the same chats, about the other branches.'); // one is the lead's push
 });
 
 it('takes the name that a branch has only here, and its folder, for the branch that was pushed from it, alone and as one of several', async () => {
   await setup();
   const dir = commit('pins-wip', 'pins\n');
   const work = (ctx: TurnContext) => {
-    helper(ctx, 'Build the pins on pins-wip', 'OF-NAME: built.');
-    helper(ctx, `Read the change in ${dir}`, 'OF-PLACE: read.');
+    helper(ctx, 'Build the pins on pins-wip', 'OF-NAME: built.', `cd ${dir} && python3 pins.py`);
+    helper(ctx, `Read the change in ${dir}`, 'OF-PLACE: read.', `cd ${dir} && git diff`);
     pushAs(ctx, dir, 'pins-wip:map-pins', `cd ${dir} && git push origin pins-wip:map-pins`);
     says(ctx, 'Pushed.');
   };
@@ -1251,10 +1347,11 @@ it('takes the name that a branch has only here, and its folder, for the branch t
   expect(doneOf('footer')).toContain('The others: `map-pins`.');
 });
 
-it('is not put off again and again by agents whose order does not name the branch', async () => {
+it('is not put off again and again by agents whose order does not name the branch, nor without an end by one whose order does', async () => {
   await setup();
   await turn(async (ctx) => {
-    agent(ctx, 'cards');
+    agent(ctx, 'card-list');
+    helper(ctx, 'Watch the branch card-list', null); // without an end
     for (const n of [1, 2]) {
       await quiet();
       expect(changes).toEqual([]);
