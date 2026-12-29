@@ -1,0 +1,155 @@
+// What the list at the left says: which pieces of work there are, in which order, and that no chat is lost in it.
+import { describe, expect, it } from 'vitest';
+import type { AppState, Chat, ChatAgent, Task } from '../../../shared/protocol';
+import { makeDemo } from '../../demo/data';
+import { withMapDay } from '../../demo/map-day';
+import { Model, tellTimesAs, troubleOf } from '../../model';
+import { initialState, reduce } from '../../state/reducer';
+import { finds, hold, listOf, type WorkList } from './pieces';
+
+tellTimesAs('en-GB');
+const NOW = new Date(2026, 11, 17, 12).getTime();
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const DAY = 24 * 60;
+const day = withMapDay(makeDemo(NOW), NOW, 300).events.reduce(reduce, initialState);
+const app = day.app!;
+const [shop, bot] = app.projects as [AppState['projects'][number], AppState['projects'][number]];
+const CLAUDE = app.accounts.find((a) => a.provider === 'claude')!.id;
+const GEMINI = app.accounts.find((a) => a.provider === 'gemini')!.id;
+
+const task = (id: string, x: Partial<Task> = {}): Task => ({ ...app.tasks[0]!, id, name: `Task ${id}`, projectId: shop.id, status: 'open', merged: null, unheard: undefined, pair: undefined, log: [], createdAt: ago(300), coderChatId: null, ...x });
+// At rest since `min` minutes, and he has looked at it.
+const chat = (id: string, min = 30, x: Partial<Chat> = {}): Chat => ({
+  ...app.chats[0]!, id, name: `Chat ${id}`, accountId: CLAUDE, projectId: shop.id, taskId: null, parentId: null, startedBy: undefined, isCoder: false, state: 'idle', waitingFor: null, step: null, quietSince: null, needs: undefined,
+  openRequests: undefined, screenWaits: undefined, asksTrust: undefined, failedCommand: undefined, agents: [], limitResetsAt: null, unread: false, found: undefined, openElsewhere: false, closedAt: undefined, createdAt: ago(min + 60),
+  lastTurnAt: ago(min), lookedAt: ago(0), words: { seq: 1, answeredAt: ago(min) }, ...x,
+});
+const works = { state: 'working', step: { text: 'Reading', since: ago(1) } } as const;
+const agent = (id: string, state: ChatAgent['state']): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state, step: null, startedAt: ago(9), endedAt: state === 'working' ? null : ago(1) });
+const run = (id: string, by: string | null, x: Partial<Chat> = {}) => chat(id, 5, { found: 'command', parentId: by, accountId: GEMINI, ...x });
+const modelOf = (chats: Chat[], tasks: Task[] = [], projects = [shop], offline = false) => new Model({ ...app, projects, chats, tasks, removedChats: [], messages: [], limits: [] }, {}, new Set(), NOW, undefined, offline, chats.filter((c) => c.lookedAt && !c.unread).flatMap((c) => troubleOf(c) ?? []));
+const names = (l: WorkList) => l.groups.flatMap((g) => g.pieces.map((p) => p.name));
+const kids = (l: WorkList, key: string) => l.groups.flatMap((g) => g.pieces).find((p) => p.key === key)!.kids.map((k) => [k.name, k.end]);
+
+describe('the order', () => {
+  const chats = [
+    chat('old', 3 * DAY),
+    chat('seen', 200),
+    chat('seen later', 100),
+    chat('yesterday', DAY + 60),
+    chat('new', 90, { lookedAt: undefined }),
+    chat('used up', 40, { state: 'account_limit', limitResetsAt: ago(-60) }),
+    chat('silent', 40, { ...works, quietSince: ago(14) }),
+    chat('works', 10, works),
+    chat('failed', 33, { state: 'crashed', unread: true }),
+    chat('failed, seen', 300, { state: 'crashed' }),
+    chat('asks first', 5, { state: 'asked_you', step: { text: 'x', since: ago(11) } }),
+    chat('asks last', 5, { state: 'asked_you', step: { text: 'x', since: ago(4) } }),
+  ];
+
+  it('is that of Home: who asks, failed, at work, silent and used up, new results, seen ones of today and yesterday; what is older is counted', () => {
+    const { groups: [g] } = listOf(modelOf(chats));
+    expect(g!.pieces.map((p) => [p.name.slice(5), p.is, p.end, p.strong])).toEqual([
+      ['asks last', 'asks', '4 min', true],
+      ['asks first', 'asks', '11 min', true],
+      ['failed', 'failed', '11:27', true],
+      ['works', 'works', '', true],
+      ['silent', 'open', '14 min', false],
+      ['used up', 'open', 'until 13:00', false],
+      ['new', 'done', '10:30', true],
+      ['seen later', 'done', '10:20', false],
+      ['seen', 'done', '08:40', false],
+      ['failed, seen', 'failed', '07:00', false],
+      ['yesterday', 'done', 'Yesterday', false],
+    ]);
+    expect(g!.older.map((p) => p.name)).toEqual(['Chat old']);
+  });
+
+  it('waits while he points at the list: nothing goes, comes or changes its place, but each row says what is so now', () => {
+    const was = listOf(modelOf(chats));
+    const now = listOf(modelOf([chat('just opened', 0, works), ...chats.filter((c) => c.id !== 'new').map((c) => (c.id === 'seen' ? { ...c, state: 'asked_you' as const, step: { text: 'x', since: ago(2) } } : c))]));
+    expect(names(now).slice(0, 2)).toEqual(['Chat seen', 'Chat asks last']);
+    const held = hold(now, was);
+    expect(names(held)).toEqual(names(was));
+    expect(held.groups[0]!.pieces.filter((p) => p.gone).map((p) => p.name)).toEqual(['Chat new']);
+    expect(held.groups[0]!.pieces.find((p) => p.key === 'seen')).toMatchObject({ is: 'asks', end: '2 min' });
+    expect(held.needs.map((r) => r.id)).toEqual(was.needs.map((r) => r.id));
+  });
+
+  it('has a quiet project shut, with the time of its last piece, and a busy one open', () => {
+    const { groups } = listOf(modelOf([chat('a', 5), chat('b', 3 * DAY, { projectId: bot.id })], [], [shop, bot]));
+    expect(groups.map((g) => [g.name, g.busy, g.end])).toEqual([[shop.name, true, '11:55'], [bot.name, false, 'Monday']]);
+  });
+});
+
+describe('a piece', () => {
+  it('is a task or a chat with all that it leads; a chat that another one only started has a piece of its own', () => {
+    const l = listOf(modelOf([
+      chat('lead', 9, { taskId: 't', name: 'Lead' }),
+      chat('ui', 8, { taskId: 't', name: 'Task t · UI engineer', parentId: 'lead', accountId: GEMINI, ...works }),
+      chat('alone', 7),
+      chat('helper', 6, { parentId: 'alone' }),
+      chat('beside', 5, { startedBy: { chatId: 'alone', name: 'Chat alone' }, found: 'claude_app' }),
+    ], [task('t'), task('done', { status: 'done', merged: { head: 'x', at: ago(20) } }), task('offer', { status: 'suggested', createdAt: ago(3) })]));
+    expect(names(l)).toEqual(['Task offer', 'Task t', 'Chat beside', 'Chat alone', 'Task done']);
+    expect(l.groups[0]!.pieces.map((p) => p.end)).toEqual(['Suggested', '', '11:55', '11:54', 'Merged']);
+    expect(kids(l, 't:t')).toEqual([['Lead', '11:51'], ['UI engineer', 'At work']]);
+    expect(kids(l, 'alone')).toEqual([['Lead', '11:53'], ['Chat helper', '11:54']]);
+    expect(kids(l, 'beside')).toEqual([]);
+    expect(l.groups[0]!.pieces.find((p) => p.key === 'beside')!.title).toContain('In the Claude app');
+  });
+
+  it('has its agents only while they work, and its short questions to one model in one row from two on', () => {
+    const l = listOf(modelOf([
+      chat('lead', 9, { ...works, agents: [agent('a', 'working'), agent('b', 'working'), agent('c', 'done')] }),
+      run('r1', 'lead'), run('r2', 'lead'), run('r3', 'lead', works), run('r4', 'lead', { accountId: CLAUDE }),
+      chat('rests', 9, { agents: [agent('d', 'done')] }),
+      run('r5', 'rests'), run('r6', 'rests'),
+    ]));
+    expect(kids(l, 'lead')).toEqual([['Lead', 'At work'], ['Chat r4', '11:55'], ['2 agents at work', ''], ['3 questions to Gemini: 1 at work, 2 answered', '']]);
+    expect(kids(l, 'rests')).toEqual([['2 questions to Gemini, all answered', '']]);
+    expect(l.groups[0]!.pieces.map((p) => p.key)).toEqual(['lead', 'rests']); // no question has a row of its own
+  });
+
+  it('says in its sign that something in it is open', () => {
+    const finding = { id: 'f', kind: 'left_out', text: 'x', by: 'lead', at: ago(9), loud: true };
+    const unheard = { answer: { findings: [finding] } } as unknown as Task['unheard'];
+    const l = listOf(modelOf([chat('a', 9, { taskId: 't' }), chat('q', 8, { words: { seq: 1, answeredAt: ago(8), orderBy: 'user', ends: { id: 'e', text: 'Shall I?', at: ago(8), over: true } } }), chat('cmd', 7, { failedCommand: 'npm test' })], [task('t', { unheard })]));
+    expect(l.groups[0]!.pieces.map((p) => [p.name, p.is])).toEqual([['Chat q', 'ended'], ['Chat cmd', 'failed'], ['Task t', 'open']]);
+  });
+});
+
+describe('nothing gets lost', () => {
+  it('each chat that the list held before stands in one piece, and only in one, on the largest day of the demo', () => {
+    const lead = app.chats.find((c) => !c.taskId)!;
+    const more = [run('x1', lead.id), run('x2', lead.id), run('n1', null), run('n2', null), chat('closed task', 9, { taskId: 'over' }), chat('loop a', 9, { parentId: 'loop b' }), chat('loop b', 9, { parentId: 'loop a' })];
+    const model = new Model({ ...app, chats: [...app.chats, ...more], tasks: [...app.tasks, task('over', { status: 'done' })] }, day.transcripts, new Set(), NOW);
+    const all = listOf(model);
+    const stand = all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => p.chats);
+    expect(stand.length).toBeGreaterThan(300);
+    expect([...stand].sort()).toEqual(model.chats.filter((c) => model.live(c)).map((c) => c.id).sort());
+    // And each is on a row, or in a row that leads to it.
+    const reached = new Set(all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => [...(p.opens.kind === 'chat' ? [p.opens.id] : []), ...p.kids.flatMap((k) => (k.kind === 'agents' ? [] : k.ids)), ...(p.taskId && p.chats.length === 1 ? p.chats : [])]));
+    expect(stand.filter((id) => !reached.has(id))).toEqual([]);
+    // Each task that is open, suggested or done too.
+    const tasks = all.groups.flatMap((g) => [...g.pieces, ...g.older]).flatMap((p) => p.tasks);
+    expect(tasks.sort()).toEqual(model.tasks.map((t) => t.id).sort());
+  });
+
+  it('with one account, only its chats are left, and what holds one', () => {
+    const model = modelOf([chat('a', 9, { taskId: 't' }), chat('b', 8, { taskId: 't', accountId: GEMINI }), chat('c', 7)], [task('t'), task('offer', { status: 'suggested' })]);
+    const l = listOf(model, (c) => c.accountId === GEMINI);
+    expect(l.groups.map((g) => g.pieces.map((p) => [p.name, p.chats]))).toEqual([[['Task t', ['b']]]]);
+    expect(listOf(model, () => false).groups).toEqual([]);
+  });
+
+  it('a chat is found by its own name: its piece stands open, and a short question has a row then', () => {
+    const model = modelOf([chat('lead', 9, { taskId: 't', name: 'Lead' }), chat('ui', 8, { taskId: 't', name: 'UI engineer', parentId: 'lead' }), run('r1', 'lead', { name: 'Think it over' }), run('r2', 'lead'), chat('old', 3 * DAY)], [task('t')]);
+    const by = (words: string) => finds(model, listOf(model), words).map((h) => [h.piece.name, h.open, h.first.kind === 'chat' ? h.first.id : h.piece.key, h.kids.filter((k) => k.hit).map((k) => k.name)]);
+    expect(by('ui eng')).toEqual([['Task t', true, 'ui', ['UI engineer']]]);
+    expect(by('think')).toEqual([['Task t', true, 'r1', ['Think it over']]]);
+    expect(by('task t')).toEqual([['Task t', false, 't:t', []]]);
+    expect(by('chat old')).toEqual([['Chat old', false, 'old', []]]);
+    expect(by('nobody')).toEqual([]);
+  });
+});
