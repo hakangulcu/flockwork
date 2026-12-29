@@ -52,7 +52,7 @@ function useHeld(box: RefObject<HTMLElement | null>): () => boolean {
 const Fold = ({ open, onTurn, children }: { open: boolean; onTurn(open: boolean): void; children: ReactNode }) => (
   <button type="button" className="cw-fold" aria-expanded={open} onClick={() => onTurn(!open)}>
     <Icon name="chevron" />
-    <span>{children}</span>
+    {children}
   </button>
 );
 // How all of them stand, in one line that opens them. In a lane it is the last one, and they open below that.
@@ -60,8 +60,10 @@ export const JobsFold = ({ jobs, open, onTurn }: { jobs: readonly JobNow[]; open
   <Fold open={open} onTurn={onTurn}>
     {jobsWords(jobs).map((x, i) => (
       <Fragment key={i}>
-        {i > 0 && ' · '}
-        {x.says}
+        <span>
+          {i > 0 && ' · '}
+          {x.says}
+        </span>
         {x.bad && <em>{x.bad}</em>}
       </Fragment>
     ))}
@@ -103,7 +105,7 @@ function Rows({ of, jobs, shut, keeps, now, lit, over, onOpen }: JobRowsProps & 
         {(!shut || open) && (
           <>
             {rows.map((r) => row(r.job, r.tall))}
-            {behind.length > 0 && <li data-item={`jobs:${of}:done`}><Fold open={all} onTurn={(on) => ((tallest.current = 0), setAll(on))}>{moreFinished(behind)}</Fold></li>}
+            {behind.length > 0 && <li data-item={`jobs:${of}:done`}><Fold open={all} onTurn={(on) => ((tallest.current = 0), setAll(on))}><span>{moreFinished(behind)}</span></Fold></li>}
             {all && behind.map((j) => row(j, false))}
           </>
         )}

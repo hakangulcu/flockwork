@@ -230,14 +230,14 @@ describe('an agent is at work only while its CLI says so', () => {
     a.started(hook('x'));
     expect(states(t)).toEqual(['- > x (c1): working']);
     if (when === 'a moment later') await vi.advanceTimersByTimeAsync(3_000);
-    file('x', 'c1', { worktreePath: worktree.path, worktreeBranch: worktree.branch, spawnDepth: 1 });
+    file('x', 'c1', { worktreePath: worktree.path, worktreeBranch: worktree.branch, spawnDepth: 1, model: 'claude-opus-5-5' });
     if (when === 'a moment later') await vi.advanceTimersByTimeAsync(100);
     else if (when === 'with its end') a.stopped(hook('x'));
     a.report('x', (by) => call('b1', 'Edit', { file_path: `${worktree.path}/a.ts` }, by));
     t.follow({ type: 'tool_result', callId: 'b1', ok: true, text: '' });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(t.shown).toMatchObject([{ id: 'x', worktree: { ...worktree, changedAt: expect.any(String) } }]);
-    expect(items.filter((i) => 'worktree' in i)).toEqual([{ type: 'subagent', callId: 'c1', status: 'progress', description: '', agentId: 'x', worktree }]);
+    expect(t.shown).toMatchObject([{ id: 'x', model: 'claude-opus-5-5', worktree: { ...worktree, changedAt: expect.any(String) } }]);
+    expect(items.filter((i) => 'worktree' in i)).toEqual([{ type: 'subagent', callId: 'c1', status: 'progress', description: '', agentId: 'x', model: 'claude-opus-5-5', worktree }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 

@@ -99,7 +99,7 @@ export function jobsOn(leadId: Id, specs: readonly JobSpec[], ago: (min: number)
     });
     return {
       ...{ branch: spec.branch ?? `worktree-agent-${i}`, name: title, leadId, agents: ids.map((id) => ({ chatId: leadId, id })), doer: ids[0]!, state, since: ago(at) },
-      ...(spec.asks ? { asks: spec.asks } : {}),
+      ...(spec.asks ? { asks: spec.asks, asksIn: leadId } : {}),
       went: { started: ago(started), ...(changed ? { changed: ago(changed) } : {}), ...(pushed ? { pushed: ago(pushed) } : {}), ...(opened ? { opened: ago(opened) } : {}), ...(merged ? { merged: ago(merged) } : {}) },
       ...(spec.branch ? {} : { unnamed: true as const }),
       ...(pushed ? { pushed: true as const } : {}),

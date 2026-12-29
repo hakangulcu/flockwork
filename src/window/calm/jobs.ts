@@ -1,6 +1,5 @@
 // The jobs of agents (shared/jobs.ts) for Home, All projects and the list: which stand below which chat, in what turn, and how they stand
 // still while he looks. No look; jobRows.tsx draws them. Pure.
-import { asksHim } from '../../shared/map-data';
 import { agentsBeside, jobsOf, jobsParts, type JobNow } from '../../shared/jobs';
 import type { AppState, Chat, ChatAgent, Id } from '../../shared/protocol';
 import type { Model } from '../model';
@@ -75,6 +74,5 @@ export function shownOf(jobs: readonly JobNow[], was: JobsShown | null, held: bo
 // What he asked it stands with the chat, whole and with Allow: a press on a job that asks leads there.
 export function opensJob(model: Model, j: JobNow): Thing {
   if (j.is !== 'asks') return { kind: 'job', key: j.key };
-  const asks = [j.leadId, ...j.job.agents.map((a) => a.chatId)].map((id) => model.chat(id)).find((c) => c && asksHim(c));
-  return { kind: 'chat', id: asks?.id ?? j.leadId };
+  return { kind: 'chat', id: model.chat(j.job.asksIn)?.id ?? j.leadId };
 }

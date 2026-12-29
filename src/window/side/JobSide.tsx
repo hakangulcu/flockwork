@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { jobAt, jobsOf, type JobNow } from '../../shared/jobs';
 import type { Chat, ChatAgent, IsoTime } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
+import { JOB_SIGN, opensJob } from '../calm/jobs';
 import { Row, Sign, lasted } from '../calm/parts';
 import { WorkSign, type WorkIs } from '../calm/work';
 import { Icon } from '../components/icons';
@@ -14,7 +15,6 @@ import { Body, Foot, Frame, Go, vendorOf, type SideProps } from './parts';
 import type { Thing } from './thing';
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-export const JOB_SIGN: Record<JobNow['is'], WorkIs> = { asks: 'asks', works: 'works', failed: 'failed', silent: 'stopped', finished: 'done', merged: 'done' };
 const signOf = (a: ChatAgent): WorkIs => (a.state === 'working' ? 'works' : a.state === 'failed' ? 'failed' : a.state === 'done' && a.result ? 'done' : 'stopped');
 const standsSince = (j: JobNow, now: number): string => (j.is === 'asks' ? `${j.word}, ${lasted(now - Date.parse(j.at!))}` : j.is === 'works' ? `${j.word} since ${clock(j.at!, now)}` : j.word);
 
@@ -58,7 +58,7 @@ export function JobSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { ki
           <section className="s-now" aria-label="Now">
             <p>Asks you{j.does ? `: ${j.does}` : ' for your yes'}</p>
             <div className="s-to-allow">
-              <Go onClick={go}>Open to allow</Go>
+              <Go onClick={() => s.onGo(opensJob(model, j))}>Open to allow</Go>
             </div>
           </section>
         ) : (
