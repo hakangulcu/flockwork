@@ -10,6 +10,7 @@ import { ChatSide } from './ChatSide';
 import { JobSide, JobsSide } from './JobSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
 import { HeardSide } from './HeardSide';
+import { SortSide } from './SortSide';
 import { TalkSide } from './TalkSide';
 import { ToldSide } from './ToldSide';
 import type { SideProps } from './parts';
@@ -58,6 +59,8 @@ function Shown({ s, thing, off }: { s: SideProps; thing: Thing; off: boolean }) 
       return <HeardSide s={s} thing={thing} />;
     case 'you':
       return <YouSide s={s} thing={thing} />;
+    case 'sort':
+      return <SortSide s={s} thing={thing} />;
     case 'older':
       return <OlderSide s={s} thing={thing} />;
     default:

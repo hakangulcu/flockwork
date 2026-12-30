@@ -2,3 +2,5 @@
 .hands-name{position:absolute;left:0;top:0;z-index:5;width:260px;height:28px;padding:0 8px;border:1px solid var(--c-ink3);border-radius:8px;background:var(--c-card);color:var(--c-ink);font:600 14px/1 var(--c-font)}
 .wings-tools .hands-tidy{margin-right:6px;white-space:nowrap}
 .hands-name[data-task]{width:250px;height:34px;padding:0 10px;font-size:16px;text-align:right}
+/* it ends where he does, or the name of Other chats: right of that go the lines to the chats */
+.hands-sort{position:absolute;right:0;height:30px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:var(--c-ground);color:var(--c-ink);font:var(--c-words);font-weight:500;white-space:nowrap}.hands-sort:hover{background:var(--c-hover)}

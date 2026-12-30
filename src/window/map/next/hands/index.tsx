@@ -10,6 +10,7 @@ import { foundIn, signOf } from '../../../home-new/brought';
 import { Menu } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { mergeAsks, readyTasks, verdictsOf, type Merges } from '../../../home';
+import { sortNow } from '../../../side/sorting';
 import { looksIn, type Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
@@ -46,6 +47,7 @@ export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | '
 };
 export interface MapHandle extends WingsHandle {
   undo(): void; // the last thing he moved or grouped here
+  sort(): void; // makes the tasks of the answer to Sort into tasks…
 }
 type At = MenuOf & { x: number; y: number; from: HTMLElement | null };
 
@@ -96,13 +98,16 @@ export const signsOf = (model: Model, merges: Merges): Map<Id, 'open' | 'failed'
 export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
   const { model } = acts;
   const wings = useRef<WingsHandle>(null);
-  const hands = useHands(model, map.project, run, wings, onUndoable);
-  const undo = useRef(hands.undo);
-  undo.current = hands.undo;
+  const hands = useHands(model, map.project, run, wings, onUndoable, (loose) => {
+    void sortNow(conn, map.project, loose);
+    onOpen({ kind: 'sort', projectId: map.project });
+  });
+  const his = useRef(hands);
+  his.current = hands;
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => undo.current() };
+    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => his.current.undo(), sort: () => his.current.sort() };
   }, []);
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<At | null>(null);

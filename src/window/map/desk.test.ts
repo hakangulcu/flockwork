@@ -123,11 +123,11 @@ it('takes a new group back before the move that came before it, and leaves one t
   expect([project.groups!.map((g) => g.id), project.places]).toEqual([['g', 'new'], {}]);
 });
 
-it('undo of a new group with chats and tasks gives each its place back and leaves no empty group', async () => {
+it('undo of new groups with chats and tasks gives each its place back and leaves no empty group', async () => {
   project.places = { b: at(5) };
-  void desk.put(shows(), { places: { b: at(9), 'chat:x': at(9, 20) }, tasks: { b: 'n', 'chat:x': 'n' }, names: { n: 'Before the release' } }, kept('first'), undefined, 'n');
+  void desk.put(shows(), { places: { b: at(9), 'chat:x': at(9, 20) }, tasks: { b: 'n', 'chat:x': 'n' }, names: { n: 'Before the release', m: 'Empty' } }, kept('first'), undefined, ['n', 'm']);
   await answer();
-  expect(shows().project).toMatchObject({ groups: [{ id: 'g' }, { id: 'n', name: 'Before the release' }], inGroup: { 'chat:x': 'n' } });
+  expect(shows().project).toMatchObject({ groups: [{ id: 'g' }, { id: 'n', name: 'Before the release' }, { id: 'm' }], inGroup: { 'chat:x': 'n' } });
   void desk.undo(shows(), { kept: kept('now') });
   await answer();
   expect(shows().project).toMatchObject({ places: { b: at(5) }, inGroup: {}, groups: [{ id: 'g', name: 'Paying' }] });

@@ -284,7 +284,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (isle) m.naming!.el.style.transform = `translate(${(isle.him.x + one(m, 'him-r')) * m.k + m.tx - m.naming!.el.offsetWidth}px,${isle.him.y * m.k + m.ty - 17}px)`;
     const other = m.isles ? m.isles.all.find((t) => t.other)! : m;
     if (sorter.current) {
-      sorter.current.style.transform = `translate(${other.him.x * m.k + m.tx}px,${(other.him.y + 60) * m.k + m.ty}px)`;
+      sorter.current.style.transform = `translate(${(other.him.x + one(m, 'him-r')) * m.k + m.tx}px,${other.him.y * m.k + m.ty + Math.max(62 * m.k, 56)}px)`; // below the words under it, also from afar
       const its = m.isles?.all.at(-1);
       sorter.current.style.visibility = its && (!isShown(its) || (onIsle(m) ?? its) !== its) ? 'hidden' : '';
     }

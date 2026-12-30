@@ -17,7 +17,7 @@ export const keyOf = (model: Model, id: Id): string => {
   return task && leadOf(model, task)?.id === id ? task : CHAT + id;
 };
 // A chat within a task that somebody else leads is in the group of that one, wherever it stands.
-const joins = (model: Model, id: Id): boolean => !taskOf(model, id) || !keyOf(model, id).startsWith(CHAT);
+export const joins = (model: Model, id: Id): boolean => !taskOf(model, id) || !keyOf(model, id).startsWith(CHAT);
 
 // Two tasks that build two answers to one question stand below each other, with the question above them. The app makes this group and
 // keeps it nowhere: as soon as he puts one of the two somewhere himself, his order counts.
