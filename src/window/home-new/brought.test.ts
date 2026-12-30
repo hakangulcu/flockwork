@@ -783,7 +783,7 @@ describe('what nobody told him about a pushed branch', () => {
       const at = places(x);
       const shown = [...Object.values(at.lanes), ...at.work, ...at.limit, ...at.silent, ...at.results, ...at.merge, ...at.ended, ...at.earlier].flatMap((r) => r.looks.map((l) => l.id)).sort();
       expect([name, shown]).toEqual([name, open]);
-      expect(open).toHaveLength(3);
+      expect(open).toHaveLength(4);
     }
     const none = piecesOf(withLooks([]), new Map(), new Set());
     expect(piecesOf(modelOf(s), new Map(), new Set()).map((p) => [p.key, p.is])).toEqual(none.map((p) => [p.key, p.is]));
@@ -791,7 +791,7 @@ describe('what nobody told him about a pushed branch', () => {
     expect(places(states.closed!).results.find((r) => !r.p)).toMatchObject({ name: 'Shorter greetings', isNew: true });
     // Also when no chat is left in the app.
     const nobody = { ...states.closed!, app: { ...states.closed!.app!, chats: [], tasks: [] } };
-    expect(drawn(nobody, ago(60)).match(/You may not have heard:/g)).toHaveLength(3);
+    expect(drawn(nobody, ago(60)).match(/You may not have heard:/g)).toHaveLength(4);
   });
 
   it('has at most two lines in a row, the newest first, and one that opens the page with all of them', () => {

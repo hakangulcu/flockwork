@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
 import { DONE_QUESTIONS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
 import type { BranchLook, Task, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
+import { untoldIn } from '../../src/shared/unheard.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -13,6 +14,8 @@ let shift: number;
 let projectId: string;
 let reports: LoneQuestion[]; // the questions about what agents reported
 let changes: LoneQuestion[]; // and about what was done
+let points: LoneQuestion[]; // about the points with which agents closed their reports
+let hears: (text: string) => LoneAnswer | Promise<LoneAnswer>;
 let gives: () => LoneAnswer | Promise<LoneAnswer>;
 let finds: () => LoneAnswer | Promise<LoneAnswer>;
 let judges: (text: string) => object; // what the second look at a finding says otherwise
@@ -25,6 +28,7 @@ const DONE = { kind: 'left out', what: 'The note of each member is dropped.', li
 const begin = async (dataDir?: string) => {
   h = await startHarness({ dataDir, log: (line) => logged.push(line), unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
   h.claude.askAlone = async (_account, q) => {
+    if (q.text.includes('\n===== THE POINTS =====')) return points.push(q), hears(q.text);
     if (q.system !== DONE_SYSTEM) return reports.push(q), gives();
     if (q.text.includes('\n===== THE FINDINGS =====')) return { text: JSON.stringify({ checks: [{ told: null, asked: null, why: 'He would stop.', act: 'yes', ...judges(q.text) }] }), usage };
     return changes.push(q), finds();
@@ -32,7 +36,8 @@ const begin = async (dataDir?: string) => {
 };
 beforeEach(async () => {
   shift = 0;
-  [reports, changes, logged.length] = [[], [], 0];
+  [reports, changes, points, logged.length] = [[], [], [], 0];
+  hears = () => ({ text: '{"points": [], "else": []}', usage });
   gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'open', agent_words: OPEN, chat_words: null, why: '' }, { kind: 'never real', agent_words: WARNS, chat_words: 'Refunds work.', why: '' }] }), usage });
   finds = () => ({ text: JSON.stringify({ silent: [DONE] }), usage });
   judges = () => ({});
@@ -88,7 +93,8 @@ const turn = async (work: (ctx: TurnContext) => void | Promise<void>, text = 'Bu
 const setup = async (chats: Record<string, string> = { Lead: 'Claude Work' }) => {
   ({ projectId } = await h.setup(chats));
 };
-const looked = (n = 1) => h.waitFor(() => looks().filter((l) => l.state === 'looked').length === n, `${n} looks`);
+const looked = (n = 1) => h.waitFor(() => looks().filter((l) => l.state === 'looked' && !l.order).length === n, `${n} looks`);
+const ended = (n = 1) => h.waitFor(() => looks().filter((l) => l.state === 'looked' && l.order).length === n, `${n} looks at work without a push`);
 // Three rounds through all branches from now on: it would have asked.
 const quiet = async () => {
   const [its, all] = [h.engine['branches'], h.engine['branches']['run'].bind(h.engine['branches'])];
@@ -181,13 +187,12 @@ it('keeps what he was told in both questions beside long texts to paste, and sho
 
 it('cannot loop: not after a restart, a failure, the same push again, a rebase or a second branch at the same commit', async () => {
   await setup();
-  finds = () => ({ why: 'failed' });
-  gives = () => ({ why: 'failed' });
+  finds = gives = hears = () => ({ why: 'failed' });
   await turn((ctx) => (agent(ctx, 'one'), says(ctx, 'Done.')));
   await h.waitFor(() => looks()[0]?.state === 'not', 'the failure');
   expect(looks()[0]).toMatchObject({ reports: { why: 'failed' }, change: { why: 'failed' }, findings: [] });
-  const asked = () => [reports.length, changes.length, h.engine.snapshot().unheard!.today];
-  const once = [1, 1, 1];
+  const asked = () => [reports.length, changes.length, points.length, h.engine.snapshot().unheard!.today];
+  const once = [1, 1, 1, 1];
   for (let i = 0; i < 3; i++) {
     await h.close(true);
     await begin(h.dataDir);
@@ -217,7 +222,7 @@ it('cannot loop: not after a restart, a failure, the same push again, a rebase o
 
   const ends: (() => void)[] = [];
   // The app ended while the model read: that was its look.
-  finds = gives = () => new Promise((r) => ends.push(() => r({ why: 'failed' })));
+  finds = gives = hears = () => new Promise((r) => ends.push(() => r({ why: 'failed' })));
   await turn((ctx) => (agent(ctx, 'two', WARNS, 'export const two = 2;\n'), says(ctx, 'Done.')));
   await h.waitFor(() => looks()[0]?.state === 'asking', 'the question');
   const closing = h.close(true);
@@ -226,9 +231,9 @@ it('cannot loop: not after a restart, a failure, the same push again, a rebase o
   await begin(h.dataDir);
   await quiet();
   expect(looks()[0]).toMatchObject({ branch: 'two', state: 'not', reports: { why: 'failed' }, change: { why: 'failed' } });
-  expect(asked()).toEqual([2, 2, 2]);
+  expect(asked()).toEqual([2, 2, 2, 2]);
   // Paid for, and nobody knows how much.
-  expect(h.engine['store'].db.prepare("SELECT count(*) AS n FROM used WHERE chat_id LIKE 'app:%'").get()).toEqual({ n: 4 });
+  expect(h.engine['store'].db.prepare("SELECT count(*) AS n FROM used WHERE chat_id LIKE 'app:%'").get()).toEqual({ n: 6 });
   expect(h.turns).toEqual([]); // nothing of it reached a chat
 });
 
@@ -1586,4 +1591,346 @@ it('says how many orders were about the other branches when it shows none, and n
   await looked(2);
   expect(part(doneOf('part-two'), 'ORDERS')).toBe('(The app says: 1 order is not shown, as it is about other branches.)');
   expect(part(doneOf('part-one'), 'ORDERS')).toMatch(/^\[.*part-one$/s);
+});
+
+/* ---------- the points with which agents close their reports ---------- */
+
+const answers = (all: Record<number, object>, more: object[] = []) => () => ({ text: JSON.stringify({ points: Object.entries(all).map(([n, x]) => ({ n: Number(n), told: null, whose: 'his', why: 'He would see it.', stop: false, ...x })), else: more }), usage });
+const CLOSES = `Done. No page was tried on a phone.
+
+Left out or unfinished: the mail names only one card. Orders from before May were not read.
+Changed beyond the order: none.
+**Stand-in or guessed values:** 30 days for a refund; the key is token=abcdef1234567890.
+Open points decided alone: the larger amount is paid back first.`;
+const texts = (l: BranchLook) => l.points!.list.map((p) => p.text);
+
+it('asks of every point of the reports whether he was told, shows two that are worth a stop, and keeps all others with the look', async () => {
+  await setup();
+  gives = () => ({ text: '{"unheard": []}', usage });
+  finds = () => ({ text: '{"silent": []}', usage });
+  hears = answers({ 1: { stop: true }, 2: { stop: true }, 3: { told: 'after 30 days no refund is possible.' }, 4: { whose: 'work' } }, [{ agent_words: 'No page was tried on a phone.', why: '' }, { agent_words: 'It stands in no report.', why: '' }]);
+  const long = `We begin. ${'All goes on as planned. '.repeat(2_000)}End of the plan.`;
+  await turn((ctx) => (says(ctx, long), agent(ctx, 'refund-cards', CLOSES), says(ctx, 'The branch refund-cards is ready. After 30 days no refund is possible.')));
+  await looked();
+  const [q] = points;
+  expect(points).toHaveLength(1);
+  expect(q!.text).toContain('\n1. [left out] the mail names only one card.\n2. [left out] Orders from before May were not read.\n3. [guessed] 30 days for a refund\n4. [guessed] the key is [secret]\n5. [decided alone] the larger amount is paid back first.\n');
+  expect(q!.text).toMatch(/===== REST OF AGENT REPORT 1 of 1 \(Refunds, [\d:]+\) =====\nDone\. No page was tried on a phone\.\n\n=====/);
+  expect(q!.text).toContain(long); // his words are whole, also where the other questions cut them
+  expect([...points, ...reports, ...changes].some((x) => x.text.includes('abcdef1234567890'))).toBe(false);
+
+  const [l] = looks();
+  expect(l!.findings.map((f) => [f.kind, f.loud])).toEqual([['left out', true], ['left out', true]]);
+  expect(l!.points!.list).toMatchObject([
+    { kind: 'guessed', text: '30 days for a refund', quiet: { told: 'After 30 days no refund is possible.' } }, // the model wrote no capital letter
+    { kind: 'guessed', whose: 'work', by: { agent: 'Refunds' } },
+    { kind: 'elsewhere', text: 'No page was tried on a phone.', whose: 'his' },
+  ]);
+  expect(l!.points).toMatchObject({ missed: 1, unplaced: 1 }); // number 5 has no answer, and one thing stands in no report
+  expect(h.engine.snapshot().unheard!.today).toBe(1);
+});
+
+it('asks about a line of a report once and shows it at one branch, and on the next push asks again only for what he was not told', async () => {
+  await setup();
+  gives = () => ({ text: '{"unheard": []}', usage });
+  finds = () => ({ text: '{"silent": []}', usage });
+  hears = answers({ 1: {}, 2: { told: 'Orders from before May are not in it.' }, 3: {}, 4: {}, 5: {} });
+  const both = (ctx: TurnContext) => {
+    const by = `both-${calls++}`;
+    ctx.emit(item({ type: 'tool_call', callId: by, name: 'Agent', input: { description: 'Refunds', prompt: 'Build both parts' }, subagentOf: null }));
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'started', description: 'Refunds', agentId: `id-${by}` }));
+    for (const [branch, text] of [['part-one', 'export const one = 1;\n'], ['part-two', 'export const two = 2;\n']] as const) push(ctx, commit(branch, text), branch, by);
+    ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Refunds', text: CLOSES }));
+  };
+  await turn((ctx) => (both(ctx), says(ctx, 'Both parts are ready. Orders from before May are not in it.')));
+  await looked(2);
+  expect(points).toHaveLength(1);
+  const [second, first] = looks() as [BranchLook, BranchLook];
+  expect([first.points!.list.length, first.points!.elsewhere, second.points]).toMatchObject([5, undefined, { list: [], elsewhere: 5 }]);
+
+  // He knows one. The next push of that branch has the four others in it: he was told one of these.
+  const [one] = first.points!.list;
+  await window({ type: 'branch_look_known', look: first.id, finding: [one!.id], on: true });
+  hears = answers({ 1: {}, 2: {}, 3: { told: 'the larger amount is paid back first' } });
+  shift = 10_000; // without a file of the CLI a line can be some seconds late
+  await turn((ctx) => (push(ctx, commit(first.branch, 'export const more = 3;\n'), first.branch), says(ctx, 'One more thing: the larger amount is paid back first.')), 'Go on');
+  await looked(3);
+  expect(points).toHaveLength(2);
+  expect(points[1]!.text).toMatch(/===== THE POINTS =====\n1\. \[guessed\] 30 days.*\n2\. \[guessed\] the key.*\n3\. \[decided alone\]/);
+  const [now] = looks();
+  expect(now!.branch).toBe(first.branch);
+  expect([...texts(now!)].sort()).toEqual([...texts(first)].sort());
+  expect(now!.points!.list.filter((p) => p.did).map((p) => p.id)).toEqual([one!.id]);
+  expect(now!.points!.list.filter((p) => p.quiet?.told)).toHaveLength(2);
+
+  // An answer that fails loses nothing: the points stay, and it says how many were not compared.
+  hears = () => ({ why: 'failed' });
+  shift = 20_000;
+  await turn((ctx) => push(ctx, commit(first.branch, 'export const last = 4;\n'), first.branch), 'Go on');
+  await looked(4);
+  expect(looks()[0]!.points).toMatchObject({ why: 'failed', missed: 2 });
+  expect(texts(looks()[0]!)).toEqual(texts(now!));
+  await window({ type: 'branch_look_known', look: looks()[0]!.id, finding: now!.points!.list.map((p) => p.id), on: true });
+  expect(looks()[0]!.points!.list.every((p) => p.did)).toBe(true);
+  await window({ type: 'branch_look_known', look: looks()[0]!.id, finding: now!.points!.list.map((p) => p.id), on: false });
+  expect(looks()[0]!.points!.list.some((p) => p.did)).toBe(false);
+});
+
+it('keeps a point and a warning in the same words as one matter, which takes the stop', async () => {
+  await setup();
+  finds = () => ({ text: '{"silent": []}', usage });
+  gives = () => ({ text: JSON.stringify({ unheard: [{ kind: 'open', agent_words: 'the mail names only one card.', chat_words: null, why: '' }] }), usage });
+  hears = answers({ 1: { stop: true }, 2: {}, 3: {}, 4: {}, 5: {} });
+  await turn((ctx) => (agent(ctx, 'refund-cards', CLOSES), says(ctx, 'refund-cards is ready.')));
+  await looked();
+  const [l] = looks();
+  expect(l!.findings).toMatchObject([{ kind: 'open', loud: true, text: 'the mail names only one card.' }]);
+  expect(untoldIn(l!.points, l!.findings).his.map((p) => p.text)).not.toContain('the mail names only one card.');
+});
+
+it('takes no loud point away with a quiet one that has its words in it', async () => {
+  await setup();
+  gives = () => ({ text: '{"unheard": []}', usage });
+  finds = () => ({ text: '{"silent": []}', usage });
+  hears = answers({ 1: { stop: true }, 2: {} });
+  await turn((ctx) => (agent(ctx, 'refund-cards', 'Left out: the mail names only one card.\nDecided alone: I asked nobody whether the mail names only one card.'), says(ctx, 'refund-cards is ready.')));
+  await looked();
+  const [l] = looks();
+  expect(untoldIn(l!.points, l!.findings).his).toHaveLength(1); // it says more than the loud one
+  await window({ type: 'branch_look_known', look: l!.id, finding: l!.points!.list.map((p) => p.id), on: true });
+  expect(looks()[0]!.points!.list.map((p) => !!p.did)).toEqual([true]);
+  expect(looks()[0]!.findings).toMatchObject([{ text: 'the mail names only one card.', loud: true }]);
+  expect(looks()[0]!.findings[0]!.did).toBeUndefined();
+  // Nor in the look at the next push.
+  shift = 10_000;
+  hears = answers({ 1: { stop: true } });
+  await turn((ctx) => (push(ctx, commit('refund-cards', 'export const two = 2;\n'), 'refund-cards'), says(ctx, 'One more.')), 'Go on');
+  await looked(2);
+  expect(looks()[0]!.findings).toMatchObject([{ text: 'the mail names only one card.', loud: true }]);
+  expect(looks()[0]!.findings[0]!.did).toBeUndefined();
+});
+
+it('waits while the chat stands in the middle of its turn and asks the user something, but no longer than ten minutes', async () => {
+  await setup();
+  let goOn = () => {};
+  h.scripts.set('Lead', async (_p, ctx) => {
+    agent(ctx, 'refund-cards');
+    ctx.emit(item({ type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: 'npm test' } }));
+    await new Promise<void>((r) => (goOn = r));
+    says(ctx, 'The refund was never tried with a real card.');
+    return 'ok';
+  });
+  const sent = h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build the refunds' });
+  await h.waitFor(() => h.chat('Lead').state === 'needs_permission', 'the question');
+  await quiet();
+  expect(changes).toHaveLength(0);
+  shift = 11 * 60_000;
+  await looked();
+  goOn();
+  await sent;
+});
+
+/* ---------- work that ended without a push ---------- */
+
+// The lead lets an agent read something, which pushes nothing.
+const reads = (ctx: TurnContext, report: string, by = `reader-${calls++}`) => {
+  ctx.emit(item({ type: 'tool_call', callId: by, name: 'Agent', input: { description: 'Mail reader', prompt: 'Read the old mails' }, subagentOf: null }));
+  ctx.emit(item({ type: 'subagent', callId: by, status: 'started', description: 'Mail reader', agentId: `id-${by}` }));
+  bash(ctx, 'grep -c Subject mails.txt', '310', by);
+  ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Mail reader', text: report }));
+};
+const orderAt = (text: string) => h.engine['store'].db.prepare("SELECT at FROM transcript WHERE item LIKE '{\"type\":\"user_text\"%' AND item LIKE ? ORDER BY seq DESC LIMIT 1").get(`%${text}%`)!.at;
+
+it('looks at work of its agents that ended without a push, with the one question about their points, and cannot loop', async () => {
+  await setup();
+  hears = answers({ 1: { stop: true }, 2: {}, 3: { told: 'mails from before 2020 count as old' } });
+  const REPORT = 'I read 40 of the 310 mails. The key is token=abcdef1234567890.\n\nLeft out: mails with an attachment. The mails of May were not there.\nDecided alone: mails from before 2020 are old ones.';
+  await turn((ctx) => (reads(ctx, REPORT), says(ctx, 'About 280 mails can go. Mails from before 2020 count as old.')), 'Which of the old mails can go?');
+  await ended();
+  expect([points.length, reports.length, changes.length]).toEqual([1, 0, 0]);
+  expect(points[0]!.text).toMatch(/TASK: Which of the old mails can go\?\n\n===== THE POINTS =====\n1\. \[left out\] mails with an attachment\./);
+  expect(points[0]!.text).not.toContain('abcdef1234567890');
+  const [l] = looks();
+  expect(l).toMatchObject({ order: orderAt('Which of the old mails'), branch: '', chatId: h.chat('Lead').id, told: [{ text: 'About 280 mails can go. Mails from before 2020 count as old.' }], findings: [{ text: 'mails with an attachment.', loud: true, by: { agent: 'Mail reader' } }] });
+  expect(texts(l!)).toEqual(['The mails of May were not there.', 'mails from before 2020 are old ones.']);
+  expect(h.engine.snapshot().unheard!.today).toBe(1);
+
+  // What the user presses, a chat that asks, a turn without a new report and a restart begin no other one.
+  const once = () => expect([points.length, reports.length, changes.length, looks().length, h.engine.snapshot().unheard!.today]).toEqual([1, 0, 0, 1, 1]);
+  await window({ type: 'branch_look_known', look: l!.id, finding: l!.points!.list.map((p) => p.id), on: true });
+  await quiet();
+  const got = await h.engine.unheardOf(h.chat('Lead').id, [], false, () => false);
+  expect(got.text).toMatch(/Work for the user's order of [\d:]+, which ended without a push\n- Left out\.\n {2}The agent “Mail reader” wrote: “mails with an attachment\.”/);
+  got.got();
+  await turn((ctx) => (bash(ctx, 'flockwork unheard', got.text), says(ctx, 'Mails with an attachment were not read.')), 'Is there more?');
+  await quiet();
+  once();
+  for (let i = 0; i < 3; i++) {
+    await h.close(true);
+    await begin(h.dataDir);
+    shift += 11 * 60_000;
+    await quiet();
+  }
+  once();
+  // The app ended while the model read, or the question failed: that was its look.
+  hears = () => ({ why: 'failed' });
+  await turn((ctx) => (reads(ctx, `Again. ${CLOSES}`), says(ctx, 'Done.')), 'Read them again');
+  await h.waitFor(() => looks()[0]?.state === 'not', 'the failure');
+  await quiet();
+  await h.close(true);
+  await begin(h.dataDir);
+  await quiet();
+  expect([points.length, looks().length]).toEqual([2, 2]);
+});
+
+it('waits with work without a push for its agents and for the turn that can tell him, and asks again only when one of them reported anew', async () => {
+  await setup();
+  hears = answers({ 1: {}, 2: {}, 3: {}, 4: {}, 5: {} });
+  let slow = '';
+  await turn((ctx) => {
+    reads(ctx, 'Left out: the mails of May.');
+    slow = `slow-${calls++}`;
+    ctx.emit(item({ type: 'tool_call', callId: slow, name: 'Agent', input: { description: 'Slow', prompt: 'Read the rest', run_in_background: true }, subagentOf: null }));
+    ctx.emit(item({ type: 'subagent', callId: slow, status: 'started', description: 'Slow', agentId: `id-${slow}` }));
+    says(ctx, 'One still reads.');
+  }, 'Read the mails');
+  await quiet();
+  shift = 12 * 60_000;
+  await quiet();
+  expect(points).toHaveLength(0);
+  await turn((ctx) => (ctx.emit(item({ type: 'subagent', callId: slow, status: 'done', description: 'Slow', text: 'Left out: the mails of June.' })), says(ctx, 'All is read.')), 'And?');
+  await ended();
+  expect(points).toHaveLength(1);
+  expect(looks()[0]).toMatchObject({ order: orderAt('Read the mails') });
+  expect(texts(looks()[0]!)).toEqual(['the mails of May.', 'the mails of June.']);
+
+  // It pushes that work later: the branch has its look, and the points stand where they were asked about. For what was pushed there is no other look.
+  shift += 10_000;
+  gives = () => ({ text: '{"unheard": []}', usage });
+  finds = () => ({ text: '{"silent": []}', usage });
+  await turn((ctx) => (agent(ctx, 'old-mails', 'Left out: the mails of July.'), says(ctx, 'The branch old-mails is there.')), 'Write the script');
+  await looked();
+  await quiet();
+  expect(looks().map((l) => [l.branch, texts(l)])).toEqual([['old-mails', ['the mails of July.']], ['', ['the mails of May.', 'the mails of June.']]]);
+  expect(points).toHaveLength(2);
+
+  // A branch still waits for an agent when he says yes to more: its look takes that report too, and there is no second one for it.
+  shift += 10_000;
+  hears = answers({ 1: {}, 2: {} });
+  let by = '';
+  await turn((ctx) => (push(ctx, commit('new-mails', 'new\n'), 'new-mails'), (by = helper(ctx, 'Read it once more', null)), says(ctx, 'Pushed. Shall somebody try it?')), 'Now the new mails. '.repeat(20));
+  await quiet();
+  shift += 61_000;
+  await turn((ctx) => (reads(ctx, 'Left out: the mails of August.'), says(ctx, 'It works.')), 'yes');
+  await quiet();
+  expect(points).toHaveLength(2);
+  shift += 61_000;
+  await turn((ctx) => (ctx.emit(item({ type: 'subagent', callId: by, status: 'done', description: 'Helper', text: 'Left out: nothing.' })), says(ctx, 'It is read.')), 'And?');
+  await looked(2);
+  await quiet();
+  expect([points.length, looks().length, looks()[0]!.branch, texts(looks()[0]!)]).toEqual([3, 3, 'new-mails', ['the mails of August.']]);
+});
+
+it('asks nothing about work without a push when each report closes with lines that all say none, and gives such work at most half of the looks of a day', async () => {
+  await setup();
+  await window({ type: 'set_unheard', most: 5 });
+  const NONE = 'All is read.\n\nLeft out or unfinished: none.\nChanged beyond the order: none.\nStand-in or guessed values: none.\nOpen points decided alone: none.';
+  await turn((ctx) => (reads(ctx, NONE), reads(ctx, `Again. ${NONE}`), says(ctx, 'Nothing is open.')), 'Read all');
+  await quiet();
+  expect([points.length, looks().length, h.engine.snapshot().unheard!.today]).toEqual([0, 0, 0]);
+  // One report without such lines is enough: nobody knows what it leaves open.
+  const work = (report: string) => (ctx: TurnContext) => (reads(ctx, report), says(ctx, 'Done.'));
+  await turn((ctx) => (reads(ctx, `Once more. ${NONE}`), work('Some of it I could not open.')(ctx)), 'Read part 0');
+  await ended();
+  for (const n of [1, 2]) await turn(work(`Left out: part ${n}.`), `Read part ${n}`);
+  await ended(2);
+  await quiet();
+  // The other half stays for branches, and what waits has its look the next day.
+  expect([looks().length, h.engine.snapshot().unheard!.today]).toEqual([2, 2]);
+  shift += 10_000;
+  await turn((ctx) => {
+    for (let i = 0; i < 3; i++) agent(ctx, `part-${i}`, WARNS, `export const part = ${i};\n`);
+    says(ctx, 'Three branches are ready.');
+  }, 'Build it');
+  await looked(3);
+  expect([looks().length, h.engine.snapshot().unheard!.today]).toEqual([5, 5]);
+  shift += 86_400_000;
+  await ended(3);
+  expect(h.engine.snapshot().unheard!.today).toBe(1);
+});
+
+it('looks also at what an agent of a message before reports without a push, when the chat pushed for a later one meanwhile', async () => {
+  await setup();
+  hears = answers({ 1: {} });
+  let slow = '';
+  await turn((ctx) => ((slow = helper(ctx, 'Read the mails', null)), says(ctx, 'One reads.')), 'Read the mails');
+  shift += 10_000;
+  await turn((ctx) => (agent(ctx, 'old-mails', 'Left out: the mails of July.'), says(ctx, 'The branch is there.')), 'Write the script');
+  shift += 11 * 60_000;
+  await looked();
+  await turn((ctx) => (ctx.emit(item({ type: 'subagent', callId: slow, status: 'done', description: 'Helper', text: 'Left out: the mails of June.' })), says(ctx, 'All is read.')), 'And?');
+  await ended();
+  expect([looks()[0]!.order, texts(looks()[0]!)]).toEqual([orderAt('Read the mails'), ['the mails of June.']]);
+});
+
+it('looks at work without a push only for a Claude chat that he leads himself, in a project that he trusts, and not while it may not ask', async () => {
+  await setup({ Lead: 'Claude Work', Gem: 'Gemini', Led: 'Claude Work' });
+  h.engine['chats'].get(h.chat('Led').id)!.parentId = h.chat('Lead').id; // and he never wrote to it
+  await window({ type: 'set_unheard', on: false });
+  await h.trust(projectId, false);
+  for (const lead of ['Lead', 'Gem', 'Led']) await turn((ctx) => (reads(ctx, CLOSES), says(ctx, 'Done.')), 'Read them', lead);
+  delete h.engine['chats'].get(h.chat('Led').id)!.userSpokeAt;
+  await h.trust(projectId);
+  await quiet();
+  expect(points).toEqual([]);
+  // The switch goes on: then the work of the last two days has its look.
+  await window({ type: 'set_unheard', on: true });
+  await ended();
+  await quiet();
+  expect(looks().map((l) => l.chatName)).toEqual(['Lead']);
+  expect(points).toHaveLength(1);
+});
+
+it('looks at work without a push only when the turn is over: not while the chat waits in the middle of it for an answer of the user', async () => {
+  await setup();
+  hears = answers({ 1: {} });
+  await turn((ctx) => says(ctx, 'Good morning.'), 'Hello');
+  let goOn = () => {};
+  h.scripts.set('Lead', async (_p, ctx) => {
+    reads(ctx, 'Left out: the mails of May.');
+    ctx.emit(item({ type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: 'npm test' } }));
+    await new Promise<void>((r) => (goOn = r));
+    says(ctx, 'The mails of May are not in it.');
+    return 'ok';
+  });
+  const sent = h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Read the mails' });
+  await h.waitFor(() => h.chat('Lead').state === 'needs_permission', 'the question');
+  await quiet();
+  shift = 30 * 60_000;
+  await quiet();
+  expect(points).toHaveLength(0);
+  goOn();
+  await sent;
+  await ended();
+  expect(points[0]!.text).toContain('The mails of May are not in it.');
+});
+
+it('asks once about a report that stands in two chats, as when a session was forked, and in the second one only about what is new there', async () => {
+  await setup({ Lead: 'Claude Work', Fork: 'Claude Work' });
+  hears = answers({ 1: {}, 2: {} });
+  await turn((ctx) => (reads(ctx, 'Left out: the mails of May.'), says(ctx, 'Done.')), 'Read the mails');
+  await ended();
+  const { store, chats } = { store: h.engine['store'], chats: h.engine['chats'] };
+  const fork = chats.get(h.chat('Fork').id)!;
+  for (const r of store.db.prepare('SELECT at, item FROM transcript WHERE chat_id = ? ORDER BY seq').all(h.chat('Lead').id)) store.appendTranscript(fork.id, String(r.at), JSON.parse(String(r.item)) as TranscriptItem);
+  Object.assign(fork, { createdAt: new Date(Date.now() + 1_000).toISOString(), lastTurnAt: h.chat('Lead').lastTurnAt, userSpokeAt: new Date().toISOString() });
+  await quiet();
+  expect([points.length, looks().length, h.engine.snapshot().unheard!.today]).toEqual([1, 1, 1]);
+  // An agent of the same message reports there alone.
+  shift = 5_000;
+  reads({ emit: (e: { item: TranscriptItem }) => h.engine['transcript'](fork.id, e.item) } as never, 'Left out: the mails of June.');
+  shift = 12 * 60_000;
+  await ended(2);
+  expect(points[1]!.text).toMatch(/===== THE POINTS =====\n1\. \[left out\] the mails of June\.\n\n=====/);
+  expect(looks()[0]).toMatchObject({ chatId: fork.id, points: { elsewhere: 1 } });
 });

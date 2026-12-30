@@ -17,7 +17,7 @@ import type { Merging } from './useMerge';
 import type { Finishing } from './useFinish';
 import type { Pulling } from './usePull';
 import { isCommand } from '../../state/drafts';
-import { askDone, askWords, backDone, backWords, foldChange, foldLine, footLine, footLines, openOf, reportStep, underIt } from './unheardLines';
+import { askDone, askWords, backDone, backWords, foldChange, foldLine, footLine, footLines, openOf, reportStep, underIt, untoldOf } from './unheardLines';
 
 const merging = vi.hoisted(() => ({ m: null, error: '', doing: null, cancelling: false, changed: false }) as unknown as Merging);
 const pulling = vi.hoisted(() => ({ mine: true, pull: null, said: null, late: null, why: null, asking: null }) as unknown as Pulling);
@@ -388,7 +388,7 @@ it('says why the change was not looked at, for each reason that is not his own c
     cli: [`${NOT}: Claude Code on this Mac does not have a switch that the question needs`],
     unreadable: [`${NOT}: the answer could not be read`],
     failed: [`${NOT}: the question failed`],
-    walls: [`${NOT}: a chat of the task is on an account that you keep separate`],
+    walls: [`${NOT}: a chat of the branch is on an account that you keep separate`],
     refused: [`${NOT}: Sonnet would not read it`],
   });
   expect(says(unseen('account', { says: 'Claude Work is not signed in.' }))).toEqual([`${NOT}. Claude Work is not signed in.`]);
@@ -451,6 +451,21 @@ it('shows what was done with whose sentence it is, the line that proves it and t
   expect(row(left, { ...not('none'), done: done([left], { toldSince: at(1) }) })).toMatch(/Sonnet read it so, .* Lead told you more at .*, and that was not compared/);
   // A change that nobody looked at is no finding.
   expect(page(task({ ...not('none'), done: unseen('refused') })).body).not.toContain('t-warns');
+});
+
+it('counts of the points of the reports only what is worth a stop, and has the others behind one line below it', () => {
+  const point = (id: string, x: Partial<UnheardFinding> = {}): UnheardFinding => ({ ...open, id, kind: 'guessed', text: `${id} was guessed.`, place: { chatId: 'coder', seq: 40 }, whose: 'his', why: '', ...x });
+  const list = [point('p1', { stop: true }), point('p2'), point('p3', { kind: 'left out' }), point('p4', { whose: 'work' }), point('p5', { quiet: { why: '', told: 'It was guessed.' } }), { ...open, id: 'p6', kind: 'left out' as const, whose: 'his' as const }];
+  const u = found([open], { points: { at: at(26), model: 'Sonnet', list, unplaced: 1 } });
+  expect(openOf(u).map((f) => f.id)).toEqual([open.id, 'p1']);
+  expect(untoldOf(u)).toMatchObject({ his: [{ id: 'p2' }, { id: 'p3' }], rest: [{ id: 'p4' }], known: [] }); // p6 is what the warning says
+  const body = words(page(task(u)).body);
+  expect(body).toMatch(/Guessed\. “ ?p1 was guessed\..*2 more that you may not have heard/);
+  expect(body).not.toMatch(/p2 was guessed|I know all/);
+  expect(underIt(u, model, true)).toMatch(/Of the 6 points of the reports you were told 1, as far as Sonnet can see\. Sonnet named 1 more in the reports that the app could not place\.$/);
+  expect(foldLine(u, model, true)).toMatch(/^2 found in .*; 2 smaller things/);
+  const failed = { ...u, points: { ...u.points!, why: 'failed' as const, missed: 3 } };
+  expect(underIt(failed, model, true)).toContain('3 points of the reports were not compared with what you were told: the question failed.');
 });
 
 it('keeps what he would not stop for out of sight of the button, and below the others in the section, with the reason', () => {

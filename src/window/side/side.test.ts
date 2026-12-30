@@ -22,6 +22,7 @@ import type { SideProps } from './parts';
 import { TalkSide } from './TalkSide';
 import { questionOf, ToldLine, ToldSide } from './ToldSide';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
+import { looksOf } from '../told';
 import { isThere, nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 import { WatchedLines } from './WatchedLines';
@@ -338,6 +339,7 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   };
   const known = (l: BranchLook, ...ids: string[]): BranchLook => ({ ...l, findings: l.findings.map((f): BranchFinding => (ids.includes(f.id) ? { ...f, did: { what: 'known', at: ago(1) } } : f)) });
 
+  const { points: _, ...alone } = autumn; // as an older version kept it
   const { page, line } = drawn(autumn);
   expect(page).toMatch(/Branch autumn-prices pull request #212 pushed [\d:]+( [AP]M)? merged [\d:]+/);
   // The model's sentence without quote marks and with its line; an agent's own words within them.
@@ -352,8 +354,15 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
 
   // What he knows goes behind a fold, out of the open chat too, and what is quiet is named there last.
   expect(drawn(known(autumn, 'f-left')).line).toContain('1 thing that you may not have heard');
-  expect(drawn(known(autumn, 'f-left', 'f-call')).line).toContain('1 that can still go wrong');
-  expect(drawn(known(autumn, 'f-left', 'f-call', 'f-cent')).line).toBe('');
+  expect(drawn(known(alone, 'f-left', 'f-call')).line).toContain('1 that can still go wrong');
+  expect(drawn(known(alone, 'f-left', 'f-call', 'f-cent')).line).toBe('');
+  // The points of the reports: one line on the page, and in the open chat only when nothing else is loud.
+  expect(page).toMatch(/9 more that you may not have heard 1 that can still go wrong/);
+  expect(page).toMatch(/Of the 17 points of the reports you were told 6, as far as Sonnet can see\. Sonnet gave no answer on 1 point of the reports\./);
+  expect(page).not.toMatch(/load test|I know all/);
+  expect(drawn(known(autumn, 'f-left', 'f-call')).line).toContain('10 smaller things that you may not have heard');
+  const all9 = { ...autumn, points: { ...autumn.points!, list: autumn.points!.list.map((p) => ({ ...p, ...(p.whose === 'his' ? { did: { what: 'known' as const, at: ago(1) } } : {}) })) } };
+  expect(drawn(all9).page).toMatch(/2 more, mended since or only about how the agents worked 1 that can still go wrong 9 that you know/);
   const over = drawn(known(autumn, 'f-left')).page;
   expect(over).toContain('1 that you know');
   expect(over).not.toContain('Only the first 20');
@@ -363,6 +372,15 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   const all = renderToStaticMarkup(both).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   expect(all).toMatch(/In 2 branches Autumn prices, branch autumn-prices .*Only the first 20 .*Your call: three .*Shorter greetings, branch \S+ .*Not tried on a phone/);
   expect(all).not.toContain('What you were told');
+
+  // Work that ended without a push has his order in place of the branch, and says that only the reports were read.
+  const mails = app.branchLooks!.find((l) => l.order)!;
+  const ended = drawn(mails);
+  expect(ended.page).toMatch(/For your order of [\d:]+( [AP]M)? last report [\d:]+( [AP]M)? .*I read 40 of the 310 old mails\..*3 more that you may not have heard/);
+  expect(ended.page).toMatch(/Sonnet compared 1 report with what Which old mails can go told you, at [\d:]+( [AP]M)?\. It can miss things\. Nothing was pushed for it, so only the reports were read\./);
+  expect(ended.page).not.toMatch(/Branch|pushed \d|the change/);
+  const again = { ...mails, id: 'older', order: ago(200) };
+  expect(looksOf(modelOf({ ...app, branchLooks: [mails, { ...mails, id: 'before' }, again] })).map((l) => l.id)).toEqual([mails.id, 'older']);
 
   // The chat told him since: of a small thing that nobody asked about again the page does not say that nobody did.
   const nobody = /under 3 cents.*Nobody told you, as far as the app can see/;

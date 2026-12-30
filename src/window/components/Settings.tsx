@@ -328,7 +328,7 @@ function LooksForUnheard({ u, run }: { u: UnheardSetting; run: Run }) {
     <Line
       setting="set_unheard"
       words="When a branch is ready, look for what nobody told you"
-      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports, the change and the commands with what you were told, once for each finished branch, and again after a new report, a new commit or new words to you. It uses some of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
+      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports, the change and the commands with what you were told, once for each finished branch, and again after a new report, a new commit or new words to you. It uses some of your limits. ${u.today} of ${u.most} today. Work of agents that ends without a push has at most half of these.` : 'The app asks no model by itself.')}
       about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the branch, and only for branches that a Claude chat leads. At the list price of December 2026 the look at the change costs about $0.26 a branch, a small branch $0.02 to $0.04, and the reports about $0.04. It has no tools and changes nothing, and it never runs because of Night mode. What it finds in a report stands there exactly so. What it finds in the change it says in its own words, with a line that stands there exactly so. It can miss things: no line does not mean that all is told.`}
     >
       {!u.fixed && (

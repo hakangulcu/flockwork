@@ -6,16 +6,18 @@ import { chatsWords } from './others.js';
 export function flat(text: string): { text: string; at: number[] } {
   let out = '';
   const at: number[] = [];
+  let gap = true; // a space ends it, or nothing is there yet
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     const space = /\s/.test(c);
-    if (c === '*' || c === '`' || c === '\\' || (space && (!out || out.endsWith(' ')))) continue;
+    if (c === '*' || c === '`' || c === '\\' || (space && gap)) continue;
+    gap = space;
     out += space ? ' ' : c;
     at.push(i);
   }
   return { text: out, at };
 }
-const words = (text: string): string => flat(text.replace(/^[^\S\n]*>[^\S\n]?/gm, '')).text.trim();
+export const words = (text: string): string => flat(text.replace(/^[^\S\n]*>[^\S\n]?/gm, '')).text.trim();
 
 export const holdsQuote = (text: string, quote: string): boolean => words(text).includes(words(quote));
 // The same for a message of the user in which the window put the quote: there it stands as chatsWords writes it, so a colour code is spelled
