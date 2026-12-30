@@ -24,7 +24,7 @@ export function menuOf(acts: MenuActs, what: Thing, more: (m: MenuOf) => void): 
     const task = taskOf(model, c);
     const own = chatItems(acts, c, acts.openTrail);
     const line = own.lastIndexOf('line'); // what takes it away stays the last one
-    const its: MenuItem[] = [...(task ? [{ label: 'Its task…', title: task.name, onPick: () => more(ofTask(task)) }] : []), ...(acts.moves?.(c.id, more) ?? [])];
+    const its: MenuItem[] = [...(task ? [{ label: 'Its branch…', title: task.name, onPick: () => more(ofTask(task)) }] : []), ...(acts.moves?.(c.id, more) ?? [])];
     return { label: `More of ${c.name}`, items: [...own.slice(0, line), ...its, ...own.slice(line)] };
   };
   const ofTask = (t: Task): MenuOf => ({ label: `More of ${t.name}`, items: taskItems(acts, t, model.chats.filter((c) => c.taskId === t.id)) });

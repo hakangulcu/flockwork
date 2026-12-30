@@ -70,6 +70,8 @@ export interface WingsProps {
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
   onPlaced?(act: FreeAct): void; // the free map found a place for what had none (free.ts): it is told once
   sorts?: ReactNode; // under his name, and on the free map under that of the chats in no task: one button
+  empty?(task: Id): ReactNode; // the buttons at a task without a chat, before the words that a card can go there
+  onGround?(at: { x: number; y: number }, on: { x: number; y: number }): void; // a right click on the empty ground; on: there on the map
   tools?: ReactNode; // more words among the tools at the foot
   more?: ReactNode; // more words under the head
   under?: ReactNode; // a line of its own below these
@@ -168,7 +170,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, empty, onGround, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -192,6 +194,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
   const sorter = useRef<HTMLDivElement>(null);
+  const empties = useRef(new Map<Id, HTMLDivElement>());
   const placed = useRef({ onPlaced, told: '', kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
   placed.current.onPlaced = onPlaced;
   const covered = useRef(0);
@@ -287,6 +290,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       sorter.current.style.transform = `translate(${(other.him.x + one(m, 'him-r')) * m.k + m.tx}px,${other.him.y * m.k + m.ty + Math.max(62 * m.k, 56)}px)`; // below the words under it, also from afar
       const its = m.isles?.all.at(-1);
       sorter.current.style.visibility = its && (!isShown(its) || (onIsle(m) ?? its) !== its) ? 'hidden' : '';
+    }
+    for (const [id, el] of empties.current) {
+      const t = m.isles?.all.find((x) => x.id === id);
+      if (t) el.style.transform = `translate(${(t.him.x + one(m, 'him-r') + 80) * m.k + m.tx + 10}px,${t.him.y * m.k + m.ty}px) translateY(-50%)`;
+      el.style.visibility = !t || (onIsle(m) ?? t) !== t || m.held?.into === id ? 'hidden' : '';
     }
     m.alive = true;
     setFree(isLoose(m));
@@ -486,8 +494,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup });
-  call.current = { onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup };
+  const call = useRef({ onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup, onGround });
+  call.current = { onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup, onGround };
   const open = useCallback((id: string) => {
     const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
     if (far) return call.current.onBeyond?.(far.id);
@@ -748,9 +756,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Also over the buttons of a card, but a field keeps the menu of the Mac.
     const right = (e: MouseEvent) => {
       const id = (e.target as HTMLElement).closest('input,textarea,.wings-top,.wings-tools,.wings-band') ? null : pick(e);
-      if (!id) return;
+      if (id) menuAt(id, e.clientX, e.clientY, null);
+      else if (e.target === el && call.current.onGround) {
+        const [x, y] = spot(e);
+        call.current.onGround({ x: e.clientX, y: e.clientY }, { x: (x - m.tx) / m.k, y: (y - m.ty) / m.k });
+      } else return;
       e.preventDefault();
-      menuAt(id, e.clientX, e.clientY, null);
     };
     root.current!.addEventListener('contextmenu', right, { signal: off.signal });
     return () => {
@@ -837,6 +848,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           }}
         />
       )}
+      {(m?.isles?.all ?? []).filter((t) => !t.other && !t.roots.length && !t.older.length).map((t) => (
+        <div key={t.id} className="wings-empty" ref={(el) => void (el ? empties.current.set(t.id, el) : empties.current.delete(t.id))}>
+          {empty?.(t.id)}
+          <span>Drop a card here</span>
+        </div>
+      ))}
       {sorts && <div ref={sorter} className="wings-sorts">{sorts}</div>}
       <div className="wings-band" data-at="top" />
       <div className="wings-band" data-at="foot" />

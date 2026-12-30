@@ -71,6 +71,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   const [msg, setMsg] = useDraft('newchat:msg', '');
   const [mode, setMode] = useDraft<PermissionMode>('newchat:mode', 'auto');
   const [coder, setCoder] = useDraft('newchat:coder', false);
+  const [group] = useDraft<{ projectId: Id; id: Id } | null>('newchat:group', null); // the task on the map in which it starts
   const [bases, setBases] = useDraft<Record<Id, string>>('newchat:base', {}); // of a new task, per project: never another one's branch
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -126,6 +127,8 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
         ? 'manual'
         : mode;
   const called = name.trim() || nameFrom(msg);
+  // Under another chat, or on a branch that is there, it goes with those.
+  const inTask = (where === '' || where === '+') && group?.projectId === projectId ? project?.groups?.find((g) => g.id === group.id) : undefined;
   const writes = canCode && coder;
 
   // Cancel, Esc and the cross close the dialog, also while it starts.
@@ -157,6 +160,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           permissionMode: effectiveMode,
           firstMessage: msg.trim() || null,
           baseBranch: base || undefined,
+          group: inTask?.id,
         },
         made.current,
         cancelled,
@@ -190,7 +194,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           ? `It only reads. ${coderOf.name} writes the code of this task.`
           : canCode
             ? `It only reads. Nobody writes the code of ${placeTask!.name} now: tick ${NEXT ? 'Writes the code' : 'Answers for the code'} under More choices if it should.`
-            : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '');
+            : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '') + (inTask ? ` On the map it stands in the task ${inTask.name}.` : '');
   const places: Option<string>[] = [
     { value: '', label: 'On its own', note: 'Only reads' },
     { value: '+', label: 'A new task', note: 'Writes code on its own branch' },

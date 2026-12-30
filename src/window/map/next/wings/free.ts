@@ -184,7 +184,7 @@ export function groundsOf(m: Model, t: Isle, { x, y }: Spot): Box[] {
     return { x: x + (p?.x ?? 0), y: y + (p?.y ?? 0) };
   };
   const out: Box[] = [nameBox(m, t, { x, y })];
-  if (!t.roots.length) return t.other || t.older.length ? out : [...out, [x, y - 44, x + 330, y + 44]]; // the place for the first card
+  if (!t.roots.length) return t.other || t.older.length ? out : [...out, [x, y - 44, x + Math.max(330, 100 + 320 / m.isles!.scale), y + 44]]; // the place for the first card, and the buttons before it (index.tsx)
   const r = one(m, 'him-r');
   const its = t.roots.filter((c) => !c.away).map((c) => at(c.id).y);
   if (its.length) out.push([x, Math.min(y, ...its) - 8, x + r + 46, Math.max(y, ...its) + 8]); // its lines
@@ -326,14 +326,14 @@ function breaks(wide: readonly number[]): ((i: number) => boolean)[] {
   });
 }
 
-// Nobody chose a place for it: the nearest free one to the middle of what he sees.
-export function spotFor(m: Model, t: Isle): Spot {
+// Nobody chose a place for it: the nearest free one to the middle of what he sees, or to where he pointed.
+export function spotFor(m: Model, t: Isle, near?: Spot): Spot {
   const own = groundsOf(m, t, { x: 0, y: 0 });
   const there = m.isles!.all.filter((o) => o.id !== t.id && stands(o)).map((o) => groundsOf(m, o, seatOf(o)));
   const all = around([...there.flat(), [0, 0, 1, 1]]);
   const sees = m.alive || !opens(m) ? [(m.VW - m.side) / 2, m.VH / 2].map((v, i) => (v - [m.tx, m.ty][i]!) / m.k) : [(all[0] + all[2]) / 2, (all[1] + all[3]) / 2];
   const [x0, y0, x1, y1] = around(own);
-  const at = { x: sees[0]! - (x0 + x1) / 2, y: sees[1]! - (y0 + y1) / 2 };
+  const at = near ?? { x: sees[0]! - (x0 + x1) / 2, y: sees[1]! - (y0 + y1) / 2 };
   const isFree = (w: Spot) => !there.some((b) => meets(moved(own, w), b, AIR));
   for (let r = 0; r < 1e6; r += 40 + r / 20) for (let a = 0; a < (r ? 16 : 1); a++) {
     const w = { x: at.x + r * Math.cos((a * Math.PI) / 8) * 1.6, y: at.y + r * Math.sin((a * Math.PI) / 8) };

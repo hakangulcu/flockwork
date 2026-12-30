@@ -20,7 +20,7 @@ export function MapStatesPage({ which }: { which: string }) {
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
       <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id, folded) => overChat(acts, id, folded)} wantsInShort={(id) => inShort(acts, id)}>
-        {!day.app.chats.length && <EmptyProject before={false} noAccount={null} onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
+        {!day.app.chats.length && <EmptyProject before={false} noAccount={null} onSettings={pressed('settings')} onChat={pressed('new chat')} onBranch={pressed('new branch')} />}
       </Wings>
     </main>
   );

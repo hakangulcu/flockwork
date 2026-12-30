@@ -23,6 +23,7 @@ export type PaletteAction =
   | { type: 'project'; view: string }
   | { type: 'new_chat' }
   | { type: 'new_task' }
+  | { type: 'new_branch' }
   | { type: 'new_project' }
   | { type: 'existing' }
   | { type: 'history' }
@@ -157,9 +158,9 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     const dot = 'sign' in sum ? sum.sign : sum.dot;
     const meta =
       t.status === 'suggested'
-        ? 'Suggested task'
+        ? `Suggested ${IT}`
         : t.status === 'done'
-          ? 'Done task'
+          ? `Done ${IT}`
           : [chatsText(cs.length), working ? `${working} working` : '', t.merged ? 'Merged' : ''].filter(Boolean).join(' · ');
     items.push({
       id: 'task:' + t.id,
@@ -225,7 +226,8 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   }
   if (model.projects.length > 0) {
     act('new-chat', 'New chat', 'Open a new chat', 'create start', { type: 'new_chat' }, '⌘N');
-    act('new-task', 'New task', 'A chat that writes code, on a branch of its own', 'branch create', { type: 'new_task' });
+    if (NEXT) act('new-task', 'New task', 'Puts chats that belong together under one name on the map', 'group create', { type: 'new_task' });
+    act('new-branch', NEXT ? 'New branch…' : 'New task', 'A chat that writes code, on a branch of its own', 'task worktree create', { type: 'new_branch' });
   }
   act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
@@ -248,7 +250,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   });
   for (const p of projects.filter((x) => switchesOn(model, x.id))) act(`switches-${p.id}`, `Switches of ${p.name}`, 'Try finished tasks together before anything is merged', 'mix ready merge product run', { type: 'switches', projectId: p.id });
   if (view !== 'all' && model.project(view)) {
-    act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });
+    act('project-settings', `Project settings (${model.project(view)!.name})`, `What its new ${NEXT ? 'branches' : 'tasks'} start from, and what its chats may do`, 'config', { type: 'project_settings' });
   }
   if (view !== 'all' && hasUnfolded) {
     act('fold-all', 'Fold all tasks', 'Tuck open tasks in this project', 'collapse', { type: 'fold_all', fold: true }, '⌥⌘[');
@@ -264,6 +266,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   return items;
 }
 
+const IT = NEXT ? 'branch' : 'task'; // on the new map a task is what the user puts chats into
 const KIND_RANK: Record<PaletteKind, number> = { chat: 0, task: 1, project: 2, action: 3 };
 
 function matchScore(item: PaletteItem, query: string, words: string[]): number | null {

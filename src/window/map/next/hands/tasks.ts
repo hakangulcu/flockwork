@@ -84,8 +84,8 @@ export function intoTask(m: Model, id: Id, to: Id, turn: number): Arrange | null
   const [c, t] = [m.byId.get(id), m.isles?.all.find((o) => o.id === to)];
   return c?.is === 'chat' && t && isleOf(m, c) !== t ? moveTo(m, c, t, turn) : null;
 }
-// Of these chats, from above as they stand; at the nearest free place to the middle of what he sees.
-export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn: number): Arrange {
+// Of these chats, from above as they stand, or of none yet; at the nearest free place to the middle of what he sees, or to `near`.
+export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn: number, near?: Spot): Arrange {
   const roots = ids.flatMap((x) => {
     const c = m.byId.get(x);
     return c?.is === 'chat' && !c.parent ? [c] : [];
@@ -98,6 +98,11 @@ export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn
     id, name, other: false, him: { x: 0, y: 0, X: 0, Y: 0 }, at: null, by: { x: 0, y: 0, air: 0 }, turn, mid, loose: false, order: roots.map((c) => c.id),
     kept: { name: false, mid: false, order: new Set() }, roots, older: [], seen: 1, laid: at ? { ...at, at: new Map([...at.at].map(([k, p]) => [k, { x: p.x, y: p.y - y }])), key: '', arranged: '' } : null,
   };
+  // Without a chat it is named first: there is room for that field too, or it would push others away while he writes.
+  const { naming } = m;
+  if (!roots.length) m.naming = { id, el: naming?.el as HTMLElement };
+  const seat = spotFor(m, isle, near);
+  m.naming = naming;
   const left = new Map<Isle, Chat[]>();
   for (const c of roots) left.set(isleOf(m, c)!, [...(left.get(isleOf(m, c)!) ?? []), c]);
   const gone = new Set(roots.flatMap(withKids).map((c) => c.id));
@@ -107,7 +112,7 @@ export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn
     free: {
       names: {
         ...Object.fromEntries([...left].map(([t, its]) => [t.id, named(m, t, t.at!, t.roots.filter((c) => !its.includes(c)), new Map([...cardsOf(m, t)].filter(([k]) => !gone.has(k))), t.turn)])),
-        [id]: nameNow(isle, spotFor(m, isle), turn),
+        [id]: nameNow(isle, seat, turn),
       },
       cards: Object.fromEntries([...gone].filter((k) => m.places.has(k)).map((k) => [k, null])),
       ...(roots.length ? { order: { [id]: roots.map((c) => c.id) } } : {}),

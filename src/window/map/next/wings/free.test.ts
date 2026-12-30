@@ -8,6 +8,7 @@ import { withAfarDay } from '../../../demo/afar-day';
 import { makeDemo } from '../../../demo/data';
 import { Model as ChatModel } from '../../../model';
 import { arrangedOf, freeToKeep, toKeep } from '../hands/arranged';
+import { added } from '../hands/inNone';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
@@ -218,6 +219,26 @@ it('a new task gets its chats at once, at a free place in what he sees', () => {
   expect(moved(m, was).filter((id) => ['t0', 't1'].includes(id))).toEqual([]);
   const [x, y] = [t.him.X * m.k + m.tx, t.him.Y * m.k + m.ty];
   expect(x > 0 && x < m.VW && y > 0 && y < m.VH).toBe(true);
+});
+it('a new task without a chat moves nobody, also while he writes its name; chats that he adds bring those they lead, and stand beside it', () => {
+  const s = shop();
+  const m = s.open();
+  const was = stood(m);
+  const act = newTask(m, [], 'n1', 'New task', nextTurn(s.project), { x: 0, y: 0 });
+  m.naming = { id: 'n1', el: {} as HTMLElement };
+  s.act(m, act);
+  expect([moved(m, was), lies(m)]).toEqual([[], []]);
+  m.naming = null;
+  s.act(m, { names: { n1: 'Texts' } });
+  expect([moved(m, was), countOf(m, isle(m, 'n1')).text, tabsOf(m).map((t) => t.name)]).toEqual([[], 'No chats yet', expect.arrayContaining(['Texts'])]);
+
+  const lead = chat(m, 'Product texts').id;
+  s.act(m, intoTask(m, lead, OTHER, nextTurn(s.project)));
+  const { act: adds, text } = added(s.chats, [lead], 'n1', 'Texts');
+  s.act(m, adds);
+  expect(text).toBe('3 chats are now in Texts');
+  expect(['Product texts', 'Checker', 'Sizes and colours'].map((n) => isleOf(m, chat(m, n))!.id)).toEqual(['n1', 'n1', 'n1']);
+  expect(lies(m)).toEqual([]);
 });
 it('without its group a chat is in "Other chats", and stays in none when he put it there', () => {
   const s = shop();

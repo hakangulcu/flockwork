@@ -1,5 +1,6 @@
 // What the New chat dialog sends. Kept apart from the dialog so it can be tested.
 import { plainName } from '../../engine/letters';
+import { CHAT } from '../../shared/arranged';
 import type { Chat, Effort, FinishResult, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
 import { problemOf } from '../accountWords';
 import { Model, accountBlocked, type Effective } from '../model';
@@ -16,6 +17,7 @@ export interface NewChatForm {
   firstMessage: string | null;
   coder: boolean; // answers for the code in its task
   baseBranch?: string; // of a new task; without it, the project's
+  group?: Id; // the user's own task in which it stands on the map, on its own or with its new branch
 }
 
 // The task a chat placed at `where` belongs to: null for shared, '+' for a new one.
@@ -110,6 +112,8 @@ export async function openNewChat(run: Send, form: NewChatForm, memo: Record<Id,
     ...(form.coder && taskId ? { coder: true } : {}),
   });
   const id = idOf(chat);
+  // By the key that the map keeps it under: the branch that it leads, or itself. Refused, it stands in Other chats, and the app says why.
+  if (id && form.group && !cancelled()) await run({ type: 'arrange_map', projectId: form.projectId, tasks: { [taskId ?? CHAT + id]: form.group } }).catch(() => {});
   if (!id || !cancelled() || !['starting', 'idle'].includes((chat as Chat).state)) return id;
   await run({ type: 'remove_chat', chatId: id });
   return null;

@@ -158,7 +158,7 @@ it('a suggested task stands on the card of the chat that suggested it, the oldes
 
   const html = card('s', { chat: rests });
   expect(buttons(html)).toEqual(['Start', 'Dismiss', 'Look at it']);
-  for (const words of ['Suggests a task, 1 of 2', 'Task one', 'Two lines:', 'because its words came from outside this Mac.']) expect(html).toContain(words);
+  for (const words of ['Suggests a branch, 1 of 2', 'Task one', 'Two lines:', 'because its words came from outside this Mac.']) expect(html).toContain(words);
   expect(card('s', { chat: rests, starting: 'one' })).toMatch(/disabled=""[^>]*>Starting…<.*disabled=""[^>]*>Dismiss</);
 
   expect(card('u')).toContain('data-is="asks"');

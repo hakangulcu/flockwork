@@ -17,7 +17,7 @@ export function chatItems(p: ChatActs, c: Chat, openTrail: (of: TrailOf) => void
     { label: 'Open', onPick: () => p.onOpenChat(c.id) },
     asks && { label: answersTo(asks.tool).no, title: `Wants to ${wantsTo(asks.tool, asks.input)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
     { label: 'Full size', title: NEXT ? undefined : 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
-    { label: 'What happened', title: 'What happened in its task, or, outside a task, between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
+    { label: 'What happened', title: `What happened ${NEXT ? 'on its branch, or, without one' : 'in its task, or, outside a task'}, between its last order and the result`, onPick: () => openTrail({ chatId: c.id }) },
     !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },
     c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? `Goes on with it in the app, on its real screen. ${inAuto('It then runs', p.model.app.policy)}`.trim() : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,
     wantOf(p.model, c) === 'stuck' && !c.found && !c.openElsewhere && { label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', onPick: () => p.onStop(c.id) },

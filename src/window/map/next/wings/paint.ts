@@ -588,7 +588,6 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.setLineDash([4, 5]);
       stroke([[x + r, y, x + r + 20, y, x + r + 60, y, x + r + 80, y]]);
       g.setLineDash([]);
-      put('Drop a card here', X(x + r + 80) + 10, Y(y) + low * 0.35, low, 400, C.ink3, seen);
     }
   }
   // With one task alone: a chat of another one that talked with it. At its own place its card is as ever, with the name of its task over it;
