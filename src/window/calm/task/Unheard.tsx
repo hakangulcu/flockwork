@@ -321,7 +321,7 @@ export function Untold({ model, his, rest, alone, onGo, onKnow }: UntoldProps) {
 // Those that he said he knows, all at once as he pressed it. onBack: null where nothing can be taken back any more.
 export const KnownPoints = ({ model, points, onGo, onBack }: { model: Model; points: readonly UnheardFinding[]; onGo(t: Thing): void; onBack: ((ids: Id[]) => void) | null }) =>
   points.length > 0 && (
-    <div className="t-untold">
+    <div className="t-untold t-knows">
       <div>
         <ByKind model={model} all={points} onGo={onGo} />
         {onBack && (
