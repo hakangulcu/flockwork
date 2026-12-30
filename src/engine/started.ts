@@ -275,6 +275,11 @@ export class StartedChats {
     return this.kept.find((k) => k.chatId === chatId)?.runs.findLast((r) => r.to === null)?.by;
   }
 
+  // All that ran it, as far as the app still knows.
+  callersOf(chatId: Id): Id[] {
+    return this.kept.find((k) => k.chatId === chatId)?.runs.map((r) => r.by) ?? [];
+  }
+
   // The app shows the session that these runs write to no more: the chat goes on in a copy of it.
   left(chatId: Id): void {
     const k = this.kept.find((x) => x.chatId === chatId);

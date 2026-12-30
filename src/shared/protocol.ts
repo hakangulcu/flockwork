@@ -6,7 +6,7 @@
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
 // 89: Task.checks and more of PullNews, and get_day.
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
-export const PROTOCOL_VERSION = 91;
+export const PROTOCOL_VERSION = 92;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -314,6 +314,32 @@ export interface FreeAct {
   // The app's own places, which it keeps so that the map is the same after a restart. Only who has none yet gets one, also a `mid`; who is not
   // in the list of its group yet comes after the others there. What left the map meanwhile is passed over.
   first?: true;
+}
+
+// Whether the app can ask a model now into which groups the chats in none could go (sort_chats), and what that one would read. Nobody is
+// asked for this. Not sent: who is led by another chat, as it goes along with that one, and whom the user put into no group himself.
+export type Sorting = { leftOut: SortLeftOut[]; more: number } & ( // more: so many older ones are too much for one question
+  | { can: true; accountId: Id; model: string; chats: number; asking?: true } // asking: it reads now, and a press gets the same answer
+  | { can: false; says: string; few?: true } // says: why, in one sentence. few: only because there are not two chats to sort
+);
+// Chats of this account that the model does not get. separate: the account is kept separate. Else a wall or a rule keeps the chat from the
+// account that is asked; or one stands somewhere, and somebody else than the user opened the chat, whose words its name and first order can be.
+export interface SortLeftOut {
+  accountId: Id | null; // null: nobody knows on which account they run
+  chats: number;
+  separate: boolean;
+}
+// What the model answered. Nothing has moved by it, and the app does not keep it: the window sends arrange_map for what he takes.
+export interface SortProposal {
+  at: IsoTime;
+  accountId: Id; // on this account the model read the names and the first orders
+  model: string; // "Haiku"
+  read: number; // chats
+  tasks: { groupId: Id | null; name: string; chats: Id[] }[]; // groupId: one that is there; these come first. null: a new one. Each chat stands in one, and is in no group now
+  rest: Id[]; // it read these, and they stay in none
+  leftOut: SortLeftOut[];
+  more: number;
+  outside?: OutsideText; // a first order that it read had text from outside this Mac: the names can come from there
 }
 
 // A git repository on this Mac that a project can be made from.
@@ -1161,7 +1187,8 @@ export interface Chat {
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
-  // Missing or null: none did, the app does not know, or it was set free there since, by a chat or by the user.
+  // Missing or null: none did, or the app does not know which. Null says that somebody else than the user began it, or once led it: it was
+  // set free since, was started or led in another way (parentId, openReason, found), or is the copy for a second answer.
   startedBy?: { chatId: Id | null; name: string | null } | null;
   isCoder: boolean;
   model: string;
@@ -2018,6 +2045,9 @@ export type WindowCommandBody =
   | { type: 'rename_group'; projectId: Id; groupId: Id; name: string }
   | { type: 'remove_group'; projectId: Id; groupId: Id } // its tasks stay where they are
   | { type: 'tidy_map'; projectId: Id; free?: boolean } // forgets all places; the groups and what is in them stay. free: those of the free map, with the order; else those of the earlier maps
+  | { type: 'can_sort'; projectId: Id } // Reply data: Sorting. Asks no model
+  // Only the user, in the window: asks a model once. Reply data: SortProposal, which can take two minutes. Fails with one sentence for him.
+  | { type: 'sort_chats'; projectId: Id }
   // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
   | { type: 'list_repos' }
   // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.

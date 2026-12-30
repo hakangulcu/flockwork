@@ -962,6 +962,7 @@ it('knows which chat of the Claude app started which, also from another project 
   session('s-said', two, 'Started in its words');
   session('s-later', one, 'Proposed, started later');
   session('s-own', one, 'By the user');
+  session('s-freed', one, 'Set free before');
   const started = 'Started session "x" (session_id: local_said, name: said-1). It runs on its own.';
   write(fileOf('s-lead', one), calls('1', 'mcp__ccd_session__start_session', { initiation: 'user_asked', title: 'x', prompt: 'p' }), gives('1', started, [{ type: 'text', text: started }]));
   appRecord('lead', 's-lead');
@@ -972,6 +973,8 @@ it('knows which chat of the Claude app started which, also from another project 
   const lead = await open('s-lead', one, '', { entrypoint: 'claude-desktop' });
   await open('s-said', two, '', { entrypoint: 'claude-desktop' });
   await open('s-own', one, '', { entrypoint: 'claude-desktop' });
+  appRecord('freed', 's-freed', { lineageDetached: true, spawnedFrom: { sessionId: 'local_lead', title: 'The lead' } });
+  await open('s-freed', one, '', { entrypoint: 'claude-desktop' });
   await start();
   await h.waitFor(() => h.chat('Started in its words')?.startedBy, 'who started it');
   const { id } = h.chat('Lead');
@@ -981,7 +984,7 @@ it('knows which chat of the Claude app started which, also from another project 
   await open('s-later', one, '', { entrypoint: 'claude-desktop' });
   await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
   expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
-  expect(h.chat('By the user').startedBy ?? null).toBeNull();
+  expect(['By the user', 'Set free before'].map((name) => h.chat(name).startedBy)).toEqual([undefined, null]); // null: somebody else began it (sort.ts)
 
   // Set free, by the chat or by the user: the record keeps who started it, and says so beside that.
   const free = { lineageDetached: true, lineageDetachedBy: 'agent' };
@@ -2638,4 +2641,69 @@ it('says of a chat in a terminal which command runs for more than an hour, also 
   await runsLong(1);
   write(fileOf('s-1', dir), over('b1', 'completed', ''));
   await runsLong(0);
+});
+
+it('puts a new chat into the group of the one that started it, of its worktree or of its pull request: once, and never against the user', async () => {
+  const dir = repo('code/shop');
+  const side = path.join(home, 'code/shop-side');
+  git(dir, 'worktree', 'add', '--quiet', '-b', 'side', side);
+  const link = (sid: string, number: number) => ({ type: 'pr-link', sessionId: sid, prNumber: number, prUrl: `https://github.com/acme/shop/pull/${number}`, prRepository: 'acme/shop' });
+  const begin = async (sid: string, cwd: string, name: string, pulls: number[] = [], record = {}) => {
+    session(sid, cwd, name);
+    for (const n of pulls) write(fileOf(sid, cwd), link(sid, n));
+    const its = await open(sid, cwd, '', record);
+    if ('entrypoint' in record) processes.at(-1)!.tty = null;
+    return its;
+  };
+  const app = { entrypoint: 'claude-desktop' };
+  await begin('s-refunds', side, 'Refunds', [8], app);
+  appRecord('refunds', 's-refunds');
+  await begin('s-search', dir, 'Search', [7, 9]);
+  await begin('s-early', side, 'Early');
+  await start();
+  await h.waitFor(() => ['Refunds', 'Search', 'Early'].every((n) => h.chat(n)), 'the first chats');
+  const key = (name: string) => `chat:${h.chat(name).id}`;
+  const { id: projectId } = projectOf('Search')!;
+  const map = (what: object) => h.cmd({ type: 'arrange_map', projectId, ...what });
+  const groups = () => Object.fromEntries(chats().map((c) => [c.name, projectOf(c.name)!.inGroup?.[`chat:${c.id}`] ?? null]));
+  await map({ names: { a: 'Refunds', b: 'Search' }, tasks: { [key('Refunds')]: 'a', [key('Search')]: 'b' } });
+
+  appRecord('kid', 's-kid', { spawnedFrom: { sessionId: 'local_refunds', title: 'Refunds' } });
+  await begin('s-kid', dir, 'Started by it', [9], app); // who started it counts more than the pull request
+  const same = await begin('s-same', side, 'Same worktree');
+  const pull = await begin('s-pull', dir, 'Same pull request', [7]);
+  await begin('s-two', dir, 'Of both', [7, 8]);
+  await begin('s-main', dir, 'Same main folder');
+  const stands = { Refunds: 'a', Search: 'b', Early: null, 'Started by it': 'a', 'Same worktree': 'a', 'Same pull request': 'b', 'Of both': null, 'Same main folder': null };
+  await h.waitFor(() => Object.keys(stands).every((n) => h.chat(n)), 'all of them');
+  await looks();
+  expect(groups()).toEqual(stands);
+
+  // While the app looks who started it he puts one somewhere himself, in no group.
+  const { links } = h.engine as unknown as { links: { looked(): Promise<void> } };
+  let go = () => {};
+  vi.spyOn(links, 'looked').mockReturnValue(new Promise((r) => (go = r)));
+  await begin('s-moved', side, 'Moved by him', [], app);
+  await h.waitFor(() => h.chat('Moved by him') && vi.mocked(links.looked).mock.calls.length, 'the look');
+  await map({ free: { cards: { [key('Moved by him')]: { x: 3, y: 3, of: 'other' } } } });
+  go();
+  await looks();
+  Object.assign(stands, { 'Moved by him': null });
+  expect(groups()).toEqual(stands);
+
+  // He takes one out. Closed for long both leave the map, and he goes on arranging: they come back as they were.
+  await map({ tasks: { [key('Same worktree')]: null } });
+  same.close();
+  pull.close();
+  await h.waitFor(() => h.chat('Same worktree').closedAt && h.chat('Same pull request').closedAt, 'their end');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().some((c) => c.name.startsWith('Same worktree') || c.name === 'Same pull request'), 'they leave');
+  await map({ places: { [key('Search')]: { x: 1, y: 1 } } });
+  await h.close(true);
+  await start();
+  await open('s-same', side);
+  await open('s-pull', dir);
+  await h.waitFor(() => h.chat('Same worktree') && h.chat('Same pull request'), 'they come back');
+  await looks();
+  expect(groups()).toEqual({ ...stands, 'Same worktree': null });
 });

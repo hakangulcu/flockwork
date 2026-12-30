@@ -194,7 +194,9 @@ import { NEWEST_MESSAGES } from '../shared/messages.js';
 import { resultLine } from '../shared/result.js';
 import { nameInShell, nameOfRun } from './run-name.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
-import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
+import { Belongs, leadIn } from './belongs.js';
+import { byOther, SortChats } from './sort.js';
+import { arrange, comeBack, leaveMap, makeGroup, removeGroup, renameGroup, tidy, type ItsChats } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { aboutRequest, EVENTS_READ } from './request-about.js';
@@ -705,6 +707,8 @@ export class Engine {
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
   private readonly links: Links;
+  private readonly belongs: Belongs;
+  private readonly sorting: SortChats;
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
@@ -956,6 +960,19 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
+    this.belongs = new Belongs({
+      project: (id) => this.projects.get(id),
+      chat: (id) => this.chats.get(id ?? ''),
+      chats: () => this.mapChats(),
+      inTask: (id) => this.mapChatsIn(id),
+      task: (id) => this.tasks.get(id),
+      tasks: () => this.tasks.values(),
+      worktreesOf: (task) => this.worktreesOf(task),
+      placeOf: (folder) => gitPlace(folder, this.home),
+      starters: () => this.links.looked(),
+      put: (project, key, group) => this.saveMap(project, arrange(project, this.onMap(project), { tasks: { [key]: group } }, this.mapIds(project))),
+      log: (line) => this.log(line),
+    });
     this.lostEnds = new LostEnds(
       {
         home: this.home,
@@ -1325,6 +1342,49 @@ export class Engine {
       options.unheardMs,
     );
     this.onEvent((event) => this.taskChecks.telling || this.unheard.saw(event));
+    this.sorting = new SortChats({
+      chat: (id) => this.chats.get(id ?? ''),
+      chats: () => [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
+      known: (project) => [...this.removed.values(), ...this.chats.values()].filter((c) => c.projectId === project.id),
+      task: (id) => this.tasks.get(id),
+      project: (id) => this.projects.get(id),
+      accounts: () => this.accounts.values(),
+      separate: (id) => this.isAccountSeparate(id),
+      store: this.store,
+      called: (id) => this.started.callersOf(id).length > 0,
+      limited: (id) => {
+        if (this.policy.on || [...this.rules.values()].some((r) => r.allowedAccounts || r.allowedProviders)) return true;
+        if ([...this.accounts.keys(), ...this.removedAccounts.keys()].some((other) => this.wallBetween(id, other))) return true;
+        // One chat for each pair of accounts that a chat stands for: the wall is the same for the others.
+        const chats = new Map([...this.chats.values(), ...this.removed.values()].map((c) => [`${c.accountId} ${usedAccount(c)}`, c]));
+        return [...chats.values()].some((c) => this.wallBetween(id, c));
+      },
+      reads: (account, model) => {
+        const refused = new Map<string, boolean>(); // many chats have the same places
+        return (chat) => {
+          if (this.isAccountSeparate(usedAccount(chat) ?? '') || this.wallBetween(account.id, chat)) return false;
+          // Also by the rules of the tasks and folders that it was in: what it knows from there stays under them.
+          const cwds = this.policy.on ? [...new Set([chat.cwd, ...(chat.tasks ?? []).flatMap((t) => t.cwd ?? []), ...this.cameFrom(chat)])] : [];
+          return ![...new Set([chat.taskId, ...(chat.tasks ?? []).map((t) => t.id)])].some((taskId) => {
+            const key = JSON.stringify([chat.projectId, taskId, cwds]);
+            const rules = refused.has(key) ? null : this.rulesFor(chat.projectId, taskId, ...cwds);
+            if (rules) refused.set(key, !!(accountRefusal(rules, account) ?? policyModel(rules.policy, account, model)));
+            return refused.get(key)!;
+          });
+        };
+      },
+      refuses: (project, account, model) => {
+        const rules = this.rulesFor(project.id, null);
+        const no = accountRefusal(rules, account) ?? policyModel(rules.policy, account, model);
+        if (no) return `${no}.`;
+        const cannot = this.cannotRun(account);
+        if (cannot) return cannot;
+        return this.readings.accountFull(account.id).full || this.readings.modelFull(account.id, model).full ? `A limit of ${account.name} is used up.` : null;
+      },
+      ask: async (account, question) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal: this.quitting.signal })) ?? { why: 'cli' },
+      used: (accountId, usage) => this.tally.own('chats sorted', null, accountId, usage),
+      iso: () => this.iso(),
+    });
     this.branches = new BranchLooks(
       {
         store: this.store,
@@ -1478,6 +1538,7 @@ export class Engine {
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
+    for (const c of stored) if (byOther(c)) c.startedBy ??= null; // stored before the app marked them
     for (const top of ringTops(stored)) {
       this.log(`${this.who(top.id, top)} was managed by a chat that it manages itself: it stands alone now`);
       top.parentId = null;
@@ -2881,21 +2942,42 @@ export class Engine {
   }
 
   private saveChat(chat: Chat): void {
+    if (byOther(chat)) chat.startedBy ??= null; // it stays when what says so goes
     this.store.putChat(chat);
     if (this.chats.has(chat.id) || chat.removedAt || chat.leftAt) this.emit({ type: 'chat', chat: { ...chat } }); // not one out with its project
   }
 
   private saveTask(task: Task): void {
-    const project = this.projects.get(task.projectId);
-    const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
     const { waitsFor: _now, pullNews: _said, meanwhile: _others, checks: _checks, pair, ...kept } = task;
     this.store.putTask({ ...kept, ...(pair ? { pair: { ...pair, changed: undefined } } : {}) });
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
-    if (left) this.saveMap(project);
+  }
+
+  // Only at this moment: later the task is in no group any more, and its chats are by themselves.
+  private leavesMap(task: Task, status: 'done' | 'dismissed', its = this.itsChats(task)): void {
+    if (task.status === status) return;
+    task.status = status;
+    const project = this.projects.get(task.projectId);
+    if (project && leaveMap(project, this.onMap(project), task, its)) this.saveMap(project, [task]);
   }
 
   private onMap(project: Project): Task[] {
     return [...this.tasks.values()].filter((t) => t.projectId === project.id && (t.status === 'open' || t.status === 'suggested'));
+  }
+
+  // The chats of a map, with the found ones that left it because they are older: they keep their group for when they come back.
+  private mapChats(): Chat[] {
+    return [...this.chats.values(), ...this.leftChats()];
+  }
+  private mapChatsIn(taskId: Id): Chat[] {
+    return this.mapChats().filter((c) => c.taskId === taskId);
+  }
+  private itsChats(task: Task): ItsChats {
+    const chats = this.mapChatsIn(task.id);
+    return { lead: leadIn({ chat: (id) => this.chats.get(id ?? ''), inTask: () => chats }, task.id)?.id ?? null, all: chats.map((c) => c.id) };
+  }
+  private mapIds(project: Project): Set<Id> {
+    return new Set(this.mapChats().flatMap((c) => (c.projectId === project.id ? [c.id] : [])));
   }
 
   // How the user arranged a project's map, with the tasks that came into a group or left one: all of it or none is kept.
@@ -4695,7 +4777,7 @@ export class Engine {
     const { accountId, projectId, model, effort, effortByUser, permissionMode, readOutside, heardOutside } = first;
     const copy = this.createChat({
       ...{ id, name: this.freeName(projectId, name), accountId, projectId, taskId: task.id, parentId: null, isCoder: true, model, effort, permissionMode },
-      ...{ cwd: task.worktreePath!, sessionId: null, card: structuredClone(first.card), openReason: null },
+      ...{ cwd: task.worktreePath!, sessionId: null, card: structuredClone(first.card), openReason: null, startedBy: null },
       ...(effortByUser ? { effortByUser } : {}),
       ...(readOutside ? { readOutside } : {}),
       ...(heardOutside ? { heardOutside } : {}),
@@ -8242,6 +8324,7 @@ export class Engine {
         task.worktreePath = null;
         task.codeWorktreePath = null;
       }
+      const its = this.itsChats(task);
       for (const c of this.chats.values()) {
         if (!c.found || c.taskId !== task.id) continue;
         this.intoTask(c, { taskId: null, cwd: c.cwd }); // it goes on where the user has it open
@@ -8249,7 +8332,7 @@ export class Engine {
       }
       this.store.atomic(() => {
         this.both.ends(task);
-        task.status = 'done';
+        this.leavesMap(task, 'done', its);
         this.taskLog(task, 'info', text);
         this.saveTask(task);
         for (const { chat, what } of this.closeMergeNeeds(task)) {
@@ -8333,6 +8416,9 @@ export class Engine {
       this.task(task.id); // throws when its project was removed meanwhile
       if (!there) throw new Error(`"${task.name}" cannot be reopened: its worktree or branch is gone. Start a new task${task.branch ? ` from ${task.branch}` : ''} instead.`);
       task.status = 'open';
+      const { groupId } = task;
+      comeBack(project, this.onMap(project), task, this.itsChats(task));
+      if (project.groups?.length) this.saveMap(project, groupId === task.groupId ? [] : [task]);
       this.taskLog(task, 'info', 'Reopened by the user. Its chats are stopped; write to one to go on.');
       this.saveTask(task);
       for (const c of this.chats.values()) if (c.taskId === task.id && c.openElsewhere) this.outside.watch(c, { catchUp: true });
@@ -9064,6 +9150,7 @@ export class Engine {
     this.chats.set(chat.id, chat);
     this.runtime(chat.id);
     this.saveChat(chat);
+    void this.belongs.came(chat);
     return chat;
   }
 
@@ -10446,10 +10533,18 @@ export class Engine {
       case 'arrange_map': {
         const project = this.project(cmd.projectId);
         const names = Object.fromEntries(Object.entries(cmd.names ?? {}).map(([id, name]) => [id, this.groupName(name)]));
-        const chats = new Set([...this.chats.values()].flatMap((c) => (c.projectId === project.id ? [c.id] : [])));
-        this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }, chats));
+        this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }, this.mapIds(project)));
+        const { free } = cmd;
+        if (!free?.first) this.belongs.byHand([cmd.places, cmd.tasks, free?.cards, free?.none].flatMap((x) => Object.keys(x ?? {})).concat(Object.values(free?.order ?? {}).flatMap((keys) => keys ?? [])));
         return null;
       }
+      case 'can_sort':
+        return this.sorting.state(this.project(cmd.projectId));
+      case 'sort_chats':
+        // `flockwork`, the only other one that gives commands, comes without a window.
+        if (!from) throw new Error('Only the user can ask for that, in the window.');
+        if (this.policy.on) for (const account of this.accounts.values()) if (account.provider === 'claude') await this.policy.askAgain(account);
+        return this.sorting.ask(this.project(cmd.projectId));
       case 'make_group': {
         const project = this.ownProject(cmd.projectId);
         const group = makeGroup(project, randomUUID(), this.groupName(cmd.name), cmd.place);
@@ -10522,7 +10617,7 @@ export class Engine {
         const task = this.task(cmd.taskId);
         if (this.starting.has(task.id)) throw new Error(`Task "${task.name}" is starting; it cannot be dismissed now.`);
         if (task.status !== 'suggested') throw new Error(`Only a suggested task can be dismissed; "${task.name}" is ${task.status}.`);
-        task.status = 'dismissed';
+        this.leavesMap(task, 'dismissed');
         this.taskLog(task, 'info', 'Dismissed by the user.');
         this.saveTask(task);
         if (task.suggestedBy && this.chats.has(task.suggestedBy)) {
