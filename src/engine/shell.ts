@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
 import { ask } from '../main/shell-lines.js';
+import { withoutFront } from '../main/terminal-front.js';
 import { dropClaudeCodeVars, killTree } from './adapters/common.js';
 import { ENGINE_MARK, signalGroup, watchGroup } from './adapters/own-group.js';
 import { chatGitConfig } from './git-config.js';
@@ -45,7 +46,7 @@ export async function addShellPath(env: NodeJS.ProcessEnv): Promise<void> {
   const said = await ask(env.SHELL || '/bin/zsh', ['-ilc', 'echo; echo its-path; /usr/bin/printenv PATH'], userEnv());
   const now = /^its-path\n(\/.*)$/m.exec(said ?? '')?.[1]?.split(':') ?? [];
   const has = (env.PATH ?? '').split(':').filter(Boolean);
-  env.PATH = [...has, ...now.filter((dir) => dir.startsWith('/') && !has.includes(dir))].join(':');
+  env.PATH = withoutFront([...has, ...now.filter((dir) => dir.startsWith('/') && !has.includes(dir))].join(':'));
 }
 
 export function runShell(command: string, cwd: string, onOutput: (text: string) => void): ShellRun {

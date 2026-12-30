@@ -5,7 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { FROM_A_CHAT, callerChat, callerRefusal, chatAbove, refusalFor, type ChatsByProcess, type Proc } from './caller.js';
+import { FROM_A_CHAT, callerChat, callerRefusal, chatAbove, refusalFor, refusalToShow, type ChatsByProcess, type Proc } from './caller.js';
 
 const p = (pid: number, ppid: number, tty: string | null = null): Proc => ({ pid, ppid, tty });
 const ENGINE = 10;
@@ -24,6 +24,15 @@ it('lets the terminal call that the app itself was started from', () => {
   const dev = [p(1, 0), p(30, 1, 'ttys002'), p(ENGINE, 30, 'ttys002'), p(31, 30, 'ttys002'), p(20, ENGINE, 'ttys002')];
   expect(refusalFor(31, dev, ENGINE)).toBeNull();
   expect(refusalFor(20, dev, ENGINE)).toBe(FROM_A_CHAT);
+});
+
+it('lets a companion show only what runs below itself, in a terminal of the user', () => {
+  // A front (32) in the user's terminal, its companion (33), the holder (34) and the CLI (35) on a terminal of its own.
+  const mac = [...all, p(32, 31, 'ttys002'), p(33, 32, 'ttys002'), p(34, 33, 'ttys003'), p(35, 34, 'ttys003'), p(22, 21, 'ttys001'), p(23, 22, 'ttys004'), p(42, 1), p(43, 42)];
+  expect([refusalToShow(33, 34, mac, ENGINE), refusalToShow(33, 35, mac, ENGINE)]).toEqual([null, null]);
+  for (const [caller, holder] of [[33, 33], [33, 31], [33, 23], [33, 99], [31, 1]] as const) expect(refusalToShow(caller, holder, mac, ENGINE), `${holder}`).toContain('does not run in this terminal');
+  expect(refusalToShow(22, 23, mac, ENGINE)).toBe(FROM_A_CHAT);
+  expect(refusalToShow(42, 43, mac, ENGINE)).toContain('terminal window');
 });
 
 it('finds the real process behind a connection', async () => {

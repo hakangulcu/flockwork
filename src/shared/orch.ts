@@ -4,7 +4,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export const ORCH_VERSION = 4; // raise it with every change here: the app may still run an older build than the command
+export const ORCH_VERSION = 5; // raise it with every change here: the app may still run an older build than the command
 // Characters of one line. A start holds at most a first message of MESSAGE_MAX; keys at most a paste of PASTE_MAX, which
 // JSON may make six times as long. What the engine keeps for each of its terminals stays small.
 export const MESSAGE_MAX = 200_000;
@@ -15,7 +15,7 @@ export const SCREEN_LINE_MAX = 16_000_000; // from the engine: a whole picture
 export const IN_CHAT = 'ORCHESTRATOR_CHAT'; // set in the environment of everything the engine starts
 
 export type OrchCli = 'claude' | 'agy';
-interface Size {
+export interface Size {
   cols: number;
   rows: number;
 }
@@ -63,6 +63,18 @@ export type FromDoor =
   | { type: 'screen'; data: string; start?: Size; size?: Size } // as the window's 'screen' event
   | { type: 'unheard'; text: string } // the answer, in lines; the last one too
   | { type: 'end'; ok: boolean; text: string }; // the last one
+
+// The other visit: the companion of a chat that the user started in his own terminal (companion.cts) shows the app that terminal. Companions
+// live for days and meet newer apps, and older ones after a step back: what stands here never changes. `form` is 2 for another
+// kind. What one side does not know the other leaves out, and an app that wants none of it ends the visit: the companion then asks again later.
+export type FromCompanion =
+  | { type: 'shows'; form: 1; pid: number } // the first line. pid: the process that holds the CLI in the terminal shown
+  // After the answer below: first all that was drawn so far, then what is drawn, in its order.
+  | ({ type: 'size' } & Size) // what follows is drawn at this size
+  | { type: 'data'; data: string } // base64: a piece may end in the middle of a sign
+  | ({ type: 'gap' } & Size) // what stood here is not kept any more
+  | { type: 'suspended'; on: boolean }; // Ctrl+Z, and fg
+export const WATCHING = { type: 'watching' } as const; // the only thing the app says to it
 
 export const dataDirOf = (env: NodeJS.ProcessEnv): string =>
   path.resolve(env.ORCHESTRATOR_DATA_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'Orchestrator'));

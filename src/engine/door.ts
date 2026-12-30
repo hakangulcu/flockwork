@@ -4,6 +4,8 @@
 // Beside that one narrow slit, for a chat: `unheard` gives the chat that calls the findings of the branches that it led itself, as a text, and then
 // the connection ends. Which chat calls the app finds out from the process (caller.ts), and in doubt it gives nothing. It opens, answers and
 // changes nothing, and no other message is let through by it.
+// And one that goes the other way: the companion of a chat that the user started in his own terminal shows that terminal here
+// (`shows`, terminal-copies.ts). It gets one line back, and nothing of the app. What it sends is a picture for the windows, never a word of the user.
 
 import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
@@ -11,23 +13,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { appError, oneLine } from '../shared/clean.js';
-import { BRANCH_MAX, BRANCHES_MAX, LINE_MAX, MESSAGE_MAX, NOT_UNDERSTOOD, ORCH_VERSION, OTHER_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, placesPath, type FromDoor, type OrchStart, type OrchUnheard, type ToDoor } from '../shared/orch.js';
+import { BRANCH_MAX, BRANCHES_MAX, LINE_MAX, MESSAGE_MAX, NOT_UNDERSTOOD, ORCH_VERSION, OTHER_VERSION, START_MAX, WATCHING, doorDir, doorPath, lineReader, pathFits, placesPath, type FromCompanion, type FromDoor, type OrchStart, type OrchUnheard, type ToDoor } from '../shared/orch.js';
 import type { Account, AppState, Chat, ChatNews, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
 import { cutTo } from '../shared/text.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
 import { expandHome, realPath } from './adapters/common.js';
 import { geminiHome } from './adapters/gemini-common.js';
-import { callerChat, callerRefusal } from './caller.js';
+import { callerChat, callerRefusal, showRefusal } from './caller.js';
 import type { Engine } from './engine.js';
 import { nameKey, plainName } from './letters.js';
 import { policyModel } from './policy.js';
 import { accountRefusal, type MergedRules } from './rules.js';
 import { gitPlace, listBranches } from './repos.js';
 import type { Viewer } from './screens.js';
+import { TerminalCopy } from './terminal-copies.js';
 import { repoProblem } from './worktrees.js';
 
 const MAX_OPEN = 32; // terminals at a time
+const MAX_SHOWN = 100; // the user's own ones, each up to a million characters
 const START_MS = 10_000; // a caller says within this what it wants
 const ANSWER_MS = 10 * 60_000; // and answers a question within this
 const NO_CLI_MS = 2_000; // a CLI that is started again is back, or says so, within this
@@ -43,6 +47,7 @@ export interface DoorOptions {
   log?: (line: string) => void;
   refusal?: (socket: net.Socket) => Promise<string | null>; // tests: who calls
   caller?: (socket: net.Socket) => Promise<Id | null>; // the same: in which chat's shell
+  showing?: (socket: net.Socket, holder: number) => Promise<string | null>; // the same: does it run what it shows?
 }
 
 export interface Door {
@@ -56,6 +61,19 @@ const text = (v: unknown, max = 4_000): string | null => {
 const isCount = (n: unknown): boolean => Number.isInteger(n) && (n as number) > 0 && (n as number) <= SIZE_MAX;
 const isSize = (m: { cols: unknown; rows: unknown }): boolean => isCount(m.cols) && isCount(m.rows); // the screen keeps it within what it takes
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + path.sep);
+
+// Null: not from a companion, or of a kind that this app does not know.
+function readShown(line: string): FromCompanion | null {
+  try {
+    const m = JSON.parse(line) as FromCompanion;
+    if (m.type === 'shows') return m.form === 1 && Number.isInteger(m.pid) && m.pid > 1 ? m : null;
+    if (m.type === 'data') return typeof m.data === 'string' ? m : null;
+    if (m.type === 'size' || m.type === 'gap') return isSize(m) ? m : null;
+    return m.type === 'suspended' && typeof m.on === 'boolean' ? m : null;
+  } catch {
+    return null;
+  }
+}
 
 // Null: not from the `flockwork` command.
 function readMessage(line: string): ToDoor | null {
@@ -247,6 +265,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
   const home = options.home ?? os.homedir();
   const log = options.log ?? (() => {});
   const refusal = options.refusal ?? callerRefusal;
+  const showing = options.showing ?? showRefusal;
   const caller = options.caller ?? ((socket) => callerChat(socket, (processes) => engine.chatsIn(processes)));
   const socketPath = doorPath(dataDir);
   if (!pathFits(socketPath)) {
@@ -261,6 +280,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
   rmSync(socketPath, { force: true }); // of an engine that was killed: the data folder's lock is ours
 
   const visits = new Set<(end: FromDoor) => void>();
+  const shown = new Set<net.Socket>();
 
   const visit = (socket: net.Socket): void => {
     let state: 'new' | 'busy' | 'asks' | 'open' | 'over' = 'new';
@@ -339,8 +359,37 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
     };
     let folder: string | null = null;
 
+    // From here on the connection belongs to the copy.
+    let copy: TerminalCopy | null = null;
+    const show = async (holder: number): Promise<void> => {
+      const why = shown.size >= MAX_SHOWN ? 'The app shows no more terminals.' : await showing(socket, holder);
+      if (why) return refuse(why);
+      if (state === 'over' || socket.destroyed) return;
+      leave();
+      copy = new TerminalCopy(holder);
+      engine.terminals.came(copy);
+      shown.add(socket);
+      socket.write(`${JSON.stringify(WATCHING)}\n`);
+    };
+
     const onLine = (line: string): void => {
+      if (copy) {
+        try {
+          const m = readShown(line);
+          if (m) copy.hear(m);
+        } catch {
+          socket.destroy(); // its companion shows it anew
+        }
+        return;
+      }
       if (state === 'over') return;
+      const shows = state === 'new' ? readShown(line) : null;
+      if (shows?.type === 'shows') {
+        state = 'busy';
+        clearTimeout(timer);
+        void show(shows.pid).catch(() => refuse('It did not work.'));
+        return;
+      }
       const m = readMessage(line);
       if (state === 'open' && chatId && m) {
         try {
@@ -394,11 +443,15 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
     const decoder = new StringDecoder('utf8');
     const read = lineReader(onLine, () => (state === 'new' ? START_MAX : LINE_MAX));
     socket.on('data', (chunk) => {
-      if (state === 'over') return;
+      if (state === 'over' && !copy) return;
       if (!read(decoder.write(chunk))) socket.destroy();
     });
     socket.on('error', () => {}); // 'close' follows
-    socket.on('close', () => state !== 'over' && leave());
+    socket.on('close', () => {
+      if (copy) engine.terminals.gone(copy);
+      shown.delete(socket);
+      if (state !== 'over') leave();
+    });
     within(START_MS, () => refuse('The flockwork command said nothing.'));
     if (visits.size > MAX_OPEN) refuse(`The app shows its chats in ${MAX_OPEN} terminals at most.`);
   };
@@ -441,6 +494,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
         if (soon) clearTimeout(soon);
         rmSync(places, { force: true });
         server.close(() => resolve());
+        for (const socket of shown) socket.destroy(); // its companion calls again
         for (const finish of [...visits]) finish({ type: 'end', ok: false, text: 'Flockwork closed, and its chats stopped. You can go on with this one in the app.' });
       }),
   };

@@ -50,6 +50,7 @@ export interface FinderDeps {
   leave(chats: Chat[]): void;
   closed(chat: Chat): void; // one off the map is not open now
   drop(chat: Chat): boolean; // the app's copy; false: it stays, for what only the app has of it
+  sessions(open: readonly OpenSession[], processes: readonly Process[]): void; // all that this look saw, once those that show are on the map
   pastMessages(): Promise<void>; // of all found chats whose past is not read yet, whoever brought them in
   log(line: string): void;
 }
@@ -163,6 +164,7 @@ export class ChatFinder {
     }
     await this.takeLate(byPid);
     if (!this.goesOn()) return;
+    this.deps.sessions(all.map(({ s }) => s), processes);
     await started.settle(processes);
     // Once all of them are here: a message belongs to two.
     await this.deps.pastMessages();
