@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { TABS, chatsOf, isOn, isSmall, isThere, meet, onIsle } from './focus';
-import { asIsle, groundsOf, isShown, isleOf, nameGround, seatOf, type Isle } from './free';
+import { asIsle, emptyBox, groundsOf, isShown, isleOf, nameGround, seatOf, type Isle } from './free';
 import { bounds, layout } from './layout';
 import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
@@ -328,6 +328,27 @@ function cutIt(m: Model, lay: () => void): void {
   anew(m);
 }
 
+// From afar a name keeps its size, so it takes more of the ground the farther all of it is: both are found together.
+function namesAsFar(m: Model, lay: () => void): void {
+  const f = m.isles!;
+  for (let i = 0; i < 8; i++) {
+    const k = Math.min(1, wanted(m)[0]);
+    if (Math.abs(k - f.scale) < 0.002) return;
+    [f.scale, f.news] = [k, true];
+    lay();
+    anew(m);
+  }
+}
+// The first task came, or the last one went, while he looks: all stand elsewhere, so all are measured and fitted as when the map opens.
+// Where he chose a view himself that stays.
+export function allElsewhere(m: Model): void {
+  if (m.auto || m.fits || m.chosen) return refit(m, true);
+  const look: Look = [m.k, m.tx, m.ty];
+  m.auto = true;
+  settle(m, true);
+  [m.auto, m.aim, m.still] = [false, null, 0];
+  [m.k, m.tx, m.ty] = look;
+}
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
@@ -344,6 +365,10 @@ export function settle(m: Model, soft = false): void {
   const from = opens(m) ? null : m.laid;
   const layAll = () => {
     m.laid = from;
+    if (m.isles?.fresh && !m.isles.drawn && !opens(m)) {
+      m.isles.packed = null; // for the cards as they are drawn in this way
+      for (const c of m.chats) c.kept = 0;
+    }
     layout(m);
   };
   if (m.isles?.drawn && !opens(m)) {
@@ -351,6 +376,7 @@ export function settle(m: Model, soft = false): void {
     m.rows = Math.max(0, rows);
     layAll();
     anew(m);
+    namesAsFar(m, layAll);
     [m.aim, m.still, m.swift, m.alive] = [null, soft ? 0 : 9, soft ? 0.9 : 0, soft && alive];
     [m.k, m.tx, m.ty] = soft ? was : wanted(m);
     return;
@@ -392,6 +418,7 @@ export function settle(m: Model, soft = false): void {
   }
   countRows(m, from);
   if (m.isles) m.isles.drawn = { level: m.level, KF: m.KF };
+  if (m.isles && !(m.isles.fresh && opens(m))) namesAsFar(m, layAll);
   // In another window he goes on looking at all of it; so are all who heard a sentence shown, also on a map that is lit as it opens.
   if (m.cut && (all || m.heard)) m.all = all ?? { over: false, lettering: null };
   m.aim = null;
@@ -813,9 +840,27 @@ export function slideAgain(m: Model, was: Pressed | null, now: Omit<Pressed, 'ed
 /* ---------- one task alone, and back ---------- */
 
 const windowOf = (m: Model): string => `${m.VW} ${m.VH}`;
-const lookNow = (m: Model): Look => (m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]));
+export const lookNow = (m: Model): Look => (m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]));
 const isAt = (a: Look, b: Look): boolean => a.every((v, i) => Math.abs(v - b[i]!) < (i ? 0.5 : 0.0005));
 
+// Whether all of that is in sight once the map stands.
+export function sees(m: Model, b: Box, [k, tx, ty] = lookNow(m)): boolean {
+  return b[0] * k + tx >= EDGE && b[2] * k + tx <= rightOf(m) - EDGE && b[1] * k + ty >= m.top.bottom && b[3] * k + ty <= low(m) - FOOT;
+}
+// A new task without a chat: the map goes only as far as it has to, until all of it is in sight.
+export function toNew(m: Model, t: Isle): void {
+  const look = lookNow(m);
+  let k = look[0];
+  let b = emptyBox(m, seatOf(t), k);
+  while (k > LEAST && (b[2] - b[0]) * k > rightOf(m) - 2 * EDGE) b = emptyBox(m, seatOf(t), (k *= 0.9)); // beside an open side
+  if (sees(m, b)) return;
+  // About the middle of what he sees it gets no other size.
+  const [mx, my] = [rightOf(m) / 2, m.VH / 2];
+  const [tx, ty] = [mx - ((mx - look[1]) / look[0]) * k, my - ((my - look[2]) / look[0]) * k];
+  const into = (was: number, lo: number, hi: number, from: number, to: number) => was + Math.max(0, from - (lo * k + was)) - Math.max(0, hi * k + was - to);
+  forHim(m);
+  [m.aim, m.swift, m.moving] = [[k, into(tx, b[0], b[2], EDGE, rightOf(m) - EDGE), into(ty, b[1], b[3], m.top.bottom + ROOF, low(m) - FOOT)], 0.9, true];
+}
 // The task comes as near as it fits, and all others go. Once more, and it comes near again.
 export function toTask(m: Model, t: Isle): void {
   const fitIt = (b: Box) => fitBox(m, b);
