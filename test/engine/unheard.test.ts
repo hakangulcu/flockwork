@@ -8,8 +8,10 @@ import { findingsIn, type HeardReport, materialOf, moreIn, toldIn, type ToldWord
 import { leadOf } from '../../src/shared/lead.js';
 import { DONE_CHECKS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
 import { doneIn, quietIn } from '../../src/engine/unheard-done.js';
+import { closingOf } from '../../src/engine/unheard-points.js';
 import { chatsWords } from '../../src/shared/others.js';
 import type { Account, Id, Task, TranscriptItem, Unheard, WindowCommandBody } from '../../src/shared/protocol.js';
+import { untoldIn } from '../../src/shared/unheard.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
 
 const at = (min: number) => new Date(Date.parse('2026-12-24T09:00:00Z') + min * 60_000).toISOString();
@@ -162,6 +164,35 @@ describe('what of the answer about the change counts', () => {
   });
 });
 
+describe('the points of a report', () => {
+  const kinds = (text: string) => closingOf(text).points.map((p) => [p.kind, p.text]);
+  const [LEFT, BEYOND, GUESSED, ALONE] = ['left out', 'changed beyond the order', 'guessed', 'decided alone'];
+
+  it.each([
+    ['plain', 'Left out or unfinished: no phone was tried.\nChanged beyond the order: two names.\nStand-in or guessed values: 30 days.\nOpen points decided alone: the order of the list.'],
+    ['bold', '**Left out or unfinished:** no phone was tried.\n\n**Changed beyond the order**: two names.\n\n**Stand-in or guessed values:** 30 days.\n\n**Open points decided alone:** the order of the list.'],
+    ['numbered', '1. **Left out or unfinished:** no phone was tried.\n2. Changed beyond the order: two names.\n3. Stand-in or guessed values: 30 days.\n4. Open points decided alone: the order of the list.'],
+    ['headings with a list', '**Left out or unfinished**\n- no phone was tried.\n\n**Changed beyond the order**\n- two names.\n\n## Stand-in or guessed values\n\n- 30 days.\n\n### Open points decided alone\n1. the order of the list.'],
+    ['in short', '- Left out: no phone was tried.\n- Done beyond the order: two names.\n- Guessed values: 30 days.\n- Decided alone: the order of the list.'],
+  ])('reads them when they are %s, and leaves the rest of the report', (_, lines) => {
+    const got = closingOf(`All is built. I left out nothing on purpose.\n\n${lines}\n\nHead: abc123`);
+    expect(got.points.map((p) => [p.kind, p.text])).toEqual([[LEFT, 'no phone was tried.'], [BEYOND, 'two names.'], [GUESSED, '30 days.'], [ALONE, 'the order of the list.']]);
+    expect(got.rest).toMatch(/^All is built\. I left out nothing on purpose\.\s+Head: abc123$/);
+  });
+
+  it('cuts them into single matters, each a piece of the report, and takes "none" for nothing', () => {
+    expect(kinds('Left out: The button is still untried (no phone; its words are tested). I tried the pair with invented data only.')).toEqual([[LEFT, 'The button is still untried (no phone; its words are tested).'], [LEFT, 'I tried the pair with invented data only.']]);
+    expect(kinds('Left out: if one of two is refused, the chat stays at work until the other ends, and "At work" can remain when nobody answers.')).toHaveLength(2);
+    expect(kinds('Changed beyond the order: both say "not run". That page is shared with the old look. It is small.')).toEqual([[BEYOND, 'both say "not run".'], [BEYOND, 'That page is shared with the old look. It is small.']]);
+    expect(kinds('Guessed values: (1) 30 s, not measured (2) e.g. the name; `a; b. C` as it was')).toEqual([[GUESSED, '30 s, not measured'], [GUESSED, 'e.g. the name'], [GUESSED, '`a; b. C` as it was']]);
+    expect(kinds('Decided alone: two things:\n- the order\n  of the list\n  - by name\n- no sound')).toEqual([[ALONE, 'the order\n  of the list\n  - by name'], [ALONE, 'no sound']]);
+    expect(kinds('Left out: none.\nGuessed values: none in the code. The words of the error come from the fakes.\nDecided alone: nothing')).toEqual([[GUESSED, 'The words of the error come from the fakes.']]);
+    expect(kinds('Left out: none of the pages was tried.\nGuessed values: none, but the rate of the day is of last week.')).toHaveLength(2);
+    // Words of a report that only sound like it, and the form of an order between ``` marks.
+    expect(closingOf('Left out the third table, as you said.\n```\nLeft out: <what>\n```')).toMatchObject({ points: [], closes: false });
+  });
+});
+
 describe('the material', () => {
   it('has every report whole, and all that was told; of a long talk what speaks of the task, the first words after each report and the newest', () => {
     const reports = [report('One', 5), report('Two', 7, 'Reviewer')];
@@ -219,6 +250,8 @@ describe('in the engine', () => {
   let shift: number;
   let taskId: Id;
   let questions: (LoneQuestion & { account: string })[];
+  let points: LoneQuestion[]; // about the points with which agents closed their reports
+  let hears: (text: string) => LoneAnswer;
   let gives: (q: LoneQuestion) => LoneAnswer | Promise<LoneAnswer>;
   // What was done, and the check of what came of that.
   let looks: LoneQuestion[];
@@ -232,6 +265,7 @@ describe('in the engine', () => {
   const begin = async (dataDir?: string) => {
     h = await startHarness({ dataDir, log: (line) => logged.push(line), unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
     h.claude.askAlone = async (account: Account, q) => {
+      if (q.text.includes('\n===== THE POINTS =====')) return points.push(q), hears(q.text);
       if (q.system === DONE_SYSTEM) {
         const check = q.text.startsWith(DONE_CHECKS.c2);
         (check ? checks : looks).push(q);
@@ -243,7 +277,8 @@ describe('in the engine', () => {
   };
   beforeEach(async () => {
     shift = 0;
-    [questions, looks, checks] = [[], [], []];
+    [questions, looks, checks, points] = [[], [], [], []];
+    hears = () => ({ text: '{"points": [], "else": []}', usage });
     finds = () => ({ text: '{"silent": []}', usage });
     checked = () => ({ text: '{"checks": [{"told": null, "asked": null, "why": "He would stop.", "act": "yes"}]}', usage });
     gives = () => ({ text: answer(says(WARNS)), usage });
@@ -308,7 +343,7 @@ describe('in the engine', () => {
     const lead = h.chat('Lead').id;
     expect(unheard()).toMatchObject({ leadId: lead, newer: null, earlier: [], answer: { model: 'Sonnet', reports: 1, leftOut: 0, findings: [{ kind: 'open', by: { chatId: h.chat('Coder').id }, text: WARNS, told: null }] } });
     // Under its own name in what the task used.
-    await h.waitFor(() => h.engine.snapshot().use?.chats.some((c) => c.chatId === 'app:reports compared' && c.week.tokens?.input === 8_300), 'its use');
+    await h.waitFor(() => h.engine.snapshot().use?.chats.some((c) => c.chatId === 'app:reports compared' && c.week.tokens?.input === 2 * 8_300), 'its use');
     expect(h.engine.snapshot().unheard).toMatchObject({ on: true, most: 20, today: 1, ways: [{ provider: 'claude', model: 'Sonnet', effort: 'low' }], fixed: null });
 
     // Neither the answer nor time nor a restart leads to another question, and no chat hears of it.
@@ -357,6 +392,36 @@ describe('in the engine', () => {
     await round('Looked again.', 'It is mended, really.');
     await answered(5);
     expect(unheard()).toMatchObject({ answer: { findings: [{ text: WARNS, did: { what: 'back' } }] }, earlier: [] });
+  });
+
+  it('asks beside it of which points of the reports he was told: what is worth a stop stands with the warnings, the others wait for nobody', async () => {
+    await team();
+    gives = () => ({ text: answer(), usage });
+    const point = (n: number, x: object = {}) => ({ n, told: null, whose: 'his', why: '', stop: false, ...x });
+    hears = () => ({ text: JSON.stringify({ points: [point(1, { stop: true }), point(2), point(3)], else: [] }), usage });
+    await round('Built.\n\nLeft out: the old cards. The mail names one card.\nDecided alone: the order of the list.', 'It works.');
+    await until('answered');
+    expect(points).toHaveLength(1);
+    const list = () => unheard()!.points!.list;
+    expect(list().map((p) => [p.text, !!p.stop])).toEqual([['the old cards.', true], ['The mail names one card.', false], ['the order of the list.', false]]);
+    expect(untoldIn(unheard()!.points, []).his).toHaveLength(2);
+    expect(h.engine.snapshot().unheard!.today).toBe(1);
+
+    // He knows them all, also after the next answer, which asks only about the one that is left.
+    const two = list().slice(1).map((p) => p.id);
+    await window({ type: 'unheard_known', taskId, finding: two, on: true });
+    expect(untoldIn(unheard()!.points, [])).toMatchObject({ his: [], known: [{}, {}] });
+    hears = () => ({ text: JSON.stringify({ points: [point(1, { told: 'The old cards stay out.' })], else: [] }), usage });
+    await h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'The old cards stay out.' });
+    await h.waitFor(() => points.length === 2 && unheard()?.state === 'answered', 'the next answer');
+    expect(points[1]!.text).toMatch(/===== THE POINTS =====\n1\. \[left out\] the old cards\.\n\n=====/);
+    expect(list()[0]).toMatchObject({ quiet: { told: 'The old cards stay out.' } });
+    expect(list()[0]!.stop).toBeUndefined();
+    expect(untoldIn(unheard()!.points, []).known).toHaveLength(2);
+    await window({ type: 'unheard_known', taskId, finding: two, on: false });
+    expect(untoldIn(unheard()!.points, []).his).toHaveLength(2);
+    await quiet();
+    expect(points).toHaveLength(2);
   });
 
   it('names a task whose change it could not read by its ID in the log, never by its name', async () => {

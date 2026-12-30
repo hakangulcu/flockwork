@@ -8,21 +8,23 @@
 // - It is about what a Claude chat told him. That chat is the one whose command pushed the branch, or the one that it works for. When the app
 //   cannot say which, it does not look, and says so in its log. A branch of a task has the look of the task, and none here.
 // - It waits until that chat had its turn to tell him what came of the work.
+// - The points with which the agents closed their reports are asked about once, as most reports are of several branches: at the first of these that
+//   has a look. A later look at the same branch asks again only about those that he was not told and does not know.
 // - What others wrote is material, as in unheard.ts. No chat hears of an answer by itself. The chat that led the work can ask (`flockwork unheard`):
 //   then the look of its own branches runs at once, as ever one for each commit. Which chat asks the app finds out itself (caller.ts). Once its turn
 //   is over one small question says which of the findings that it got it told him, also once for each commit: that starts no turn either.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { usedAccount, type Account, type BranchFinding, type BranchLook, type Chat, type EngineEvent, type Id, type IsoTime, type OutsideText, type Project, type Task, type UnheardFinding } from '../shared/protocol.js';
+import { usedAccount, type Account, type BranchFinding, type BranchLook, type Chat, type DoneFinding, type EngineEvent, type Id, type IsoTime, type OutsideText, type Project, type Task, type UnheardFinding } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
-import { holdsQuote, sameQuote, sentQuote } from '../shared/quote.js';
-import { same } from '../shared/unheard.js';
+import { holdsQuote, sameQuote } from '../shared/quote.js';
+import { isPoint, same } from '../shared/unheard.js';
 import { cutTo } from '../shared/text.js';
 import type { LoneAnswer } from './adapters/types.js';
 import { isText, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { timesIn } from './trail.js';
-import { askDone, cleaned, dayOf, findingsIn, type HeardReport, materialOf, MODEL_READ, moreIn, RESTS, toldIn, TURNS, type UnheardLook } from './unheard.js';
+import { askDone, cleaned, dayOf, findingsIn, type HeardReport, marked, materialOf, MODEL_READ, moreIn, RESTS, sentWords, toldIn, TURNS, type UnheardLook, withDid } from './unheard.js';
 import { type AskedBranch, askedText, heldSays, isAnswer, loudOf } from './unheard-asked.js';
 import { readChange } from './unheard-change.js';
 import { Commands } from './unheard-commands.js';
@@ -30,7 +32,8 @@ import { checkedAgain, checkText, type DoneMaterial, partsOf, quietIn, ranOf, RO
 import { type BranchWork, type Named, orderBehind, type Pusher, spokeSince, turnsForHim, type Whole, workOf } from './unheard-lead.js';
 import { baseOfHead, beforeMerge, begunAt, type Folders, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, type Pushed, pushedAt } from './unheard-pushed.js';
 import { type Around, branchAt, type Cuts, mayHaveWritten, pusherOf, READ_MS } from './unheard-pusher.js';
-import { DONE_SYSTEM, doneCheck, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
+import { type Line, type PointsMaterial, pointsMaterial, pointsOf } from './unheard-points.js';
+import { DONE_SYSTEM, doneCheck, POINTS_QUESTION, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after a chat came to rest
 const DAY_MS = 24 * 3_600_000;
@@ -120,12 +123,16 @@ export interface Asked {
 }
 
 type Finding = BranchLook['findings'][number];
-const isLoud = (f: Finding): boolean => ('what' in f ? !f.quiet : f.kind !== 'open');
-const bothOf = (f: Finding): (Finding | UnheardFinding)[] => ('what' in f && f.warned ? [f, f.warned] : [f]); // one matter, in one row
+const isLoud = (f: DoneFinding | UnheardFinding): boolean => ('what' in f ? !f.quiet : !!f.stop || !(f.kind === 'open' || isPoint(f)));
+const bothOf = (f: Finding | UnheardFinding): (Finding | UnheardFinding)[] => ('what' in f && f.warned ? [f, f.warned] : [f]); // one matter, in one row
 // Is it the same matter at another branch? Words of the same report that he knew whole, or the same line of the same command, whatever the model
 // says of it. What the change shows is of its own branch.
-const sameElsewhere = (known: Finding, f: Finding): boolean =>
+const sameElsewhere = (known: Finding | UnheardFinding, f: Finding | UnheardFinding): boolean =>
   bothOf(known).some((k) => 'seq' in k.place && 'seq' in f.place && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && ('what' in f ? 'what' in k && k.line === f.line : !('what' in k) && k.at === f.at && holdsQuote(k.text, f.text)));
+const pointsIn = (l: BranchLook): UnheardFinding[] => l.points?.list ?? [];
+const allOf = (l: BranchLook): (Finding | UnheardFinding)[] => [...l.findings, ...pointsIn(l)];
+// The points of reports that this look asked about.
+const askedIn = (l: BranchLook): UnheardFinding[] => [...l.findings.flatMap(bothOf).filter(isPoint), ...pointsIn(l)];
 const isOpen = (l: BranchLook): boolean => l.findings.some((f) => f.loud && !f.did); // with a loud finding that he did nothing with
 
 export class BranchLooks {
@@ -135,6 +142,7 @@ export class BranchLooks {
   private readonly stood = new Map<Id, Map<string, { branch: string | null; at: number }>>(); // by project: the folders that git named, and when last
   private readonly commands = new Map<Id, Commands>(); // by project, for one round
   private readonly pushers = new Map<Id, Pusher>(); // by look, since the app began
+  private readonly lines = new Map<Id, readonly Line[]>(); // by look: the points of reports that a model reads now
   private readonly mergesAt = new Map<Id, string>(); // where the base stood when git said last that it has not the commit of this look
   private readonly rested = new Set<Id>(); // projects of which a chat came to rest since git was asked
   private shutFor: string | null = null; // as the log has it
@@ -580,6 +588,8 @@ export class BranchLooks {
       return this.no(head, SAME);
     }
     const one = compared.reports.length ? materialOf({ title: compared.title, reports: compared.reports, told: compared.told, pull: null }) : null;
+    const { was, others } = this.pointsBefore(project.id, lead.chat.id, head.ref.slice('refs/remotes/'.length));
+    const three = pointsMaterial({ title: compared.title, reports: compared.reports, told: compared.told }, was, others);
     let two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null = null;
     if (change) {
       const material: DoneMaterial = { title: head.branch, asked, orders, reports, told: toldIn({ reports, told: compared.told }, ROOM.told), change, ran: await ranOf(store, commands, secrets), beside: work.beside, away: work.away };
@@ -592,11 +602,12 @@ export class BranchLooks {
     if (this.stop.signal.aborted || !this.project(project.id) || !now || moved || !may()) return (w.later = deps.now() + TELLS_MS), false;
     const way = WAYS.claude!;
     const at = this.iso();
+    const asksAny = !!(one || two || three?.text);
     const start: BranchLook = {
       ...{ id: randomUUID(), chatId: lead.chat.id, chatName: lead.chat.name, projectId: project.id, remote: head.ref.slice('refs/remotes/'.length), branch: head.branch, commit: head.commit, pushedAt: by.at, pull: work.pull },
       by: { chatId: by.chat.id, agent: by.agent },
       ...(asks ? { asked: { at: asks } } : {}),
-      ...{ at, state: one || two ? 'asking' : 'not', model: way.name, began: work.began, findings: [] },
+      ...{ at, state: asksAny ? 'asking' : 'not', model: way.name, began: work.began, findings: [] },
       told: compared.told.filter((w) => w.about).slice(-TOLD.words).map((w) => ({ at: w.at, text: cutTo(w.text, TOLD.letters), place: w.place })),
       reports: { read: one?.reports.length ?? 0, leftOut: reports.length - (one?.reports.length ?? 0), ...(one ? {} : { why: reports.length ? 'big' : 'none' }) },
       change: { letters: { read: change?.read ?? 0, of: change?.of ?? 0 }, commands: { read: two?.material.ran.read ?? 0, of: commands.length }, ...(two ? {} : { why: change === null ? 'big' : 'failed' }) },
@@ -604,55 +615,74 @@ export class BranchLooks {
     store.atomic(() => {
       store.putBranchTried(head.commit, sum, at);
       this.put(start);
-      if (one || two) shared.spend();
+      if (asksAny) shared.spend();
       store.keep(); // on the disk before it costs anything, also when the power goes
     });
     this.pushers.set(start.id, by);
     shared.tell();
     this.tidy();
-    if (one || two) this.reads(this.ask(start, lead, way, one, two));
+    if (three?.text) this.lines.set(start.id, three.asked.map(({ report: r, text }) => ({ at: r.at, place: r.place, text })));
+    if (asksAny) this.reads(this.ask(start, lead, way, one, two, three).finally(() => this.lines.delete(start.id)));
     return true;
   }
 
-  private async ask(start: BranchLook, lead: Lead, way: Way, one: ReturnType<typeof materialOf>, two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null): Promise<void> {
+  // The points of reports that looks before have: those of this branch, and those of others of the same chat, which are not asked about again. Of each
+  // branch the newest look counts, as in the window, and one that a model reads now.
+  private pointsBefore(projectId: Id, chatId: Id, remote: string): { was: UnheardFinding[]; others: Line[] } {
+    const seen = new Set<string>();
+    const mine = this.looks.filter((l) => l.projectId === projectId && l.chatId === chatId && l.state === 'looked' && !seen.has(l.remote) && !!seen.add(l.remote));
+    const reads = this.looks.filter((l) => l.chatId === chatId && l.remote !== remote).flatMap((l) => this.lines.get(l.id) ?? []);
+    return { was: mine.filter((l) => l.remote === remote).flatMap(askedIn), others: [...mine.filter((l) => l.remote !== remote).flatMap(askedIn), ...reads] };
+  }
+
+  private async ask(start: BranchLook, lead: Lead, way: Way, one: ReturnType<typeof materialOf>, two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null, three: PointsMaterial | null): Promise<void> {
     const closing = () => this.stop.signal.aborted;
     const reportOf = (f: UnheardFinding) => one!.reports.find((r) => r.at === f.at && r.place.seq === f.place.seq && r.place.chatId === f.place.chatId)!;
+    const ask = (question: string, text: string) => this.shared.askModel('reports compared', null, lead, way, SYSTEM, question, text);
     const compare = async () => {
-      const warned = one && (await this.shared.askModel('reports compared', null, lead, way, SYSTEM, QUESTIONS[way.questions[0]!], one.text));
+      const [warned, heard] = await Promise.all([one && ask(QUESTIONS[way.questions[0]!], one.text), three?.text ? ask(POINTS_QUESTION, three.text) : null]);
       const read = warned && !('why' in warned) ? findingsIn(warned.text, one!.reports, one!.told) : null;
       const found = read && read.findings;
-      for (const f of found ?? []) {
-        const outside = await this.outsideOf(reportOf(f));
-        if (outside) f.outside = outside;
-        if (reportOf(f).unplaced === 'doubt') f.unplaced = true;
+      for (const f of found ?? []) if (reportOf(f).unplaced === 'doubt') f.unplaced = true;
+      const points = three && pointsOf(three, heard, this.iso(), way.name);
+      const reports = [...(one?.reports ?? []), ...(three ? [...three.asked.map((p) => p.report), ...three.reports] : [])];
+      await marked([...(found ?? []), ...(points?.list ?? [])], reports, (r) => this.outsideOf(r));
+      // One matter once: what the other question found takes the stop, and else the point stands by itself.
+      for (const p of points?.list ?? []) {
+        const twin = p.stop && found?.find((f) => f.at === p.at && f.place.seq === p.place.seq && f.place.chatId === p.place.chatId && sameQuote(f.text, p.text));
+        if (twin) (twin.stop = true), delete p.stop;
       }
-      return { warned, found, read };
+      return { warned, found, read, points };
     };
     const compared = compare();
-    const [{ warned, found, read: counted }, done] = await Promise.all([
+    const [{ warned, found, read: counted, points }, done] = await Promise.all([
       compared,
       two &&
         askDone(
           (question, text) => this.shared.askModel('change looked at', null, lead, way, DONE_SYSTEM, question, text),
           ...([way, two.material, two.parts, () => this.iso(), closing] as const),
-          async () => ((await compared).found ?? []).filter((f) => isLoud({ ...f, loud: true })),
+          async () => (({ found: f, points: p }) => [...(f ?? []), ...(p?.list ?? []).filter((x) => !x.did)].filter(isLoud))(await compared),
         ),
     ]);
     if (closing()) return; // the next start says that it failed
     const more = found ? moreIn((warned as Extract<LoneAnswer, { text: string }>).text) : 0;
     // What he knew of an earlier commit of the branch he knows here, and what he knew of a report or a command also when that stood at another branch.
-    const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => l.findings.filter((f) => f.did));
-    const knewOf = this.looks.filter((l) => l.chatId === start.chatId).flatMap((l) => l.findings.filter((f) => f.did));
-    const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && holdsQuote(a.text, b.text));
+    const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => allOf(l).filter((f) => f.did));
+    const knewOf = this.looks.filter((l) => l.chatId === start.chatId).flatMap((l) => allOf(l).filter((f) => f.did));
+    // A point can be a few words, which another text holds by chance.
+    const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && holdsQuote(a.text, b.text) && (!isPoint(b) || holdsQuote(b.text, a.text)));
     // What the change shows for the first time is new to him, also beside a warning that he knew.
-    const same = (k: Finding, now: Finding) => bothOf(k).some((x) => oneIs(x, now));
+    const same = (k: Finding | UnheardFinding, now: Finding | UnheardFinding) => bothOf(k).some((x) => oneIs(x, now));
+    const didOf = (f: Finding | UnheardFinding) => (knew.find((k) => same(k, f)) ?? knewOf.find((k) => sameElsewhere(k, f)))?.did;
     const ofChange = done && 'findings' in done ? done.findings : [];
-    const findings = [...ofChange, ...(found ?? []).filter((f) => !ofChange.some((d) => d.warned === f))].map((f): BranchFinding => {
-      const as = { ...f, loud: true } as BranchFinding;
-      const did = (knew.find((k) => same(k, as)) ?? knewOf.find((k) => sameElsewhere(k, as)))?.did;
-      return { ...as, loud: isLoud(as), ...(did ? { did } : {}) };
+    const all = points?.list ?? [];
+    const findings = [...ofChange, ...[...(found ?? []), ...all.filter((p) => p.stop)].filter((f) => !ofChange.some((d) => d.warned === f))].map((f) => {
+      const as = { ...f, loud: isLoud(f) } as BranchFinding;
+      return withDid(as, didOf(as) ?? as.did);
     });
-    const read = !!found || (!!done && 'findings' in done);
+    const list = all.filter((p) => !p.stop).map((p) => withDid(p, didOf(p) ?? p.did));
+    const heard = !!three?.text && !points?.why;
+    const read = !!found || heard || (!!done && 'findings' in done);
     const { asked } = this.looks.find((l) => l.id === start.id) ?? start; // its chat can have asked for it meanwhile
     this.put({
       ...start,
@@ -661,6 +691,7 @@ export class BranchLooks {
       findings: findings.sort((a, b) => Number(b.loud) - Number(a.loud)),
       reports: { ...start.reports, ...(more ? { more } : {}), ...(counted?.alreadyTold ? { alreadyTold: counted.alreadyTold } : {}), ...(counted?.unplaced ? { unplaced: counted.unplaced } : {}), ...(warned && 'why' in warned ? { why: warned.why } : one && !found ? { why: 'unreadable' } : {}) },
       change: { ...start.change, ...(done && 'not' in done ? { why: done.not.why } : done?.unplaced ? { unplaced: done.unplaced } : {}) },
+      ...(points ? { points: { ...points, list } } : {}),
     });
   }
 
@@ -734,7 +765,7 @@ export class BranchLooks {
     const { deps } = this;
     const by = l.by?.chatId ?? this.pushers.get(l.id)?.chat.id;
     if (!by && [...deps.chats()].some((c) => c.projectId === l.projectId && !deps.sees(accountId, c))) return false;
-    const places = l.findings.flatMap(bothOf).flatMap((f) => [...('chatId' in f.place ? [f.place.chatId] : []), ...('what' in f ? [] : [f.by.chatId, ...(f.told ? [f.told.chatId] : [])])]);
+    const places = allOf(l).flatMap(bothOf).flatMap((f) => [...('chatId' in f.place ? [f.place.chatId] : []), ...('what' in f ? [] : [f.by.chatId, ...(f.told ? [f.told.chatId] : [])])]);
     return [...(by ? [by] : []), ...places].every((id) => ((c) => !!c && deps.sees(accountId, c))(deps.chat(id)));
   }
 
@@ -867,9 +898,9 @@ export class BranchLooks {
     const held = this.held(lead);
     if (!look || !found.length || look.asked?.check || (held && held.why !== 'cap') || !RESTS.includes(lead.chat.state) || this.stop.signal.aborted) return;
     const way = WAYS.claude!;
-    const check = (is: 'runs' | 'over', findings?: BranchFinding[]) => {
+    const check = (is: 'runs' | 'over', findings?: BranchFinding[], quiet: (p: UnheardFinding) => UnheardFinding = (p) => p) => {
       const l = this.looks.find((x) => x.id === id);
-      if (l) this.put({ ...l, ...(findings ? { findings } : {}), asked: { ...l.asked!, check: is } });
+      if (l) this.put({ ...l, ...(findings ? { findings } : {}), ...(l.points ? { points: { ...l.points, list: l.points.list.map(quiet) } } : {}), asked: { ...l.asked!, check: is } });
     };
     store.atomic(() => {
       check('runs');
@@ -887,16 +918,16 @@ export class BranchLooks {
         if (!('what' in f && f.warned)) return [{ ...f, quiet: q, loud: false }];
         const { warned, ...rest } = f;
         const w = heard.get(warned.id);
-        return [w ? { ...warned, quiet: w, loud: false } : { ...warned, loud: warned.kind !== 'open' }, { ...rest, quiet: q, loud: false }];
+        return [w ? { ...warned, quiet: w, loud: false } : { ...warned, loud: isLoud(warned) }, { ...rest, quiet: q, loud: false }];
       });
       // A quiet report of a matter that he was told goes with it: else it would say that nobody told him.
       const told = found.filter((f) => heard.has(f.id));
-      const all = now?.map((r): BranchFinding => {
-        if (r.did || r.loud || r.quiet || 'what' in r) return r;
-        const twin = told.find((f) => ('what' in f ? same(f, r) : sameQuote(f.text, r.text)));
+      const withTwin = <T extends UnheardFinding>(r: T): T => {
+        const twin = r.did || r.quiet ? undefined : told.find((f) => ('what' in f ? same(f, r) : sameQuote(f.text, r.text) && (!isPoint(r) || (f.at === r.at && f.place.seq === r.place.seq))));
         return twin ? { ...r, quiet: heard.get(twin.id)! } : r;
-      });
-      check('over', all?.sort((a, b) => Number(b.loud) - Number(a.loud)));
+      };
+      const all = now?.map((r): BranchFinding => (r.loud || 'what' in r ? r : withTwin(r)));
+      check('over', all?.sort((a, b) => Number(b.loud) - Number(a.loud)), withTwin);
     };
     this.reads(ask().catch((err: unknown) => {
       check('over');
@@ -912,19 +943,21 @@ export class BranchLooks {
 
   /* ---------- the record ---------- */
 
-  know(id: Id, finding: Id, on: boolean): void {
+  know(id: Id, findings: readonly Id[], on: boolean): void {
     const look = this.looks.find((l) => l.id === id);
     if (!look) throw new Error('That look is not kept any more.');
-    const one = look.findings.find((f) => f.id === finding);
+    const these = allOf(look).filter((f) => findings.includes(f.id));
     // What an agent that nobody can place reported or ran stands at each of several branches.
-    const isIt = (f: Finding) => f.id === finding || (!!one && sameElsewhere(one, f));
-    for (const l of this.looks.filter((x) => x.id === id || (x.chatId === look.chatId && x.findings.some(isIt))))
-      this.put({ ...l, findings: l.findings.map(({ did, ...f }) => (isIt(f as Finding) ? { ...f, ...(on ? { did: did ?? { what: 'known', at: this.iso() } } : {}) } : { ...f, ...(did ? { did } : {}) }) as BranchFinding) });
+    const isIt = (f: Finding | UnheardFinding) => findings.includes(f.id) || these.some((one) => sameElsewhere(one, f));
+    const set = <T extends Finding | UnheardFinding>(f: T): T => (isIt(f) ? withDid(f, on ? (f.did ?? { what: 'known', at: this.iso() }) : undefined) : f);
+    this.deps.store.atomic(() => {
+      for (const l of this.looks.filter((x) => x.id === id || (x.chatId === look.chatId && allOf(x).some(isIt)))) this.put({ ...l, findings: l.findings.map(set), ...(l.points ? { points: { ...l.points, list: l.points.list.map(set) } } : {}) });
+    });
   }
 
   // Words of a finding that he sends on are still those of a chat, or of the model that read the change.
   quoted(text: string): { outside?: OutsideText } | null {
-    const all = this.looks.flatMap((l) => l.findings).flatMap(bothOf).flatMap((f) => (sentQuote(text, 'what' in f ? f.what : f.text) ? [{ outside: 'what' in f ? MODEL_READ : f.outside }] : []));
+    const all = this.looks.flatMap(allOf).flatMap(bothOf).flatMap((f) => (sentWords(text, 'what' in f ? f.what : f.text) ? [{ outside: 'what' in f ? MODEL_READ : f.outside }] : []));
     const outside = all.find((f) => f.outside)?.outside;
     return all.length ? (outside ? { outside } : {}) : null;
   }

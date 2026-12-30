@@ -17,3 +17,10 @@
 :is(.t-heard,.t-unheard) .t-ways .ui-button{height:auto;padding:0;border:0;border-radius:0;background:none}:is(.t-heard,.t-unheard) .t-ways .cooling{opacity:1;cursor:inherit}
 /* on the pages of two that build both answers it is one line that leads there (both/PairSide.tsx) */
 .t-tests.t-un>span{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-tests.t-un:hover>span{text-decoration-color:currentColor}.t-tests.t-un .literal{color:var(--c-ink2)}
+/* the points of the reports: one line, and by kind when it is open */
+.t-untold{margin:16px 0 18px;padding-top:14px;border-top:1px solid var(--c-line)}
+.t-more-told{display:flex;align-items:center;gap:9px;color:var(--c-ink1);font:var(--c-words);text-align:left}.t-more-told:hover{color:var(--c-ink)}.t-more-told svg{flex:none;width:10px;height:10px;color:var(--c-ink3)}.t-more-told[aria-expanded=true] svg{transform:rotate(90deg)}
+.t-untold>div{margin-left:19px}.t-kind{margin-top:10px}.t-kind h4{margin:0 0 2px;font:var(--c-small);color:var(--c-ink3)}
+.t-kind>:is(button,p){display:block;width:100%;margin:0;padding:1px 0;color:var(--c-ink1);font:var(--c-small);text-align:left;overflow-wrap:anywhere}.t-kind>button:hover{color:var(--c-ink)}.t-kind i{color:var(--c-ink3);font-style:normal}.t-kind strong{font-weight:600}.t-kind code{font-size:inherit}.t-kind>.t-quiet{color:var(--c-ink3)}
+.t-untold>div>.ui-button{height:auto;margin-top:12px;padding:0;border:0;border-radius:0;background:none;color:var(--c-ink2);font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.t-untold>div>.ui-button:hover{color:var(--c-ink);text-decoration-color:currentColor}.t-untold .cooling{opacity:1;cursor:inherit}
+.t-untold .t-rest{display:block;margin-top:12px;color:var(--c-ink2);font:var(--c-small);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px;text-align:left}

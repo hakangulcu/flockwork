@@ -542,12 +542,13 @@ export class DemoEngine implements Connection {
       }
       case 'unheard_known': {
         const t = this.app.tasks.find((k) => k.id === body.taskId)!;
-        this.emit({ type: 'task', task: doneWith(t, (f) => (f.id !== body.finding ? f.did : body.on ? { what: 'known', at: new Date().toISOString() } : undefined)) });
+        this.emit({ type: 'task', task: doneWith(t, (f) => (![body.finding].flat().includes(f.id) ? f.did : body.on ? { what: 'known', at: new Date().toISOString() } : undefined)) });
         return null;
       }
       case 'branch_look_known': {
         const at = new Date().toISOString();
-        const list = (this.app.branchLooks ?? []).map((l) => (l.id !== body.look ? l : { ...l, findings: l.findings.map(({ did, ...f }) => (f.id !== body.finding ? { ...f, ...(did ? { did } : {}) } : { ...f, ...(body.on ? { did: { what: 'known' as const, at } } : {}) }) as BranchFinding) }));
+        const set = <T extends { id: string; did?: unknown }>({ did, ...f }: T): T => (![body.finding].flat().includes(f.id) ? { ...f, ...(did ? { did } : {}) } : { ...f, ...(body.on ? { did: { what: 'known', at } } : {}) }) as T;
+        const list = (this.app.branchLooks ?? []).map((l) => (l.id !== body.look ? l : { ...l, findings: l.findings.map(set), ...(l.points ? { points: { ...l.points, list: l.points.list.map(set) } } : {}) }));
         this.emit({ type: 'branch_looks', list });
         return null;
       }

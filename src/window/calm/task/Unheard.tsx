@@ -3,10 +3,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { outsideSaid } from '../../../shared/describe';
 import { literal } from '../../../shared/literal';
-import type { Chat, DoneFinding, Id, Task, Unheard as Found } from '../../../shared/protocol';
+import type { Chat, DoneFinding, Id, Task, Unheard as Found, UnheardFinding } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
+import { POINT_KINDS, UNPLACED } from '../../../shared/unheard';
 import { RequestButton } from '../../components/AllowButton';
 import { Long } from '../../components/chat';
+import { Icon } from '../../components/icons';
 import { parseInline, type Inline } from '../../markdown';
 import { clock, type Model } from '../../model';
 import { Named } from '../../side/parts';
@@ -196,7 +198,7 @@ export function Heard({ f, model, t, coder, back, shown, r, onBack, onGo, onKnow
                     onBack();
                   }}
                 >
-                  {f.kind === 'decision' ? 'Decide…' : 'Send back…'}
+                  {f.kind === 'decision' || f.kind === 'decided alone' ? 'Decide…' : 'Send back…'}
                 </Act>
               )}
               {ask && (
@@ -272,3 +274,100 @@ function whereOf({ place }: DoneFinding): string {
   return `${file}${place.line === null ? (place.gone ? ', deleted' : '') : `, ${place.gone ? 'was ' : ''}line ${place.line}`}`;
 }
 const upper = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+
+/* ---------- the points of the reports ---------- */
+
+interface UntoldProps {
+  model: Model;
+  his: readonly UnheardFinding[];
+  rest: readonly UnheardFinding[]; // mended since, or about how the agents worked
+  alone: boolean; // nothing stands above it
+  onGo(t: Thing): void;
+  onKnow(ids: Id[]): void;
+}
+// All else that agents closed their reports with and that nobody told him: one line, which opens them by kind, in the agents' own words.
+export function Untold({ model, his, rest, alone, onGo, onKnow }: UntoldProps) {
+  const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  if (!his.length && !rest.length) return null;
+  const others = rest.length > 0 && (
+    <>
+      <button className="s-link t-rest" aria-expanded={more} onClick={() => setMore(!more)}>
+        {more ? 'Show fewer' : `${rest.length} more, mended since or only about how the agents worked`}
+      </button>
+      {more && <ByKind model={model} all={rest} onGo={onGo} />}
+    </>
+  );
+  if (!his.length) return <div className="t-untold">{others}</div>;
+  return (
+    <div className="t-untold">
+      <button className="t-more-told" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="chevron" />
+        {his.length} {alone ? '' : 'more '}that you may not have heard
+      </button>
+      {open && (
+        <div>
+          <ByKind model={model} all={his} onGo={onGo} />
+          <Act of={`know:${his.map((p) => p.id).join()}`} onPress={() => onKnow(his.map((p) => p.id))}>
+            {his.length === 1 ? 'I know' : `I know all ${his.length}`}
+          </Act>
+          {others}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Those that he said he knows, all at once as he pressed it. onBack: null where nothing can be taken back any more.
+export const KnownPoints = ({ model, points, onGo, onBack }: { model: Model; points: readonly UnheardFinding[]; onGo(t: Thing): void; onBack: ((ids: Id[]) => void) | null }) =>
+  points.length > 0 && (
+    <div className="t-untold">
+      <div>
+        <ByKind model={model} all={points} onGo={onGo} />
+        {onBack && (
+          <Act of={`back:${points.map((p) => p.id).join()}`} onPress={() => onBack(points.map((p) => p.id))}>
+            {points.length === 1 ? 'Take that back' : `Take all ${points.length} back`}
+          </Act>
+        )}
+      </div>
+    </div>
+  );
+
+const ByKind = ({ model, all, onGo }: { model: Model; all: readonly UnheardFinding[]; onGo(t: Thing): void }) => (
+  <>
+    {POINT_KINDS.map((kind) => {
+      const own = all.filter((p) => p.kind === kind);
+      return (
+        own.length > 0 && (
+          <section key={kind} className="t-kind" aria-label={KIND[kind]}>
+            <h4>{KIND[kind]}</h4>
+            {own.map((p) => (
+              <Said key={p.id} {...{ model, p, onGo }} />
+            ))}
+          </section>
+        )
+      );
+    })}
+  </>
+);
+
+function Said({ model, p, onGo }: { model: Model; p: UnheardFinding; onGo(t: Thing): void }) {
+  const c = model.named(p.by.chatId);
+  const says = (
+    <>
+      “<Words text={p.text.replace(/\s+/g, ' ')} />” <i>{literal(p.by.agent ?? (c ? nameOf(c) : 'a closed chat'))}{p.unplaced && ` (${UNPLACED})`}</i>
+    </>
+  );
+  return (
+    <>
+      {model.chat(p.place.chatId) ? (
+        <button className="literal" title="The whole report" onClick={() => onGo({ kind: 'chat', id: p.place.chatId, seq: p.place.seq })}>
+          {says}
+        </button>
+      ) : (
+        <p className="literal">{says}</p>
+      )}
+      {p.outside && <p className="t-quiet">{outsideSaid(p.outside)}</p>}
+    </>
+  );
+}

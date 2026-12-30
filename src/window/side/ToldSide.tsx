@@ -9,14 +9,14 @@ import { nameOf } from '../../shared/says';
 import { mayBeTold, UNPLACED } from '../../shared/unheard';
 import { whenOf } from '../calm/parts';
 import { Mark } from '../calm/task/Mark';
-import { Act, By, Proves, Words } from '../calm/task/Unheard';
+import { Act, By, KnownPoints, Proves, Untold, Words } from '../calm/task/Unheard';
 import { askDone, askWords, isDone, KIND, lineOf, proofFor, smaller, underLook, whyQuiet } from '../calm/task/unheardLines';
 import { takerOf } from '../calm/task/words';
 import { Long } from '../components/chat';
 import { clock, foundPlace, type Model } from '../model';
 import { addToDraft, composerOf } from '../state/drafts';
 import { lookOpened } from '../state/opened';
-import { knownIn, looksOf, loudIn, NOT_HEARD, quietIn } from '../told';
+import { knownIn, looksOf, loudIn, NOT_HEARD, quietIn, untoldOf } from '../told';
 import { when } from '../trail';
 import { placeOf } from './around';
 import { Body, Frame, Named, type SideProps } from './parts';
@@ -26,6 +26,8 @@ import './told.css';
 
 const things = (n: number) => `${n === 1 ? '1 thing' : `${n} things`} that you may not have heard`;
 const small = (all: readonly BranchFinding[]) => (all.every((f) => f.kind === 'open') ? `${all.length} that can still go wrong` : smaller(all.length));
+// What is behind a line on its page, said in one.
+const less = (l: BranchLook) => (untoldOf(l).his.length ? `${smaller(quietIn(l).length + untoldOf(l).his.length)} that you may not have heard` : small(quietIn(l)));
 
 /* ---------- in the open chat ---------- */
 
@@ -35,13 +37,13 @@ const MOST = 3; // branches
 export function ToldLine({ s, c }: { s: SideProps; c: Chat }) {
   const own = looksOf(s.model).filter((l) => l.chatId === c.id);
   const loud = own.filter((l) => loudIn(l).length);
-  const looks = loud.length ? loud : own.filter((l) => quietIn(l).length).slice(0, 1);
+  const looks = loud.length ? loud : own.filter((l) => quietIn(l).length || untoldOf(l).his.length).slice(0, 1);
   if (!looks.length) return null;
   return looks.slice(0, MOST).map((l, i) => (
     <p key={l.id} className="s-words s-told">
       <button className="s-link" onClick={() => s.onGo({ kind: 'told', chatId: c.id, look: l.id })}>
         <Mark is="open" />
-        {loud.length ? things(loudIn(l).length) : small(quietIn(l))}
+        {loud.length ? things(loudIn(l).length) : less(l)}
         {looks.length > 1 && <span className="literal">{literal(`, branch ${l.branch}`)}</span>}
       </button>
       {i === MOST - 1 && looks.length > MOST && <span>and {looks.length - MOST} more branches</span>}
@@ -116,7 +118,13 @@ function Look({ s, l, children }: { s: SideProps; l: BranchLook; children?: Reac
   const [fold, setFold] = useState({ small: false, known: false });
   const box = useRef<HTMLElement>(null);
   useEffect(() => lookOpened(l.id), [l.id]);
-  const [loud, quiet, known] = [loudIn(l), quietIn(l), knownIn(l)];
+  const [loud, quiet, known, untold] = [loudIn(l), quietIn(l), knownIn(l), untoldOf(l)];
+  const knows = known.length + untold.known.length;
+  const know = (finding: Id | Id[], on: boolean) => void s.run({ type: 'branch_look_known', look: l.id, finding, on }).catch(() => {});
+  const head = () => {
+    const to = box.current?.closest('.c-side')?.querySelector<HTMLElement>('h2');
+    if (to) (to.tabIndex = -1), to.focus({ preventScroll: true });
+  };
   // The row that he pressed in goes: the keys go on with the next one, or with the name of the page.
   const next = (id: Id) => {
     const page = box.current?.closest('.c-side');
@@ -130,7 +138,7 @@ function Look({ s, l, children }: { s: SideProps; l: BranchLook; children?: Reac
       {...{ s, f, l, name }}
       onKnow={(on) => {
         next(`${l.id} ${f.id}`);
-        void s.run({ type: 'branch_look_known', look: l.id, finding: f.id, on }).catch(() => {});
+        know(f.id, on);
       }}
     />
   );
@@ -143,10 +151,12 @@ function Look({ s, l, children }: { s: SideProps; l: BranchLook; children?: Reac
     <section ref={box} className="t-unheard t-told-page">
       {children}
       {loud.map(row)}
+      <Untold {...{ model, his: untold.his, rest: untold.rest }} alone={!loud.length} onGo={s.onGo} onKnow={(ids) => (head(), know(ids, true))} />
       {quiet.length > 0 && more('small', small(quiet))}
       {fold.small && quiet.map(row)}
-      {known.length > 0 && more('known', `${known.length} that you know`)}
+      {knows > 0 && more('known', `${knows} that you know`)}
       {fold.known && known.map(row)}
+      {fold.known && <KnownPoints {...{ model, points: untold.known }} onGo={s.onGo} onBack={(ids) => know(ids, false)} />}
       {!children && l.told.length > 0 && (
         <div className="t-told-you">
           <div className="t-h">

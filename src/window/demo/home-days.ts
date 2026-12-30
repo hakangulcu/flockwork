@@ -4,6 +4,7 @@ import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, 
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
+import { pointsOf } from './unheard-day';
 import type { DemoData } from './data';
 
 export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first', 'told', 'rows', 'comes', 'full'] as const;
@@ -259,6 +260,22 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
             { id: 'f-call', kind: 'decision', text: '**Your call:** three articles are not in the new list. I kept their old price.', ...byImplementer, loud: true },
             { id: 'f-cent', kind: 'open', text: 'A price under 3 cents still becomes 0, as before.', ...byImplementer, loud: false },
           ],
+          points: {
+            ...pointsOf(ago(26), byImplementer.place, 6, [
+              ['left out', 'The prices for shops were not looked at.', 'Implementer'],
+              ['left out', 'The load test was not run, the shop was not up.', 'Price checker'],
+              ['left out', 'I did not look at the prices in old mails.', 'Implementer'],
+              ['changed beyond the order', 'I also renamed `priceOld` to `price` in two tests.', 'Implementer', { whose: 'work' }],
+              ['changed beyond the order', 'The list of prices is written anew at each build now.', 'Implementer'],
+              ['changed beyond the order', 'An article without a price is not shown any more.', 'Implementer'],
+              ['guessed', '30 days, for how long the old price still stands beside the new one.', 'Implementer'],
+              ['guessed', 'The number of articles is of last week only.', 'Price checker'],
+              ['decided alone', 'A price that ends in 9 is not rounded.', 'Implementer'],
+              ['decided alone', 'The old list stays, because one test still reads it.', 'Price checker'],
+              ['decided alone', 'Two tests share one list.', 'Implementer', { whose: 'over' }],
+            ]),
+            missed: 1,
+          },
         }),
         look('l-greet', 'o-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 116, {
           told: [greet],

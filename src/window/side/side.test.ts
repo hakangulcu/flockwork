@@ -313,6 +313,7 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   };
   const known = (l: BranchLook, ...ids: string[]): BranchLook => ({ ...l, findings: l.findings.map((f): BranchFinding => (ids.includes(f.id) ? { ...f, did: { what: 'known', at: ago(1) } } : f)) });
 
+  const { points: _, ...alone } = autumn; // as an older version kept it
   const { page, line } = drawn(autumn);
   expect(page).toMatch(/Branch autumn-prices pull request #212 pushed [\d:]+( [AP]M)? merged [\d:]+/);
   // The model's sentence without quote marks and with its line; an agent's own words within them.
@@ -327,8 +328,15 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
 
   // What he knows goes behind a fold, out of the open chat too, and what is quiet is named there last.
   expect(drawn(known(autumn, 'f-left')).line).toContain('1 thing that you may not have heard');
-  expect(drawn(known(autumn, 'f-left', 'f-call')).line).toContain('1 that can still go wrong');
-  expect(drawn(known(autumn, 'f-left', 'f-call', 'f-cent')).line).toBe('');
+  expect(drawn(known(alone, 'f-left', 'f-call')).line).toContain('1 that can still go wrong');
+  expect(drawn(known(alone, 'f-left', 'f-call', 'f-cent')).line).toBe('');
+  // The points of the reports: one line on the page, and in the open chat only when nothing else is loud.
+  expect(page).toMatch(/9 more that you may not have heard 1 that can still go wrong/);
+  expect(page).toMatch(/Of the 17 points of the reports you were told 6, as far as Sonnet can see\. Sonnet gave no answer on 1 point of the reports\./);
+  expect(page).not.toMatch(/load test|I know all/);
+  expect(drawn(known(autumn, 'f-left', 'f-call')).line).toContain('10 smaller things that you may not have heard');
+  const all9 = { ...autumn, points: { ...autumn.points!, list: autumn.points!.list.map((p) => ({ ...p, ...(p.whose === 'his' ? { did: { what: 'known' as const, at: ago(1) } } : {}) })) } };
+  expect(drawn(all9).page).toMatch(/2 more, mended since or only about how the agents worked 1 that can still go wrong 9 that you know/);
   const over = drawn(known(autumn, 'f-left')).page;
   expect(over).toContain('1 that you know');
   expect(over).not.toContain('Only the first 20');

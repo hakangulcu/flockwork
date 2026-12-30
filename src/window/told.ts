@@ -3,7 +3,7 @@
 // model: it is never a question of a chat, so it is in no count and never yellow. Pure.
 import { literal } from '../shared/literal';
 import type { BranchFinding, BranchLook, Id } from '../shared/protocol';
-import { leadTells } from '../shared/unheard';
+import { leadTells, untoldIn } from '../shared/unheard';
 import { isDone, onceOf } from './calm/task/unheardLines';
 import { parseInline, type Inline } from './markdown';
 import type { Model } from './model';
@@ -26,6 +26,9 @@ export function looksOf(model: Model): BranchLook[] {
 export const loudIn = (l: BranchLook): BranchFinding[] => onceOf(l).filter((f) => f.loud && !f.did);
 export const quietIn = (l: BranchLook): BranchFinding[] => onceOf(l).filter((f) => !f.loud && !f.did);
 export const knownIn = (l: BranchLook): BranchFinding[] => l.findings.filter((f) => !!f.did);
+
+// The other points with which agents closed their reports: behind one line on its page.
+export const untoldOf = (l: BranchLook): ReturnType<typeof untoldIn> => untoldIn(l.points, l.findings);
 
 // New until he opened its page, and as long as that is open: then only the open chat names it. opened: the looks whose page he
 // opened (state/opened.ts). open: those whose page shows now. Not while the chat that led it may be telling him just now.

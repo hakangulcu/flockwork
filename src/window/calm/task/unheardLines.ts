@@ -4,16 +4,24 @@
 // words here say it as a fact, and none say that all is told. Pure.
 import { literal } from '../../../shared/literal';
 import { chatsWords } from '../../../shared/others';
-import type { BranchFinding, BranchLook, DoneAnswer, DoneFinding, IsoTime, TrailStep, Unheard, UnheardDone, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
+import type { BranchFinding, BranchLook, DoneAnswer, DoneFinding, IsoTime, ReportPoints, TrailStep, Unheard, UnheardDone, UnheardDoneWhy, UnheardFinding, UnheardWhy } from '../../../shared/protocol';
+import { sameQuote } from '../../../shared/quote';
 import { nameOf } from '../../../shared/says';
-import { isDone, same, type Finding } from '../../../shared/unheard';
+import { isDone, pointsLeft, same, untoldIn, type Finding } from '../../../shared/unheard';
 import { clock, resetTime, type Model } from '../../model';
 import { isCommand } from '../../state/drafts';
 
 export { isDone, KIND, onceOf, type Finding } from '../../../shared/unheard';
 
 // What was done comes first: it goes in with the press. The answers have the most important one first.
-const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.findings.filter((f) => !toldIn(u, f)) ?? []), ...(u.answer?.findings ?? [])] : []);
+const all = (u: Unheard | undefined): Finding[] => (u ? [...(u.done?.answer?.findings.filter((f) => !toldIn(u, f)) ?? []), ...reported(u)] : []);
+// What agents wrote: the warnings, and the points of their reports that are worth a stop. One that a warning has too stands there only once.
+const reported = (u: Unheard): UnheardFinding[] => {
+  const warned = u.answer?.findings ?? [];
+  return [...warned, ...(u.points?.list ?? []).filter((p) => p.stop && !warned.some((f) => f.at === p.at && f.place.seq === p.place.seq && f.place.chatId === p.place.chatId && sameQuote(f.text, p.text)))];
+};
+// The other points that nobody told him: they stand behind one line, and in no number of what waits for him.
+export const untoldOf = (u: Unheard | undefined): ReturnType<typeof untoldIn> => untoldIn(u?.points, u ? [...(u.done?.answer?.findings ?? []), ...(u.done?.earlier ?? []), ...reported(u), ...u.earlier] : []);
 // Does it stand beside the button, above Keep, in Switches and in the count on the map, and take a press back that began before it came? One
 // that does not stands only in the section, below the others. This alone decides it.
 const isLoud = (f: Finding): boolean => !(isDone(f) && f.quiet);
@@ -24,10 +32,10 @@ export const rowsOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) =
 export const quietOf = (u: Unheard | undefined): Finding[] => all(u).filter((f) => f.did?.what !== 'known' && !isLoud(f));
 export const knownOf = (u: Unheard | undefined): Finding[] => [...all(u), ...(u?.done?.earlier ?? []), ...(u?.earlier ?? [])].filter((f) => f.did?.what === 'known');
 // Of an answer before this one.
-export const isOld = (u: Unheard, f: Finding): boolean => ![...(u.answer?.findings ?? []), ...(u.done?.answer?.findings ?? [])].some((x) => x.id === f.id);
+export const isOld = (u: Unheard, f: Finding): boolean => ![...reported(u), ...(u.done?.answer?.findings ?? [])].some((x) => x.id === f.id);
 
 // Also when he did something with that report: this one does not come in its place.
-const toldIn = (u: Unheard, f: DoneFinding): boolean => !f.did && [...(u.answer?.findings ?? []), ...(u.earlier ?? [])].some((r) => same(f, r));
+const toldIn = (u: Unheard, f: DoneFinding): boolean => !f.did && [...reported(u), ...(u.earlier ?? [])].some((r) => same(f, r));
 export const proofOf = (u: Unheard, r: UnheardFinding): DoneFinding | undefined => u.done?.answer?.findings.find((f) => !f.did && same(f, r));
 
 const NOT = 'not compared with what you were told';
@@ -196,12 +204,12 @@ export function foldLine(u: Unheard | undefined, model: Model, open: boolean): s
   if (!u) return notAsked(model, open);
   if (u.why === 'before') return 'Not compared yet';
   const { answer } = u;
-  const found = answer && `${answer.findings.length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}`;
+  const found = answer && `${reported(u).length || 'Nothing'} found in ${reports(answer)} ${at(answer.at, model.now)}${untoldOf(u).his.length ? `; ${smaller(untoldOf(u).his.length)}` : ''}`;
   if (u.state === 'asking') return found ? `${found}. Comparing them again now` : 'Comparing them now';
   const agents = apart(u, model);
   if (!found) return both(`No${because(u, model, open)}`, agents)!;
   const since = both(more(u), later(u, model, open), agents);
-  return since || !answer!.findings.length ? `${found}. ${since ?? CAN_MISS}` : found;
+  return since || !(reported(u).length || untoldOf(u).his.length) ? `${found}. ${since ?? CAN_MISS}` : found;
 }
 
 const notAsked = ({ app: { unheard: x } }: Model, open: boolean): string => (x!.fixed ? `No. ${x!.fixed}` : !x!.on ? `No: ${WHY.off}` : open ? 'Not yet' : 'No');
@@ -238,7 +246,7 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
   if (!read.length) return '';
   const since = answer ? both(more(u), u.state === 'asking' ? 'It compares them again now' : later(u, model, open), apart(u, model)) : footLine(u, model);
   const change = d?.state === 'asking' ? 'It reads the change now.' : d?.state === 'not' && !HIS.includes(d.why!) ? `T${notLooked(u, d, model)}` : null;
-  const rest = [d?.answer?.unplaced ? named(d.answer) : null, since, change].filter((x) => x !== null).map(sentence);
+  const rest = [d?.answer?.unplaced ? named(d.answer) : null, since, change, ...ofPoints(u.points, u, model, open)].filter((x) => x !== null).map(sentence);
   const by = [...new Set([answer?.model, d?.answer?.model].filter(Boolean))];
   // All of it by one model: in short.
   if (!parts && by.length === 1) {
@@ -248,11 +256,20 @@ export function underIt(u: Unheard, model: Model, open: boolean): string {
   return [...read.map((x) => `${x}.`), `${CAN_MISS}.`, ...rest].join(' ');
 }
 
+// Of the points of the reports: how many there were, and what of them has no answer.
+function ofPoints(p: ReportPoints | undefined, u: Unheard, model: Model, open = false): string[] {
+  if (!p) return [];
+  if (p.why) return [`${p.missed ? `${p.missed} ${p.missed === 1 ? 'point' : 'points'}` : 'The points'} of the reports ${p.missed === 1 ? 'was' : 'were'} ${NOT}${because({ ...u, why: p.why }, model, open)}`];
+  const told = p.list.filter((x) => x.quiet?.told).length;
+  return [...(told ? [`Of the ${p.list.length} points of the reports you were told ${told}, as far as ${p.model} can see`] : []), ...pointsLeft(p, p.model)];
+}
+
 /* ---------- words for a field ---------- */
 
 const ASKS: Record<Finding['kind'], string> = {
   ...{ 'never real': 'Try it for real, and tell me what came out.', open: 'Mend this, or tell me why it has to stay.', decision: 'My decision: ' },
   ...{ 'left out': 'Put it in, or tell me why it has to stay out.', test: 'Put the test back as it was, or tell me why it had to change.', invented: 'Put the real value there, or tell me where this one comes from.' },
+  ...{ 'changed beyond the order': 'Take that out again, or tell me why it is needed.', guessed: 'Put the real value there, or tell me where this one comes from.', 'decided alone': 'My decision: ', elsewhere: 'Mend this, or tell me why it has to stay.' },
   ...{ hidden: 'Let the error show, or tell me why it has to stay hidden.', lost: 'Bring it back if you can, and tell me what is gone.' },
 };
 
@@ -331,6 +348,7 @@ export function underLook(l: BranchLook, chat: string, model: Model): string {
     `${CAN_MISS}.`,
     ...(l.reports.more ? [`And ${l.reports.more} more in the reports.`] : []),
     ...(read.unplaced ? [sentence(named(done))] : []),
+    ...ofPoints(l.points, u, model).map(sentence),
     ...(l.reports.why && l.reports.why !== 'none' ? [sentence(`The reports were ${NOT}${because(u, model, false)}`)] : []),
     ...(why ? [sentence(`T${notLooked(u, { state: 'not', at: l.at, why, toldSince: null, answer: null, earlier: [] }, model)}`)] : []),
   ].join(' ');
