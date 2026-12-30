@@ -533,7 +533,7 @@ export class SameWorkWatch {
       const parts = list.slice(0, NOTE_LINES).map((s) => ({ text: `${this.words(s)}\n`, about: s.about }));
       const all = parts.flatMap((p) => p.about);
       const more = list.length - parts.length;
-      if (more > 0) parts.push({ text: `And ${more} more pair${more === 1 ? '' : 's'} like these; the user sees them all in the tasks' panels.\n`, about: all });
+      if (more > 0) parts.push({ text: `And ${more} more pair${more === 1 ? '' : 's'} like these; the user sees them all in the branches' panels.\n`, about: all });
       parts.push({ text: 'This is only information, so that it does not first show at the merge: no answer is needed. If it is the same work, let one of them do it.', about: all });
       const m: Message = { id: randomUUID(), from: 'app', to: id, kind: 'note', text: parts.map((p) => p.text).join(''), replyTo: null, status: 'queued', reason: null, parts, at: new Date(this.deps.now()).toISOString() };
       this.open[id] = { note: m.id, about: list.map((s) => s.id) };

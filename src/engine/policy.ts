@@ -616,7 +616,7 @@ export class Policy {
         ...no(rules?.acrossAccounts, 'Chats may write to chats on another account'),
         ...no(rules?.moveToOtherAccount, 'Work may move to another account'),
         ...no(rules?.moveToOtherVendor, 'Work may move to another vendor'),
-        ...no(rules?.compareReports, 'The app asks a model by itself what the reports of a task say'),
+        ...no(rules?.compareReports, 'The app asks a model by itself what the reports of a branch say'),
         ...(rules?.keepRecord ? [{ words: 'The app keeps its record of every chat', value: 'yes' }] : []),
       ],
     };

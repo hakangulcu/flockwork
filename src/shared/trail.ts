@@ -632,12 +632,12 @@ class Builder {
   // Every order in a task, or in one chat of it.
   private *task({ taskId, chatId, only }: { taskId: Id; chatId?: Id; only?: true }): Work<Trail> {
     const task = this.src.task(taskId);
-    if (!task) throw new Error('That task is not in the app any more.');
+    if (!task) throw new Error('That branch is not in the app any more.');
     this.within = new Set(only && chatId ? [chatId] : task.chats);
     this.facts.work = [...new Set(task.folders.map(plainPath))];
     this.facts.times = task.times ?? new Map();
     if (task.unsure) {
-      this.notes.add('Chats that you had in a terminal may be missing here: they went on without the task when it was finished, and the app does not have them any more.');
+      this.notes.add('Chats that you had in a terminal may be missing here: they went on without the branch when it was finished, and the app does not have them any more.');
       this.facts.partial = true;
     }
     this.left = TASK_ROWS;
@@ -647,7 +647,7 @@ class Builder {
       // What it did before it came into this task, or after it left, is no work for this one.
       const its = (e: TranscriptEvent) => {
         const is = this.facts.counts(id, ms(e.at));
-        if (!is) this.notes.add(`What "${this.src.chat(id)?.name ?? id}" did outside this task, before or after it, is not here.`);
+        if (!is) this.notes.add(`What "${this.src.chat(id)?.name ?? id}" did outside this branch, before or after it, is not here.`);
         return is;
       };
       begins.push(...first.filter((e) => e.item.type === 'user_text' ? its(e) : this.facts.counts(id, ms(e.at))));
@@ -664,7 +664,7 @@ class Builder {
     for (const e of begins) {
       if (has(e)) continue;
       if (this.left <= 0) {
-        this.notes.add('This task is very long: its oldest orders are left out here, also in the summary.');
+        this.notes.add('Too much was done in this branch to show all of it: its oldest orders are left out here, also in the summary.');
         this.facts.partial = true;
         break;
       }

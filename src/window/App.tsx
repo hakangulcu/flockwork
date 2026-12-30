@@ -745,7 +745,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const startSuggested = (id: Id, opens = true) => {
     if (startingTasks.has(id)) return;
     setStartingTasks((x) => new Set([...x, id]));
-    void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
+    void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The branch'} started`)
       .then(() => {
         if (NEXT) return opens ? openThing({ kind: 'task', id }) : undefined;
         leaveSettings(() => {
@@ -1722,7 +1722,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const taskActs: TaskActs = {
     onPickTask: openTask,
     onNewChatIn: newChatIn,
-    onStopTask: (id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`),
+    onStopTask: (id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the branch'}`),
   };
   const overMap = (
     <>
@@ -2123,7 +2123,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               }}
             />
           )}
-          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={() => openHistory()} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}
+          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={() => openHistory()} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the branch')} />}
           {settings && (
             <Settings
               model={model}

@@ -397,7 +397,7 @@ function mergedBy(model: Model): Map<Id, Task> {
 
 function offerOf(model: Model, t: Task, turn: number, from: string | null): Piece {
   const by = model.named(t.suggestedBy);
-  const said = by ? `Suggested by ${nameOf(by)}` : 'Suggested task';
+  const said = by ? `Suggested by ${nameOf(by)}` : 'Suggested branch';
   const offer: Offer = { taskId: t.id, by: said, why: inOneRow(t.reason ?? '') || 'It gave no reason.', base: t.baseBranch, night: notStarted(t), from };
   return {
     key: `t:${t.id}`,
@@ -412,7 +412,7 @@ function offerOf(model: Model, t: Task, turn: number, from: string | null): Piec
     chatId: '',
     taskId: t.id,
     chats: [],
-    waits: [{ key: `t:${t.id}`, turn, card: null, offer, chat: '', who: '', is: 'waits', at: t.createdAt, question: `Start the task “${t.name}”?`, choices: [], about: null, where: '' }],
+    waits: [{ key: `t:${t.id}`, turn, card: null, offer, chat: '', who: '', is: 'waits', at: t.createdAt, question: `Start the branch “${t.name}”?`, choices: [], about: null, where: '' }],
     says: '',
     by: '',
     saysAt: null,
@@ -554,7 +554,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened:
 
 // n: the chats. one: how the only one waits.
 function titleOf(n: number, tasks: number, one: Waiting['is'] | 'ended' | undefined): string {
-  if (tasks) return n ? `${count(n, 'chat')} and ${count(tasks, 'suggested task')} need you` : suggestedWait(tasks);
+  if (tasks) return n ? `${count(n, 'chat')} and ${count(tasks, 'suggested branch', 'suggested branches')} need you` : suggestedWait(tasks);
   if (!n) return NOBODY_WAITS;
   if (n > 1) return `${n} chats need you`; // also those that failed or only ended with a question: they do not wait for him
   return one === 'ended' ? endedWords(1) : one === 'silent' ? '1 chat went silent' : one === 'failed' ? '1 chat failed' : '1 chat waits for you';

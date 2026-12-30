@@ -193,7 +193,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
         </Button>
       </header>
       {error && !trail && <Empty title="The app could not read this">{error}</Empty>}
-      {trail && !step && <Empty title="Nothing yet">Nobody in this task has an order that the app knows of.</Empty>}
+      {trail && !step && <Empty title="Nothing yet">Nobody in this branch has an order that the app knows of.</Empty>}
       {trail && step && root && known(root) && <Summary model={model} trail={trail} onStep={show} />}
       {trail && step && (
         <div className="trail-b">
@@ -227,7 +227,7 @@ function Scope({ model, task, of, onScope }: { model: Model; task: Task; of: Tra
   return (
     <Select aria-label="Whose steps to show" value={one ?? 'order'} onChange={({ target: { value } }) => onScope(value ? { taskId: task.id, chatId: value, only: true } : { taskId: task.id })}>
       {one === null && <option value="order" disabled>Only this order</option>}
-      <option value="">The whole task</option>
+      <option value="">The whole branch</option>
       {chats.map((c) => (
         <option key={c.id} value={c.id}>
           Only {c.name}

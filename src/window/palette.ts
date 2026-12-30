@@ -9,7 +9,7 @@ import { countOf, isSilent, leftOut, needsHim, needsUser, waitsForHim } from './
 import { listWords, taskWords } from './listWords';
 import { Model, isWorking, type Shape } from './model';
 import { nightLine, nightOn } from './night';
-import { NEXT } from './state/pages';
+import { IT, NEXT } from './state/pages';
 import { switchesOn } from './switches/on';
 import { chatsText, taskSummary } from './taskFold';
 
@@ -88,14 +88,14 @@ export function settingLines({ model, projects, canSmall }: Pick<PaletteContext,
     { line: 'defaults', at: 'chats', name: 'A new chat starts on', words: 'default account model effort' },
     { line: 'maxChatAgeMinutes', at: 'chats', name: 'A chat can be used again after it was quiet for', words: 'age old reuse time' },
     { line: 'set_show_open_chats', at: 'chats', name: 'Chats that are open in your terminals show here', words: 'outside import found folders' },
-    app.unheard && { line: 'set_unheard', at: 'chats', name: 'When a task is ready, look for what nobody told you', words: 'branches looks how often a day most warnings decisions undecided' },
+    app.unheard && { line: 'set_unheard', at: 'chats', name: 'When a branch is ready, look for what nobody told you', words: 'branches looks how often a day most warnings decisions undecided' },
     app.watches !== undefined && { line: 'set_watches', at: 'chats', name: 'While chats work, say what goes wrong in them', words: 'watch wrong fails again long check skipped lost agent' },
     canSmall && { line: 'command', at: 'chats', name: 'The flockwork command for your terminal', words: 'shell install path orch' },
-    several(app.openWith?.editors) && { line: 'set_open_with', at: 'chats', name: 'Tasks, chats and changed files open in this editor', words: 'open with code ide' },
-    several(app.openWith?.terminals) && { line: 'set_open_with', at: 'chats', name: 'Tasks and chats open in this terminal', words: 'open with iterm' },
+    several(app.openWith?.editors) && { line: 'set_open_with', at: 'chats', name: 'Branches, chats and changed files open in this editor', words: 'open with code ide' },
+    several(app.openWith?.terminals) && { line: 'set_open_with', at: 'chats', name: 'Branches and chats open in this terminal', words: 'open with iterm' },
     { line: 'text', at: 'chats', name: 'Every chat gets these instructions', words: 'prompt rules tell' },
     (has('claude') || has('gemini')) && { line: 'set_own_screen', at: 'chats', name: 'Chats have their own screen, or none', words: 'terminal cli drawn claude gemini' },
-    { line: 'switches', at: 'projects', name: 'Switches', words: 'mix try finished tasks together' },
+    { line: 'switches', at: 'projects', name: 'Switches', words: 'mix try finished branches together' },
     { line: 'theme', at: 'look', name: 'Colours of the window', words: 'theme dark light mode colors appearance' },
     { line: 'pages', at: 'look', name: 'Home, All projects and the map', words: 'earlier old new look pages' },
     { line: 'terminal', at: 'look', name: 'Text in terminals', words: 'font size' },
@@ -104,7 +104,7 @@ export function settingLines({ model, projects, canSmall }: Pick<PaletteContext,
       const at = { place: `p:${p.id}`, name: p.name };
       return [
         { line: 'trust', at, name: `Trust in ${p.name}`, words: `${p.trusted ? 'trusted' : 'not trusted yet'} permissions safety` },
-        { line: 'baseBranch', at, name: `New tasks in ${p.name} start from`, words: 'base branch main' },
+        { line: 'baseBranch', at, name: `New branches in ${p.name} start from`, words: 'base branch main' },
         { line: 'setupCommand', at, name: `First command in a new worktree of ${p.name}`, words: 'setup install npm' },
         { line: 'copyFiles', at, name: `Files copied into a new worktree of ${p.name}`, words: 'env copy' },
       ];
@@ -167,7 +167,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       kind: 'task',
       label: t.name,
       sub: [p?.name, meta].filter(Boolean).join(' · '),
-      keywords: `${t.name} ${t.branch ?? ''} ${p?.name ?? ''} task ${t.status}`,
+      keywords: `${t.name} ${t.branch ?? ''} ${p?.name ?? ''} ${IT} ${t.status}`,
       dot: t.status === 'open' ? dot : undefined,
       needs: t.status === 'open' && sum.needCount > 0,
       inView: t.projectId === view,
@@ -180,7 +180,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
         kind: 'task',
         label: `Side by side: ${t.name}`,
         sub: [p?.name, ...two.map((x) => called(x.pair.here))].filter(Boolean).join(' · '),
-        keywords: `${t.name} both two answers task`,
+        keywords: `${t.name} both two answers ${IT}`,
         inView: t.projectId === view,
         action: { type: 'both', first: two[0].id, other: two[1].id },
       });
@@ -248,7 +248,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     const sub = `Settings, ${of}`;
     items.push({ id: `set:${i}:${place}:${line}`, kind: 'action', label: name, sub, keywords: words, inView: place === `p:${view}`, typed: true, action: { type: 'settings', place, line, ...(typeof at === 'string' && { section: at }) } });
   });
-  for (const p of projects.filter((x) => switchesOn(model, x.id))) act(`switches-${p.id}`, `Switches of ${p.name}`, 'Try finished tasks together before anything is merged', 'mix ready merge product run', { type: 'switches', projectId: p.id });
+  for (const p of projects.filter((x) => switchesOn(model, x.id))) act(`switches-${p.id}`, `Switches of ${p.name}`, 'Try finished branches together before anything is merged', 'mix ready merge product run', { type: 'switches', projectId: p.id });
   if (view !== 'all' && model.project(view)) {
     act('project-settings', `Project settings (${model.project(view)!.name})`, `What its new ${NEXT ? 'branches' : 'tasks'} start from, and what its chats may do`, 'config', { type: 'project_settings' });
   }
@@ -266,7 +266,6 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   return items;
 }
 
-const IT = NEXT ? 'branch' : 'task'; // on the new map a task is what the user puts chats into
 const KIND_RANK: Record<PaletteKind, number> = { chat: 0, task: 1, project: 2, action: 3 };
 
 function matchScore(item: PaletteItem, query: string, words: string[]): number | null {

@@ -46,7 +46,7 @@ export const pairHead = (s: SideProps, two: Two, face: Face) => {
   const question = literal(one.pair.question);
   return {
     name: literal(one.name),
-    who: <span className="t-kind">{`Two tasks in ${s.model.project(one.projectId)?.name ?? 'a removed project'}, since ${clockOf(one.pair.since)}`}</span>,
+    who: <span className="t-kind">{`Two branches in ${s.model.project(one.projectId)?.name ?? 'a removed project'}, since ${clockOf(one.pair.since)}`}</span>,
     about: (
       <p className="b-asked" title={question}>
         {question}

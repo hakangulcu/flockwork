@@ -27,14 +27,14 @@ export function trustAsk(model: Model, c: Chat): TrustAsk | null {
 }
 
 // The same question at one of the project's tasks. Null: it is answered, or there is none, as in the home folder.
-export function taskAsk(model: Model, project: Project | undefined, those = 'this task'): TrustAsk | null {
+export function taskAsk(model: Model, project: Project | undefined, those = 'this branch'): TrustAsk | null {
   if (!project || !canAsk(model, project)) return null;
   const n = waiting(model, project.id);
   return askOf(project, n, `${those}${n ? `, the ${n === 1 ? 'chat that waits' : `${n} chats that wait`}` : ''} and all later ones`);
 }
 
 // The same question when he asks for it himself, in the project's settings: no task stands behind it.
-export const ownAsk = (model: Model, project: Project): TrustAsk | null => (canAsk(model, project) ? askOf(project, waiting(model, project.id), 'all tasks and chats') : null);
+export const ownAsk = (model: Model, project: Project): TrustAsk | null => (canAsk(model, project) ? askOf(project, waiting(model, project.id), 'all branches and chats') : null);
 
 // That one on the project's page, while his trust is the one thing missing for the look at the branches that its chats push (engine/
 // unheard-branches.ts), as far as the window knows. Of the company's rules it has only the words, so with these it does not say it.

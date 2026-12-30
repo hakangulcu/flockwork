@@ -174,8 +174,8 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
           aria-expanded={lines.length > 0}
           aria-controls="cf-list"
           aria-activedescendant={at && `cf-${at.id}`}
-          aria-label={said ? 'Search in all chats' : 'Find a chat, an agent, a task, or a word'}
-          placeholder={said ? 'Words, or “a phrase”' : 'Find a chat, an agent, a task, or a word'}
+          aria-label={said ? 'Search in all chats' : 'Find a chat, an agent, a branch, or a word'}
+          placeholder={said ? 'Words, or “a phrase”' : 'Find a chat, an agent, a branch, or a word'}
           autoComplete="off"
           spellCheck={false}
           value={typed}

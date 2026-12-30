@@ -45,7 +45,7 @@ export const bothDoes = ({ model, run, say, see, kept }: App): BothDoes => ({
   go: async (x, sees) => {
     try {
       const made = (await run({ type: 'go_both', ...x }, false)) as Task;
-      say(`A second task builds ${called(x.there)}.`, made.pair && { label: SIDE, to: pairThing({ ...made, pair: made.pair }) });
+      say(`A second branch builds ${called(x.there)}.`, made.pair && { label: SIDE, to: pairThing({ ...made, pair: made.pair }) });
       return true;
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);

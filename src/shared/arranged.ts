@@ -25,7 +25,7 @@ export function arrange(project: Project, tasks: readonly Task[], what: Arrange,
   const known = new Map(tasks.map((t) => [t.id, t]));
   const loose = [`lone:${project.id}`, `term:${project.id}`];
   for (const id of [...Object.keys(places).filter((k) => !loose.includes(k)), ...Object.keys(into)]) {
-    if (!isChat(id) && !known.has(id)) throw new Error(`Nothing was moved: there is no task ${id} on the map of "${project.name}".`);
+    if (!isChat(id) && !known.has(id)) throw new Error(`Nothing was moved: there is no branch ${id} on the map of "${project.name}".`);
   }
   // Of groups: one that had gone comes back by its name, and any other one gets a new one.
   const all = (project.groups ?? []).map((g) => (g.id in names ? { ...g, name: names[g.id]! } : g));
@@ -151,7 +151,7 @@ function freeAfter(project: Project, has: (key: string) => boolean, all: readonl
   if (!was && !all.length) return undefined;
   const { first } = act;
   const chat = (key: string) => {
-    if (!has(key) && !first && !isChat(key)) throw new Error(`Nothing was moved: there is no task ${key} on the map of "${project.name}".`);
+    if (!has(key) && !first && !isChat(key)) throw new Error(`Nothing was moved: there is no branch ${key} on the map of "${project.name}".`);
     return has(key);
   };
   const group = (id: string) => {

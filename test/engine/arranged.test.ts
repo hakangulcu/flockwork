@@ -96,8 +96,8 @@ it('refuses what cannot be, and then moves nothing at all', async () => {
     await expect(arrange({ places: { [pay.id]: { x: far, y: 0 } } })).rejects.toThrow('too far out');
     await expect(arrange({ groups: { [own.id]: { x: 0, y: far } } })).rejects.toThrow('too far out');
   }
-  for (const id of [foreign.id, `lone:${other.id}`, 'gone']) await expect(arrange({ places: { ...good, [id]: { x: 1, y: 1 } } }), id).rejects.toThrow('Nothing was moved: there is no task');
-  await expect(arrange({ places: good, tasks: { [foreign.id]: own.id } })).rejects.toThrow('there is no task');
+  for (const id of [foreign.id, `lone:${other.id}`, 'gone']) await expect(arrange({ places: { ...good, [id]: { x: 1, y: 1 } } }), id).rejects.toThrow('Nothing was moved: there is no branch');
+  await expect(arrange({ places: good, tasks: { [foreign.id]: own.id } })).rejects.toThrow('there is no branch');
   for (const what of [{ tasks: { [pay.id]: theirs.id } }, { groups: { [theirs.id]: { x: 1, y: 1 } } }]) await expect(arrange({ places: good, ...what })).rejects.toThrow('That group is not on the map of "Demo" any more.');
   for (const name of [' ', 'a\nb']) await expect(h.cmd({ type: 'rename_group', projectId, groupId: own.id, name })).rejects.toThrow(/name/);
   expect(map(projectId)).toEqual(before);
@@ -148,7 +148,7 @@ it('the free map: names, cards, the order and "in none, by hand" are there after
     [{ names: { b: { x: 'a', y: 1 } } }, 'two numbers'],
     [{ names: { b: { x: 1, y: 1, turn: 0.5 } } }, 'whole number'],
     [{ cards: { [third]: { x: 1, y: 1, of: 'gone' } } }, 'not on the map'],
-    [{ order: { b: ['nobody'] } }, 'there is no task'],
+    [{ order: { b: ['nobody'] } }, 'there is no branch'],
   ] as const) await expect(arrange({ names: { b: 'Find' }, tasks: { [third]: 'b' }, free: bad }), why).rejects.toThrow(why);
   await h.close(true);
   h = await startHarness({ dataDir: h.dataDir });

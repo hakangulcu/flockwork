@@ -33,7 +33,7 @@ export interface HeadFacts {
   verdict: Verdict;
   merging: Pick<Merging, 'm' | 'error'>;
   pulling: Pick<Pulling, 'pull' | 'said' | 'late'>;
-  asking: boolean; // "Finish this task?" stands first on the page, with its buttons. Not once it was refused: what kept it says to commit or to merge
+  asking: boolean; // "Finish this branch?" stands first on the page, with its buttons. Not once it was refused: what kept it says to commit or to merge
   ended: string; // "Finished 12:20 PM", ''
   two: readonly (Task & { pair: TaskPair })[] | null; // it is one of two that build both answers to a question
 }
@@ -84,7 +84,7 @@ function underOf({ model, t, chats, coder, verdict, merging: { m, error }, pulli
       return { under: worksOf(chats, coder) || (m?.waitsFor.length ? stillAt(m.waitsFor.length) : '') };
     case 'merged':
       if (pull?.merged && m?.step !== 'landed' && !t.merged) return { under: `The app looks for it in ${t.baseBranch} on the remote.`, pull };
-      return { under: 'Finish stops its chats and removes its own copy of the code. The branch stays.' };
+      return { under: 'Finish stops its chats and removes its own copy of the code. In git the branch stays.' };
     case 'conflict': {
       const [first, ...more] = m?.conflicts ?? [];
       return { under: m?.unfinished ? `The merge of ${t.baseBranch} is not finished` : first ? `Both changed ${first.slice(first.lastIndexOf('/') + 1)}${more.length ? ` and ${more.length === 1 ? 'one more file' : `${more.length} more files`}` : ''}` : work };

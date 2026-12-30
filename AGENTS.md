@@ -31,7 +31,7 @@ npm run app -- --demo                                         # the app with inv
 | Place | What it holds |
 |:--|:--|
 | `src/shared/protocol.ts` | the contract between engine and window |
-| `src/engine/engine.ts` | the engine: chats, tasks, messages; the files beside it hold one subject each |
+| `src/engine/engine.ts` | the engine: chats, branches, messages; the files beside it hold one subject each |
 | `src/engine/adapters/` | how the app talks to each CLI; the fakes are in `__fixtures__/` |
 | `src/engine/instructions.ts` | what the app tells every chat that it opens |
 | `src/engine/store.ts` | the database and its migrations |

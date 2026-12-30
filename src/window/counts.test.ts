@@ -113,7 +113,7 @@ it.each([
   const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
   expect(bar).toContain(`${chats} chats at work${needs} need you`);
   const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
-  expect(home.title).toBe(`${needs - 1} chats and 1 suggested task need you`);
+  expect(home.title).toBe(`${needs - 1} chats and 1 suggested branch need you`);
 
   const tabs = tabsOf(model, model.projects);
   const columns = columnsOf(model);

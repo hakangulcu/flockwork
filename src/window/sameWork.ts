@@ -35,7 +35,8 @@ function words(model: Model, of: Task | Chat, s: SameWork): string {
   if (s.kind === 'folder') return `${chat(s.sides[0])} and ${chat(s.sides[1])} write in the same folder at the same time: ${which}`;
   const other = s.sides.find((x) => x.chatId !== of.id && x.taskId !== of.id) ?? s.sides[0];
   if (s.kind === 'main' && other === s.sides[0]) return `${chat(other)} changed ${same} in the project's main folder: ${which}`;
-  return `Task ${model.task(other.taskId)?.name ?? 'that is gone'}${other.chatId ? ` (${chat(other)})` : ''} changed ${same} and is not merged yet: ${which}`;
+  const name = model.task(other.taskId)?.name;
+  return `${name ? `Branch ${name}` : 'A branch that is not in the app any more'}${other.chatId ? ` (${chat(other)})` : ''} changed ${same} and is not merged yet: ${which}`;
 }
 
 // The two of them, for one who is at neither: their names, what both did, and which of them opens. Null: one of them is not in the

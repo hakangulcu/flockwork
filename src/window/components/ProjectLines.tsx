@@ -40,13 +40,13 @@ export function useProjectDraft(p: Project | undefined, run: Run) {
 export function ProjectLines({ p, draft: { d, set }, run }: { p: Project; draft: ProjectDraft; run: Run }) {
   return (
     <>
-      <Line setting="baseBranch" words="They start from" about={`Each new task gets its own branch, made from the newest ${d.base} (the remote's, if there is one). The New task dialog can choose another.`} error={d.base.trim() ? null : 'Name the branch they start from.'}>
+      <Line setting="baseBranch" words="They start from" about={`Each new branch is made from the newest ${d.base} (the remote's, if there is one). The New branch dialog can choose another.`} error={d.base.trim() ? null : 'Name the branch they start from.'}>
         <BranchPicker run={run} from={{ projectId: p.id }} value={d.base} onChange={(base) => set({ base })} />
       </Line>
       <Line
         setting="setupCommand"
         words="First, this command runs in the new worktree"
-        about="With your login shell. What it prints goes to the task's log, and the chats of the task start after it."
+        about="With your login shell. What it prints goes to the branch's log, and the chats of the branch start after it."
       >
         <Input aria-label="Setup command" placeholder="None, e.g. npm ci" value={d.setup} onChange={(e) => set({ setup: e.target.value })} />
       </Line>
@@ -65,7 +65,7 @@ export function TrustLine({ p, model, run, onTrust }: { p: Project; model: Model
   if (p.tooWide) return <p className="note">Its folder holds your home folder, so it cannot be trusted as a whole. You answer each chat in its terminal.</p>;
   if (!p.trusted) {
     const ask = ownAsk(model, p);
-    const waits = `${p.otherFolder ? `${OTHER_FOLDER} ` : ''}Until you trust it, the app starts no task in it. It also does not look at its branches for what nobody told you, even when that look is on in Settings > Chats. A chat or a task that needs your trust asks you for it as well.`;
+    const waits = `${p.otherFolder ? `${OTHER_FOLDER} ` : ''}Until you trust it, the app starts no branch in it. It also does not look at its branches for what nobody told you, even when that look is on in Settings > Chats. A chat or a branch that needs your trust asks you for it as well.`;
     return (
       <Line words={p.otherFolder ? 'You do not trust this project any more' : 'You have not trusted this project'} about={waits} hint={waits}>
         <RequestButton requestKey={`${p.id}:ask`} disabled={!ask} onPress={() => ask && onTrust(ask)}>
@@ -91,7 +91,7 @@ export function FoundLines({ p, run, onRemove }: { p: Project; run: Run; onRemov
   return (
     <>
       <p className="note">
-        {shortPath(p.repoPath)} is here because a chat is open in this folder, and it leaves with the last one. Make it a project to have tasks and chats in it. That changes nothing in the folder.
+        {shortPath(p.repoPath)} is here because a chat is open in this folder, and it leaves with the last one. Make it a project to have branches and chats in it. That changes nothing in the folder.
       </p>
       <Actions>
         <Button kind="filled" onClick={() => void run({ type: 'create_project', name: p.name, repoPath: p.repoPath, baseBranch: p.baseBranch }, `Added ${p.name}`).catch(() => {})}>

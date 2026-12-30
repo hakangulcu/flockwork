@@ -39,7 +39,7 @@ it('has one line for each who is at the same files, says how bad it is, and neve
   expect(lines(found([own]))).toEqual([['Your pull request 219 would conflict: both change split.ts', true]]);
   expect(lines(found([{ ...quiet, draft: true }]))).toEqual([['Draft pull request 214 of mira-k changes 2 of the same files', false]]);
   expect(lines(found([{ ...quiet, conflict: 'unknown' }]))).toEqual([['Pull request 214 of mira-k changes 2 of the same files, not known whether they conflict', false]]);
-  expect(lines(undefined, [here()])).toEqual([['Your task Price rounding changed split.ts too', false]]);
+  expect(lines(undefined, [here()])).toEqual([['Your branch Price rounding changed split.ts too', false]]);
   expect(lines(undefined, [here({ kind: 'main', name: '“Prices”', fileCount: 2 })])[0]![0]).toBe("Your chat “Prices” changed 2 of the same files, in the project's main folder");
   // Of those that GitHub did not tell, or not now, a line below them all tells.
   expect([found([mira]), found([mira], { pullCount: 24 }), found([mira], { more: true }), found([mira], { late: { at: at(1) } }), found([], { at: null })].map(lacksSome)).toEqual([false, true, true, true, true]);
@@ -74,7 +74,7 @@ it('has a row for each of them: what would conflict first, the base before the o
   const row = (x: Partial<Found>, boxed = false) => rowOf(itemsOf(found([], x), [])[0]!, t, boxed, names);
   const told = { at: at(3), chatId: 'c', same: false };
   expect(row({ pulls: [{ ...quiet, into: 'release-2', told }] })).toEqual({ who: 'mira-k', title: 'Title 214', gist: 'Changes 2 of the same files, no conflict in what is committed', under: `Pull request #214, open since ${clock(quiet.since)}, last change ${clock(quiet.changed)}, into release-2, told to Backend engineer at ${clock(told.at)}, changed since then` });
-  expect(row({ pulls: [{ ...own, taskId: 'old' }] }).under).toMatch(/, from your task Old limits, which is not open any more$/);
+  expect(row({ pulls: [{ ...own, taskId: 'old' }] }).under).toMatch(/, from your branch Old limits, which is not open any more$/);
   expect(row({ base: base([commit('1', 'Selin Aydın', 187)], [BAD, { ...DOCS, conflict: true }]) }, true)).toEqual({ who: 'Selin Aydın', title: 'Text 1', gist: 'Changed 2 of the same files, all conflict', under: 'On main since this began, with pull request #187' });
   expect(row({ base: base([commit('1', 'Selin Aydın', 187)], [DOCS], { conflict: 'unknown' }) }, true).gist).toBe('Changed a.md too');
   // A name or a title of somebody else hides nothing and makes no line of its own.

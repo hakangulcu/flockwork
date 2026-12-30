@@ -26,7 +26,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
   const [first] = useState(() => (what === 'account' ? (freeMoveAccount(model, c) ?? accounts.find((a) => a.provider !== 'local') ?? accounts[0])?.id : heirs[0]?.id) ?? '');
   const all: { id: Id; name: string }[] = what === 'account' ? accounts : heirs;
   const to = all.find((x) => x.id === picked) ?? all.find((x) => x.id === first) ?? all[0];
-  const off = what === 'account' ? account.off : all.length ? null : 'No other chat of this project or task can take them.';
+  const off = what === 'account' ? account.off : all.length ? null : 'No other chat of this project or branch can take them.';
   const next = what === 'account' ? accounts.find((a) => a.id === to?.id) : undefined;
   const warning = next && warningOf(model, next, undefined, c);
   const copies = !!next && next.provider === from.provider && (from.provider === 'claude' || from.provider === 'gemini');
