@@ -11,11 +11,13 @@ export interface Look {
 
 const KEY = 'screen:look';
 export const SIZES = { min: 10, max: 20 };
-export const USUAL: Look = { font: '', size: 13, theme: 'dark' };
+export const USUAL: Look = { font: '', size: 12, theme: 'dark' };
+export const ROW = 1.15; // how high a row is, in letters
 
+// usual: the usual size when this was kept, 13 where it is not said. Who had that one chose none, and goes along with the usual one.
 export function parseLook(raw: unknown): Look {
-  const { font, size, theme } = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Look, unknown>>;
-  return { font: typeof font === 'string' ? font.slice(0, 100) : USUAL.font, size: clampSize(size, USUAL.size, SIZES), theme: theme === 'light' ? 'light' : 'dark' };
+  const { font, size, theme, usual = 13 } = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Look | 'usual', unknown>>;
+  return { font: typeof font === 'string' ? font.slice(0, 100) : USUAL.font, size: clampSize(size === usual ? null : size, USUAL.size, SIZES), theme: theme === 'light' ? 'light' : 'dark' };
 }
 
 let look = parseLook(read(KEY));
@@ -23,8 +25,8 @@ const listeners = new Set<() => void>();
 
 export const lookNow = (): Look => look;
 export function setLook(change: Partial<Look>): void {
-  look = parseLook({ ...look, ...change });
-  write(KEY, look);
+  look = parseLook({ ...look, ...change, usual: USUAL.size });
+  write(KEY, { ...look, usual: USUAL.size });
   for (const l of listeners) l();
 }
 export function onLook(listener: () => void): () => void {
@@ -35,24 +37,6 @@ export const useLook = (): Look => useSyncExternalStore(onLook, lookNow, lookNow
 
 // The chosen font, and the app's own for what it lacks and while it is not on this Mac.
 export const fontOf = ({ font }: Look, own: string): string => (font.trim() ? `"${font.trim().replace(/["\\]/g, '')}", ${own}` : own);
-
-// What a terminal at the side takes beside its columns: the edge of the side, the room before its text (calm/find/find.css) and what
-// Screen.tsx leaves free around it.
-const AROUND = 1 + 24 + 24;
-// So wide must the side be for 80 columns in these letters. Measured once for each font and size.
-const wide = new Map<string, number>();
-export function eightyColumns(look: Look): number {
-  if (typeof document === 'undefined' || !document.createElement) return 0;
-  const font = `${look.size}px ${fontOf(look, getComputedStyle(document.documentElement).getPropertyValue('--mono'))}`;
-  const known = wide.get(font);
-  if (known !== undefined) return known;
-  const pen = document.createElement('canvas').getContext('2d');
-  if (!pen) return 0;
-  pen.font = font;
-  const width = Math.ceil(80 * pen.measureText('W').width) + 1 + AROUND;
-  wide.set(font, width);
-  return width;
-}
 
 export const THEMES: Record<Look['theme'], ITheme> = {
   dark: { background: '#111318', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#111318', selectionBackground: '#3a5f8a' },

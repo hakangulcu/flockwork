@@ -125,23 +125,25 @@ function Question({ model, c, q: { requestId, questions }, of, run, onAnswered }
 }
 
 // Always of one height: the real terminal above keeps its size when a turn begins or ends, or something is asked in it. What is asked
-// there has two small lines in it, so that a cut end takes only the command, not how it would run.
+// there has two small lines in it, so that a cut end takes only the command, not how it would run. What a live terminal says itself, that
+// it works, does not stand below it once more.
 function Now({ model, c, run, own, waits, onWrite }: { model: Model; c: Chat; run: Run; own: boolean; waits: boolean; onWrite?(): void }) {
   const { word, text, since } = doingNow(model, c, own);
-  const stop = stopOf(c);
   const works = !waits && ['working', 'quiet'].includes(model.sign(c));
+  const said = own && c.runs === 'screen' && !word && !c.shell && !model.offline && model.sign(c) === 'working';
+  const stop = !said && stopOf(c);
   const says = waits ? 'It goes on when you have answered.' : text;
   return (
-    <div className="cp-now k-now" data-own={own || undefined}>
-      {works && <i data-vendor={vendorOf(model, c) ?? undefined} />}
-      {word && !waits ? (
+    <div className="cp-now k-now" data-own={own ? (said ? 'bare' : 'says') : undefined}>
+      {works && !said && <i data-vendor={vendorOf(model, c) ?? undefined} />}
+      {said ? null : word && !waits ? (
         <span className="k-there" title={says}>
           <b>{word}</b> {says}
         </span>
       ) : (
         <span title={says}>{says}</span>
       )}
-      {since && !awaitsAnswer(c) && <Took since={since} />}
+      {since && !said && !awaitsAnswer(c) && <Took since={since} />}
       {waits && onWrite && (
         <Button small onClick={onWrite}>
           Write to it

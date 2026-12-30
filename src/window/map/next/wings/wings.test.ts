@@ -37,7 +37,7 @@ import { farAt, width, wrap } from './text';
 import { recountRows } from './rows';
 import { DOWN, JOB, REST, UP, doesIn, doesOf, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
-import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, joinedTo, latest, sameHere, short, stateOf, sync, topOf } from './world';
+import { AGAIN, asLeft, askers, buttonsOn, clock, isBusy, isPast, latest, sameHere, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 // The afternoon of today: just after midnight a time of yesterday has its day before it.
@@ -822,7 +822,6 @@ it.each([
   const small = open(beyond(dayOf('four', NOW), ...talks), 1200, 700); // what lies outside is counted, these cards too
   const seen = [...small.chats.map((c) => c.y), ...small.far.map(farY)].filter((y) => Math.abs(y * small.k + small.ty - 350) < 350).length;
   expect(outside(small).reduce((n, e) => n + e.n, 0) + seen).toBeGreaterThanOrEqual(small.chats.length + small.far.length);
-  for (const f of m.far) expect(joinedTo(m, farKey(f))).toEqual(new Set([farKey(f), f.here.id])); // "On the map" lights the line and his end of it
 });
 
 it('names a chat of a task with its task, also where there is little room, and without it to one of the same task', () => {
@@ -1021,12 +1020,6 @@ it('zooms from where the map is, also right after the side is shut', () => {
   zoomTo(m, 1.25);
   rest(m);
   expect(m.tx).toBeCloseTo(720 - (720 - before[1]!) * 1.25, 0);
-});
-
-it('leaves the map lit when a chat is open that is not on it', () => {
-  const m = open(dayOf('led', NOW), 1440, 900);
-  expect(joinedTo(m, 'gone')).toBeNull();
-  expect(joinedTo(m, 'p')).toContain('l');
 });
 
 it('nothing moves that he did not touch when he answered one', () => {

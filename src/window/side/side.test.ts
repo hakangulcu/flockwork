@@ -211,7 +211,8 @@ test('a chat that asks in a terminal outside the app says for what, and does not
 test('a chat that waits for him opens on its terminal without giving it the keys or a text of the app, and says how to answer; any other gives both', () => {
   vi.stubGlobal('document', { activeElement: null });
   vi.stubGlobal('ResizeObserver', class {});
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'side:face' ? '"terminal"' : null) }); // the face that he used last
+  let last: string | null = null; // the face that he used last
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'side:face' ? last : null) });
   const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
   const opens = (x: Partial<Chat>) => {
     const c = chat('one', { runs: 'screen', accountId: 'acc', cwd: '/x', quietSince: null, ...x });
@@ -228,9 +229,33 @@ test('a chat that waits for him opens on its terminal without giving it the keys
       return look === 'whole' ? [look, keys] : [look, keys, !!given.draft, html.includes('Click the terminal to answer.')];
     });
   };
-  for (const x of [{ state: 'asked_you' }, { state: 'needs_permission' }, { state: 'starting', screenWaits: 'It asks first.' }] as Partial<Chat>[])
-    expect([x, opens(x)]).toEqual([x, [['side', false, false, true], ['whole', false], ['earlier', false, false, true]]]);
-  for (const x of [{ state: 'idle' }, { state: 'working' }] as Partial<Chat>[]) expect([x, opens(x)]).toEqual([x, [['side', true, true, false], ['whole', true], ['earlier', true, true, false]]]);
+  for (last of [null, '"terminal"']) {
+    for (const x of [{ state: 'asked_you' }, { state: 'needs_permission' }, { state: 'starting', screenWaits: 'It asks first.' }] as Partial<Chat>[])
+      expect([last, x, opens(x)]).toEqual([last, x, [['side', false, false, true], ['whole', false], ['earlier', false, false, true]]]);
+    for (const x of [{ state: 'idle' }, { state: 'working' }] as Partial<Chat>[]) expect([last, x, opens(x)]).toEqual([last, x, [['side', true, true, false], ['whole', true], ['earlier', true, true, false]]]);
+  }
+  vi.unstubAllGlobals();
+});
+
+test('a chat opens on its terminal, with its agents in the other view; one without a terminal opens on its messages, has no other view, and says why', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('ResizeObserver', class {});
+  const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
+  const opens = (x: Partial<Chat>, last: string | null = null) => {
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'side:face' ? last : null) });
+    const c = chat('one', { accountId: 'acc', cwd: '/x', state: 'working', step: { text: 'Thinking', since: ago(1) }, agents: [agent('a')], ...x });
+    const model = modelOf({ chats: [c, chat('lead', { name: 'Lead' })], accounts, ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] });
+    const s = { model, room: [300, 900], width: 520, draft: null, tasks: {}, goOn: {} } as unknown as SideProps;
+    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id }, c }));
+    const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    return [/aria-pressed="true"[^>]*>(Chat|Terminal)/.exec(html)?.[1], text.includes('1 agent at work'), /(?:Open in|It runs)[^.]*\. (?:Write|This)[^.]*\./.exec(text)?.[0]];
+  };
+  expect(opens({ runs: 'screen' })).toEqual(['Terminal', false, undefined]);
+  expect(opens({ runs: 'screen' }, '"chat"')).toEqual(['Chat', true, undefined]);
+  expect(opens({ state: 'crashed' })[0]).toBe('Chat'); // no CLI runs that could show anything
+  expect(opens({ found: 'claude_app' })).toEqual([undefined, true, 'It runs in the Claude app, which has no terminal. Write to it there and follow it here.']);
+  expect(opens({ found: 'command', parentId: 'lead' })).toEqual([undefined, true, 'It runs now for Lead, as one command without a terminal. This follows it live.']);
+  expect(opens({ found: 'terminal' })).toEqual([undefined, true, 'Open in your terminal. Write to it there; this follows it live.']);
   vi.unstubAllGlobals();
 });
 

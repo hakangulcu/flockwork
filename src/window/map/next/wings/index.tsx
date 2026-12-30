@@ -36,7 +36,7 @@ import { toggle } from './questions';
 import { recountRows } from './rows';
 import { JOB, REST, brokenJobs, silentIn, trackAt, trackWith } from './tracks';
 import { font, forget } from './text';
-import { asLeft, brokenOnes, buttonsOn, calls, failedOnes, isBusy, isPast, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
+import { asLeft, brokenOnes, buttonsOn, calls, failedOnes, isBusy, isPast, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, TOLD, topOf } from './world';
 import { ToSwitches } from '../../../switches/ways';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
@@ -49,7 +49,7 @@ export interface WingsProps {
   project: Id;
   counts?: { asks: readonly { id: string }[]; ended?: readonly { id: string }[]; tasks?: readonly unknown[]; chats: number; agents: number; reads: boolean }; // who asks him and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
-  opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
+  opened: Thing | null; // it has a frame, and nothing steps back for it
   sideWidth?: number; // px at the right that the side covers
   heard?: OnMap | null; // the answer to "Who heard this?": they are lit, the rest steps back
   litWithout?: { by: string; onBack(): void; onShow(): void } | null; // so while the answer itself is out of sight: which words, the way out, and the way to it
@@ -99,7 +99,7 @@ export const Wings = memo(function Wings(props: WingsProps) {
   return <OneMap key={`${turn} ${props.project}`} {...props} maps={maps.current} onAnew={onAnew} />;
 });
 
-// A task has no place of its own: its lead is lit, with all it is joined to.
+// A task has no place of its own: its lead stands for it.
 // One of two that build two answers to one question has one: the chat that builds it.
 function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
   const one = app.tasks.find((t) => t.id === taskId);
@@ -233,7 +233,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
       const inHand = m.hand.has(id);
       const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
-      const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, m.heard ? 'dim-heard' : 'dim') : c.vis) * (c.steps.all?.a ?? 0) * c.inside; // what he holds lies over it
+      const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim-heard') : c.vis) * (c.steps.all?.a ?? 0) * c.inside; // what he holds lies over it
       const other = isOther(c, box);
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
@@ -366,7 +366,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const were = m.chats.length;
     sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged, signs, saw }, now);
     if (were > m.chats.length) m.seen = null;
-    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, m.sel);
+    m.joined = m.heard ? litBy(m, m.heard) : null;
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && opens(m)))) settle(m);
@@ -501,7 +501,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       m.seen = null;
       if (m.alive) recountRows(m); // before it unfolds: who stands in its list never shows beside it
     }
-    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, at);
+    m.joined = m.heard ? litBy(m, m.heard) : null;
     const asks = opened?.kind === 'heard';
     if (asks || !sideWidth) m.room = sideWidth; // out of sight it leaves all of the window to them
     if (at && sideWidth) show(m, at, sideWidth);
@@ -516,7 +516,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (heard && !m.heard) light(m, heard);
     else if (heard) m.heard = heard;
     else unlight(m);
-    m.joined = m.heard ? litBy(m, m.heard) : joinedTo(m, m.sel);
+    m.joined = m.heard ? litBy(m, m.heard) : null;
     wake();
   }, [heard, wake]);
 
