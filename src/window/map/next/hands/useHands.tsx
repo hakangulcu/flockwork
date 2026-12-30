@@ -14,6 +14,7 @@ import type { Model as Painted } from '../wings/model';
 import { arrangedOf, freeToKeep, toKeep } from './arranged';
 import type { MenuOf } from './menu';
 import { BUNCH, dropped, isPair, newGroup } from './places';
+import { lookNow } from '../wings/camera';
 import { droppedFree, intoTask, newTask, wordsForTask } from './tasks';
 import { AddChats } from './AddChats';
 import { added, intoTasks, looseIn } from './inNone';
@@ -113,20 +114,17 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     map.current?.back(); // beside one task alone it would not be seen
     const m = map.current!.model();
     const id = crypto.randomUUID();
-    const [k, tx, ty] = m.aim ?? [m.k, m.tx, m.ty];
+    const [k, tx, ty] = lookNow(m);
     const at = near ?? { x: ((m.VW - m.side) / 2 - tx) / k - 100, y: (m.VH / 2 - ty) / k };
     const act: Arrange = m.isles ? newTask(m, [], id, next(), turn(), at) : { names: { [id]: next() }, free: { said: true } }; // the first one: the app places all
     fresh.current = { id, act: mine.put(toKeep(model, act), KEPT, undefined, [id]) };
     setNaming(id);
   };
-  // He sees the field in which he writes.
+  // He sees the field in which he writes, and all that will stand beside it. With the first task all stand elsewhere.
   useEffect(() => {
-    const m = map.current?.model();
-    const t = naming === fresh.current?.id && m?.isles?.all.find((x) => x.id === naming);
-    if (!m || !t) return;
-    const [k, tx, ty] = m.aim ?? [m.k, m.tx, m.ty];
-    const [x, y] = [(t.at?.x ?? NaN) * k + tx, (t.at?.y ?? NaN) * k + ty];
-    if (!(x > 260 && x < m.VW - m.side - 300 && y > m.top.bottom + 20 && y < m.VH - 110)) map.current!.fit('all');
+    if (!naming || naming !== fresh.current?.id) return;
+    if (groups.length > 1) map.current?.toNew(naming);
+    else map.current?.fit('all');
   }, [naming]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Without a task all stand elsewhere again: he sees all of it, and not the place where one of them stood.
@@ -145,11 +143,10 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     const made = intoTasks(model, asked.answer, loose, groups);
     if (!made) return;
     setSort(projectId, null);
+    map.current?.fit('all'); // and it stays fitted while the side closes and the tasks come, unless he looks elsewhere (wings/index.tsx)
     void mine.put(toKeep(model, made.act), KEPT, undefined, made.ids).then((done) => {
-      if (done && mine.has(done)) {
-        onUndoable(made.text, () => again.current(done));
-        map.current?.fit('all');
-      } else if (!done && !sortOf(projectId)) setSort(projectId, asked); // refused: his changes are not lost
+      if (done && mine.has(done)) onUndoable(made.text, () => again.current(done));
+      else if (!done && !sortOf(projectId)) setSort(projectId, asked); // refused: his changes are not lost
     });
   };
   const sorts = loose.length > 1 && !model.offline && (
