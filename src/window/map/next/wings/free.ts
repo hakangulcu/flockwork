@@ -25,6 +25,7 @@ export interface Isle {
   mid: { id: Id; y: number } | null; // which of its chats keeps its height, seen from the name
   loose: boolean; // that is the app's, and he has not seen it yet
   order: readonly Id[]; // of its chats, also of those that are older now
+  own: readonly Id[]; // those on the map as they came, without what is kept of an order
   kept: { name: boolean; mid: boolean; order: ReadonlySet<Id> }; // what the project has of these
   roots: Chat[];
   older: Id[];
@@ -37,6 +38,7 @@ export interface Isles {
   key: string; // what he arranged, as this map knows it
   fresh: boolean; // nobody has a place that is kept: the app finds one for all of them together
   packed: string | null; // of which sizes that was done
+  tidied: Pick<Isles, 'packed' | 'scale' | 'all'> | null; // how the app would place all now (wouldTidy), so that it is found once for the same sizes
   scale: number; // how near the map is with all of it in the window: from afar a name keeps its size, so it takes more of the ground
   drawn: { level: number; KF: number } | null; // the way it is drawn, chosen once: nobody gets another place because the window is another one
   hand: Id | null; // he has just moved something: this one stands, and gets more air. '': nobody in particular
@@ -112,6 +114,7 @@ export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => bool
     const moved = !!old?.at && !!at && Math.hypot(at.x - old.at.x, at.y - old.at.y) > 0.01;
     return {
       id, name, other, at, mid, order,
+      own: its.map((c) => c.id),
       him: was?.all.find((t) => t.id === id)?.him ?? { x: NaN, y: NaN, X: 0, Y: 0 },
       by: moved ? STAYS : (old?.by ?? STAYS),
       turn: kept?.turn ?? 0,
@@ -136,6 +139,7 @@ export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => bool
   m.isles = {
     all, of, key, fresh, hand,
     packed: again ? null : (was?.packed ?? null),
+    tidied: was?.tidied ?? null,
     scale: was?.scale ?? recalled?.scale ?? 1,
     drawn: was?.drawn ?? recalled?.drawn ?? null,
     mended: was?.mended ?? null,
@@ -435,15 +439,44 @@ function wayOut(m: Model, own: readonly Box[], there: readonly Block[], isFree: 
   return way ? { ...way, air: Math.max(...there.map((b) => b.air)) } : STAYS;
 }
 
+// The room of the talks within each task.
+function talksIn(m: Model, f: Isles): ReadonlyMap<Id, ReadonlyMap<string, number>> {
+  const talks = new Map(f.all.map((t) => [t.id, new Map<string, number>()]));
+  for (const [key, room] of m.rooms) {
+    const [a, b] = key.split('|').map((id) => f.of.get(id));
+    if (a && a === b) talks.get(a.id)!.set(key, room);
+  }
+  return talks;
+}
+// Whether "Tidy up" would change something: he put a card somewhere, or somebody stood elsewhere if the app placed all of them now, for
+// this window and for the cards as large as they are. Asked at rest. Null: not all of them stand yet, or he holds something.
+export function wouldTidy(m: Model): boolean | null {
+  const f = m.isles!;
+  if (m.held || m.naming || f.news || f.all.some((t) => isShown(t) && !t.at)) return null;
+  if (m.places.size) return true;
+  const last = f.tidied;
+  const all = f.all.map((t): Isle => ({ ...t, at: last?.all.find((o) => o.id === t.id)?.at ?? null, by: STAYS, turn: 0, mid: null, loose: true, order: t.own, roots: t.own.flatMap((id) => t.roots.find((c) => c.id === id) ?? []), laid: null }));
+  const talks = talksIn(m, f);
+  try {
+    m.isles = { ...f, all, packed: last?.packed ?? null, scale: last?.scale ?? 1 };
+    for (const t of all) layIsle(m, t, talks.get(t.id)!);
+    pack(m, m.isles);
+    f.tidied = { packed: m.isles.packed, scale: m.isles.scale, all };
+  } finally {
+    m.isles = f;
+  }
+  const far = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y) > 1;
+  const pairs = all.flatMap((t, i) => (isShown(t) ? [{ now: f.all[i]!, then: t }] : []));
+  const by = ({ now, then }: (typeof pairs)[number]): Spot => ({ x: now.at!.x - then.at!.x, y: now.at!.y - then.at!.y });
+  // All of them together can stand anywhere: only how they stand to each other counts.
+  return pairs.some((p) => far(by(p), by(pairs[0]!)) || [...(p.then.laid?.at ?? [])].some(([id, at]) => far(at, p.now.laid?.at.get(id) ?? { x: Infinity, y: 0 })));
+}
+
 // Called in each frame in which he holds nothing. During the first moments all are placed again as they get their size.
 export function standFree(m: Model): void {
   const f = m.isles!;
-  const talks = new Map(f.all.map((t) => [t, new Map<string, number>()])); // the room of those within one task
-  for (const [key, room] of m.rooms) {
-    const [a, b] = key.split('|').map((id) => f.of.get(id));
-    if (a && a === b) talks.get(a)!.set(key, room);
-  }
-  for (const [t, its] of talks) if (layIsle(m, t, its)) f.news = true;
+  const talks = talksIn(m, f);
+  for (const t of f.all) if (layIsle(m, t, talks.get(t.id)!)) f.news = true;
   if (f.fresh && (opens(m) || f.packed === null)) {
     pack(m, f);
     f.news = true;

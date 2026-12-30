@@ -182,3 +182,14 @@ it('what the app placed is told again when the connection is back or the engine 
   await looks();
   expect(sent.length).toBe(3);
 });
+it('with the last task its places go and what was said stays; taken back, all stand where they stood', async () => {
+  const stands = { names: { g: at(3), other: at(0, 60) }, cards: { b: { ...at(9, 3), of: 'other' } }, order: { g: ['a'], other: ['c', 'b'] }, said: true };
+  void desk.put(shows(), { free: { ...stands, said: true } }, kept('1'));
+  await answer();
+  void desk.remove(shows(), 'g', kept('2'), '');
+  await answer();
+  expect(project.free).toEqual({ said: true, gone: ['g'] });
+  void desk.undo(shows(), { kept: kept('3') });
+  await answer();
+  expect([project.free, project.groups!.map((g) => g.id), tasks[0]!.groupId]).toEqual([{ ...stands, gone: ['g'] }, ['g'], 'g']);
+});

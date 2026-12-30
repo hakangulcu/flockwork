@@ -28,7 +28,7 @@ import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { TaskTabs } from './TaskTabs';
 import { TABS, isThereToPress, onIsle, isSmall, tabsOf } from './focus';
-import { areApart, isShown, isleBy, isleOfOlder, remembered, toTell, underName, type Recalled } from './free';
+import { areApart, isShown, isleBy, isleOfOlder, remembered, toTell, underName, wouldTidy, type Recalled } from './free';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Fits, type Model, type Told } from './model';
@@ -69,6 +69,7 @@ export interface WingsProps {
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
   onPlaced?(act: FreeAct): void; // the free map found a place for what had none (free.ts): it is told once
+  onTidies?(would: boolean): void; // whether "Tidy up" would change something on the free map: said again and again while it stands
   sorts?: ReactNode; // under his name, and on the free map under that of the chats in no task: one button
   empty?(task: Id): ReactNode; // the buttons at a task without a chat, before the words that a card can go there
   onGround?(at: { x: number; y: number }, on: { x: number; y: number }): void; // a right click on the empty ground; on: there on the map
@@ -172,7 +173,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, empty, onGround, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, onTidies, sorts, empty, onGround, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -197,8 +198,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const askers = useRef(new Map<Id, HTMLElement>());
   const sorter = useRef<HTMLDivElement>(null);
   const empties = useRef(new Map<Id, HTMLDivElement>());
-  const placed = useRef({ onPlaced, kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
+  const placed = useRef({ onPlaced, onTidies, kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
   placed.current.onPlaced = onPlaced;
+  placed.current.onTidies = onTidies;
   const covered = useRef(0);
   covered.current = sideWidth;
   const isBehind = useContext(Behind); // the small window: nothing is drawn that nobody sees
@@ -218,6 +220,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (!areApart(m)) return wake();
     const act = p.onPlaced && !m.offline ? toTell(m) : null;
     if (act) p.onPlaced!(act); // it is told as often as it is so: useHands.tsx sends it once
+    const would = !act && p.onTidies ? wouldTidy(m) : null;
+    if (would !== null) p.onTidies!(would);
     const kept = JSON.stringify(remembered(m));
     if (kept !== p.kept) write(ROOM + project, JSON.parse(kept));
     p.kept = kept;

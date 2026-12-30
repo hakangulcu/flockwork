@@ -15,7 +15,7 @@ import { grab, release } from '../hands/view';
 import { allElsewhere, bring, byHand, fit, fitTo, fromTask, look, resized, sees, settle, show, slideTo, tick, toNew, toTask, zoomAt } from './camera';
 import { canAnswer, outside } from './edge';
 import { isOn, isThereToPress, smallHigh, tabsOf } from './focus';
-import { areApart, countOf, emptyBox, groundsOf, isleOf, nameBox, remembered, seatOf, toTell, underName, type Isle } from './free';
+import { areApart, countOf, emptyBox, groundsOf, isleOf, nameBox, remembered, seatOf, toTell, underName, wouldTidy, type Isle } from './free';
 import { layout, sized } from './layout';
 import { paint, type Palette } from './paint';
 import { at as along, half, smallWay } from './paths';
@@ -329,6 +329,23 @@ it('tasks that come while he looks stand as if the map had opened with them, all
   s.act(m, make());
   expect(lookOf(m)).toEqual(his);
 });
+it('after the last task went the next first one is placed as in a project that never had one', () => {
+  const [one, two] = [untasked(), untasked()];
+  const m = one.s.open(1067, 900);
+  one.s.act(m, one.make());
+  one.s.keep(m);
+  for (const { id } of one.s.project.groups!) removeGroup(one.s.project, one.s.tasks, id);
+  one.s.show(m);
+  frames(m);
+  const n = two.s.open(1067, 900);
+  for (const [s, on] of [[one.s, m], [two.s, n]] as const) {
+    s.act(on, { names: { refunds: 'Refunds' }, free: { said: true } });
+    s.keep(on);
+    frames(on);
+  }
+  const apart = (on: Model) => [isle(on, OTHER).him.X - isle(on, 'refunds').him.X, isle(on, OTHER).him.Y - isle(on, 'refunds').him.Y].map(Math.round);
+  expect(apart(m)).toEqual(apart(n));
+});
 // Whose name, or the button under it, lies between the cards of another task, which stand below each other as the app put them.
 const between = (m: Model) => m.isles!.all.flatMap((t) => {
   const column = t.roots.filter((c) => !m.places.has(c.id));
@@ -514,6 +531,39 @@ it('"Tidy up" places all of them anew, and taking it back brings every place bac
   s.show(m);
   frames(m);
   expect(moved(m, was)).toEqual([]);
+});
+it('"Tidy up" is there when it would change something, also where he moved nothing, and not once all stand as the app puts them', () => {
+  const tidied = (s: ReturnType<typeof shop>, m: Model): void => {
+    tidy(s.project, true);
+    s.show(m);
+    frames(m);
+    s.keep(m);
+    frames(m);
+  };
+  for (const which of ['usual', 'full']) {
+    const s = shop(which);
+    const m = s.open(1067, 900);
+    const says = (when: string, would: boolean) => expect([which, when, wouldTidy(m)]).toEqual([which, when, would]);
+    says('opened', false);
+    // Seen in a large window, or when a task in the middle went, there is a hole.
+    sized(m, 2102, 1053);
+    resized(m);
+    frames(m);
+    says('large', true);
+    tidied(s, m);
+    says('tidied', false);
+    removeGroup(s.project, s.tasks, isle(m, 't1').id);
+    s.show(m);
+    frames(m);
+    says('without one', true);
+    tidied(s, m);
+    says('tidied again', false);
+    const stand = stood(m);
+    drag(s, m, `${BUNCH}t0`, -300, 700);
+    says('moved', true);
+    tidied(s, m);
+    expect([wouldTidy(m), moved(m, stand)]).toEqual([false, []]);
+  }
 });
 
 /* ---------- one task alone ---------- */

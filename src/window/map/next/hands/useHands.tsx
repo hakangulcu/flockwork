@@ -24,7 +24,7 @@ const KEPT = {} as Kept; // the painted map keeps nothing of its own: it is laid
 const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks
 
 export interface Hands {
-  props: Pick<WingsProps, 'arranged' | 'onDrop' | 'onPlaced' | 'sorts' | 'empty' | 'tools' | 'children'>;
+  props: Pick<WingsProps, 'arranged' | 'onDrop' | 'onPlaced' | 'onTidies' | 'sorts' | 'empty' | 'tools' | 'children'>;
   dialog: ReactNode;
   add(near?: { x: number; y: number }): void; // a new task without a chat, and the field for its name
   sort(): void; // makes the tasks of the answer that stands at the side
@@ -216,7 +216,10 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Add chats…', title: others().length ? 'Of those in Other chats' : 'All chats are in a task', disabled: !others().length, onPick: () => setAdding(id) }, { label: 'Remove the task', title: 'Its chats go to Other chats', onPick: () => mine.remove(id, KEPT, 'its chats are in Other chats') }] };
   };
 
-  const moved = !!arranged?.places.size || [...(arranged?.free?.names.values() ?? [])].some((n) => n.turn);
+  // On the free map also where he moved nothing: a task went, or the window is another one than when all got their places.
+  const [tidies, setTidies] = useState<Id | null>(null); // the project whose map says so
+  const onTidies = useCallback((would: boolean) => setTidies(would ? projectId : null), [projectId]);
+  const moved = arranged?.free ? tidies === projectId : !!arranged?.places.size;
   const tools: ReactNode = moved && !model.offline && (
     <button className="hands-tidy" onClick={tidy} title={arranged?.free ? 'Places all tasks and their chats anew. Who is in which task stays' : 'Puts all that you moved back in the order of the app'}>
       Tidy up
@@ -244,7 +247,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
       }}
     />
   );
-  return { props: { arranged, onDrop: model.offline ? undefined : onDrop, onPlaced: model.offline ? undefined : onPlaced, sorts, empty, tools, children }, dialog, add, sort, undo: () => void undo(), moves, ofGroup };
+  return { props: { arranged, onDrop: model.offline ? undefined : onDrop, onPlaced: model.offline ? undefined : onPlaced, onTidies, sorts, empty, tools, children }, dialog, add, sort, undo: () => void undo(), moves, ofGroup };
 }
 
 // free: he did not go on to something else, so the keyboard goes to the name on the map.
