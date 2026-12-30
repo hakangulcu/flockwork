@@ -167,7 +167,7 @@ export function NewChatForm(p: NewChatLook) {
             {p.canCode && (
               <Check checked={p.coder} onChange={(e) => p.setCoder(e.target.checked)}>
                 Writes the code
-                <small>Only one chat in a task writes code, in the task's worktree. All others only read.</small>
+                <small>Only one chat in a branch writes code, in its worktree. All others only read.</small>
               </Check>
             )}
             {gemini && !(p.canCode && p.coder) && <p className="q-note">It should only read: the app refuses its edits. That is not tested with Gemini yet.</p>}

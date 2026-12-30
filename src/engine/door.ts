@@ -105,7 +105,7 @@ async function placeOf(engine: Engine, cwd: string, home: string): Promise<{ pro
   if (git.worktreePath !== git.repoPath) {
     const task = tasks.find((t) => t.worktreePath && realPath(t.worktreePath) === git.worktreePath);
     const project = task && projects.find((p) => p.id === task.projectId);
-    if (!project) throw new Error(`${git.worktreePath} is a git worktree that no task of the app works in. Run flockwork in ${git.repoPath}, or in the worktree of a task.`);
+    if (!project) throw new Error(`${git.worktreePath} is a git worktree that belongs to no branch of the app. Run flockwork in ${git.repoPath}, or in the worktree of a branch of the app.`);
     return { project, taskId: task.id };
   }
   const [project] = projects
@@ -199,7 +199,7 @@ function planChat(engine: Engine, state: AppState, start: OrchStart, { project, 
   if (!startsOnScreen(ownScreen, account.provider, { cwd }, project)) {
     throw new Error(
       ownScreen[account.provider]
-        ? `Gemini chats in a task run without a screen. Run flockwork agy in ${project.repoPath}, or open the chat in the app.`
+        ? `Gemini chats in a branch run without a screen. Run flockwork agy in ${project.repoPath}, or open the chat in the app.`
         : `Settings has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
     );
   }
@@ -239,7 +239,7 @@ async function openChat(engine: Engine, start: OrchStart, place: { project: Proj
     permissionMode: 'manual', // it asks first, as both CLIs do by themselves; the user can change it on the screen
     firstMessage: start.message?.trim() || null,
   })) as Chat;
-  return { chat, text: `"${chat.name}" on ${account.name}${note}, in ${cwd}. It reads only, like every chat that does not write a task's code. Ctrl+\\ leaves it running in the app.` };
+  return { chat, text: `"${chat.name}" on ${account.name}${note}, in ${cwd}. It reads only, like every chat that does not write a branch's code. Ctrl+\\ leaves it running in the app.` };
 }
 
 export async function openDoor(options: DoorOptions): Promise<Door | null> {

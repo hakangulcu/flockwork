@@ -84,7 +84,7 @@ function underOf({ model, t, chats, coder, verdict, merging: { m, error }, pulli
       return { under: worksOf(chats, coder) || (m?.waitsFor.length ? stillAt(m.waitsFor.length) : '') };
     case 'merged':
       if (pull?.merged && m?.step !== 'landed' && !t.merged) return { under: `The app looks for it in ${t.baseBranch} on the remote.`, pull };
-      return { under: 'Finish stops its chats and removes its own copy of the code. The branch stays.' };
+      return { under: 'Finish stops its chats and removes its own copy of the code. In git the branch stays.' };
     case 'conflict': {
       const [first, ...more] = m?.conflicts ?? [];
       return { under: m?.unfinished ? `The merge of ${t.baseBranch} is not finished` : first ? `Both changed ${first.slice(first.lastIndexOf('/') + 1)}${more.length ? ` and ${more.length === 1 ? 'one more file' : `${more.length} more files`}` : ''}` : work };

@@ -8,6 +8,7 @@
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
 // 91: the points of reports (ReportPoints), and several findings at once in unheard_known and branch_look_known.
 // 92: BranchLook.order, for work that ended without a push.
+// 93: the free map (Project.free), and which chats belong together (sort_chats).
 // 94: this branch only brings the changes of three others together; each of them gets a number of its own.
 export const PROTOCOL_VERSION = 94;
 

@@ -292,7 +292,7 @@ function pieceOf(model: Model, all: Together, verdicts: ReadonlyMap<Id, Verdict>
   const pair = pairOf(model, task);
   const base = { key, name, taskId: task?.id ?? null, tasks: tasks.map((t) => t.id), chats: chats.map((c) => c.id) };
   if (task?.status === 'suggested' && !chats.length)
-    return { ...base, head: model.offline ? 'idle' : 'needs', by: null, kids: [], jobs: false, is: model.offline ? 'unknown' : 'asks', end: 'Suggested', strong: true, still: false, title: () => `${name}: a suggested task, it waits for you to start it`, opens: { kind: 'task', id: task.id }, rank: RANK.offers, last: time(task.createdAt) };
+    return { ...base, head: model.offline ? 'idle' : 'needs', by: null, kids: [], jobs: false, is: model.offline ? 'unknown' : 'asks', end: 'Suggested', strong: true, still: false, title: () => `${name}: a suggested branch, it waits for you to start it`, opens: { kind: 'task', id: task.id }, rank: RANK.offers, last: time(task.createdAt) };
 
   const done = !!task && tasks.every((t) => t.status === 'done');
   // While agents go on with a job of it, it is at work, also when it rests itself: one of another chat can do it.

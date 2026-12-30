@@ -152,7 +152,7 @@ export function verdictOf(f: Facts): Verdict {
   if (f.untrusted !== null) return says('untrusted', `Not ready: you do not trust ${f.untrusted} yet`, 'ring');
   if (git?.running) return says('runs', git.running === 'merge' ? `Merging into ${t.baseBranch}…` : 'Pushing…', 'dot', press('cancel', 'Cancel'));
   if (f.works || git?.step === 'waits' || (git?.step === 'blocked' && git.blocker?.is === 'busy' && !f.held)) return says('works', 'At work', 'dot');
-  if (t.merged || git?.step === 'landed' || pull?.merged) return says('merged', at('Merged', t.merged?.at), 'tick', press('finish', 'Finish task', true));
+  if (t.merged || git?.step === 'landed' || pull?.merged) return says('merged', at('Merged', t.merged?.at), 'tick', press('finish', 'Finish branch', true));
   if (f.held) return says(f.held.is, f.held.says, 'ring', f.held.is === 'silent' ? press('open', 'Open the chat') : f.held.move ? press('move', `Move to ${f.held.move}`) : null);
 
   const { way = 'merge', step } = git ?? {};

@@ -12,7 +12,7 @@ import type { Vendor } from '../parts';
 
 export type Kind = 'chat' | 'agent' | 'task' | 'project' | 'do';
 export type GroupIs = 'waits' | 'work' | 'lately' | Kind;
-export const TITLES: Record<GroupIs, string> = { waits: 'Waits for you', work: 'At work', lately: 'Recent', chat: 'Chats', agent: 'Agents', task: 'Tasks', project: 'Projects', do: 'Actions' };
+export const TITLES: Record<GroupIs, string> = { waits: 'Waits for you', work: 'At work', lately: 'Recent', chat: 'Chats', agent: 'Agents', task: 'Branches', project: 'Projects', do: 'Actions' };
 
 export interface Found {
   id: string;

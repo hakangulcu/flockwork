@@ -176,8 +176,8 @@ const WHY: Partial<Record<HeardCode, string>> = {
   left: 'It was closed outside the app',
   shown: 'It runs outside the app: write to it there',
   elsewhere: 'It is open outside the app now, and gets it when it comes back',
-  task_done: 'Its task is finished',
-  task_ends: 'Its task is being finished',
+  task_done: 'Its branch is finished',
+  task_ends: 'Its branch is being finished',
 };
 export const whyWords = ({ why, code }: { why?: string; code?: HeardCode }): string => (code && WHY[code]) || literal(why ?? '');
 

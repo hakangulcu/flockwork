@@ -137,7 +137,7 @@ export class DemoEngine implements Connection {
     for (const step of ['task', 'files', 'chat', 'answer'] as const) {
       this.updateChat(chat.id, { both: { requestId: body.requestId, can: true, making: { since, step } } });
       await new Promise((done) => setTimeout(done, this.stepMs / 4));
-      if (this.chat(chat.id)?.state !== 'asked_you') throw new Error('You answered it, so no second task was made.');
+      if (this.chat(chat.id)?.state !== 'asked_you') throw new Error('You answered it, so no second branch was made.');
     }
     const made = demoGoesBoth(chat, task, asked.questions[0]!, body.here, body.there, new Date().toISOString());
     this.addTranscript(chat.id, { type: 'question_answered', requestId: body.requestId, text: body.here });
@@ -150,7 +150,7 @@ export class DemoEngine implements Connection {
 
   private async keepOne(body: Extract<WindowCommandBody, { type: 'keep_one' }>): Promise<FinishResult> {
     const kept = this.app.tasks.find((t) => t.id === body.taskId);
-    if (!kept?.pair) throw new Error('This task is not one of two.');
+    if (!kept?.pair) throw new Error('This branch is not one of two.');
     const out = (await this.send({ ...body, type: 'finish_task', taskId: kept.pair.other })) as FinishResult;
     if (out.task.status !== 'done') return out;
     const { pair: _, ...alone } = this.app.tasks.find((t) => t.id === kept.id)!;
@@ -171,7 +171,7 @@ export class DemoEngine implements Connection {
   // Web app merges locally; Docs pushes to origin; Cut token cost conflicts first.
   private merge(taskId: Id): MergeState {
     const t = this.app.tasks.find((k) => k.id === taskId);
-    if (!t?.branch) throw new Error('No such task, or it has no branch.');
+    if (!t?.branch) throw new Error('No such branch.');
     const shared = { branch: t.branch, at: { head: 'a1', base: 'b2' }, commits: demoChanges(t.branch).commitCount, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
     const first: MergeState =
       t.projectId === 'p-docs'
@@ -482,7 +482,7 @@ export class DemoEngine implements Connection {
       }
       case 'finish_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
-        if (!t) throw new Error('No such task.');
+        if (!t) throw new Error('No such branch.');
         // The demo's branches count as pushed: only files git ignores keep the worktree, until the user deletes them.
         const ignored = ['dist/', 'notes.local'];
         const remove = !!body.deleteIgnored && ignored.every((f) => body.deleteIgnored!.entries.includes(f));
@@ -501,7 +501,7 @@ export class DemoEngine implements Connection {
         }
         const lost = this.data.keeps?.[t.id];
         if (lost) return { task: t, removed: false, text: `Kept the worktree at ${t.worktreePath}: ${lost.text}.`, blockers: [lost], ignored: [], checkedAt: now };
-        const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted. The task stays open. Its chats go on.`;
+        const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted. The branch stays open. Its chats go on.`;
         const next: Task = { ...t, log: [...t.log, { at: now, level: 'warning', text }] };
         this.emit({ type: 'task', task: next });
         const blockers = [{ text: 'the worktree has files git ignores that removing it would delete', items: ignored, fix: 'Move away what you want to keep.' }];
@@ -509,7 +509,7 @@ export class DemoEngine implements Connection {
       }
       case 'reopen_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
-        if (!t?.worktreePath) throw new Error('No such task, or its worktree is gone.');
+        if (!t?.worktreePath) throw new Error('No such branch, or its worktree is gone.');
         const next: Task = { ...t, status: 'open' };
         this.arrange(t.projectId, (p, tasks) => comeBack(p, [...tasks, next], next, this.itsChats(t)));
         this.emit({ type: 'task', task: next });
@@ -518,7 +518,7 @@ export class DemoEngine implements Connection {
       case 'get_merge': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         const p = this.app.projects.find((x) => x.id === t?.projectId);
-        if (t && t.status !== 'open') throw new Error(`Task "${t.name}" is not open.`); // as the engine does
+        if (t && t.status !== 'open') throw new Error(`Branch "${t.name}" is not open.`); // as the engine does
         if (p && !p.trusted) throw new Error(`The project "${p.name}" is not trusted yet, so git may not work in it.`);
         return this.merge(body.taskId);
       }
@@ -615,7 +615,7 @@ export class DemoEngine implements Connection {
         return this.merged(body.taskId, { step: 'ready', conflicts: [], unfinished: false, blocker: null, behind: false }, 'The implementer did what you asked.');
       case 'start_suggested_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
-        if (!t) throw new Error('No such task.');
+        if (!t) throw new Error('No such branch.');
         const slug = t.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
         const where = `/Users/demo/.orchestrator/worktrees/${slug}`;
         const next: Task = { ...t, status: 'open', branch: `task/${slug}`, codeBranch: `task/${slug}`, worktreePath: where, codeWorktreePath: where };
@@ -624,7 +624,7 @@ export class DemoEngine implements Connection {
       }
       case 'dismiss_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
-        if (!t) throw new Error('No such task.');
+        if (!t) throw new Error('No such branch.');
         return this.taskLeft({ ...t, status: 'dismissed' });
       }
       case 'create_task': {

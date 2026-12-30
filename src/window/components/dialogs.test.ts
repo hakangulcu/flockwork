@@ -84,7 +84,7 @@ it('a request says what its command or its change does not show: that it leaves 
   expect([textIsAll('Bash', command), textIsAll('Bash', { ...command, dangerouslyDisableSandbox: true })]).toEqual([true, false]);
 });
 
-it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {
+it('New branch keeps the branch picked in a project over a reload, and never offers it in another project', () => {
   const demo = new DemoEngine(0);
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
   const model = new Model(app, {});
@@ -95,7 +95,7 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   expect(shown(one!.id)).toBe('release/2.4');
   expect(shown(two!.id)).toBe(two!.baseBranch);
   const title = () => /<h2[^>]*>([^<]*)</.exec(html(one!.id))?.[1];
-  expect(title()).toBe('New task');
+  expect(title()).toBe('New branch');
   saved.where = ''; // the user chose another place in the sentence
   expect(title()).toBe('New chat');
 });

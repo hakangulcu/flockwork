@@ -6,7 +6,7 @@ A company, or one careful user, can set limits that nobody loosens by accident o
 /Library/Application Support/Orchestrator/policy.json
 ```
 
-The folder has the app's earlier name. The app reads this file and never writes it. Without the file nothing changes. The rules lie over your own settings and only make them tighter: no project, task, chat or setting can allow what the file does not. The app takes up a change within a minute.
+The folder has the app's earlier name. The app reads this file and never writes it. Without the file nothing changes. The rules lie over your own settings and only make them tighter: no project, branch, chat or setting can allow what the file does not. The app takes up a change within a minute.
 
 ## An example
 
@@ -48,7 +48,7 @@ Only `version` is needed. What is left out has no rule.
 | `models` | Model ids or names; `*` stands for any letters |
 | `permissionModes` | Any of `"auto"` (Auto), `"accept_edits"` (Accept edits), `"manual"` (Ask first). Ask first is always allowed |
 | `askNothing` | `false`: no chat works in Auto, the mode that asks nothing |
-| `push` | `false`: chats may not push or open pull requests. You still can, with the button in a task's panel |
+| `push` | `false`: chats may not push or open pull requests. You still can, with the button in a branch's panel |
 | `acrossAccounts` | `false`: chats do not see chats on another account, and cannot write to them |
 | `moveToOtherAccount`, `moveToOtherVendor` | `false`: no chat and no master role moves there, by hand or at a limit |
 | `keepRecord` | `true`: the app deletes no copy of a chat. It otherwise drops its copy of a chat from a terminal 14 days after that was closed |
@@ -60,7 +60,7 @@ Only `version` is needed. What is left out has no rule.
 - **Something is not allowed.** The app does not do it, and says which rule of the company says so: for you, for other chats, for the `flockwork` command, and for imported chats. A chat in a mode that is not allowed any more goes to the next one that asks more.
 - **The file cannot be used**, because it is broken, cannot be read, is for a newer version of the app or has a word that the app does not know. No new work starts, and every refusal says why. Turns that run go on, under the last rules that the app could read, and so do the questions that chats asked each other before.
 - **The rules change while a chat works.** Its turn goes on. Its next one starts only if the new rules allow it, also one that the CLI begins by itself or that you type on its screen. Where it needs that, the app first starts its CLI again: what is half typed there and its background tasks end then.
-- **A chat is taken from a folder with rules into a task of another project.** The rules of that folder stay with it, also when it moves to another account.
+- **A chat is taken from a folder with rules into a branch of another project.** The rules of that folder stay with it, also when it moves to another account.
 
 ## What it cannot do
 

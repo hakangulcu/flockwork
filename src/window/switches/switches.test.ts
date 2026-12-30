@@ -136,10 +136,10 @@ describe('the head', () => {
     return [h.title, plain(h.line).replace(/as of [^.]*(?=\.|$)/, 'as of NOW'), h.update];
   };
   it('says how many are on, with which base, and what Update would bring', () => {
-    expect(head(mix([task('dark', true), task('cart')]))).toEqual(['1 task is on', 'With main as of NOW', false]);
+    expect(head(mix([task('dark', true), task('cart')]))).toEqual(['1 branch is on', 'With main as of NOW', false]);
     expect(head(mix([task('cart')]))).toEqual(['Nothing is on', 'This is main alone, as of NOW', false]);
     expect(head(mix([task('cart')], { folder: null, baseAt: null }))).toEqual(['Nothing is on yet', 'Switch on what you want to see together with main', false]);
-    expect(head(mix([task('dark', true, { newer: 'commits' })], { baseNewer: true, gone: [{ taskId: 'old', name: 'Old banner' }] }))).toEqual(['1 task is on', 'With main as of NOW. Newer: main and 1 task. Closed: Old banner', true]);
+    expect(head(mix([task('dark', true, { newer: 'commits' })], { baseNewer: true, gone: [{ taskId: 'old', name: 'Old banner' }] }))).toEqual(['1 branch is on', 'With main as of NOW. Newer: main and 1 branch. Closed: Old banner', true]);
     expect(head(mix([], { gone: [{ taskId: 'old', name: 'Old banner' }] }))[1]).toMatch(/^With main/); // its work lies there still, so it is not main alone
   });
 });
@@ -165,7 +165,7 @@ describe('the foot', () => {
     expect(foot(mix(two))).toEqual(['These 2 fit together with main', '', 'Git found no conflict. Whether it works is for you to see.', 'Merge 2 into main']);
     expect(foot(mix(two.slice(0, 1)))[3]).toBe('Merge into main');
     expect(foot(mix([task('search')]))).toEqual(['Only what is on gets merged', '', '', undefined]);
-    expect(foot(mix([...two, task('cargo', true, not('"Reviewer" is still at it'))]))).toEqual(['One task holds it back', 'Kargo sayfası: Reviewer is still at it.', 'Switch it off to merge the other 2 now, or wait for it.', undefined]);
+    expect(foot(mix([...two, task('cargo', true, not('"Reviewer" is still at it'))]))).toEqual(['One branch holds it back', 'Kargo sayfası: Reviewer is still at it.', 'Switch it off to merge the other 2 now, or wait for it.', undefined]);
     expect(foot(mix([task('dark', true, not('"Reviewer" is still at it'))]))[2]).toBe('The button comes when it is ready.');
     expect(foot(mix([task('dark', true, { newer: 'commits' })]))[0]).toBe('Update first, and look again');
     expect(foot(mix(two, { baseNewer: true }))[3]).toBeUndefined();
@@ -187,13 +187,13 @@ describe('the foot', () => {
     const lines = (more: Partial<Facts>, tasks = four) => foot(mix(tasks), more)[1]!.toString().split(' / ');
     const failed = (id: string) => (id === 'cargo' ? '' : 'npm test failed');
     const unheard = (id: string) => ({ dark: 1, cargo: 2 })[id] ?? 0;
-    expect(lines({ failed, unheard })).toEqual(['npm test failed in 3 tasks: Dark mode, Small cart and Search.', 'Dark mode: 1 thing that you may not have heard.', 'Kargo sayfası: 2 things that you may not have heard.']);
+    expect(lines({ failed, unheard })).toEqual(['npm test failed in 3 branches: Dark mode, Small cart and Search.', 'Dark mode: 1 thing that you may not have heard.', 'Kargo sayfası: 2 things that you may not have heard.']);
     expect(lines({ failed: (id) => (id === 'dark' ? 'npx vitest failed' : failed(id)), unheard, comments: () => 1 })).toEqual([
-      'Checks failed in 3 tasks: Dark mode, Small cart and Search.', 'Dark mode: 1 thing that you may not have heard.', 'Kargo sayfası: 2 things that you may not have heard.', 'Your comments in 4 tasks are not sent: Dark mode, Small cart and 2 more.',
+      'Checks failed in 3 branches: Dark mode, Small cart and Search.', 'Dark mode: 1 thing that you may not have heard.', 'Kargo sayfası: 2 things that you may not have heard.', 'Your comments in 4 branches are not sent: Dark mode, Small cart and 2 more.',
     ]);
     // more warnings than fit: one line, with a way to each of the tasks, for the words stand there
     const all = footOf(facts(mix([...four, task('old', true)]), { failed: () => 'npm test failed', unheard: () => 2 }), NOW).lines;
-    expect(all.map(plain)).toEqual(['npm test failed in 5 tasks: Dark mode, Small cart and 3 more.', '10 things that you may not have heard, in 5 tasks: Dark mode, Small cart, Search, Kargo sayfası and Old banner.']);
+    expect(all.map(plain)).toEqual(['npm test failed in 5 branches: Dark mode, Small cart and 3 more.', '10 things that you may not have heard, in 5 branches: Dark mode, Small cart, Search, Kargo sayfası and Old banner.']);
     expect(all[1]!.flatMap((x) => (typeof x === 'object' && 'open' in x ? [x.open] : []))).toEqual(['dark', 'cart', 'search', 'cargo', 'old']);
   });
 
@@ -227,7 +227,7 @@ describe('the foot', () => {
   it('pushes where there is a remote, and a newer base holds nothing back there', () => {
     const push = { way: 'push' as const, base: 'origin/main', baseNewer: true };
     expect(foot(mix(two, push))).toEqual(['These 2 fit together with origin/main', '', 'Git found no conflict. Each branch goes to the remote, and nothing is merged.', 'Push 2 branches']);
-    expect(foot(mix(two.map((t) => ({ ...t, is: 'pushed' as const })), push)).slice(0, 4)).toEqual(['All that is on is pushed', '', 'Open their pull requests in each task.', undefined]);
+    expect(foot(mix(two.map((t) => ({ ...t, is: 'pushed' as const })), push)).slice(0, 4)).toEqual(['All that is on is pushed', '', 'Open their pull requests in each branch.', undefined]);
   });
 });
 
@@ -372,7 +372,7 @@ it('Settings say what becomes of the folder: before Save, and when it stayed', (
     const l = leftOf(mix([], more), 'shop', saved, draft);
     return l && [plain(l.words), l.stays];
   };
-  expect(left({ run: { ...OFF, is: 'running' } }, true, false)).toEqual(['When you save, shop stops and the folder of Switches goes. No task and no branch is touched.', false]);
+  expect(left({ run: { ...OFF, is: 'running' } }, true, false)).toEqual(['When you save, shop stops and the folder of Switches goes. Your branches stay as they are.', false]);
   expect(left({}, true, false)![0]).toMatch(/^When you save, the folder of Switches for shop goes\./);
   expect([left({}, true, true), left({ folder: null }, true, false), left({ doing: 'remove' }, false, false)]).toEqual([null, null, null]);
   expect(left({ doing: 'merge' }, false, false)).toEqual(['shop merges now. The folder of Switches goes after that.', false]);

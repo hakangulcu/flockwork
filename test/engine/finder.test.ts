@@ -249,7 +249,7 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   // What it did for the task stays part of that.
   const trail = await h.cmd<Trail>({ type: 'get_trail', of: { taskId: taskId! } });
   expect(trail.steps.flatMap((s) => (s.kind === 'order' ? [s.text] : []))).toEqual(['Look around', 'Write it down']);
-  expect(trail.notes).toEqual(['What "Look around" did outside this task, before or after it, is not here.']);
+  expect(trail.notes).toEqual(['What "Look around" did outside this branch, before or after it, is not here.']);
   // Its folder is gone, and the terminal goes on in it with /clear.
   expect(fs.existsSync(tree)).toBe(false);
   session('s-task-2', tree, 'And again');
@@ -274,7 +274,7 @@ it('counts for a task only what a session did since it came into it, and leaves 
   };
   const accountId = h.account('Claude Work').id;
   const { id: chatId, name } = await h.cmd<{ id: string; name: string }>({ type: 'continue_chat', accountId, sessionId: 's-1', projectId, taskId: first });
-  const outside = [expect.stringContaining('outside this task')];
+  const outside = [expect.stringContaining('outside this branch')];
   expect(await trail(first)).toEqual({ orders: [], checks: 0, notes: outside });
 
   clock += MINUTE;
@@ -289,7 +289,7 @@ it('counts for a task only what a session did since it came into it, and leaves 
   expect(await h.cmd({ type: 'continue_chat', accountId, sessionId: sessionId!, projectId, taskId: second })).toMatchObject({ id: chatId, taskId: second });
   expect(await trail(first)).toEqual({ orders: ['Pay them'], checks: 0, notes: outside });
   expect(await trail(second)).toEqual({ orders: [], checks: 0, notes: outside });
-  expect(h.engine.snapshot().tasks.find((t) => t.id === first)!.log.at(-1)!.text).toContain(`went on without this task: "${name}"`);
+  expect(h.engine.snapshot().tasks.find((t) => t.id === first)!.log.at(-1)!.text).toContain(`went on without this branch: "${name}"`);
 });
 
 it('keeps the worktree of a closed task while a chat in no task, continued in the app, works in it', async () => {
@@ -1407,7 +1407,7 @@ it('goes on here with a closed chat: the same session, now a chat of the app in 
   await h.cmd({ type: 'set_rules', rules });
 
   const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
-  expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but tasks need one.' });
+  expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but a new branch needs one.' });
   await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('a chat of the app already');
   await h.trust(projectId);
   await expect(h.cmd({ type: 'create_task', projectId, name: 'x' })).rejects.toThrow('not a git repository');

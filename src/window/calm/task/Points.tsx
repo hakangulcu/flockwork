@@ -196,9 +196,9 @@ function Conflict({ t, m, merging: { doing, act }, onPoint }: { t: Task; m: Merg
     <>
       <p>{m.conflicts.length ? <Clashed t={t} m={m} both="Both changed the same lines in:" onGo={onPoint} /> : 'Its conflicts are resolved, but it is not committed.'}</p>
       <Files files={m.conflicts} />
-      <p className="t-quiet">{`The implementer merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}</p>
+      <p className="t-quiet">{`The implementer merges ${m.base} into the branch and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}</p>
       {m.unfinished && (
-        <RequestButton className="s-link" key="drop" requestKey={`${t.id}:drop`} disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onPress={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
+        <RequestButton className="s-link" key="drop" requestKey={`${t.id}:drop`} disabled={!!doing} title="Drops the merge in the branch's worktree, with what was resolved in it" onPress={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
           Cancel the merge
         </RequestButton>
       )}

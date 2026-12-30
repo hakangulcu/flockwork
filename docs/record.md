@@ -2,9 +2,9 @@
 
 Who gave which work to whom, when, on which account, and what came of it: as two files that you can keep, read or give to somebody.
 
-**Write a record…** is in the **⋯** menu of a task, in the menu of a project (right-click its tab) and at the end of **Settings** (everything). You choose the time and the folder. The app writes two new files there, never over one that exists, says where they are, and sends them nowhere. If iCloud, Dropbox, Google Drive, OneDrive or Box keeps the folder in step, the dialog says so before you write, because that service then uploads the record:
+**Write a record…** is in the **⋯** menu of a branch, in the menu of a project (right-click its tab) and at the end of **Settings** (everything). You choose the time and the folder. The app writes two new files there, never over one that exists, says where they are, and sends them nowhere. If iCloud, Dropbox, Google Drive, OneDrive or Box keeps the folder in step, the dialog says so before you write, because that service then uploads the record:
 
-- `record-<name>-<from>-to-<to>.md`, to read: a sum per account, then each task with its orders in order of time.
+- `record-<name>-<from>-to-<to>.md`, to read: a sum per account, then each branch with its orders in order of time.
 - The same name with `.jsonl`, for programs: one fact on each line, as described below.
 
 While it writes, the files have hidden names that end in `.partial`. They get their own names when both are whole. When the app closes or something fails, they are removed. The last line of both files says that it is the end.
@@ -12,9 +12,9 @@ While it writes, the files have hidden names that end in `.partial`. They get th
 ## What is in it
 
 - **Orders**: what you asked a chat, what chats asked or told each other, and chats that a command of a chat ran. For each: who gave it to whom, the account and model, how it ended, how long it took from start to result, its tokens, its agents, how many files it changed, how many commands it ran, and which of them commit, merge or push. An order counts at the time it was given, with all that came of it later.
-- **Chats that a chat opened**, and **merges** of a task's branch into its base branch.
-- **With the texts**, only when you tick it: the orders and answers, the names of agents, the commands and the file paths. Without it the files have names (of accounts, projects, tasks, chats, models and branches), times, counts and tokens.
-- **Names, without the texts.** Many chats and tasks are named after the first words of an order, or by the chat that opened or suggested them. Such a name does not come in: the chat is "A chat of 22 Dec, 13:05", the task "A task of 22 Dec, 13:05", and the task's branch is left out. A chat from outside the app keeps its name only when you or the CLI gave it a title and the app saw that; if the app cannot tell, the name stays out. The app compares a name with the first three orders of a chat, so a name that somebody made of a later order, or in other words, is not noticed.
+- **Chats that a chat opened**, and **merges** of a branch into its base.
+- **With the texts**, only when you tick it: the orders and answers, the names of agents, the commands and the file paths. Without it the files have names (of accounts, projects, branches, chats and models), times, counts and tokens.
+- **Names, without the texts.** Many chats and branches are named after the first words of an order, or by the chat that opened or suggested them. Such a name does not come in: the chat is "A chat of 22 Dec, 13:05", the branch "A branch of 22 Dec, 13:05", and its name in git is left out. A chat from outside the app keeps its name only when you or the CLI gave it a title and the app saw that; if the app cannot tell, the name stays out. The app compares a name with the first three orders of a chat, so a name that somebody made of a later order, or in other words, is not noticed.
 
 ## Passwords and keys in the texts
 
@@ -31,14 +31,14 @@ The app takes out what it can know as a secret, and when it is not sure it takes
 ## What is left out
 
 - **An account that you keep separate, and a project that you removed**, unless you choose them by name. What counts is the account at the time of the order, of the chat that gave it and of the one that got it, also when a chat moved to another account later. The files say how many accounts and projects are left out, not which.
-- **The name, the branch and the merges of a task** in which a chat had a part that ever was on such an account, or when nobody knows any more who had a part. The same holds for the name of a chat that was once on one. The files say how many.
+- **The name, the name in git and the merges of a branch** in which a chat had a part that ever was on such an account, or when nobody knows any more who had a part. The same holds for the name of a chat that was once on one. The files say how many.
 - **Orders whose account is not known**, while an account is kept separate: they may be from it. The files say how many, and the sums then say "at least".
 - **What the app does not have.** It keeps its copy of a chat in a terminal for 14 days after you closed it, and only the last part of a long one.
 - Your own shell commands (`!command`), questions and permissions, and what was only read.
 
 ## What it says when the app does not know
 
-- **Tokens not reported**: the CLI said nothing, as for every chat outside the app, or the order was read in the middle of other work and is counted there. **At least**: it had agents, whose tokens are not in it (a task's panel has them), one of its turns did not say, or a part of the order is missing. A sum with such an order says so too.
+- **Tokens not reported**: the CLI said nothing, as for every chat outside the app, or the order was read in the middle of other work and is counted there. **At least**: it had agents, whose tokens are not in it (a branch's panel has them), one of its turns did not say, or a part of the order is missing. A sum with such an order says so too.
 - **Model not recorded**: turns from before this version, and turns outside the app, do not say their model. The files have the model that the chat is on now, as `modelNow`.
 - **Account not known**: the chat is or was one of the Claude app, whose session file does not say for certain which account it uses. Or it moved more than once, and the order is older than its last two moves. While an account is kept separate, such an order is left out instead.
 - **Delivered; what came of it is not known**: a chat told another one something, and the turn that read it has not ended or its end is missing. Otherwise the result of a tell is that of the turn that read it, which can have been about something else too.
@@ -58,8 +58,8 @@ Version 1. Each line is a JSON object, and `fact` says what it is. Times are UTC
 | `record` | `version`, `writtenAt`, `of` (`task`, `project` or `everything`) and its `id`, `from`, `to`, `texts`, `leftOut` (how many `accounts` and `projects`; `orders` whose account is not known; `tasks` without their name; `merges`) |
 | `account` | `id`, `name`, `provider` |
 | `project` | `id`, `name`, `named`, `removed`; with texts `path` |
-| `task` | `id`, `name`, `named`, `project`, `status`, `branch` and `base` (`null`: left out or none), `createdAt` |
-| `chat` | `id`, `name`, `named`, `account` (`null`: not known) and `modelNow` (as of now), `project`, `task` (`null`: outside tasks), `outside` (the app only shows it), `removed` |
+| `task` | a branch with its worktree: `id`, `name`, `named`, `project`, `status`, `branch` (its name in git) and `base` (`null`: left out or none), `createdAt` |
+| `chat` | `id`, `name`, `named`, `account` (`null`: not known) and `modelNow` (as of now), `project`, `task` (`null`: without a branch), `outside` (the app only shows it), `removed` |
 | `order` | `id`; `kind`: `order` (from the user, or the app itself), `ask`, `tell`, or `command` (a command of a chat ran the other one); `at`; `by` (a chat, `user` or `app`); `to`; `partOf` (the order it was given for, when that is in the file); `probably`; `state`: `done`, `failed`, `stopped`, `working`, `waiting`, `queued` or `delivered`; `ms`; `tokens` (`input`, `output`, `atLeast`); `ranOn` (a list of `account` and `model`, in order); `fromSessionFile`; `whole` (`false`: too long, a part is missing); `notes`; with texts `text` and `answer` |
 | `agent` | `order`, `kind`, `state`, `ms`; with texts `name` |
 | `file` | `order`, `edits`, lines `added` and `removed`; with texts `path` |

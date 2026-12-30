@@ -368,7 +368,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const stuck = files.submodules ? (await stuckSubmodules(repo, [own.path, ...nested], at, remote ? null : all[0]!.path)).filter((s) => s.sure) : [];
   if (stuck.length) {
     return blocked(
-      'the task points at submodule commits that only its worktree has',
+      'the branch points at submodule commits that only its worktree has',
       stuck.map((s) => `${s.file}: ${s.commit.slice(0, 7)}`),
       `Push them first, from ${some(stuck.map((s) => s.dir)).join(', ')}: nobody else could check this work out.${remote ? '' : ` Or fetch them into your own copy in ${all[0]!.path}.`}`,
     );
@@ -381,10 +381,10 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   if (remote) {
     if (!there || (there !== head && (await holds(repo, head, there)))) return state;
     if (there === head) return { ...state, step: 'pushed' };
-    return blocked(`${t.branch} on ${remote} has commits that are not here`, [], 'They have to be merged into the task first.', 'pull');
+    return blocked(`${t.branch} on ${remote} has commits that are not here`, [], 'They have to be merged into this branch first.', 'pull');
   }
   if (state.conflicts.length) return { ...state, step: 'conflict' };
-  if (merged?.error) return blocked(`git could not merge it with ${base}: ${tail(merged.error)}`, [], `That needs git 2.38 or newer. The implementer can merge ${base} into the task instead.`, 'merge');
+  if (merged?.error) return blocked(`git could not merge it with ${base}: ${tail(merged.error)}`, [], `That needs git 2.38 or newer. The implementer can merge ${base} into the branch instead.`, 'merge');
   if (checkout) {
     const list = await changes(repo, ['diff-tree', '-r', at.base, merged?.tree ?? head], GIT_LIMITS.write);
     const { way } = await compare(checkout.path, at.base, list, GIT_LIMITS.write);
@@ -584,7 +584,7 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
   const here = differ.filter(asMerged).map((c) => c.file);
   const other = differ.filter((c) => !asMerged(c)).map((c) => c.file);
   const text = here.length
-    ? `git stopped half-way. ${not}, but these files of the task are already in your checkout: ${some(here).join(', ')}. Press Merge again to finish.`
+    ? `git stopped half-way. ${not}, but these files of the branch are already in your checkout: ${some(here).join(', ')}. Press Merge again to finish.`
     : `${not}${other.length ? '' : ', and your checkout is as it was'}.`;
   throw new Error(`${text}${other.length ? ` These files there are not as they were: ${some(other).join(', ')}.` : ''}\n${tail(r.err)}`);
 }
@@ -613,7 +613,7 @@ export async function moveFolder(dir: string, from: string, to: string, before: 
 const heads = async (repo: string) =>
   new Map((await git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])).out.split('\n').map((l) => l.split(' ') as [string, string]));
 
-const notMoved = async (repo: string, ref: string, was: string) => `${ref.slice(11)} ${(await commitOf(repo, ref)) === was ? 'did not move' : 'moved on meanwhile, but not to the task'}`;
+const notMoved = async (repo: string, ref: string, was: string) => `${ref.slice(11)} ${(await commitOf(repo, ref)) === was ? 'did not move' : 'moved on meanwhile, but not to this merge'}`;
 
 // The merge of both as a commit that no branch has yet, as the repository's user, signed when their commits are.
 async function mergeCommit(t: TaskBranch, at: MergeCommits, limitMs: number, signal?: AbortSignal): Promise<string> {

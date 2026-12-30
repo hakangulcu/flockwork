@@ -51,7 +51,7 @@ export function ShellLine({ installed }: { installed: boolean }) {
               By a few lines in <code>{file}</code>. New terminal windows have it. To get the CLI itself at any time: <code>command claude</code>.
             </>
           ) : (
-            <>It takes a few lines in your shell&#39;s file, which you see first. A chat that opens here follows your rules here: it reads only, unless it writes a task&#39;s code.</>
+            <>It takes a few lines in your shell&#39;s file, which you see first. A chat that opens here follows your rules here: it reads only, unless it writes a branch&#39;s code.</>
           )}{' '}
           Outside your projects, with other arguments, in scripts and while the app is closed, the CLI itself starts, as always.
         </>

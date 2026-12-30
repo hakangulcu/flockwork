@@ -46,7 +46,7 @@ function Say({ name, text, below, children }: { name: string; text?: string; bel
   );
 }
 
-// First on the page: whether he trusts the project, "Finish this task?", and what kept it. In one of two that build both answers of a question
+// First on the page: whether he trusts the project, "Finish this branch?", and what kept it. In one of two that build both answers of a question
 // only its Keep ends it (both/PairSide.tsx).
 export function Steps({ trust, run, ...p }: StepProps & { trust: TrustAsk | null; run: Run }) {
   const { t, finishing: f } = p;
@@ -140,12 +140,12 @@ function Back({ model, run, t, summary, merging, to, writing, onWriting }: FootP
 
 function AskFinish({ t, finishing: f }: StepProps) {
   return (
-    <Say name="Finish this task?" text="First the app checks that nothing would be lost. Then it stops the chats of this task and removes its worktree. If something is uncommitted, or not pushed or merged, the task stays open and you see what. Branches are never deleted.">
+    <Say name="Finish this branch?" text="First the app checks that nothing would be lost. Then it stops the chats of this branch and removes its worktree. If something is uncommitted, or not pushed or merged, it stays open and you see what. In git the branch stays.">
       <Button disabled={f.busy} onClick={() => f.setAsking(false)}>
         Cancel
       </Button>
       <RequestButton requestKey={`${t.id}:finish`} kind="filled" disabled={f.busy} onPress={() => f.finish()}>
-        {f.busy ? 'Checking…' : 'Finish task'}
+        {f.busy ? 'Checking…' : 'Finish branch'}
       </RequestButton>
     </Say>
   );
@@ -178,11 +178,11 @@ function Kept(p: StepProps) {
   const { t, finishing: f } = p;
   return (
     <Say
-      name="Not finished: the task stays open"
+      name="Not finished: the branch stays open"
       below={
         <>
           <Blockers {...p} />
-          <p className="t-quiet">Finish anyway stops its chats and closes the task. The worktree and its branch stay on this Mac, and you can reopen it.</p>
+          <p className="t-quiet">Finish anyway stops its chats and closes it. The worktree and the branch in git stay on this Mac, and you can reopen it.</p>
         </>
       }
     >

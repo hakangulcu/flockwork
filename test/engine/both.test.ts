@@ -147,8 +147,8 @@ describe('both answers of a question', () => {
     h.scripts.set('Reviewer', async () => (await h.waitFor(() => existsSync(path.join(h.dataDir, 'read'))), 'ok'));
     await h.cmd({ type: 'open_chat', projectId: chat.projectId, taskId, parentId: null, name: 'Reviewer', accountId: chat.accountId, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: 'read' });
     await h.waitFor(() => h.chat('Reviewer').state === 'working');
-    expect(await offer()).toEqual({ requestId: 'q', can: false, why: 'busy', says: '"Reviewer" is still at work in this task.' });
-    await expect(goBoth()).rejects.toThrow('"Reviewer" is still at work in this task.');
+    expect(await offer()).toEqual({ requestId: 'q', can: false, why: 'busy', says: '"Reviewer" is still at work in this branch.' });
+    await expect(goBoth()).rejects.toThrow('"Reviewer" is still at work in this branch.');
     writeFileSync(path.join(h.dataDir, 'read'), '');
     await h.waitFor(() => h.chat('Reviewer').state !== 'working');
     expect(await why()).toBeNull();
@@ -381,7 +381,7 @@ describe('a press that cannot be done', () => {
     await window_({ type: 'answer_question', chatId: chat.id, requestId: 'q', answers: { [question.question]: 'Neither' } });
     expect(h.chat('Coder').both).toBeUndefined();
     never.open();
-    await expect(run).rejects.toThrow(/^You answered it, so no second task was made\.$/);
+    await expect(run).rejects.toThrow(/^You answered it, so no second branch was made\.$/);
     expect(tasks()).toHaveLength(1);
     expect(tasks()[0]!.pair).toBeUndefined();
     expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(['fix-import']);
@@ -397,7 +397,7 @@ describe('a press that cannot be done', () => {
     run.catch(() => {});
     await until('chat');
     await h.cmd({ type: 'stop_chat', chatId: chat.id });
-    await expect(run).rejects.toThrow('The question was closed, so no second task was made.');
+    await expect(run).rejects.toThrow('The question was closed, so no second branch was made.');
     expect([tasks().length, h.chats().length, readdirSync(path.join(h.worktrees, 'demo')).length]).toEqual([1, 1, 1]);
   });
 
@@ -536,7 +536,7 @@ describe('one of two', () => {
     expect([allIn(one.worktreePath!), allIn(git(one.worktreePath!, 'rev-parse', '--absolute-git-dir'))]).toEqual([files, own]);
     expect([h.chat('Coder').state, h.chat('Coder (2)').state]).toEqual(['finished_unread', 'stopped']);
     expect(git(h.repo, 'rev-parse', 'main')).toBe(git(h.repo, 'rev-parse', 'origin/main'));
-    await expect(window_({ type: 'keep_one', taskId: one.id })).rejects.toThrow('This task is not one of two.');
+    await expect(window_({ type: 'keep_one', taskId: one.id })).rejects.toThrow('This branch is not one of two.');
     expect((await window_<MergeState>({ type: 'get_merge', taskId: one.id })).step).toBe('blocked'); // as before, for its own files
   });
 

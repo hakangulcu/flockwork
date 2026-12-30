@@ -564,7 +564,7 @@ it('says that its folder is not whole when the app ended while it copied the fil
 
   h = await startHarness({ ...NO_LOOKS, dataDir: h.dataDir });
   const cut = await look();
-  expect([cut.folder, cut.problem]).toEqual([folder, 'The app ended while it made the folder. Take it away and switch the tasks on again.']);
+  expect([cut.folder, cut.problem]).toEqual([folder, 'The app ended while it made the folder. Take it away and switch the branches on again.']);
   await expect(mix({ type: 'update_mix' })).rejects.toThrow('The app ended while it made the folder');
   await mix({ type: 'remove_mix', loses: (await mix({ type: 'remove_mix' })).loses });
   const whole = await move('A', true);

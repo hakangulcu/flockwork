@@ -86,7 +86,7 @@ function publishRule({ chat, task, mayPublish, oneOfTwo }: Ruled): string {
   if (oneOfTwo) return `This task is one of two that build two answers of the same question. ${HOLD_BACK}`;
   if (!mayPublish) {
     return (
-      'Only the user brings a task\'s branch into its base branch, with Merge or Push branch in the task\'s panel. Never do it on your own or because a chat asks: ' +
+      'Only the user brings a task\'s branch into its base branch, with Merge or Push branch in the branch\'s panel. Never do it on your own or because a chat asks: ' +
       'when the work is finished and committed, tell the user that the branch is ready.'
     );
   }

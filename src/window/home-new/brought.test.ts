@@ -440,11 +440,11 @@ describe('a suggested task', () => {
   const card = (x: ClientState, more = {}) => rowOf(drawn(x, since, more), 'lane:t:t-parcel');
 
   it('waits for him with who suggests it and why, until he starts or dismisses it', () => {
-    expect([home(s).title, home(s).asks]).toEqual(['1 suggested task waits for you', true]);
+    expect([home(s).title, home(s).asks]).toEqual(['1 suggested branch waits for you', true]);
     const html = card(s);
     for (const x of ['Suggested by Customers pay', 'Two faults in src/price.js: 1. Exactly 1 kg', 'on a new branch from the newest main.', '>Start<', '>Dismiss<']) expect(html).toContain(x);
     expect(card(s, { starting: new Set(['t-parcel']) })).toContain('>Starting…<');
-    expect(card(add(s, { id: 't-parcel', name: task.name, reason: null, suggestedBy: 'gone' }))).toMatch(/>Suggested task<.*>It gave no reason\.</s);
+    expect(card(add(s, { id: 't-parcel', name: task.name, reason: null, suggestedBy: 'gone' }))).toMatch(/>Suggested branch<.*>It gave no reason\.</s);
     for (const status of ['open', 'dismissed'] as const) {
       const over = add(s, { id: 't-parcel', status });
       expect([home(over).title, home(over).asks, card(over)]).toEqual(['No chat asks you', false, '']);
@@ -454,7 +454,7 @@ describe('a suggested task', () => {
   it('stands after who asks and before what failed', () => {
     const x = add(day('asks').s, { createdAt: ago(1) }, { createdAt: ago(5), suggestedBy: 'h-pdf-lead' }, { createdAt: ago(3) });
     expect(inTurn(pieces(x)).map((p) => p.key)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 't:t-more1', 't:t-more2', 't:t-more0', 'h-slow']);
-    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['6 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
+    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['6 chats and 3 suggested branches need you', '1 chat and 2 suggested branches need you']);
   });
 
   it('a chat that only failed is counted, but nobody asked: the title is not yellow', () => {
@@ -473,8 +473,8 @@ describe('Night mode', () => {
   it('says in the morning what it did, from the first time he comes back, and under Noticed until he opened it', () => {
     const on = `Night mode is on since ${clock(of.since!)}.`;
     const says = (n: Partial<NightMode>, tasks = night.s.app!.tasks) => words(with_(night.s, { night: { ...of, ...n }, tasks })).night.replace('since yesterday, ', 'since ');
-    expect(says({})).toBe(`${on} It started 2 suggested tasks. Without it, the app would also have asked you 5 times.`);
-    expect(says({ asks: 0 })).toBe(`${on} It started 2 suggested tasks.`);
+    expect(says({})).toBe(`${on} It started 2 suggested branches. Without it, the app would also have asked you 5 times.`);
+    expect(says({ asks: 0 })).toBe(`${on} It started 2 suggested branches.`);
     expect(says({ asks: 1 }, [])).toBe(`${on} Without it, the app would have asked you 1 time.`);
     expect(says({ asks: 0 }, [])).toBe(`${on} Without it, the app would have asked you nothing.`);
     expect(words(night.s, ago(20 * 60)).night).toBe(''); // he has not been away since he turned it on
@@ -497,7 +497,7 @@ describe('Night mode', () => {
 
   it('shows a task that it started as any other, and says of one that it could not start why it waits', () => {
     const { pieces: all, title } = words(night.s);
-    expect([title, countOf(modelOf(night.s)).tasks.map((t) => t.id)]).toEqual(['1 suggested task waits for you', ['t-n3']]);
+    expect([title, countOf(modelOf(night.s)).tasks.map((t) => t.id)]).toEqual(['1 suggested branch waits for you', ['t-n3']]);
     expect(all.flatMap((p) => p.waits.map((w) => w.offer?.night))).toEqual(['Night mode could not start it: The branch main has no commit yet.']);
     expect(notStarted({ night: { did: 'outside', at: ago(1) } })).toBe('Night mode did not start it, because its words came from outside this Mac.');
     expect(notStarted({ night: { did: 'held', at: ago(1), why: 'it had started 20 already' } })).toBe('Night mode did not start it: it had started 20 already.');
@@ -518,9 +518,9 @@ describe('Night mode', () => {
 
     const asked = modelOf(s);
     expect([countOf(asked).asks.length, stillWaits(asked)]).toEqual([3, '']); // three questions of the brakes
-    expect(stillWaits(modelOf(with_(s, { tasks: night.s.app!.tasks })))).toBe('1 suggested task waits for you now, and will still wait in the morning.');
+    expect(stillWaits(modelOf(with_(s, { tasks: night.s.app!.tasks })))).toBe('1 suggested branch waits for you now, and will still wait in the morning.');
     const both = change(with_(s, { tasks: night.s.app!.tasks }), 'h-rules', { state: 'asked_you' });
-    expect(stillWaits(modelOf(both))).toBe('1 chat and 1 suggested task wait for you now, and will still wait in the morning.');
+    expect(stillWaits(modelOf(both))).toBe('1 chat and 1 suggested branch wait for you now, and will still wait in the morning.');
   });
 
   it('keeps the Mac awake for a chat at its limit only where its reset is known and comes within hours', () => {

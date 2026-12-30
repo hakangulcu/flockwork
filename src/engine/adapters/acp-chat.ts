@@ -635,9 +635,9 @@ export class AcpChat implements ChatProcess {
       // The user reads "implementer"; the chat knows that one as the coder, and its own implementers are subagents.
       const text = (who: string) =>
         `Refused ${this.toolName(params.toolCall)}: this chat reads only, so the app lets it use only tools known to read, search, fetch, think or run a command ` +
-        `(${this.program.name} calls this one "${kind ?? 'unknown'}"). The task's ${who} changes the code.`;
-      this.item({ type: 'error', text: text('implementer') });
-      this.sayRefusal(text('coder'));
+        `(${this.program.name} calls this one "${kind ?? 'unknown'}"). ${who} changes the code.`;
+      this.item({ type: 'error', text: text("The branch's implementer") });
+      this.sayRefusal(text("The task's coder"));
       return this.choose(params.options, false);
     }
     const once = this.choose(params.options, true);

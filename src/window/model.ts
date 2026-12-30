@@ -346,7 +346,7 @@ export function freeMoveAccount(model: Model, c: Chat): Account | null {
   return free.find((a) => a.provider === current.provider) ?? free[0]!;
 }
 
-const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in this project', task: 'in this task' };
+const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in this project', task: 'in this branch' };
 
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
@@ -695,7 +695,7 @@ export class Model {
     const ran = commands.length > 1 ? `${commands.length} commands` : first && (first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first).replace(/\s+/g, ' ');
     const all = [agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, checks && `${checks} ${checks === 1 ? 'check' : 'checks'}`, ran].filter(Boolean);
     const [one, ...more] = held;
-    const tasks = one && (more.length ? `${held.length} tasks are not ready` : one.words.replace(/^./, (x) => x.toLowerCase()));
+    const tasks = one && (more.length ? `${held.length} branches are not ready` : one.words.replace(/^./, (x) => x.toLowerCase()));
     return [tasks, all.length && `${all.join(' and ')} failed`].filter(Boolean).join(', ');
   }
   // How it shows with that told apart from work that ended well: the sign, its word and its words in full.

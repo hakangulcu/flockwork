@@ -29,7 +29,7 @@ export function chatEntries(model: Model, c: Chat, x: { opens: number; unfold: b
 export function workEntries(model: Model, c: Chat, unfold: boolean): Entry[] {
   const target = mergeTarget(model, c);
   return [
-    ...(unfold ? [{ key: 'unfold', label: 'Unfold its task on the map' }] : []),
+    ...(unfold ? [{ key: 'unfold', label: 'Unfold its branch on the map' }] : []),
     ...(target ? [{ key: 'merge', label: `Stop it, ${target.name} takes over` }] : []),
     ...(!c.found && heirsOf(model, c) ? [{ key: 'heir', label: 'Hand over its chats', page: 'heir' as const }] : []),
     ...(c.runs && !stopOf(c) && !c.found && !c.openElsewhere ? [{ key: 'end', label: 'End its CLI' }] : []),

@@ -19,7 +19,7 @@ it('offers only what is there, and sends an id and a kind but no path or address
 
 it('leaves the other lines of the menu in their place when the page of the branch comes later', () => {
   const w: OpenWith = { editors: [], terminals: [], editor: null, terminal: null };
-  const items = ['Stop everyone', 'Finish task'].map((label) => ({ label, onPick() {} }));
+  const items = ['Stop everyone', 'Finish branch'].map((label) => ({ label, onPick() {} }));
   const at = (link: string | null, folder: string | null = '/x') => withOpen(items, openLines(w, async () => null, { taskId: 't1' }, folder, link)).findIndex((x) => x !== 'line' && x.label === 'Stop everyone');
   expect(at('https://github.com/me/app')).toBe(at(null));
   expect(at(null, null)).toBe(at(null));

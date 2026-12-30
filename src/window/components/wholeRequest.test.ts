@@ -466,7 +466,7 @@ it('the question of Finish goes away again, on Cancel and with its answer', asyn
   const { Steps } = await import('../calm/task/End');
   const show = (finishing: object) => act(async () => root.render(createElement(Steps, { trust: null, run: async () => null, t: { id: 't', status: 'open', worktreePath: '/shop' }, finishing } as never)));
   await show({ asking: true });
-  expect(body.textContent).toContain('Finish this task?');
+  expect(body.textContent).toContain('Finish this branch?');
   await show({ asking: false });
   expect(body.textContent).toBe('');
 });

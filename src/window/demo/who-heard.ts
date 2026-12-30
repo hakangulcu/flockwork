@@ -64,7 +64,7 @@ const drained = <T>(steps: Generator<undefined, T>): T => {
 };
 
 const tellOf = (app: AppState, chat: Chat): HeardTell => {
-  if (app.tasks.some((t) => t.id === chat.taskId && t.status === 'done')) return { how: 'not', why: 'Its task is done.', code: 'task_done' };
+  if (app.tasks.some((t) => t.id === chat.taskId && t.status === 'done')) return { how: 'not', why: 'Its branch is done.', code: 'task_done' };
   if (chat.openElsewhere) return { how: 'not', why: `"${chat.name}" is open elsewhere: this app only shows it.`, code: 'shown' };
   if (chat.removedAt) return { how: 'not', why: `The user removed "${chat.name}" from the app.`, code: 'removed' };
   if (chat.state === 'working' || chat.state === 'waiting_for_chat') return { how: 'now' };

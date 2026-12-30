@@ -32,7 +32,7 @@ export function rulesEqual(a: RuleSet | null, b: RuleSet | null): boolean {
 export function scopeLabel(model: Model, scope: RuleScope): string {
   if (scope.level === 'app') return 'Whole app';
   if (scope.level === 'project') return model.project(scope.projectId)?.name ?? 'Project';
-  return model.task(scope.taskId)?.name ?? 'Task';
+  return model.task(scope.taskId)?.name ?? 'Branch';
 }
 
 // Rules where limit-handover is on, this account is allowed, and it is not yet listed to take over.

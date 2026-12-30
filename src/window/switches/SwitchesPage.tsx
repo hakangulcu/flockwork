@@ -49,7 +49,7 @@ export interface SwitchesPageProps {
 export function SwitchesPage(props: SwitchesPageProps) {
   const { model, run, projectId } = props;
   const project = model.project(projectId);
-  const ask = taskAsk(model, project, 'its tasks');
+  const ask = taskAsk(model, project, 'its branches');
   const mix = model.app.mixes?.find((m) => m.projectId === projectId && !m.off) ?? null;
   const asked = useAsked(props, !ask);
   const shown = useRef(false); // from then on no answer of git moves a row, or shuts what he opened
@@ -181,7 +181,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
     return {
       mix,
       product,
-      name: (id) => literal(model.task(id)?.name ?? gone.get(id) ?? 'a task that is gone'),
+      name: (id) => literal(model.task(id)?.name ?? gone.get(id) ?? 'a branch that is not in the app any more'),
       asked: (id) => says.get(id)?.asked || model.task(id)?.reason || says.get(id)?.given || '',
       pair: (id) => called(model.task(id)?.pair?.here ?? ''),
       asks: (id) => literal(model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? ''),
@@ -403,7 +403,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
         )}
         {!ready.length && (
           <p className="mx-none">
-            {not.length ? `No task is ready to ${mix.way}. You can switch on what is committed all the same.` : `No task in ${product} has work that ${mix.base} does not have. When one is ready, it stands here with a switch.`}
+            {not.length ? `No branch is ready to ${mix.way}. You can switch on what is committed all the same.` : `No branch in ${product} has work that ${mix.base} does not have. When one is ready, it stands here with a switch.`}
           </p>
         )}
         {not.length > 0 && (

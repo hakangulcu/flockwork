@@ -194,7 +194,7 @@ const sorted = (mix: Mix, parts: readonly Part[]) => [...parts].sort((a, b) => m
 
 const isPart = (v: unknown): v is Part => isMap(v) && [v.taskId, v.name, v.branch, v.commit].every(isText);
 
-const NOT_THERE = 'There is no folder yet: switch a task on first.';
+const NOT_THERE = 'There is no folder yet: switch a branch on first.';
 
 export class Mixes {
   private readonly mixes = new Map<Id, Mix>();
@@ -318,7 +318,7 @@ export class Mixes {
       const lies = mix.folder?.parts ?? [];
       const known = (id: Id) => ready.find((r) => r.part.taskId === id)?.part;
       const its = (on ? taskIds.map(known) : lies.filter((p) => taskIds.includes(p.taskId))).flatMap((p) => p ?? []);
-      if (on && its.length < taskIds.length) throw new Error(`${taskIds.length > 1 ? 'One of these tasks' : 'This task'} has nothing committed that ${mix.state.base} does not have.`);
+      if (on && its.length < taskIds.length) throw new Error(`${taskIds.length > 1 ? 'One of these branches' : 'This branch'} has nothing committed that ${mix.state.base} does not have.`);
       if (!its.length) return;
       for (const p of its) if (!mix.order.includes(p.taskId)) mix.order.push(p.taskId);
       const moves = sorted(mix, its);
@@ -517,7 +517,7 @@ export class Mixes {
       if (mix.folder.commit !== commit) throw changedSince();
       const ready = await this.ready(project, mix);
       const parts = mix.folder.parts.filter((p) => ready.some((r) => r.part.taskId === p.taskId));
-      if (!parts.length) throw new Error('No task is on.');
+      if (!parts.length) throw new Error('No branch is on.');
       const { way, base } = mix.state;
       // One of two goes nowhere before the user has kept one. Then none of them goes, so that no part of it is merged.
       const twin = parts.map((p) => ready.find((r) => r.part.taskId === p.taskId)!).find((r) => r.task.pair && r.state.step !== 'pushed');
@@ -763,10 +763,10 @@ export class Mixes {
     if (mix.next?.commit === own.head) Object.assign(f, mix.next); // it was put in when the engine ended
     mix.next = null;
     // Not copied again by itself: he can have put one of these files there by hand.
-    if (!f.made) return 'The app ended while it made the folder. Take it away and switch the tasks on again.';
+    if (!f.made) return 'The app ended while it made the folder. Take it away and switch the branches on again.';
     if (own.branch === null && own.head === f.commit) return null;
     const is = own.branch ? `The branch ${own.branch}` : `Another commit (${own.head.slice(0, 7)})`;
-    return `${is} is checked out in the folder. Keep what you need of it${own.branch ? '' : ` on a branch (\`git branch <name> ${own.head.slice(0, 7)}\`)`}, then take the folder away and switch the tasks on again.`;
+    return `${is} is checked out in the folder. Keep what you need of it${own.branch ? '' : ` on a branch (\`git branch <name> ${own.head.slice(0, 7)}\`)`}, then take the folder away and switch the branches on again.`;
   }
 
   private assertNoProblem(problem: string | null): void {
@@ -1005,7 +1005,7 @@ export class Mixes {
   // Merges or pushes this part. Null: it is in the base, or on the remote. Else why not.
   private async goes(project: Project, part: Part, way: MergeState['way'], base: string, baseName: string, cancelled: () => boolean): Promise<string | null> {
     const task = this.deps.tasks(project).find((t) => t.id === part.taskId);
-    if (!task) return 'The task is not open any more.';
+    if (!task) return 'The branch is not open any more.';
     const why = (s: MergeState): string | null => {
       if (s.at.head !== part.commit) return `${part.branch} has newer commits than the folder. Update first, and look at it again.`;
       if (way === 'merge' && s.at.base !== base) return wentOn(baseName);
@@ -1019,7 +1019,7 @@ export class Mixes {
       if (cancelled()) return CANCELLED; // from here on endLanding ends it
       const after = await this.deps.land(task, { head: part.commit, base: state.at.base }, way);
       if (way === 'push' ? after.step === 'pushed' : await holds(project.repoPath, `refs/heads/${task.baseBranch}`, part.commit)) return null;
-      return why(after) ?? `It was not ${WENT[way]}: the log of the task says why.`;
+      return why(after) ?? `It was not ${WENT[way]}: the log of the branch says why.`;
     } catch (err) {
       return reason(err);
     }

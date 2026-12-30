@@ -28,7 +28,7 @@ export const lastOf = (question: string): string => inLine(sentencesIn(question)
 const will = (tokens: number | null): string => `A copy of this chat reads ${tokens && tokens >= 1000 ? `about ${tok(tokens)} tokens` : 'the whole talk'} again, then two chats use your limits.`;
 const LATER = 'and you choose when you have seen them.';
 const ENDS = 'An answer above ends this.';
-export const MAKING = 'Making the second task…';
+export const MAKING = 'Making the second branch…';
 
 // Of a question of one part with one answer to choose: what else is said of it, `both` only when it is about this question.
 export interface Asked {
@@ -173,7 +173,7 @@ export const otherOf = (model: Pick<Model, 'chats'>, t: Task & { pair: TaskPair 
 export function closes({ name, works, chats }: Other): string {
   const its = chats === 1 ? 'its chat stops and ' : chats ? `its ${chats} chats stop and ` : '';
   const what = works ? `${upper(orOther(name))} is still at work: ${chats > 1 ? `its ${chats} chats are` : 'it is'} stopped, and its folder goes.` : `Closes ${orOther(name)}: ${its}its folder goes.`;
-  return `${what} Its branch stays. Nothing is merged.`;
+  return `${what} In git its branch stays. Nothing is merged.`;
 }
 
 export const closing = (other: string): string => `Closing ${orOther(other)}…`;
@@ -186,7 +186,7 @@ export function refusal(kept: { name: string }, other: Other, blockers: readonly
     title: `Nothing is closed yet: ${its} ${lost ? 'has work that is nowhere else' : 'cannot be closed now'}`,
     anyway: `Keep ${mine} anyway`,
     deletes: `Delete these and keep ${mine}`,
-    says: `Keep ${mine} anyway ${other.chats ? `stops the ${other.chats > 1 ? `${other.chats} chats` : 'chat'} of ${its} and closes its task` : `closes the task of ${its}`}. Its folder and its branch stay on this Mac, and you can reopen it.`,
+    says: `Keep ${mine} anyway ${other.chats ? `stops the ${other.chats > 1 ? `${other.chats} chats` : 'chat'} of ${its} and closes it` : `closes ${its}`}. Its folder and its branch stay on this Mac, and you can reopen it.`,
   };
 }
 // Finish stops the chats and looks again, and that second look can refuse too. The engine says it only in its sentence.
@@ -203,7 +203,7 @@ export function warned(name: string, findings: readonly (Pick<UnheardFinding, 'b
 }
 export const keptWords = (kept: string, other: string, branch: string | null): string => `Kept ${kept}. ${upper(orOther(other))} is finished${branch ? `, its branch ${inLine(branch)} stays` : ''}.`;
 // One of the two went by another way than Keep.
-export const onlyOne = (other: string, t: Task | undefined): string => `${upper(orOther(other))} ${!t ? 'is gone' : t.merged ? 'was merged' : 'was finished'}, so there is only one now.`;
+export const onlyOne = (other: string, t: Task | undefined): string => `${upper(orOther(other))} ${!t ? 'is not in the app any more' : t.merged ? 'was merged' : 'was finished'}, so there is only one now.`;
 
 // What the folder of the copy lacks: ignored by git, or left out by the app (TaskPair.left does not say which). Of a folder it can be
 // a part. '' when it lacks nothing.

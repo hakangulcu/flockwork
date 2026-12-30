@@ -59,7 +59,7 @@ const WHY: Record<Exclude<UnheardWhy | UnheardDoneWhy, Said>, string> = {
   cli: 'Claude Code on this Mac does not have a switch that the question needs',
   unreadable: 'the answer could not be read',
   failed: 'the question failed',
-  walls: 'a chat of the task is on an account that you keep separate',
+  walls: 'a chat of the branch is on an account that you keep separate',
 };
 const BIG = 'it is too big to be read';
 // His own choice, or nothing that could be compared: only the fold says it, unless a finding of before still stands there.

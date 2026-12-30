@@ -85,11 +85,11 @@ describe('task worktrees', () => {
     expect(git(t.worktreePath!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('task/fix-the-import');
 
     await openChat(projectId, t.id, 'Coder', true);
-    await expect(openChat(projectId, t.id, 'Second coder', true)).rejects.toThrow('Refused: "Coder" already answers for the code in task "Fix the import!"');
+    await expect(openChat(projectId, t.id, 'Second coder', true)).rejects.toThrow('Refused: "Coder" already answers for the code in branch "Fix the import!"');
     await openChat(projectId, t.id, 'Reader');
     await openChat(projectId, null, 'Shared');
     // An empty task id is a mistake, not a shared chat: it would open in the project's main checkout.
-    for (const blank of ['', '  ']) await expect(openChat(projectId, blank, 'Blank')).rejects.toThrow('The task id is empty: name a task, or none for a shared chat.');
+    for (const blank of ['', '  ']) await expect(openChat(projectId, blank, 'Blank')).rejects.toThrow('The branch id is empty: name a branch, or none for a shared chat.');
     await h.waitFor(() => startedWith('Coder') && startedWith('Reader') && startedWith('Shared'), 'chats started');
     expect(startedWith('Coder')).toMatchObject({ cwd: t.worktreePath, readOnly: false });
     expect(startedWith('Reader')).toMatchObject({ cwd: t.worktreePath, readOnly: true });
@@ -178,7 +178,7 @@ describe('task worktrees', () => {
     const add = (repoPath: string) => h.cmd({ type: 'create_project', name: 'New', repoPath, baseBranch: 'main' });
     await expect(add(plain)).rejects.toThrow(`${plain} is not a git repository`);
     await expect(add(gone)).rejects.toThrow(`There is no folder ${gone}.`);
-    await expect(add(sub)).rejects.toThrow(`${sub} is a folder inside the repository ${realpathSync(h.repo)}. Add that folder instead: tasks work in the whole repository.`);
+    await expect(add(sub)).rejects.toThrow(`${sub} is a folder inside the repository ${realpathSync(h.repo)}. Add that folder instead: branches work in the whole repository.`);
     for (const noFiles of [h.origin, path.join(h.repo, '.git')]) await expect(add(noFiles)).rejects.toThrow(`${noFiles} holds git's own data and no working files`);
     const { PATH } = process.env;
     process.env.PATH = plain;
@@ -299,8 +299,8 @@ describe('task worktrees', () => {
     expect(readFileSync(path.join(kept.worktreePath!, 'b.txt'), 'utf8')).toBe('not committed\n');
     expect(h.chat('Coder').state).toBe('stopped');
     // A done task's chats do not start again; asks to them are answered at once.
-    await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'more' })).rejects.toThrow('Task "Unpushed" is done.');
-    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id })).rejects.toThrow('Task "Unpushed" is done.');
+    await expect(h.cmd({ type: 'send', chatId: h.chat('Coder').id, text: 'more' })).rejects.toThrow('Branch "Unpushed" is done.');
+    await expect(h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id })).rejects.toThrow('Branch "Unpushed" is done.');
     await openChat(projectId, null, 'Asker');
     expect(await turn('Asker', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'status?' })).text)).toBe('Task "Unpushed" is done.');
     expect(h.chat('Coder').state).toBe('stopped');
@@ -314,7 +314,7 @@ describe('task worktrees', () => {
     const again = await h.cmd<FinishResult>({ type: 'finish_task', taskId: kept.id });
     expect(again).toMatchObject({ removed: true, task: { status: 'done', worktreePath: null } });
     await expect(h.cmd({ type: 'finish_task', taskId: kept.id })).rejects.toThrow('already done');
-    await expect(h.cmd({ type: 'reopen_task', taskId: kept.id })).rejects.toThrow('its worktree or branch is gone. Start a new task from task/unpushed instead.');
+    await expect(h.cmd({ type: 'reopen_task', taskId: kept.id })).rejects.toThrow('its worktree or its branch in git is gone. Start a new branch from task/unpushed instead.');
 
     // The task branch is clean and on origin/main, but the code is on an unpushed branch in a worktree inside it.
     const sub = path.join(coded.worktreePath!, '.claude', 'worktrees', 'sub');
@@ -352,7 +352,7 @@ describe('task worktrees', () => {
     writeFileSync(path.join(edited.worktreePath!, 'scratch.txt'), 'notes\n');
     const r2 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: edited.id });
     expect(r2.removed).toBe(false);
-    expect(r2.text).toBe(`Kept the worktree at ${edited.worktreePath}: the worktree has files git ignores that removing it would delete: .env, scratch.txt. Nothing was deleted. The task stays open. Its chats go on.`);
+    expect(r2.text).toBe(`Kept the worktree at ${edited.worktreePath}: the worktree has files git ignores that removing it would delete: .env, scratch.txt. Nothing was deleted. The branch stays open. Its chats go on.`);
     expect(readFileSync(path.join(edited.worktreePath!, '.env'), 'utf8')).toBe('KEY=changed\n');
 
     // Caches and dependency folders are made again by tools: they do not keep a worktree; anything else ignored does.
@@ -370,7 +370,7 @@ describe('task worktrees', () => {
     const notes = await create(projectId, 'Notes');
     made(notes.worktreePath!, '.venv/bin/python', 'notes.local', 'venv'); // a file named venv is no cache folder
     const r4 = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id });
-    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local, venv. Nothing was deleted. The task stays open. Its chats go on.`);
+    expect(r4.text).toBe(`Kept the worktree at ${notes.worktreePath}: the worktree has files git ignores that removing it would delete: notes.local, venv. Nothing was deleted. The branch stays open. Its chats go on.`);
     // Only ignored files are left: the user may delete exactly those, with one click, and finish.
     expect(r4.ignored).toEqual(['notes.local', 'venv']);
     const partly = await h.cmd<FinishResult>({ type: 'finish_task', taskId: notes.id, deleteIgnored: { entries: ['notes.local'], listedAt: r4.checkedAt } });
@@ -426,7 +426,7 @@ describe('task worktrees', () => {
     };
     const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
     expect(r).toMatchObject({ removed: false, blockers: [{ items: ['late.txt'] }], task: { status: 'open' } });
-    expect(r.text).toMatch(/The task stays open\. Its chats were stopped; write to one to go on\.$/);
+    expect(r.text).toMatch(/The branch stays open\. Its chats were stopped; write to one to go on\.$/);
     expect(await turn('Coder', () => 'back')).toBe('back');
   });
 
@@ -476,9 +476,9 @@ describe('task worktrees', () => {
       h.cmd({ type: 'restart_chat', chatId: h.chat('Coder').id }),
     ]);
     expect(first).toMatchObject({ status: 'fulfilled', value: { removed: true } });
-    expect((send as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
-    expect((restart as PromiseRejectedResult).reason.message).toBe('Task "Racing" is finishing.');
-    expect((second as PromiseRejectedResult).reason.message).toBe('Task "Racing" is already finishing.');
+    expect((send as PromiseRejectedResult).reason.message).toBe('Branch "Racing" is finishing.');
+    expect((restart as PromiseRejectedResult).reason.message).toBe('Branch "Racing" is finishing.');
+    expect((second as PromiseRejectedResult).reason.message).toBe('Branch "Racing" is already finishing.');
     await new Promise((r) => setTimeout(r, 100));
     expect(h.claude.started.filter((s) => s.name === 'Coder')).toHaveLength(1);
     expect(h.chat('Coder').state).toBe('stopped');
@@ -603,7 +603,7 @@ describe('task worktrees', () => {
     const t = await create(projectId, 'Slow setup');
     const r = await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id });
     expect(r.removed).toBe(true);
-    expect(task(t.id).log.map((l) => l.text)).toContain('Stopped the setup command "sleep 30": the task was finished.');
+    expect(task(t.id).log.map((l) => l.text)).toContain('Stopped the setup command "sleep 30": the branch was finished.');
   });
 });
 
@@ -745,8 +745,8 @@ describe('suggested tasks', () => {
     ]);
     expect(again.map((x) => x.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
     expect(again.slice(1).map((x) => (x as PromiseRejectedResult).reason.message)).toEqual([
-      'Task "Rename helpers" is already starting.',
-      'Task "Rename helpers" is starting; it cannot be dismissed now.',
+      'Branch "Rename helpers" is already starting.',
+      'Branch "Rename helpers" is starting; it cannot be dismissed now.',
     ]);
     expect(readdirSync(path.join(h.worktrees, 'demo'))).toEqual(['rename-helpers', 'split-the-parser']);
     expect(task(rename!.id).status).toBe('open');
@@ -1032,6 +1032,7 @@ describe('a shared master staffs a task', () => {
     const banned = await create(projectId, 'Claude only');
     await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'task', taskId: banned.id }), allowedProviders: ['claude'] } });
     expect(open('D', banned.id, 'Gemini')).toThrow('Refused: the task rules allow only claude providers, not gemini.');
+    await expect(openChat(projectId, banned.id, 'By the user', false, 'Gemini')).rejects.toThrow('Refused: the branch rules allow only claude providers, not gemini.');
     expect(open('D', banned.id, 'Claude Personal')).not.toThrow();
     const { t: slow } = await stubbornSetupFor(projectId, 'Slow finish');
     const finishing = h.cmd({ type: 'finish_task', taskId: slow.id });

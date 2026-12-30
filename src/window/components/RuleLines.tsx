@@ -247,7 +247,7 @@ export function MayPublish(p: RuleProps) {
       setting="mayPublish"
       words="Chats may push their branch and open its pull request"
       hint="Nobody but you merges. Off is no lock: the app cannot stop a push in a shell."
-      about="Chats are told this as your word: only the chat that writes a task's code pushes, and nobody but you merges. Off is not a lock, because the app cannot stop a push in a shell."
+      about="Chats are told this as your word: only the chat that writes a branch's code pushes, and nobody but you merges. Off is not a lock, because the app cannot stop a push in a shell."
     >
       <Own_ p={p} of={(r) => r.mayPublish !== null} says={(r) => (r.mayPublish ? 'On' : 'Off')} />
       <OnOff p={p} field="mayPublish" above={inherited === true} />
@@ -385,7 +385,7 @@ export function Instructions({ open, onOpen, ...p }: RuleProps & { open: boolean
             rows={4}
             aria-label="Instructions"
             value={d.text}
-            placeholder={several ? 'No Gemini in this task. Keep answers short.' : 'Keep answers short. Run the tests before you finish.'}
+            placeholder={several ? 'No Gemini in this branch. Keep answers short.' : 'Keep answers short. Run the tests before you finish.'}
             onChange={(e) => set({ text: e.target.value })}
           />
         )

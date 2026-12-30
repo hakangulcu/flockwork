@@ -123,7 +123,7 @@ function Parts() {
         </div>
         <Check checked={wide} onChange={(e) => setWide(e.target.checked)}>
           Answers for the code
-          <small>The one chat that writes code in this task.</small>
+          <small>The one chat that writes code in this branch.</small>
         </Check>
       </Area>
 

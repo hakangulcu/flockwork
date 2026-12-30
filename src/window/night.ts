@@ -28,7 +28,7 @@ export const waitsForReset = (model: Model): boolean =>
     return left > -60_000 && left <= AWAKE_MS;
   });
 
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : one.endsWith('ch') ? 'es' : 's'}`;
 const BRAKES = [GO_ON, RING_GO_ON, MORE_AGENTS];
 const NAMES = 3;
 
@@ -52,7 +52,7 @@ export function stillWaits(model: Model): string {
     return !!open.length && open.every((p) => BRAKES.includes(p.tool)) && !asks.length && !c.needs?.length;
   };
   const chats = asks.filter((c) => !held(c)).length;
-  const what = [chats && many(chats, 'chat'), tasks.length && many(tasks.length, 'suggested task')].filter(Boolean);
+  const what = [chats && many(chats, 'chat'), tasks.length && many(tasks.length, 'suggested branch')].filter(Boolean);
   return what.length ? `${what.join(' and ')} ${chats + tasks.length === 1 ? 'waits' : 'wait'} for you now, and will still wait in the morning.` : '';
 }
 
@@ -64,7 +64,7 @@ export function morning(model: Model, lookedAt: string): string {
   const asked = asks ? `asked you ${many(asks, 'time')}` : 'asked you nothing';
   return [
     `Night mode is on since ${when(since, model.now)}.`,
-    tasks && `It started ${many(tasks, 'suggested task')}.`,
+    tasks && `It started ${many(tasks, 'suggested branch')}.`,
     (asks || !tasks) && `Without it, the app would ${tasks ? 'also have' : 'have'} ${asked}.`,
   ].filter(Boolean).join(' ');
 }

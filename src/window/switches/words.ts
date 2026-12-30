@@ -43,12 +43,12 @@ export function asOf(iso: string, now: number): string {
 
 export function headOf({ mix }: Facts, now: number, trusted: boolean): { title: string; line: Part[]; update: boolean } {
   const on = mix.tasks.filter((t) => t.on);
-  const title = on.length ? `${count(on.length, 'task')} ${on.length === 1 ? 'is' : 'are'} on` : mix.folder ? 'Nothing is on' : 'Nothing is on yet';
+  const title = on.length ? `${count(on.length, 'branch')} ${on.length === 1 ? 'is' : 'are'} on` : mix.folder ? 'Nothing is on' : 'Nothing is on yet';
   if (!trusted) return { title: 'Nothing is on yet', line: [], update: false };
   if (mix.doing === 'update') return { title, line: ['Taking in what is new…'], update: false };
   if (!mix.folder || !mix.baseAt) return { title, line: mix.tasks.length ? [`Switch on what you want to see together with ${mix.base}`] : [], update: false };
   const went = on.filter((t) => t.newer === 'commits').length;
-  const newer = [mix.baseNewer && mix.base, went > 0 && count(went, 'task')].filter((x): x is string => !!x);
+  const newer = [mix.baseNewer && mix.base, went > 0 && count(went, 'branch')].filter((x): x is string => !!x);
   const gone = mix.gone.map((g) => cut(literal(g.name), 24));
   const at = asOf(mix.baseAt, now);
   return {
@@ -212,13 +212,13 @@ export function footOf(f: Facts, now: number, stopping = false): Foot {
     });
   }
   if (!go.length) {
-    if (m && !stop && m.done.length) return foot(`${count(m.done.length, push ? 'branch' : 'task')} ${did} at ${asOf(m.at, now)}`, { quiet: push ? 'Open their pull requests in each task.' : 'They stay open until you finish them.' });
-    if (on.length) return foot('All that is on is pushed', { quiet: 'Open their pull requests in each task.' });
+    if (m && !stop && m.done.length) return foot(`${count(m.done.length, 'branch')} ${did} at ${asOf(m.at, now)}`, { quiet: push ? 'Open their pull requests in each branch.' : 'They stay open until you finish them.' });
+    if (on.length) return foot('All that is on is pushed', { quiet: 'Open their pull requests in each branch.' });
     return foot(`Only what is on gets ${did}`);
   }
   const held = go.filter((t) => t.is === 'not_ready');
   if (held.length)
-    return foot(held.length === 1 ? 'One task holds it back' : `${held.length} tasks hold it back`, { lines: held.slice(0, 2).map((t) => why(t.taskId, t.waits ?? 'It is not ready')), quiet: instead(held.length) });
+    return foot(held.length === 1 ? 'One branch holds it back' : `${held.length} branches hold it back`, { lines: held.slice(0, 2).map((t) => why(t.taskId, t.waits ?? 'It is not ready')), quiet: instead(held.length) });
   const refused = go.filter((t) => t.unfit?.by === 'update');
   if (refused.length) return foot('Update did not go', { lines: refused.slice(0, 2).map((t) => [to(t.taskId), ' does not fit any more.']), quiet: `Nothing changed. Switch ${refused.length === 1 ? 'it' : 'them'} off and press Update again, or send ${refused.length === 1 ? 'it' : 'them'} back.` });
   if (behind) return foot('Update first, and look again', { quiet: `Only what you saw here gets ${did}, and there is something newer.` });
@@ -235,9 +235,9 @@ export function footOf(f: Facts, now: number, stopping = false): Foot {
   // Too many: each kind folds by itself, and what an agent warned of last, with a way to each of the tasks.
   const many = () => top.length + failed.length + unheard.length + unsent.length > MOST;
   const ways = (of: readonly MixTask[]) => names(of.map((t) => to(t.taskId)), 3);
-  if (many() && failed.length > 1) failed = [[`${new Set(bad.map((t) => f.failed(t.taskId))).size === 1 ? f.failed(bad[0]!.taskId) : 'Checks failed'} in ${bad.length} tasks: `, ...ways(bad), '.']];
-  if (many() && unsent.length > 1) unsent = [[`Your comments in ${wrote.length} tasks are not sent: `, ...ways(wrote), '.']];
-  if (many() && unheard.length > 1) unheard = [[`${things(warned.reduce((c, t) => c + f.unheard(t.taskId), 0))}, in ${warned.length} tasks: `, ...names(warned.map(its)), '.']];
+  if (many() && failed.length > 1) failed = [[`${new Set(bad.map((t) => f.failed(t.taskId))).size === 1 ? f.failed(bad[0]!.taskId) : 'Checks failed'} in ${bad.length} branches: `, ...ways(bad), '.']];
+  if (many() && unsent.length > 1) unsent = [[`Your comments in ${wrote.length} branches are not sent: `, ...ways(wrote), '.']];
+  if (many() && unheard.length > 1) unheard = [[`${things(warned.reduce((c, t) => c + f.unheard(t.taskId), 0))}, in ${warned.length} branches: `, ...names(warned.map(its)), '.']];
 
   // What the app does not know yet says so: an empty place would read as "all is well".
   const reading = go.some((t) => f.tests(t.taskId) === 'reading');

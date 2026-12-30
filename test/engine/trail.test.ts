@@ -868,7 +868,7 @@ it('counts for a task only what a chat did while it was in it, in the folder tha
   for (const [taskId, order, after] of [['S', 'first', 3], ['T', 'second', 1], ['U', 'second', 1]] as const) {
     const t = await read({ taskId });
     expect([taskId, t.steps.filter((x) => x.kind === 'order').map((x) => x.text), checked(t.summary), t.summary.files.map((f) => f.path)]).toEqual([taskId, [order], [`test passed, ${after} files and 0 commands after it`], [`/r/${order}.ts`]]);
-    expect(t.notes).toEqual([expect.stringContaining('outside this task')]);
+    expect(t.notes).toEqual([expect.stringContaining('outside this branch')]);
   }
 });
 
