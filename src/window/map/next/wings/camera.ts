@@ -328,6 +328,27 @@ function cutIt(m: Model, lay: () => void): void {
   anew(m);
 }
 
+// From afar a name keeps its size, so it takes more of the ground the farther all of it is: both are found together.
+function namesAsFar(m: Model, lay: () => void): void {
+  const f = m.isles!;
+  for (let i = 0; i < 8; i++) {
+    const k = Math.min(1, wanted(m)[0]);
+    if (Math.abs(k - f.scale) < 0.002) return;
+    [f.scale, f.news] = [k, true];
+    lay();
+    anew(m);
+  }
+}
+// The first task came, or the last one went, while he looks: all stand elsewhere, so all are measured and fitted as when the map opens.
+// Where he chose a view himself that stays.
+export function allElsewhere(m: Model): void {
+  if (m.auto || m.fits || m.chosen) return refit(m, true);
+  const look: Look = [m.k, m.tx, m.ty];
+  m.auto = true;
+  settle(m, true);
+  [m.auto, m.aim, m.still] = [false, null, 0];
+  [m.k, m.tx, m.ty] = look;
+}
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
@@ -344,6 +365,10 @@ export function settle(m: Model, soft = false): void {
   const from = opens(m) ? null : m.laid;
   const layAll = () => {
     m.laid = from;
+    if (m.isles?.fresh && !m.isles.drawn && !opens(m)) {
+      m.isles.packed = null; // for the cards as they are drawn in this way
+      for (const c of m.chats) c.kept = 0;
+    }
     layout(m);
   };
   if (m.isles?.drawn && !opens(m)) {
@@ -351,6 +376,7 @@ export function settle(m: Model, soft = false): void {
     m.rows = Math.max(0, rows);
     layAll();
     anew(m);
+    namesAsFar(m, layAll);
     [m.aim, m.still, m.swift, m.alive] = [null, soft ? 0 : 9, soft ? 0.9 : 0, soft && alive];
     [m.k, m.tx, m.ty] = soft ? was : wanted(m);
     return;
@@ -392,6 +418,7 @@ export function settle(m: Model, soft = false): void {
   }
   countRows(m, from);
   if (m.isles) m.isles.drawn = { level: m.level, KF: m.KF };
+  if (m.isles && !(m.isles.fresh && opens(m))) namesAsFar(m, layAll);
   // In another window he goes on looking at all of it; so are all who heard a sentence shown, also on a map that is lit as it opens.
   if (m.cut && (all || m.heard)) m.all = all ?? { over: false, lettering: null };
   m.aim = null;

@@ -12,10 +12,10 @@ import { added } from '../hands/inNone';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
-import { bring, byHand, fit, fromTask, look, resized, sees, settle, slideTo, tick, toNew, toTask } from './camera';
+import { allElsewhere, bring, byHand, fit, fitTo, fromTask, look, resized, sees, settle, slideTo, tick, toNew, toTask, zoomAt } from './camera';
 import { canAnswer, outside } from './edge';
 import { isOn, isThereToPress, smallHigh, tabsOf } from './focus';
-import { countOf, emptyBox, groundsOf, isleOf, remembered, seatOf, toTell, type Isle } from './free';
+import { areApart, countOf, emptyBox, groundsOf, isleOf, nameBox, remembered, seatOf, toTell, underName, type Isle } from './free';
 import { layout, sized } from './layout';
 import { paint, type Palette } from './paint';
 import { at as along, half, smallWay } from './paths';
@@ -43,7 +43,9 @@ function shop(which = 'usual') {
     state, chats, transcripts, project: structuredClone(state.projects[0]!) as Project, tasks: structuredClone(state.tasks) as Task[],
     show(m: Model, at = NOW, offline = false) {
       const arranged = arrangedOf(s.chats, s.project, s.tasks);
+      const [had, are] = [!!m.isles, m.chats.length];
       sync(m, { app: { ...s.state, projects: [s.project], tasks: s.tasks }, transcripts, project: s.project.id, arranged, offline, keeps: new Set(arranged.places.keys()) }, at);
+      if (are && had !== !!m.isles) allElsewhere(m); // as the window does it (index.tsx)
     },
     // A frame later the map has what the app placed by itself, as the window tells it to the engine.
     keep(m: Model) {
@@ -57,8 +59,9 @@ function shop(which = 'usual') {
       s.show(m);
       frames(m);
     },
-    open(w = 2054, h = 969, recalled: Model['recalled'] = null) {
+    open(w = 2054, h = 969, recalled: Model['recalled'] = null, sorts = false) {
       const m = newModel(values, measure, NOW);
+      m.sorts = sorts;
       m.recalled = recalled;
       m.top = { right: 460, bottom: 80 };
       s.show(m);
@@ -266,6 +269,107 @@ it('a new task without a chat comes to stand whole in sight, with its words; whe
   toNew(m, isle(m, 'n1'));
   frames(m);
   expect([sees(m, words(m)), m.k]).toEqual([true, 2]);
+});
+// The project as it was before it had a task, and the press that makes all of them.
+const untasked = (which = 'usual') => {
+  const s = shop(which);
+  const { groups = [], inGroup = {} } = structuredClone(s.project);
+  for (const key of ['groups', 'inGroup', 'free', 'places'] as const) delete s.project[key];
+  return { s, make: (id = (x: string) => x): Arrange => ({ names: Object.fromEntries(groups.map((g) => [id(g.id), g.name])), tasks: Object.fromEntries(Object.entries(inGroup).filter(([key]) => key.startsWith('chat:')).map(([key, g]) => [key.slice(5), id(g)])), free: { said: true } }) };
+};
+// A name is as large as it is drawn at the size of the map now.
+const asDrawn = <T>(m: Model, f: () => T): T => {
+  const { scale } = m.isles!;
+  m.isles!.scale = Math.min(1, m.k);
+  try {
+    return f();
+  } finally {
+    m.isles!.scale = scale;
+  }
+};
+const cutNames = (m: Model) => asDrawn(m, () => m.isles!.all.filter((t) => t.at && nameBox(m, t, t.him)[0] * m.k + m.tx < 0).map((t) => t.id));
+it('tasks that come while he looks stand as if the map had opened with them, all of them fitted; taken back and made again too', () => {
+  for (const [w, h] of [[2054, 969], [1392, 816], [1275, 816]] as const) {
+    const { s, make } = untasked();
+    const m = s.open(w, h);
+    const come = (act: () => void) => {
+      m.side = 420; // the answer stands at the side; with the press it closes, and the fit comes before the tasks
+      frames(m);
+      fitTo(m, 'all');
+      m.side = 0;
+      frames(m, 3);
+      act();
+      s.show(m);
+      frames(m);
+      s.keep(m);
+      frames(m);
+    };
+    const rounded = () => lookOf(m).map((v) => Math.round(v * 100));
+    const makes = (n: number) => come(() => arrange(s.project, s.tasks, toKeep(s.chats, make((id) => `${id}-${n}`))));
+    makes(1);
+    const [first, look] = [m.isles!.all.map((t) => [t.him.X, t.him.Y].map(Math.round)), rounded()];
+    expect([lies(m), cutNames(m)]).toEqual([[], []]);
+    fitTo(m, 'all');
+    frames(m);
+    expect(rounded()).toEqual(look);
+    const other = s.open(w, h, null);
+    expect([first, look[0]]).toEqual([other.isles!.all.map((t) => [t.him.X, t.him.Y].map(Math.round)), Math.round(other.k * 100)]);
+    come(() => m.isles!.all.filter((t) => !t.other).forEach((t) => removeGroup(s.project, s.tasks, t.id)));
+    expect(m.isles).toBeNull();
+    makes(2);
+    expect([m.isles!.all.map((t) => [t.him.X, t.him.Y].map(Math.round)), rounded()]).toEqual([first, look]);
+  }
+  // He chose a view after the press: it stays.
+  const { s, make } = untasked();
+  const m = s.open();
+  fitTo(m, 'all');
+  frames(m, 3);
+  zoomAt(m, 900, 400, 1.3);
+  const his = lookOf(m);
+  s.act(m, make());
+  expect(lookOf(m)).toEqual(his);
+});
+// Whose name, or the button under it, lies between the cards of another task, which stand below each other as the app put them.
+const between = (m: Model) => m.isles!.all.flatMap((t) => {
+  const column = t.roots.filter((c) => !m.places.has(c.id));
+  const [x1, y0, y1] = [Math.max(...column.map((c) => c.X + half(m))), Math.min(...column.map((c) => c.Y - c.h! / 2)), Math.max(...column.map((c) => c.Y + c.h! / 2))];
+  return m.isles!.all.filter((o) => {
+    const [a, b, c, d] = nameBox(m, o, o.him);
+    const low = o.other ? o.him.Y + (underName(m.k) + 30) / m.k : d;
+    return o !== t && a < x1 && c > t.him.X && b < y1 && low > y0;
+  }).map((o) => `${o.id} in ${t.id}`);
+});
+it('no task stands on another one, whatever the window remembered of them and however large it is now', () => {
+  let seed = 7;
+  const any = (lo: number, hi: number) => lo + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (hi - lo);
+  for (let i = 0; i < 40; i++) {
+    const s = shop(i % 2 ? 'usual' : 'full');
+    const m = s.open(2054, 969, null, true);
+    const ids = m.isles!.all.map((t) => t.id);
+    if (i % 4 > 1) drag(s, m, BUNCH + ids[i % ids.length]!, any(-900, 900), any(-600, 600));
+    const recalled = { ...remembered(m)!, scale: any(0.3, 1), drawn: i % 3 ? remembered(m)!.drawn : null, isles: Object.fromEntries(ids.map((id) => [id, { by: { x: any(-600, 600), y: any(-500, 500), air: 10 }, mid: null }])) };
+    const [w, h] = ([[2054, 969], [1392, 816], [1275, 816], [1232, 557]] as const)[i % 4]!;
+    const n = s.open(w, h, recalled, true);
+    expect([i, asDrawn(n, () => [...lies(n), ...between(n)]), cutNames(n)]).toEqual([i, [], []]);
+    // And if two came to meet all the same, they are parted at rest.
+    expect(areApart(n)).toBe(true);
+    const [a, b] = [isle(n, ids[0]!), isle(n, ids[1]!)];
+    b.by = { x: a.him.X + 40 - b.at!.x, y: a.him.Y - b.at!.y, air: 10 };
+    expect([lies(n).length > 0, areApart(n)]).toEqual([true, false]);
+    frames(n);
+    expect([areApart(n), lies(n)]).toEqual([true, []]);
+  }
+});
+it('in a smaller window the names stay whole in sight, and none lies on a card', () => {
+  for (const which of ['usual', 'full']) for (const [w, h] of [[1392, 816], [1275, 816]] as const) {
+    const m = shop(which).open(2054, 969);
+    fitTo(m, 'all');
+    frames(m);
+    sized(m, w, h);
+    resized(m);
+    frames(m);
+    expect([which, w, cutNames(m), asDrawn(m, () => lies(m))]).toEqual([which, w, [], []]);
+  }
 });
 it('without its group a chat is in "Other chats", and stays in none when he put it there', () => {
   const s = shop();
@@ -492,6 +596,14 @@ it('where its buttons cannot stand, a card says what it asks and has no empty ro
   [m.k, m.tx, m.ty] = [k, m.VW / 2 - gift.x * k, m.VH / 2 - gift.y * k];
   drawn();
   expect([allows(m, gift), Math.round(gift.h!)]).toEqual([true, Math.round(near)]);
+});
+it('the card of the chat that he opens stays as high as it was, for from afar more of it would be empty, and nobody moves', () => {
+  const m = shop().open(1392, 816);
+  const c = chat(m, 'Product texts');
+  const [high, was] = [c.h, stood(m)];
+  m.sel = c.id;
+  frames(m);
+  expect([c.h, moved(m, was)]).toEqual([high, []]);
 });
 it('who is hidden cannot be pressed, and Allow is there only once its card is whole again', () => {
   const m = shop().open(2054, 1200);

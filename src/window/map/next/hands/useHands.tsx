@@ -143,11 +143,10 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     const made = intoTasks(model, asked.answer, loose, groups);
     if (!made) return;
     setSort(projectId, null);
+    map.current?.fit('all'); // and it stays fitted while the side closes and the tasks come, unless he looks elsewhere (wings/index.tsx)
     void mine.put(toKeep(model, made.act), KEPT, undefined, made.ids).then((done) => {
-      if (done && mine.has(done)) {
-        onUndoable(made.text, () => again.current(done));
-        map.current?.fit('all');
-      } else if (!done && !sortOf(projectId)) setSort(projectId, asked); // refused: his changes are not lost
+      if (done && mine.has(done)) onUndoable(made.text, () => again.current(done));
+      else if (!done && !sortOf(projectId)) setSort(projectId, asked); // refused: his changes are not lost
     });
   };
   const sorts = loose.length > 1 && !model.offline && (

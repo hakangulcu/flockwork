@@ -40,10 +40,12 @@ export interface Isles {
   scale: number; // how near the map is with all of it in the window: from afar a name keeps its size, so it takes more of the ground
   drawn: { level: number; KF: number } | null; // the way it is drawn, chosen once: nobody gets another place because the window is another one
   hand: Id | null; // he has just moved something: this one stands, and gets more air. '': nobody in particular
+  mended: string | null; // how they stood when two of them met at rest (areApart)
   news: boolean; // somebody may have to make room, or to go back
 }
 // What this window remembers of it, so that all stand as before when it opens again.
 export interface Recalled {
+  of?: string; // how all were placed then: who made room for whom counts only for that
   drawn: Isles['drawn'];
   scale: number;
   isles: Record<Id, { by: Isle['by']; mid: Isle['mid'] }>;
@@ -81,11 +83,16 @@ function belongs(free: Free, c: Chat): Id {
 // counts: whether that one is a chat, and no short question.
 export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => boolean): void {
   const was = m.isles;
-  if (!free) return void (m.isles = null);
-  const recalled = was ? null : m.recalled;
+  if (!free) {
+    if (was) m.recalled = null; // that was of tasks that are gone
+    return void (m.isles = null);
+  }
   const had = !!was?.all.some((t) => t.kept.name);
-  const again = had && !free.names.size; // all is to be placed anew
-  const fresh = !free.names.size && (again || !was || was.fresh);
+  // The chats in none can have a place from tasks that are gone. It counts only when he himself chose it.
+  const isPlaced = free.tasks.some((t) => free.names.has(t.id)) || !!free.names.get(OTHER)?.turn;
+  const again = had && !isPlaced; // all is to be placed anew
+  const fresh = !isPlaced && (again || !was || was.fresh);
+  const recalled = was || fresh ? null : m.recalled;
   const roots = new Map<Id, Chat[]>();
   const ids = new Set([...free.tasks.map((t) => t.id), OTHER]);
   for (const c of m.roots) {
@@ -97,7 +104,7 @@ export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => bool
   const over = [...free.of].filter(([c]) => !m.byId.has(c) && !m.within.has(c) && !m.older.some((o) => o.id === c));
   const all = [...free.tasks.map((t) => ({ ...t, other: false })), { id: OTHER, name: 'Other chats', other: true }].map(({ id, name, other }): Isle => {
     const old = again ? undefined : was?.all.find((t) => t.id === id);
-    const [kept, its] = [free.names.get(id), roots.get(id) ?? []];
+    const [kept, its] = [isPlaced ? free.names.get(id) : undefined, roots.get(id) ?? []];
     const order = [...new Set([...(free.order.get(id) ?? []), ...(old?.order ?? []), ...its.map((c) => c.id)])];
     const at = kept ? { x: kept.x, y: kept.y } : (old?.at ?? null);
     const here = (mid: Isle['mid'] | undefined) => (mid && its.some((c) => c.id === mid.id) ? mid : null);
@@ -106,7 +113,7 @@ export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => bool
     return {
       id, name, other, at, mid, order,
       him: was?.all.find((t) => t.id === id)?.him ?? { x: NaN, y: NaN, X: 0, Y: 0 },
-      by: moved ? STAYS : (old?.by ?? recalled?.isles[id]?.by ?? STAYS),
+      by: moved ? STAYS : (old?.by ?? STAYS),
       turn: kept?.turn ?? 0,
       loose: !mid || (!!old?.loose && !kept?.mid),
       kept: { name: !!kept, mid: !!kept?.mid, order: new Set(free.order.get(id)) },
@@ -122,6 +129,7 @@ export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => bool
   const key = JSON.stringify([all.map((t) => [t.id, t.at, t.turn]), [...m.places], [...free.of], [...free.none]]);
   const seats = key !== was?.key ? m.seats.get(placing(m, all)) : undefined;
   if (seats) for (const t of all) t.by = seats.get(t.id) ?? t.by;
+  if (recalled?.of === placing(m, all)) for (const t of all) t.by = recalled.isles[t.id]?.by ?? STAYS;
   const last = all.reduce((a, b) => (b.turn > a.turn ? b : a));
   const hand = !!was && had && key !== was.key ? (last.turn > Math.max(0, ...was.all.map((t) => t.turn)) ? last.id : '') : (was?.hand ?? null);
   const looks = (l: readonly Isle[]) => JSON.stringify(l.map((t) => [t.id, t.name, t.at, t.roots.length, t.older.length > 0]));
@@ -130,6 +138,7 @@ export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => bool
     packed: again ? null : (was?.packed ?? null),
     scale: was?.scale ?? recalled?.scale ?? 1,
     drawn: was?.drawn ?? recalled?.drawn ?? null,
+    mended: was?.mended ?? null,
     news: !was || was.news || looks(was.all) !== looks(all),
   };
 }
@@ -174,7 +183,15 @@ export function countOf(m: Model, t: Isle): { text: string; older: string; asks:
   const text = its.length ? [plural(its.length, 'chat'), work ? `${work} at work` : '', older].filter(Boolean).join(', ') : older || 'No chats yet';
   return { text, older, asks: asks.length ? `${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : '' };
 }
-export function nameBox(m: Model, t: Isle, { x, y }: Spot): Box {
+export function nameBox(m: Model, t: Isle, at: Spot): Box {
+  const [x0, y0, x1, y1] = wordsBox(m, t, at);
+  if (!t.other || !m.sorts) return [x0, y0, x1, y1];
+  const { scale } = m.isles!; // the button under it keeps its size too
+  return [Math.min(x0, x1 - SORTS / scale), y0, x1, Math.max(y1, at.y + (underName(scale) + 30) / scale)];
+}
+const SORTS = 136; // px of the screen: how wide it is
+export const underName = (k: number): number => Math.max(62 * k, 56); // px of the screen: so far below the name it begins, clear of the words there
+function wordsBox(m: Model, t: Isle, { x, y }: Spot): Box {
   const r = one(m, 'him-r');
   const k = m.isles!.scale;
   if (m.naming?.id === t.id) return [x + r - 250 / Math.min(1, m.k), y - 30 / m.k, x + r, y + 40 / m.k]; // the field in which he writes it
@@ -200,6 +217,9 @@ export function groundsOf(m: Model, t: Isle, { x, y }: Spot): Box[] {
   const r = one(m, 'him-r');
   const its = t.roots.filter((c) => !c.away).map((c) => at(c.id).y);
   if (its.length) out.push([x, Math.min(y, ...its) - 8, x + r + 46, Math.max(y, ...its) + 8]); // its lines
+  // From the name to the end of its column nobody stands between its cards.
+  const column = t.roots.filter((c) => !m.places.has(c.id) && !c.away).map((c) => ({ ...at(c.id), h: c.h! / 2 }));
+  if (column.length > 1) out.push([x, Math.min(...column.map((c) => c.y - c.h)), Math.max(...column.map((c) => c.x)) + H, Math.max(...column.map((c) => c.y + c.h))]);
   for (const c of t.roots.flatMap(withKids)) {
     const p = at(c.id);
     for (const b of ground(m, c)) out.push([p.x + b[0], p.y + b[1], p.x + b[2], p.y + b[3]]);
@@ -384,6 +404,19 @@ function makeRoom(m: Model, f: Isles): void {
     there.push({ all: moved(own, t.by), air });
   }
 }
+// At rest: whether no two of them meet. If two do, who made room for whom is forgotten and found anew, once for each such state.
+export function areApart(m: Model): boolean {
+  const f = m.isles!;
+  if (f.news || m.held || m.naming) return true;
+  const its = f.all.filter(stands).map((t) => groundsOf(m, t, seatOf(t)));
+  if (!its.some((a, i) => its.slice(i + 1).some((b) => meets(a, b, -1)))) return true;
+  const state = JSON.stringify([f.key, its.map((b) => around(b).map(Math.round))]);
+  if (f.mended === state) return true;
+  f.mended = state;
+  for (const t of f.all) t.by = STAYS;
+  m.seats.delete(placing(m, f.all));
+  return !(f.news = true);
+}
 // The shortest way out of all that stands there. Out of his sight is as far as three times the way.
 function wayOut(m: Model, own: readonly Box[], there: readonly Block[], isFree: (w: Spot) => boolean): Isle['by'] {
   const all = around(own);
@@ -455,7 +488,7 @@ export function toTell(m: Model): FreeAct | null {
 }
 export function remembered(m: Model): Recalled | null {
   const f = m.isles;
-  return f && { drawn: f.drawn, scale: f.scale, isles: Object.fromEntries(f.all.filter((t) => t.by.air || t.mid).map((t) => [t.id, { by: t.by, mid: t.mid }])) };
+  return f && { of: placing(m, f.all), drawn: f.drawn, scale: f.scale, isles: Object.fromEntries(f.all.filter((t) => t.by.air || t.mid).map((t) => [t.id, { by: t.by, mid: t.mid }])) };
 }
 
 /* ---------- in his hand ---------- */
