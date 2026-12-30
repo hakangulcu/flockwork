@@ -33,7 +33,7 @@ export interface HeadFacts {
   verdict: Verdict;
   merging: Pick<Merging, 'm' | 'error'>;
   pulling: Pick<Pulling, 'pull' | 'said' | 'late'>;
-  asking: boolean; // "Finish this task?" stands first on the page, with its buttons. Not once it was refused: what kept it says to commit or to merge
+  asking: boolean; // "Finish this branch?" stands first on the page, with its buttons. Not once it was refused: what kept it says to commit or to merge
   ended: string; // "Finished 12:20 PM", ''
   two: readonly (Task & { pair: TaskPair })[] | null; // it is one of two that build both answers to a question
 }
