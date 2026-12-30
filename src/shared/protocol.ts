@@ -7,7 +7,8 @@
 // 89: Task.checks and more of PullNews, and get_day.
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
 // 91: the points of reports (ReportPoints), and several findings at once in unheard_known and branch_look_known.
-export const PROTOCOL_VERSION = 91;
+// 92: BranchLook.order, for work that ended without a push.
+export const PROTOCOL_VERSION = 92;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -661,6 +662,9 @@ export interface BranchLook {
   chatId: Id; // the chat that the user talks to, which led the work. It may be off the map
   chatName: string; // as it was called then
   projectId: Id;
+  // Work of its agents that ended without a push has a look too: when he gave the order, in place of a branch, which is '' then, as are `remote` and
+  // `commit`. `pushedAt` is the last report. There is no change to read: only `points` has an answer. One for each end, and of one order the newest counts.
+  order?: IsoTime;
   remote: string; // "origin/fix-login": as git has it here
   branch: string; // "fix-login"
   commit: string;

@@ -16,7 +16,7 @@ import { Long } from '../components/chat';
 import { clock, foundPlace, type Model } from '../model';
 import { addToDraft, composerOf } from '../state/drafts';
 import { lookOpened } from '../state/opened';
-import { knownIn, looksOf, loudIn, NOT_HEARD, quietIn, untoldOf } from '../told';
+import { knownIn, looksOf, loudIn, NOT_HEARD, quietIn, untoldOf, workOf } from '../told';
 import { when } from '../trail';
 import { placeOf } from './around';
 import { Body, Frame, Named, type SideProps } from './parts';
@@ -25,13 +25,14 @@ import '../calm/task/task.css';
 import './told.css';
 
 const things = (n: number) => `${n === 1 ? '1 thing' : `${n} things`} that you may not have heard`;
+const capital = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 const small = (all: readonly BranchFinding[]) => (all.every((f) => f.kind === 'open') ? `${all.length} that can still go wrong` : smaller(all.length));
 // What is behind a line on its page, said in one.
 const less = (l: BranchLook) => (untoldOf(l).his.length ? `${smaller(quietIn(l).length + untoldOf(l).his.length)} that you may not have heard` : small(quietIn(l)));
 
 /* ---------- in the open chat ---------- */
 
-const MOST = 3; // branches
+const MOST = 3; // looks
 
 // Under the head of the chat, until he said "I know" to all of it: the only place that still names it once he opened the page.
 export function ToldLine({ s, c }: { s: SideProps; c: Chat }) {
@@ -44,9 +45,9 @@ export function ToldLine({ s, c }: { s: SideProps; c: Chat }) {
       <button className="s-link" onClick={() => s.onGo({ kind: 'told', chatId: c.id, look: l.id })}>
         <Mark is="open" />
         {loud.length ? things(loudIn(l).length) : less(l)}
-        {looks.length > 1 && <span className="literal">{literal(`, branch ${l.branch}`)}</span>}
+        {looks.length > 1 && <span className="literal">{literal(`, ${workOf(l, s.model.now)}`)}</span>}
       </button>
-      {i === MOST - 1 && looks.length > MOST && <span>and {looks.length - MOST} more branches</span>}
+      {i === MOST - 1 && looks.length > MOST && <span>and {looks.length - MOST} more</span>}
     </p>
   ));
 }
@@ -75,7 +76,7 @@ export function ToldSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
           </>
         )
       }
-      about={several ? <p className="s-words">{looks.length === 1 ? 'In 1 branch' : `In ${looks.length} branches`}</p> : <OfBranch l={l} model={model} named />}
+      about={several ? <p className="s-words">{looks.some((x) => x.order) ? `In ${looks.length} pieces of work` : looks.length === 1 ? 'In 1 branch' : `In ${looks.length} branches`}</p> : <OfBranch l={l} model={model} named />}
     >
       <Body thing={thing}>
         {looks.map((x) => (
@@ -84,7 +85,7 @@ export function ToldSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
               <div className="t-h t-branch">
                 <h3 className="literal">
                   <button className="s-link" title="Its own page, with what you were told" onClick={() => s.onGo({ kind: 'told', chatId: x.chatId, look: x.id })}>
-                    {literal(one ? `Branch ${x.branch}` : `${nameIn(model, x)}, branch ${x.branch}`)}
+                    {literal(one ? capital(workOf(x, model.now)) : `${nameIn(model, x)}, ${workOf(x, model.now)}`)}
                   </button>
                 </h3>
                 <OfBranch l={x} model={model} />
@@ -104,9 +105,11 @@ const nameIn = (model: Model, l: BranchLook): string => {
 
 const OfBranch = ({ l, model, named }: { l: BranchLook; model: Model; named?: boolean }) => (
   <p className="s-words">
-    {named && <span className="literal">Branch {literal(l.branch)}</span>}
+    {named && <span className="literal">{literal(capital(workOf(l, model.now)))}</span>}
     {l.pull !== null && <span>pull request #{l.pull}</span>}
-    <span>pushed {clock(l.pushedAt, model.now)}</span>
+    <span>
+      {l.order ? 'last report' : 'pushed'} {clock(l.pushedAt, model.now)}
+    </span>
     {l.merged && <span>merged {clock(l.merged, model.now)}</span>}
   </p>
 );

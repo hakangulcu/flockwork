@@ -338,14 +338,16 @@ export const proofFor = (l: BranchLook, r: UnheardFinding): DoneFinding | undefi
 // The last line of its page: what the model compared, and what it did not get. chat: who told him.
 export function underLook(l: BranchLook, chat: string, model: Model): string {
   const { why, ...read } = l.change;
+  const changed = !why && !l.order; // else there is no change to read
   const done: DoneAnswer = { ...read, at: l.at, model: l.model, commit: l.commit, findings: l.findings.filter((f): f is DoneFinding & BranchFinding => isDone(f)) };
   const u: Unheard = { state: 'not', why: l.reports.why, at: l.at, leadId: l.chatId, asked: null, newer: null, toldSince: null, answer: null, earlier: [] };
   const part = partOf(done);
-  const what = [!l.reports.why && l.reports.read > 0 && reports({ reports: l.reports.read, leftOut: l.reports.leftOut }), !why && (part ? `${part} of the change` : 'the change'), !why && commandsOf(done)].filter((x) => !!x);
+  const what = [!l.reports.why && l.reports.read > 0 && reports({ reports: l.reports.read, leftOut: l.reports.leftOut }), changed && (part ? `${part} of the change` : 'the change'), changed && commandsOf(done)].filter((x) => !!x);
   const all = [what.slice(0, -1).join(', '), what.at(-1)].filter(Boolean).join(' and ');
   return [
     ...(what.length ? [`${l.model} compared ${all} with what ${chat} told you, ${at(l.at, model.now)}.`] : []),
     `${CAN_MISS}.`,
+    ...(l.order ? ['Nothing was pushed for it, so only the reports were read.'] : []),
     ...(l.reports.more ? [`And ${l.reports.more} more in the reports.`] : []),
     ...(read.unplaced ? [sentence(named(done))] : []),
     ...ofPoints(l.points, u, model).map(sentence),

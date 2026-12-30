@@ -22,6 +22,7 @@ import type { SideProps } from './parts';
 import { TalkSide } from './TalkSide';
 import { questionOf, ToldLine, ToldSide } from './ToldSide';
 import { asked, back, begin, further, instead, nowIn, shownOf, still, unlit } from './path';
+import { looksOf } from '../told';
 import { isThere, nowOf, projectOf, type Thing } from './thing';
 import { UNTURNED, turnOf } from './turn';
 import { WatchedLines } from './WatchedLines';
@@ -346,6 +347,15 @@ test('the page of a pushed branch says whose words each thing is, stands also wh
   const all = renderToStaticMarkup(both).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   expect(all).toMatch(/In 2 branches Autumn prices, branch autumn-prices .*Only the first 20 .*Your call: three .*Shorter greetings, branch \S+ .*Not tried on a phone/);
   expect(all).not.toContain('What you were told');
+
+  // Work that ended without a push has his order in place of the branch, and says that only the reports were read.
+  const mails = app.branchLooks!.find((l) => l.order)!;
+  const ended = drawn(mails);
+  expect(ended.page).toMatch(/For your order of [\d:]+( [AP]M)? last report [\d:]+( [AP]M)? .*I read 40 of the 310 old mails\..*3 more that you may not have heard/);
+  expect(ended.page).toMatch(/Sonnet compared 1 report with what Which old mails can go told you, at [\d:]+( [AP]M)?\. It can miss things\. Nothing was pushed for it, so only the reports were read\./);
+  expect(ended.page).not.toMatch(/Branch|pushed \d|the change/);
+  const again = { ...mails, id: 'older', order: ago(200) };
+  expect(looksOf(modelOf({ ...app, branchLooks: [mails, { ...mails, id: 'before' }, again] })).map((l) => l.id)).toEqual([mails.id, 'older']);
 
   // The chat told him since: of a small thing that nobody asked about again the page does not say that nobody did.
   const nobody = /under 3 cents.*Nobody told you, as far as the app can see/;

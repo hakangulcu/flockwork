@@ -5,6 +5,7 @@ import { othersWords } from '../shared/others.js';
 import { cutTo } from '../shared/text.js';
 import { isDone, KIND, onceOf, POINT_KINDS, pointsLeft, untoldIn, UNPLACED } from '../shared/unheard.js';
 import { hide, ownSecrets } from './hide.js';
+import { clock } from './times.js';
 import type { Not } from './unheard.js';
 
 // One branch of the answer. moved: it stands at this commit now, which had no look of its own.
@@ -48,7 +49,7 @@ const LAST = 'Tell the user these in plain words before you ask for the merge, o
 const TEXT = 2_000; // letters of one text
 
 // all: also the quiet ones, which are only counted else. nameOf: of a chat that this one may see.
-export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, all: boolean, nameOf: (id: Id) => string): { ok: boolean; text: string } {
+export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, all: boolean, nameOf: (id: Id) => string, now = Date.now()): { ok: boolean; text: string } {
   const secrets = ownSecrets();
   const plain = (text: string): string => cutTo(othersWords(hide(text, secrets).replace(/\s+/g, ' ').trim()), TEXT);
   const quote = (text: string): string => `“${plain(text).replace(/[“”]/g, '"')}”`;
@@ -82,8 +83,8 @@ export function askedText(rows: readonly AskedBranch[], me: Id, which: Which, al
   ];
 
   const says = ({ look, says }: AskedBranch): string =>
-    says ?? (look?.state === 'asking' ? 'The look still runs. Ask again in a minute.' : look?.state === 'not' ? `The look has no answer: ${whyNot(look.change.why ?? look.reports.why ?? 'failed')}. There is no second one for a commit.` : '');
-  const head = ({ branch, commit }: AskedBranch): string => `Branch ${plain(branch)}${commit ? `, commit ${short(commit)}` : ''}`;
+    says ?? (look?.state === 'asking' ? 'The look still runs. Ask again in a minute.' : look?.state === 'not' ? `The look has no answer: ${whyNot(look.points?.why ?? look.change.why ?? look.reports.why ?? 'failed')}. There is no second one for ${look.order ? 'the same reports' : 'a commit'}.` : '');
+  const head = ({ branch, commit, look }: AskedBranch): string => look?.order ? `Work for the user's order of ${clock(Date.parse(look.order), now)}, which ended without a push` : `Branch ${plain(branch)}${commit ? `, commit ${short(commit)}` : ''}`;
   const answers = rows.filter(isAnswer);
   const intro = { named: [], last: ['These are the branches that this chat pushed for the last work that the user gave it, as far as the app knows.'], before: ["This chat pushed nothing since the user's last order. These are the branches of the work before, as far as the app knows."] }[which];
   if (!answers.length) return { ok: false, text: [...(which === 'before' ? intro : []), ...rows.map((r) => `${head(r)}: ${says(r)}`)].join('\n') };

@@ -10,6 +10,8 @@
 // - It waits until that chat had its turn to tell him what came of the work.
 // - The points with which the agents closed their reports are asked about once, as most reports are of several branches: at the first of these that
 //   has a look. A later look at the same branch asks again only about those that he was not told and does not know.
+// - Work of its agents that ended without a push has a look too, with the one question that needs no change: once for each end (unheard-orders.ts).
+//   Only a report that is new begins one. What the app asks, what he presses and a chat that asks add no report, so none of these leads to another.
 // - What others wrote is material, as in unheard.ts. No chat hears of an answer by itself. The chat that led the work can ask (`flockwork unheard`):
 //   then the look of its own branches runs at once, as ever one for each commit. Which chat asks the app finds out itself (caller.ts). Once its turn
 //   is over one small question says which of the findings that it got it told him, also once for each commit: that starts no turn either.
@@ -24,7 +26,7 @@ import type { LoneAnswer } from './adapters/types.js';
 import { isText, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { timesIn } from './trail.js';
-import { askDone, cleaned, dayOf, findingsIn, type HeardReport, marked, materialOf, MODEL_READ, moreIn, RESTS, sentWords, toldIn, TURNS, type UnheardLook, withDid } from './unheard.js';
+import { askDone, cleaned, dayOf, findingsIn, type HeardReport, marked, materialOf, MODEL_READ, moreIn, RESTS, sentWords, toldIn, type ToldWords, TURNS, type UnheardLook, withDid } from './unheard.js';
 import { type AskedBranch, askedText, heldSays, isAnswer, loudOf } from './unheard-asked.js';
 import { readChange } from './unheard-change.js';
 import { Commands } from './unheard-commands.js';
@@ -32,12 +34,14 @@ import { checkedAgain, checkText, type DoneMaterial, partsOf, quietIn, ranOf, RO
 import { type BranchWork, type Named, orderBehind, type Pusher, spokeSince, turnsForHim, type Whole, workOf } from './unheard-lead.js';
 import { baseOfHead, beforeMerge, begunAt, type Folders, foldersOf, has, type Head, type Heads, headsOf, NoAnswer, type Pushed, pushedAt } from './unheard-pushed.js';
 import { type Around, branchAt, type Cuts, mayHaveWritten, pusherOf, READ_MS } from './unheard-pusher.js';
+import { ordersOf, type OrderWork, reportedSince } from './unheard-orders.js';
 import { type Line, type PointsMaterial, pointsMaterial, pointsOf } from './unheard-points.js';
 import { DONE_SYSTEM, doneCheck, POINTS_QUESTION, QUESTIONS, SYSTEM, type Way, WAYS } from './unheard-ways.js';
 
 const SETTLE_MS = 3_000; // after a chat came to rest
 const DAY_MS = 24 * 3_600_000;
 const FIRST = 'branchesSince'; // setting: since when the app looks at branches
+const ORDERS = 'ordersSince'; // and since when at work that ended without a push
 const HEADS = 'branchHeads '; // and the id of a project: how far each branch is that needs nothing more
 const LATE_MS = 2 * 60_000; // the lines of a chat are here so long after its push, also when the app has just begun
 const TELLS_MS = 10 * 60_000; // that the chat has to tell him what came back, as for a task
@@ -131,8 +135,12 @@ const sameElsewhere = (known: Finding | UnheardFinding, f: Finding | UnheardFind
   bothOf(known).some((k) => 'seq' in k.place && 'seq' in f.place && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && ('what' in f ? 'what' in k && k.line === f.line : !('what' in k) && k.at === f.at && holdsQuote(k.text, f.text)));
 const pointsIn = (l: BranchLook): UnheardFinding[] => l.points?.list ?? [];
 const allOf = (l: BranchLook): (Finding | UnheardFinding)[] => [...l.findings, ...pointsIn(l)];
+// What stands on its page of what he was told.
+const toldLast = (told: readonly ToldWords[]): BranchLook['told'] => told.filter((w) => w.about).slice(-TOLD.words).map((w) => ({ at: w.at, text: cutTo(w.text, TOLD.letters), place: w.place }));
 // The points of reports that this look asked about.
 const askedIn = (l: BranchLook): UnheardFinding[] => [...l.findings.flatMap(bothOf).filter(isPoint), ...pointsIn(l)];
+// Of one branch, or of one order, the newest look counts.
+const workOfLook = (l: Pick<BranchLook, 'chatId' | 'order' | 'remote'>): string => (l.order ? `order ${l.chatId} ${l.order}` : l.remote);
 const isOpen = (l: BranchLook): boolean => l.findings.some((f) => f.loud && !f.did); // with a loud finding that he did nothing with
 
 export class BranchLooks {
@@ -143,6 +151,8 @@ export class BranchLooks {
   private readonly commands = new Map<Id, Commands>(); // by project, for one round
   private readonly pushers = new Map<Id, Pusher>(); // by look, since the app began
   private readonly lines = new Map<Id, readonly Line[]>(); // by look: the points of reports that a model reads now
+  // By chat, how far its lines are read for work without a push, and since when some of it waits. No entry: they were not read since the app began.
+  private readonly ends = new Map<Id, { upTo: number; waits: number | null }>();
   private readonly mergesAt = new Map<Id, string>(); // where the base stood when git said last that it has not the commit of this look
   private readonly rested = new Set<Id>(); // projects of which a chat came to rest since git was asked
   private shutFor: string | null = null; // as the log has it
@@ -169,10 +179,14 @@ export class BranchLooks {
     return this.looks;
   }
 
+  private get pushed(): BranchLook[] {
+    return this.looks.filter((l) => !l.order);
+  }
+
   // Once the projects are there. The app ended while the model read: that commit had its look.
   start(): void {
     const { store } = this.deps;
-    if (!store.setting(FIRST)) store.putSetting(FIRST, this.iso());
+    for (const key of [FIRST, ORDERS]) if (!store.setting(key)) store.putSetting(key, this.iso());
     for (const l of this.looks) if (l.asked?.check === 'runs') this.put({ ...l, asked: { ...l.asked, check: 'over' } }); // that was its question
     for (const l of this.looks) if (l.state === 'asking') this.put({ ...l, state: 'not', reports: { why: 'failed', ...l.reports }, change: { why: 'failed', ...l.change } });
     this.turn();
@@ -240,7 +254,8 @@ export class BranchLooks {
       if (this.stop.signal.aborted || this.calls.length) return; // all of it is still due
     }
     const next: Next[] = [];
-    for (const id of [...this.due]) {
+    const due = [...this.due];
+    for (const id of due) {
       this.due.delete(id);
       const project = this.project(id);
       if (project) next.push(...(await this.scan(project).catch((err: unknown) => (this.stop.signal.aborted || this.log(`looking at the pushed branches of project ${id.slice(0, 8)} failed: ${appError(err)}`), []))));
@@ -256,6 +271,12 @@ export class BranchLooks {
       // Else those of yesterday would have all looks of a day before it has a push of its own.
       if (merged(n) && dayOf(n.w.pushed!.at) !== dayOf(this.deps.now()) && today * 2 >= most) this.once(`the look at the pushed commit ${n.head.commit.slice(0, 8)} waits: it is merged, and the looks that are left today are for newer pushes`);
       else if (this.project(n.project.id) && (await this.tries(n.head, n.w, () => this.isOver(n)))) n.over();
+      if (this.stop.signal.aborted) return;
+    }
+    // Behind the branches: their looks say more.
+    for (const [i, id] of due.entries()) {
+      const project = this.project(id);
+      if (project && !(await this.ended(project))) return due.slice(i).forEach((x) => this.due.add(x));
       if (this.stop.signal.aborted) return;
     }
     await this.free();
@@ -473,7 +494,7 @@ export class BranchLooks {
     this.commands.set(project.id, commands);
     await commands.know(new Map(fresh.now.map((w) => [w.path, w.branch])));
     const named = (branch: string, commit: string): Named => {
-      const looks = this.looks.filter((l) => l.projectId === project.id && l.branch === branch);
+      const looks = this.pushed.filter((l) => l.projectId === project.id && l.branch === branch);
       const pushedAt = [...looks.map((l) => l.pushedAt), ...(pushes.get(branch) ?? []).map((p) => p.at)].sort().at(-1);
       return { branch, commit, folder: folders.get(branch) ?? null, pull: looks.find((l) => l.pull)?.pull ?? null, pushes: pushes.get(branch), ...(pushedAt ? { pushedAt } : {}) };
     };
@@ -481,7 +502,7 @@ export class BranchLooks {
     const follows = (branch: string) => ((up) => (up && !all.here.has(up) ? up : null))(heads.find((h) => h.ref === all.here.get(branch))?.branch);
     // An order names a branch also when it is merged and deleted since: those that had a look, and those that were pushed for this chat.
     const seen = new Map<string, string>();
-    for (const l of this.looks) if (l.projectId === project.id && isGone(l.branch) && !seen.has(l.branch) && seen.size < OTHERS) seen.set(l.branch, l.commit);
+    for (const l of this.pushed) if (l.projectId === project.id && isGone(l.branch) && !seen.has(l.branch) && seen.size < OTHERS) seen.set(l.branch, l.commit);
     for (const w of this.waiting.get(project.id)?.values() ?? []) if (pushes.has(w.head.branch) && isGone(w.head.branch)) seen.set(w.head.branch, w.head.commit);
     const here = fresh.now.flatMap(({ branch: b, head: tip }) => (!b || b === project.baseBranch || !isGone(b) ? [] : [{ ...named(b, tip), here: true, follows: follows(b), seen: seen.has(b) }]));
     const gone = [...seen].filter(([b]) => !here.some((n) => n.branch === b)).map(([b, commit]) => ({ ...named(b, commit), seen: true }));
@@ -532,7 +553,7 @@ export class BranchLooks {
   // Only where he may still see a finding that he did nothing with.
   private mayMerge(project: Project): BranchLook[] {
     const from = new Date(this.deps.now() - MERGE_MS).toISOString();
-    return this.looks.filter((l) => l.projectId === project.id && !l.merged && l.at >= from && isOpen(l));
+    return this.pushed.filter((l) => l.projectId === project.id && !l.merged && l.at >= from && isOpen(l));
   }
 
   // Git is asked again only when the base moved.
@@ -588,7 +609,7 @@ export class BranchLooks {
       return this.no(head, SAME);
     }
     const one = compared.reports.length ? materialOf({ title: compared.title, reports: compared.reports, told: compared.told, pull: null }) : null;
-    const { was, others } = this.pointsBefore(project.id, lead.chat.id, head.ref.slice('refs/remotes/'.length));
+    const { was, others } = this.pointsBefore(project.id, { chatId: lead.chat.id, remote: head.ref.slice('refs/remotes/'.length) });
     const three = pointsMaterial({ title: compared.title, reports: compared.reports, told: compared.told }, was, others);
     let two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null = null;
     if (change) {
@@ -608,31 +629,113 @@ export class BranchLooks {
       by: { chatId: by.chat.id, agent: by.agent },
       ...(asks ? { asked: { at: asks } } : {}),
       ...{ at, state: asksAny ? 'asking' : 'not', model: way.name, began: work.began, findings: [] },
-      told: compared.told.filter((w) => w.about).slice(-TOLD.words).map((w) => ({ at: w.at, text: cutTo(w.text, TOLD.letters), place: w.place })),
+      told: toldLast(compared.told),
       reports: { read: one?.reports.length ?? 0, leftOut: reports.length - (one?.reports.length ?? 0), ...(one ? {} : { why: reports.length ? 'big' : 'none' }) },
       change: { letters: { read: change?.read ?? 0, of: change?.of ?? 0 }, commands: { read: two?.material.ran.read ?? 0, of: commands.length }, ...(two ? {} : { why: change === null ? 'big' : 'failed' }) },
     };
-    store.atomic(() => {
-      store.putBranchTried(head.commit, sum, at);
-      this.put(start);
-      if (asksAny) shared.spend();
-      store.keep(); // on the disk before it costs anything, also when the power goes
-    });
+    this.begin(start, [head.commit, sum], three, asksAny);
     this.pushers.set(start.id, by);
-    shared.tell();
-    this.tidy();
-    if (three?.text) this.lines.set(start.id, three.asked.map(({ report: r, text }) => ({ at: r.at, place: r.place, text })));
     if (asksAny) this.reads(this.ask(start, lead, way, one, two, three).finally(() => this.lines.delete(start.id)));
     return true;
   }
 
-  // The points of reports that looks before have: those of this branch, and those of others of the same chat, which are not asked about again. Of each
-  // branch the newest look counts, as in the window, and one that a model reads now.
-  private pointsBefore(projectId: Id, chatId: Id, remote: string): { was: UnheardFinding[]; others: Line[] } {
+  // The points of reports that looks before have: those of this work, and those of other work of the same chat, which are not asked about again. Of
+  // each branch or order the newest look counts, as in the window, and one that a model reads now.
+  private pointsBefore(projectId: Id, work: Pick<BranchLook, 'chatId' | 'order' | 'remote'>): { was: UnheardFinding[]; others: Line[] } {
     const seen = new Set<string>();
-    const mine = this.looks.filter((l) => l.projectId === projectId && l.chatId === chatId && l.state === 'looked' && !seen.has(l.remote) && !!seen.add(l.remote));
-    const reads = this.looks.filter((l) => l.chatId === chatId && l.remote !== remote).flatMap((l) => this.lines.get(l.id) ?? []);
-    return { was: mine.filter((l) => l.remote === remote).flatMap(askedIn), others: [...mine.filter((l) => l.remote !== remote).flatMap(askedIn), ...reads] };
+    const mine = this.looks.filter((l) => l.projectId === projectId && l.chatId === work.chatId && l.state === 'looked' && !seen.has(workOfLook(l)) && !!seen.add(workOfLook(l)));
+    const isIt = (l: BranchLook) => workOfLook(l) === workOfLook(work);
+    const reads = this.looks.filter((l) => l.chatId === work.chatId && !isIt(l)).flatMap((l) => this.lines.get(l.id) ?? []);
+    return { was: mine.filter(isIt).flatMap(askedIn), others: [...mine.filter((l) => !isIt(l)).flatMap(askedIn), ...reads] };
+  }
+
+  /* ---------- work that ended without a push ---------- */
+
+  // What the agents of the chats of a project reported for an order for which nothing was pushed. False: a chat asks, and that comes first.
+  private async ended(project: Project): Promise<boolean> {
+    const { deps } = this;
+    if (this.shared.shut()) return true;
+    for (const c of [...deps.chats()].filter((x) => x.projectId === project.id && deps.now() - (Date.parse(x.lastTurnAt ?? '') || 0) < WAITS_MS)) {
+      if (TURNS.includes(c.state) || c.taskId) continue;
+      const lead = this.leadOf(c);
+      if (lead?.chat.id !== c.id || !lead.accountId || deps.account(lead.accountId)?.provider !== 'claude' || this.held(lead)) continue;
+      const upTo = deps.store.lastSeq(c.id);
+      const had = this.ends.get(c.id);
+      // Its lines of two weeks are not read again each moment while an agent works: only after its next turn, or after some time.
+      const often = c.agents?.some((a) => a.state === 'working') ? TELLS_MS : AGAIN_MS;
+      if (had && (had.waits === null ? had.upTo === upTo : deps.now() - had.waits < often && !(Date.parse(c.lastTurnAt!) > had.waits))) continue;
+      const from = new Date(Math.max(Date.parse(deps.store.setting(ORDERS) ?? this.iso()), deps.now() - WAITS_MS)).toISOString();
+      try {
+        if (had?.waits == null && !(await reportedSince(deps.store, c.id, had?.upTo ?? 0, from))) this.ends.set(c.id, { upTo, waits: null });
+        else {
+          let waits = false;
+          for (const work of await ordersOf(deps.store, c, deps.whole, new Date(deps.now() - KEPT.ms).toISOString())) {
+            if (!(await this.free())) return false;
+            if (!(await this.endOf(project, lead, work, from))) waits = true;
+            if (this.stop.signal.aborted) return true;
+          }
+          this.ends.set(c.id, { upTo, waits: waits ? deps.now() : null });
+        }
+      } catch (err: unknown) {
+        if (this.stop.signal.aborted) return true;
+        this.ends.set(c.id, { upTo, waits: null }); // its next line leads to another try
+        this.log(`looking at the work of chat ${c.id.slice(0, 8)} without a push failed: ${appError(err)}`);
+      }
+    }
+    return true;
+  }
+  // True: this end needs nothing more.
+  private async endOf(project: Project, lead: Lead, work: OrderWork, from: IsoTime): Promise<boolean> {
+    const { deps, shared } = this;
+    const { store } = deps;
+    const { chat } = lead;
+    const last = work.reports.at(-1)!;
+    // By the line, and by the time when the chat was read anew.
+    const [key, sum] = [`order ${chat.id} ${last.place.seq}`, `order ${chat.id} ${last.at}`];
+    if (last.at < from || work.pushed || store.branchTried(key, sum)) return true;
+    // A chat that it leads can have pushed for it.
+    const waits = [...(this.waiting.get(project.id)?.values() ?? [])].flatMap((w) => (w.by && this.leadOf(w.by.chat)?.chat.id === chat.id ? [w.by.at] : []));
+    if ([...waits, ...this.pushed.filter((l) => l.chatId === chat.id).map((l) => l.pushedAt)].some((at) => at >= work.at)) return true;
+    if (timesIn(chat, deps.task).some((t) => t.from <= last.at && (!t.to || t.to >= last.at))) return true;
+    const may = () => !this.held(lead) && this.tellsUntil(chat, { chat, agent: last.agent!, at: last.at }, Date.parse(last.at), work.agents) <= deps.now() && !TURNS.includes(chat.state);
+    // The look at a branch of before can take these reports too: then nothing is left to ask here.
+    if (waits.length || !may()) return false;
+
+    const { compared } = await cleaned(store, { title: work.text, pull: null, reports: work.reports, words: work.told, told: work.told, asked: [], orders: [], whose: [] }, async () => undefined);
+    const { was, others } = this.pointsBefore(project.id, { chatId: chat.id, order: work.at, remote: '' });
+    const points = pointsMaterial(compared, was, others);
+    // Reading took a moment: once more, right before it costs something.
+    if (this.stop.signal.aborted || !this.project(project.id) || !may()) return false;
+    const [at, way] = [this.iso(), WAYS.claude!];
+    if (!points?.text) {
+      if (points?.big) this.log(`the look at work of chat ${chat.id.slice(0, 8)} without a push did not take place: what it told is too long`);
+      store.putBranchTried(key, sum, at);
+      return true;
+    }
+    const start: BranchLook = {
+      ...{ id: randomUUID(), chatId: chat.id, chatName: chat.name, projectId: project.id, order: work.at, remote: '', branch: '', commit: '', pushedAt: last.at, pull: null },
+      ...{ by: { chatId: chat.id, agent: null }, at, state: 'asking', model: way.name, began: work.began, findings: [] },
+      told: toldLast(compared.told),
+      reports: { read: points.reports.length, leftOut: work.reports.length - points.reports.length },
+      change: { letters: { read: 0, of: 0 }, commands: { read: 0, of: 0 } },
+    };
+    this.begin(start, [key, sum], points, true);
+    this.reads(this.ask(start, lead, way, null, null, points).finally(() => this.lines.delete(start.id)));
+    return true;
+  }
+
+  // It is written down before it costs anything: whatever comes of it, there is no second one.
+  private begin(start: BranchLook, [key, sum]: readonly [string, string], points: PointsMaterial | null, asks: boolean): void {
+    const { store } = this.deps;
+    store.atomic(() => {
+      store.putBranchTried(key, sum, start.at);
+      this.put(start);
+      if (asks) this.shared.spend();
+      store.keep(); // on the disk, also when the power goes
+    });
+    this.shared.tell();
+    this.tidy();
+    if (points?.text) this.lines.set(start.id, points.asked.map(({ report: r, text }) => ({ at: r.at, place: r.place, text })));
   }
 
   private async ask(start: BranchLook, lead: Lead, way: Way, one: ReturnType<typeof materialOf>, two: { material: DoneMaterial; parts: ReturnType<typeof partsOf> } | null, three: PointsMaterial | null): Promise<void> {
@@ -667,7 +770,7 @@ export class BranchLooks {
     if (closing()) return; // the next start says that it failed
     const more = found ? moreIn((warned as Extract<LoneAnswer, { text: string }>).text) : 0;
     // What he knew of an earlier commit of the branch he knows here, and what he knew of a report or a command also when that stood at another branch.
-    const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => allOf(l).filter((f) => f.did));
+    const knew = this.looks.filter((l) => l.projectId === start.projectId && (start.order ? workOfLook(l) === workOfLook(start) : !l.order && l.branch === start.branch)).flatMap((l) => allOf(l).filter((f) => f.did));
     const knewOf = this.looks.filter((l) => l.chatId === start.chatId).flatMap((l) => allOf(l).filter((f) => f.did));
     // A point can be a few words, which another text holds by chance.
     const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && holdsQuote(a.text, b.text) && (!isPoint(b) || holdsQuote(b.text, a.text)));
@@ -718,14 +821,14 @@ export class BranchLooks {
     // Looked at meanwhile, and what the account may see can have changed.
     const who = this.asker(chatId);
     if (typeof who === 'string') return nothing(who);
-    const now = rows().map((r) => (r.look && !this.maySee(who.lead.accountId, r.look) ? { branch: r.branch, says: NOTHING } : r));
+    const now = rows().flatMap((r): AskedBranch[] => (!r.look || this.maySee(who.lead.accountId, r.look) ? [r] : r.look.order ? [] : [{ branch: r.branch, says: NOTHING }]));
     if (!now.length) return nothing(call.open ? 'Flockwork does not know yet what this chat pushed. Ask again in a minute.' : 'Flockwork knows of no branch that this chat pushed for its last work. Push it first, or name an older one with --branch.');
     return {
-      ...askedText(now, chatId, names.length ? 'named' : call.before ? 'before' : 'last', all, (id) => this.deps.chat(id)?.name ?? 'a chat'),
+      ...askedText(now, chatId, names.length ? 'named' : call.before ? 'before' : 'last', all, (id) => this.deps.chat(id)?.name ?? 'a chat', this.deps.now()),
       got: () => {
         for (const { look } of now.filter(isAnswer)) {
           const l = this.looks.find((x) => x.id === look!.id);
-          if (l && !l.asked?.got && loudOf(l).length) this.put({ ...l, asked: { at: call.at, ...l.asked, got: this.iso() } });
+          if (l && !l.order && !l.asked?.got && loudOf(l).length) this.put({ ...l, asked: { at: call.at, ...l.asked, got: this.iso() } });
         }
       },
     };
@@ -780,7 +883,7 @@ export class BranchLooks {
     const next = await this.scan(project, true).catch(() => null);
     const heads = next && (await headsOf(project))?.heads;
     if (!heads) return void (call.open = true);
-    const mine = this.looks.filter((l) => l.projectId === project.id && l.chatId === lead.chat.id && this.maySee(lead.accountId, l));
+    const mine = this.pushed.filter((l) => l.projectId === project.id && l.chatId === lead.chat.id && this.maySee(lead.accountId, l));
     const remoteOf = (h: Head) => h.ref.slice('refs/remotes/'.length);
     const named = (...is: string[]) => !call.names.length || is.some((n) => call.names.includes(n));
     let found: { remote: string; branch: string; commit: string; at: IsoTime; look?: BranchLook; moved?: string; n?: Next; by?: Pusher }[] = [];
@@ -805,16 +908,23 @@ export class BranchLooks {
     // Gone there and here since.
     for (const l of call.names.length ? mine : []) if (named(l.branch, l.remote) && !heads.some((h) => remoteOf(h) === l.remote) && !found.some((f) => f.remote === l.remote)) found.push({ remote: l.remote, branch: l.branch, commit: l.commit, at: l.pushedAt, look: l });
     found.sort((a, b) => b.at.localeCompare(a.at));
+    const beganOf = async (f: (typeof found)[number]) => f.look?.began ?? (await orderBehind(deps.store, lead.chat, f.by!, new Date(Date.parse(f.at) - KEPT.ms).toISOString()));
     const [last] = found;
     if (last && !call.names.length) {
       const since = new Date(Date.parse(last.at) - KEPT.ms).toISOString();
-      const began = last.look?.began ?? (await orderBehind(deps.store, lead.chat, last.by!, since));
+      const began = await beganOf(last);
       call.before = (await orderBehind(deps.store, lead.chat, { chat: lead.chat, agent: null, at: call.at }, since)) > last.at;
       found = found.filter((f) => f.at >= began);
     }
+    // Work without a push of the same time: a point of a report stands in one look only, and that can be this one. Nothing begins here.
+    const seen = new Set<string>();
+    const ends = this.looks.filter((l) => l.order && l.projectId === project.id && l.chatId === lead.chat.id && this.maySee(lead.accountId, l) && !seen.has(workOfLook(l)) && !!seen.add(workOfLook(l)));
+    const from = ends.length && found.length ? await beganOf(found.at(-1)!) : '';
+    const beside = found.length ? ends.filter((l) => l.order! >= from) : call.names.length ? [] : ends.slice(0, 1);
     const none = call.names.filter((n) => !found.some((f) => f.branch === n || f.remote === n));
     call.rows = [
       ...found.map((f) => ({ branch: f.branch, commit: f.commit, ...(f.moved ? { moved: f.moved } : {}), ...(f.look ? { look: f.look, lookId: f.look.id } : { says: 'There is no look yet. Ask again in a minute.' }) })),
+      ...beside.map((l) => ({ branch: '', look: l, lookId: l.id })),
       ...none.map((branch) => ({ branch, says: this.nothingOn(branch, project, lead.accountId, heads.some((h) => h.branch === branch || remoteOf(h) === branch)) })),
     ];
     for (const { look } of found) if (look && !look.asked && (look.state === 'asking' || loudOf(look).length)) this.put({ ...this.looks.find((l) => l.id === look.id)!, asked: { at: call.at } });
@@ -975,8 +1085,9 @@ export class BranchLooks {
     const stay = this.looks.filter((l) => {
       if (l.at < old) return false;
       if (isOpen(l)) return true; // he may not have seen it yet
-      const n = (counts.get(l.chatId) ?? 0) + 1;
-      counts.set(l.chatId, n);
+      const of = `${l.chatId}${l.order ? ' order' : ''}`;
+      const n = (counts.get(of) ?? 0) + 1;
+      counts.set(of, n);
       return n <= KEPT.looks;
     });
     if (stay.length === this.looks.length) return;

@@ -219,7 +219,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     return { ...demo, ready: ['t-start', 't-limits'], ...(day === 'comes' ? { tick } : {}) };
   }
 
-  // Three chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. One chat of the app waits for his Allow.
+  // Three chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. A fourth ended without a push. One chat of the app waits for his Allow.
   if (day === 'told') {
     const his = 'Put the autumn prices into the shop, and compare every price with the new list.';
     const wrote = '**Your call:** three articles are not in the new list. I kept their old price. A price under 3 cents still becomes 0, as before.';
@@ -240,6 +240,13 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
       [206, { type: 'subagent', callId: 'a-hand', status: 'done', description: 'Implementer', text: alone }],
       says(203, 'A person takes over now when nobody answers. The tests pass.'),
       end(203),
+    ]);
+    const read = 'I read 40 of the 310 old mails.\n\nLeft out: mails with an attachment were not opened.\nGuessed values: a mail without an answer counts as open.\nDecided alone: mails from before 2020 count as old.';
+    chat('o-mails', 'Which old mails can go', { found: 'claude_app', closedAt: null, lookedAt: ago(35), agents: [agent('a-mails', 'Mail reader', { kind: 'explore', ...done(43, read) })] }, [
+      you(75, 'Which of the old mails of the shop can go?'),
+      [43, { type: 'subagent', callId: 'a-mails', status: 'done', description: 'Mail reader', text: read }],
+      says(41, 'About 280 of the 310 mails can go. Shall I write the script?'),
+      end(41),
     ]);
     chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The implementer writes the page, then I read it.')]);
     chat('h-pdf-code', 'Invoice implementer', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium' } }]]);
@@ -288,6 +295,16 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
             id: 'p-wait', kind: 'invented', what: 'Nobody said how long the bot waits for an answer, so the agent made up 90 seconds.', line: 'const WAIT_SECONDS = 90;', place: { file: 'src/hand-over.ts', line: 12, gone: false }, at: ago(206), loud: true,
             warned: { id: 'p-alone', kind: 'decision', by: { chatId: 'o-person', agent: 'Implementer' }, at: ago(206), text: alone, place: { chatId: 'o-person', seq: 2 }, told: null },
           }],
+        }),
+        look('l-mails', 'o-mails', 'Which old mails can go', 'p-shop', '', 40, {
+          ...{ order: ago(75), remote: '', commit: '', pushedAt: ago(43), reports: { read: 1, leftOut: 0 } },
+          told: [{ at: ago(41), text: 'About 280 of the 310 mails can go. Shall I write the script?', place: { chatId: 'o-mails', seq: 3 } }],
+          findings: [{ id: 'm-read', kind: 'elsewhere', by: { chatId: 'o-mails', agent: 'Mail reader' }, at: ago(43), text: 'I read 40 of the 310 old mails.', place: { chatId: 'o-mails', seq: 2 }, told: null, whose: 'his', why: '', stop: true, loud: true }],
+          points: pointsOf(ago(43), { chatId: 'o-mails', seq: 2 }, 0, [
+            ['left out', 'mails with an attachment were not opened.', 'Mail reader'],
+            ['guessed', 'a mail without an answer counts as open.', 'Mail reader'],
+            ['decided alone', 'mails from before 2020 count as old.', 'Mail reader'],
+          ]),
         }),
       ],
     });
