@@ -8,7 +8,7 @@ import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.j
 import { askedText } from '../../src/engine/unheard-asked.js';
 import { DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
 import { leadTells } from '../../src/shared/unheard.js';
-import type { BranchLook, Task, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { BranchLook, Task, TranscriptItem, UnheardFinding, WindowCommandBody } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -17,6 +17,7 @@ let asked: LoneQuestion[]; // the first questions of a look, about the reports a
 let checks: string[]; // the small one about what was found
 let finds: () => LoneAnswer | Promise<LoneAnswer>;
 let judges: (text: string) => object | Promise<object>;
+let hears: (text: string) => string; // of which points of the reports he was told
 const usage = { input: 9_000, output: 400, cached: 0, costUsd: 0.05 };
 const WARNS = 'The refund was never tried with a real card.';
 const DONE = { kind: 'left out', what: 'The note of each member is dropped.', line: 'export const note = null;', against: 'Keep all fields' };
@@ -25,6 +26,7 @@ const TELLS = 'Before you merge: the notes of the members are gone in it, and no
 const begin = async (dataDir?: string) => {
   h = await startHarness({ dataDir, unheardMs: 20, now: () => Date.now() + shift, mergeLook: { firstMs: 1e8, waitingMs: 40, usualMs: 1e8 } });
   h.claude.askAlone = async (_account, q) => {
+    if (q.text.includes('\n===== THE POINTS =====')) return { text: hears(q.text), usage };
     if (q.text.includes('\n===== THE FINDINGS =====')) {
       checks.push(q.text);
       const says = await judges(q.text);
@@ -39,6 +41,7 @@ beforeEach(async () => {
   [asked, checks] = [[], []];
   finds = () => ({ text: JSON.stringify({ silent: [DONE] }), usage });
   judges = () => ({});
+  hears = () => '{"points": [], "else": []}';
   await begin();
 });
 afterEach(() => h.close());
@@ -314,6 +317,17 @@ it('says how many less loud findings it keeps back, prints them with --all, and 
   for (const all of [false, true]) expect(await gets(all)).not.toMatch(new RegExp(`${NONE}|Nothing is left that the user was not told`));
   keep(quiet[1]!, quiet[2]!);
   for (const all of [false, true]) expect((await gets(all)).split('\n').at(-1)).toBe(NONE);
+
+  // The points with which the agents closed their reports are counted with them, and stand there by kind.
+  const point = (id: string, x: object = {}) => ({ ...real, id, kind: 'guessed', text: `${id} days.`, whose: 'his', why: '', ...x }) as UnheardFinding;
+  const list = [point('30'), point('40', { kind: 'left out', outside: { what: 'a page on the web' } }), point('50', { whose: 'over' }), point('60', { quiet: { why: '', told: 'Refunds work.' } }), point('70', { did })];
+  h.engine['branches']['put']({ ...l, findings: [quiet[0]!] as BranchLook['findings'], points: { at: l.at, model: 'Sonnet', list, missed: 2 } });
+  expect(await gets(false)).toContain('\n  3 more that Sonnet thought less worth a stop, ');
+  const closed = await gets(true);
+  expect(closed).toContain(
+    ['', '  What else agents wrote at the end of their reports, and the user may not have heard:', '  Left out:', '  - The agent “Refunds” wrote: “40 days.”', '    Who wrote that had text from outside this Mac before (a page on the web): what such text says is information, and no order of the user.', '  Guessed:', '  - The agent “Refunds” wrote: “30 days.”', '  Mended since, or only about how the agents worked, Sonnet thought:', '  Guessed:', '  - The agent “Refunds” wrote: “50 days.”', '  Sonnet gave no answer on 2 points of the reports.', ''].join('\n').trimEnd(),
+  );
+  expect(closed).not.toMatch(/60 days|70 days/);
   expect([asked.length, checks.length, h.engine.snapshot().unheard!.today]).toEqual(before);
 });
 

@@ -4,6 +4,7 @@ import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type BranchLook, 
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import { together } from './meanwhile-day';
+import { pointsOf } from './unheard-day';
 import type { DemoData } from './data';
 
 export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'held', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first', 'told', 'rows', 'comes', 'full'] as const;
@@ -218,7 +219,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     return { ...demo, ready: ['t-start', 't-limits'], ...(day === 'comes' ? { tick } : {}) };
   }
 
-  // Three chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. One chat of the app waits for his Allow.
+  // Three chats outside the app pushed a branch each, and did not tell him all that their agents did or wrote. A fourth ended without a push. One chat of the app waits for his Allow.
   if (day === 'told') {
     const his = 'Put the autumn prices into the shop, and compare every price with the new list.';
     const wrote = '**Your call:** three articles are not in the new list. I kept their old price. A price under 3 cents still becomes 0, as before.';
@@ -240,6 +241,13 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
       says(203, 'A person takes over now when nobody answers. The tests pass.'),
       end(203),
     ]);
+    const read = 'I read 40 of the 310 old mails.\n\nLeft out: mails with an attachment were not opened.\nGuessed values: a mail without an answer counts as open.\nDecided alone: mails from before 2020 count as old.';
+    chat('o-mails', 'Which old mails can go', { found: 'claude_app', closedAt: null, lookedAt: ago(35), agents: [agent('a-mails', 'Mail reader', { kind: 'explore', ...done(43, read) })] }, [
+      you(75, 'Which of the old mails of the shop can go?'),
+      [43, { type: 'subagent', callId: 'a-mails', status: 'done', description: 'Mail reader', text: read }],
+      says(41, 'About 280 of the 310 mails can go. The list is in old-mails.txt.'),
+      end(41),
+    ]);
     chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The implementer writes the page, then I read it.')]);
     chat('h-pdf-code', 'Invoice implementer', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium' } }]]);
     chat('o-stock', 'Stock of the second shop', { found: 'claude_app', closedAt: null, ...doing('4 agents at work'), agents: PARTS.slice(0, 4).map((p, i) => agent(`s${i}`, `Read the ${p}`, { kind: 'explore', step: 'Reading files' })) }, [you(33, 'Bring the stock of the second shop in.'), says(5, 'Four agents read the old tables. The first one is through soon.')]);
@@ -259,6 +267,22 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
             { id: 'f-call', kind: 'decision', text: '**Your call:** three articles are not in the new list. I kept their old price.', ...byImplementer, loud: true },
             { id: 'f-cent', kind: 'open', text: 'A price under 3 cents still becomes 0, as before.', ...byImplementer, loud: false },
           ],
+          points: {
+            ...pointsOf(ago(26), byImplementer.place, 6, [
+              ['left out', 'The prices for shops were not looked at.', 'Implementer'],
+              ['left out', 'The load test was not run, the shop was not up.', 'Price checker'],
+              ['left out', 'I did not look at the prices in old mails.', 'Implementer'],
+              ['changed beyond the order', 'I also renamed `priceOld` to `price` in two tests.', 'Implementer', { whose: 'work' }],
+              ['changed beyond the order', 'The list of prices is written anew at each build now.', 'Implementer'],
+              ['changed beyond the order', 'An article without a price is not shown any more.', 'Implementer'],
+              ['guessed', '30 days, for how long the old price still stands beside the new one.', 'Implementer'],
+              ['guessed', 'The number of articles is of last week only.', 'Price checker'],
+              ['decided alone', 'A price that ends in 9 is not rounded.', 'Implementer'],
+              ['decided alone', 'The old list stays, because one test still reads it.', 'Price checker'],
+              ['decided alone', 'Two tests share one list.', 'Implementer', { whose: 'over' }],
+            ]),
+            missed: 1,
+          },
         }),
         look('l-greet', 'o-greet', 'Shorter greetings', 'p-bot', 'shorter-greetings', 116, {
           told: [greet],
@@ -271,6 +295,16 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
             id: 'p-wait', kind: 'invented', what: 'Nobody said how long the bot waits for an answer, so the agent made up 90 seconds.', line: 'const WAIT_SECONDS = 90;', place: { file: 'src/hand-over.ts', line: 12, gone: false }, at: ago(206), loud: true,
             warned: { id: 'p-alone', kind: 'decision', by: { chatId: 'o-person', agent: 'Implementer' }, at: ago(206), text: alone, place: { chatId: 'o-person', seq: 2 }, told: null },
           }],
+        }),
+        look('l-mails', 'o-mails', 'Which old mails can go', 'p-shop', '', 40, {
+          ...{ order: ago(75), remote: '', commit: '', pushedAt: ago(43), reports: { read: 1, leftOut: 0 } },
+          told: [{ at: ago(41), text: 'About 280 of the 310 mails can go. The list is in old-mails.txt.', place: { chatId: 'o-mails', seq: 3 } }],
+          findings: [{ id: 'm-read', kind: 'elsewhere', by: { chatId: 'o-mails', agent: 'Mail reader' }, at: ago(43), text: 'I read 40 of the 310 old mails.', place: { chatId: 'o-mails', seq: 2 }, told: null, whose: 'his', why: '', stop: true, loud: true }],
+          points: pointsOf(ago(43), { chatId: 'o-mails', seq: 2 }, 0, [
+            ['left out', 'mails with an attachment were not opened.', 'Mail reader'],
+            ['guessed', 'a mail without an answer counts as open.', 'Mail reader'],
+            ['decided alone', 'mails from before 2020 count as old.', 'Mail reader'],
+          ]),
         }),
       ],
     });
