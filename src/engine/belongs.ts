@@ -27,9 +27,12 @@ type Seen = Pick<BelongsDeps, 'chat' | 'chats' | 'tasks'>;
 // its task goes.
 export function keyOf(seen: Seen, chat: Chat): string | null {
   const task = openTask(seen, chat);
-  if (!task) return CHAT + chat.id;
-  for (const c of seen.chats()) if (c.taskId === task.id && (!c.parentId || seen.chat(c.parentId)?.taskId !== task.id)) return c.id === chat.id ? task.id : null;
-  return null;
+  return !task ? CHAT + chat.id : leadIn(seen, task.id)?.id === chat.id ? task.id : null;
+}
+// The chat of a task for which the task stands on the map.
+export function leadIn(seen: Pick<Seen, 'chat' | 'chats'>, taskId: Id): Chat | undefined {
+  for (const c of seen.chats()) if (c.taskId === taskId && (!c.parentId || seen.chat(c.parentId)?.taskId !== taskId)) return c;
+  return undefined;
 }
 export function groupOf(seen: Seen, project: Project, chat: Chat): Id | null {
   const task = openTask(seen, chat);
@@ -46,10 +49,19 @@ const pullKey = (p: { repo: string; number: number }): string => `${p.repo.toLow
 export class Belongs {
   constructor(private readonly deps: BelongsDeps) {}
 
+  private readonly looking = new Set<Set<string>>(); // for each look that runs: the keys that the user moved since it began
+
+  // The user moved these himself.
+  byHand(keys: Iterable<string>): void {
+    for (const moved of this.looking.size ? this.looking : []) for (const key of keys) moved.add(key);
+  }
+
   // Called once in the life of a chat.
   async came({ id, projectId }: Chat): Promise<void> {
     const { deps } = this;
     if (!deps.project(projectId)?.groups?.length) return;
+    const moved = new Set<string>();
+    this.looking.add(moved);
     try {
       await new Promise(setImmediate); // what the app read of it is there then
       if (deps.chat(id)?.found === 'claude_app') await deps.starters();
@@ -58,9 +70,11 @@ export class Belongs {
       const group = await this.find(project, chat);
       // The user may have put it somewhere meanwhile, or taken the group away.
       const key = deps.chat(id) === chat && deps.project(projectId) === project && this.freeKey(project, chat);
-      if (key && project.groups?.some((g) => g.id === group)) deps.put(project, key, group!);
+      if (key && !moved.has(key) && project.groups?.some((g) => g.id === group)) deps.put(project, key, group!);
     } catch (err) {
       deps.log(`looking to which group a new chat belongs failed: ${err instanceof Error ? err.name : 'error'}`);
+    } finally {
+      this.looking.delete(moved);
     }
   }
 

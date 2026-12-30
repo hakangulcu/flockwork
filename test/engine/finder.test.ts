@@ -2676,6 +2676,18 @@ it('puts a new chat into the group of the one that started it, of its worktree o
   await looks();
   expect(groups()).toEqual(stands);
 
+  // While the app looks who started it he puts one somewhere himself, in no group.
+  const { links } = h.engine as unknown as { links: { looked(): Promise<void> } };
+  let go = () => {};
+  vi.spyOn(links, 'looked').mockReturnValue(new Promise((r) => (go = r)));
+  await begin('s-moved', side, 'Moved by him', [], app);
+  await h.waitFor(() => h.chat('Moved by him') && vi.mocked(links.looked).mock.calls.length, 'the look');
+  await map({ free: { cards: { [key('Moved by him')]: { x: 3, y: 3, of: 'other' } } } });
+  go();
+  await looks();
+  Object.assign(stands, { 'Moved by him': null });
+  expect(groups()).toEqual(stands);
+
   // He takes one out. Closed for long both leave the map, and he goes on arranging: they come back as they were.
   await map({ tasks: { [key('Same worktree')]: null } });
   same.close();

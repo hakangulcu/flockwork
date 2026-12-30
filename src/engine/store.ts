@@ -528,7 +528,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, `watched:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`opened-by:${id}`, `follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, `watched:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
@@ -605,6 +605,11 @@ export class Store {
   firstWork(from: Id, to: Id): IsoTime | null {
     const r = this.every("SELECT MIN(json_extract(data, '$.at')) AS at FROM messages WHERE to_id = ? AND status IN ('delivered', 'answered') AND json_extract(data, '$.from') = ? AND json_extract(data, '$.kind') IN ('ask', 'tell')").get(to, from) as Row;
     return r.at === null ? null : String(r.at);
+  }
+
+  // Who had written to this chat by then.
+  sendersUpTo(to: Id, at: IsoTime): Id[] {
+    return (this.every(`SELECT DISTINCT ${FROM} AS sender FROM messages WHERE to_id = ? AND json_extract(data, '$.at') <= ?`).all(to, at) as Row[]).map((r) => String(r.sender));
   }
 
   // The newest `limit` messages before `beforeId` (or the newest overall), oldest first. Not a shell command's output: the
@@ -961,13 +966,13 @@ export class Store {
 
   // The first thing the user or another chat wrote to it.
   firstOrder(chatId: Id): string | null {
-    return this.firstWritten(chatId)?.text ?? null;
+    return this.firstWritten(chatId)?.item.text ?? null;
   }
-  firstWritten(chatId: Id): Extract<TranscriptItem, { type: 'user_text' }> | null {
+  firstWritten(chatId: Id): { at: IsoTime; item: Extract<TranscriptItem, { type: 'user_text' }> } | null {
     const row = this.db
-      .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
+      .prepare("SELECT at, item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
       .get(chatId) as Row | undefined;
-    return row ? (unpacked(String(row.item)) as Extract<TranscriptItem, { type: 'user_text' }>) : null;
+    return row ? { at: String(row.at), item: unpacked(String(row.item)) as Extract<TranscriptItem, { type: 'user_text' }> } : null;
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

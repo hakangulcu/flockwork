@@ -322,7 +322,8 @@ export type Sorting = { leftOut: SortLeftOut[]; more: number } & ( // more: so m
   | { can: true; accountId: Id; model: string; chats: number; asking?: true } // asking: it reads now, and a press gets the same answer
   | { can: false; says: string; few?: true } // says: why, in one sentence. few: only because there are not two chats to sort
 );
-// Chats of this account that the model does not get: it is kept separate, or a rule of the user or the company stands between the accounts.
+// Chats of this account that the model does not get. separate: the account is kept separate. Else a wall or a rule keeps the chat from the
+// account that is asked, or the one that opened the chat, whose words its name and first order can be.
 export interface SortLeftOut {
   accountId: Id | null; // null: nobody knows on which account they run
   chats: number;

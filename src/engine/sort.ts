@@ -3,7 +3,8 @@
 // runs is not asked a second time. The answer is a proposal and moves nothing: what he takes of it the window sends as an act of his own.
 // - The model gets the names and the first orders of these chats, without secrets, and the names of the groups that are there. It has no tools.
 // - Of its answer only names, and chats that it was sent, are taken. Who is in a group, or was put into none by the user, is not sent.
-// - Chats of an account that is kept separate are not sent, and such an account is not asked. They are counted, so that the window can say so.
+// - Chats of an account that is kept separate are not sent, and such an account is not asked. Nor is a chat that a wall or a rule keeps from
+//   the account, or whose name can come from such a one (may-read.ts). They are counted, so that the window can say so.
 import { chatsWords, othersName } from '../shared/others.js';
 import type { Account, Chat, Id, IsoTime, OutsideText, Project, Provider, SortLeftOut, SortProposal, Sorting, Task } from '../shared/protocol.js';
 import { usedAccount } from '../shared/protocol.js';
@@ -12,6 +13,7 @@ import type { LoneAnswer, LoneQuestion, LoneUsage } from './adapters/types.js';
 import { groupOf, keyOf } from './belongs.js';
 import { hide, ownSecrets } from './hide.js';
 import { nameKey, plainName } from './letters.js';
+import type { MayRead, Reader } from './may-read.js';
 import { isMap, isText } from './saved.js';
 
 const WAYS: Partial<Record<Provider, { model: string; name: string; effort: LoneQuestion['effort'] }>> = { claude: { model: 'haiku', name: 'Haiku', effort: 'low' } };
@@ -44,10 +46,10 @@ export interface SortDeps {
   chat(id: Id | null | undefined): Chat | undefined; // on the map
   chats(): Iterable<Chat>; // on the map
   tasks(): Iterable<Task>;
-  first(chatId: Id, accountId: Id): { text: string; outside: OutsideText | null } | null; // the first thing that was written to it, if this account may read it
+  first(chatId: Id, by: Reader): { text: string; outside: OutsideText | null } | null; // the first thing that was written to it, if this one may read it
   accounts(): Iterable<Account>;
   separate(accountId: Id): boolean;
-  sees(accountId: Id, chat: Chat): boolean;
+  mayRead: Pick<MayRead, 'name' | 'group'>;
   refuses(project: Project, account: Account, model: string): string | null; // the rules, or that it cannot run or is used up
   project(id: Id): Project | undefined;
   ask(account: Account, question: LoneQuestion): Promise<LoneAnswer>;
@@ -55,7 +57,7 @@ export interface SortDeps {
   iso(): IsoTime;
 }
 
-type Look = { sorting: Sorting; account?: Account; chats: Chat[] };
+type Look = { sorting: Sorting; by?: Reader; chats: Chat[] };
 
 export class SortChats {
   private readonly asking = new Map<Id, Promise<SortProposal>>(); // by project
@@ -83,13 +85,14 @@ export class SortChats {
     const rest = chats.filter((c) => !apart.includes(c));
     const asked = [...deps.accounts()].filter((a) => WAYS[a.provider]);
     let says = asked.length ? 'Every Claude account is kept separate, so none of them can read these chats.' : 'It needs a Claude account: the app asks a small Claude model.';
-    let best: { account: Account; chats: Chat[] } | null = null;
+    let best: { by: Reader; chats: Chat[] } | null = null;
     for (const account of asked) {
       if (deps.separate(account.id)) continue;
-      const no = deps.refuses(project, account, WAYS[account.provider]!.model);
+      const by = { account, model: WAYS[account.provider]!.model };
+      const no = deps.refuses(project, account, by.model);
       if (no) says = no;
-      const its = no ? [] : rest.filter((c) => deps.sees(account.id, c));
-      if (!no && (!best || its.length > best.chats.length)) best = { account, chats: its };
+      const its = no ? [] : rest.filter((c) => deps.mayRead.name(by, c));
+      if (!no && (!best || its.length > best.chats.length)) best = { by, chats: its };
     }
     const sent = best?.chats.slice(0, MOST) ?? [];
     const left = new Map<Id | null, SortLeftOut>();
@@ -101,7 +104,7 @@ export class SortChats {
     const seen = { leftOut: [...left.values()], more: (best?.chats.length ?? 0) - sent.length };
     if (!best) return { sorting: { can: false, says, ...seen }, chats: [] };
     if (sent.length < 2) return { sorting: { can: false, few: true, says: 'There are fewer than two chats to sort.', ...seen }, chats: [] };
-    return { sorting: { can: true, accountId: best.account.id, model: WAYS[best.account.provider]!.name, chats: sent.length, ...seen, ...(this.asking.has(project.id) ? { asking: true } : {}) }, account: best.account, chats: sent };
+    return { sorting: { can: true, accountId: best.by.account.id, model: WAYS[best.by.account.provider]!.name, chats: sent.length, ...seen, ...(this.asking.has(project.id) ? { asking: true } : {}) }, by: best.by, chats: sent };
   }
 
   // In no group, and not by the user's hand. Who is led goes with the one that leads.
@@ -115,13 +118,13 @@ export class SortChats {
 
   private async askNow(project: Project): Promise<SortProposal> {
     const { deps } = this;
-    const { sorting, account, chats } = this.look(project);
-    if (!sorting.can || !account) throw new Error('says' in sorting ? sorting.says : WHY.failed);
+    const { sorting, by, chats } = this.look(project);
+    if (!sorting.can || !by) throw new Error('says' in sorting ? sorting.says : WHY.failed);
+    const { account } = by;
     const secrets = ownSecrets();
     const line = (text: string, most: number) => cutTo(othersName(hide(text, secrets)).trim(), most);
-    // The one rule of the wall for a task: who may not see one of its chats does not see its name.
-    const groups = (project.groups ?? []).filter((g) => [...deps.chats()].every((c) => c.projectId !== project.id || groupOf(deps, project, c) !== g.id || (!deps.separate(usedAccount(c) ?? '') && deps.sees(account.id, c))));
-    const firsts = chats.map((c) => deps.first(c.id, account.id));
+    const groups = (project.groups ?? []).filter((g) => deps.mayRead.group(by, project, g.id));
+    const firsts = chats.map((c) => deps.first(c.id, by));
     const outside = firsts.find((f) => f?.outside)?.outside;
     const material = [
       'TASKS THAT EXIST',

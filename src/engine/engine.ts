@@ -194,9 +194,10 @@ import { NEWEST_MESSAGES } from '../shared/messages.js';
 import { resultLine } from '../shared/result.js';
 import { nameInShell, nameOfRun } from './run-name.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
-import { Belongs } from './belongs.js';
+import { Belongs, leadIn } from './belongs.js';
+import { MayRead } from './may-read.js';
 import { SortChats } from './sort.js';
-import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
+import { arrange, comeBack, leaveMap, makeGroup, removeGroup, renameGroup, tidy, type ItsChats } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { aboutRequest, EVENTS_READ } from './request-about.js';
@@ -709,6 +710,7 @@ export class Engine {
   private readonly links: Links;
   private readonly belongs: Belongs;
   private readonly sorting: SortChats;
+  private readonly mayRead: MayRead;
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
@@ -1340,21 +1342,40 @@ export class Engine {
       options.unheardMs,
     );
     this.onEvent((event) => this.taskChecks.telling || this.unheard.saw(event));
+    const allChats = () => [...this.removed.values(), ...this.chats.values()];
+    this.mayRead = new MayRead({
+      store: this.store,
+      chats: allChats,
+      tasks: () => [...this.tasks.values(), ...this.removedTasks.values()],
+      chatsOf: (task) => this.chatsOf(task),
+      callersOf: (id) => this.started.callersOf(id),
+      separate: (id) => this.isAccountSeparate(id),
+      wall: (accountId, chat) => !!this.wallBetween(accountId, chat),
+      refuses: (chat, account, model) => {
+        // Also of the tasks and folders that it was in: what it knows from there stays under their rules.
+        const cwds = this.policy.on ? [chat.cwd, ...(chat.tasks ?? []).flatMap((t) => t.cwd ?? []), ...this.cameFrom(chat)] : [];
+        return [...new Set([chat.taskId, ...(chat.tasks ?? []).map((t) => t.id)])].some((taskId) => {
+          const rules = this.rulesFor(chat.projectId, taskId, ...cwds);
+          return !!(accountRefusal(rules, account) ?? policyModel(rules.policy, account, model));
+        });
+      },
+      anyLimit: (accountId) => this.hasWall(accountId) || this.policy.on || [...this.rules.values()].some((r) => r.allowedAccounts || r.allowedProviders),
+    });
     this.sorting = new SortChats({
       chat: (id) => this.chats.get(id ?? ''),
       chats: () => [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
       tasks: () => this.tasks.values(),
       project: (id) => this.projects.get(id),
-      first: (id, accountId) => {
-        const item = this.store.firstWritten(id);
+      first: (id, reader) => {
+        const item = this.store.firstWritten(id)?.item;
         const by = item && !['user', 'app'].includes(item.from) ? (this.chats.get(item.from) ?? this.removed.get(item.from)) : null;
-        if (by === undefined || (by && this.wallBetween(accountId, by))) return null; // written by a chat of an account behind a wall, or nobody knows of which
+        if (by === undefined || (by && !this.mayRead.chat(reader, by))) return null; // written by a chat that this one may not read, or nobody knows by which
         const message = this.store.getMessage(item?.messageId ?? ''); // without the line that the app puts in front of it
-        return item && { text: message?.text ?? item.text, outside: message?.readOutside ?? null };
+        return item ? { text: message?.text ?? item.text, outside: message?.readOutside ?? message?.heardOutside ?? null } : null;
       },
       accounts: () => this.accounts.values(),
       separate: (id) => this.isAccountSeparate(id),
-      sees: (accountId, chat) => !this.wallBetween(accountId, chat),
+      mayRead: this.mayRead,
       refuses: (project, account, model) => {
         const rules = this.rulesFor(project.id, null);
         const no = accountRefusal(rules, account) ?? policyModel(rules.policy, account, model);
@@ -1519,7 +1540,9 @@ export class Engine {
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.readings.load(l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
+    this.mayRead.start([...this.projects.values(), ...this.removedProjects.values()]);
     const stored = this.store.listChats();
+    for (const c of stored) this.mayRead.keepOpeners(c);
     for (const top of ringTops(stored)) {
       this.log(`${this.who(top.id, top)} was managed by a chat that it manages itself: it stands alone now`);
       top.parentId = null;
@@ -2921,13 +2944,16 @@ export class Engine {
   }
 
   private saveChat(chat: Chat): void {
+    this.mayRead.keepOpeners(chat);
     this.store.putChat(chat);
     if (this.chats.has(chat.id) || chat.removedAt || chat.leftAt) this.emit({ type: 'chat', chat: { ...chat } }); // not one out with its project
   }
 
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
-    const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
+    const leaves = !!project && (task.status === 'done' || task.status === 'dismissed');
+    if (leaves && task.groupId) this.mayRead.keepGroups(project);
+    const left = leaves && leaveMap(project, this.onMap(project), task, this.itsChats(task));
     const { waitsFor: _now, pullNews: _said, meanwhile: _others, checks: _checks, pair, ...kept } = task;
     this.store.putTask({ ...kept, ...(pair ? { pair: { ...pair, changed: undefined } } : {}) });
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
@@ -2942,6 +2968,10 @@ export class Engine {
   private mapChats(): Chat[] {
     return [...this.chats.values(), ...this.leftChats()];
   }
+  private itsChats(task: Task): ItsChats {
+    const chats = this.mapChats();
+    return { lead: leadIn({ chat: (id) => this.chats.get(id ?? ''), chats: () => chats }, task.id)?.id ?? null, all: chats.flatMap((c) => (c.taskId === task.id ? [c.id] : [])) };
+  }
   private mapIds(project: Project): Set<Id> {
     return new Set(this.mapChats().flatMap((c) => (c.projectId === project.id ? [c.id] : [])));
   }
@@ -2951,6 +2981,7 @@ export class Engine {
     this.store.atomic(() => {
       for (const t of tasks) this.saveTask(t);
       this.store.putProject(project);
+      this.mayRead.keepGroups(project);
       this.emit({ type: 'project', project: { ...project } });
     });
   }
@@ -8381,6 +8412,9 @@ export class Engine {
       this.task(task.id); // throws when its project was removed meanwhile
       if (!there) throw new Error(`"${task.name}" cannot be reopened: its worktree or branch is gone. Start a new task${task.branch ? ` from ${task.branch}` : ''} instead.`);
       task.status = 'open';
+      const { groupId } = task;
+      comeBack(project, this.onMap(project), task, this.itsChats(task));
+      if (project.groups?.length) this.saveMap(project, groupId === task.groupId ? [] : [task]);
       this.taskLog(task, 'info', 'Reopened by the user. Its chats are stopped; write to one to go on.');
       this.saveTask(task);
       for (const c of this.chats.values()) if (c.taskId === task.id && c.openElsewhere) this.outside.watch(c, { catchUp: true });
@@ -10496,6 +10530,8 @@ export class Engine {
         const project = this.project(cmd.projectId);
         const names = Object.fromEntries(Object.entries(cmd.names ?? {}).map(([id, name]) => [id, this.groupName(name)]));
         this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }, this.mapIds(project)));
+        const { free } = cmd;
+        if (!free?.first) this.belongs.byHand([cmd.places, cmd.tasks, free?.cards, free?.none].flatMap((x) => Object.keys(x ?? {})).concat(Object.values(free?.order ?? {}).flatMap((keys) => keys ?? [])));
         return null;
       }
       case 'can_sort':
