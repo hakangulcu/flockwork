@@ -16,6 +16,7 @@ import { writesTo } from '../state/drafts';
 import { isOpened, openedByHim, wantsTerminal } from '../state/opened';
 import { THEMES, useLook } from '../state/look';
 import { useSession } from '../state/session';
+import { trustsHere } from '../trust';
 import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
 import { lineIn } from './places';
@@ -36,18 +37,21 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   // One that waits in its terminal shows that by itself (turn.ts). No terminal that may show a question gets the keys with it, also
   // not as it opens: his next Enter would answer what he has not read. They go there when he turns to it, or presses "Open its terminal".
   const waits = screen && !!(c.screenWaits || c.asksTrust);
+  const trusts = screen && trustsHere(model, c); // the app's own question comes before that of the CLI
   const may = mayAsk(model, c);
   const both = s.whole && screen;
   const draft = s.draft?.chatId === c.id ? s.draft.text : '';
   const [, draw] = useState(0);
-  const state = useRef({ id: c.id, turn: UNTURNED, keys: false, may }); // keys: he gave them to the terminal, at what it may ask now
+  // keys: he gave them to the terminal, at what it may ask now. asked: for his trust; the CLI may show that still as its terminal comes.
+  const state = useRef({ id: c.id, turn: UNTURNED, keys: false, may, asked: false });
   const line = thing.seq !== undefined; // led to a line of the conversation
   const look = () => {
-    if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false, may };
+    if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false, may, asked: false };
     const now = state.current;
     const { by } = now.turn;
-    now.turn = turnOf(now.turn, { waits, writes: both || line || !!draft || writesTo(c.id), now: Date.now() });
-    if ((!by && now.turn.by) || (may && !now.may)) now.keys = false;
+    now.turn = turnOf(now.turn, { waits, trusts, writes: both || line || !!draft || writesTo(c.id), now: Date.now() });
+    if ((now.turn.by && now.turn.by !== by) || (may && !now.may)) now.keys = false;
+    now.asked ||= trusts;
     now.may = may;
     return now.turn.by !== by;
   };
@@ -56,7 +60,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   // Or to the field below it, by his press: until the chat waits in its terminal and nothing stands in the field any more.
   const field = !!thing.field && isOpened(c.id);
   const led = line || (field && by !== 'app');
-  const face: Face = screen && !led ? (by === 'app' ? 'terminal' : (chosen ?? first)) : 'chat';
+  const face: Face = screen && !led ? (by === 'app' ? 'terminal' : by === 'trust' ? 'chat' : (chosen ?? first)) : 'chat';
   // The terminal starts when he turns to it, and then goes on behind the conversation.
   const [met, setMet] = useState(false);
   const terminal = screen && (met || both || face === 'terminal');
@@ -169,7 +173,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
         </div>
         {terminal && (
           <div className="s-term" tabIndex={-1} hidden={!own && !both} data-waits={asks || may || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
-            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !(asks || may)}>
+            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !(asks || may || state.current.asked)}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>
           </div>

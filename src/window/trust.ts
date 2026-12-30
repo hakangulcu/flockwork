@@ -26,6 +26,9 @@ export function trustAsk(model: Model, c: Chat): TrustAsk | null {
   return askOf(project, n, `${n === 1 ? 'this chat' : `the ${n} chats that wait`} and all later ones`);
 }
 
+// Can he answer it in the app now, for all of them? Else only the terminal of each chat takes an answer.
+export const trustsHere = (model: Model, c: Chat): boolean => !!trustAsk(model, c) && canAsk(model, model.project(c.projectId)!);
+
 // The same question at one of the project's tasks. Null: it is answered, or there is none, as in the home folder.
 export function taskAsk(model: Model, project: Project | undefined, those = 'this branch'): TrustAsk | null {
   if (!project || !canAsk(model, project)) return null;
