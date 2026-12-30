@@ -63,7 +63,7 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 .s-chat .say>p{padding:0 8px}.s-chat .say.only{padding:4px 0 0}
 
 /* below a terminal: always as high, also with nothing in it */
-.k-foot:has(>[data-own]){max-width:none;padding:2px 16px 4px;border-top:1px solid var(--c-line);background:var(--c-card)}.k-foot:has(>[data-own=bare]){border-color:transparent;background:none}
+.k-foot:has(>[data-own]){max-width:none;padding:2px 16px 4px;border-top:1px solid var(--c-line);background:var(--c-card)}.k-foot:has(>[data-own=bare]){border-color:transparent;background:none}.k-foot:has(>[data-own]):has(>.only){padding-bottom:16px}
 
 /* ---------- what waits for him: the only yellow ---------- */
 .k-ask,.s-chat .k-asks>.permit{display:flex;flex-direction:column;gap:0;flex:0 1 auto;min-height:0;max-height:none;width:auto;max-width:none;margin:14px 0 0;padding:18px 22px 20px;border:1.6px solid var(--c-waits-edge);border-radius:var(--c-r-card);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card);--well:var(--c-card);outline:0}

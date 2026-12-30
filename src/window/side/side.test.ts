@@ -291,6 +291,8 @@ test('a chat opens on its terminal, with its agents in the other view; one witho
   expect(opens({ found: 'claude_app' })).toEqual([undefined, true, 'It runs in the Claude app, which has no terminal. Write to it there and follow it here.']);
   expect(opens({ found: 'command', parentId: 'lead' })).toEqual([undefined, true, 'It runs now for Lead, as one command without a terminal. This follows it live.']);
   expect(opens({ found: 'terminal' })).toEqual([undefined, true, 'Open in your terminal. Write to it there; this follows it live.']);
+  // The user's own terminal, as far as he lets the app see it: to look at, with nothing to start or to answer here.
+  expect(opens({ found: 'terminal', terminal: 'live' })).toEqual(['Terminal', false, 'Open in your terminal. Write to it there; this follows it live.']);
   vi.unstubAllGlobals();
 });
 

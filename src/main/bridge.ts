@@ -28,7 +28,7 @@ export interface OrchCommand {
 }
 export type OrchAction = 'look' | 'install' | 'remove';
 
-// The lines in the user's shell file that make a plain `claude` or `agy` open in the app too.
+// The lines of one setting in the user's shell file.
 export interface ShellLines {
   file: string | null; // null: a shell the app does not know
   state: 'none' | 'added' | 'outdated' | 'broken'; // outdated: ours, but not the lines below; broken: ours, but changed by someone
@@ -39,6 +39,7 @@ export interface ShellLines {
   changed?: boolean; // the file is not the one the preview showed, so nothing was written: this is the new preview
 }
 export type ShellLinesAction = 'look' | 'preview' | 'add' | 'remove';
+export type ShellLinesOf = 'opens' | 'shows'; // of which setting (shell-lines.ts)
 
 // How to install each CLI, as its maker says it. The addresses are in pages.ts.
 export type SetupPage = 'claude' | 'antigravity';
@@ -68,7 +69,7 @@ export interface OrchestratorBridge {
   // Told now, on every change and when the app is started again; null when there is none.
   onNewBuild(listener: (build: NewBuild | null) => void): () => void;
   orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work
-  shellLines(action: ShellLinesAction, stamp?: string): Promise<ShellLines>; // add: with the preview's stamp
+  shellLines(action: ShellLinesAction, stamp?: string, of?: ShellLinesOf): Promise<ShellLines>; // add: with the preview's stamp
   pathOf(file: File): string; // where a file is that was dragged into the window
   zoom(): number; // what the page is zoomed to
   setZoom(to: number): void;

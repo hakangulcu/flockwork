@@ -112,7 +112,27 @@ it('takes the file bash reads in a new terminal window, and none for another she
   expect(await lookAtLines(place, true)).toMatchObject({ file: null, problem: expect.stringContaining('fish') });
 });
 
-const block = () => linesFor(place.orch);
+it('keeps the lines of the two settings apart, and says when an alias would go past those of the second', async () => {
+  const second = { ...place, front: path.join(home, "it's", 'bin') };
+  const show = async () => addLines(second, (await lookAtLines(second, true)).stamp);
+  writeFileSync(file, 'a=1\n');
+  await add();
+  const one = readFileSync(file, 'utf8');
+  expect(await show()).toMatchObject({ state: 'added', problem: null });
+  const both = readFileSync(file, 'utf8');
+  expect([(await lookAtLines(place, true)).state, both.startsWith(one)]).toEqual(['added', true]);
+  await removeLines(place);
+  expect(readFileSync(file, 'utf8')).toBe(both.replace(one, 'a=1\n'));
+  await removeLines(second);
+  expect(readFileSync(file, 'utf8')).toBe('a=1\n');
+
+  writeFileSync(file, "alias agy='agy --x /y'\n");
+  expect((await lookAtLines(second, true)).problem).toBeNull();
+  writeFileSync(file, 'alias claude="$HOME/.claude/local/claude"\n');
+  expect(await show()).toMatchObject({ state: 'none', problem: expect.stringContaining('alias for claude') });
+});
+
+const block = () => linesFor(place);
 it.each<[string, () => string, string]>([
   ['commented out', () => block().replace(/^(?=.)/gm, '# '), 'between line 2 and'],
   ['edited', () => block().replace('-t 0', '-t 1'), 'between line 2 and'],

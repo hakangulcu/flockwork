@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
+import { hisTerminal } from '../../shared/screen';
 import { ChatFoot } from '../calm/chat/ChatFoot';
 import { Conversation } from '../calm/chat/Conversation';
 import { ChatMenu } from '../calm/find/ChatMenu';
@@ -40,6 +41,8 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const trusts = screen && trustsHere(model, c); // the app's own question comes before that of the CLI
   const may = mayAsk(model, c);
   const both = s.whole && screen;
+  const his = !!hisTerminal(c);
+  const [wide, setWide] = useState(0); // what his own terminal needs in the whole window
   const draft = s.draft?.chatId === c.id ? s.draft.text : '';
   const [, draw] = useState(0);
   // keys: he gave them to the terminal, at what it may ask now. asked: for his trust; the CLI may show that still as its terminal comes.
@@ -167,19 +170,19 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
       }
       below={screen && !both && <Faces face={face} onTurn={turn} />}
     >
-      <div className="s-chat cp" ref={box} data-both={both || undefined} style={both ? ({ '--term': `${s.width}px` } as React.CSSProperties) : undefined}>
+      <div className="s-chat cp" ref={box} data-both={both ? (his ? 'his' : true) : undefined} style={both ? ({ '--term': `${his ? Math.max(s.width, wide) : s.width}px` } as React.CSSProperties) : undefined}>
         <div className="s-said" data-led={thing.seq !== undefined || undefined} hidden={own} role="log" aria-live="off" aria-label={`What ${nameOf(c)} and you wrote`}>
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} words={thing.words} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
           <div className="s-term" tabIndex={-1} hidden={!own && !both} data-waits={asks || may || undefined} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
-            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !(asks || may || state.current.asked)}>
+            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} onWide={setWide} mayTakeKeys={() => state.current.keys || !(asks || may || state.current.asked)}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>
           </div>
         )}
         <Know model={model} c={c} run={run} goOn={s.goOn} inTerminal={own} onTerminal={toTerminal} />
-        <AskedThere {...{ s, c }} />
+        {!own && <AskedThere {...{ s, c }} />}
         {!own && !both && c.asksTrust && (
           <div className="s-asks">
             <AsksTrust model={model} c={c} run={run} />

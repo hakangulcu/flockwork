@@ -68,7 +68,7 @@ const bridge: OrchestratorBridge = {
     return listen<NewBuild | null>(CH.newBuild, listener);
   },
   orchCommand: (action) => ipcRenderer.invoke(CH.orchCommand, action) as Promise<OrchCommand>,
-  shellLines: (action, stamp) => ipcRenderer.invoke(CH.shellLines, action, stamp) as Promise<ShellLines>,
+  shellLines: (action, stamp, of) => ipcRenderer.invoke(CH.shellLines, action, stamp, of) as Promise<ShellLines>,
   pathOf: (file) => webUtils.getPathForFile(file),
   zoom: () => webFrame.getZoomFactor(),
   setZoom: (to) => {

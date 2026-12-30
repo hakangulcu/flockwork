@@ -2768,11 +2768,17 @@ describe('the real terminal of a chat that the user started', () => {
     await h.waitFor(() => w.text().endsWith('livewider'), 'what is drawn');
     expect(w.got.slice(3)).toEqual([{ type: 'screen', chatId, data: 'live' }, { type: 'screen', chatId, data: '', size: { cols: 100, rows: 30 } }, { type: 'screen', chatId, data: 'wider' }]);
 
+    expect(h.chat('First').terminal).toBe('live');
+    it.say({ type: 'suspended', on: true });
+    await h.waitFor(() => h.chat('First').terminal === 'suspended', 'Ctrl+Z');
+    it.say({ type: 'suspended', on: false });
+
     // /clear: the terminal goes on with another chat.
     session('s-3', dir, 'Third');
     a.goTo('s-3');
     await h.waitFor(() => h.chat('Third') && h.engine.terminals.of(h.chat('Third').id), 'the next chat');
     expect(h.engine.terminals.of(chatId)).toBeUndefined();
+    expect([h.engine.snapshot().chats.find((c) => c.id === chatId)?.terminal, h.chat('Third').terminal]).toEqual([undefined, 'live']);
     await it.close();
     await h.waitFor(() => !h.engine.terminals.of(h.chat('Third').id), 'the end of its companion');
     for (const f of fs.readdirSync(h.dataDir, { recursive: true, withFileTypes: true })) if (f.isFile()) expect(fs.readFileSync(path.join(f.parentPath, f.name)).includes('narrow'), f.name).toBe(false);

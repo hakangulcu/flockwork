@@ -430,6 +430,7 @@ describe('the window', () => {
     const m = new Model(on, {}, new Set(), NOW);
     const found: Chat = { ...c, found: 'terminal', closedAt: at };
     expect([hasScreen(m, found), hasScreen(m, c), whyNoScreen(m, c)]).toEqual([false, true, null]); // opening one starts no CLI
+    expect([{ ...found, closedAt: null, terminal: 'live' as const }, { ...found, terminal: 'live' as const }].map((x) => hasScreen(m, x))).toEqual([true, false]);
     expect([goesOnNow({ ...found, closedAt: null }), goesOnNow(found), goesOnNow(c), goesOnNow(undefined)]).toEqual([false, true, null, null]);
     const gemini: Chat = { ...c, accountId: 'acc-gemini', cwd: '/Users/demo/.orchestrator/worktrees/x' };
     expect(whyNoScreen(m, gemini)).toContain('trust');

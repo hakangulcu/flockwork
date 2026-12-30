@@ -518,7 +518,7 @@ export class Store {
   }
 
   putChat(chat: Chat): void {
-    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, watched: _watched, ...kept } = chat; // ended-agents.ts keeps those that ended
+    const { agents: _, agentsFrom: _from, agentsMore: _more, both: _both, watched: _watched, terminal: _terminal, ...kept } = chat; // ended-agents.ts keeps those that ended
     this.every('INSERT INTO chats (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(chat.id, JSON.stringify(kept));
   }
 

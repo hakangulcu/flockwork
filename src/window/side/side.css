@@ -78,6 +78,7 @@
 /* a chat: its two faces in one place, then what presses, then the foot. Both faces at once in the whole window */
 .s-chat.cp{--in:var(--c-side-pad);--line-w:720px;flex:1;display:grid;grid-template:minmax(0,1fr) auto auto auto/minmax(0,1fr);min-height:0}
 .s-chat[data-both]{grid-template-columns:minmax(0,1fr) var(--term)}
+.s-chat[data-both=his]{grid-template-columns:minmax(420px,1fr) minmax(0,var(--term))}
 .s-said,.s-term{grid-row:1;grid-column:1;display:flex;flex-direction:column;min-height:0}
 .s-chat[data-both] .s-term{grid-column:2;grid-row:1/-1;border-left:1px solid var(--c-line)}
 .s-chat .cp-know{grid-row:2;grid-column:1;max-height:34vh;padding:0 var(--in)}.s-chat .cp-know:not(:empty){padding:10px var(--in) 4px}

@@ -23,6 +23,7 @@ export class TerminalCopy implements ChatScreen {
   private decoder = new StringDecoder('utf8');
   private onDrawn: (data: string) => void = () => {};
   private onSized: () => void = () => {};
+  onSuspended: () => void = () => {};
 
   // holder: the process that the CLI runs under in that terminal.
   constructor(readonly holder: number) {}
@@ -36,7 +37,10 @@ export class TerminalCopy implements ChatScreen {
       if (m.type === 'gap') this.forget();
       this.size = { cols: m.cols, rows: m.rows };
       this.onSized();
-    } else if (m.type === 'suspended') this.suspended = m.on;
+    } else if (m.type === 'suspended') {
+      this.suspended = m.on;
+      this.onSuspended();
+    }
   }
 
   private draw(text: string): void {
@@ -111,6 +115,7 @@ export const THERE = 'You type to this chat in your own terminal. Here you only 
 export interface CopiesDeps {
   chatOf(session: OpenSession): Chat | undefined; // one that is open outside the app
   changed(copy: TerminalCopy, was: Id | null, is: Id | null): void;
+  suspended(copy: TerminalCopy, id: Id): void; // or not any more
 }
 
 export class TerminalCopies {
@@ -120,6 +125,10 @@ export class TerminalCopies {
 
   came(copy: TerminalCopy): void {
     this.all.set(copy, null);
+    copy.onSuspended = () => {
+      const id = this.all.get(copy);
+      if (id) this.deps.suspended(copy, id);
+    };
   }
 
   gone(copy: TerminalCopy): void {
