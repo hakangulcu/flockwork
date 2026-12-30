@@ -89,7 +89,8 @@ export function Words({ words, onGo }: { words: readonly Word[]; onGo(t: Thing):
   );
 }
 
-// thing: what it is about. who: over the name. ways: what one can do with it, in front of the buttons of the side itself.
+// thing: what it is about. who: over the name. ways: what one can do with it, in front of the buttons of the side itself. Of a chat the
+// name comes first, small, and `who` stands below it with `below` at its right: the room belongs to the chat.
 export function Frame({ s, thing, name, who, about, ways, below, children }: { s: SideProps; thing: Thing; name: string; who?: ReactNode; about?: ReactNode; ways?: ReactNode; below?: ReactNode; children: ReactNode }) {
   // Nothing in it took the keys as it opened, as a chat that waits for an answer has no field: what it asks has them, else its name.
   const box = useRef<HTMLElement>(null);
@@ -99,13 +100,16 @@ export function Frame({ s, thing, name, who, about, ways, below, children }: { s
     to.tabIndex = -1;
     to.focus({ preventScroll: true });
   }, []);
+  const small = thing.kind === 'chat';
+  const title = <h2 title={name}>{name}</h2>;
+  const whose = <div className="s-who">{who}</div>;
   return (
     <aside ref={box} className="c-side" data-kind={thing.kind} data-whole={s.whole || undefined} style={s.whole ? undefined : { width: s.width }} aria-label={name}>
       {!s.whole && <Splitter edge="left" label="Width of what is open" size={s.width} limits={s.room} onSize={s.onWidth} />}
       <header>
         <div className="s-top">
           {s.far && <IconButton className="s-back" icon="back" label="Back" title="Back (Esc)" onClick={s.onBack} />}
-          <div className="s-who">{who}</div>
+          {small ? title : whose}
           {s.onMap && (
             <button className="s-map" title="Show it on the map of its project" onClick={() => s.onMap!(thing)}>
               On the map
@@ -114,9 +118,16 @@ export function Frame({ s, thing, name, who, about, ways, below, children }: { s
           {ways}
           <IconButton icon="close" label="Close" title={s.far ? 'Close' : 'Close (Esc)'} onClick={s.onShut} />
         </div>
-        <h2 title={name}>{name}</h2>
+        {small ? (
+          <div className="s-under">
+            {whose}
+            {below}
+          </div>
+        ) : (
+          title
+        )}
         {about}
-        {below}
+        {!small && below}
       </header>
       {children}
     </aside>
