@@ -1,6 +1,6 @@
 // What the window and the engine both say of what the user may not have heard: the words for each kind, and which findings are one matter. Pure.
 import type { BranchFinding, BranchLook, DoneFinding, PointKind, ReportPoints, UnheardFinding } from './protocol.js';
-import { sameQuote } from './quote.js';
+import { holdsQuote } from './quote.js';
 
 // Behind whose words it is, when the app cannot tell for which of several branches that agent worked.
 export const UNPLACED = 'it can be about another branch';
@@ -35,8 +35,9 @@ export const POINT_KINDS: readonly PointKind[] = ['left out', 'changed beyond th
 export const isPoint = (f: Finding): f is UnheardFinding => !isDone(f) && POINT_KINDS.some((k) => k === f.kind);
 
 const isTwin = (f: Finding, p: UnheardFinding): boolean =>
-  isDone(f) ? same(f, p) || (!!f.warned && isTwin(f.warned, p)) : f.at === p.at && f.place.seq === p.place.seq && f.place.chatId === p.place.chatId && sameQuote(f.text, p.text);
-// Those that nobody told him, without what stands by itself: `found` are the other findings beside them. his: what the program does or shows.
+  isDone(f) ? same(f, p) || (!!f.warned && isTwin(f.warned, p)) : f.at === p.at && f.place.seq === p.place.seq && f.place.chatId === p.place.chatId && holdsQuote(f.text, p.text);
+// Those that nobody told him, without what stands by itself: `found` are the other findings beside them, and a point that says more than one of these
+// stays. his: what the program does or shows.
 // rest: mended since, or only about how the agents worked. known: he said so of them.
 export function untoldIn(points: ReportPoints | undefined, found: readonly Finding[]): Record<'his' | 'rest' | 'known', UnheardFinding[]> {
   const all = (points?.list ?? []).filter((p) => !p.stop && !p.quiet?.told && !found.some((f) => isTwin(f, p)));
@@ -48,7 +49,7 @@ export function pointsLeft({ missed, elsewhere, unplaced, why }: ReportPoints, m
   const are = (n: number, what = 'point') => `${n} ${what}${n === 1 ? '' : 's'}`;
   return [
     ...(missed && !why ? [`${model} gave no answer on ${are(missed)} of the reports`] : []),
-    ...(elsewhere ? [`${are(elsewhere)} of the reports ${elsewhere === 1 ? 'stands' : 'stand'} at another branch`] : []),
+    ...(elsewhere ? [`${are(elsewhere)} of the reports ${elsewhere === 1 ? 'stands' : 'stand'} at another branch or order`] : []),
     ...(unplaced ? [`${model} named ${unplaced} more in the reports that the app could not place`] : []),
   ];
 }

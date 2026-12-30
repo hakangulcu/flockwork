@@ -31,6 +31,10 @@ export async function reportedSince(store: Store, chatId: Id, line: number, sinc
   return false;
 }
 
+// Has the chat this very report of an agent? By the call that started that one, and the time.
+export const hasReport = (store: Store, chatId: Id, callId: string, at: IsoTime): boolean =>
+  !!store.db.prepare("SELECT 1 FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = 'subagent' AND json_extract(item, '$.callId') = ? AND json_extract(item, '$.status') = 'done' AND at = ? LIMIT 1").get(chatId, callId, at);
+
 // The work of each of his messages that led to an agent, the oldest first. An agent is of the message before its start, also when it reports in a
 // later turn. since: nothing before that is read, and work for a message from before then is left out.
 export async function ordersOf(store: Store, lead: Chat, whole: Whole, since: IsoTime): Promise<OrderWork[]> {

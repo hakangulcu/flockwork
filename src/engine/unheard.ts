@@ -45,6 +45,7 @@ import {
   type UnheardWhy,
 } from '../shared/protocol.js';
 import { appError } from '../shared/clean.js';
+import { WAITS_FOR_USER } from '../shared/describe.js';
 import { chatsWords } from '../shared/others.js';
 import type { AgentOf } from '../shared/sayings.js';
 import { flat, holdsQuote, sameQuote, sentQuote } from '../shared/quote.js';
@@ -401,6 +402,9 @@ const newerThan = (u: Unheard | undefined, was: IsoTime | null | undefined, at: 
   return was || (u.asked && at > u.asked) ? at : null;
 };
 export const TURNS: Chat['state'][] = ['starting', 'working', 'waiting_for_chat'];
+// Its turn goes on, also while it waits in the middle of it for an answer of the user, here or in its terminal.
+export const inTurn = (c: Chat): boolean => TURNS.includes(c.state) || asksIn(c);
+export const asksIn = (c: Chat): boolean => c.state === 'needs_permission' || c.state === 'asked_you' || !!c.screenWaits || ((!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER);
 export const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'stopped', 'crashed', 'account_limit'];
 
 // What both questions are made of, without the secrets. The model gets no text as it stands: a secret that has its name in any part of it is

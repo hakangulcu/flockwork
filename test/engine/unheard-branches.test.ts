@@ -1688,6 +1688,48 @@ it('keeps a point and a warning in the same words as one matter, which takes the
   expect(untoldIn(l!.points, l!.findings).his.map((p) => p.text)).not.toContain('the mail names only one card.');
 });
 
+it('takes no loud point away with a quiet one that has its words in it', async () => {
+  await setup();
+  gives = () => ({ text: '{"unheard": []}', usage });
+  finds = () => ({ text: '{"silent": []}', usage });
+  hears = answers({ 1: { stop: true }, 2: {} });
+  await turn((ctx) => (agent(ctx, 'refund-cards', 'Left out: the mail names only one card.\nDecided alone: I asked nobody whether the mail names only one card.'), says(ctx, 'refund-cards is ready.')));
+  await looked();
+  const [l] = looks();
+  expect(untoldIn(l!.points, l!.findings).his).toHaveLength(1); // it says more than the loud one
+  await window({ type: 'branch_look_known', look: l!.id, finding: l!.points!.list.map((p) => p.id), on: true });
+  expect(looks()[0]!.points!.list.map((p) => !!p.did)).toEqual([true]);
+  expect(looks()[0]!.findings).toMatchObject([{ text: 'the mail names only one card.', loud: true }]);
+  expect(looks()[0]!.findings[0]!.did).toBeUndefined();
+  // Nor in the look at the next push.
+  shift = 10_000;
+  hears = answers({ 1: { stop: true } });
+  await turn((ctx) => (push(ctx, commit('refund-cards', 'export const two = 2;\n'), 'refund-cards'), says(ctx, 'One more.')), 'Go on');
+  await looked(2);
+  expect(looks()[0]!.findings).toMatchObject([{ text: 'the mail names only one card.', loud: true }]);
+  expect(looks()[0]!.findings[0]!.did).toBeUndefined();
+});
+
+it('waits while the chat stands in the middle of its turn and asks the user something, but no longer than ten minutes', async () => {
+  await setup();
+  let goOn = () => {};
+  h.scripts.set('Lead', async (_p, ctx) => {
+    agent(ctx, 'refund-cards');
+    ctx.emit(item({ type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: 'npm test' } }));
+    await new Promise<void>((r) => (goOn = r));
+    says(ctx, 'The refund was never tried with a real card.');
+    return 'ok';
+  });
+  const sent = h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build the refunds' });
+  await h.waitFor(() => h.chat('Lead').state === 'needs_permission', 'the question');
+  await quiet();
+  expect(changes).toHaveLength(0);
+  shift = 11 * 60_000;
+  await looked();
+  goOn();
+  await sent;
+});
+
 /* ---------- work that ended without a push ---------- */
 
 // The lead lets an agent read something, which pushes nothing.
@@ -1847,4 +1889,48 @@ it('looks at work without a push only for a Claude chat that he leads himself, i
   await quiet();
   expect(looks().map((l) => l.chatName)).toEqual(['Lead']);
   expect(points).toHaveLength(1);
+});
+
+it('looks at work without a push only when the turn is over: not while the chat waits in the middle of it for an answer of the user', async () => {
+  await setup();
+  hears = answers({ 1: {} });
+  await turn((ctx) => says(ctx, 'Good morning.'), 'Hello');
+  let goOn = () => {};
+  h.scripts.set('Lead', async (_p, ctx) => {
+    reads(ctx, 'Left out: the mails of May.');
+    ctx.emit(item({ type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: 'npm test' } }));
+    await new Promise<void>((r) => (goOn = r));
+    says(ctx, 'The mails of May are not in it.');
+    return 'ok';
+  });
+  const sent = h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Read the mails' });
+  await h.waitFor(() => h.chat('Lead').state === 'needs_permission', 'the question');
+  await quiet();
+  shift = 30 * 60_000;
+  await quiet();
+  expect(points).toHaveLength(0);
+  goOn();
+  await sent;
+  await ended();
+  expect(points[0]!.text).toContain('The mails of May are not in it.');
+});
+
+it('asks once about a report that stands in two chats, as when a session was forked, and in the second one only about what is new there', async () => {
+  await setup({ Lead: 'Claude Work', Fork: 'Claude Work' });
+  hears = answers({ 1: {}, 2: {} });
+  await turn((ctx) => (reads(ctx, 'Left out: the mails of May.'), says(ctx, 'Done.')), 'Read the mails');
+  await ended();
+  const { store, chats } = { store: h.engine['store'], chats: h.engine['chats'] };
+  const fork = chats.get(h.chat('Fork').id)!;
+  for (const r of store.db.prepare('SELECT at, item FROM transcript WHERE chat_id = ? ORDER BY seq').all(h.chat('Lead').id)) store.appendTranscript(fork.id, String(r.at), JSON.parse(String(r.item)) as TranscriptItem);
+  Object.assign(fork, { createdAt: new Date(Date.now() + 1_000).toISOString(), lastTurnAt: h.chat('Lead').lastTurnAt, userSpokeAt: new Date().toISOString() });
+  await quiet();
+  expect([points.length, looks().length, h.engine.snapshot().unheard!.today]).toEqual([1, 1, 1]);
+  // An agent of the same message reports there alone.
+  shift = 5_000;
+  reads({ emit: (e: { item: TranscriptItem }) => h.engine['transcript'](fork.id, e.item) } as never, 'Left out: the mails of June.');
+  shift = 12 * 60_000;
+  await ended(2);
+  expect(points[1]!.text).toMatch(/===== THE POINTS =====\n1\. \[left out\] the mails of June\.\n\n=====/);
+  expect(looks()[0]).toMatchObject({ chatId: fork.id, points: { elsewhere: 1 } });
 });
