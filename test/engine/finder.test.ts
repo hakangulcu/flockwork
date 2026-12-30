@@ -962,6 +962,7 @@ it('knows which chat of the Claude app started which, also from another project 
   session('s-said', two, 'Started in its words');
   session('s-later', one, 'Proposed, started later');
   session('s-own', one, 'By the user');
+  session('s-freed', one, 'Set free before');
   const started = 'Started session "x" (session_id: local_said, name: said-1). It runs on its own.';
   write(fileOf('s-lead', one), calls('1', 'mcp__ccd_session__start_session', { initiation: 'user_asked', title: 'x', prompt: 'p' }), gives('1', started, [{ type: 'text', text: started }]));
   appRecord('lead', 's-lead');
@@ -972,6 +973,8 @@ it('knows which chat of the Claude app started which, also from another project 
   const lead = await open('s-lead', one, '', { entrypoint: 'claude-desktop' });
   await open('s-said', two, '', { entrypoint: 'claude-desktop' });
   await open('s-own', one, '', { entrypoint: 'claude-desktop' });
+  appRecord('freed', 's-freed', { lineageDetached: true, spawnedFrom: { sessionId: 'local_lead', title: 'The lead' } });
+  await open('s-freed', one, '', { entrypoint: 'claude-desktop' });
   await start();
   await h.waitFor(() => h.chat('Started in its words')?.startedBy, 'who started it');
   const { id } = h.chat('Lead');
@@ -981,7 +984,7 @@ it('knows which chat of the Claude app started which, also from another project 
   await open('s-later', one, '', { entrypoint: 'claude-desktop' });
   await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
   expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
-  expect(h.chat('By the user').startedBy ?? null).toBeNull();
+  expect(['By the user', 'Set free before'].map((name) => h.chat(name).startedBy)).toEqual([undefined, null]); // null: somebody else began it (sort.ts)
 
   // Set free, by the chat or by the user: the record keeps who started it, and says so beside that.
   const free = { lineageDetached: true, lineageDetachedBy: 'agent' };
