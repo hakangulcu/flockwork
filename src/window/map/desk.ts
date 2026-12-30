@@ -139,3 +139,21 @@ export class Desk {
     return ok;
   }
 }
+
+// What the app itself placed is told to the engine once. When it refused that, or the way there broke, it is told again as soon as `on` is
+// another one, the connection and what the engine keeps, and never before: so nothing is sent again and again.
+export class Teller<T> {
+  private told = '';
+  private refused: string | null = null;
+  constructor(private send: (what: T) => Promise<boolean>, private failed: () => void) {}
+  tell(what: T, on: string): void {
+    const text = JSON.stringify(what);
+    if (text === this.told || on === this.refused) return;
+    this.told = text;
+    void this.send(what).then((ok) => {
+      if (ok) return;
+      [this.told, this.refused] = ['', on];
+      this.failed();
+    });
+  }
+}

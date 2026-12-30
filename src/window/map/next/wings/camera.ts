@@ -695,7 +695,7 @@ function firstIn(m: Model, id: string): Chat | undefined {
 const ITS_NAME = 180;
 function withItsChat(m: Model, a: Agent, covered: number): void {
   const c = a.chat;
-  const [H, h] = [half(m), (c.h ?? 0) / 2];
+  const [H, h] = [half(m), withButtons(c) / 2];
   const [x, y] = [a.x - c.x + c.X, a.y - c.y + c.Y];
   const k = m.auto ? wanted(m)[0] : (m.aim?.[0] ?? m.k);
   const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / k), Math.max(c.X + H, x + ITS_NAME / k)];
@@ -704,6 +704,8 @@ function withItsChat(m: Model, a: Agent, covered: number): void {
   const [y0, y1] = [Math.max(Math.min(c.Y - h, y - 24), c.Y + h - long), Math.min(Math.max(c.Y + h, y + 24), c.Y - h + long)];
   reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
 }
+// How high a card is where it comes to stand: there its buttons have room.
+const withButtons = (c: Chat): number => (c.mute ? c.tall : (c.h ?? 0));
 function follow(m: Model): void {
   const { id, covered } = m.shows!;
   if (!m.moving) m.shows = null;
@@ -713,7 +715,7 @@ function follow(m: Model): void {
   if (o?.is === 'agent' && !o.listed) withItsChat(m, o, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
-    reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
+    reveal(m, c.X, c.Y, half(m), covered, withButtons(c) / 2);
   }
   else if (job) reveal(m, job.X, job.Y + ((DOWN - UP) / 2) * m.Z, half(m), covered, ((UP + DOWN) / 2) * m.Z);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
@@ -777,7 +779,7 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
     return a >= lo - spare && b <= hi + spare ? was : clamp(was, lo + long / 2 - at, Math.max(lo + long / 2, hi - long / 2) - at);
   };
   const { k, tx, ty } = m;
-  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
+  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, withButtons(c) * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
 // Goes to those that lie outside in that direction, at the size one looks at now: to the first of those who need him there, as the word
 // names them, and when nobody does at most one window far. Says whether the map goes anywhere for it.
@@ -822,22 +824,22 @@ export function toTask(m: Model, t: Isle): void {
     byHand(m); // while it shows who heard a sentence nobody goes
     return void ([m.aim, m.swift, m.moving] = [fitIt(around(groundsOf(m, t, seatOf(t)))), 0.9, true]);
   }
-  const back = m.on?.back ?? { look: at, rest: rests(m), fits: m.fits, window: windowOf(m), places: m.isles!.key };
+  const back = m.on?.back ?? { look: at, rest: rests(m), fits: m.fits, window: windowOf(m) };
   m.on = { id: t.id, back, at, box: [0, 0, 1, 1], window: windowOf(m), side: m.side, aside: false, news: '', next: '' };
   const box = meet(m, fitIt);
   byHand(m);
   [m.aim, m.swift, m.moving] = [fitIt(box), 0.9, true];
   Object.assign(m.on, { at: m.aim, box });
 }
-// All of them, exactly as he saw them before. Only when it was the app that showed him all, and the window or a place is another one
-// since, all are fitted into it again. Says false when no task was alone.
+// All of them, exactly as he saw them before, whoever came or went meanwhile: the words at the edge count who is out of sight. Only when it
+// was the app that showed him all, and the window is another one since, all are fitted into it again. Says false when no task was alone.
 export function fromTask(m: Model): boolean {
   if (!m.on || m.heard) return false;
-  const { look, rest, fits, window, places } = m.on.back;
+  const { look, rest, fits, window } = m.on.back;
   m.on = null;
   byHand(m);
   [m.swift, m.moving, m.chosen, m.fits] = [0.9, true, rest, fits];
-  if ((rest || fits) && (window !== windowOf(m) || places !== m.isles?.key)) {
+  if ((rest || fits) && window !== windowOf(m)) {
     if (fits) refit(m, true);
     else [m.auto] = [true, settle(m, true)];
   } else m.aim = look;

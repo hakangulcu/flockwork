@@ -21,13 +21,13 @@ const joins = (model: Model, id: Id): boolean => !taskOf(model, id) || !keyOf(mo
 
 // Two tasks that build two answers to one question stand below each other, with the question above them. The app makes this group and
 // keeps it nowhere: as soon as he puts one of the two somewhere himself, his order counts.
-const pairsOf = (model: Model, project: Project, apart: (a: Id, b: Id) => boolean): Arranged['groups'] =>
+const pairsOf = (model: Model, project: Project, isPut: (id: Id) => boolean, group: (id: Id) => Id | null): Arranged['groups'] =>
   model.tasks.flatMap((t) => {
     const two = t.projectId === project.id && !t.pair?.made ? pairOf(model, t) : null;
     if (!two) return [];
     const chats = two.flatMap((x) => whoBuilds(x) ?? []);
-    const [a, b] = two.map((x, i) => leadOf(model, x.id)?.id ?? chats[i]!) as [Id, Id];
-    return chats.length === 2 && chats.every((id) => model.chat(id)) && !apart(a, b) ? [{ id: PAIR + t.id, name: lastOf(two[0].pair.question), chats }] : [];
+    const [a, b] = two.map((x, i) => group(leadOf(model, x.id)?.id ?? chats[i]!));
+    return chats.length === 2 && chats.every((id) => model.chat(id) && !isPut(id)) && a === b ? [{ id: PAIR + t.id, name: lastOf(two[0].pair.question), chats }] : [];
   });
 
 export function arrangedOf(model: Model, project: Project, tasks: readonly Task[]): Arranged {
@@ -38,7 +38,7 @@ export function arrangedOf(model: Model, project: Project, tasks: readonly Task[
       const p = free ? free.cards.get(c.id) : project.places?.[keyOf(model, c.id)];
       return p ? [[c.id, free ? { x: p.x, y: p.y } : { x: p.x * REM, y: p.y * REM }]] : [];
     })),
-    groups: pairsOf(model, project, (a, b) => (free ? free.cards.has(a) || free.cards.has(b) || free.of.get(a) !== free.of.get(b) : [a, b].some((id) => project.places?.[keyOf(model, id)]))),
+    groups: pairsOf(model, project, (id) => (free ? free.cards.has(id) : !!project.places?.[keyOf(model, id)]), (id) => free?.of.get(id) ?? null),
     joins: new Set(chats.filter((c) => joins(model, c.id)).map((c) => c.id)),
     ...(free ? { free } : {}),
   };

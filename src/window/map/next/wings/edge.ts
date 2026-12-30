@@ -4,9 +4,10 @@
 import { ENDED } from '../../../counts';
 import { farY } from './beyond';
 import { TABS, isOn, isThere } from './focus';
-import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
+import { ease, one, type Card, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
-import { firstOf, wrap } from './text';
+import { CLOSE } from './steps';
+import { farAt, firstOf, wrap } from './text';
 import { UP, groundOf, trackAt, type Track } from './tracks';
 import { askers, badOnes, brokenOnes, endedOnes, plural, wantHim } from './world';
 
@@ -137,7 +138,7 @@ function shutOf(m: Model, c: Chat): Shut | null {
 // many lines as have room.
 function beginOf(m: Model, c: Chat): string[] | null {
   const high = c.folded ? c.askF : c.askH;
-  if (!high || !c.t || !isLoose(m) || closes(m)) return null;
+  if (!high || !c.t || m.isles || !isLoose(m) || closes(m)) return null;
   const [y, { Z }] = [(v: number) => (c.y + c.askY + v) * m.k + m.ty, m];
   if (y(high) <= low(m) - MIDDLE) return null;
   const [size, weight, room] = [one(m, 'type-words'), c.folded ? 400 : 500, 2 * half(m) - 2 * one(m, 'card-pad')];
@@ -246,11 +247,23 @@ export const highest = (m: Model, x0: number): number => (isUnder(m, x0) ? m.top
 export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number, covered: number): boolean {
   return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= (isLoose(m) ? low(m) - MIDDLE : m.VH);
 }
+// Of what he holds, something lies over that card.
+export const isUnderHand = (m: Model, c: Chat): boolean => m.hand.size > 0 && !m.hand.has(c.id) && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
+// On the free map: whether its buttons, on the card as high as it is with them, cannot stand there now, so the card itself has to say what it
+// asks. full: that card. Not while the map glides: then they are only shut.
+export function isMute(m: Model, c: Chat, full: Card): boolean {
+  if (!m.isles || !(c.folded ? c.askF : c.askH)) return false;
+  if (!(m.alive && c.steps.all ? c.steps.all.on : m.k > farAt(m) * CLOSE) || isUnderHand(m, c)) return true;
+  if (!isLoose(m)) return false;
+  const from = c.y - full.h / 2 + 61 + (full.name.length * 24 + full.about.length * (c.builds ? 23 : 20) + full.say.length * 21) * m.Z; // askY in paint.ts
+  const [x, H] = [c.x * m.k + m.tx, (half(m) - one(m, 'card-pad')) * m.k];
+  return !isClear(m, x - H, from * m.k + m.ty, x + H, (from + (c.folded ? c.askF : c.askH)) * m.k + m.ty, m.side);
+}
 // The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
 // the box that has the question and the buttons. While the map slides after a drop they come once the map and the card stand: the
 // time that a button has to stand still before a press counts (allowGuard.ts) begins then, and not in the last px of the way. Nor are they
 // there while its card fades, as another task is on, or from so far that he cannot read them.
-export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => m.near >= 0.5 && isOn(m, c) && (!m.isles || c.vis >= 0.99) && (c.steps.all?.a ?? 0) >= 0.5 && c.inside >= 0.99 && !c.shut && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => m.near >= 0.5 && isOn(m, c) && (!m.isles || c.vis >= 0.99) && (c.steps.all?.a ?? 0) >= 0.5 && c.inside >= 0.99 && !c.shut && !c.mute && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
 
 /* ---------- him ---------- */
 
