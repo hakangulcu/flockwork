@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AccountSharingChoices } from '../../src/shared/protocol.js';
+import type { AccountSharingChoices, Chat, Task } from '../../src/shared/protocol.js';
 import { loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, unusableAccountFolders } from '../../src/engine/accounts.js';
 import type { AccountProbe } from '../../src/engine/adapters/types.js';
 import { syncSecondaryGeminiConfig } from '../../src/engine/adapters/gemini-common.js';
@@ -351,3 +351,48 @@ it('a second Claude login with the same email is the same account only in the sa
     message: 'Claude Personal is signed in as me@x.com, the same account as Claude Work. To use another one, sign out here, then sign in with it.',
   });
 });
+
+// Off: Chats talk across accounts. The only account left is that of the reader, so nothing but this one side is behind a wall.
+it.each(['an account that was removed since', 'a chat found outside that runs on an account that is not in the app', 'a chat found outside whose account nobody knows'])(
+  'a summary and a note of the app leave out what may come from behind a wall, also where only this stands there: %s',
+  async (behind) => {
+    const isRemoved = behind.includes('removed');
+    const home = temp();
+    const looks = [{ color: 'blue' as const, icon: 'briefcase' as const }, { color: 'orange' as const, icon: 'person' as const }];
+    h = await startHarness({
+      home,
+      accounts: [
+        { name: 'Claude Work', provider: 'claude', configDir: null, look: looks[0]! },
+        ...(isRemoved ? [{ name: 'Claude Personal', provider: 'claude' as const, configDir: path.join(home, '.claude-personal'), look: looks[1]! }] : []),
+      ],
+    });
+    const { projectId } = await h.setup({ Reader: 'Claude Work', Older: 'Claude Work', Found: 'Claude Work' });
+    const inside = h.engine as unknown as { store: Store; chats: Map<string, Chat>; saveChat(c: Chat): void; tellBaseWentOn(task: Task, said: string, know: ReadonlySet<string>): void };
+    const turn = async (chat: string) => {
+      const before = h.turns.length;
+      expect(await say(h.chat(chat).id)).toBe('taken');
+      return (await h.waitFor(() => h.turns.slice(before).find((t) => t.chat === chat && t.result !== null), `a turn of ${chat}`)).prompt;
+    };
+    for (const chat of ['Reader', 'Older']) await turn(chat);
+    if (isRemoved) await h.cmd({ type: 'remove_account', accountId: h.account('Claude Personal').id });
+    else inside.saveChat(Object.assign(inside.chats.get(h.chat('Found').id)!, { found: 'claude_app', runsOn: behind.includes('nobody') ? null : 'another account' }));
+    const task = await h.cmd<Task>({ type: 'create_task', projectId, name: 'of nobody' }); // no chat says whose it was
+    const news = () => {
+      inside.tellBaseWentOn(task, 'Its branch was merged into main.', new Set([h.chat('Older').id]));
+      return h.engine.snapshot().messages.filter((m) => m.to === h.chat('Reader').id && m.from === 'app' && m.status === 'queued').map((m) => m.text).join();
+    };
+    const summary = async () => {
+      inside.store.appendTranscript(h.chat('Reader').id, new Date().toISOString(), { type: 'note', text: 'Words of somebody' });
+      await h.cmd({ type: 'start_fresh_chat', chatId: h.chat('Reader').id });
+      return turn('Reader');
+    };
+    const stored = async () => {
+      inside.store.putHandoff(h.chat('Older').id, { brief: 'Summary from before, with words of somebody' });
+      return turn('Older');
+    };
+    const all = async () => [news().includes('Its branch'), (await summary()).includes('Words of somebody'), (await stored()).includes('Summary from before')];
+    expect(await all()).toEqual([true, true, true]);
+    await h.cmd({ type: 'set_chats_cross_account', on: false });
+    expect(await all()).toEqual([false, false, false]);
+  },
+);
