@@ -2,6 +2,7 @@
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
 import { farRoom, pick } from './beyond';
 import { brief, calmWings, fewOf } from './calm';
+import { glideFree, holdFree, nameGround, rowOf, standFree } from './free';
 import { BEHIND } from '../../../../shared/says';
 import { HALVES, MIN, WINGS, ahead, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
@@ -183,7 +184,7 @@ function sizes(m: Model): void {
     if (folds !== c.folded) [c.folded, c.kept] = [folds, 0];
   }
   for (const c of m.chats) {
-    const row = c.parent ? c.parent.kids : m.roots;
+    const row = rowOf(m, c);
     const next = row[row.indexOf(c) + 1];
     ease(m, c, 'vis', 1, 5);
     c.lone = m.chats.length === 1 && !c.big;
@@ -219,6 +220,7 @@ function glide(m: Model): void {
     ease(m, o, 'x', o.X, 7);
     ease(m, o, 'y', o.Y, 7);
   }
+  if (m.isles) glideFree(m);
   if (m.held) m.hand = new Set([m.held.id, ...m.held.all.map(([c]) => c.id)]);
   else if (m.hand.size && !m.chats.some((c) => m.hand.has(c.id) && Math.hypot(c.X - c.x, c.Y - c.y) > 0.5)) m.hand = new Set();
   frames(m);
@@ -234,6 +236,7 @@ function glide(m: Model): void {
 
 // While he holds something all others stand still; who comes meanwhile gets his place when he lets go.
 function hold(m: Model): void {
+  if (m.isles) holdFree(m);
   const { all, by } = m.held!;
   for (const [c, x, y] of all) {
     const [dx, dy] = [x + by.x - c.x, y + by.y - c.y];
@@ -248,6 +251,7 @@ function hold(m: Model): void {
   for (const t of m.jobs) if (Number.isNaN(t.x)) [t.X, t.Y, t.vis] = [t.lead.X, t.lead.Y, 0];
 }
 function place(m: Model): void {
+  if (m.isles) return standFree(m);
   const him = stand(m);
   if (him) [m.him.X, m.him.Y] = [him.x, him.y];
 }
@@ -390,6 +394,7 @@ export function foldedWords(m: Model, c: Chat): string[] {
 
 export function bounds(m: Model): [number, number, number, number] {
   let [x0, y0, x1, y1] = [m.him.x - 40, m.him.y - 40, m.him.x + 60, m.him.y + 40];
+  if (m.isles) for (const b of nameGround(m)) [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   for (const c of m.chats) {
     if (c.vis < 0.3) continue;
     x0 = Math.min(x0, c.x - c.ext.L);
@@ -403,6 +408,8 @@ export function bounds(m: Model): [number, number, number, number] {
     [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   }
   for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
+  if (m.isles) for (const c of m.roots) if (c.order && !c.away) y0 = Math.min(y0, c.y - 90 * m.Z);
+  if (m.isles) y1 += 56 / Math.max(0.3, m.isles.scale); // clear of the band at the lower edge: with Fit and by hand the same look shows the same
   return [x0, y0, x1, y1];
 }
 

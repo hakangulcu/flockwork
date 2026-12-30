@@ -11,11 +11,12 @@ import { isValidElement, memo, useCallback, useContext, useEffect, useImperative
 import { flushSync } from 'react-dom';
 import { events, type MapState } from '../../../../shared/map-data';
 import { isStray, type PressAt } from '../../../allowGuard';
-import type { Id, TranscriptEvent } from '../../../../shared/protocol';
+import type { FreeAct, Id, TranscriptEvent } from '../../../../shared/protocol';
 import { IconButton } from '../../../components/parts';
 import { literal } from '../../../literal';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
+import { read, write } from '../../../state/sizes';
 import { isLate, isLong, useInFront, useLooks, type Looked } from '../../../state/looks';
 import { BUNCH, PAIR, carry, type Arranged, type Held } from '../hands/places';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
@@ -25,6 +26,7 @@ import { farKey, farY } from './beyond';
 import { byHand, byWheel, endOf, fit, fitTo, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
+import { isShown, isleBy, isleOfOlder, remembered, toTell, type Recalled } from './free';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Fits, type Model, type Told } from './model';
@@ -64,6 +66,8 @@ export interface WingsProps {
   arranged?: Arranged; // where he put chats, and his groups
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
+  onPlaced?(act: FreeAct): void; // the free map found a place for what had none (free.ts): it is told once
+  sorts?: ReactNode; // under his name, and on the free map under that of the chats in no task: one button
   tools?: ReactNode; // more words among the tools at the foot
   more?: ReactNode; // more words under the head
   under?: ReactNode; // a line of its own below these
@@ -84,7 +88,8 @@ export interface WingsHandle {
 }
 
 const BEAT = 15_000; // ages go on by themselves
-const placesOf = (m: Model): string => JSON.stringify([...m.places]);
+const placesOf = (m: Model): string => JSON.stringify([[...m.places], m.isles?.key]);
+const ROOM = 'map:free:'; // so the window remembers who made room for whom, by project
 
 // Another project is another map, and so is the same one when it opens anew: nothing of the old one is left in it. Within half an
 // hour a project comes back in the order in which he left it.
@@ -136,6 +141,8 @@ function thingOf(m: Model, id: string): Thing | null {
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id.startsWith('you|')) return { kind: 'chat', id: id.slice(4) }; // the line of his order
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
+  const isle = isleOfOlder(m, id);
+  if (isle) return { kind: 'older', chatIds: isle.older };
   const tells = id.startsWith(TOLD) ? m.byId.get(id.slice(TOLD.length)) : undefined;
   if (tells) return tells.is === 'chat' && tells.told ? { kind: 'told', chatId: tells.id, look: tells.told.look } : null;
   const c = m.byId.get(id.replace(/^done:/, ''));
@@ -158,7 +165,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -180,6 +187,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [edges, setEdges] = useState<Outside[]>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
+  const sorter = useRef<HTMLDivElement>(null);
+  const placed = useRef({ onPlaced, told: '', kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
+  placed.current.onPlaced = onPlaced;
   const covered = useRef(0);
   covered.current = sideWidth;
   const isBehind = useContext(Behind); // the small window: nothing is drawn that nobody sees
@@ -191,6 +201,21 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   /* ---------- the picture ---------- */
 
+  // The free map stands: what the app itself placed is told once, and who makes room for whom stays in this window.
+  const keepPlaces = (m: Model) => {
+    if (!m.isles || opens(m)) return;
+    const { current: p } = placed;
+    p.next = m.clock + 500;
+    const act = p.onPlaced && !m.offline ? toTell(m) : null;
+    const told = JSON.stringify(act);
+    if (act && told !== p.told) {
+      p.told = told;
+      p.onPlaced!(act);
+    }
+    const kept = JSON.stringify(remembered(m));
+    if (kept !== p.kept) write(ROOM + project, JSON.parse(kept));
+    p.kept = kept;
+  };
   const step = useCallback((now: number) => {
     const [m, r, el] = [model.current!, run.current, canvas.current];
     r.frame = 0;
@@ -251,6 +276,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
+    const isle = m.naming && m.isles?.all.find((t) => t.id === m.naming!.id);
+    if (isle) m.naming!.el.style.transform = `translate(${(isle.him.x + one(m, 'him-r')) * m.k + m.tx - m.naming!.el.offsetWidth}px,${isle.him.y * m.k + m.ty - 17}px)`;
+    const other = m.isles ? m.isles.all.find((t) => t.other)! : m;
+    if (sorter.current) {
+      sorter.current.style.transform = `translate(${other.him.x * m.k + m.tx}px,${(other.him.y + 60) * m.k + m.ty}px)`;
+      sorter.current.style.visibility = m.isles && !isShown(m.isles.all.at(-1)!) ? 'hidden' : '';
+    }
     m.alive = true;
     setFree(isLoose(m));
     setNames(canName(m));
@@ -268,8 +300,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     const rests = !goes && !m.moving && m.still >= 11;
     const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
-    if (!rests) wake();
+    if (!rests || (m.isles && opens(m))) wake();
     else r.last = 0;
+    if (m.isles && (rests || m.clock > placed.current.next)) keepPlaces(m);
     if (!rests && !comes) return;
     if (comes) awaited.current = null;
     // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
@@ -309,6 +342,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     };
     if (!model.current) {
       const m = (model.current = newModel(valuesOf((n) => css.getPropertyValue(n)), measure, Date.now()));
+      m.recalled = read(ROOM + project) as Recalled | null;
       const was = maps.get(project);
       if (was && !isLong(was.looked)) asLeft(m, was.m);
       maps.set(project, { m, looked });
@@ -454,10 +488,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const some = m.byId.get(id.replace(/:all$/, ''));
     if (some?.is === 'chat' && some.asked) return (toggle(m, id), wake());
     const g = m.bunches.find((b) => BUNCH + b.id === id);
-    if (g) {
+    const isle = isleBy(m, id);
+    if (g || isle) {
       const at = root.current!.getBoundingClientRect();
       const from = document.activeElement as HTMLElement | null;
-      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * m.k + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
+      const [x, y] = g ? [Math.min(...g.chats.map((c) => c.x - half(m))), g.frame.y + 30] : [isle!.him.x, isle!.him.y + 40];
+      return call.current.onGroup?.((g ?? isle)!.id, { x: at.left + x * m.k + m.tx, y: at.top + y * m.k + m.ty }, from?.dataset.reach === id ? from : null);
     }
     const t = thingOf(m, id);
     if (t) call.current.onOpen(t);
@@ -767,6 +803,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           {x}
         </Ask>
       ))}
+      {sorts && <div ref={sorter} className="wings-sorts">{sorts}</div>}
       <div className="wings-band" data-at="top" />
       <div className="wings-band" data-at="foot" />
       <div ref={top} className="wings-top" role="status" data-covers>

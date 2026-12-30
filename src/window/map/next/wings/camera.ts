@@ -2,6 +2,7 @@
 // there. A small map is shown in a closer way before its words get small. The sentence at the top left stays free.
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
+import { asIsle, nameGround } from './free';
 import { bounds, layout } from './layout';
 import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
@@ -231,7 +232,7 @@ export function fitted(m: Model, spare = 0): Look {
     // His line to it, with his words on it.
     if (c.his) {
       const said = c.order ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 34 : 0;
-      see(m.him.x + (Math.abs(m.him.y - c.y) < 1 ? 0 : 60), c.y - said - 8);
+      asIsle(m, c, () => see(m.him.x + (Math.abs(m.him.y - c.y) < 1 ? 0 : 60), c.y - said - 8));
     }
     if (!winged(m, c, 'L')) {
       see(c.x - half(m), c.y - c.U);
@@ -247,6 +248,7 @@ export function fitted(m: Model, spare = 0): Look {
     const top = named.at(-1);
     if (top && c.groups.length) see(top.x - 14 - (c.headW || 320), top.y - (top.hp ?? 0) / 2 - 32);
   }
+  if (m.isles) for (const b of nameGround(m)) see(b[0], b[1]);
   for (const t of m.jobs) if (t.vis >= 0.3) see(t.x - half(m), t.y - UP * m.Z);
   if (m.step.below || need > free(a)) {
     m.step.below = true;
@@ -328,7 +330,7 @@ function cutIt(m: Model, lay: () => void): void {
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
-  const { all } = m;
+  const { all, rows } = m;
   m.all = null;
   for (const c of m.chats) c.kept = 0;
   if (!soft) (m.before ?? m).lettering = null;
@@ -343,9 +345,24 @@ export function settle(m: Model, soft = false): void {
     m.laid = from;
     layout(m);
   };
+  if (m.isles?.drawn && !opens(m)) {
+    // Nobody changes his place because the window does: only the look goes there.
+    m.rows = Math.max(0, rows);
+    layAll();
+    anew(m);
+    [m.aim, m.still, m.swift, m.alive] = [null, soft ? 0 : 9, soft ? 0.9 : 0, soft && alive];
+    [m.k, m.tx, m.ty] = soft ? was : wanted(m);
+    return;
+  }
   setScale(m, 1);
   m.head = HEAD;
-  for (let l = 0; l < 3; l++) {
+  const drawn = m.isles && !m.isles.fresh ? m.isles.drawn : null; // as it was when all got their places
+  if (drawn) {
+    setScale(m, drawn.KF);
+    setLevel(m, drawn.level);
+    layAll();
+    anew(m);
+  } else for (let l = 0; l < 3; l++) {
     setLevel(m, l);
     layAll();
     anew(m);
@@ -354,6 +371,13 @@ export function settle(m: Model, soft = false): void {
     if (k < 0.9 && l < 2) continue;
     anew(m);
     k = shrink(m, k, layAll);
+    if (m.isles && !isRead(m, k)) {
+      setScale(m, 1);
+      setLevel(m, 1);
+      layAll();
+      anew(m);
+      break;
+    }
     if (!isRead(m, k)) {
       cutIt(m, layAll);
       break;
@@ -366,6 +390,7 @@ export function settle(m: Model, soft = false): void {
     break;
   }
   countRows(m, from);
+  if (m.isles) m.isles.drawn = { level: m.level, KF: m.KF };
   // In another window he goes on looking at all of it; so are all who heard a sentence shown, also on a map that is lit as it opens.
   if (m.cut && (all || m.heard)) m.all = all ?? { over: false, lettering: null };
   m.aim = null;
@@ -407,6 +432,7 @@ function goOver(m: Model, { KF, rows, ...way }: Way): void {
 // A map that is cut can be read as a whole again after somebody went, or a card got smaller. To find that out it is laid out several
 // times: once for all changes within WAITS, and never in between.
 function wayBack(m: Model): Way | null {
+  if (m.isles) return null;
   const news = `${newsOf(m)}|${m.beyond.length}`;
   if (m.tried.news !== news) m.tried = { news, wait: m.tried.wait || WAITS };
   if (!m.tried.wait) return null;
@@ -458,7 +484,7 @@ export function look(m: Model): boolean {
   if (m.side && !m.held && !m.fits && fill(m, to ?? [m.k, m.tx, m.ty])) to = m.aim;
   if (m.auto && to && !m.all) {
     const [k] = to;
-    const other = !m.cut && m.loose <= 0 && (!isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05)));
+    const other = !m.isles && !m.cut && m.loose <= 0 && (!isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05)));
     m.low = other ? m.low + m.dt : 0;
     if (m.low > WAITS) goOver(m, asOpened(m));
   }
@@ -468,6 +494,8 @@ export function look(m: Model): boolean {
   }
   const d = Math.abs(to[0] - m.k) * 900 + Math.abs(to[1] - m.tx) + Math.abs(to[2] - m.ty);
   if (d < 0.4 || !m.alive) {
+    // Once it stands it stays: what grows on it does not move the map under him.
+    if (m.isles && m.auto && !opens(m) && m.alive) [m.auto, m.chosen] = [false, true];
     [m.k, m.tx, m.ty] = to;
     if (!m.auto) m.aim = null;
     m.still++;

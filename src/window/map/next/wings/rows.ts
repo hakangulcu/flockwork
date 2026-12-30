@@ -4,6 +4,7 @@
 // fitted, when a height or a place on it changed and when another chat unfolds: it lays the map out several times, so not often.
 import { SMALL, fitted, anew } from './camera';
 import { isCut } from './edge';
+import { nameGround } from './free';
 import { layout } from './layout';
 import { MIN, level, one, type Chat, type Model } from './model';
 import { ground } from '../hands/places';
@@ -115,14 +116,14 @@ export function roofOf(m: Model, c: Chat): number {
     ...m.chats.filter((q) => q !== c && q.vis > 0.05 && (!m.hand.has(q.id) || m.hand.has(c.id))).flatMap((q) => ground(m, q).map((b) => [q.x + b[0], q.y + b[1], q.x + b[2], q.y + b[3]] as const)),
     ...m.jobs.filter((t) => t.vis > 0.05 && (!m.hand.has(t.lead.id) || m.hand.has(c.id))).map((t) => groundOf(m, t)),
     ...m.bunches.map(({ frame: f }) => [f.x, f.y, f.x + 2 * H, f.y + m.head] as const),
-    [m.him.x - r, m.him.y - r, m.him.x + r, m.him.y + r] as const,
+    ...(m.isles ? nameGround(m) : [[m.him.x - r, m.him.y - r, m.him.x + r, m.him.y + r] as const]),
   ];
   return Math.min(...all.filter(([x0, , x1, y1]) => x0 < c.x + H && x1 > c.x - H && y1 > low).map(([, y0]) => y0)) - 12;
 }
 
 // Lays the map as it would stand at rest, and puts all back: what glides goes on gliding from where it is.
 export function asIfStill<T>(m: Model, look: () => T): T {
-  const all: object[] = [m, m.him, ...m.chats, ...m.jobs, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values()];
+  const all: object[] = [m, m.him, ...(m.isles ? [m.isles, ...m.isles.all, ...m.isles.all.map((t) => t.him)] : []), ...m.chats, ...m.jobs, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values()];
   const inner = m.chats.flatMap((c) => [c.ext, c.bow, c.lev, c.low]);
   const was = [...all, ...inner].map((o) => [o, { ...o }] as const);
   try {

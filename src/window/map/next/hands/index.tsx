@@ -32,7 +32,7 @@ import { PAIR, isPair } from './places';
 import { useHands } from './useHands';
 import './hands.css';
 
-export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'told' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'under' | 'children'> & {
+export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'told' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'onPlaced' | 'tools' | 'more' | 'under' | 'children'> & {
   ref?: Ref<MapHandle>;
   acts: OverActs & TaskActs;
   offers: Offers;

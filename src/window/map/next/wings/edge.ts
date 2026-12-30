@@ -36,13 +36,13 @@ export function toolsAre(m: Model, high: number): boolean {
 export const isCut = (m: Model): boolean => (m.all ? m.all.over : m.cut);
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m) || m.short;
 export const rests = (m: Model): boolean => m.auto || m.chosen;
-export const closes = (m: Model): boolean => rests(m) && (isCut(m) || m.short); // at rest as the app shows it: by hand he sees that it goes on
+export const closes = (m: Model): boolean => !m.isles && rests(m) && (isCut(m) || m.short); // at rest as the app shows it: by hand he sees that it goes on
 export const rightOf = (m: Model): number => m.VW - m.side; // the side counts as outside
 // Whether the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
 const isUnder = (m: Model, x0: number): boolean => isCut(m) || x0 < m.top.right + 90;
 export const isTopped = (m: Model, c: { x: number }): boolean => isUnder(m, (c.x - half(m)) * m.k + m.tx);
 function isShort(m: Model): boolean {
-  if (!rests(m) || isCut(m) || (m.auto && !m.side)) return false;
+  if (m.isles || !rests(m) || isCut(m) || (m.auto && !m.side)) return false;
   const goesOut = (c: { x: number }, y0: number, y1: number, [begins, ends]: readonly [number, number] = [OPENS, SHUT]) => {
     const [x, H, top, end] = [c.x * m.k + m.tx, half(m) * m.k, y0 * m.k + m.ty, y1 * m.k + m.ty];
     if (x - H < -0.5 || x + H > rightOf(m) + 0.5) return true;
@@ -266,6 +266,7 @@ export function seat(m: Model): Seat | null {
   m.slid = false;
   m.hisX = m.hisY = null;
   moved(m);
+  if (m.isles) return null;
   const R = Math.max(one(m, 'him-r') * m.k, 17);
   const at = LAST + R;
   const own: Seat = { x: m.him.x, y: m.him.y, on: null };

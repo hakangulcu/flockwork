@@ -1,4 +1,4 @@
-// Several pieces of work at once in one project, to look at them from afar (?afar=four, lead, many, shape, nine, full, and those of jobs-day.ts): every name and word here is made up.
+// Several pieces of work at once in one project, to look at them from afar (?afar=four, lead, many, shape, nine, full, usual, and those of jobs-day.ts): with &tasks they stand in his tasks. Every name and word here is made up.
 import type { AgentJob, Chat, ChatAgent, EngineEvent, Id, ChatWords, MergeState, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
@@ -45,11 +45,54 @@ const nineOf = (ago: (min: number) => string): Work[] => {
   ];
 };
 
-export function withAfarDay(data: DemoData, which: string, now = Date.now()): DemoData {
+// The usual day. Twelve chats, all started outside the app, few lead others, most at rest.
+const TERM: Partial<Chat> = { found: 'terminal' };
+const APPC: Partial<Chat> = { found: 'claude_app' };
+const usualOf = (ago: (min: number) => string): Work[] => {
+  const on = (text: string, x: Partial<Chat> = TERM): Partial<Chat> => ({ ...x, state: 'working', step: { text, since: ago(1) } });
+  const w = (id: string, who: Who[]): Work => ({ id, name: null, who });
+  return [
+    w('bill', [{ n: 'Bill of November', a: 'acc-work', order: [128, 'Why is the AWS bill of November 900 dollars higher?'], says: [[36, 'Old pictures cost 610 dollars a month, and two test servers were never switched off.']], x: TERM }]),
+    w('pics', [{ n: 'Old pictures to cold storage', a: 'acc-personal', order: [34, 'Move pictures that nobody opened for a year.'], says: [[9, 'Of 48,000 pictures 31,200 can go.']], x: on('Counting the pictures of 2024') }]),
+    w('serv', [{ n: 'Servers at night', a: 'acc-gemini', order: [96, 'Which servers can sleep at night?'], says: [[58, 'Three of seven can sleep from 11 PM to 6 AM. That saves 140 dollars a month.']], x: TERM }]),
+    w('texts', [
+      { n: 'Product texts', a: 'acc-work', order: [74, 'Write the texts of all products anew, and check each one.'], says: [[12, '1,900 of 4,100 texts are written. The checker sends back one of twenty.']], x: on('Reading what came back') },
+      { n: 'Checker', a: 'acc-gemini', by: 'Product texts', says: [[4, 'Two texts name a wrong size.']], x: on('Reading texts 1,900 to 1,950') },
+      { n: 'Sizes and colours', a: 'acc-work', by: 'Product texts', says: [[27, 'All sizes come from the stock table now.']], x: TERM },
+    ]),
+    w('two', [{ n: 'Compare two models', a: 'acc-personal', order: [152, 'Which model writes better texts for less money?'], says: [[66, 'The small one is as good for short texts, at a fifth of the price.']], x: APPC }]),
+    w('gift', [{ n: 'Gift card used twice', a: 'acc-work', order: [48, 'A gift card can be used twice. Find out how.'], says: [[15, 'It happens when two pages are open. The test shows it.']], x: { ...TERM, state: 'needs_permission' }, items: [{ type: 'permission_request', requestId: 'r7', tool: 'Bash', input: { command: 'npm run try-cards -- --two-pages' } }] }]),
+    w('tax', [{ n: 'Tax is rounded twice', a: 'acc-work', order: [83, 'Some bills are one cent too high.'], says: [[41, 'The tax is rounded once now. 1,200 old bills come out right.']], x: TERM }]),
+    w('git', [{ n: 'Clean up old branches', a: 'acc-personal', order: [110, 'Which branches can go?'], says: [[104, 'Nineteen branches are merged and can go.']], x: TERM }]),
+    w('accents', [{ n: 'Titles with accents', a: 'acc-gemini', order: [142, 'Search does not find titles with accents.'], says: [[90, 'Titles with accents are found now.']], x: TERM }]),
+  ];
+};
+const sayUsual: [string, Id, Id, number, string][] = [['u1', 'texts-checker', 'texts-product-texts', 4, 'Two texts name a wrong size.'], ['u2', 'bill-bill-of-november', 'pics-old-pictures-to-cold-storage', 33, 'The old pictures cost 610 dollars a month.'], ['u3', 'bill-bill-of-november', 'texts-product-texts', 41, 'The calls to the model cost 210 dollars in November.'], ['u4', 'tax-tax-is-rounded-twice', 'texts-product-texts', 58, 'Say in no text that a price is without tax.']];
+
+// His tasks on such a day (&tasks): the name of each, and with what the works in it begin. All others are in none.
+const PLAN: Record<string, [name: string, works: string[]][]> = {
+  usual: [['AWS costs', ['pics', 'bill', 'serv']], ['AI pipeline', ['texts', 'two']], ['Checkout faults', ['gift', 'tax']]],
+  full: [['Checkout before the sale', ['faults', 'cards']], ['Refunds', ['refunds', 'bills']], ['Delivery', ['delivery']], ['Night import', ['import', 'limits']], ['Words and letters', ['words', 'letters']], ['Search', ['titles', 'sort']]],
+};
+function inTasks(which: string, project: Project, works: readonly Work[], tasks: readonly Task[], chats: readonly Chat[]): Project {
+  const plan = PLAN[which] ?? [];
+  const inGroup: Record<string, Id> = {};
+  plan.forEach(([, ids], i) => {
+    for (const w of works) {
+      if (!ids.includes(w.id)) continue;
+      const task = tasks.find((t) => t.id === w.id);
+      if (task) task.groupId = `t${i}`;
+      else for (const q of w.who) inGroup[`chat:${chats.find((c) => c.name === q.n)!.id}`] = `t${i}`;
+    }
+  });
+  return { ...project, groups: plan.map(([name], i) => ({ id: `t${i}`, name, at: null })), inGroup };
+}
+
+export function withAfarDay(data: DemoData, which: string, now = Date.now(), withTasks = false): DemoData {
   const snap = data.events[0];
   if (snap?.type !== 'snapshot') return data;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const works: Work[] = which === 'shape' ? shapeOf(ago) : which === 'nine' ? nineOf(ago) : [
+  const works: Work[] = which === 'shape' ? shapeOf(ago) : which === 'nine' ? nineOf(ago) : which === 'usual' ? usualOf(ago) : [
     {
       id: 'refunds', name: 'Refunds over two cards', task: { pull: { repo: 'demo/app', number: 212 } },
       who: [
@@ -150,9 +193,11 @@ export function withAfarDay(data: DemoData, which: string, now = Date.now()): De
   }
   const say = (id: string, from: string, to: string, min: number, text: string): Message => ({ id, from, to, kind: 'tell', text, replyTo: null, status: 'delivered', reason: null, at: ago(min) });
   if (which === 'shape') messages.push(...say4.map((x) => say(...x)));
+  else if (which === 'usual') messages.push(...sayUsual.map((x) => say(...x)));
   else if (which === 'nine') messages.push(...sayNine.map((x) => say(...x)));
-  else if (withJobs) messages.push(...(full ? [say(...sayNine[2]!), say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.')] : []), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
+  else if (withJobs) messages.push(...(full ? [...(withTasks ? [say('m6', 'letters-letters-to-shops', 'delivery-lead', 47, 'The letter needs the new delivery page.')] : []), say(...sayNine[2]!), say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.')] : []), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
   else messages.push(say('m1', 'limits-lead', 'import-lead', 9, 'The import counts as one shop too: it may send 300 a minute.'), say('m2', 'refunds-reviewer', 'refunds-lead', 21, 'One case is missing: a card that was refunded in part before.'), say('m3', 'delivery-ui-engineer', 'delivery-lead', 4, 'Two lines for long addresses.'));
-  const state = { ...snap.state, projects: [{ ...project('p-shop', 'web-shop'), ...(jobs.length ? { jobs } : {}) }, project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const shop: Project = { ...project('p-shop', 'web-shop'), ...(jobs.length ? { jobs } : {}) };
+  const state = { ...snap.state, projects: [withTasks ? inTasks(full ? 'full' : which, shop, works, tasks, chats) : shop, project('p-bot', 'help-bot')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges };
 }
