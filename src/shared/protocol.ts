@@ -6,7 +6,7 @@
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
 // 89: Task.checks and more of PullNews, and get_day.
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
-export const PROTOCOL_VERSION = 90;
+export const PROTOCOL_VERSION = 91;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -234,6 +234,7 @@ export interface Project {
   groups?: TaskGroup[]; // in the order they were made
   places?: Record<string, Place>; // by area: a task's id, lone:<project id> (Shared chats) or term:<project id> (In your terminals); on the painted map a chat outside a task has its own: chat:<its id>
   inGroup?: Record<string, Id>; // the groups of chats outside a task, by chat:<its id>. A chat in a task is in the group of that (Task.groupId)
+  free?: FreeMap; // the same on the free map, where each group is a small map of its own. Only `places` and TaskGroup.at stay apart: those are of the earlier maps
   // What agents of its Claude chats do side by side, each in a git worktree and on a branch of its own, the oldest first. Only a view:
   // the app controls none of it. Not kept on disk. Missing: none. In doubt an agent is no job, and only an agent of its chat.
   jobs?: AgentJob[];
@@ -280,6 +281,39 @@ export interface TaskGroup {
   id: Id;
   name: string;
   at: Place | null; // where its frame stands while no task is in it; null: it stands around its tasks, or where the app puts it
+}
+
+// How the free map stands, on which each group has its name in the place of "You". By group: its id, or OTHER (arranged.ts) for the chats
+// in none. By chat: the keys of Project.places, so a task's id for the chat that leads it, else chat:<its id>. A chat that was removed can
+// still be in here until the next change. A project that never had a group has none of this. All in rem.
+export interface FreeMap {
+  names?: Record<string, FreeName>; // by group: where its name stands. Missing: the app has not placed it yet
+  cards?: Record<string, FreeCard>; // by chat: the ones that he put somewhere himself; all others stand in the column of their group
+  order?: Record<string, string[]>; // by group: its chats from top to bottom. Who is not in it comes after them
+  none?: string[]; // chats that he himself put into no group: that wins over all by which the app would find them one
+  said?: true; // he was told that his groups are tasks now, or there was nothing to tell
+  gone?: Id[]; // groups in the order they were made, also removed ones: one that comes back stands where it was in Project.groups
+}
+// From where the map begins to where the name stands.
+export interface FreeName extends Place {
+  turn?: number; // he put it there, and the one with the highest number last: it stands, and the others make room. Missing: the app did
+  mid?: { chat: string; y: number }; // who stands beside the name in the column, and how far below it: so nobody moves when others come
+}
+// The upper left corner of a card, counted from the name of its group.
+export interface FreeCard extends Place {
+  of: string; // that group. In another one by now, it stands in the column there
+}
+
+// What changes on the free map. What is not named stays; null: forgotten, so the app places it. In a project without a group nothing is kept.
+export interface FreeAct {
+  names?: Record<string, FreeName | null>;
+  cards?: Record<string, FreeCard | null>;
+  order?: Record<string, string[] | null>; // a chat is in one list only: the one given here
+  none?: Record<string, boolean>; // only to take something back: `tasks` with null already says "in none, by hand"
+  said?: true;
+  // The app's own places, which it keeps so that the map is the same after a restart. Only who has none yet gets one, also a `mid`; who is not
+  // in the list of its group yet comes after the others there. What left the map meanwhile is passed over.
+  first?: true;
 }
 
 // A git repository on this Mac that a project can be made from.
@@ -1978,11 +2012,12 @@ export type WindowCommandBody =
   // All that one act changes, in one message: where areas stand, where the frames of empty groups do, and the group each
   // task is in. null: the app orders that area or frame again; the task is in no group. What is not named stays as it is,
   // and when one part of it cannot be, nothing changes. names: of groups. One that had gone comes back by it, with its id.
-  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<string, Id | null>; names?: Record<Id, string> }
+  // free: the same act on the free map. A chat that changes its group loses its place and its row there, unless `free` gives it new ones.
+  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<string, Id | null>; names?: Record<Id, string>; free?: FreeAct }
   | { type: 'make_group'; projectId: Id; name: string; place: Place | null } // an empty one. Reply data: TaskGroup
   | { type: 'rename_group'; projectId: Id; groupId: Id; name: string }
   | { type: 'remove_group'; projectId: Id; groupId: Id } // its tasks stay where they are
-  | { type: 'tidy_map'; projectId: Id } // forgets all places; the groups and what is in them stay
+  | { type: 'tidy_map'; projectId: Id; free?: boolean } // forgets all places; the groups and what is in them stay. free: those of the free map, with the order; else those of the earlier maps
   // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
   | { type: 'list_repos' }
   // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.

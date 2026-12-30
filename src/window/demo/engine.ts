@@ -690,7 +690,7 @@ export class DemoEngine implements Connection {
         this.arrange(body.projectId, (p, tasks) => removeGroup(p, tasks, body.groupId));
         return null;
       case 'tidy_map':
-        this.arrange(body.projectId, tidy);
+        this.arrange(body.projectId, (p) => tidy(p, body.free));
         return null;
       case 'answer_question': {
         this.addTranscript(body.chatId, { type: 'question_answered', requestId: body.requestId, text: body.answers ? Object.values(body.answers).join('; ') : 'Skipped.' });

@@ -120,3 +120,46 @@ it('a chat outside a task keeps its place and its group after a restart, and lea
   expect(project(projectId)).toMatchObject({ places: { [lead]: { x: 5, y: 2 } }, inGroup: { [lead]: 'g' } });
   expect(Object.keys(project(projectId).places!)).toEqual([lead]);
 });
+
+it('the free map: names, cards, the order and "in none, by hand" are there after a restart, and what the app placed first stays', async () => {
+  h = await startHarness();
+  const { projectId } = await h.setup({ Lead: 'Claude Work', Other: 'Claude Work', Third: 'Claude Work' });
+  const [lead, other, third] = ['Lead', 'Other', 'Third'].map((name) => `chat:${h.chat(name).id}`) as [string, string, string];
+  const pay = await create(projectId, 'Card payment');
+  const free = () => project(projectId).free;
+  const arrange = (what: object) => h.cmd({ type: 'arrange_map', projectId, ...what });
+
+  // Without a group there is nothing to keep of it.
+  await arrange({ tasks: { [lead]: null }, free: { first: true, names: { other: { x: 1, y: 1 } } } });
+  expect(free()).toBeUndefined();
+
+  await arrange({ names: { a: 'Release', b: 'Search' }, tasks: { [lead]: 'a', [pay.id]: 'a', [other]: 'b' }, free: { names: { a: { x: 10, y: 5, turn: 1 } }, cards: { [lead]: { x: 30, y: -4, of: 'a' } }, order: { a: [pay.id, lead] } } });
+  await arrange({ free: { first: true, names: { a: { x: 99, y: 99, mid: { chat: pay.id, y: 2 } }, b: { x: 60, y: 5 }, other: { x: 10, y: 40 }, gone: { x: 0, y: 0 } }, order: { a: [lead], b: [other], other: [third] } } });
+  await arrange({ tasks: { [other]: null } });
+  const stands = {
+    said: true, // no group before, so nothing to tell
+    names: { a: { x: 10, y: 5, turn: 1, mid: { chat: pay.id, y: 2 } }, b: { x: 60, y: 5 }, other: { x: 10, y: 40 } },
+    cards: { [lead]: { x: 30, y: -4, of: 'a' } },
+    order: { a: [pay.id, lead], other: [third] },
+    none: [other],
+  };
+  expect(free()).toEqual(stands);
+  for (const [bad, why] of [
+    [{ names: { b: { x: 'a', y: 1 } } }, 'two numbers'],
+    [{ names: { b: { x: 1, y: 1, turn: 0.5 } } }, 'whole number'],
+    [{ cards: { [third]: { x: 1, y: 1, of: 'gone' } } }, 'not on the map'],
+    [{ order: { b: ['nobody'] } }, 'there is no task'],
+  ] as const) await expect(arrange({ names: { b: 'Find' }, tasks: { [third]: 'b' }, free: bad }), why).rejects.toThrow(why);
+  await h.close(true);
+  h = await startHarness({ dataDir: h.dataDir });
+  expect(free()).toEqual(stands);
+  expect(project(projectId).groups!.map((g) => g.name)).toEqual(['Release', 'Search']);
+
+  // Who goes leaves nothing behind, and who comes into another group stands in its column.
+  await h.cmd({ type: 'finish_task', taskId: pay.id, anyway: true });
+  await arrange({ tasks: { [lead]: 'b', [other]: 'b' } });
+  expect(free()).toEqual({ said: true, names: { ...stands.names, a: { x: 10, y: 5, turn: 1 } }, order: { other: [third] } });
+  await arrange({ free: { cards: { [lead]: { x: 1, y: 1, of: 'b' } }, none: { [third]: true } } });
+  await h.cmd({ type: 'tidy_map', projectId, free: true });
+  expect(free()).toEqual({ said: true, none: [third] });
+});

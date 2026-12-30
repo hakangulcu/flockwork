@@ -1,7 +1,7 @@
 // What the user does to the map of a project. It shows at once, before the engine has kept it. When the engine refuses it, or is
 // away, all stands where it was. Every act can be taken back, one after the other, until the window closes.
 import { arrange, removeGroup, renameGroup, tidy, type Arrange } from '../../shared/arranged';
-import type { Id, Project, Task, WindowCommandBody } from '../../shared/protocol';
+import type { FreeAct, Id, Project, Task, WindowCommandBody } from '../../shared/protocol';
 import { standOf, stillThere, takeBack, type Change } from './arrange';
 import type { Kept } from './layout';
 import type { View } from './view';
@@ -51,8 +51,14 @@ export class Desk {
     const what = stillThere(on.project, on.tasks, act); // what left while the user held something
     return this.do(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { kept, ...(made ? { made } : {}) }, said);
   }
-  tidy(on: Shown, kept: Kept, view: View): Promise<boolean> {
-    return this.do(on, { type: 'tidy_map', projectId: on.project.id }, tidy, { kept, view });
+  // free: of the free map.
+  tidy(on: Shown, kept: Kept, view: View, free = false): Promise<boolean> {
+    return this.do(on, { type: 'tidy_map', projectId: on.project.id, ...(free ? { free } : {}) }, (p) => tidy(p, free), { kept, view });
+  }
+  // Where the app itself put something on the free map (FreeAct.first). It is no act of his, so there is nothing to take back.
+  first(on: Shown, free: FreeAct, kept: Kept): Promise<boolean> {
+    const what: Arrange = { free: { ...free, first: true } };
+    return this.send(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { projectId: on.project.id, kept }, () => {});
   }
   rename(on: Shown, groupId: Id, name: string, kept: Kept): Promise<boolean> {
     return this.do(on, { type: 'rename_group', projectId: on.project.id, groupId, name }, (p) => renameGroup(p, groupId, name), { kept });

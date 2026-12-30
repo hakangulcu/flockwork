@@ -3,8 +3,8 @@
 //
 // What the user puts down stays there, and what is in its way steps aside, by the shortest way and no further than it must;
 // a group does so as a whole. With the first act all of the map becomes the user's: everything stays where they saw it.
-import { isChat, type Arrange } from '../../shared/arranged';
-import type { Id, Place, Project, Task } from '../../shared/protocol';
+import { OTHER, isChat, type Arrange } from '../../shared/arranged';
+import type { FreeAct, FreeCard, FreeName, Id, Place, Project, Task } from '../../shared/protocol';
 import { CLOSE, GAP, GROUP, LANE, PAD, bounds, frameOf, type Arranged, type Board, type MapArea, type Rect } from './layout';
 import type { Room, View } from './view';
 
@@ -111,11 +111,13 @@ export interface Stand {
   places: Record<string, Place | null>;
   tasks: Record<Id, Id | null>; // the group each is in
   groups: Record<Id, { name: string; at: Place | null } | null>;
+  free: { names: Record<string, FreeName | null>; cards: Record<string, FreeCard | null>; order: Record<string, string[] | null>; none: Record<string, boolean | null> }; // the same on the free map
 }
 export const standOf = (project: Project, tasks: readonly Task[]): Stand => ({
   places: { ...project.places },
   tasks: { ...Object.fromEntries(tasks.map((t) => [t.id, t.groupId ?? null])), ...project.inGroup }, // and chats outside a task
   groups: Object.fromEntries((project.groups ?? []).map((g) => [g.id, { name: g.name, at: g.at }])),
+  free: { names: { ...project.free?.names }, cards: { ...project.free?.cards }, order: { ...project.free?.order }, none: Object.fromEntries((project.free?.none ?? []).map((k) => [k, true])) },
 });
 export interface Change {
   was: Stand;
@@ -137,17 +139,50 @@ export function takeBack(changes: readonly Change[], project: Project, tasks: re
       } else if (old) to.groups[k] = { name: now.name === old.name ? g.name : now.name, at: same(now.at, old.at) ? g.at : now.at };
     }
     for (const [k, g] of changed(was.tasks, is.tasks)) if ((k in to.tasks || isChat(k)) && (to.tasks[k] ?? null) === (is.tasks[k] ?? null) && (!g || to.groups[g])) to.tasks[k] = g;
+    freeBack(to.free, was.free, is.free);
   }
   const known = (k: string) => k in from.tasks || isChat(k) || k.endsWith(`:${project.id}`);
   const groups = changed(to.groups, from.groups).flatMap(([k, g]) => (g ? [[k, g] as const] : []));
   const left = changed(to.tasks, from.tasks).flatMap(([k]) => (from.tasks[k] && to.groups[from.tasks[k]!] ? [from.tasks[k]!] : [])); // their frames go back, too
+  const free = freeAct(to.free, from.free, (k) => k in from.tasks || isChat(k), (g) => g === OTHER || !!to.groups[g]);
+  for (const [k, g] of changed(to.tasks, from.tasks)) if (!g && !to.free.none[k]) (free.none ??= {})[k] = false; // he did not say so himself
   const act: Arrange = {
     places: Object.fromEntries(changed(to.places, from.places).filter(([k]) => known(k))),
     tasks: Object.fromEntries(changed(to.tasks, from.tasks)),
     groups: Object.fromEntries([...left.map((k) => [k, to.groups[k]!.at] as const), ...groups.map(([k, g]) => [k, g.at] as const)]),
     names: Object.fromEntries(groups.filter(([k, g]) => g.name !== from.groups[k]?.name).map(([k, g]) => [k, g.name])),
+    ...(Object.keys(free).length ? { free } : {}),
   };
   return Object.values(act).some((x) => Object.keys(x).length) ? act : null;
+}
+// What the app itself has placed or added since is no change of somebody else.
+function freeBack(to: Stand['free'], was: Stand['free'], is: Stand['free']): void {
+  const spot = (n: FreeName | null | undefined) => n && [n.x, n.y, n.turn];
+  for (const [k, n] of changed(was.names, is.names)) {
+    const [now, old] = [to.names[k] ?? null, is.names[k] ?? null];
+    if (same(spot(now), spot(old)) || (!old && !now!.turn)) to.names[k] = n && (now?.mid ? { ...n, mid: now.mid } : n);
+  }
+  for (const [k, c] of changed(was.cards, is.cards)) if (same(to.cards[k] ?? null, is.cards[k] ?? null)) to.cards[k] = c;
+  for (const [k, yes] of changed(was.none, is.none)) if (!!to.none[k] === !!is.none[k]) to.none[k] = yes;
+  const stood = structuredClone(to.order);
+  const back = new Set<string>();
+  for (const [g, keys] of changed(was.order, is.order)) {
+    const [now, old] = [to.order[g] ?? [], is.order[g] ?? []];
+    if (!same(now.filter((k) => old.includes(k)), old.filter((k) => now.includes(k)))) continue;
+    to.order[g] = [...(keys ?? []), ...now.filter((k) => !old.includes(k) && !keys?.includes(k))];
+    back.add(g);
+  }
+  // Who came into another group since stays in the list of that one.
+  for (const g of back) to.order[g] = to.order[g]!.filter((k) => !Object.keys(to.order).some((other) => other !== g && !back.has(other) && stood[other]?.includes(k)));
+}
+function freeAct(to: Stand['free'], from: Stand['free'], chat: (key: string) => boolean, group: (id: string) => boolean): FreeAct {
+  const parts = {
+    names: changed(to.names, from.names).filter(([g]) => group(g)),
+    cards: changed(to.cards, from.cards).filter(([k, c]) => chat(k) && (!c || group(c.of))),
+    order: changed(to.order, from.order).filter(([g]) => group(g)).map(([g, keys]) => [g, keys?.filter(chat) ?? null]),
+    none: changed(to.none, from.none).filter(([k]) => chat(k)).map(([k, yes]) => [k, !!yes]),
+  };
+  return Object.fromEntries(Object.entries(parts).filter(([, all]) => all.length).map(([part, all]) => [part, Object.fromEntries(all)]));
 }
 // What is another one there than here, as it is there.
 function changed<T>(there: Record<string, T>, here: Record<string, T>): [string, T | null][] {
@@ -164,6 +199,18 @@ export function stillThere(project: Project, tasks: readonly Task[], act: Arrang
     groups: only(act.groups, (k) => group.has(k)),
     tasks: only(act.tasks, (k, g) => task.has(k) && (g === null || group.has(g))),
     ...(act.names ? { names: act.names } : {}),
+    ...(act.free ? { free: freeThere(act.free, task, { has: (g) => g === OTHER || group.has(g) }) } : {}),
+  };
+}
+
+function freeThere({ names, cards, order, none, ...rest }: FreeAct, chat: { has(key: string): boolean }, group: { has(id: string): boolean }): FreeAct {
+  const only = <T>(all: Record<string, T>, ok: (k: string, v: T) => boolean) => Object.fromEntries(Object.entries(all).filter(([k, v]) => ok(k, v)));
+  return {
+    ...rest,
+    ...(names ? { names: only(names, (g) => group.has(g)) } : {}),
+    ...(cards ? { cards: only(cards, (k, c) => chat.has(k) && (!c || group.has(c.of))) } : {}),
+    ...(order ? { order: Object.fromEntries(Object.entries(order).filter(([g]) => group.has(g)).map(([g, keys]) => [g, keys?.filter((k) => chat.has(k)) ?? null])) } : {}),
+    ...(none ? { none: only(none, (k) => chat.has(k)) } : {}),
   };
 }
 
