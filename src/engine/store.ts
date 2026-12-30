@@ -961,10 +961,13 @@ export class Store {
 
   // The first thing the user or another chat wrote to it.
   firstOrder(chatId: Id): string | null {
+    return this.firstWritten(chatId)?.text ?? null;
+  }
+  firstWritten(chatId: Id): Extract<TranscriptItem, { type: 'user_text' }> | null {
     const row = this.db
-      .prepare("SELECT json_extract(item, '$.text') AS text FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
+      .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
       .get(chatId) as Row | undefined;
-    return row ? String(row.text) : null;
+    return row ? (unpacked(String(row.item)) as Extract<TranscriptItem, { type: 'user_text' }>) : null;
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

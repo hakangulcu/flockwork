@@ -316,6 +316,31 @@ export interface FreeAct {
   first?: true;
 }
 
+// Whether the app can ask a model now into which groups the chats in none could go (sort_chats), and what that one would read. Nobody is
+// asked for this. Not sent: who is led by another chat, as it goes along with that one, and whom the user put into no group himself.
+export type Sorting = { leftOut: SortLeftOut[]; more: number } & ( // more: so many older ones are too much for one question
+  | { can: true; accountId: Id; model: string; chats: number; asking?: true } // asking: it reads now, and a press gets the same answer
+  | { can: false; says: string; few?: true } // says: why, in one sentence. few: only because there are not two chats to sort
+);
+// Chats of this account that the model does not get: it is kept separate, or a rule of the user or the company stands between the accounts.
+export interface SortLeftOut {
+  accountId: Id | null; // null: nobody knows on which account they run
+  chats: number;
+  separate: boolean;
+}
+// What the model answered. Nothing has moved by it, and the app does not keep it: the window sends arrange_map for what he takes.
+export interface SortProposal {
+  at: IsoTime;
+  accountId: Id; // on this account the model read the names and the first orders
+  model: string; // "Haiku"
+  read: number; // chats
+  tasks: { groupId: Id | null; name: string; chats: Id[] }[]; // groupId: one that is there; these come first. null: a new one. Each chat stands in one, and is in no group now
+  rest: Id[]; // it read these, and they stay in none
+  leftOut: SortLeftOut[];
+  more: number;
+  outside?: OutsideText; // a first order that it read had text from outside this Mac: the names can come from there
+}
+
 // A git repository on this Mac that a project can be made from.
 export interface RepoEntry {
   path: string; // its main folder, as a real path
@@ -2018,6 +2043,9 @@ export type WindowCommandBody =
   | { type: 'rename_group'; projectId: Id; groupId: Id; name: string }
   | { type: 'remove_group'; projectId: Id; groupId: Id } // its tasks stay where they are
   | { type: 'tidy_map'; projectId: Id; free?: boolean } // forgets all places; the groups and what is in them stay. free: those of the free map, with the order; else those of the earlier maps
+  | { type: 'can_sort'; projectId: Id } // Reply data: Sorting. Asks no model
+  // Only the user, in the window: asks a model once. Reply data: SortProposal, which can take two minutes. Fails with one sentence for him.
+  | { type: 'sort_chats'; projectId: Id }
   // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
   | { type: 'list_repos' }
   // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.

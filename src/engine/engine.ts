@@ -195,6 +195,7 @@ import { resultLine } from '../shared/result.js';
 import { nameInShell, nameOfRun } from './run-name.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { Belongs } from './belongs.js';
+import { SortChats } from './sort.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
@@ -707,6 +708,7 @@ export class Engine {
   private readonly peers: PeerMessages;
   private readonly links: Links;
   private readonly belongs: Belongs;
+  private readonly sorting: SortChats;
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
@@ -1338,6 +1340,33 @@ export class Engine {
       options.unheardMs,
     );
     this.onEvent((event) => this.taskChecks.telling || this.unheard.saw(event));
+    this.sorting = new SortChats({
+      chat: (id) => this.chats.get(id ?? ''),
+      chats: () => [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
+      tasks: () => this.tasks.values(),
+      project: (id) => this.projects.get(id),
+      first: (id, accountId) => {
+        const item = this.store.firstWritten(id);
+        const by = item && !['user', 'app'].includes(item.from) ? (this.chats.get(item.from) ?? this.removed.get(item.from)) : null;
+        if (by === undefined || (by && this.wallBetween(accountId, by))) return null; // written by a chat of an account behind a wall, or nobody knows of which
+        const message = this.store.getMessage(item?.messageId ?? ''); // without the line that the app puts in front of it
+        return item && { text: message?.text ?? item.text, outside: message?.readOutside ?? null };
+      },
+      accounts: () => this.accounts.values(),
+      separate: (id) => this.isAccountSeparate(id),
+      sees: (accountId, chat) => !this.wallBetween(accountId, chat),
+      refuses: (project, account, model) => {
+        const rules = this.rulesFor(project.id, null);
+        const no = accountRefusal(rules, account) ?? policyModel(rules.policy, account, model);
+        if (no) return `${no}.`;
+        const cannot = this.cannotRun(account);
+        if (cannot) return cannot;
+        return this.readings.accountFull(account.id).full || this.readings.modelFull(account.id, model).full ? `A limit of ${account.name} is used up.` : null;
+      },
+      ask: async (account, question) => (await this.adapters[account.provider]?.askAlone?.(account, question, { signal: this.quitting.signal })) ?? { why: 'cli' },
+      used: (accountId, usage) => this.tally.own('chats sorted', null, accountId, usage),
+      iso: () => this.iso(),
+    });
     this.branches = new BranchLooks(
       {
         store: this.store,
@@ -10469,6 +10498,13 @@ export class Engine {
         this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }, this.mapIds(project)));
         return null;
       }
+      case 'can_sort':
+        return this.sorting.state(this.project(cmd.projectId));
+      case 'sort_chats':
+        // `flockwork`, the only other one that gives commands, comes without a window.
+        if (!from) throw new Error('Only the user can ask for that, in the window.');
+        if (this.policy.on) for (const account of this.accounts.values()) if (account.provider === 'claude') await this.policy.askAgain(account);
+        return this.sorting.ask(this.project(cmd.projectId));
       case 'make_group': {
         const project = this.ownProject(cmd.projectId);
         const group = makeGroup(project, randomUUID(), this.groupName(cmd.name), cmd.place);
