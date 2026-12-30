@@ -183,17 +183,16 @@ export function countOf(m: Model, t: Isle): { text: string; older: string; asks:
   const text = its.length ? [plural(its.length, 'chat'), work ? `${work} at work` : '', older].filter(Boolean).join(', ') : older || 'No chats yet';
   return { text, older, asks: asks.length ? `${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : '' };
 }
-export function nameBox(m: Model, t: Isle, at: Spot): Box {
-  const [x0, y0, x1, y1] = wordsBox(m, t, at);
+// scale: how near the map is then.
+export function nameBox(m: Model, t: Isle, at: Spot, scale = m.isles!.scale): Box {
+  const [x0, y0, x1, y1] = wordsBox(m, t, at, scale);
   if (!t.other || !m.sorts) return [x0, y0, x1, y1];
-  const { scale } = m.isles!; // the button under it keeps its size too
-  return [Math.min(x0, x1 - SORTS / scale), y0, x1, Math.max(y1, at.y + (underName(scale) + 30) / scale)];
+  return [Math.min(x0, x1 - SORTS / scale), y0, x1, Math.max(y1, at.y + (underName(scale) + 30) / scale)]; // the button under it keeps its size too
 }
 const SORTS = 136; // px of the screen: how wide it is
 export const underName = (k: number): number => Math.max(62 * k, 56); // px of the screen: so far below the name it begins, clear of the words there
-function wordsBox(m: Model, t: Isle, { x, y }: Spot): Box {
+function wordsBox(m: Model, t: Isle, { x, y }: Spot, k: number): Box {
   const r = one(m, 'him-r');
-  const k = m.isles!.scale;
   if (m.naming?.id === t.id) return [x + r - 250 / Math.min(1, m.k), y - 30 / m.k, x + r, y + 40 / m.k]; // the field in which he writes it
   const count = width(m, countOf(m, t).text, one(m, 'type-small'));
   if (NAME * k >= 14) {

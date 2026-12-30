@@ -12,7 +12,7 @@ import { added } from '../hands/inNone';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
-import { allElsewhere, bring, byHand, fit, fitTo, fromTask, look, resized, sees, settle, slideTo, tick, toNew, toTask, zoomAt } from './camera';
+import { allElsewhere, bring, byHand, fit, fitTo, fromTask, look, resized, sees, settle, show, slideTo, tick, toNew, toTask, zoomAt } from './camera';
 import { canAnswer, outside } from './edge';
 import { isOn, isThereToPress, smallHigh, tabsOf } from './focus';
 import { areApart, countOf, emptyBox, groundsOf, isleOf, nameBox, remembered, seatOf, toTell, underName, type Isle } from './free';
@@ -604,6 +604,25 @@ it('the card of the chat that he opens stays as high as it was, for from afar mo
   m.sel = c.id;
   frames(m);
   expect([c.h, moved(m, was)]).toEqual([high, []]);
+});
+it('where the map moves for the card that he opens it takes the name of its task into sight too, if both fit; a card in sight moves nothing', () => {
+  const opens = (x: number, y: number, k = 0.9) => {
+    const m = shop().open(1392, 816);
+    const [c, t] = [chat(m, 'Compare two models'), isle(m, 't1')];
+    byHand(m);
+    [m.k, m.tx, m.ty] = [k, x - c.X * k, y - c.Y * k]; // so its middle stands there
+    frames(m);
+    const was = lookOf(m);
+    [m.sel, m.side] = [c.id, 520];
+    show(m, c.id, 520);
+    frames(m);
+    const name = asDrawn(m, () => nameBox(m, t, t.him));
+    return { moved: lookOf(m).some((v, i) => Math.abs(v - was[i]!) > 0.5), card: inWindow(m, c), name: name[0] * m.k + m.tx >= 0 && name[2] * m.k + m.tx <= m.VW - 520 };
+  };
+  expect(opens(60, 400)).toEqual({ moved: true, card: true, name: true });
+  expect(opens(1300, 400)).toEqual({ moved: true, card: true, name: true });
+  expect(opens(300, 400)).toEqual({ moved: false, card: true, name: false });
+  expect(opens(60, 400, 2)).toEqual({ moved: true, card: true, name: false }); // both have no room
 });
 it('who is hidden cannot be pressed, and Allow is there only once its card is whole again', () => {
   const m = shop().open(2054, 1200);
