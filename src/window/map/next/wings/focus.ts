@@ -5,7 +5,7 @@ import type { Vendor } from '../../../calm/parts';
 import type { Box } from '../hands/column';
 import { BUNCH } from '../hands/places';
 import { farKey } from './beyond';
-import { around, groundsOf, isShown, isleBy, isleOf, isleOfOlder, meets, seatOf, titleOf, withKids, type Isle } from './free';
+import { around, groundsOf, isAtWork, isShown, isleBy, isleOf, isleOfOlder, meets, seatOf, titleOf, withKids, type Isle } from './free';
 import { ease, type Chat, type Look, type Model, type Talk } from './model';
 import { half } from './paths';
 import { brokenIn, trackAt } from './tracks';
@@ -13,7 +13,7 @@ import { TOLD, brokenOnes, endedOnes, failedOnes } from './world';
 
 export interface OnTask {
   id: Id;
-  back: { look: Look; rest: boolean; fits: boolean; window: string; places: string }; // the view from before, and of which window and places it was
+  back: { look: Look; rest: boolean; fits: boolean; window: string }; // the view from before, and of which window it was
   at: Look; // where the camera went for it: he moved the map since when it stands elsewhere
   box: Box; // what it brought into the window
   window: string; // that was free then
@@ -199,7 +199,7 @@ export function tabsOf(m: Model): Tab[] {
   const ended = new Set(endedOnes(m).map((c) => c.id));
   return (m.isles?.all ?? []).filter(isShown).map((t) => {
     const its = m.offline ? [] : t.roots.flatMap(withKids); // not connected nobody knows
-    const works = its.find((c) => c.works);
+    const works = its.find(isAtWork);
     const sign = its.some((c) => c.asks !== null) ? 'asks' : its.some((c) => bad.has(c.id)) ? 'failed' : its.some((c) => ended.has(c.id)) ? 'ended' : works ? 'works' : null;
     return { id: t.id, name: titleOf(t), other: t.other, sign, vendor: works?.vendor ?? null };
   });

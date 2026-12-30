@@ -6,7 +6,7 @@ import type { FreeAct, Id } from '../../../../shared/protocol';
 import type { Run } from '../../../components/chat';
 import type { MenuItem } from '../../../components/parts';
 import type { Model } from '../../../model';
-import type { Act } from '../../desk';
+import { Teller, type Act } from '../../desk';
 import type { Kept } from '../../layout';
 import { useArranged } from '../../useArranged';
 import type { WingsHandle, WingsProps } from '../wings';
@@ -61,21 +61,24 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     });
   };
   const turn = () => nextTurn(mine.now!.project);
-  const drop = (m: Painted, held: Parameters<typeof dropped>[1]) => put(m, held.id, !m.isles ? dropped(m, held) : m.over ? intoTask(m, held.id, m.over, turn()) : droppedFree(m, held, turn()));
+  const drop = (m: Painted, held: Parameters<typeof dropped>[1]) => put(m, held.id, !m.isles ? dropped(m, held) : held.over ? intoTask(m, held.id, held.over, turn()) : droppedFree(m, held, turn()));
   const latest = useRef(drop);
   latest.current = drop;
   const onDrop = useCallback<NonNullable<WingsProps['onDrop']>>((m, held) => latest.current(m, held), []);
 
-  // The places that the app itself found (Wings.onPlaced). Refused, it does not ask again.
-  const refused = useRef(false);
+  // The places that the app itself found (Wings.onPlaced).
   const place = (act: FreeAct) => {
-    if (refused.current || model.offline || !mine.now) return;
-    const old = !mine.now.project.free?.said; // groups of the map before this one
-    void mine.first({ ...freeToKeep(model, act), ...(old ? { said: true as const } : {}) }, KEPT, old ? 'Your groups are tasks now, and the app placed them anew.' : undefined).then((done) => (refused.current = !done));
+    const old = !mine.now!.project.free?.said; // groups of the map before this one
+    return mine.first({ ...freeToKeep(model, act), ...(old ? { said: true as const } : {}) }, KEPT, old ? 'Your groups are tasks now, and the app placed them anew.' : undefined);
   };
-  const placing = useRef(place);
-  placing.current = place;
-  const onPlaced = useCallback((act: FreeAct) => placing.current(act), []);
+  const lost = useRef({ offline: model.offline, times: 0 });
+  if (lost.current.offline !== model.offline) lost.current = { offline: model.offline, times: lost.current.times + 1 };
+  const on = JSON.stringify([lost.current.times, project?.places, project?.groups, project?.inGroup, project?.free, model.chats.filter((c) => c.projectId === projectId).map((c) => c.id)]); // as the engine has it, without what is on its way
+  const placing = useRef({ place, on, can: false });
+  placing.current = { place, on, can: !model.offline && !!mine.now };
+  const [teller] = useState(() => new Teller<FreeAct>((act) => placing.current.place(act), () => map.current?.draw()));
+  const onPlaced = useCallback((act: FreeAct) => placing.current.can && teller.tell(act, placing.current.on), [teller]);
+  useEffect(() => map.current?.draw(), [on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const undo = (which?: Act): Promise<boolean> => (map.current?.model().held ? Promise.resolve(false) : (mine.undo(KEPT, VIEW, which)?.done ?? Promise.resolve(true)));
   const again = useRef(undo);

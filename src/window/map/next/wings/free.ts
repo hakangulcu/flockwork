@@ -2,7 +2,8 @@
 // stands where he himself stands on the map of a project without one, and the chats in none have one too, the last. Which chats are
 // whose, where each name stands, how all are placed the first time, and who makes room for whom. hands/tasks.ts has what he does.
 import { OTHER } from '../../../../shared/arranged';
-import type { FreeAct, Id } from '../../../../shared/protocol';
+import type { Chat as Protocol, FreeAct, Id } from '../../../../shared/protocol';
+import { countsAtWork, isShort } from '../../../counts';
 import { REM, type Spot } from '../../arrange';
 import type { Box, Laid } from '../hands/column';
 import { BUNCH, ground, laidOut, planOf, type Free, type Held } from '../hands/places';
@@ -77,7 +78,8 @@ function belongs(free: Free, c: Chat): Id {
 }
 
 // Called when it is known who is on the map. Who comes by himself stands last, so nobody else moves.
-export function adopt(m: Model, free: Free | undefined): void {
+// counts: whether that one is a chat, and no short question.
+export function adopt(m: Model, free: Free | undefined, counts: (id: Id) => boolean): void {
   const was = m.isles;
   if (!free) return void (m.isles = null);
   const recalled = was ? null : m.recalled;
@@ -109,7 +111,7 @@ export function adopt(m: Model, free: Free | undefined): void {
       loose: !mid || (!!old?.loose && !kept?.mid),
       kept: { name: !!kept, mid: !!kept?.mid, order: new Set(free.order.get(id)) },
       roots: order.flatMap((x) => its.find((c) => c.id === x) ?? []),
-      older: [...m.older.filter((o) => (free.of.get(o.of ?? o.id) ?? OTHER) === id).map((o) => o.id), ...over.filter(([, of]) => of === id).map(([c]) => c)],
+      older: [...m.older.filter((o) => (free.of.get(o.of ?? o.id) ?? OTHER) === id).map((o) => o.id), ...over.filter(([, of]) => of === id).map(([c]) => c)].filter(counts),
       seen: old?.seen ?? 1,
       laid: old?.laid ?? null,
     };
@@ -118,6 +120,8 @@ export function adopt(m: Model, free: Free | undefined): void {
   m.roots = all.flatMap((t) => t.roots);
   m.places = new Map([...free.cards].filter(([id, c]) => of.get(id)?.id === c.of));
   const key = JSON.stringify([all.map((t) => [t.id, t.at, t.turn]), [...m.places], [...free.of], [...free.none]]);
+  const seats = key !== was?.key ? m.seats.get(placing(m, all)) : undefined;
+  if (seats) for (const t of all) t.by = seats.get(t.id) ?? t.by;
   const last = all.reduce((a, b) => (b.turn > a.turn ? b : a));
   const hand = !!was && had && key !== was.key ? (last.turn > Math.max(0, ...was.all.map((t) => t.turn)) ? last.id : '') : (was?.hand ?? null);
   const looks = (l: readonly Isle[]) => JSON.stringify(l.map((t) => [t.id, t.name, t.at, t.roots.length, t.older.length > 0]));
@@ -129,6 +133,11 @@ export function adopt(m: Model, free: Free | undefined): void {
     news: !was || was.news || looks(was.all) !== looks(all),
   };
 }
+// How all were placed, whoever came or went since.
+const placing = (m: Model, all: readonly Isle[]): string => {
+  const at = (p: Spot | null) => p && [Math.round(p.x * 100), Math.round(p.y * 100)];
+  return JSON.stringify([all.map((t) => [t.id, at(t.at), t.turn]), [...m.places].map(([id, p]) => [id, at(p)])]);
+};
 // The one that kept its height went: the nearest to it does so now, where it stands.
 function nextTo(old: Isle | undefined, its: readonly Chat[]): Isle['mid'] {
   const { mid, laid } = old ?? {};
@@ -155,9 +164,12 @@ export function asIsle<T>(m: Model, c: Chat, f: () => T): T {
 
 export const sizeOf = (k: number): number => Math.max(14, NAME * k);
 export const titleOf = (t: Isle): string => t.name || 'New task';
+// At work as every page counts it (counts.ts): one that asks him is counted there.
+export const isAtWork = (c: Chat): boolean => countsAtWork(c.now as Protocol, c.asks !== null);
 export function countOf(m: Model, t: Isle): { text: string; older: string; asks: string } {
-  const its = t.roots.flatMap(withKids);
-  const [work, asks] = [its.filter((c) => c.works).length, its.filter((c) => c.asks !== null)];
+  const all = t.roots.flatMap(withKids);
+  const its = all.filter((c) => !isShort(c.now) && !m.uncounted.has(c.id));
+  const [work, asks] = [its.filter(isAtWork).length, all.filter((c) => c.asks !== null)];
   const older = t.older.length ? (its.length ? `${t.older.length} older` : plural(t.older.length, 'older chat')) : '';
   const text = its.length ? [plural(its.length, 'chat'), work ? `${work} at work` : '', older].filter(Boolean).join(', ') : older || 'No chats yet';
   return { text, older, asks: asks.length ? `${asks.length} ${wantHim(asks.length, asks.some((c) => c.cut))}` : '' };
@@ -397,6 +409,7 @@ export function standFree(m: Model): void {
   }
   for (const t of f.all) if (!t.at && isShown(t)) [t.at, f.news] = [spotFor(m, t), true];
   if (f.news) makeRoom(m, f);
+  if (f.news) m.seats.set(placing(m, f.all), new Map(f.all.map((t) => [t.id, t.by])));
   [f.news, f.hand] = [false, null];
   for (const t of f.all) {
     if (t.at) ({ x: t.him.X, y: t.him.Y } = seatOf(t));

@@ -202,14 +202,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // The task to which the card that he holds would go, when that is another one than its own.
   const goesTo = ((): Isle | null => {
     const c = m.isles && m.held ? m.byId.get(m.held.id) : undefined;
-    return (c?.is === 'chat' && m.isles!.all.find((t) => t.id === m.held!.into && t !== isleOf(m, c) && !m.over)) || null;
+    return (c?.is === 'chat' && m.isles!.all.find((t) => t.id === m.held!.into && t !== isleOf(m, c) && !m.held!.over)) || null;
   })();
   function leads(): void {
     // One stroke for all that share a trunk, so that it is not darker than its branches.
     const sets = new Map<string, { alpha: number; ways: Curve[][]; colour?: string; on?: boolean }>();
     const own: { alpha: number; way: Curve[]; failed: boolean }[] = []; // to one that failed, or whose account is used up: behind the fork
     for (const c of m.chats) {
-      if ((goesTo || m.over) && m.held!.id === c.id) continue;
+      if (m.held?.id === c.id && (goesTo || m.held.over)) continue;
       if ((!c.parent && !c.his) || m.loud.has(c.id) || (m.heard && isWay(m, c))) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
