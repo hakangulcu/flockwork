@@ -163,3 +163,28 @@ it('the free map: names, cards, the order and "in none, by hand" are there after
   await h.cmd({ type: 'tidy_map', projectId, free: true });
   expect(free()).toEqual({ said: true, none: [third] });
 });
+
+it('a chat that is opened under another one, or leads the first work on a branch, comes into its group, and a project without a group stays as it is', async () => {
+  h = await startHarness();
+  const { projectId } = await h.setup({ Lead: 'Claude Work', Loose: 'Claude Work' });
+  const open = async (name: string, parent: string | null, taskId: Id | null = null) => {
+    const account = h.account('Claude Work');
+    const { id } = await h.cmd<{ id: Id }>({ type: 'open_chat', projectId, taskId, parentId: parent && h.chat(parent).id, name, accountId: account.id, model: account.models[0]!.id, effort: null, permissionMode: 'auto', firstMessage: null });
+    return `chat:${id}`;
+  };
+  const settled = () => new Promise((r) => setTimeout(r, 50));
+  await open('Before', 'Lead');
+  await settled();
+  expect(project(projectId)).not.toHaveProperty('inGroup');
+
+  const lead = `chat:${h.chat('Lead').id}`;
+  await h.cmd({ type: 'arrange_map', projectId, names: { a: 'Release' }, tasks: { [lead]: 'a' } });
+  const [pay, own] = [await create(projectId, 'Card payment'), await create(projectId, 'Refunds')];
+  const kid = await open('Kid', 'Lead');
+  await open('Coder', 'Lead', pay.id);
+  await open('Beside', 'Loose', own.id);
+  await h.waitFor(() => project(projectId).inGroup?.[kid] && task(pay.id).groupId, 'both in the group');
+  await settled();
+  expect(project(projectId).inGroup).toEqual({ [lead]: 'a', [kid]: 'a' });
+  expect([task(pay.id).groupId, task(own.id).groupId ?? null]).toEqual(['a', null]);
+});

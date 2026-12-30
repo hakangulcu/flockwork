@@ -194,6 +194,7 @@ import { NEWEST_MESSAGES } from '../shared/messages.js';
 import { resultLine } from '../shared/result.js';
 import { nameInShell, nameOfRun } from './run-name.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
+import { Belongs } from './belongs.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
@@ -705,6 +706,7 @@ export class Engine {
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
   private readonly links: Links;
+  private readonly belongs: Belongs;
   private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
@@ -956,6 +958,17 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
+    this.belongs = new Belongs({
+      project: (id) => this.projects.get(id),
+      chat: (id) => this.chats.get(id ?? ''),
+      chats: () => this.mapChats(),
+      tasks: () => this.tasks.values(),
+      worktreesOf: (task) => this.worktreesOf(task),
+      placeOf: (folder) => gitPlace(folder, this.home),
+      starters: () => this.links.looked(),
+      put: (project, key, group) => this.saveMap(project, arrange(project, this.onMap(project), { tasks: { [key]: group } }, this.mapIds(project))),
+      log: (line) => this.log(line),
+    });
     this.lostEnds = new LostEnds(
       {
         home: this.home,
@@ -2894,6 +2907,14 @@ export class Engine {
 
   private onMap(project: Project): Task[] {
     return [...this.tasks.values()].filter((t) => t.projectId === project.id && (t.status === 'open' || t.status === 'suggested'));
+  }
+
+  // The chats of a map, with the found ones that left it because they are older: they keep their group for when they come back.
+  private mapChats(): Chat[] {
+    return [...this.chats.values(), ...this.leftChats()];
+  }
+  private mapIds(project: Project): Set<Id> {
+    return new Set(this.mapChats().flatMap((c) => (c.projectId === project.id ? [c.id] : [])));
   }
 
   // How the user arranged a project's map, with the tasks that came into a group or left one: all of it or none is kept.
@@ -9062,6 +9083,7 @@ export class Engine {
     this.chats.set(chat.id, chat);
     this.runtime(chat.id);
     this.saveChat(chat);
+    void this.belongs.came(chat);
     return chat;
   }
 
@@ -10444,8 +10466,7 @@ export class Engine {
       case 'arrange_map': {
         const project = this.project(cmd.projectId);
         const names = Object.fromEntries(Object.entries(cmd.names ?? {}).map(([id, name]) => [id, this.groupName(name)]));
-        const chats = new Set([...this.chats.values()].flatMap((c) => (c.projectId === project.id ? [c.id] : [])));
-        this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }, chats));
+        this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }, this.mapIds(project)));
         return null;
       }
       case 'make_group': {

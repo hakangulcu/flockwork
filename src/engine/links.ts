@@ -26,7 +26,7 @@ export interface LinksDeps {
 export class Links {
   private pairs: Map<string, PairCount> | null = null;
   private timer: NodeJS.Timeout | null = null;
-  private looking = false;
+  private running: Promise<void> | null = null;
   private failed = false;
   private readonly again = new Map<Id, number>(); // of those that left the map: when to look at it again
 
@@ -93,9 +93,18 @@ export class Links {
 
   // Who started the chats that the Claude app has, as its records say it, else the file of the chat that did it. It is no
   // `parentId`: that one makes a chat part of the other's team, which places it, holds its end back and carries its notes.
-  private async look(): Promise<void> {
-    if (this.looking || this.deps.closing()) return;
-    this.looking = true;
+  private look(): Promise<void> {
+    return (this.running ??= this.lookNow().finally(() => (this.running = null)));
+  }
+
+  // Once it has looked at all chats that are on the map now.
+  async looked(): Promise<void> {
+    await this.running;
+    await this.look();
+  }
+
+  private async lookNow(): Promise<void> {
+    if (this.deps.closing()) return;
     try {
       const { app } = this.deps;
       await this.deps.bringLate();
@@ -137,8 +146,6 @@ export class Links {
     } catch (err) {
       if (!this.failed) this.deps.log(`looking which chat of the Claude app started which failed: ${appError(err)}`);
       this.failed = true;
-    } finally {
-      this.looking = false;
     }
   }
 }
