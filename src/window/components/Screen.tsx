@@ -107,6 +107,7 @@ export function Screen(props: {
   draft: string;
   onDrafted(): void;
   onAnswered(chatId: Id, requestId: string): void;
+  onWide?(px: number): void; // what the user's own terminal needs to show all its columns at the size that he chose
   mayTakeKeys(): boolean; // no: it may show a question, and he has not turned to it himself
   children: React.ReactNode;
 }) {
@@ -136,7 +137,7 @@ export function Screen(props: {
   const may = useRef(props.mayTakeKeys);
   may.current = props.mayTakeKeys;
   const takesKeys = useCallback(() => may.current() && (opens.current || mayTakeKeys(document.activeElement, from.current)), []);
-  if (his) return <Live key="his" c={c} run={run} his={his} asks={false} takesKeys={never} draft="" onDrafted={props.onDrafted} />;
+  if (his) return <Live key="his" c={c} run={run} his={his} onWide={props.onWide} asks={false} takesKeys={never} draft="" onDrafted={props.onDrafted} />;
   return (
     <>
       <AsksTrust model={model} c={c} run={run} beside={c.runs === 'screen'} />
@@ -191,6 +192,67 @@ export function Screen(props: {
 
 const never = () => false;
 
+// How large the signs of the user's own terminal stand here: as he chose, smaller where its columns need more than the place, but never too
+// small to read. What does not fit then is reached by scrolling. Cmd and + makes them larger there too.
+const LEAST = 9; // px
+export const readable = (size: number, columns: number, sign: number, place: number): number =>
+  Math.min(size, Math.max(LEAST + Math.max(0, size - USUAL.size), Math.floor((size * place * 2) / (columns * sign)) / 2));
+
+// The user's own terminal, larger than its place: one scroll through all of it. It hangs at its last line that has signs. Up from there goes
+// through what the terminal kept, and at the top of that to the rows above the place. Sideways only he moves it.
+function onePiece(term: Xterm, el: HTMLElement): { settle(): void; off(): void } {
+  const screen = el.querySelector<HTMLElement>('.xterm-screen')!;
+  const row = () => screen.getBoundingClientRect().height / term.rows;
+  let low = true;
+  let part = 0; // of a row, still to go
+  const lowest = () => {
+    const { active } = term.buffer;
+    let last = term.rows - 1;
+    while (last > 0 && !active.getLine(active.baseY + last)?.translateToString(true)) last--;
+    return Math.max(0, Math.ceil((last + 1) * row() + 24 - el.clientHeight));
+  };
+  const atEnd = () => term.buffer.active.viewportY === term.buffer.active.baseY;
+  const settle = () => {
+    if (low && atEnd()) el.scrollTop = lowest();
+  };
+  const wheel = (e: WheelEvent) => {
+    if (e.ctrlKey) return; // a pinch
+    e.preventDefault();
+    e.stopPropagation();
+    const by = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? row() : 1;
+    const [x, y] = e.shiftKey && !e.deltaX ? [e.deltaY * by, 0] : [e.deltaX * by, e.deltaY * by];
+    if (Math.abs(x) > Math.abs(y)) return void (el.scrollLeft += x);
+    let rest = y;
+    if (rest > 0 && !low) {
+      const [from, to] = [el.scrollTop, lowest()];
+      el.scrollTop = Math.min(to, from + rest);
+      low = el.scrollTop >= to - 1;
+      rest = low ? rest - (to - from) : 0;
+    }
+    const { viewportY, baseY } = term.buffer.active;
+    part += rest;
+    const goes = Math.max(-viewportY, Math.min(baseY - viewportY, Math.trunc(part / row())));
+    if (goes) term.scrollLines(goes);
+    part -= goes * row();
+    const [above, below] = [viewportY + goes, baseY - viewportY - goes];
+    if (part < 0 ? above : below) return; // less than a row
+    if (part < 0) {
+      el.scrollTop += part;
+      low = el.scrollTop >= lowest() - 1;
+    }
+    part = 0;
+  };
+  el.addEventListener('wheel', wheel, { capture: true, passive: false });
+  const drawn = term.onRender(settle);
+  return {
+    settle,
+    off: () => {
+      el.removeEventListener('wheel', wheel, true);
+      drawn.dispose();
+    },
+  };
+}
+
 // What a CLI switches so that its terminal tells it of the mouse. In a picture to look at only, the mouse marks text and scrolls.
 const MOUSE = new Set([9, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016]);
 function onlyToLookAt(term: Xterm, el: HTMLElement): () => void {
@@ -219,10 +281,12 @@ function onlyToLookAt(term: Xterm, el: HTMLElement): () => void {
 }
 
 // his: it is the user's own terminal, which leads: its size, its keys, its answers. Here it is only looked at.
-function Live({ c, run, his, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run; his?: 'live' | 'suspended'; asks: boolean; takesKeys(): boolean; draft: string; onDrafted(): void }) {
+function Live({ c, run, his, onWide, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run; his?: 'live' | 'suspended'; onWide?(px: number): void; asks: boolean; takesKeys(): boolean; draft: string; onDrafted(): void }) {
   const looks = !!his;
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
+  const wide = useRef(onWide);
+  wide.current = onWide;
   useKeysOut(box, asks);
   // Asked for while the small window showed, as by an engine that started anew and does not know the size: it is said after the return.
   const behind = useContext(Behind);
@@ -255,6 +319,7 @@ function Live({ c, run, his, asks, takesKeys, draft, onDrafted }: { c: Chat; run
     let wish = { cols: 0, rows: 0 }; // what there is room for here; the engine says what the CLI draws at
     let cell = { width: 0, height: 0 }; // of one sign at the chosen size
     let replaying = 0;
+    let piece: ReturnType<typeof onePiece> | undefined;
     let hint: ReturnType<typeof setTimeout> | undefined;
     const refit = () => fit();
     const fit = (focus = false) => {
@@ -270,12 +335,23 @@ function Live({ c, run, his, asks, takesKeys, draft, onDrafted }: { c: Chat; run
         wish = { cols, rows };
         send({ type: 'resize_screen', chatId: c.id, cols, rows, ...(focus ? { focus } : {}) });
       }
+      if (looks) {
+        const around = (el.closest<HTMLElement>('.s-term') ?? el).offsetWidth - width;
+        wide.current?.(Math.ceil(term.cols * cell.width) + around);
+        const drawnWide = () => el.querySelector('.xterm-screen')!.getBoundingClientRect().width;
+        let font = readable(look.size, term.cols, cell.width, width);
+        term.options.fontSize = font;
+        // A sign is drawn in whole points of the screen, so a line can come out a little longer than counted.
+        while (drawnWide() > width && font - 0.5 >= readable(look.size, term.cols, cell.width, 1)) term.options.fontSize = font -= 0.5;
+        term.element!.style.width = `${drawnWide()}px`;
+        return piece?.settle();
+      }
       // Drawn for a larger view: smaller signs, so that all of it shows. What still does not fit is cut off.
       const scale = Math.min(1, width / (term.cols * cell.width), height / (term.rows * cell.height));
       const font = Math.max(4, Math.floor(look.size * scale * 2) / 2);
       if (font !== term.options.fontSize) term.options.fontSize = font;
       clearTimeout(hint);
-      if (!looks) hint = setTimeout(() => setOther(term.cols !== cols || term.rows !== rows), HINT_MS); // the answer to the own size is on its way
+      hint = setTimeout(() => setOther(term.cols !== cols || term.rows !== rows), HINT_MS); // the answer to the own size is on its way
     };
     type.current = looks ? () => {} : (data) => send({ type: 'type_screen', chatId: c.id, data });
     const offLook = onLook(() => {
@@ -307,6 +383,7 @@ function Live({ c, run, his, asks, takesKeys, draft, onDrafted }: { c: Chat; run
       return false;
     });
     term.open(el);
+    if (looks) piece = onePiece(term, el);
     const off = onScreen(c.id, (drawn) => {
       if (!drawn) {
         wish = { cols: 0, rows: 0 }; // a new engine does not know it
@@ -391,6 +468,7 @@ function Live({ c, run, his, asks, takesKeys, draft, onDrafted }: { c: Chat; run
       clearTimeout(hint);
       seen.disconnect();
       offKeys();
+      piece?.off();
       offReader();
       el.removeEventListener('focusin', arrives);
       el.removeEventListener('paste', paste, true);
