@@ -10,6 +10,7 @@ import { beginningOf, isCut, isHis, Orders, ranOutside, shown, SHOWS, type Whole
 
 export interface OrderWork {
   at: IsoTime; // of his message
+  next: IsoTime; // and of the one after it; '9': there is none
   text: string;
   began: IsoTime; // what he was told counts from here: before a short "yes" stands what it agrees to
   agents: ReadonlySet<string>; // the calls that started them
@@ -98,7 +99,7 @@ export async function ordersOf(store: Store, lead: Chat, whole: Whole, since: Is
     const next = his![i + 1]?.at ?? '9';
     return [
       {
-        ...{ at: order.at, text: order.text, began, pushed: pushed.has(i) },
+        ...{ at: order.at, next, text: order.text, began, pushed: pushed.has(i) },
         agents: new Set([...agents].flatMap(([agent, at]) => (orderAt(at) === i ? [agent] : []))),
         reports: its.map((s): HeardReport => {
           const agent = agentIn(s.from)!;

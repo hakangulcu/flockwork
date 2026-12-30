@@ -245,7 +245,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     chat('o-mails', 'Which old mails can go', { found: 'claude_app', closedAt: null, lookedAt: ago(35), agents: [agent('a-mails', 'Mail reader', { kind: 'explore', ...done(43, read) })] }, [
       you(75, 'Which of the old mails of the shop can go?'),
       [43, { type: 'subagent', callId: 'a-mails', status: 'done', description: 'Mail reader', text: read }],
-      says(41, 'About 280 of the 310 mails can go. Shall I write the script?'),
+      says(41, 'About 280 of the 310 mails can go. The list is in old-mails.txt.'),
       end(41),
     ]);
     chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The implementer writes the page, then I read it.')]);
@@ -298,7 +298,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
         }),
         look('l-mails', 'o-mails', 'Which old mails can go', 'p-shop', '', 40, {
           ...{ order: ago(75), remote: '', commit: '', pushedAt: ago(43), reports: { read: 1, leftOut: 0 } },
-          told: [{ at: ago(41), text: 'About 280 of the 310 mails can go. Shall I write the script?', place: { chatId: 'o-mails', seq: 3 } }],
+          told: [{ at: ago(41), text: 'About 280 of the 310 mails can go. The list is in old-mails.txt.', place: { chatId: 'o-mails', seq: 3 } }],
           findings: [{ id: 'm-read', kind: 'elsewhere', by: { chatId: 'o-mails', agent: 'Mail reader' }, at: ago(43), text: 'I read 40 of the 310 old mails.', place: { chatId: 'o-mails', seq: 2 }, told: null, whose: 'his', why: '', stop: true, loud: true }],
           points: pointsOf(ago(43), { chatId: 'o-mails', seq: 2 }, 0, [
             ['left out', 'mails with an attachment were not opened.', 'Mail reader'],

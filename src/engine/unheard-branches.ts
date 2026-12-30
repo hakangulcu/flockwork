@@ -678,12 +678,13 @@ export class BranchLooks {
         }
       } catch (err: unknown) {
         if (this.stop.signal.aborted) return true;
-        this.ends.set(c.id, { upTo, waits: null }); // its next line leads to another try
-        this.log(`looking at the work of chat ${c.id.slice(0, 8)} without a push failed: ${appError(err)}`);
+        this.ends.set(c.id, { upTo, waits: deps.now() });
+        this.once(`looking at the work of chat ${c.id.slice(0, 8)} without a push failed: ${appError(err)}`);
       }
     }
     return true;
   }
+
   // True: this end needs nothing more.
   private async endOf(project: Project, lead: Lead, work: OrderWork, from: IsoTime): Promise<boolean> {
     const { deps, shared } = this;
@@ -693,9 +694,9 @@ export class BranchLooks {
     // By the line, and by the time when the chat was read anew.
     const [key, sum] = [`order ${chat.id} ${last.place.seq}`, `order ${chat.id} ${last.at}`];
     if (last.at < from || work.pushed || store.branchTried(key, sum)) return true;
-    // A chat that it leads can have pushed for it.
+    // A chat that it leads can have pushed for it, or a command of which the app keeps only the beginning.
     const waits = [...(this.waiting.get(project.id)?.values() ?? [])].flatMap((w) => (w.by && this.leadOf(w.by.chat)?.chat.id === chat.id ? [w.by.at] : []));
-    if ([...waits, ...this.pushed.filter((l) => l.chatId === chat.id).map((l) => l.pushedAt)].some((at) => at >= work.at)) return true;
+    if ([...waits, ...this.pushed.filter((l) => l.chatId === chat.id).map((l) => l.pushedAt)].some((at) => at >= work.at && at < work.next)) return true;
     if (timesIn(chat, deps.task).some((t) => t.from <= last.at && (!t.to || t.to >= last.at))) return true;
     const may = () => !this.held(lead) && this.tellsUntil(chat, { chat, agent: last.agent!, at: last.at }, Date.parse(last.at), work.agents) <= deps.now() && !TURNS.includes(chat.state);
     // The look at a branch of before can take these reports too: then nothing is left to ask here.
