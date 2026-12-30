@@ -821,7 +821,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       const what = [accountsLeft && `${plural(accountsLeft, 'account')} kept separate`, projectsLeft && plural(projectsLeft, 'project that was removed from the app', 'projects that were removed from the app')].filter(Boolean).join(' and ');
       say(`**Something is left out.**${what ? ` It is of ${what}: what they had a part in is not here and not counted.` : ''}`);
       if (ordersLeft) say(`\n${plural(ordersLeft, 'order')} left out: ${ordersLeft === 1 ? 'its' : 'their'} account is not known, and it may be one that is kept separate.`);
-      if (tasksLeft) say(`\n${plural(tasksLeft, 'branch', 'branches')} without ${tasksLeft === 1 ? 'its' : 'their'} name${left.merges ? `, and ${plural(left.merges, 'merge')} left out` : ''}: such an account had a part in ${tasksLeft === 1 ? 'it' : 'them'}, or may have had.`);
+      if (tasksLeft) say(`\n${plural(tasksLeft, 'branch', 'branches')} without ${tasksLeft === 1 ? 'its name and its name in git' : 'their names and their names in git'}${left.merges ? `, and ${plural(left.merges, 'merge')} left out` : ''}: such an account had a part in ${tasksLeft === 1 ? 'it' : 'them'}, or may have had.`);
       say();
     }
     say(ask.texts ? 'With the texts: messages, answers, commands and file paths. What looks like a password, a key or the value of an environment variable is taken out.\n' : 'Without texts: only names, times, counts and tokens. A name that was made of the words of an order is not here either.\n');

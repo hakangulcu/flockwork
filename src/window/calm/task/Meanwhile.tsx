@@ -71,7 +71,7 @@ interface OthersProps {
 export function Others({ model, t, run, x, boxed, tells, onTell, onGo }: OthersProps) {
   const [allFiles, setAllFiles] = useState(false);
   const [allCommits, setAllCommits] = useState(false);
-  const says = rowOf(x, t, boxed, { chat: (id) => model.named(id)?.name ?? 'a closed chat', task: (id) => model.task(id)?.name ?? 'that is gone' });
+  const says = rowOf(x, t, boxed, { chat: (id) => model.named(id)?.name ?? 'a closed chat', task: (id) => model.task(id)?.name ?? 'that is not in the app any more' });
   const { files, left } = filesOf(x);
   const { base, here } = x;
   const commits = base && (base.commitCount > 1 || base.more) ? base.commits : [];

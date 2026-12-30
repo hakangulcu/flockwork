@@ -94,9 +94,9 @@ it('goes with whoever writes the code now, also when another chat took over', ()
 
 it('says before the press on Keep what stops with the other one, in each of its states', () => {
   const says = (state: AppState, no: 0 | 1) => closes(otherOf(modelOf(state), pairOf(modelOf(state), state.tasks.find((t) => t.id === 'b-cart'))![no]));
-  expect(says(dayOf('rest'), 1)).toBe('Closes Side panel: its chat stops and its folder goes. Its branch stays. Nothing is merged.');
-  expect(says(dayOf('rest'), 0)).toBe('Closes Dialog: its 2 chats stop and its folder goes. Its branch stays. Nothing is merged.');
-  expect(says(dayOf('half'), 1)).toBe('Side panel is still at work: it is stopped, and its folder goes. Its branch stays. Nothing is merged.');
+  expect(says(dayOf('rest'), 1)).toBe('Closes Side panel: its chat stops and its folder goes. In git its branch stays. Nothing is merged.');
+  expect(says(dayOf('rest'), 0)).toBe('Closes Dialog: its 2 chats stop and its folder goes. In git its branch stays. Nothing is merged.');
+  expect(says(dayOf('half'), 1)).toBe('Side panel is still at work: it is stopped, and its folder goes. In git its branch stays. Nothing is merged.');
   expect(says(dayOf('turkish'), 1)).toMatch(/^Closes the other one: its chat stops/);
   // Of three chats one was stopped before and one is open elsewhere: Finish stops the third.
   const first = dayOf('rest');

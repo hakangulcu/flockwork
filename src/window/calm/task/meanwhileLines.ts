@@ -44,7 +44,7 @@ export function hereOf(model: Model, t: Task): Here[] {
     .map((s) => {
       const other = s.sides.find((x) => x.taskId !== t.id) ?? s.sides[0];
       const task = s.kind === 'tasks' ? model.task(other.taskId) : undefined;
-      const name = s.kind === 'tasks' ? (task?.name ?? 'that is gone') : s.kind === 'main' ? (chat(other.chatId) ?? 'that is gone') : `${chat(s.sides[0].chatId) ?? 'A chat'} and ${chat(s.sides[1].chatId) ?? 'a chat'}`;
+      const name = s.kind === 'tasks' ? (task?.name ?? 'that is not in the app any more') : s.kind === 'main' ? (chat(other.chatId) ?? 'that is gone') : `${chat(s.sides[0].chatId) ?? 'A chat'} and ${chat(s.sides[1].chatId) ?? 'a chat'}`;
       const at = model.chat(other.chatId);
       const thing: Thing | null = s.kind === 'tasks' ? (task ? { kind: 'task', id: task.id } : null) : at ? { kind: 'chat', id: at.id } : null;
       return { key: `here ${s.id}`, kind: s.kind, name, files: s.files, fileCount: s.fileCount, since: s.since, usual: !!s.usual, thing };

@@ -215,7 +215,7 @@ it('leaves out what an account that is kept separate or a removed project had a 
   expect(r.of('order').map((o) => [o.by, o.to, o.text])).toEqual([['user', 'Lead', 'Fix the login '], ['user', 'Was there', 'After, in [left out]'], ['Lead', 'Beta', 'What is null? ']]);
   expect(r.facts[0]).toMatchObject({ leftOut: { accounts: 1, projects: 1, orders: 0, tasks: 1, merges: 1 } });
   expect(r.md).toContain('**Something is left out.** It is of 1 account kept separate and 1 project that was removed from the app');
-  expect(r.md).toContain('1 branch without its name, and 1 merge left out');
+  expect(r.md).toContain('1 branch without its name and its name in git, and 1 merge left out');
   for (const x of ['Client', 'Old c', 'Before', '"name":"Was there"', '**Was there**', 'Fix login', 'fix-login']) expect(r.md + r.jsonl).not.toContain(x);
 
   const named = await record({ texts: true, also: ['s', 'old'] });

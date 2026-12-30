@@ -57,7 +57,7 @@ describe('rules for the app chats', () => {
     expect(ask!.isError).toBe(true);
     expect(ask!.text).toContain('hidden');
     expect(open!.isError).toBe(true);
-    expect(open!.text).toContain('branch rules allow only claude');
+    expect(open!.text).toContain('task rules allow only claude');
     expect(h.gemini.started.map((s) => s.name)).toEqual(['Gem']);
   });
 
@@ -582,7 +582,7 @@ describe('rules for what the user opens', () => {
     ]);
     for (const reply of [ask!, tell!]) {
       expect(reply.isError).toBe(true);
-      expect(reply.text).toBe('Refused: "Gem" may not run under its own rules: the branch rules allow only claude providers, not gemini.');
+      expect(reply.text).toBe('Refused: "Gem" may not run under its own rules: the task rules allow only claude providers, not gemini.');
     }
     expect(h.turns.filter((x) => x.chat === 'Gem')).toEqual([]);
   });
