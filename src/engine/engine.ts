@@ -147,6 +147,7 @@ import { isNumber, isText, listOf, mapOf, saved } from './saved.js';
 import { Held } from './held.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
+import { TerminalCopies } from './terminal-copies.js';
 import { Sleep } from './sleep.js';
 import { accountKey, accountOfKey, assertAccountFolder, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
@@ -699,6 +700,16 @@ export class Engine {
   private readonly accountsFile: string | null;
   private line: (() => void)[] | null = null; // who waits in inLine(); null: nobody went in this round
   readonly screens = new Screens();
+  readonly terminals = new TerminalCopies({
+    chatOf: (s) =>
+      [...this.chats.values()].find(
+        (c) => !!s.sessionId && c.sessionId === s.sessionId && (!s.accountId || c.accountId === s.accountId) && (c.found || c.openElsewhere) && !c.closedAt && !this.runtimes.get(c.id)?.proc,
+      ),
+    changed: (copy, was, is) => {
+      if (was) this.screens.ended(was, copy);
+      if (is) this.screens.started(is, copy);
+    },
+  });
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
   private readonly unreadable: Unreadable;
@@ -1255,6 +1266,7 @@ export class Engine {
           this.links.dropped(chat.id);
           return true;
         },
+        sessions: (open, processes) => this.terminals.look(open, processes),
         pastMessages: () => this.pastOfFound(),
         log: (line) => this.log(line),
       },

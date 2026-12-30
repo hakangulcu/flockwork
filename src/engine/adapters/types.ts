@@ -223,6 +223,14 @@ export interface ChatScreen {
   type(data: string): void; // the user's keys and pastes
   resize(cols: number, rows: number): void;
   repaint(): void; // draws it again when `text` may lack something: its oldest part is not kept for ever
+  // Only of the user's own terminal (terminal-copies.ts), which leads: `text` in the sizes that it was drawn at, and when that changes.
+  readonly parts?: ScreenPart[];
+  onSize?(listener: () => void): void;
+}
+
+export interface ScreenPart {
+  size: { cols: number; rows: number };
+  data: string;
 }
 
 export interface ChatAtRest {

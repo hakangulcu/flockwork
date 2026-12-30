@@ -50,10 +50,12 @@ describe('the data folder lock', () => {
 });
 
 describe('the environment chats inherit', () => {
-  it("does not carry ELECTRON_RUN_AS_NODE, nor a parent Claude Code session's variables", () => {
+  it("does not carry ELECTRON_RUN_AS_NODE, a parent Claude Code session's variables, nor the folder in front of the user's CLIs", () => {
+    const front = tmp();
+    writeFileSync(path.join(front, '.flockwork'), '');
     const env: NodeJS.ProcessEnv = {
       ELECTRON_RUN_AS_NODE: '1',
-      PATH: '/usr/bin',
+      PATH: `${front}:/usr/bin`,
       CLAUDECODE: '1',
       CLAUDE_CODE_ENTRYPOINT: 'cli',
       CLAUDE_CODE_USER_EMAIL: 'someone@example.com',

@@ -3,6 +3,9 @@
 //
 // A CLI has one terminal, but a screen can have several views. So one of them leads: the one the user typed in or turned
 // to last, else the one that was there first. The CLI draws at its size, and only it answers what the CLI asks its terminal.
+//
+// A chat that runs in the user's own terminal can be on show too (terminal-copies.ts). There that terminal leads always: no view
+// sizes it, types into it, answers for it or has it drawn again.
 
 import type { EngineEvent, Id } from '../shared/protocol.js';
 import { CLICK, keysOf } from './adapters/screen-keys.js';
@@ -56,12 +59,20 @@ export class Screens {
       now.drawn.push(data);
       this.timer ??= setTimeout(() => this.flush(), BATCH_MS);
     });
+    screen.onSize?.(() => {
+      if (this.running.get(chatId) !== now) return;
+      this.flush(); // drawn for the size it had
+      this.sized(chatId, screen.size);
+    });
     for (const view of this.viewsOf(chatId)) view.asked = new Asked();
     this.fit(chatId);
     for (const view of this.viewsOf(chatId)) this.show(chatId, view);
   }
 
-  ended(chatId: Id): void {
+  // screen: only while it is still this one. The user's own terminal ends only so.
+  ended(chatId: Id, screen?: ChatScreen): void {
+    const now = this.running.get(chatId)?.screen;
+    if (screen ? now !== screen : now?.parts) return;
     this.flush(); // its last words
     this.running.delete(chatId);
   }
@@ -94,6 +105,7 @@ export class Screens {
   type(chatId: Id, data: string, viewer?: Viewer): void {
     const now = this.running.get(chatId);
     if (!now) throw new Error('That chat is not running.');
+    if (now.screen.parts) return now.screen.type(data); // it says why not
     const view = viewer && this.views.get(chatId)?.get(viewer);
     const sent = [...keysOf(data)];
     const refused = sent.some((k) => k.typed && !NO_WORK.test(k.usual)) ? this.refuses(chatId) : null;
@@ -142,11 +154,16 @@ export class Screens {
   }
 
   private setSize(chatId: Id, size: Size): void {
-    this.size = size;
     const screen = this.running.get(chatId)?.screen;
+    if (screen?.parts) return;
+    this.size = size;
     if (!screen || (screen.size.cols === size.cols && screen.size.rows === size.rows)) return;
     this.flush(); // drawn for the size it had
     screen.resize(size.cols, size.rows);
+    this.sized(chatId, size);
+  }
+
+  private sized(chatId: Id, size: Size): void {
     for (const { viewer, state } of this.viewsOf(chatId)) if (state === 'live') viewer.send({ type: 'screen', chatId, data: '', size });
   }
 
@@ -154,8 +171,16 @@ export class Screens {
     const now = this.running.get(chatId);
     if (!now) return;
     this.flush(); // so that nothing comes twice: the text has it already
-    view.viewer.send({ type: 'screen', chatId, data: withoutQuestions(now.screen.text), start: now.screen.size });
-    now.screen.repaint();
+    this.whole(chatId, view.viewer, now.screen);
+  }
+
+  // All that was drawn so far, each part at the size it was drawn for.
+  private whole(chatId: Id, viewer: Viewer, screen: ChatScreen): void {
+    for (const [i, { size, data }] of (screen.parts ?? [{ size: screen.size, data: screen.text }]).entries()) {
+      if (i) viewer.send({ type: 'screen', chatId, data: '', size });
+      viewer.send({ type: 'screen', chatId, data: withoutQuestions(data), ...(i ? {} : { start: size }) });
+    }
+    screen.repaint();
   }
 
   private flush(): void {
@@ -171,7 +196,7 @@ export class Screens {
         const leader = this.leader(chatId)!;
         const answers = leader.state === 'live' ? leader : views.find((v) => v.state === 'live');
         const asked = questionsIn(seen.slice(0, seen.length - now.tail.length));
-        if (asked.length) for (const view of views) if (view === answers) view.asked.add(asked);
+        if (asked.length && !now.screen.parts) for (const view of views) if (view === answers) view.asked.add(asked);
           else if (view.state === 'live') view.asked.heard(asked); // one that is behind gets the picture without them
       }
       for (const view of views) {
@@ -180,8 +205,7 @@ export class Screens {
           if (data) viewer.send({ type: 'screen', chatId, data });
         } else if (viewer.waiting() < CAUGHT_UP) {
           view.state = 'live';
-          viewer.send({ type: 'screen', chatId, data: withoutQuestions(now.screen.text), start: now.screen.size });
-          now.screen.repaint();
+          this.whole(chatId, viewer, now.screen);
         } else {
           view.state = 'behind';
           behind = true;

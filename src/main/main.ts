@@ -20,6 +20,7 @@ import { placeOf } from './product.js';
 import { keepPlaces, type Places } from './places.js';
 import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
+import { withoutFront } from './terminal-front.js';
 import { timesOf } from './times.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
@@ -318,7 +319,7 @@ function main() {
     if (what === 'folder') shell.showItemInFolder(place); // shown in its place, not opened: a folder can have a name that makes macOS start it
     else await shell.openExternal(place);
   });
-  const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
+  const orchPlace = () => ({ home: app.getPath('home'), pathEnv: withoutFront(process.env.PATH ?? ''), binary: process.execPath, folder, dataDir: app.getPath('userData') });
   // The app under its earlier name goes once nothing needs it: no command of ours starts it, and nothing runs from it.
   function leaveOldApp() {
     if (ownApp !== 'new' || forceDemo || devUrl || !existsSync(oldApp(folder))) return;

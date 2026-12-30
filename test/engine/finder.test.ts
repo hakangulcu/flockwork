@@ -2,9 +2,10 @@
 // temporary home, read by the real Claude adapter, and a list of processes that is given, not asked.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeRunningSessions } from '../../src/engine/adapters/claude-history.js';
@@ -13,8 +14,10 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { Account, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import { doorPath, type FromCompanion } from '../../src/shared/orch.js';
+import type { Account, EngineEvent, ChatSearch, ExistingChat, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { endedAsking, planNow, planSays } from '../../src/shared/says.js';
+import { openDoor } from '../../src/engine/door.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
@@ -2706,4 +2709,80 @@ it('puts a new chat into the group of the one that started it, of its worktree o
   await h.waitFor(() => h.chat('Same worktree') && h.chat('Same pull request'), 'they come back');
   await looks();
   expect(groups()).toEqual({ ...stands, 'Same worktree': null });
+});
+
+// The companion of a chat in the user's own terminal shows that terminal at the door (src/orch/companion.cts). holder: what its CLI runs under.
+describe('the real terminal of a chat that the user started', () => {
+  const bytes = (text: string) => Buffer.from(text).toString('base64');
+  async function companion(holder: number, refused: string | null = null) {
+    const door = await openDoor({ engine: h.engine, dataDir: h.dataDir, home, showing: async (_, pid) => (pid === holder ? refused : 'another') });
+    const socket = net.connect(doorPath(h.dataDir));
+    let heard = '';
+    let closed = false;
+    socket.on('data', (d) => (heard += String(d))).on('close', () => (closed = true)).on('error', () => {});
+    const say = (...all: FromCompanion[]) => socket.write(all.map((m) => `${JSON.stringify(m)}\n`).join(''));
+    say({ type: 'shows', form: 1, pid: holder });
+    await h.waitFor(() => heard, 'the answer');
+    return { say, socket, heard: () => heard, close: async () => (socket.destroy(), await door!.close()), closed: () => h.waitFor(() => closed, 'the end') };
+  }
+  // A window that opened its screen.
+  function view() {
+    const got: Extract<EngineEvent, { type: 'screen' }>[] = [];
+    const viewer = { send: (e: EngineEvent) => void (e.type === 'screen' && got.push(e)), waiting: () => 0 };
+    const says = (cmd: Record<string, unknown>) => h.engine.handleCommand({ id: '', ...cmd } as never, viewer);
+    return { got, says, text: () => got.map((e) => e.data).join('') };
+  }
+
+  it('is found by its process, with every size it was drawn at, and nothing goes into it', async () => {
+    const dir = repo('app');
+    session('s-1', dir, 'First');
+    session('s-2', dir, 'Second');
+    const [a, b] = [await open('s-1', dir), await open('s-2', dir)];
+    const under = (pid: number, ppid: number) => (processes = processes.map((p) => (p.pid === pid ? { ...p, ppid } : p)));
+    processes.push({ pid: 900, ppid: 1, tty: 'ttys009', startedAt: 'x', command: '/bin/dash' });
+    under(a.pid, 900);
+    under(b.pid, a.pid); // a chat that the first one started in the same terminal is not what stands there
+    await start();
+    await h.waitFor(() => h.chat('First') && h.chat('Second'), 'both');
+    const it = await companion(900);
+    expect(it.heard()).toBe('{"type":"watching"}\n');
+    const whole = Buffer.from('ş wide');
+    it.say({ type: 'size', cols: 185, rows: 60 }, { type: 'data', data: whole.subarray(0, 1).toString('base64') }, { type: 'data', data: whole.subarray(1).toString('base64') }, { type: 'size', cols: 70, rows: 20 }, { type: 'data', data: bytes('narrow \x1b[6n') });
+    await h.waitFor(() => h.engine.terminals.of(h.chat('First').id)?.text.includes('narrow'), 'its screen');
+    expect(h.engine.terminals.of(h.chat('Second').id)).toBeUndefined();
+
+    const w = view();
+    const chatId = h.chat('First').id;
+    await w.says({ type: 'open_screen', chatId });
+    expect(w.got).toEqual([
+      { type: 'screen', chatId, data: 'ş wide', start: { cols: 185, rows: 60 } },
+      { type: 'screen', chatId, data: '', size: { cols: 70, rows: 20 } },
+      { type: 'screen', chatId, data: 'narrow ' }, // what it asks its terminal is answered there
+    ]);
+    const { size } = h.engine.screens;
+    await w.says({ type: 'resize_screen', chatId, cols: 40, rows: 10, focus: true });
+    await expect(w.says({ type: 'type_screen', chatId, data: 'rm -rf /\r' })).rejects.toThrow('open in a terminal window');
+    expect(() => h.engine.screens.type(chatId, 'x')).toThrow('in your own terminal');
+    expect(h.engine.screens.size).toBe(size); // nor for the next chat
+    it.say({ type: 'data', data: bytes('live') }, { type: 'size', cols: 100, rows: 30 }, { type: 'data', data: bytes('wider') });
+    await h.waitFor(() => w.text().endsWith('livewider'), 'what is drawn');
+    expect(w.got.slice(3)).toEqual([{ type: 'screen', chatId, data: 'live' }, { type: 'screen', chatId, data: '', size: { cols: 100, rows: 30 } }, { type: 'screen', chatId, data: 'wider' }]);
+
+    // /clear: the terminal goes on with another chat.
+    session('s-3', dir, 'Third');
+    a.goTo('s-3');
+    await h.waitFor(() => h.chat('Third') && h.engine.terminals.of(h.chat('Third').id), 'the next chat');
+    expect(h.engine.terminals.of(chatId)).toBeUndefined();
+    await it.close();
+    await h.waitFor(() => !h.engine.terminals.of(h.chat('Third').id), 'the end of its companion');
+    for (const f of fs.readdirSync(h.dataDir, { recursive: true, withFileTypes: true })) if (f.isFile()) expect(fs.readFileSync(path.join(f.parentPath, f.name)).includes('narrow'), f.name).toBe(false);
+  });
+
+  it('is refused when the caller does not run what it shows', async () => {
+    await start();
+    const it = await companion(900, 'That process does not run in this terminal.');
+    await it.closed();
+    expect(JSON.parse(it.heard())).toEqual({ type: 'end', ok: false, text: 'That process does not run in this terminal.' });
+    await it.close();
+  });
 });

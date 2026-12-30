@@ -68,6 +68,26 @@ export async function callerRefusal(socket: Socket): Promise<string | null> {
   return callers.map((pid) => refusalFor(pid, all, process.pid)).find((why) => why) ?? null;
 }
 
+/* ---------- the companion of a chat in the user's own terminal ---------- */
+
+// Whose screen it says it shows must run below itself. What it is allowed to be else is as above: no chat of the app, and in a terminal.
+export function refusalToShow(caller: number, holder: number, all: Proc[], engine: number): string | null {
+  const above = new Map(all.map((p) => [p.pid, p.ppid]));
+  const seen = new Set<number>();
+  let pid = above.get(holder);
+  while (pid && pid !== caller && !seen.has(pid)) {
+    seen.add(pid);
+    pid = above.get(pid);
+  }
+  return pid === caller ? refusalFor(caller, all, engine) : 'That process does not run in this terminal.';
+}
+
+export async function showRefusal(socket: Socket, holder: number): Promise<string | null> {
+  const callers = await peersOf(socket);
+  if (callers.length !== 1) return UNKNOWN;
+  return refusalToShow(callers[0]!, holder, await listProcesses(), process.pid);
+}
+
 /* ---------- `flockwork unheard`: which chat calls? ---------- */
 
 // This one a chat runs in its own shell, and it gets only what is of itself. So here the chat must be found, and nothing that the caller says counts:
