@@ -6,22 +6,24 @@ import type { FreeAct, Id } from '../../../../shared/protocol';
 import type { Run } from '../../../components/chat';
 import type { MenuItem } from '../../../components/parts';
 import type { Model } from '../../../model';
-import { Teller, type Act } from '../../desk';
+import { Teller, type Act, type Before } from '../../desk';
 import type { Kept } from '../../layout';
 import { useArranged } from '../../useArranged';
+import type { View } from '../../view';
 import type { WingsHandle, WingsProps } from '../wings';
 import type { Model as Painted } from '../wings/model';
 import { arrangedOf, freeToKeep, toKeep } from './arranged';
 import type { MenuOf } from './menu';
 import { BUNCH, dropped, isPair, newGroup } from './places';
-import { lookNow } from '../wings/camera';
+import { lookNow, type Seen } from '../wings/camera';
 import { droppedFree, intoTask, newTask, wordsForTask } from './tasks';
 import { AddChats } from './AddChats';
 import { added, intoTasks, looseIn } from './inNone';
 import { setSort, sortOf } from '../../../side/sorting';
 
 const KEPT = {} as Kept; // the painted map keeps nothing of its own: it is laid out from what the project keeps
-const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks
+const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks, but after Tidy up on the free map:
+const seen = new WeakMap<View, Seen>(); // what he saw before it
 
 export interface Hands {
   props: Pick<WingsProps, 'arranged' | 'onDrop' | 'onPlaced' | 'onTidies' | 'sorts' | 'empty' | 'tools' | 'children'>;
@@ -35,7 +37,11 @@ export interface Hands {
 
 export function useHands(model: Model, projectId: Id, run: Run, map: { current: WingsHandle | null }, onUndoable: (text: string, undo: () => Promise<boolean>) => () => void, ask: (loose: readonly Id[]) => void, onNewChat: (task?: Id) => void): Hands {
   const project = model.project(projectId);
-  const mine = useArranged(model, project, run, () => {});
+  const goBack = ({ view }: Pick<Before, 'view'>) => {
+    const to = view && seen.get(view);
+    if (to) map.current?.goBack(to);
+  };
+  const mine = useArranged(model, project, run, goBack);
   const key = JSON.stringify(mine.now && [mine.now.project.places, mine.now.project.groups, mine.now.project.inGroup, mine.now.project.free, mine.now.tasks.map((t) => [t.id, t.groupId])]);
   const arranged = useMemo(() => mine.now && arrangedOf(model, mine.now.project, mine.now.tasks), [key, model.chats, model.tasks]); // eslint-disable-line react-hooks/exhaustive-deps
   const [naming, setNaming] = useState<Id | null>(null); // the group whose name he writes
@@ -84,12 +90,24 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   const onPlaced = useCallback((act: FreeAct) => placing.current.can && teller.tell(act, placing.current.on), [teller]);
   useEffect(() => map.current?.draw(), [on]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const undo = (which?: Act): Promise<boolean> => (map.current?.model().held ? Promise.resolve(false) : (mine.undo(KEPT, VIEW, which)?.done ?? Promise.resolve(true)));
+  const viewNow = () => {
+    const view = { ...VIEW };
+    if (arranged?.free && map.current) seen.set(view, map.current.looks());
+    return view;
+  };
+  const undo = (which?: Act): Promise<boolean> => {
+    if (map.current?.model().held) return Promise.resolve(false);
+    const back = mine.undo(KEPT, viewNow(), which);
+    if (back) goBack(back.to);
+    return back?.done ?? Promise.resolve(true);
+  };
   const again = useRef(undo);
   again.current = undo;
   const tidy = () => {
-    map.current?.stay();
-    void mine.tidy(KEPT, VIEW, !!arranged?.free).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
+    const view = viewNow();
+    if (arranged?.free) (map.current?.anew(), teller.forget());
+    else map.current?.stay();
+    void mine.tidy(KEPT, view, !!arranged?.free).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
   };
   const next = () => {
     let n = 1;

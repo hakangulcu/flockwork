@@ -112,7 +112,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, n
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), toNew: (id) => now().toNew(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => his.current.undo(), on: () => now().model().on?.id ?? null, sort: () => his.current.sort() };
+    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), toNew: (id) => now().toNew(id), stay: () => now().stay(), anew: () => now().anew(), looks: () => now().looks(), goBack: (to) => now().goBack(to), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => his.current.undo(), on: () => now().model().on?.id ?? null, sort: () => his.current.sort() };
   }, []);
   const named = useRef(onNamed);
   named.current = onNamed;

@@ -23,7 +23,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { allElsewhere, bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toNew, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { allAnew, allElsewhere, bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goBack, goTo, hasButtons, light, look, pan, resized, seenNow, settle, show, slideAgain, slideTo, tick, toNew, toTask, unlight, unreveal, zoomAt, zoomTo, type Seen } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { TaskTabs } from './TaskTabs';
@@ -87,6 +87,9 @@ export interface WingsHandle {
   show(id: Id): void; // brings a chat or an agent into view
   toNew(task: Id): void; // a new task without a chat comes whole into sight
   stay(): void; // he goes on looking where he looks, while the chats go elsewhere
+  anew(): void; // on the free map: as soon as nobody has a place any more all are fitted
+  looks(): Seen; // how he looks at it now
+  goBack(to: Seen): void;
   focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
   model(): Model;
@@ -198,7 +201,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const askers = useRef(new Map<Id, HTMLElement>());
   const sorter = useRef<HTMLDivElement>(null);
   const empties = useRef(new Map<Id, HTMLDivElement>());
-  const placed = useRef({ onPlaced, onTidies, kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
+  const placed = useRef({ onPlaced, onTidies, kept: '', next: 0, anew: false }); // anew: he pressed "Tidy up". next: when it is looked at again, as with chats at work the map seldom rests
   placed.current.onPlaced = onPlaced;
   placed.current.onTidies = onTidies;
   const covered = useRef(0);
@@ -446,7 +449,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     else if (m.VW && were && tasks !== tasksOf(m)) {
       if (!tasks || !m.isles) allElsewhere(m);
       else if (m.fits) fitTo(m, 'all'); // all of it stays in sight
-    }
+    } else if (m.VW && placed.current.anew && m.isles?.fresh) allAnew(m);
+    if (!m.isles || m.isles.fresh) placed.current.anew = false;
     drawAgain();
     wake();
   }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, left, reads, hasSorts, wake]);
@@ -809,6 +813,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       full: () => act((m) => zoomTo(m, 1 / (m.aim?.[0] ?? m.k))),
       slide: (edge: Edge) => act((m) => slideTo(m, edge)),
       stay: () => act((m) => stay(m, m.VW - covered.current)),
+      anew: () => void (placed.current.anew = true),
+      looks: () => seenNow(model.current!),
+      goBack: (to: Seen) => act((m) => goBack(m, to)),
       focus: (what: string | Thing) => {
         const id = typeof what === 'string' ? what : named.current(what);
         if (!id) return;

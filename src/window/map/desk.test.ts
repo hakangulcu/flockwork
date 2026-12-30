@@ -181,6 +181,9 @@ it('what the app placed is told again when the connection is back or the engine 
   on = 'four'; // it has them
   await looks();
   expect(sent.length).toBe(3);
+  teller.forget(); // Tidy up: all get the same places as the time before
+  await looks();
+  expect(sent.length).toBe(4);
 });
 it('with the last task its places go and what was said stays; taken back, all stand where they stood', async () => {
   const stands = { names: { g: at(3), other: at(0, 60) }, cards: { b: { ...at(9, 3), of: 'other' } }, order: { g: ['a'], other: ['c', 'b'] }, said: true };

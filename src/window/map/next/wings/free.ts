@@ -291,8 +291,15 @@ export function centreOf(roots: readonly Chat[], at: ReadonlyMap<Id, Spot>): num
   return ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0;
 }
 
-// First they stand beside each other, then below, so that all of them together have about the shape of the window.
+// First they stand beside each other, then below, so that all of them together have about the shape of the window. Each has room for its
+// name as it stands there, also while he still writes one: the field for it goes, and the places stay.
 function pack(m: Model, f: Isles): void {
+  const { naming } = m;
+  m.naming = null;
+  packAll(m, f);
+  m.naming = naming;
+}
+function packAll(m: Model, f: Isles): void {
   const its = f.all.filter(isShown);
   if (!its.length) return;
   const sizes = JSON.stringify([m.VW, m.VH, m.top.bottom, its.map((t) => [t.id, around(groundsOf(m, t, { x: 0, y: 0 })).map(Math.round)])]);
@@ -307,6 +314,9 @@ function pack(m: Model, f: Isles): void {
   for (const [t, at] of best.at) [t.at, t.by] = [at, STAYS];
   f.packed = JSON.stringify([m.VW, m.VH, m.top.bottom, its.map((t) => [t.id, around(groundsOf(m, t, { x: 0, y: 0 })).map(Math.round)])]);
 }
+const NEARER = 1.05; // by less nobody sees that the map is nearer
+// How near a map of that size is, all of it in the window.
+const nearAs = (m: Model, w: number, h: number): number => Math.min((m.VW - 88) / w, Math.max(300, m.VH - m.top.bottom - 156) / h, 1);
 interface Packed {
   k: number;
   at: Map<Isle, Spot>;
@@ -314,7 +324,6 @@ interface Packed {
 function packed(m: Model, its: readonly Isle[]): Packed {
   const raw = new Map(its.map((t) => [t, around(groundsOf(m, t, { x: 0, y: 0 }))]));
   const left = Math.min(...[...raw.values()].map((b) => b[0])); // the names end below each other, so the cards do too
-  const [W, H] = [m.VW - 88, Math.max(300, m.VH - m.top.bottom - 156)];
   const size = new Map([...raw].map(([t, b]) => [t, { w: b[2] - left, h: b[3] - b[1], y: b[1] }]));
   const by = (f: (s: { w: number; h: number }) => number) => (a: Isle, b: Isle) => f(size.get(b)!) - f(size.get(a)!);
   const [free, rest] = [its.filter((t) => !t.other), its.filter((t) => t.other)];
@@ -338,8 +347,8 @@ function packed(m: Model, its: readonly Isle[]): Packed {
         [X, Y] = [Math.max(X, x + w), Math.max(Y, y + h)];
         x += w + AIR_X;
       });
-      const k = Math.min(W / X, H / Y, 1);
-      if (!best || k > best.k * (nr ? 1.05 : 1.004)) best = { k, at: new Map(order.map((t, i) => [t, { x: at[i]!.x - left, y: at[i]!.y - all[i]!.y }])) };
+      const k = nearAs(m, X, Y);
+      if (!best || k > best.k * (nr ? NEARER : 1.004)) best = { k, at: new Map(order.map((t, i) => [t, { x: at[i]!.x - left, y: at[i]!.y - all[i]!.y }])) };
     }
   });
   return best!;
@@ -450,18 +459,31 @@ function talksIn(m: Model, f: Isles): ReadonlyMap<Id, ReadonlyMap<string, number
 }
 // Whether "Tidy up" would change something: he put a card somewhere, or somebody stood elsewhere if the app placed all of them now, for
 // this window and for the cards as large as they are. Asked at rest. Null: not all of them stand yet, or he holds something.
+// Where he moved nothing it has to close a hole: all of them come nearer in the window (NEARER), or take less of the ground in one direction
+// by more than AIR, and not more in the other. Else a card that grew by a line would have them change places, and nobody saw what for. Nor
+// does the order of the chats count then, which is another one after each start.
 export function wouldTidy(m: Model): boolean | null {
   const f = m.isles!;
   if (m.held || m.naming || f.news || f.all.some((t) => isShown(t) && !t.at)) return null;
   if (m.places.size) return true;
+  const his = f.all.some((t) => t.turn > 0);
   const last = f.tidied;
-  const all = f.all.map((t): Isle => ({ ...t, at: last?.all.find((o) => o.id === t.id)?.at ?? null, by: STAYS, turn: 0, mid: null, loose: true, order: t.own, roots: t.own.flatMap((id) => t.roots.find((c) => c.id === id) ?? []), laid: null }));
+  const all = f.all.map((t): Isle => ({ ...t, at: last?.all.find((o) => o.id === t.id)?.at ?? null, by: STAYS, turn: 0, mid: null, loose: true, ...(his ? { order: t.own, roots: t.own.flatMap((id) => t.roots.find((c) => c.id === id) ?? []) } : {}), laid: null }));
   const talks = talksIn(m, f);
+  const sizeOfAll = (its: readonly Isle[]) => {
+    const b = around(its.filter(stands).flatMap((t) => groundsOf(m, t, seatOf(t))));
+    return { w: b[2] - b[0], h: b[3] - b[1] };
+  };
   try {
     m.isles = { ...f, all, packed: last?.packed ?? null, scale: last?.scale ?? 1 };
     for (const t of all) layIsle(m, t, talks.get(t.id)!);
     pack(m, m.isles);
     f.tidied = { packed: m.isles.packed, scale: m.isles.scale, all };
+    if (!his) {
+      const [now, then] = [sizeOfAll(f.all), sizeOfAll(all)]; // names as large as they are then
+      const less = (a: 'w' | 'h', b: 'w' | 'h') => then[a] < now[a] - AIR && then[b] < now[b] + AIR;
+      return nearAs(m, then.w, then.h) > nearAs(m, now.w, now.h) * NEARER || less('w', 'h') || less('h', 'w');
+    }
   } finally {
     m.isles = f;
   }
