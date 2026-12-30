@@ -134,7 +134,7 @@ it('the free map: names, cards, the order and "in none, by hand" are there after
   expect(free()).toBeUndefined();
 
   await arrange({ names: { a: 'Release', b: 'Search' }, tasks: { [lead]: 'a', [pay.id]: 'a', [other]: 'b' }, free: { names: { a: { x: 10, y: 5, turn: 1 } }, cards: { [lead]: { x: 30, y: -4, of: 'a' } }, order: { a: [pay.id, lead] } } });
-  await arrange({ free: { first: true, names: { a: { x: 99, y: 99, mid: { chat: pay.id, y: 2 } }, b: { x: 60, y: 5 }, other: { x: 10, y: 40 }, gone: { x: 0, y: 0 } }, order: { a: [lead], b: [other, lead], other: [third] } } });
+  await arrange({ free: { first: true, names: { a: { x: 99, y: 99, mid: { chat: pay.id, y: 2 } }, b: { x: 60, y: 5 }, other: { x: 10, y: 40 }, gone: { x: 0, y: 0 } }, order: { a: [lead], b: [other], other: [third] } } });
   await arrange({ tasks: { [other]: null } });
   const stands = {
     said: true, // no group before, so nothing to tell

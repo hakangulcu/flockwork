@@ -7,7 +7,7 @@ export type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 
 
 const FAR = 100_000; // rem, any way: nobody gets there by hand
 const GROUPS = 200; // in a project
-const GONE = 2 * GROUPS; // of which the order is still known
+const GONE = 2 * GROUPS; // so many of the last ones keep their order also when they are removed
 
 // A chat outside a task has a place and a group of its own, by this and its id.
 export const CHAT = 'chat:';
@@ -71,7 +71,9 @@ export function removeGroup(project: Project, tasks: readonly Task[], id: Id): T
   for (const t of own) t.groupId = null;
   const { free } = project;
   if (free || project.groups!.length > 1) {
-    const gone = [...new Set([...(free?.gone ?? []), ...project.groups!.map((g) => g.id)])].slice(-GONE);
+    const ids = project.groups!.map((g) => g.id);
+    const all = [...new Set([...(free?.gone ?? []), ...ids])];
+    const gone = all.filter((g, i) => ids.includes(g) || i >= all.length - GONE);
     project.free = lean({ ...free, names: only(free?.names, (g) => g !== id), cards: only(free?.cards, (_, c) => c.of !== id), order: only(free?.order, (g) => g !== id), gone });
   }
   project.groups = project.groups!.filter((g) => g.id !== id);
@@ -136,7 +138,7 @@ function freeAfter(project: Project, has: (key: string) => boolean, all: readonl
   for (const [id, keys] of Object.entries(act.order ?? {})) {
     if (!group(id)) continue;
     let list = [...new Set(keys ?? [])].filter(chat);
-    if (first) list = [...(free.order[id] ?? []), ...list.filter((key) => !Object.values(free.order).some((all) => all.includes(key)))];
+    if (first) list = [...(free.order[id] ?? []), ...list.filter((key) => !free.order[id]?.includes(key))];
     for (const [other, all] of Object.entries(free.order)) free.order[other] = all.filter((key) => !list.includes(key));
     free.order[id] = list;
   }
@@ -145,7 +147,7 @@ function freeAfter(project: Project, has: (key: string) => boolean, all: readonl
   for (const [key, yes] of Object.entries(act.none ?? {})) if (!chat(key) || !yes) free.none.delete(key);
     else if (groupIn(key) === null) free.none.add(key);
   // Whose first group stands on the free map at once never had another map of them.
-  const said = rest.said || act.said || (!was && !project.groups?.length && act.names);
+  const said = rest.said || act.said || (!project.groups?.length && act.names);
   const next = lean({ ...rest, ...free, none: [...free.none], ...(said ? { said: true } : {}) });
   return Object.keys(next).length ? next : undefined;
 }

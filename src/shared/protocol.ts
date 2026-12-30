@@ -311,8 +311,8 @@ export interface FreeAct {
   order?: Record<string, string[] | null>; // a chat is in one list only: the one given here
   none?: Record<string, boolean>; // only to take something back: `tasks` with null already says "in none, by hand"
   said?: true;
-  // The app's own places, which it keeps so that the map is the same after a restart. Only who has none yet gets one, also a `mid`; who is in
-  // no list yet comes after the others in it. What left the map meanwhile is passed over.
+  // The app's own places, which it keeps so that the map is the same after a restart. Only who has none yet gets one, also a `mid`; who is not
+  // in the list of its group yet comes after the others there. What left the map meanwhile is passed over.
   first?: true;
 }
 
