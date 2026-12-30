@@ -35,39 +35,44 @@ const MARKS_OFF = '\\033\\\\\\033[?2026l\\033[?1004l\\033[?2004l\\033[?2031l\\03
 function frontText(name: string, companion: string, { binary, dataDir }: FrontPlace): string {
   return `#!/bin/sh
 # Shows this terminal in the Flockwork app too. The app's Settings make this file and remove it. In doubt it starts the CLI alone.
+set +eumvx # a bash of the user's may hand its own on
 app=${quoted(binary)}
 companion=${quoted(companion)}
 door=${quoted(doorPath(dataDir))}
 
 # The CLI itself: the first one on the PATH that is not in a folder like this one. A script there may look for the CLI on the PATH too, and find
-# this file again: then the next one after it is meant.
-name=${name} ran=\${FLOCKWORK_RAN-} real=
+# this file again: then the next one after it is meant, or, where that script took its folder out of the PATH, the first. A chat that runs in
+# between has set what is in front of the name.
+name=${name} ran= real= first=
+in="\${CLAUDECODE-}|\${ANTIGRAVITY_CONVERSATION_ID-}|"
+case \${FLOCKWORK_RAN-} in "$in"*"/$name") ran=\${FLOCKWORK_RAN#"$in"} ;; esac
 unset FLOCKWORK_RAN
 after=$ran
 set -f
 IFS=:
 for dir in $PATH; do
   dir=\${dir:-.}
-  if [ "$after" ]; then
-    [ "$dir/$name" != "$after" ] || after=
-  elif [ ! -e "$dir/${MARK}" ] && [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
+  [ ! -e "$dir/${MARK}" ] && [ -f "$dir/$name" ] && [ -x "$dir/$name" ] || continue
+  first=\${first:-$dir/$name}
+  if [ -z "$after" ]; then
     real=$dir/$name
     break
   fi
+  [ "$dir/$name" != "$after" ] || after=
 done
 unset IFS
-real=\${real:-$ran}
+set +f
+[ "$after" ] || first=$ran
+real=\${real:-$first}
 if [ -z "$real" ]; then
   echo "$name: command not found" >&2
   exit 127
 fi
-if [ -z "$ran" ]; then
-  IFS= read -r line 2>/dev/null <"$real"
-  case $line in
-    '#!'*node* | '#!'*bun*) ;; # a CLI
-    '#!'*) export FLOCKWORK_RAN="$real" ;;
-  esac
-fi
+IFS= read -r line 2>/dev/null <"$real"
+case $line in
+  '#!'*node* | '#!'*bun*) ;; # a CLI
+  '#!'*) export FLOCKWORK_RAN="$in$real" ;;
+esac
 
 [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && [ -n "$TERM" ] && [ -x "$app" ] && [ -r "$companion" ] && [ -x /bin/dash ] || exec "$real" "$@"
 # In a chat of the app or of a CLI, or where another program has set what would change ours.

@@ -25,12 +25,13 @@ const FAKE = `#!${process.execPath}
 const { stdin, stdout } = process;
 const on = () => { stdin.setRawMode(true); stdout.write('\\x1b[?1004h\\x1b[?2004h'); };
 const off = () => { stdout.write('\\x1b[?1004l\\x1b[?2004l'); stdin.setRawMode(false); };
-require('fs').writeFileSync(process.env.HOME + '/told', JSON.stringify({ args: process.argv.slice(2), ran: process.env.FLOCKWORK_RAN ?? null, node: process.env.NODE_OPTIONS ?? null, electron: process.env.ELECTRON_RUN_AS_NODE ?? null, parent: process.ppid }));
+require('fs').writeFileSync(process.env.HOME + '/told', JSON.stringify({ name: process.argv[1].split('/').pop(), args: process.argv.slice(2), ran: process.env.FLOCKWORK_RAN ?? null, node: process.env.NODE_OPTIONS ?? null, electron: process.env.ELECTRON_RUN_AS_NODE ?? null, parent: process.ppid }));
 if (!stdin.isTTY || !stdout.isTTY || process.argv.includes('-p') || process.argv[2] === 'mcp') { console.log('ALONE'); process.exit(0); }
 on();
 stdout.write('READY ' + stdout.columns + 'x' + stdout.rows + '\\n');
 stdout.on('resize', () => stdout.write('SIZE ' + stdout.columns + 'x' + stdout.rows + '\\n'));
 process.on('SIGTERM', () => { off(); process.exit(143); });
+process.on('SIGINT', () => stdout.write('HEARD\\n'));
 process.on('SIGCONT', () => { on(); stdout._refreshSize(); stdout.write('AWAKE ' + stdout.columns + 'x' + stdout.rows + '\\n'); });
 stdin.on('data', (d) => {
   const keys = d.toString('latin1');
@@ -97,7 +98,7 @@ async function open(): Promise<void> {
   await new Promise<void>((r) => app!.listen(doorPath(path.join(dir, 'data')), r));
 }
 const drawn = (call: (typeof calls)[number]) => Buffer.concat(call.got.flatMap((m) => (m.type === 'data' ? [Buffer.from(m.data, 'base64')] : []))).toString();
-const told = () => JSON.parse(readFileSync(path.join(dir, 'told'), 'utf8')) as { args: string[]; ran: string | null; node: string | null; electron: string | null; parent: number };
+const told = () => JSON.parse(readFileSync(path.join(dir, 'told'), 'utf8')) as { name: string; args: string[]; ran: string | null; node: string | null; electron: string | null; parent: number };
 type Proc = { pid: number; ppid: number; command: string };
 const processes = (): Proc[] =>
   execFileSync('/bin/ps', ['-A', '-ww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').flatMap((l) => {
@@ -120,7 +121,7 @@ it('his terminal gets the same bytes as without it, and the app the same with th
     await see('SIZE 70x20\r\n');
     const end = from;
     enter('q7');
-    await see('\x1b[?2004l');
+    await see('% '); // what is typed before goes to the CLI
     expect(await says('echo $?')).toBe('7');
     return shown.slice(start, end);
   };
@@ -156,6 +157,7 @@ it.each([
     terminal.write(key);
     await see('ASLEEP');
     await see('suspended');
+    await see('% ');
     await until('the app', () => calls[0]!.got.at(-1)?.type === 'suspended');
     expect(calls[0]!.got.at(-1)).toEqual({ type: 'suspended', on: true });
     expect(await says('echo hello')).toBe('hello');
@@ -204,6 +206,7 @@ it('the companion is killed: the CLI ends with it, and the terminal is mended', 
   process.kill(pid, 'SIGKILL');
   await see('\x1b[?1004l');
   await see('\x1b[?2004l');
+  await see('% ');
   expect(await says('echo $?')).toBe('137');
   expect(await says('stty -a')).toBe(before);
   await until('its end', () => !processes().some((p) => p.pid === cli.pid));
@@ -214,12 +217,13 @@ it('hands a signal on, and the way the CLI ended', async () => {
   enter('claude');
   await see('READY');
   process.kill(companion()!.ppid, 'SIGTERM');
-  await see('\x1b[?2004l');
+  await see('% ');
   expect(await says('echo $?')).toBe('143');
   enter('claude');
   await see('READY');
   terminal.write('x');
   await see('\x1b[?2004l'); // killed, it could not do that itself
+  await see('% ');
   expect(await says('echo $?')).toBe('137');
 });
 
@@ -258,6 +262,43 @@ it('steps aside where nobody would see a chat, in a chat, and when anything of i
   expect(shown).not.toContain('broken');
 });
 
+it.each([
+  ['is gone', 'mkdir x; cd x; rmdir ../x'],
+  ['cannot be reached', 'mkdir -p z/y; cd z/y; chmod 000 ..'],
+])('the CLI starts, and once, in a folder that %s', async (_, line) => {
+  await shell();
+  enter(`${line}; claude fix`);
+  await see('READY');
+  expect(told().args).toEqual(['fix']);
+  terminal.write('q3');
+  await see('% ');
+  expect(await says('echo $?')).toBe('3');
+  expect(shown.split('READY')).toHaveLength(2);
+  chmodSync(existsSync(path.join(dir, 'z')) ? path.join(dir, 'z') : dir, 0o700);
+});
+
+it('stopped, and spoken to from the shell, it has its keys again after fg', async () => {
+  await shell();
+  enter('claude');
+  await see('READY');
+  terminal.write('\x1a');
+  await see('suspended');
+  await see('% ');
+  enter('kill -INT %1');
+  await see('HEARD');
+  enter('fg');
+  await see('running');
+  terminal.write('k');
+  await see('KEYS 6b');
+  process.kill(-companion()!.ppid, 'SIGSTOP');
+  await see('suspended');
+  await see('% ');
+  enter('fg');
+  await see('AWAKE');
+  terminal.write('\x03');
+  await see('KEYS 03');
+});
+
 it('two of them, and a script of the same name that looks for the CLI itself, end at the CLI', async () => {
   const other = path.join(dir, 'other');
   writeFront({ binary: process.execPath, dataDir: other }, built);
@@ -267,7 +308,39 @@ it('two of them, and a script of the same name that looks for the CLI itself, en
   await shell();
   enter(`PATH='${frontDir(other)}:${wrapper}':$PATH; claude fix`);
   await see('READY');
-  expect(told()).toMatchObject({ args: ['fix'], ran: null });
+  expect(told()).toMatchObject({ args: ['fix'] });
+});
+
+it('scripts in front of the CLI run as often as without it, and what a chat runs is what it called', async () => {
+  const front = (name: string, text: string) => {
+    mkdirSync(path.join(dir, name));
+    writeFileSync(path.join(dir, name, 'claude'), `#!/bin/bash\n${text}\n`, { mode: 0o755 });
+    return path.join(dir, name);
+  };
+  const next = (own: string) => `IFS=:; for d in $PATH; do [ "$d" != "${own}" ] && [ -x "$d/claude" ] && exec "$d/claude" --${path.basename(own)} "$@"; done`;
+  const out = front('out', `own="${dir}/out:"; PATH=\${PATH//"$own"/}; exec claude --out "$@"`);
+  const [one, two] = ['one', 'two'].map((n) => front(n, next(path.join(dir, n)))) as [string, string];
+  const chat = front('chat', `if [ "$CLAUDECODE" ]; then exec '${dir}/cli/claude' --chat "$@"; fi\nexport CLAUDECODE=1; "$@"`);
+  await shell();
+  const run = async (dirs: string[], line: string) => {
+    rmSync(path.join(dir, 'told'), { force: true });
+    enter(`PATH='${[frontDir(path.join(dir, 'data')), ...dirs, path.join(dir, 'cli')].join(':')}':/usr/bin:/bin; ${line}`);
+    await until(line, () => existsSync(path.join(dir, 'told')) && readFileSync(path.join(dir, 'told'), 'utf8').endsWith('}'));
+    const { name, args } = told();
+    if (!args.includes('-p')) {
+      await see('READY');
+      expect(processes().filter((p) => p.command.startsWith(process.execPath) && p.command.includes('companion.cjs') && p.command.includes(dir))).toHaveLength(1);
+      terminal.write('q0');
+    }
+    await see('% ');
+    await says('true');
+    from = shown.length;
+    return [name, ...args];
+  };
+  expect(await run([out], 'claude fix')).toEqual(['claude', '--out', 'fix']);
+  expect(await run([one, two], 'claude fix')).toEqual(['claude', '--two', '--one', 'fix']);
+  expect(await run([chat], 'claude agy -p hi')).toEqual(['agy', '-p', 'hi']);
+  expect(await run([chat], 'claude claude -p hi')).toEqual(['claude', '--chat', '-p', 'hi']);
 });
 
 it('writes nothing of the chat to the disk', async () => {
