@@ -2,6 +2,7 @@
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
 import { farRoom, pick } from './beyond';
 import { brief, calmWings, fewOf } from './calm';
+import { isMute } from './edge';
 import { glideOn, isOn, onIsle } from './focus';
 import { glideFree, holdFree, nameGround, rowOf, standFree } from './free';
 import { BEHIND } from '../../../../shared/says';
@@ -40,7 +41,8 @@ function toldLines(m: Model, text: string, room: number, most: number): string[]
   return [...out.slice(0, -1), `${out.at(-1)!.replace(/\s*…$/, '')}…”`];
 }
 
-function cardOf(m: Model, c: Chat): Card {
+// mute: its buttons cannot stand there, so it says in words what it asks (edge.ts, isMute).
+function cardOf(m: Model, c: Chat, mute: boolean): Card {
   const Z = m.Z;
   const st = stateOf(m, c);
   const n = countOf(m, c.agents, c.past);
@@ -54,7 +56,7 @@ function cardOf(m: Model, c: Chat): Card {
   let ab = c.builds ? buildsIn(m, c, size, 500, room) : about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
-  const askH = c.folded ? c.askF : c.askH;
+  const askH = mute ? 0 : c.folded ? c.askF : c.askH;
   const behind = c.now.asksTrust && c.asks === null && !m.offline ? `${BEHIND}.` : '';
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
@@ -64,7 +66,7 @@ function cardOf(m: Model, c: Chat): Card {
   }
   // What it does now changes often: it takes the lines that there are.
   const newest = () => (c.doing ? wrap(m, c.doing.text, size, 400, room, Math.max(1, c.room)) : lines(last));
-  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : newest();
+  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, (mute && c.inShort) || c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : newest();
   c.room = Math.max(c.room, c.asks === null && !askH ? say.length : 0);
   // What nobody told him takes the lines of its last sentence, and two at least: but these only while nobody asks him, as nothing may move
   // then. Where it has none so, Home has it.
@@ -203,8 +205,11 @@ function sizes(m: Model): void {
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     ease(m, c, 'askedH', listHigh(m, c), 7);
-    c.t = cardOf(m, c);
-    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h + c.askMore);
+    c.t = cardOf(m, c, false);
+    c.tall = c.t.h;
+    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.tall + c.askMore);
+    c.mute = isMute(m, c, c.t);
+    if (c.mute) c.t = cardOf(m, c, true); // its room stays, so nobody moves
     ease(m, c, 'h', c.t.h, 7);
     c.card = { up: Math.max(c.h!, c.kept) / 2, dn: Math.max(c.h!, c.kept) / 2 + c.listH! * c.open + c.askedH! };
     wings(m, c);

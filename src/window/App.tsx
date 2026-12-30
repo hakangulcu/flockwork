@@ -1543,7 +1543,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const noChats = view !== 'all' && !model.chats.some((c) => c.projectId === view && model.live(c));
   const emptyProject =
     noChats &&
-    !(NEXT && model.project(view)?.groups?.length) &&
     !model.tasks.some((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   // No account can run a chat: say so before the user tries.
   const noAccount = model.offline || model.usableAccounts.length
@@ -1728,7 +1727,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const overMap = (
     <>
       {offbar}
-      {noChats && NEXT && (
+      {noChats && NEXT && !model.project(view)?.groups?.length && ( // else each task without a chat has its own words and New chat
         <EmptyProject before={model.tasks.some((t) => t.projectId === view && t.status === 'done')} noAccount={noAccount} onSettings={openSetup} onChat={openNewChat} onBranch={openNewBranch} />
       )}
       {emptyProject && !NEXT && (

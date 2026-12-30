@@ -231,6 +231,8 @@ export interface Chat {
   askMore: number; // so much higher is the highest of what may stand there next
   askOf: string | null; // what these buttons are for; null: there are none
   askY: number; // where they stand, from the middle of the card
+  mute: boolean; // on the free map: they cannot stand there now, so the card says in words what it asks, and is as high as that needs
+  tall: number; // how high it is with them
   U: number;
   D: number;
   card: Record<Half, number>; // of that the card, with what hangs on it
@@ -364,7 +366,7 @@ export interface Model {
   isles: Isles | null; // his tasks, each a small map of its own (free.ts); null: the project has none, and he himself stands at the left
   on: OnTask | null; // the one of them that stands there alone (focus.ts)
   related: Related[]; // who of others stands there with it
-  over: Id | null; // the tab over which he holds a card
+  seats: Map<string, ReadonlyMap<Id, { x: number; y: number; air: number }>>; // who made room for whom, by how all were placed: what he takes back brings that back too
   recalled: Recalled | null; // what the window remembered of them
   him: { x: number; y: number; X: number; Y: number };
   hisX: number | null; // the same when his place lies beyond the left edge, but the fork of his lines does not
@@ -405,6 +407,7 @@ export interface Model {
   lists: Set<string>; // of such cards whose list he opened
   tasks: ReadonlyMap<Id, Task>;
   signs: ReadonlyMap<Id, 'open' | 'failed'>; // by task: the sign of one that is not over although its chats finished
+  uncounted: ReadonlySet<Id>; // chats that are in no number (counts.ts, leftOut)
   saw: ReadonlySet<Id>; // chats and agents that failed, and he has seen it (counts.ts, seenFailures)
   /* the window */
   VW: number;
@@ -490,7 +493,7 @@ export const viewOf = (m: Model): { lettering: Known | null } => m.all ?? m.befo
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null, stands: null, fills: true,
-    fits: false, fitFor: '', fitFoot: 0, v, measure, now, isles: null, on: null, related: [], over: null, recalled: null, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], jobs: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), signs: new Map(), saw: new Set(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, steps: {}, turns: false, brings: new Map(), aim: null, back: null,
+    fits: false, fitFor: '', fitFoot: 0, v, measure, now, isles: null, on: null, related: [], recalled: null, seats: new Map(), him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, restX: null, slid: false, hisY: null, chats: [], roots: [], agents: [], jobs: [], within: new Map(), lists: new Set(), talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], led: new Map(), left: new Set(), opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), tasks: new Map(), signs: new Map(), saw: new Set(), uncounted: new Set(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, all: null, cut: false, short: false, tight: false, focus: null, near: 1, steps: {}, turns: false, brings: new Map(), aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, foot: 0, footAt: '', rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, heard: null, points: null, before: null, returns: null, room: 0, guests: new Set(), hits: [], gone: [],
   };
 }
