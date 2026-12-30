@@ -6,9 +6,10 @@
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
 // 89: Task.checks and more of PullNews, and get_day.
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
-// 91: the points of reports (ReportPoints), and several findings at once in unheard_known and branch_look_known.
-// 92: BranchLook.order, for work that ended without a push.
-// 93: the free map (Project.free), and which chats belong together (sort_chats).
+// 91: the free map (Project.free).
+// 92: which chats belong together (sort_chats).
+// 93: the points of reports (ReportPoints), several findings at once in unheard_known and branch_look_known, and BranchLook.order for work that
+// ended without a push.
 export const PROTOCOL_VERSION = 93;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
