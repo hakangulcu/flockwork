@@ -33,7 +33,7 @@ interface StepProps {
 // It comes into sight when it begins: he pressed in the head, and the page can stand anywhere.
 function Say({ name, text, below, children }: { name: string; text?: string; below?: ReactNode; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
-  useLayoutEffect(() => box.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' }), []);
+  useLayoutEffect(() => void box.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' }), []); // void: it may return a promise, which React would take for a clean-up
   return (
     <section ref={box} className="t-end" data-waits role="status">
       <div className="t-where">
