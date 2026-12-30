@@ -34,8 +34,8 @@ export function Loose({ model, project, acts, onMenu }: { model: Model; project:
   };
   return (
     <>
-      {offers.length > 0 && link(offers, suggestedWait(offers.length), 'asks')}
-      {bare.length > 0 && link(bare, `${bare.length} ${bare.length === 1 ? 'task' : 'tasks'} without a chat`)}
+      {offers.length > 0 && link(offers, suggestedWait(offers.length, 'branch'), 'asks')}
+      {bare.length > 0 && link(bare, `${bare.length} ${bare.length === 1 ? 'branch' : 'branches'} without a chat`)}
     </>
   );
 }

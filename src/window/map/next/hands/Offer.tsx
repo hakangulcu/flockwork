@@ -22,7 +22,7 @@ export function Offer({ all, name, offers, onTask }: { all: readonly Task[]; nam
   const t = all[0]!;
   const starts = offers.starting.has(t.id);
   return (
-    <div className="ov" data-is="offers" role="group" aria-label={`${name} suggests a task`}>
+    <div className="ov" data-is="offers" role="group" aria-label={`${name} suggests a branch`}>
       <Words t={t} of={all.length} />
       {all.length > 1 && (
         // The card keeps the room of the highest one, so that nothing moves when the next one comes (wings/index.tsx).
@@ -51,7 +51,7 @@ function Words({ t, of }: { t: Task; of: number }) {
   const night = notStarted(t);
   return (
     <div className="ov-offer">
-      <p className="ov-word ov-waits">{of > 1 ? `Suggests a task, 1 of ${of}` : 'Suggests a task'}</p>
+      <p className="ov-word ov-waits">{of > 1 ? `Suggests a branch, 1 of ${of}` : 'Suggests a branch'}</p>
       <p className="ov-text" title={t.name}>
         {t.name}
       </p>

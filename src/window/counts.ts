@@ -104,7 +104,8 @@ export const onlyFailed = ({ asks, ended, tasks }: Pick<Counts, 'asks' | 'ended'
 // Who asks him in any way, without who only failed: for a headline that says that apart. "3 ask you"
 export const askHim = ({ asks, ended }: Pick<Counts, 'asks' | 'ended'>): Chat[] => [...asks, ...ended];
 
-export const suggestedWait = (n: number): string => `${n} suggested ${n === 1 ? 'task waits' : 'tasks wait'} for you`;
+// as: on a map, where the user's own tasks stand too, they are branches.
+export const suggestedWait = (n: number, as: 'task' | 'branch' = 'task'): string => `${n} suggested ${n === 1 ? `${as} waits` : `${as === 'task' ? 'tasks' : 'branches'} wait`} for you`;
 // Not "nobody waits for you": a chat at its limit does, in a way.
 export const NOBODY_WAITS = 'No chat asks you';
 export const ENDED = 'ended with a question';

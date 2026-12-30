@@ -127,7 +127,8 @@ export function meet(m: Model, fit: Fit | null): Box {
   }
   for (const [c, here] of beside) {
     const was = had.get(c.id);
-    const stays = !fit && was?.here === here.id && !meets([smallBox(m, was, here)], there, 0);
+    // Nor does it stay where somebody came to stand between the two.
+    const stays = !fit && was?.here === here.id && !meets([smallBox(m, was, here)], there, 0) && (!was.direct || isFreeWay(m, here, there)(was));
     const at = stays ? was : besideOf(m, here, there, box, fit);
     put({ id: c.id, here: here.id, own: false, ...pick(at), a: was && !was.own && was.dx === at.dx && was.dy === at.dy ? was.a : 0, off: false }, c, here);
   }
@@ -135,10 +136,25 @@ export function meet(m: Model, fit: Fit | null): Box {
   return box;
 }
 const pick = ({ dx, dy, direct, corner }: Pick<Related, 'dx' | 'dy' | 'direct' | 'corner'>) => ({ dx, dy, direct, corner });
+// Whether nothing stands between the two when the small card stands there.
+type Way = Pick<Related, 'dx' | 'dy' | 'corner'>;
+function isFreeWay(m: Model, here: Chat, there: readonly Box[]): (w: Way) => boolean {
+  const [H, h, gh] = [half(m), here.h ?? 100, smallHigh(m)];
+  const others = there.filter((b) => !(b[0] >= here.X - H - 40 && b[2] <= here.X + H + 40 && b[1] >= here.Y - h / 2 - 40 && b[3] <= here.Y + h / 2 + 40));
+  return (w) => {
+    const q: Box = [here.X + w.dx - H, here.Y + w.dy - gh / 2, here.X + w.dx + H - 40, here.Y + w.dy + gh / 2];
+    const down = w.dy > 0;
+    if (w.corner) {
+      const [x, y] = [here.X + H - 20, here.Y + w.dy];
+      return !meets([[x - 8, down ? here.Y + h / 2 + 4 : y, x + 8, down ? y : here.Y - h / 2 - 4], [x, y - 8, q[0] - 4, y + 8]], others, 0);
+    }
+    const way: Box = w.dx ? [here.X + H + 4, Math.min(here.Y, here.Y + w.dy) - 6, q[0] - 4, Math.max(here.Y, here.Y + w.dy) + 6] : [here.X - H + 20, down ? here.Y + h / 2 + 4 : q[3] + 4, here.X - H + 48, down ? q[1] - 4 : here.Y - h / 2 - 4];
+    return w.dx <= 2 * H + 260 && !meets([way], others, 0);
+  };
+}
 // The nearest free place for the small card: right of the chat with which it talked, below or above it, else farther out.
 function besideOf(m: Model, here: Chat, there: readonly Box[], box: Box, fit: Fit | null): Pick<Related, 'dx' | 'dy' | 'direct' | 'corner'> {
   const [H, h, gh] = [half(m), here.h ?? 100, smallHigh(m)];
-  interface Way { dx: number; dy: number; corner: boolean }
   const ways: Way[] = [];
   const add = (dx: number, dy: number, corner = false) => ways.push({ dx, dy, corner });
   const both = (from: number, step: number, f: (y: number) => void) => {
@@ -149,18 +165,7 @@ function besideOf(m: Model, here: Chat, there: readonly Box[], box: Box, fit: Fi
   both(0, 30, (y) => add(box[2] + 90 + H - here.X, y));
   both(h / 2 + 50 + gh / 2, 20, (y) => add(2 * H + 30, y, true));
   const at = (w: Way): Box => [here.X + w.dx - H, here.Y + w.dy - gh / 2, here.X + w.dx + H - 40, here.Y + w.dy + gh / 2];
-  // Whether nothing stands between the two.
-  const others = there.filter((b) => !(b[0] >= here.X - H - 40 && b[2] <= here.X + H + 40 && b[1] >= here.Y - h / 2 - 40 && b[3] <= here.Y + h / 2 + 40));
-  const isDirect = (w: Way): boolean => {
-    const q = at(w);
-    const down = w.dy > 0;
-    if (w.corner) {
-      const [x, y] = [here.X + H - 20, here.Y + w.dy];
-      return !meets([[x - 8, down ? here.Y + h / 2 + 4 : y, x + 8, down ? y : here.Y - h / 2 - 4], [x, y - 8, q[0] - 4, y + 8]], others, 0);
-    }
-    const way: Box = w.dx ? [here.X + H + 4, Math.min(here.Y, here.Y + w.dy) - 6, q[0] - 4, Math.max(here.Y, here.Y + w.dy) + 6] : [here.X - H + 20, down ? here.Y + h / 2 + 4 : q[3] + 4, here.X - H + 48, down ? q[1] - 4 : here.Y - h / 2 - 4];
-    return w.dx <= 2 * H + 260 && !meets([way], others, 0);
-  };
+  const isDirect = isFreeWay(m, here, there);
   const now = fit?.(box)[0] ?? 1;
   const far = (w: Way) => Math.hypot(w.dx ? w.dx - 2 * H : 0, w.dx ? 1.4 * w.dy : Math.abs(w.dy) - h / 2);
   const cost = (w: Way) => far(w) + (fit ? 1800 * (now - fit(around([box, at(w)]))[0]) : 0) + (isDirect(w) ? (w.corner ? 90 : 0) : w.corner ? 1e6 : 420);

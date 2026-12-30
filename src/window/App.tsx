@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { OTHER } from '../shared/arranged';
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
@@ -897,10 +898,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   // The New chat dialog, with what is already known filled in; without a project, first the one that makes one. While no account can
   // run a chat it goes to what helps: the first steps on Home, or the accounts.
-  const openNew = (known: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
+  const openNew = (known: { project?: Id; where?: string; coder?: boolean; account?: Id; group?: { projectId: Id; id: Id } } = {}) => {
     // On the account whose chats alone the list shows, or the new one would not be in it.
     const account = NEXT ? accountOfNew(only, listIs, strip) : null;
-    const fields = { ...(account && { account }), ...known };
+    // With one task alone on the map before him, it starts in that one.
+    const on = NEXT && page === 'map' && view !== 'all' && !fullChat && !settings && !trailOf && (known.project ?? view) === view ? nextMap.current?.on() : null;
+    const fields = { ...(account && { account }), ...(on && on !== OTHER && { group: { projectId: view, id: on } }), ...known };
     const step = model ? beforeNewChat(model) : 'chat';
     if (step === 'install' || step === 'signin') {
       if (NEXT && isNew(model!)) go('home');
@@ -912,7 +915,21 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setDialog(step === 'project' ? 'first' : 'new');
   };
   const openNewChat = () => openNew();
-  const openNewTask = () => openNew({ where: '+', coder: true });
+  const openNewBranch = () => openNew({ where: '+', coder: true });
+  // A task is a name on the map of a project: of the one before him, else of the one in which he worked last.
+  const [naming, setNaming] = useState<Id | null>(null);
+  const openNewTask = () => {
+    if (!NEXT) return openNewBranch();
+    const to = page === 'map' && view && view !== 'all' ? view : model && (projectForNew(model.ownProjects, model.chats, page === 'home' ? 'all' : (view ?? 'all'), lastProject()) || model.ownProjects[0]?.id);
+    if (!to) return setDialog('project');
+    leaveSettings(() => {
+      setTrail(null);
+      setFull(false);
+      if (!(page === 'map' && view === to)) toMap();
+      setView(to);
+      setNaming(to);
+    }, 'make a task');
+  };
   const newChatIn = (taskId: Id) => openNew({ where: 't:' + taskId });
   const nextNeeding = () => {
     const at = NEXT ? side.shown : sel ? { kind: 'chat' as const, id: sel } : null;
@@ -1564,6 +1581,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       case 'new_task':
         openNewTask();
         return;
+      case 'new_branch':
+        openNewBranch();
+        return;
       case 'new_project':
         setDialog('project');
         return;
@@ -1707,8 +1727,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const overMap = (
     <>
       {offbar}
-      {noChats && NEXT && (
-        <EmptyProject before={model.tasks.some((t) => t.projectId === view && t.status === 'done')} noAccount={noAccount} onSettings={openSetup} onChat={openNewChat} onTask={openNewTask} />
+      {noChats && NEXT && !model.project(view)?.groups?.length && ( // else each task without a chat has its own words and New chat
+        <EmptyProject before={model.tasks.some((t) => t.projectId === view && t.status === 'done')} noAccount={noAccount} onSettings={openSetup} onChat={openNewChat} onBranch={openNewBranch} />
       )}
       {emptyProject && !NEXT && (
         <div className="over pass">
@@ -1727,7 +1747,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             <Button kind={noAccount ? 'text' : 'filled'} onClick={openNewChat}>
               New chat
             </Button>
-            <Button onClick={openNewTask}>
+            <Button onClick={openNewBranch}>
               New task
             </Button>
           </Actions>
@@ -1768,6 +1788,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             conn={conn}
             since={since}
             shows={page === 'map'}
+            names={page === 'map' && naming === shown}
+            onNamed={() => setNaming(null)}
+            onNewChat={(id) => (id ? openNew({ group: { projectId: shown, id } }) : openNewChat())}
+            onNewBranch={openNewBranch}
             onMerges={onMerges}
             onUndoable={sayUndoable}
           />

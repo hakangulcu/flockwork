@@ -79,6 +79,8 @@ When a chat on the map runs `agy -p` or `claude -p` in a command, also through s
 
 ## Tasks and Git
 
+A task on this page is work with a branch and a worktree of its own. The map calls it a **branch**, because there a task is what you [put chats into](interface.md) under a name of your own.
+
 - **Suggested tasks (`new_task`).** A chat can suggest a new task on the map; you choose **Start** (which creates its branch and worktree) or **Dismiss** (with **Undo** for a few seconds). Right after a message of yours the chat can also start the task itself; it is told to do so only when you asked for it. While **Night mode** is on, one that a chat suggests starts by itself, up to 20 of them.
 - **From a task's branch to its base.** When the implementer is idle and everything is committed, the task's panel offers the next step; only you can press the button in the app (no chat has a merge or push tool, though pushing from the implementer's shell can be allowed in Settings). It lists the commits and files coming in, and clicking a file shows its diff; after a push it still does.
   - **Comments on lines.** Press a line of the diff, or drag over the line numbers for several, and write what should change there; with the keys, the arrows go from line to line, `Shift` takes several and `Enter` writes. **Send 3 comments** in the foot of the task gives all of them to the implementer in one message from you, each with its file, line numbers and code. A comment moves with its lines when the change goes on; when they changed, it stays at its file with the code you wrote it on.

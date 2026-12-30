@@ -42,11 +42,16 @@ export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | '
   conn: Connection;
   since: string; // when he looked last
   shows: boolean; // it is in front: only then git is asked what is ready
+  names: boolean; // New task was pressed: the field for its name comes, as soon as the map stands there
+  onNamed(): void;
+  onNewChat(task?: Id): void; // in that task; without: where he looks
+  onNewBranch(): void;
   onMerges(known: Merges): void;
   onUndoable(text: string, undo: () => Promise<boolean>): () => void; // says that something is done, with Undo beside it, and returns what takes these words away
 };
 export interface MapHandle extends WingsHandle {
   undo(): void; // the last thing he moved or grouped here
+  on(): Id | null; // the task that stands there alone
   sort(): void; // makes the tasks of the answer to Sort into tasks…
 }
 type At = MenuOf & { x: number; y: number; from: HTMLElement | null };
@@ -95,20 +100,32 @@ export const signsOf = (model: Model, merges: Merges): Map<Id, 'open' | 'failed'
   }));
 };
 
-export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
+export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, names, onNamed, onNewChat, onNewBranch, onMerges, onUndoable, onOpen, ...map }: MapNextProps) {
   const { model } = acts;
   const wings = useRef<WingsHandle>(null);
   const hands = useHands(model, map.project, run, wings, onUndoable, (loose) => {
     void sortNow(conn, map.project, loose);
     onOpen({ kind: 'sort', projectId: map.project });
-  });
+  }, onNewChat);
   const his = useRef(hands);
   his.current = hands;
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => his.current.undo(), sort: () => his.current.sort() };
+    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), toNew: (id) => now().toNew(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => his.current.undo(), on: () => now().model().on?.id ?? null, sort: () => his.current.sort() };
   }, []);
+  const named = useRef(onNamed);
+  named.current = onNamed;
+  useEffect(() => {
+    if (!names) return;
+    const look = () => {
+      if (!wings.current?.model().alive) return void (timer = setTimeout(look, 50));
+      named.current();
+      his.current.add();
+    };
+    let timer = setTimeout(look);
+    return () => clearTimeout(timer);
+  }, [names]);
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<At | null>(null);
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), shows && !model.offline, since);
@@ -133,7 +150,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   const looks = newLooks(model, opened, looksIn(map.opened));
   const short = (id: Id) => {
     const [t] = offeredOn(cards, id) ?? [];
-    return t ? `Suggests a task: ${t.name}` : inShort(acts, id);
+    return t ? `Suggests a branch: ${t.name}` : inShort(acts, id);
   };
   const onMenu = (what: Thing, at: { x: number; y: number }, from: HTMLElement | null) => {
     const show = (m: MenuOf) => setMenu({ ...m, ...at, from });
@@ -148,6 +165,16 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
     const m = hands.ofGroup(id);
     if (m) setMenu({ ...m, ...at, from });
   };
+  const onGround = (at: { x: number; y: number }, on: { x: number; y: number }) =>
+    setMenu({
+      label: 'More of the map', ...at, from: null,
+      items: [
+        { label: 'New chat', onPick: () => onNewChat() },
+        { label: 'New task', title: 'Puts chats that belong together under one name', onPick: () => his.current.add(on) },
+        'line',
+        { label: 'New branch…', title: 'A chat that writes code, on a branch and a copy of the code of its own', onPick: onNewBranch },
+      ],
+    });
   const more = <Loose model={model} project={map.project} acts={acts} onMenu={(m, at, from) => setMenu({ ...m, ...at, from })} />;
   const under = <LooksWait key={map.project} ask={looksAsk(model, model.project(map.project))} onAsk={onTrust} />;
   const shut = useCallback((back: boolean) => {
@@ -156,7 +183,8 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} signs={signs} saw={saw} more={more} under={under} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={(id, folded) => onCard(cards, id, folded)} wantsInShort={short} told={(id) => toldOn(cards, looks, id)} onMenu={onMenu} onGround={model.offline ? undefined : onGround} onGroup={onGroup} keeps={keeps} signs={signs} saw={saw} more={more} under={under} />
+      {hands.dialog && createPortal(hands.dialog, document.body)}
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

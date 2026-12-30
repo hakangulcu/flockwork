@@ -123,8 +123,9 @@ function cardOf(m: Model, c: Chat, mute: boolean): Card {
   return { h: high(), st, n, name: nm, about: ab, say, ...(told ? { told } : {}), end, foot };
 }
 
-// Among many chats, one that needs nothing from him and is not looked at is shown in few lines.
-const brisk = (m: Model, c: Chat): boolean => m.chats.length > one(m, 'many') && !c.kept && c.asks === null && !c.askH && c.now.state !== 'crashed' && ![m.first, m.unfolded, m.sel].includes(c.id);
+// Among many chats, one that needs nothing from him and is not looked at is shown in few lines. On the free map the open one too: the side
+// shows it whole, and from afar the room for more lines would stay empty.
+const brisk = (m: Model, c: Chat): boolean => m.chats.length > one(m, 'many') && !c.kept && c.asks === null && !c.askH && c.now.state !== 'crashed' && (!!m.isles || ![m.first, m.unfolded, m.sel].includes(c.id));
 
 // Whole sentences only: as many as stand in the lines there are. One long sentence may take two more.
 function whole(m: Model, s: string, room: number): string[] {

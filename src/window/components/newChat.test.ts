@@ -45,6 +45,16 @@ it('a name that the app makes is one that the engine takes, whatever the text ho
 });
 
 describe('openNewChat', () => {
+  it('puts the chat into the task of the user that he had before him: by the branch that it leads, else by itself', async () => {
+    const into = async (where: string) => {
+      const sent: WindowCommandBody[] = [];
+      const run = async (body: WindowCommandBody) => (sent.push(body), { id: body.type === 'create_task' ? 'b1' : 'c1' });
+      expect(await openNewChat(run, { ...form, where, group: 'costs' }, {})).toBe('c1');
+      return sent.at(-1);
+    };
+    expect(await into('')).toEqual({ type: 'arrange_map', projectId: 'p1', tasks: { 'chat:c1': 'costs' } });
+    expect(await into('+')).toEqual({ type: 'arrange_map', projectId: 'p1', tasks: { b1: 'costs' } });
+  });
   it('makes one task for "In a new task", even when opening the chat fails and the user tries again', async () => {
     const sent: WindowCommandBody[] = [];
     let fail = true;

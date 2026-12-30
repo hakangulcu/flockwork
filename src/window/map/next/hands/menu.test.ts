@@ -19,10 +19,10 @@ it('a right click offers a chat all that the earlier map offers, its task too, a
 
   show(menuOf(acts, { kind: 'agent', chatId: c!.id, agentId: 'a' }, show));
   pick('Its chat…').onPick();
-  expect(words()).toEqual(expect.arrayContaining(['Open', 'Full size', 'What happened', 'Its task…']));
+  expect(words()).toEqual(expect.arrayContaining(['Open', 'Full size', 'What happened', 'Its branch…']));
   expect(words().at(-1)).toBe('Remove');
-  pick('Its task…').onPick();
-  expect(words()).toEqual(['Task details', 'New chat', 'Stop everyone']);
+  pick('Its branch…').onPick();
+  expect(words()).toEqual(['Branch details', 'New chat', 'Stop everyone']);
   pick('Stop everyone').onPick();
   expect(did.mock.calls).toEqual([['onStopTask', 't']]);
   expect(menuOf(acts, { kind: 'you' }, show)).toBeNull();

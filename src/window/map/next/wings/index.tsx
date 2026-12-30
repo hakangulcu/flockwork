@@ -23,12 +23,12 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { allElsewhere, bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toNew, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { TaskTabs } from './TaskTabs';
 import { TABS, isThereToPress, onIsle, isSmall, tabsOf } from './focus';
-import { isShown, isleBy, isleOfOlder, remembered, toTell, type Recalled } from './free';
+import { areApart, isShown, isleBy, isleOfOlder, remembered, toTell, underName, type Recalled } from './free';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Fits, type Model, type Told } from './model';
@@ -70,6 +70,8 @@ export interface WingsProps {
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
   onPlaced?(act: FreeAct): void; // the free map found a place for what had none (free.ts): it is told once
   sorts?: ReactNode; // under his name, and on the free map under that of the chats in no task: one button
+  empty?(task: Id): ReactNode; // the buttons at a task without a chat, before the words that a card can go there
+  onGround?(at: { x: number; y: number }, on: { x: number; y: number }): void; // a right click on the empty ground; on: there on the map
   tools?: ReactNode; // more words among the tools at the foot
   more?: ReactNode; // more words under the head
   under?: ReactNode; // a line of its own below these
@@ -82,6 +84,7 @@ export interface WingsHandle {
   fit(way?: Fits): void; // without: all of it, and pressed again back to what he saw
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
+  toNew(task: Id): void; // a new task without a chat comes whole into sight
   stay(): void; // he goes on looking where he looks, while the chats go elsewhere
   focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
@@ -91,6 +94,7 @@ export interface WingsHandle {
 }
 
 const BEAT = 15_000; // ages go on by themselves
+const tasksOf = (m: Model): string | null => m.isles && JSON.stringify(m.isles.all.filter((t) => !t.other && t.roots.length).map((t) => t.id));
 const placesOf = (m: Model): string => JSON.stringify([[...m.places], m.isles?.key]);
 const ROOM = 'map:free:'; // so the window remembers who made room for whom, by project
 
@@ -168,7 +172,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, empty, onGround, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -192,6 +196,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
   const sorter = useRef<HTMLDivElement>(null);
+  const empties = useRef(new Map<Id, HTMLDivElement>());
   const placed = useRef({ onPlaced, kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
   placed.current.onPlaced = onPlaced;
   const covered = useRef(0);
@@ -210,6 +215,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (!m.isles || opens(m)) return;
     const { current: p } = placed;
     p.next = m.clock + 500;
+    if (!areApart(m)) return wake();
     const act = p.onPlaced && !m.offline ? toTell(m) : null;
     if (act) p.onPlaced!(act); // it is told as often as it is so: useHands.tsx sends it once
     const kept = JSON.stringify(remembered(m));
@@ -280,9 +286,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (isle) m.naming!.el.style.transform = `translate(${(isle.him.x + one(m, 'him-r')) * m.k + m.tx - m.naming!.el.offsetWidth}px,${isle.him.y * m.k + m.ty - 17}px)`;
     const other = m.isles ? m.isles.all.find((t) => t.other)! : m;
     if (sorter.current) {
-      sorter.current.style.transform = `translate(${(other.him.x + one(m, 'him-r')) * m.k + m.tx}px,${other.him.y * m.k + m.ty + Math.max(62 * m.k, 56)}px)`; // below the words under it, also from afar
+      sorter.current.style.transform = `translate(${(other.him.x + one(m, 'him-r')) * m.k + m.tx}px,${other.him.y * m.k + m.ty + underName(m.k)}px)`; // below the words under it, also from afar
       const its = m.isles?.all.at(-1);
       sorter.current.style.visibility = its && (!isShown(its) || (onIsle(m) ?? its) !== its) ? 'hidden' : '';
+    }
+    for (const [id, el] of empties.current) {
+      const t = m.isles?.all.find((x) => x.id === id);
+      if (t) el.style.transform = `translate(${(t.him.x + one(m, 'him-r') + 80) * m.k + m.tx + 10}px,${t.him.y * m.k + m.ty}px) translateY(-50%)`;
+      el.style.visibility = !t || (onIsle(m) ?? t) !== t || m.held?.into === id ? 'hidden' : '';
     }
     m.alive = true;
     setFree(isLoose(m));
@@ -414,19 +425,27 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const here = seen.current;
   const before = useRef<MapState | null>(null);
   const [left, reads] = [JSON.stringify(counts?.left ?? []), !!counts?.reads];
+  const hasSorts = !!sorts;
   const take = useCallback(() => {
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
+    const tasks = tasksOf(m);
     sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged, signs, saw, counts: { left: JSON.parse(left) as Id[], reads } }, now);
     if (were > m.chats.length) m.seen = null;
+    if (m.isles && m.sorts !== hasSorts) m.isles.news = true; // its button comes or goes under a name
+    m.sorts = hasSorts;
     m.joined = m.heard ? litBy(m, m.heard) : null;
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && opens(m)))) settle(m);
+    else if (m.VW && were && tasks !== tasksOf(m)) {
+      if (!tasks || !m.isles) allElsewhere(m);
+      else if (m.fits) fitTo(m, 'all'); // all of it stays in sight
+    }
     drawAgain();
     wake();
-  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, left, reads, wake]);
+  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, left, reads, hasSorts, wake]);
   useLayoutEffect(take, [take]);
   // It opens anew only when something would stand elsewhere then: else zoom and place stay too.
   const anew = () => {
@@ -499,8 +518,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup });
-  call.current = { onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup };
+  const call = useRef({ onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup, onGround });
+  call.current = { onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup, onGround };
   const open = useCallback((id: string) => {
     const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
     if (far) return call.current.onBeyond?.(far.id);
@@ -761,9 +780,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Also over the buttons of a card, but a field keeps the menu of the Mac.
     const right = (e: MouseEvent) => {
       const id = (e.target as HTMLElement).closest('input,textarea,.wings-top,.wings-tools,.wings-band') ? null : pick(e);
-      if (!id) return;
+      if (id) menuAt(id, e.clientX, e.clientY, null);
+      else if (e.target === el && call.current.onGround) {
+        const [x, y] = spot(e);
+        call.current.onGround({ x: e.clientX, y: e.clientY }, { x: (x - m.tx) / m.k, y: (y - m.ty) / m.k });
+      } else return;
       e.preventDefault();
-      menuAt(id, e.clientX, e.clientY, null);
     };
     root.current!.addEventListener('contextmenu', right, { signal: off.signal });
     return () => {
@@ -802,6 +824,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         act((m) => moreNames(m, m.VW - covered.current));
         drawAgain();
       },
+      toNew: (id: Id) => act((m) => {
+        const t = isleBy(m, BUNCH + id);
+        if (t) toNew(m, t);
+      }),
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id) ?? trackAt(m, id);
         if (o) (bring(m, id), show(m, id, covered.current));
@@ -850,6 +876,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           }}
         />
       )}
+      {(m?.isles?.all ?? []).filter((t) => !t.other && !t.roots.length && !t.older.length).map((t) => (
+        <div key={t.id} className="wings-empty" ref={(el) => void (el ? empties.current.set(t.id, el) : empties.current.delete(t.id))}>
+          {empty?.(t.id)}
+          <span>Drop a card here</span>
+        </div>
+      ))}
       {sorts && <div ref={sorter} className="wings-sorts">{sorts}</div>}
       <div className="wings-band" data-at="top" />
       <div className="wings-band" data-at="foot" />

@@ -278,7 +278,7 @@ export function TopBar(props: {
         <Button title="New chat (⌘N)" onClick={props.onNew}>
           New chat
         </Button>
-        <Button className="tb-task" title="A task gets a branch and a copy of the code of its own" onClick={props.onNewTask}>
+        <Button className="tb-task" title={NEXT ? 'Puts chats that belong together under one name on the map' : 'A task gets a branch and a copy of the code of its own'} onClick={props.onNewTask}>
           New task
         </Button>
         {props.onSmall && <IconButton icon="small" label="Small window" title="Small window (⌘B)" onClick={props.onSmall} />}

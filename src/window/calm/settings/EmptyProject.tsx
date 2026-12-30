@@ -2,12 +2,12 @@
 import { Button } from '../../components/parts';
 import './settings.css';
 
-export function EmptyProject({ before, noAccount, onSettings, onChat, onTask }: {
+export function EmptyProject({ before, noAccount, onSettings, onChat, onBranch }: {
   before: boolean; // something was done here before
   noAccount: string | null; // why no account can run a chat
   onSettings(): void;
   onChat(): void;
-  onTask(): void;
+  onBranch(): void;
 }) {
   return (
     <div className="over pass c-page cs-first cs-over">
@@ -34,9 +34,9 @@ export function EmptyProject({ before, noAccount, onSettings, onChat, onTask }: 
             </div>
             <div className="cs-vendor cs-way">
               <p>
-                <b>Change code.</b> A task gets its own branch and worktree, and one chat in it writes the code.
+                <b>Change code.</b> A branch gets a worktree of its own, and one chat in it writes the code.
               </p>
-              <Button onClick={onTask}>New task</Button>
+              <Button onClick={onBranch}>New branch…</Button>
             </div>
           </section>
         </div>
